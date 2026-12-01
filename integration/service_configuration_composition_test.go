@@ -61,7 +61,7 @@ type configAnswerSender struct {
 	sent    int
 }
 
-func (s *configAnswerSender) ApplyRuntimeConfig(_ context.Context, _ jobrunner.RuntimePodTarget, _ *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
+func (s *configAnswerSender) ApplyRuntimeConfig(_ context.Context, _ jobrunner.RuntimeTarget, _ *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
 	answer := s.answers[min(s.sent, len(s.answers)-1)]
 	s.sent++
 	return answer, nil

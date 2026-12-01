@@ -15,6 +15,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
@@ -27,7 +28,7 @@ func (b childTask) deliverNotification(t *testing.T) {
 	t.Helper()
 	runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
 	runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(queue.NewPostgreSQLStore(b.f.owner), nil),
-		Deliverer: jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(b.f.workloads.DB), b.f.admin, 9090), Sender: runtimePod},
+		Deliverer: jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(b.f.workloads)), Sender: runtimePod},
 		Config:    jobrunner.JobRunnerConfig{LeaseOwner: "task-notification-close", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 	if active, err := acquireAndJoinJobRunnerActive(b.f.ctx, runner); err != nil || !active {
 		t.Fatalf("deliver the notification = active %t, %v", active, err)
@@ -101,7 +102,7 @@ func (b childTask) finishStop(t *testing.T, action bridgev1.ChildControlAction, 
 	tool := stopTool(action)
 	interruptID := f.row(`SELECT runtime_input_id FROM session_runtime_inbox WHERE session_id=$1 AND session_thread_id=$2 AND input_kind='interrupt_control'`,
 		s.id, b.c.thread)["runtime_input_id"].(string)
-	runnerDB := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "job_runner", nil))
+	runnerDB := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))
 	leases := queue.NewPostgreSQLStore(runnerDB)
 	dedupe := queue.FormatRuntimeInputDedupeKey(workspace.ID(f.ws), s.id, interruptID)
 	leased, err := leases.LeaseJobRunnerJobs(f.ctx, queue.LeaseJobRunnerJobsRequest{LeaseOwner: "task-notification-stop", MaxJobs: 10, LeaseDuration: time.Minute})
@@ -123,7 +124,7 @@ func (b childTask) finishStop(t *testing.T, action bridgev1.ChildControlAction, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := fixtureRuntimeDeliveryStore(runnerDB, f.admin, 9090).PrepareRuntimeCommand(f.ctx, decoded)
+	plan, err := fixtureRuntimeDeliveryStore(runnerDB).PrepareRuntimeCommand(f.ctx, decoded)
 	if err != nil || plan.Interrupt == nil {
 		t.Fatalf("prepare the interrupt = %+v, %v", plan, err)
 	}

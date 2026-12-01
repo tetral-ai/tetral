@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-"""Stateful remote CLI fixture; real release scripts, OCI layouts and Go validators run unchanged."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -69,18 +67,6 @@ elif tool == 'oras' and args[0] == 'cp':
 elif tool == 'docker' and args[:3] == ['buildx', 'imagetools', 'create']:
     state['tags'][option('--tag')] = args[-1].rsplit('@', 1)[1]
     write('image:' + option('--tag').split('/')[-1].split(':')[0])
-elif tool == 'helm' and args[0] == 'push':
-    package = Path(args[1]).read_bytes()
-    manifest = {'schemaVersion': 2, 'config': {'mediaType': 'application/vnd.cncf.helm.config.v1+json'},
-                'layers': [{'mediaType': 'application/vnd.cncf.helm.chart.content.v1.tar+gzip',
-                            'digest': 'sha256:' + hashlib.sha256(package).hexdigest()}]}
-    body = json.dumps(manifest).encode()
-    digest = 'sha256:' + hashlib.sha256(body).hexdigest()
-    blob = layout(digest) / 'blobs' / 'sha256' / digest.split(':')[1]
-    blob.parent.mkdir(parents=True)
-    blob.write_bytes(body)
-    state['tags']['ghcr.io/tetral-ai/charts/tetral:' + os.environ['VERSION']] = digest
-    write('chart')
 elif tool == 'gh' and args[0] == 'api':
     endpoint = next(a for a in args if a.startswith('repos/'))
     if endpoint.endswith('/approvals'):
@@ -128,7 +114,7 @@ elif tool == 'gh' and args[:2] == ['release', 'download']:
     sys.stdout.buffer.write(body)
 elif tool == 'gh' and args[:2] == ['release', 'edit']:
     assert '--draft=false' in args and '--prerelease' in args
-    assert set(state['assets']) == {'candidate.json', 'evidence.json', 'authorization.json'}
+    assert set(state['assets']) == {'candidate.json', 'authorization.json'}
     state['release'] = {'isDraft': False, 'isPrerelease': True}
     write('published')
 else:

@@ -44,8 +44,8 @@ func TestOIDCKeycloakDeveloper(t *testing.T) {
 			}
 		})
 		_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-		pools := storagetest.OpenWorkloadDB(t, admin, "auth")
-		if _, err := workspace.NewSeeder(admin).Seed(ctx, workspace.DefaultID, "OIDC default workspace"); err != nil {
+		pools := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+		if _, err := storagetest.SeedWorkspace(ctx, admin, workspace.DefaultID, "OIDC default workspace"); err != nil {
 			t.Fatal(err)
 		}
 		ca, err := os.ReadFile(realm.CAPath)
@@ -85,8 +85,8 @@ func TestOIDCKeycloakDeveloper(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		authProcess := startOIDCAuthProcess(ctx, t, pools.DB, privateKey)
-		apiPool := pools.OpenWorkload(t, "api", nil)
+		authProcess := startOIDCAuthProcess(ctx, t, storagetest.OpenRuntimeRoleDBWithTracer(t, pools, nil), privateKey)
+		apiPool := storagetest.OpenRuntimeRoleDBWithTracer(t, pools, nil)
 		dataDirectory := t.TempDir()
 		if err := os.Chmod(dataDirectory, 0700); err != nil {
 			t.Fatal(err)

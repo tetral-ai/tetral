@@ -54,7 +54,7 @@ func TestDriveWriterFollowsVerifiedCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := newRouter(t, nil, httpapi.WithInternalPrincipalVerifier(verifier), httpapi.WithDriveHandler(httpapi.NewDriveHandler(api.drives, api.budget, nil, []byte("page-test-key"))))
-	key, err := auth.NewAuthorityResolver(api.env.runtime, "", nil).AuthenticateKey(context.Background(), api.env.envKey)
+	key, err := auth.NewAuthorityResolver(api.env.runtime, nil).AuthenticateKey(context.Background(), api.env.envKey)
 	if err != nil {
 		t.Fatal(err)
 	}

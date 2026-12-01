@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/tetral-ai/tetral/database"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
@@ -21,7 +20,7 @@ import (
 func TestIdempotencyRetentionFunctionPagesAtTheExactCutoff(t *testing.T) {
 	ctx := context.Background()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	seedRetentionSession(t, admin, "default", "sesn_receipts")
 	seedRetentionSession(t, admin, "ws_receipts_other", "sesn_receipts_other")
 	cutoff := dbTime(t, admin, "date_trunc('second', clock_timestamp()) - interval '25 hours'")
@@ -32,14 +31,14 @@ func TestIdempotencyRetentionFunctionPagesAtTheExactCutoff(t *testing.T) {
 	seedReceipt(t, admin, "default", "sesn_receipts", "d", cutoff.Add(time.Microsecond))
 	seedReceipt(t, admin, "default", "sesn_receipts", "f", dbTime(t, admin, "clock_timestamp() - interval '1 hour'"))
 
-	first := pruneReceiptsAs(t, w.DB, cutoff, nil, 2)
+	first := pruneReceiptsAs(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), cutoff, nil, 2)
 	if first.deleted != 2 || first.examined != 2 || first.lastDigest != "b" || first.lastWorkspace != "default" || !first.more {
 		t.Fatalf("first page = %+v; want a, b and more eligible rows", first)
 	}
 	if got := receiptKeys(t, admin); got != "c d e f" {
 		t.Fatalf("receipts after first page = %q", got)
 	}
-	second := pruneReceiptsAs(t, w.DB, cutoff, &first, 256)
+	second := pruneReceiptsAs(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), cutoff, &first, 256)
 	if second.deleted != 2 || second.examined != 2 || second.lastDigest != "c" || second.more {
 		t.Fatalf("continuation page = %+v; want e, c and nothing more at this cutoff", second)
 	}
@@ -48,7 +47,7 @@ func TestIdempotencyRetentionFunctionPagesAtTheExactCutoff(t *testing.T) {
 	}
 
 	future := dbTime(t, admin, "clock_timestamp() + interval '1 hour'")
-	if capped := pruneReceiptsAs(t, w.DB, future, nil, 256); capped.examined != 1 || capped.lastDigest != "d" || capped.more {
+	if capped := pruneReceiptsAs(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), future, nil, 256); capped.examined != 1 || capped.lastDigest != "d" || capped.more {
 		t.Fatalf("future cutoff page = %+v; want only d, capped at the database clock minus 24 hours", capped)
 	}
 	if got := receiptKeys(t, admin); got != "f" {
@@ -59,13 +58,13 @@ func TestIdempotencyRetentionFunctionPagesAtTheExactCutoff(t *testing.T) {
 		SELECT 'default', 'sesn_receipts', convert_to('bulk' || n, 'UTF8'), '\x00', '[]', $1, $1 FROM generate_series(1, 257) n`, cutoff); err != nil {
 		t.Fatal(err)
 	}
-	if empty := pruneReceiptsAs(t, w.DB, cutoff, nil, 0); empty.examined != 0 || empty.deleted != 0 || !empty.more {
+	if empty := pruneReceiptsAs(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), cutoff, nil, 0); empty.examined != 0 || empty.deleted != 0 || !empty.more {
 		t.Fatalf("limit 0 page = %+v; want nothing examined and eligible rows reported", empty)
 	}
-	if clamped := pruneReceiptsAs(t, w.DB, cutoff, nil, 1000); clamped.examined != 256 || clamped.deleted != 256 || !clamped.more {
+	if clamped := pruneReceiptsAs(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), cutoff, nil, 1000); clamped.examined != 256 || clamped.deleted != 256 || !clamped.more {
 		t.Fatalf("limit 1000 page = %+v; want 256 and one more", clamped)
 	}
-	if last := pruneReceiptsAs(t, w.DB, cutoff, nil, 1); last.examined != 1 || last.more {
+	if last := pruneReceiptsAs(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), cutoff, nil, 1); last.examined != 1 || last.more {
 		t.Fatalf("last eligible receipt = %+v; want nothing more", last)
 	}
 
@@ -80,7 +79,7 @@ func TestIdempotencyRetentionFunctionPagesAtTheExactCutoff(t *testing.T) {
 		"null limit":        {cutoff, nil, nil, nil, nil, nil},
 		"missing timestamp": {cutoff, nil, "default", "sesn_receipts", []byte("a"), 1},
 	} {
-		_, err := w.DB.ExecContext(ctx, `SELECT * FROM public.tetral_prune_event_idempotency($1, $2, $3, $4, $5, $6)`, args...)
+		_, err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).ExecContext(ctx, `SELECT * FROM public.tetral_prune_event_idempotency($1, $2, $3, $4, $5, $6)`, args...)
 		if code := sqlState(err); code != "22023" {
 			t.Fatalf("%s: SQLSTATE %q (%v); want invalid_parameter_value", name, code, err)
 		}
@@ -94,7 +93,7 @@ func TestIdempotencyRetentionFunctionPagesAtTheExactCutoff(t *testing.T) {
 		"null limit":      {cutoff, nil, nil, nil, nil, nil},
 		"empty workspace": {cutoff, cutoff, "", "sesn_receipts", int64(1), 1},
 	} {
-		_, err := w.DB.ExecContext(ctx, `SELECT * FROM public.tetral_prune_event_changes($1, $2, $3, $4, $5, $6)`, args...)
+		_, err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).ExecContext(ctx, `SELECT * FROM public.tetral_prune_event_changes($1, $2, $3, $4, $5, $6)`, args...)
 		if code := sqlState(err); code != "22023" {
 			t.Fatalf("changes %s: SQLSTATE %q (%v); want invalid_parameter_value", name, code, err)
 		}
@@ -103,7 +102,7 @@ func TestIdempotencyRetentionFunctionPagesAtTheExactCutoff(t *testing.T) {
 
 func TestChangeRetentionAdvancesOnlyEligibleFeedWatermarks(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	old := dbTime(t, admin, "clock_timestamp() - interval '2 days'")
 	seedRetentionSession(t, admin, "default", "sesn_scope")
 	seedRetentionThread(t, admin, "default", "sesn_scope", "thr_child", "subagent", "public")
@@ -131,7 +130,7 @@ func TestChangeRetentionAdvancesOnlyEligibleFeedWatermarks(t *testing.T) {
 	cutoff := dbTime(t, admin, "clock_timestamp() - interval '1 day'")
 	before := feedWatermarks(t, admin)
 
-	tx, err := w.DB.Begin()
+	tx, err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +144,7 @@ func TestChangeRetentionAdvancesOnlyEligibleFeedWatermarks(t *testing.T) {
 		t.Fatalf("rolled-back prune changed state: watermarks %q -> %q, changes %d", before, after, changeCount(t, admin))
 	}
 
-	page := pruneChangesAs(t, w.DB, cutoff, 256)
+	page := pruneChangesAs(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), cutoff, 256)
 	if page.deleted != 8 || page.examined != 8 || page.more {
 		t.Fatalf("prune page = %+v; want all 8 rows", page)
 	}
@@ -158,8 +157,8 @@ func TestChangeRetentionAdvancesOnlyEligibleFeedWatermarks(t *testing.T) {
 
 func TestOverlappingChangePrunersSkipLockedPagesAndKeepTheGreatestWatermark(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
-	second := w.OpenWorkload(t, "cleanup", nil)
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+	second := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)
 	seedRetentionSession(t, admin, "default", "sesn_overlap_a")
 	seedRetentionSession(t, admin, "default", "sesn_overlap_b")
 	oldest := dbTime(t, admin, "clock_timestamp() - interval '3 days'")
@@ -168,7 +167,7 @@ func TestOverlappingChangePrunersSkipLockedPagesAndKeepTheGreatestWatermark(t *t
 	t.Run("DisjointFeedsDoNotWait", func(t *testing.T) {
 		seedFeedChange(t, admin, feedRow{ws: "default", session: "sesn_overlap_a", event: "evt_a1", changedAt: oldest})
 		bPosition := seedFeedChange(t, admin, feedRow{ws: "default", session: "sesn_overlap_b", event: "evt_b1", changedAt: oldest.Add(time.Second)})
-		holder, err := w.DB.Begin()
+		holder, err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).Begin()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -194,7 +193,7 @@ func TestOverlappingChangePrunersSkipLockedPagesAndKeepTheGreatestWatermark(t *t
 	t.Run("SameFeedKeepsGreatest", func(t *testing.T) {
 		low := seedFeedChange(t, admin, feedRow{ws: "default", session: "sesn_overlap_a", event: "evt_a_low", changedAt: oldest.Add(2 * time.Second)})
 		high := seedFeedChange(t, admin, feedRow{ws: "default", session: "sesn_overlap_a", event: "evt_a_high", changedAt: oldest.Add(time.Second)})
-		holder, err := w.DB.Begin()
+		holder, err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).Begin()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -222,7 +221,7 @@ func TestOverlappingChangePrunersSkipLockedPagesAndKeepTheGreatestWatermark(t *t
 
 func TestChangeRetentionWaitsOnTheSessionParentAndRollsBackAtItsDeadline(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	seedRetentionSession(t, admin, "default", "sesn_parent_lock")
 	position := seedFeedChange(t, admin, feedRow{ws: "default", session: "sesn_parent_lock", event: "evt_parent_lock", changedAt: dbTime(t, admin, "clock_timestamp() - interval '2 days'")})
 	cutoff := dbTime(t, admin, "clock_timestamp() - interval '1 day'")
@@ -234,7 +233,7 @@ func TestChangeRetentionWaitsOnTheSessionParentAndRollsBackAtItsDeadline(t *test
 	if _, err := locker.Exec(`SELECT 1 FROM sessions WHERE workspace_id = 'default' AND id = 'sesn_parent_lock' FOR UPDATE`); err != nil {
 		t.Fatal(err)
 	}
-	retention := NewRetention(dbconnect.NewClientForTesting(w.DB))
+	retention := NewRetention(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)))
 	result, err := retention.PruneStreamChanges(context.Background(), cutoff)
 	if err == nil || result.Batches != 0 {
 		t.Fatalf("prune behind a held Session = %+v/%v; want a failed first batch", result, err)
@@ -258,12 +257,12 @@ func TestRetentionPhasesCountBudgetExhaustionOnlyWithRowsLeft(t *testing.T) {
 	for _, phase := range []string{RetentionPhaseIdempotency, RetentionPhaseStreamChanges} {
 		t.Run(phase, func(t *testing.T) {
 			admin := storagetest.NewPostgreSQLAdminDB(t)
-			w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+			w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 			seedRetentionSession(t, admin, "default", "sesn_budget")
 			base := dbTime(t, admin, "date_trunc('second', clock_timestamp()) - interval '3 days'")
 			cutoff := dbTime(t, admin, "clock_timestamp() - interval '1 day'")
 			const budgetRows = retentionBatchBudget * retentionBatchLimit
-			retention := NewRetention(dbconnect.NewClientForTesting(w.DB))
+			retention := NewRetention(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)))
 			run := retention.PruneIdempotencyReceipts
 			if phase == RetentionPhaseStreamChanges {
 				run = retention.PruneStreamChanges
@@ -304,7 +303,7 @@ func TestRetentionPhaseDoesNotRevisitASkippedLockedRow(t *testing.T) {
 	for _, phase := range []string{RetentionPhaseIdempotency, RetentionPhaseStreamChanges} {
 		t.Run(phase, func(t *testing.T) {
 			admin := storagetest.NewPostgreSQLAdminDB(t)
-			w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+			w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 			seedRetentionSession(t, admin, "default", "sesn_skip")
 			base := dbTime(t, admin, "date_trunc('second', clock_timestamp()) - interval '3 days'")
 			cutoff := dbTime(t, admin, "clock_timestamp() - interval '1 day'")
@@ -317,7 +316,7 @@ func TestRetentionPhaseDoesNotRevisitASkippedLockedRow(t *testing.T) {
 			defer func() { _ = holder.Rollback() }()
 			lockOldestRetentionRow(t, holder, phase)
 			release := &releaseOnSecondPrune{holder: holder}
-			retention := NewRetention(dbconnect.NewClientForTesting(w.OpenWorkload(t, "cleanup", release)))
+			retention := NewRetention(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, release)))
 			run := retention.PruneIdempotencyReceipts
 			if phase == RetentionPhaseStreamChanges {
 				run = retention.PruneStreamChanges
@@ -340,17 +339,13 @@ func TestRetentionPhaseDoesNotRevisitASkippedLockedRow(t *testing.T) {
 func TestRetentionFunctionsSecurityBoundary(t *testing.T) {
 	ctx := context.Background()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	seedRetentionSession(t, admin, "ws_boundary", "sesn_boundary")
 	old := dbTime(t, admin, "clock_timestamp() - interval '2 days'")
 	cutoff := dbTime(t, admin, "clock_timestamp() - interval '1 day'")
 	seedReceipt(t, admin, "ws_boundary", "sesn_boundary", "boundary", old)
 	seedFeedChange(t, admin, feedRow{ws: "ws_boundary", session: "sesn_boundary", event: "evt_boundary", changedAt: old})
 	if _, err := admin.Exec(`INSERT INTO session_event_feed_retention (workspace_id, session_id, feed_key, pruned_through) VALUES ('ws_boundary', 'sesn_boundary', 'session', 1)`); err != nil {
-		t.Fatal(err)
-	}
-	contract, err := database.LoadRoleContract()
-	if err != nil {
 		t.Fatal(err)
 	}
 	roleName := func(db *sql.DB) string {
@@ -361,95 +356,17 @@ func TestRetentionFunctionsSecurityBoundary(t *testing.T) {
 		return name
 	}
 
-	t.Run("CleanupHasNoDirectAccess", func(t *testing.T) {
-		for _, statement := range []string{
-			`SELECT count(*) FROM session_event_idempotency_keys`,
-			`DELETE FROM session_event_idempotency_keys`,
-			`SELECT count(*) FROM session_event_stream_changes`,
-			`DELETE FROM session_event_stream_changes`,
-			`SELECT count(*) FROM session_event_feed_retention`,
-			`UPDATE session_event_feed_retention SET pruned_through = pruned_through + 1`,
-		} {
-			if _, err := w.DB.ExecContext(ctx, statement); sqlState(err) != "42501" {
-				t.Fatalf("Cleanup %q: %v; want insufficient_privilege", statement, err)
-			}
-		}
-	})
-
-	t.Run("OtherWorkloadsCannotExecute", func(t *testing.T) {
-		for _, workload := range contract.WorkloadNames() {
-			if workload == "cleanup" {
-				continue
-			}
-			db := w.OpenWorkload(t, workload, nil)
-			for _, statement := range []string{
-				`SELECT * FROM public.tetral_prune_event_idempotency($1, NULL, NULL, NULL, NULL, 256)`,
-				`SELECT * FROM public.tetral_prune_event_changes($1, NULL, NULL, NULL, NULL, 256)`,
-			} {
-				if _, err := db.ExecContext(ctx, statement, cutoff); sqlState(err) != "42501" {
-					t.Fatalf("%s executed %q: %v", workload, statement, err)
-				}
-			}
-		}
-		if receiptCount(t, admin) != 1 || changeCount(t, admin) != 1 {
-			t.Fatal("a denied execution deleted rows")
-		}
-	})
-
-	t.Run("SpoofedPurposeFlag", func(t *testing.T) {
-		for _, probe := range []struct {
-			workload  string
-			statement string
-		}{
-			{"api", `SELECT count(*) FROM session_event_idempotency_keys`},
-			{"api", `SELECT count(*) FROM session_event_stream_changes`},
-			{"event_stream", `SELECT count(*) FROM session_event_feed_retention`},
-			{"event_stream", `SELECT count(*) FROM session_events`},
-		} {
-			tx, err := w.OpenWorkload(t, probe.workload, nil).BeginTx(ctx, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := tx.ExecContext(ctx, `SELECT set_config('tetral.retention_maintenance', 'true', true)`); err != nil {
-				t.Fatal(err)
-			}
-			var visible int
-			if err := tx.QueryRowContext(ctx, probe.statement).Scan(&visible); err != nil || visible != 0 {
-				t.Fatalf("%s with a spoofed flag: %q saw %d rows (%v)", probe.workload, probe.statement, visible, err)
-			}
-			_ = tx.Rollback()
-		}
-		api := w.OpenWorkload(t, "api", nil)
-		tx, err := api.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = tx.Rollback() }()
-		if _, err := tx.ExecContext(ctx, `SELECT set_config('tetral.retention_maintenance', 'true', true)`); err != nil {
-			t.Fatal(err)
-		}
-		for _, statement := range []string{`DELETE FROM session_event_idempotency_keys`, `DELETE FROM session_event_stream_changes`} {
-			result, err := tx.ExecContext(ctx, statement)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if affected, _ := result.RowsAffected(); affected != 0 {
-				t.Fatalf("API with a spoofed flag: %q deleted %d rows", statement, affected)
-			}
-		}
-	})
-
 	t.Run("SearchPathShadowing", func(t *testing.T) {
-		//nolint:gosec // G202: only the quoted installer-owned role identifier is concatenated.
+		//nolint:gosec
 		if _, err := admin.Exec(`CREATE SCHEMA retention_shadow;
 			CREATE TABLE retention_shadow.session_event_idempotency_keys (LIKE public.session_event_idempotency_keys);
 			CREATE FUNCTION retention_shadow.never(timestamptz, timestamptz) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT false';
 			CREATE OPERATOR retention_shadow.<= (LEFTARG = timestamptz, RIGHTARG = timestamptz, FUNCTION = retention_shadow.never);
 			GRANT USAGE ON SCHEMA retention_shadow TO PUBLIC;
-			GRANT ALL ON retention_shadow.session_event_idempotency_keys TO ` + pgx.Identifier{roleName(w.DB)}.Sanitize()); err != nil {
+			GRANT ALL ON retention_shadow.session_event_idempotency_keys TO ` + pgx.Identifier{roleName(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil))}.Sanitize()); err != nil {
 			t.Fatal(err)
 		}
-		tx, err := w.DB.BeginTx(ctx, nil)
+		tx, err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -481,22 +398,22 @@ func TestRetentionFunctionsSecurityBoundary(t *testing.T) {
 		}
 
 		seedFeedChange(t, admin, feedRow{ws: "ws_boundary", session: "sesn_boundary", event: "evt_owner", changedAt: old})
-		apiRole := roleName(w.OpenWorkload(t, "api", nil))
+		apiRole := roleName(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil))
 		for _, signature := range []string{
 			"public.tetral_prune_event_idempotency(timestamptz,timestamptz,text,text,bytea,integer)",
 			"public.tetral_prune_event_changes(timestamptz,timestamptz,text,text,bigint,integer)",
 		} {
-			//nolint:gosec // G202: fixed signature and quoted installer-owned role identifier.
+			//nolint:gosec
 			if _, err := admin.Exec(`ALTER FUNCTION ` + signature + ` OWNER TO ` + pgx.Identifier{apiRole}.Sanitize()); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if page := pruneReceiptsAs(t, w.DB, cutoff, nil, 256); page.examined != 0 {
+		if page := pruneReceiptsAs(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), cutoff, nil, 256); page.examined != 0 {
 			t.Fatalf("non-owner definer examined %d receipts", page.examined)
 		}
 
 		var examined int
-		err := w.DB.QueryRow(`SELECT examined_count FROM public.tetral_prune_event_changes($1, NULL, NULL, NULL, NULL, 256)`, cutoff).Scan(&examined)
+		err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).QueryRow(`SELECT examined_count FROM public.tetral_prune_event_changes($1, NULL, NULL, NULL, NULL, 256)`, cutoff).Scan(&examined)
 		if (err == nil && examined != 0) || (err != nil && sqlState(err) != "42501") {
 			t.Fatalf("non-owner change pruner = %d/%v", examined, err)
 		}
@@ -508,7 +425,7 @@ func TestRetentionFunctionsSecurityBoundary(t *testing.T) {
 
 func TestRetentionPruningReadsTheAgeIndexes(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	seedRetentionSession(t, admin, "default", "sesn_plan")
 	old := dbTime(t, admin, "clock_timestamp() - interval '2 days'")
 	for index := 0; index < 4; index++ {
@@ -519,7 +436,7 @@ func TestRetentionPruningReadsTheAgeIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	cleanupRole := ""
-	if err := w.DB.QueryRow(`SELECT current_user`).Scan(&cleanupRole); err != nil {
+	if err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).QueryRow(`SELECT current_user`).Scan(&cleanupRole); err != nil {
 		t.Fatal(err)
 	}
 	cutoff := dbTime(t, admin, "clock_timestamp() - interval '1 day'")

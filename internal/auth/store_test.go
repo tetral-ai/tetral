@@ -14,27 +14,20 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// seedDefaultBootstrap installs a default-workspace bootstrap key
-// and returns the raw bootstrap secret so tests can authenticate
-// against it. Used as a one-line setup for store tests that need a
-// realistic bootstrap row.
-func seedDefaultBootstrap(t *testing.T, store *auth.APIKeyStore) string {
+func seedDefaultKey(t *testing.T, db *sql.DB) string {
 	t.Helper()
-	envKey := strings.Repeat("z", 64)
-	if err := auth.RefreshBootstrap(context.Background(), store, workspace.DefaultID, envKey); err != nil {
-		t.Fatalf("seedDefaultBootstrap: %v", err)
+	created, err := authtest.SeedIndependentKey(context.Background(), db, workspace.DefaultID, "seed")
+	if err != nil {
+		t.Fatalf("seed the default workspace's key: %v", err)
 	}
-	return envKey
+	return created.APIKey
 }
 
-// bootstrapPrincipal seeds the default bootstrap key and admits it through the
-// production resolver, yielding the independent principal that issues keys.
-func bootstrapPrincipal(t *testing.T, db *sql.DB, store *auth.APIKeyStore) auth.Principal {
+func independentPrincipal(t *testing.T, db *sql.DB) auth.Principal {
 	t.Helper()
-	envKey := seedDefaultBootstrap(t, store)
-	principal, err := auth.NewAuthorityResolver(db, "", nil).AuthenticateKey(context.Background(), envKey)
+	principal, err := auth.NewAuthorityResolver(db, nil).AuthenticateKey(context.Background(), seedDefaultKey(t, db))
 	if err != nil {
-		t.Fatalf("authenticate bootstrap key: %v", err)
+		t.Fatalf("authenticate the seeded key: %v", err)
 	}
 	return principal
 }
@@ -42,7 +35,7 @@ func bootstrapPrincipal(t *testing.T, db *sql.DB, store *auth.APIKeyStore) auth.
 func TestCreateForPrincipalReturnsRawKeyOnceAndStoresMetadataOnly(t *testing.T) {
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	store := auth.NewAPIKeyStore(db)
-	issuer := bootstrapPrincipal(t, db, store)
+	issuer := independentPrincipal(t, db)
 
 	created, err := store.CreateForPrincipal(context.Background(), issuer, "ci-key")
 	if err != nil {
@@ -67,9 +60,6 @@ func TestCreateForPrincipalReturnsRawKeyOnceAndStoresMetadataOnly(t *testing.T) 
 		t.Errorf("KeyPrefix %q must be a prefix of api_key %q", created.KeyPrefix, created.APIKey)
 	}
 
-	// Direct DB inspection: api_keys must store only the digest, not
-	// the raw key. The secret must not appear in name, key_prefix, or
-	// in the BYTEA digest as a substring.
 	var name, prefix string
 	var digest []byte
 	if err := db.QueryRow(
@@ -94,7 +84,7 @@ func TestCreateForPrincipalReturnsRawKeyOnceAndStoresMetadataOnly(t *testing.T) 
 func TestCreateForPrincipalRejectsInvalidName(t *testing.T) {
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	store := auth.NewAPIKeyStore(db)
-	issuer := bootstrapPrincipal(t, db, store)
+	issuer := independentPrincipal(t, db)
 	for _, name := range []string{"", "   ", "\t\n", "a\x00b"} {
 		_, err := store.CreateForPrincipal(context.Background(), issuer, name)
 		if err == nil {
@@ -111,7 +101,7 @@ func TestCreateForPrincipalRejectsInvalidName(t *testing.T) {
 func TestCreateForPrincipalRejectsOversizedName(t *testing.T) {
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	store := auth.NewAPIKeyStore(db)
-	issuer := bootstrapPrincipal(t, db, store)
+	issuer := independentPrincipal(t, db)
 	tooLong := strings.Repeat("x", 257)
 	_, err := store.CreateForPrincipal(context.Background(), issuer, tooLong)
 	if err == nil {
@@ -150,7 +140,7 @@ func TestListActiveForWorkspaceReturnsMetadataOnly(t *testing.T) {
 		if meta.ID != first.ID && meta.ID != second.ID {
 			t.Errorf("unexpected api_keys row %q in list", meta.ID)
 		}
-		// Metadata-only response: must not embed digest or raw key.
+
 		if strings.Contains(meta.KeyPrefix, "==") {
 			t.Errorf("KeyPrefix %q looks base64-padded; metadata must use raw url encoding", meta.KeyPrefix)
 		}
@@ -238,7 +228,7 @@ func TestListActiveForWorkspaceRejectsCrossWorkspaceCursor(t *testing.T) {
 func TestRevokeForWorkspaceMarksRowAndBlocksReauth(t *testing.T) {
 	db := storagetest.NewPostgreSQLAdminDB(t)
 	store := auth.NewAPIKeyStore(db)
-	resolver := auth.NewAuthorityResolver(db, "", nil)
+	resolver := auth.NewAuthorityResolver(db, nil)
 	ctx := context.Background()
 	created, err := authtest.SeedIndependentKey(ctx, db, workspace.DefaultID, "revoke")
 	if err != nil {
@@ -254,7 +244,6 @@ func TestRevokeForWorkspaceMarksRowAndBlocksReauth(t *testing.T) {
 		t.Error("revoked api key still authenticates")
 	}
 
-	// revoked_at must be set in the DB and not be NULL.
 	var revokedAt sql.NullString
 	if err := db.QueryRow(`SELECT revoked_at FROM api_keys WHERE id = $1`, created.ID).Scan(&revokedAt); err != nil {
 		t.Fatalf("query revoked_at: %v", err)
@@ -311,7 +300,7 @@ func TestRevokeForWorkspaceCannotCrossWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create workspace_b key: %v", err)
 	}
-	// Default workspace tries to revoke workspace_b's key — must fail.
+
 	err = store.RevokeForWorkspace(ctx, workspace.DefaultID, bKey.ID)
 	if err == nil {
 		t.Fatal("revoking workspace_b key from default workspace must fail")
@@ -322,11 +311,10 @@ func TestRevokeForWorkspaceCannotCrossWorkspace(t *testing.T) {
 	}
 }
 
-func TestAuthenticateKeyReturnsBootstrapWorkspace(t *testing.T) {
+func TestAuthenticateKeyReturnsTheKeysWorkspace(t *testing.T) {
 	db := storagetest.NewPostgreSQLAdminDB(t)
-	store := auth.NewAPIKeyStore(db)
-	envKey := seedDefaultBootstrap(t, store)
-	result, err := auth.NewAuthorityResolver(db, "", nil).AuthenticateKey(context.Background(), envKey)
+	envKey := seedDefaultKey(t, db)
+	result, err := auth.NewAuthorityResolver(db, nil).AuthenticateKey(context.Background(), envKey)
 	if err != nil {
 		t.Fatalf("AuthenticateKey: %v", err)
 	}
@@ -347,7 +335,7 @@ func TestAuthenticateKeyPropagatesAPIKeyIDInPrincipal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SeedIndependentKey: %v", err)
 	}
-	principal, err := auth.NewAuthorityResolver(db, "", nil).AuthenticateKey(context.Background(), created.APIKey)
+	principal, err := auth.NewAuthorityResolver(db, nil).AuthenticateKey(context.Background(), created.APIKey)
 	if err != nil {
 		t.Fatalf("AuthenticateKey: %v", err)
 	}
@@ -364,9 +352,8 @@ func TestAuthenticateKeyPropagatesAPIKeyIDInPrincipal(t *testing.T) {
 
 func TestAuthenticateKeyRejectsUnknownKey(t *testing.T) {
 	db := storagetest.NewPostgreSQLAdminDB(t)
-	store := auth.NewAPIKeyStore(db)
-	_ = seedDefaultBootstrap(t, store)
-	_, err := auth.NewAuthorityResolver(db, "", nil).AuthenticateKey(context.Background(), "tetral_sk_unknown_"+strings.Repeat("x", 32))
+	_ = seedDefaultKey(t, db)
+	_, err := auth.NewAuthorityResolver(db, nil).AuthenticateKey(context.Background(), "tetral_sk_unknown_"+strings.Repeat("x", 32))
 	if err == nil {
 		t.Fatal("expected AuthenticationError for unknown key")
 	}
@@ -378,7 +365,7 @@ func TestAuthenticateKeyRejectsUnknownKey(t *testing.T) {
 
 func TestAuthenticateKeyRejectsEmpty(t *testing.T) {
 	db := storagetest.NewPostgreSQLAdminDB(t)
-	_, err := auth.NewAuthorityResolver(db, "", nil).AuthenticateKey(context.Background(), "")
+	_, err := auth.NewAuthorityResolver(db, nil).AuthenticateKey(context.Background(), "")
 	if err == nil {
 		t.Fatal("expected error for empty key")
 	}

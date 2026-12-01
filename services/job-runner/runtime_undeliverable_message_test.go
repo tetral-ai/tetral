@@ -42,7 +42,7 @@ func newMessageRowFixture(t *testing.T, name string, text string) *messageRowFix
 		t.Fatal(err)
 	}
 	seedBridgeAPIEvent(t, admin, "default", f.session, f.thread, f.eventID, 1, "user.message", string(payload))
-	f.store = fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	f.store = fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	f.store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 2, 0, 0, time.UTC) }
 	seedRuntimeInboxBirthForJob(t, admin, RuntimeJob{
 		WorkspaceID: "default", SessionID: f.session, SessionThreadID: f.thread, RuntimeInputID: f.inputID,

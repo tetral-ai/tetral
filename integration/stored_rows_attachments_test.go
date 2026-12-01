@@ -13,6 +13,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
 
 type storedSource struct {
@@ -56,7 +57,7 @@ func (s *rowsSession) storedSources(inputID string) (string, []storedSource) {
 
 func TestAMessageWithAttachmentsKeepsItsStoredSourcesThroughItsCommit(t *testing.T) {
 	s := newRowsSession(t)
-	s.api = sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "api", nil)),
+	s.api = sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, s.workloads, nil)),
 		sessionevent.WithAttachmentBlobs(blob.NewFakeBlobStore())))
 	image, document := pngFile(t, 64, 64, 0), pdfFile(t, 2000)
 	encodedImage, encodedDocument := base64.StdEncoding.EncodeToString(image), base64.StdEncoding.EncodeToString(document)

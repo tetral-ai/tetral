@@ -264,7 +264,7 @@ func TestForbiddenImportPrefixesCoversContractScopedSet(t *testing.T) {
 	}
 
 	workloadSpecific := []string{
-		"tetralapi", "internalgrpc", "kubernetes",
+		"tetralapi", "internalgrpc",
 	}
 	serviceSpecific := []string{
 		"github.com/tetral-ai/tetral/services/bridge",

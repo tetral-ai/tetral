@@ -17,6 +17,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -231,19 +232,19 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsAcceptedMessage(t *testing.
 	) {
 		t.Fatalf("CommitInputs lost-ACK replay = %#v; want identical durable delta", replay)
 	}
-	replacementIdentity := runtimecontrol.ProcessIdentity{Namespace: "tetral-agent-runtime", PodUID: "pod_uid_commit_replacement", ID: "process_pod_uid_commit_replacement"}
-	registeredReplacement, err := runtimecontrol.RegisterProcess(context.Background(), dbconnect.NewClientForTesting(admin), replacementIdentity)
+	replacementIdentity := runtimecontrol.ProcessIdentity{RuntimeID: "pod_uid_commit_replacement", ID: "process_pod_uid_commit_replacement"}
+	registeredReplacement, err := runtimecontrol.RegisterProcess(context.Background(), dbconnect.NewClientForTesting(admin), replacementIdentity, runtimecontrol.Registration{Address: "127.0.0.1:1", Capacity: 64})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := runtimecontrol.ReportProcess(context.Background(), dbconnect.NewClientForTesting(admin), replacementIdentity, registeredReplacement.RegistrationReceipt, runtimecontrol.ProcessAccepting); err != nil {
+	if _, _, err := runtimecontrol.ReportProcess(context.Background(), dbconnect.NewClientForTesting(admin), replacementIdentity, registeredReplacement.RegistrationReceipt, runtimecontrol.ProcessAccepting, runtimecontrol.DefaultAuthority()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := admin.ExecContext(context.Background(),
 		`UPDATE session_runtime_bindings
 		    SET binding_id = 'bind_bridge_commit_replacement',
 		        binding_generation = 2,
-		        agent_runtime_pod_uid = 'pod_uid_commit_replacement',
+		        runtime_id = 'pod_uid_commit_replacement',
  runtime_process_id='process_pod_uid_commit_replacement',
 		        updated_at = '2026-01-01T00:00:01Z'
 		  WHERE workspace_id = 'default'
@@ -770,8 +771,8 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsReviewerAndRejectionDrafts(
 		}
 		rejectionLogs.Reset()
 		wrongCaller := internalgrpcauth.ContextWithIdentity(context.Background(), internalgrpcauth.Identity{
-			ServiceAccount:   internalgrpcauth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"},
-			KubernetesPodUID: "pod_bridge_reviewer_input_other",
+			Role:      roletoken.RoleRuntime,
+			RuntimeID: "pod_bridge_reviewer_input_other",
 		})
 		if _, err := store.CommitInputs(wrongCaller, request); status.Code(err) != codes.PermissionDenied {
 			t.Fatalf("reviewer input wrong-caller err = %v; want PermissionDenied", err)

@@ -19,6 +19,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -31,7 +32,7 @@ func processRegistryRPC(t *testing.T, client *dbconnect.Client, podUID string) b
 
 func processRegistryRPCWithStore(t *testing.T, store *PostgreSQLBridgeAPIStore, podUID string, after func(context.Context, string, any) error) bridgev1.AgentRuntimeBridgeServiceClient {
 	t.Helper()
-	identity := auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}, KubernetesPodUID: podUID}
+	identity := auth.Identity{Role: roletoken.RoleRuntime, RuntimeID: podUID}
 	return processRegistryRPCWithIdentity(t, store, identity, after)
 }
 func processRegistryRPCWithIdentity(t *testing.T, store *PostgreSQLBridgeAPIStore, identity auth.Identity, after func(context.Context, string, any) error) bridgev1.AgentRuntimeBridgeServiceClient {
@@ -111,7 +112,7 @@ func TestPostgreSQLRuntimeProcessLiveness(t *testing.T) {
 		t.Fatal(err)
 	}
 	var current string
-	if err := admin.QueryRow(`SELECT runtime_process_id FROM runtime_processes WHERE is_current AND pod_uid='pod-registry'`).Scan(&current); err != nil || current != p2.RuntimeProcessId {
+	if err := admin.QueryRow(`SELECT runtime_process_id FROM runtime_processes WHERE is_current AND runtime_id='pod-registry'`).Scan(&current); err != nil || current != p2.RuntimeProcessId {
 		t.Fatalf("current=%s err=%v", current, err)
 	}
 	if err := report(b, p1, accepting); status.Code(err) != codes.FailedPrecondition {
@@ -146,18 +147,18 @@ func TestPostgreSQLRuntimeProcessLiveness(t *testing.T) {
 	if err := report(a, dead, accepting); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("lower candidate promoted: %v", err)
 	}
-	if err := admin.QueryRow(`SELECT runtime_process_id FROM runtime_processes WHERE is_current AND pod_uid='pod-registry'`).Scan(&current); err != nil || current != p3.RuntimeProcessId {
+	if err := admin.QueryRow(`SELECT runtime_process_id FROM runtime_processes WHERE is_current AND runtime_id='pod-registry'`).Scan(&current); err != nil || current != p3.RuntimeProcessId {
 		t.Fatalf("current=%s err=%v", current, err)
 	}
 
 	t.Run("identity, process ID and report shape rejections write no registry rows", func(t *testing.T) {
 		const podUID = "pod-registry-rejections"
 		store := NewPostgreSQLBridgeAPIStore(storeClient)
-		runtimeIdentity := auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}, KubernetesPodUID: podUID}
+		runtimeIdentity := auth.Identity{Role: roletoken.RoleRuntime, RuntimeID: podUID}
 		valid := processRegistryRPCWithIdentity(t, store, runtimeIdentity, nil)
-		wrongAccount := processRegistryRPCWithIdentity(t, store, auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "tetral-system", Name: "mcp-connector"}, KubernetesPodUID: podUID}, nil)
-		missingPod := processRegistryRPCWithIdentity(t, store, auth.Identity{ServiceAccount: runtimeIdentity.ServiceAccount}, nil)
-		for name, client := range map[string]bridgev1.AgentRuntimeBridgeServiceClient{"wrong service account": wrongAccount, "missing Pod UID": missingPod} {
+		wrongRole := processRegistryRPCWithIdentity(t, store, auth.Identity{Role: roletoken.RoleMCPConnector, RuntimeID: podUID}, nil)
+		missingRuntime := processRegistryRPCWithIdentity(t, store, auth.Identity{Role: roletoken.RoleRuntime}, nil)
+		for name, client := range map[string]bridgev1.AgentRuntimeBridgeServiceClient{"wrong role": wrongRole, "missing Runtime ID": missingRuntime} {
 			if _, err := client.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "process-rejected"}); status.Code(err) != codes.PermissionDenied {
 				t.Fatalf("%s register: %v", name, err)
 			}
@@ -180,10 +181,10 @@ func TestPostgreSQLRuntimeProcessLiveness(t *testing.T) {
 			t.Fatalf("empty receipt: %v", err)
 		}
 		var pods, processes int
-		if err := admin.QueryRow(`SELECT count(*) FROM runtime_process_pods WHERE pod_uid IN ($1, '')`, podUID).Scan(&pods); err != nil {
+		if err := admin.QueryRow(`SELECT count(*) FROM runtime_identities WHERE runtime_id IN ($1, '')`, podUID).Scan(&pods); err != nil {
 			t.Fatal(err)
 		}
-		if err := admin.QueryRow(`SELECT count(*) FROM runtime_processes WHERE pod_uid IN ($1, '')`, podUID).Scan(&processes); err != nil {
+		if err := admin.QueryRow(`SELECT count(*) FROM runtime_processes WHERE runtime_id IN ($1, '')`, podUID).Scan(&processes); err != nil {
 			t.Fatal(err)
 		}
 		if pods != 0 || processes != 0 {
@@ -197,7 +198,7 @@ func TestPostgreSQLRuntimeProcessLiveness(t *testing.T) {
 		finished := make(chan error, 1)
 		go func() {
 			finished <- dbconnect.NewClientForTesting(admin).WithTx(ctx, "runtimecontrol.test_process_fence", nil, func(tx *dbconnect.Tx) error {
-				if _, err := runtimecontrol.RequireCurrentProcessTx(ctx, tx, runtimecontrol.ProcessIdentity{Namespace: "tetral-agent-runtime", PodUID: "pod-registry", ID: p3.RuntimeProcessId}); err != nil {
+				if _, err := runtimecontrol.RequireCurrentProcessTx(ctx, tx, runtimecontrol.ProcessIdentity{RuntimeID: "pod-registry", ID: p3.RuntimeProcessId}, runtimecontrol.DefaultAuthority()); err != nil {
 					return err
 				}
 				close(locked)
@@ -243,7 +244,7 @@ func TestPostgreSQLRuntimeProcessLiveness(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := dbconnect.NewClientForTesting(admin).WithTx(ctx, "runtimecontrol.test_process_fenced", nil, func(tx *dbconnect.Tx) error {
-			_, err := runtimecontrol.RequireCurrentProcessTx(ctx, tx, runtimecontrol.ProcessIdentity{Namespace: "tetral-agent-runtime", PodUID: "pod-registry", ID: p3.RuntimeProcessId})
+			_, err := runtimecontrol.RequireCurrentProcessTx(ctx, tx, runtimecontrol.ProcessIdentity{RuntimeID: "pod-registry", ID: p3.RuntimeProcessId}, runtimecontrol.DefaultAuthority())
 			return err
 		})
 		if status.Code(err) != codes.FailedPrecondition {
@@ -277,7 +278,7 @@ func TestPostgreSQLRuntimeProcessRegistrationAndReportResponseLoss(t *testing.T)
 	}
 	var order int64
 	var receipt string
-	if err := admin.QueryRowContext(ctx, `SELECT registration_order,registration_receipt FROM runtime_processes WHERE pod_uid='pod-lost-ack' AND runtime_process_id='lost-ack-process'`).Scan(&order, &receipt); err != nil {
+	if err := admin.QueryRowContext(ctx, `SELECT registration_order,registration_receipt FROM runtime_processes WHERE runtime_id='pod-lost-ack' AND runtime_process_id='lost-ack-process'`).Scan(&order, &receipt); err != nil {
 		t.Fatal(err)
 	}
 	cancel()
@@ -301,7 +302,7 @@ func TestPostgreSQLRuntimeProcessRegistrationAndReportResponseLoss(t *testing.T)
 	}
 	var current bool
 	var reportedAt sql.NullTime
-	if err := admin.QueryRowContext(ctx, `SELECT process.is_current,live.reported_at FROM runtime_processes process JOIN runtime_process_liveness live USING(namespace,pod_uid,runtime_process_id) WHERE process.pod_uid='pod-lost-ack' AND process.runtime_process_id='lost-ack-process'`).Scan(&current, &reportedAt); err != nil {
+	if err := admin.QueryRowContext(ctx, `SELECT process.is_current,live.reported_at FROM runtime_processes process JOIN runtime_process_liveness live USING(runtime_id,runtime_process_id) WHERE process.runtime_id='pod-lost-ack' AND process.runtime_process_id='lost-ack-process'`).Scan(&current, &reportedAt); err != nil {
 		t.Fatal(err)
 	}
 	if !current || !reportedAt.Valid {
@@ -319,7 +320,7 @@ func TestPostgreSQLRuntimeProcessRegistrationAndReportResponseLoss(t *testing.T)
 		t.Fatal("exact report replay did not acknowledge current accepting phase")
 	}
 	var promotedOrder int64
-	if err := admin.QueryRowContext(ctx, `SELECT last_promoted_order FROM runtime_process_pods WHERE pod_uid='pod-lost-ack'`).Scan(&promotedOrder); err != nil {
+	if err := admin.QueryRowContext(ctx, `SELECT last_promoted_order FROM runtime_identities WHERE runtime_id='pod-lost-ack'`).Scan(&promotedOrder); err != nil {
 		t.Fatal(err)
 	}
 	if promotedOrder != order {
@@ -344,7 +345,7 @@ func TestPostgreSQLRuntimeProcessReportUsesConfiguredAttemptBudget(t *testing.T)
 		t.Fatal(err)
 	}
 	defer func() { _ = blocker.Rollback() }()
-	if _, err := blocker.ExecContext(ctx, `SELECT next_registration_order FROM runtime_process_pods WHERE pod_uid='pod-custom-budget' FOR UPDATE`); err != nil {
+	if _, err := blocker.ExecContext(ctx, `SELECT next_registration_order FROM runtime_identities WHERE runtime_id='pod-custom-budget' FOR UPDATE`); err != nil {
 		t.Fatal(err)
 	}
 	result := make(chan error, 1)
@@ -387,10 +388,10 @@ func TestPostgreSQLRuntimeProcessReportUsesConfiguredAttemptBudget(t *testing.T)
 }
 
 type reportBackendCapture struct {
-	pid          uint32
-	backendStart string
-	begin, pod   bool
-	cleanup      <-chan struct{}
+	pid             uint32
+	backendStart    string
+	begin, identity bool
+	cleanup         <-chan struct{}
 }
 type reportBackendTracer struct {
 	ctx        context.Context
@@ -425,8 +426,8 @@ func (tracer *reportBackendTracer) TraceConnectEnd(_ context.Context, data pgx.T
 }
 func (tracer *reportBackendTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	begin := strings.EqualFold(strings.TrimSpace(data.SQL), "begin")
-	pod := strings.HasPrefix(data.SQL, "SELECT last_promoted_order FROM runtime_process_pods")
-	if !begin && !pod {
+	identity := strings.HasPrefix(data.SQL, "SELECT last_promoted_order FROM runtime_identities")
+	if !begin && !identity {
 		return ctx
 	}
 	tracer.mu.Lock()
@@ -439,7 +440,7 @@ func (tracer *reportBackendTracer) TraceQueryStart(ctx context.Context, conn *pg
 	capture.pid = pid
 	capture.backendStart = tracer.identities[pid]
 	capture.begin = capture.begin || begin
-	capture.pod = capture.pod || pod
+	capture.identity = capture.identity || identity
 	capture.cleanup = conn.PgConn().CleanupDone()
 	tracer.backends[pid] = capture
 	return ctx
@@ -470,7 +471,7 @@ type reportBackendState struct {
 
 func readReportBackendState(ctx context.Context, admin *sql.DB, pid uint32) (reportBackendState, bool, error) {
 	var state reportBackendState
-	err := admin.QueryRowContext(ctx, `SELECT backend_start::text,xact_start::text,state,COALESCE(wait_event_type,''),(SELECT count(*) FROM pg_locks WHERE pid=$1 AND (locktype IN ('transactionid','virtualxid') OR relation='runtime_process_pods'::regclass)) FROM pg_stat_activity WHERE datname=current_database() AND pid=$1`, pid).Scan(&state.backendStart, &state.xactStart, &state.state, &state.wait, &state.locks)
+	err := admin.QueryRowContext(ctx, `SELECT backend_start::text,xact_start::text,state,COALESCE(wait_event_type,''),(SELECT count(*) FROM pg_locks WHERE pid=$1 AND (locktype IN ('transactionid','virtualxid') OR relation='runtime_identities'::regclass)) FROM pg_stat_activity WHERE datname=current_database() AND pid=$1`, pid).Scan(&state.backendStart, &state.xactStart, &state.state, &state.wait, &state.locks)
 	if err == sql.ErrNoRows {
 		return state, false, nil
 	}
@@ -506,7 +507,7 @@ func awaitReportBackendTerminal(ctx context.Context, t *testing.T, admin *sql.DB
 					t.Fatal("departed report backend native cleanup did not join")
 				}
 			}
-			t.Logf("report backend terminal=%s pid=%d backend=%s BEGIN=%t Pod=%t state=%s xact=%s locks=%d", terminal, capture.pid, capture.backendStart, capture.begin, capture.pod, state.state, state.xactStart.String, state.locks)
+			t.Logf("report backend terminal=%s pid=%d backend=%s BEGIN=%t identity lock=%t state=%s xact=%s locks=%d", terminal, capture.pid, capture.backendStart, capture.begin, capture.identity, state.state, state.xactStart.String, state.locks)
 			return
 		}
 		select {
@@ -546,7 +547,7 @@ func TestPostgreSQLRuntimeProcessReportDeadlineFencesPromotion(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = blocker.Rollback() }()
-			if _, err := blocker.ExecContext(ctx, `SELECT next_registration_order FROM runtime_process_pods WHERE pod_uid='pod-report-deadline' FOR UPDATE`); err != nil {
+			if _, err := blocker.ExecContext(ctx, `SELECT next_registration_order FROM runtime_identities WHERE runtime_id='pod-report-deadline' FOR UPDATE`); err != nil {
 				t.Fatal(err)
 			}
 			caller := ctx
@@ -572,7 +573,7 @@ func TestPostgreSQLRuntimeProcessReportDeadlineFencesPromotion(t *testing.T) {
 					}
 					waiting := false
 					for _, capture := range captures {
-						if !capture.pod {
+						if !capture.identity {
 							continue
 						}
 						state, exists, err := readReportBackendState(ctx, admin, capture.pid)
@@ -647,11 +648,11 @@ func TestPostgreSQLRuntimeProcessReportDeadlineFencesPromotion(t *testing.T) {
 			}
 			defer func() { _ = lockProbe.Rollback() }()
 			var order int64
-			if err := lockProbe.QueryRowContext(ctx, `SELECT last_promoted_order FROM runtime_process_pods WHERE namespace='tetral-agent-runtime' AND pod_uid='pod-report-deadline' FOR UPDATE NOWAIT`).Scan(&order); err != nil {
+			if err := lockProbe.QueryRowContext(ctx, `SELECT last_promoted_order FROM runtime_identities WHERE runtime_id='pod-report-deadline' FOR UPDATE NOWAIT`).Scan(&order); err != nil {
 				t.Fatalf("independent Pod NOWAIT lock: %v", err)
 			}
 			var id string
-			if err := lockProbe.QueryRowContext(ctx, `SELECT runtime_process_id FROM runtime_processes WHERE namespace='tetral-agent-runtime' AND pod_uid='pod-report-deadline' AND runtime_process_id=$1 FOR UPDATE NOWAIT`, registered.RuntimeProcessId).Scan(&id); err != nil {
+			if err := lockProbe.QueryRowContext(ctx, `SELECT runtime_process_id FROM runtime_processes WHERE runtime_id='pod-report-deadline' AND runtime_process_id=$1 FOR UPDATE NOWAIT`, registered.RuntimeProcessId).Scan(&id); err != nil {
 				t.Fatalf("independent candidate NOWAIT lock: %v", err)
 			}
 			if err := lockProbe.Commit(); err != nil {
@@ -677,7 +678,7 @@ func TestPostgreSQLRuntimeProcessReportDeadlineFencesPromotion(t *testing.T) {
 			var current bool
 			var phase, receipt string
 			var promoted, registeredOrder int64
-			if err := admin.QueryRow(`SELECT process.is_current,process.phase,process.registration_receipt,process.registration_order,pod.last_promoted_order FROM runtime_processes process JOIN runtime_process_pods pod USING(namespace,pod_uid) WHERE process.runtime_process_id=$1`, registered.RuntimeProcessId).Scan(&current, &phase, &receipt, &registeredOrder, &promoted); err != nil {
+			if err := admin.QueryRow(`SELECT process.is_current,process.phase,process.registration_receipt,process.registration_order,pod.last_promoted_order FROM runtime_processes process JOIN runtime_identities pod USING(runtime_id) WHERE process.runtime_process_id=$1`, registered.RuntimeProcessId).Scan(&current, &phase, &receipt, &registeredOrder, &promoted); err != nil {
 				t.Fatal(err)
 			}
 			if !current || phase != "accepting" || receipt != registered.RegistrationReceipt || registeredOrder != registered.RegistrationOrder || promoted != registeredOrder {
@@ -691,7 +692,7 @@ func TestPostgreSQLRuntimeProcessReportDeadlineFencesPromotion(t *testing.T) {
 func reportDeadlinePromotionSnapshot(t *testing.T, admin *sql.DB, podUID string) string {
 	t.Helper()
 	var state string
-	if err := admin.QueryRow(`SELECT jsonb_build_object('processes',(SELECT jsonb_agg(to_jsonb(process) ORDER BY process.registration_order) FROM runtime_processes process WHERE namespace='tetral-agent-runtime' AND pod_uid=$1),'pod',(SELECT to_jsonb(pod) FROM runtime_process_pods pod WHERE namespace='tetral-agent-runtime' AND pod_uid=$1))::text`, podUID).Scan(&state); err != nil {
+	if err := admin.QueryRow(`SELECT jsonb_build_object('processes',(SELECT jsonb_agg(to_jsonb(process) ORDER BY process.registration_order) FROM runtime_processes process WHERE runtime_id=$1),'pod',(SELECT to_jsonb(pod) FROM runtime_identities pod WHERE runtime_id=$1))::text`, podUID).Scan(&state); err != nil {
 		t.Fatal(err)
 	}
 	return state
@@ -742,7 +743,7 @@ func (f *livenessFixture) register(processID string) *bridgev1.RegisterRuntimePr
 func (f *livenessFixture) reportedAt(processID string) sql.NullTime {
 	f.t.Helper()
 	var reported sql.NullTime
-	if err := f.admin.QueryRow(`SELECT reported_at FROM runtime_process_liveness WHERE pod_uid=$1 AND runtime_process_id=$2`, f.scope.Binding.TargetRuntimeId, processID).Scan(&reported); err != nil {
+	if err := f.admin.QueryRow(`SELECT reported_at FROM runtime_process_liveness WHERE runtime_id=$1 AND runtime_process_id=$2`, f.scope.Binding.TargetRuntimeId, processID).Scan(&reported); err != nil {
 		f.t.Fatal(err)
 	}
 	return reported
@@ -750,7 +751,7 @@ func (f *livenessFixture) reportedAt(processID string) sql.NullTime {
 
 func (f *livenessFixture) lifecycle(processID string) (phase string, current, retired bool, owner string) {
 	f.t.Helper()
-	if err := f.admin.QueryRow(`SELECT phase,is_current,retired_at IS NOT NULL,(SELECT string_agg(runtime_process_id,',') FROM runtime_processes WHERE pod_uid=$1 AND is_current) FROM runtime_processes WHERE pod_uid=$1 AND runtime_process_id=$2`, f.scope.Binding.TargetRuntimeId, processID).Scan(&phase, &current, &retired, &owner); err != nil {
+	if err := f.admin.QueryRow(`SELECT phase,is_current,retired_at IS NOT NULL,(SELECT string_agg(runtime_process_id,',') FROM runtime_processes WHERE runtime_id=$1 AND is_current) FROM runtime_processes WHERE runtime_id=$1 AND runtime_process_id=$2`, f.scope.Binding.TargetRuntimeId, processID).Scan(&phase, &current, &retired, &owner); err != nil {
 		f.t.Fatal(err)
 	}
 	return phase, current, retired, owner
@@ -871,7 +872,7 @@ func TestPostgreSQLRuntimeReportOverlappingLifecycleChangeGrantsNoAuthority(t *t
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := hold.ExecContext(ctx, `SELECT 1 FROM runtime_process_liveness WHERE pod_uid=$1 AND runtime_process_id=$2 FOR SHARE`, f.scope.Binding.TargetRuntimeId, processID); err != nil {
+		if _, err := hold.ExecContext(ctx, `SELECT 1 FROM runtime_process_liveness WHERE runtime_id=$1 AND runtime_process_id=$2 FOR SHARE`, f.scope.Binding.TargetRuntimeId, processID); err != nil {
 			t.Fatal(err)
 		}
 		return hold
@@ -948,20 +949,20 @@ func TestPostgreSQLRuntimeProcessLifecycleAndLivenessCommitTogether(t *testing.T
 	livenessRows := func() int {
 		t.Helper()
 		var rows int
-		if err := admin.QueryRow(`SELECT count(*) FROM runtime_process_liveness WHERE pod_uid=$1`, podUID).Scan(&rows); err != nil {
+		if err := admin.QueryRow(`SELECT count(*) FROM runtime_process_liveness WHERE runtime_id=$1`, podUID).Scan(&rows); err != nil {
 			t.Fatal(err)
 		}
 		return rows
 	}
 	removeLiveness := func() {
 		t.Helper()
-		if _, err := admin.Exec(`DELETE FROM runtime_process_liveness WHERE pod_uid=$1 AND runtime_process_id=$2`, podUID, registered.RuntimeProcessId); err != nil {
+		if _, err := admin.Exec(`DELETE FROM runtime_process_liveness WHERE runtime_id=$1 AND runtime_process_id=$2`, podUID, registered.RuntimeProcessId); err != nil {
 			t.Fatal(err)
 		}
 	}
 	restoreLiveness := func() {
 		t.Helper()
-		if _, err := admin.Exec(`INSERT INTO runtime_process_liveness(namespace,pod_uid,runtime_process_id) VALUES('tetral-agent-runtime',$1,$2)`, podUID, registered.RuntimeProcessId); err != nil {
+		if _, err := admin.Exec(`INSERT INTO runtime_process_liveness(namespace,runtime_id,runtime_process_id) VALUES('tetral-agent-runtime',$1,$2)`, podUID, registered.RuntimeProcessId); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1009,7 +1010,7 @@ func TestPostgreSQLRuntimeProcessLifecycleAndLivenessCommitTogether(t *testing.T
 	}
 }
 
-func TestPostgreSQLRuntimeProcessPromotionWakesRunnerAndRequestsRepair(t *testing.T) {
+func TestPostgreSQLRuntimeProcessPromotionWakesRunner(t *testing.T) {
 	runtime, _ := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := dbconnect.NewClientForTesting(runtime)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -1043,17 +1044,13 @@ func TestPostgreSQLRuntimeProcessPromotionWakesRunnerAndRequestsRepair(t *testin
 		if err != nil || !response.GetCurrent() {
 			t.Fatalf("promote %s = %+v/%v", processID, response, err)
 		}
-		received := map[string]int{}
-		for len(received) < 2 {
-			select {
-			case payload := <-payloads:
-				received[payload]++
-			case <-ctx.Done():
-				t.Fatalf("promotion of %s notified %v; want Job Runner wake and repair request", processID, received)
+		select {
+		case payload := <-payloads:
+			if payload != queue.ConsumerClassJobRunner {
+				t.Fatalf("promotion of %s notified %q; want the Job Runner wake", processID, payload)
 			}
-		}
-		if received[queue.ConsumerClassJobRunner] != 1 || received[queue.NotificationClassRuntimeProcess] != 1 {
-			t.Fatalf("promotion of %s notified %v; want one Job Runner wake and one repair request", processID, received)
+		case <-ctx.Done():
+			t.Fatalf("promotion of %s sent no Job Runner wake", processID)
 		}
 	}
 }

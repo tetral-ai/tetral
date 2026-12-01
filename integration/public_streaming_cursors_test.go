@@ -13,6 +13,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/auth/authtest"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -226,10 +227,10 @@ func publicProjectionPositions(t *testing.T, f *publicProjectionFixture) map[str
 func publicProjectionForeignKey(t *testing.T, f *publicProjectionFixture) string {
 	t.Helper()
 	ws := workspace.ID(id.New("workspace_"))
-	if _, err := workspace.NewSeeder(f.db).Seed(f.callContext(t), ws, "foreign projection control"); err != nil {
+	if _, err := storagetest.SeedWorkspace(f.callContext(t), f.db, ws, "foreign projection control"); err != nil {
 		t.Fatal(err)
 	}
-	key, err := authtest.SeedIndependentKey(f.callContext(t), f.pools.OpenWorkload(t, "auth", nil), ws, fmt.Sprintf("foreign-%s", f.session))
+	key, err := authtest.SeedIndependentKey(f.callContext(t), storagetest.OpenRuntimeRoleDBWithTracer(t, f.pools, nil), ws, fmt.Sprintf("foreign-%s", f.session))
 	if err != nil {
 		t.Fatal(err)
 	}

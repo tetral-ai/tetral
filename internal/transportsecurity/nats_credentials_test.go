@@ -11,7 +11,7 @@ import (
 
 func TestNATSCredentialTrustRetirement(t *testing.T) {
 	root := transporttest.Must(transporttest.NewAuthority("nats-native"))
-	leaf := transporttest.Must(root.ValidLeaf("client.nats.test", ""))
+	leaf := transporttest.Must(root.ValidLeaf("client.nats.test"))
 	dir := t.TempDir()
 	if err := transporttest.Project(dir, "first", map[string][]byte{"ca.crt": root.PEM, "tls.crt": leaf.Certificate, "tls.key": leaf.Key}); err != nil {
 		t.Fatal(err)
@@ -33,7 +33,7 @@ func TestNATSCredentialTrustRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	otherRoot := transporttest.Must(transporttest.NewAuthority("nats-retirement"))
-	otherLeaf := transporttest.Must(otherRoot.ValidLeaf("client.nats.test", ""))
+	otherLeaf := transporttest.Must(otherRoot.ValidLeaf("client.nats.test"))
 	if err := transporttest.Project(dir, "replacement", map[string][]byte{"ca.crt": otherRoot.PEM, "tls.crt": otherLeaf.Certificate, "tls.key": otherLeaf.Key}); err != nil {
 		t.Fatal(err)
 	}

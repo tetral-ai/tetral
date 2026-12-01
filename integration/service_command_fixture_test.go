@@ -2,12 +2,6 @@ package integration
 
 import (
 	"context"
-	"database/sql"
-	"io"
-	"net"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -15,22 +9,15 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 	tetralqueue "github.com/tetral-ai/tetral/services/queue"
 
-	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
-	"github.com/tetral-ai/tetral/services/job-runner/jobrunnertest"
 )
 
-func fixtureRuntimeTargetResolver(observer *sql.DB) jobrunner.KubernetesRuntimeTargetResolver {
-	visibility := jobrunnertest.NewBindingVisibility(observer)
-	return jobrunner.KubernetesRuntimeTargetResolver{Snapshot: visibility.Snapshot, GetPod: visibility.GetPod, LoadClient: jobrunnertest.UnavailableLoadClient()}
-}
-
-func fixtureRuntimeDeliveryStore(client *dbconnect.Client, observer *sql.DB, port int) *jobrunner.PostgreSQLRuntimeDeliveryStore {
-	return jobrunner.NewPostgreSQLRuntimeDeliveryStore(client, port, fixtureRuntimeTargetResolver(observer))
+func fixtureRuntimeDeliveryStore(client *dbconnect.Client) *jobrunner.PostgreSQLRuntimeDeliveryStore {
+	return jobrunner.NewPostgreSQLRuntimeDeliveryStore(client, jobrunner.ProcessTargetResolver{})
 }
 
 func observedAttemptScope(job jobrunner.RuntimeJob, attempt jobrunner.RuntimeAttemptedBinding) *bridgev1.RuntimeScope {
@@ -39,11 +26,8 @@ func observedAttemptScope(job jobrunner.RuntimeJob, attempt jobrunner.RuntimeAtt
 
 func declareReplacementScope(t *testing.T, registrar, client *dbconnect.Client, jobs *queue.PostgreSQLQueueStore, previous *bridgev1.RuntimeScope) *bridgev1.RuntimeScope {
 	t.Helper()
-	seedFixtureRuntimeProcess(t, registrar, "tetral-agent-runtime", "pod_replacement")
-	store := jobrunner.NewJobRunnerRuntimeDeliveryStore(client, nil, jobrunner.JobRunnerConfig{AgentRuntimeGRPCPort: 9090}, func() kubernetes.BindingVisibilitySnapshot {
-		return kubernetes.NewBindingVisibilitySnapshotForTest(true, []kubernetes.BindingCandidate{{Namespace: "tetral-agent-runtime", PodName: "runtime-replacement", PodUID: "pod_replacement", PodIP: "10.255.0.10"}})
-	})
-	installFixtureRuntimeLoad(t, store)
+	seedFixtureRuntimeProcess(t, registrar, "pod_replacement")
+	store := jobrunner.NewJobRunnerRuntimeDeliveryStore(client, nil, jobrunner.JobRunnerConfig{})
 	return bindBySessionHead(t, jobs, store, previous.GetWorkspaceId(), previous.GetSessionId(), previous.GetSessionThreadId())
 }
 
@@ -88,32 +72,4 @@ func bindBySessionHead(t *testing.T, jobs *queue.PostgreSQLQueueStore, store *jo
 			t.Fatalf("no queued job of %s binds it: %v", sessionID, err)
 		}
 	}
-}
-
-func fixtureRuntimeLoadClient(t *testing.T) *http.Client {
-	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/metrics/placement" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-		_, _ = io.WriteString(w, "runtimepod_active_sessions 1\nruntimepod_session_capacity 8\nruntimepod_container_memory_usage_bytes 100\nruntimepod_container_memory_limit_bytes 1000\nruntimepod_ready 1\nruntimepod_accepting_commands 1\n")
-	}))
-	t.Cleanup(server.Close)
-	address := strings.TrimPrefix(server.URL, "http://")
-	transport := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, network, address)
-	}}
-	t.Cleanup(transport.CloseIdleConnections)
-	return &http.Client{Transport: transport}
-}
-func installFixtureRuntimeLoad(t *testing.T, store *jobrunner.PostgreSQLRuntimeDeliveryStore) {
-	t.Helper()
-	resolver, ok := store.TargetResolver.(jobrunner.KubernetesRuntimeTargetResolver)
-	if !ok {
-		t.Fatalf("fixture expected production Kubernetes target resolver, got %T", store.TargetResolver)
-	}
-	resolver.LoadClient = fixtureRuntimeLoadClient(t)
-	store.TargetResolver = resolver
 }

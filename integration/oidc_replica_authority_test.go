@@ -25,9 +25,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Unlike the mandatory actual Keycloak root, this controlled real HTTPS
-// issuer is an exact request-count oracle. Counters advance before response
-// serialization, so successful or rejected Auth responses cannot hide fetches.
 type oidcReplicaIssuer struct {
 	server      *httptest.Server
 	key         *rsa.PrivateKey
@@ -161,8 +158,8 @@ func TestOIDCReplicaAuthority(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		t.Cleanup(cancel)
 		_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-		pools := storagetest.OpenWorkloadDB(t, admin, "auth")
-		if _, err := workspace.NewSeeder(admin).Seed(ctx, workspace.DefaultID, "OIDC replicas"); err != nil {
+		pools := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+		if _, err := storagetest.SeedWorkspace(ctx, admin, workspace.DefaultID, "OIDC replicas"); err != nil {
 			t.Fatal(err)
 		}
 		issuer := newOIDCReplicaIssuer(t)
@@ -178,7 +175,7 @@ func TestOIDCReplicaAuthority(t *testing.T) {
 			t.Fatal(err)
 		}
 		binary := buildOIDCAuthCommand(ctx, t)
-		processes := []*oidcAuthProcess{startOIDCAuthProcessFromBinary(ctx, t, binary, pools.DB, privateKey, nil), startOIDCAuthProcessFromBinary(ctx, t, binary, pools.DB, privateKey, nil)}
+		processes := []*oidcAuthProcess{startOIDCAuthProcessFromBinary(ctx, t, binary, storagetest.OpenRuntimeRoleDBWithTracer(t, pools, nil), privateKey, nil), startOIDCAuthProcessFromBinary(ctx, t, binary, storagetest.OpenRuntimeRoleDBWithTracer(t, pools, nil), privateKey, nil)}
 		if processes[0].command.Process.Pid == processes[1].command.Process.Pid || processes[0].URL == processes[1].URL || processes[0].MetricsURL == processes[1].MetricsURL || processes[0].GRPCAddress == processes[1].GRPCAddress {
 			t.Fatal("replica fixture lacks two independently observed actual Auth processes")
 		}
@@ -199,8 +196,6 @@ func TestOIDCReplicaAuthority(t *testing.T) {
 		}
 		oidcAssertFrozenReplicas(ctx, t, issuer, processes, frozen, http.StatusOK, "no_op_import")
 
-		// Every Apply return is the committed barrier. Each phase starts from an
-		// admitted frozen token so a previous invalidation cannot mask another bug.
 		identity.Enabled = false
 		if _, err := policy.Apply(ctx, auth.PolicyDocument{Identities: []auth.IdentityBinding{identity}}); err != nil {
 			t.Fatal(err)
@@ -277,9 +272,6 @@ func TestOIDCReplicaAuthority(t *testing.T) {
 	})
 }
 
-// Export wiring is observable immediately; zero initial counters do not prove a
-// maintenance pass or a usage write. The pruner and usage owners supply loop
-// evidence; this checks that the actual process exports their fixed series.
 func oidcAssertActualMaintenanceExport(ctx context.Context, t *testing.T, process *oidcAuthProcess) {
 	t.Helper()
 	families := map[string][]string{

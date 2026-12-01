@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
@@ -29,7 +29,7 @@ func TestACleanupClaimIsStaleWhileAMessageWaitsInTheMailbox(t *testing.T) {
 						t.Fatalf("prepare the delivery of the next message = %+v, %v", plan, err)
 					}
 				}
-				backoff := queue.NewPostgreSQLStoreWithRetryPolicy(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "queue", nil)),
+				backoff := queue.NewPostgreSQLStoreWithRetryPolicy(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, s.workloads, nil)),
 					queue.RetryPolicy{BaseDelay: time.Hour, MaxDelay: time.Hour, RandomInt64: func(n int64) int64 { return n - 1 }})
 				retried, err := backoff.Retry(s.ctx, queue.RetryRequest{
 					WorkspaceID: leased.WorkspaceID, JobID: leased.ID, LeaseToken: leased.LeaseToken,
@@ -46,7 +46,7 @@ func TestACleanupClaimIsStaleWhileAMessageWaitsInTheMailbox(t *testing.T) {
 				t.Fatalf("the idle of the first run = %v", response)
 			}
 			s.exec(`UPDATE session_runtime_status SET cleanup_after=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND session_id=$1 AND cleanup_after IS NOT NULL`, s.sessionID)
-			scheduled, err := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "cleanup", nil)), 10).RunSchedulingPhase(s.ctx)
+			scheduled, err := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, s.workloads, nil)), 10).RunSchedulingPhase(s.ctx)
 			if err != nil || scheduled.Claimed != 1 {
 				t.Fatalf("the cleanup scheduling = %+v, %v; want one claim", scheduled, err)
 			}
@@ -81,7 +81,7 @@ func TestAClaimedCleanupSendsNothingAndSetsTheDueTimeAnewForAMessageTheAPIAccept
 		t.Fatalf("the idle of the run = %v", response)
 	}
 	s.exec(`UPDATE session_runtime_status SET cleanup_after=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND session_id=$1 AND cleanup_after IS NOT NULL`, s.sessionID)
-	scheduled, err := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "cleanup", nil)), 10).RunSchedulingPhase(s.ctx)
+	scheduled, err := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, s.workloads, nil)), 10).RunSchedulingPhase(s.ctx)
 	if err != nil || scheduled.Claimed != 1 {
 		t.Fatalf("the cleanup scheduling = %+v, %v; want one claim", scheduled, err)
 	}
@@ -122,8 +122,8 @@ func TestAClaimedCleanupSendsNothingAndSetsTheDueTimeAnewForAMessageTheAPIAccept
 }
 
 func TestTheDeletedSessionsCleanupJobRunAgainCleansNothingAndRevivesNoWork(t *testing.T) {
-	for _, pod := range []string{"the pod is reachable", "the pod is gone"} {
-		t.Run(pod, func(t *testing.T) {
+	for _, runtime := range []string{"the Runtime is current", "the Runtime is retired"} {
+		t.Run(runtime, func(t *testing.T) {
 			s := newRowsSession(t)
 			runID, _ := s.openRun(s.mainID, "hello")
 			s.waitForApprovalInOpenRun(s.mainID, runID)
@@ -147,10 +147,8 @@ func TestTheDeletedSessionsCleanupJobRunAgainCleansNothingAndRevivesNoWork(t *te
 			if deleted != 1 || s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`) != 0 {
 				t.Fatalf("after the deletion's cleanup: %d session.deleted events; want one and no binding", deleted)
 			}
-			if pod == "the pod is gone" {
-				s.runner.TargetResolver = jobrunner.KubernetesRuntimeTargetResolver{GetPod: fixtureConfirmedMissingRuntimePod, Snapshot: func() kubernetes.BindingVisibilitySnapshot {
-					return kubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
-				}}
+			if runtime == "the Runtime is retired" {
+				s.runTheRepair()
 			}
 			again, err := deliverer.DeliverRuntimeJob(s.ctx, job)
 			if err != nil {

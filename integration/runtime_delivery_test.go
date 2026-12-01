@@ -13,11 +13,11 @@ type recordingRuntimeCommandSender struct {
 	result   jobrunner.RuntimeDeliveryResult
 	results  []jobrunner.RuntimeDeliveryResult
 	err      error
-	targets  []jobrunner.RuntimePodTarget
+	targets  []jobrunner.RuntimeTarget
 	requests []proto.Message
 }
 
-func (s *recordingRuntimeCommandSender) record(target jobrunner.RuntimePodTarget, request proto.Message) (jobrunner.RuntimeDeliveryResult, error) {
+func (s *recordingRuntimeCommandSender) record(target jobrunner.RuntimeTarget, request proto.Message) (jobrunner.RuntimeDeliveryResult, error) {
 	s.targets = append(s.targets, target)
 	s.requests = append(s.requests, request)
 	if s.err != nil {
@@ -31,7 +31,7 @@ func (s *recordingRuntimeCommandSender) record(target jobrunner.RuntimePodTarget
 	return s.result, nil
 }
 
-func (s *recordingRuntimeCommandSender) AcceptInput(_ context.Context, target jobrunner.RuntimePodTarget, request *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error) {
+func (s *recordingRuntimeCommandSender) AcceptInput(_ context.Context, target jobrunner.RuntimeTarget, request *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -45,7 +45,7 @@ func (s *recordingRuntimeCommandSender) AcceptInput(_ context.Context, target jo
 	return &agentruntimev1.AcceptInputResponse{Outcome: &agentruntimev1.AcceptInputResponse_Rejected{Rejected: &agentruntimev1.AcceptInputRejected{Reason: agentruntimev1.AcceptInputFailure_ACCEPT_INPUT_FAILURE_IDENTITY_CONFLICT, Retryable: result.Retryable}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) RecoverThread(_ context.Context, target jobrunner.RuntimePodTarget, request *agentruntimev1.RecoverThreadRequest) (*agentruntimev1.RecoverThreadResponse, error) {
+func (s *recordingRuntimeCommandSender) RecoverThread(_ context.Context, target jobrunner.RuntimeTarget, request *agentruntimev1.RecoverThreadRequest) (*agentruntimev1.RecoverThreadResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -59,7 +59,7 @@ func (s *recordingRuntimeCommandSender) RecoverThread(_ context.Context, target 
 	return &agentruntimev1.RecoverThreadResponse{Outcome: &agentruntimev1.RecoverThreadResponse_Accepted{Accepted: &agentruntimev1.RecoverThreadAccepted{}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) AcceptAgentMail(_ context.Context, target jobrunner.RuntimePodTarget, request *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error) {
+func (s *recordingRuntimeCommandSender) AcceptAgentMail(_ context.Context, target jobrunner.RuntimeTarget, request *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -73,7 +73,7 @@ func (s *recordingRuntimeCommandSender) AcceptAgentMail(_ context.Context, targe
 	return &agentruntimev1.AcceptAgentMailResponse{Outcome: &agentruntimev1.AcceptAgentMailResponse_Accepted{Accepted: &agentruntimev1.AcceptAgentMailAccepted{}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) AcceptTaskNotification(_ context.Context, target jobrunner.RuntimePodTarget, request *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {
+func (s *recordingRuntimeCommandSender) AcceptTaskNotification(_ context.Context, target jobrunner.RuntimeTarget, request *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -87,7 +87,7 @@ func (s *recordingRuntimeCommandSender) AcceptTaskNotification(_ context.Context
 	return &agentruntimev1.AcceptTaskNotificationResponse{Outcome: &agentruntimev1.AcceptTaskNotificationResponse_Accepted{Accepted: &agentruntimev1.AcceptTaskNotificationAccepted{}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) AcceptNonStartingInput(_ context.Context, target jobrunner.RuntimePodTarget, request *agentruntimev1.AcceptNonStartingInputRequest) (*agentruntimev1.AcceptNonStartingInputResponse, error) {
+func (s *recordingRuntimeCommandSender) AcceptNonStartingInput(_ context.Context, target jobrunner.RuntimeTarget, request *agentruntimev1.AcceptNonStartingInputRequest) (*agentruntimev1.AcceptNonStartingInputResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -101,7 +101,7 @@ func (s *recordingRuntimeCommandSender) AcceptNonStartingInput(_ context.Context
 	return &agentruntimev1.AcceptNonStartingInputResponse{Outcome: &agentruntimev1.AcceptNonStartingInputResponse_Accepted{Accepted: &agentruntimev1.AcceptNonStartingInputAccepted{}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) Interrupt(_ context.Context, target jobrunner.RuntimePodTarget, request *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error) {
+func (s *recordingRuntimeCommandSender) Interrupt(_ context.Context, target jobrunner.RuntimeTarget, request *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -115,7 +115,7 @@ func (s *recordingRuntimeCommandSender) Interrupt(_ context.Context, target jobr
 	return &agentruntimev1.InterruptResponse{Outcome: &agentruntimev1.InterruptResponse_Accepted{Accepted: &agentruntimev1.InterruptAccepted{}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) ResolveToolConfirmation(_ context.Context, target jobrunner.RuntimePodTarget, request *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error) {
+func (s *recordingRuntimeCommandSender) ResolveToolConfirmation(_ context.Context, target jobrunner.RuntimeTarget, request *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -129,7 +129,7 @@ func (s *recordingRuntimeCommandSender) ResolveToolConfirmation(_ context.Contex
 	return &agentruntimev1.ResolveToolConfirmationResponse{Outcome: &agentruntimev1.ResolveToolConfirmationResponse_Accepted{Accepted: &agentruntimev1.ResolveToolConfirmationAccepted{}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) ApplyRuntimeConfig(_ context.Context, target jobrunner.RuntimePodTarget, request *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
+func (s *recordingRuntimeCommandSender) ApplyRuntimeConfig(_ context.Context, target jobrunner.RuntimeTarget, request *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -143,7 +143,7 @@ func (s *recordingRuntimeCommandSender) ApplyRuntimeConfig(_ context.Context, ta
 	return &agentruntimev1.ApplyRuntimeConfigResponse{Outcome: &agentruntimev1.ApplyRuntimeConfigResponse_Applied{Applied: &agentruntimev1.ApplyRuntimeConfigApplied{}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) CleanupSession(_ context.Context, target jobrunner.RuntimePodTarget, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
+func (s *recordingRuntimeCommandSender) CleanupSession(_ context.Context, target jobrunner.RuntimeTarget, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err

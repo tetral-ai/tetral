@@ -11,12 +11,13 @@ import (
 
 	"github.com/tetral-ai/tetral/integration/enginetest"
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/auth/authtest"
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-const testAPIKey = "test-api-key-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" //nolint:gosec // G101: synthetic test bootstrap key
+const testAPIKey = "test-api-key-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" //nolint:gosec
 
 func defaultWorkspaceContext() context.Context {
 	return workspace.WithContext(context.Background(), workspace.Workspace{ID: workspace.DefaultID})
@@ -80,9 +81,8 @@ func assertErrorRequestID(t *testing.T, recorder *httptest.ResponseRecorder) {
 func newTestDBFromStorage(t *testing.T) *sql.DB {
 	t.Helper()
 	db := storagetest.NewPostgreSQLDB(t)
-	store := auth.NewAPIKeyStore(db)
-	if err := auth.RefreshBootstrap(defaultWorkspaceContext(), store, workspace.DefaultID, testAPIKey); err != nil {
-		t.Fatalf("seed bootstrap key: %v", err)
+	if _, err := authtest.SeedKey(defaultWorkspaceContext(), db, workspace.DefaultID, "test", testAPIKey); err != nil {
+		t.Fatalf("seed the test key: %v", err)
 	}
 	return db
 }
@@ -91,7 +91,7 @@ func newAuthenticatedRouter(t *testing.T, sessionHandler *httpapi.SessionHandler
 	t.Helper()
 	authDB := newTestDBFromStorage(t)
 	allOptions := []httpapi.RouterOption{
-		httpapi.WithAuthenticator(auth.AuthenticatorFunc(auth.NewAuthorityResolver(authDB, "", nil).AuthenticateKey)),
+		httpapi.WithAuthenticator(auth.AuthenticatorFunc(auth.NewAuthorityResolver(authDB, nil).AuthenticateKey)),
 	}
 	allOptions = append(allOptions, options...)
 	return newRouter(t, sessionHandler, allOptions...)

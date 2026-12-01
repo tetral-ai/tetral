@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/auth/authtest"
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	internaleventstream "github.com/tetral-ai/tetral/internal/eventstream"
@@ -21,7 +23,7 @@ import (
 	eventstream "github.com/tetral-ai/tetral/services/event-stream"
 )
 
-func startContentPublicEdge(t *testing.T, pools *storagetest.WorkloadDB, objects blob.BlobStore) (string, string) {
+func startContentPublicEdge(t *testing.T, pools *sql.DB, objects blob.BlobStore) (string, string) {
 	return startContentPublicEdgeWithEvents(t, pools, objects, contentEventsRouter(t))
 }
 
@@ -39,12 +41,12 @@ type publicEdgeSettings struct {
 	renderedBytes      int
 }
 
-func startContentPublicEdgeWithEvents(t *testing.T, pools *storagetest.WorkloadDB, objects blob.BlobStore, eventsFactory func(*internaleventstream.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler) (string, string) {
+func startContentPublicEdgeWithEvents(t *testing.T, pools *sql.DB, objects blob.BlobStore, eventsFactory func(*internaleventstream.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler) (string, string) {
 	t.Helper()
 	return startConfiguredPublicEdge(t, pools, objects, publicEdgeSettings{}, eventsFactory)
 }
 
-func startConfiguredPublicEdge(t *testing.T, pools *storagetest.WorkloadDB, objects blob.BlobStore, settings publicEdgeSettings, eventsFactory func(*internaleventstream.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler) (string, string) {
+func startConfiguredPublicEdge(t *testing.T, pools *sql.DB, objects blob.BlobStore, settings publicEdgeSettings, eventsFactory func(*internaleventstream.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler) (string, string) {
 	t.Helper()
 	if settings.attachmentLifetime == 0 {
 		settings.attachmentLifetime = time.Hour
@@ -61,18 +63,21 @@ func startConfiguredPublicEdge(t *testing.T, pools *storagetest.WorkloadDB, obje
 	if err != nil {
 		t.Fatal(err)
 	}
-	bootstrapKey := strings.Repeat("b", auth.MinBootstrapKeyBytes)
+	operatorKey := auth.TokenPrefix + strings.Repeat("b", 43)
 	ctx := context.Background()
-	authPool := pools.OpenWorkload(t, "auth", nil)
+	authPool := storagetest.OpenRuntimeRoleDBWithTracer(t, pools, nil)
+	if _, err := authtest.SeedKey(ctx, authPool, workspace.DefaultID, "operator", operatorKey); err != nil {
+		t.Fatal(err)
+	}
 	authRouter, err := tetralauth.BuildRouter(ctx, tetralauth.RouterBuildConfig{RawDatabase: authPool, Config: tetralauth.Config{
-		BootstrapAPIKey: bootstrapKey, BootstrapWorkspaceID: workspace.DefaultID, InternalPrincipalPrivateKeyB64: privateKey, InternalPrincipalTTL: time.Minute,
+		InternalPrincipalPrivateKeyB64: privateKey, InternalPrincipalTTL: time.Minute,
 	}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	authServer := httptest.NewServer(authRouter)
 	t.Cleanup(authServer.Close)
-	apiPool := pools.OpenWorkload(t, "api", nil)
+	apiPool := storagetest.OpenRuntimeRoleDBWithTracer(t, pools, nil)
 	dataDirectory := t.TempDir()
 	if err := os.Chmod(dataDirectory, 0700); err != nil {
 		t.Fatal(err)
@@ -93,7 +98,7 @@ func startConfiguredPublicEdge(t *testing.T, pools *storagetest.WorkloadDB, obje
 	if settings.renderedBytes > 0 {
 		readerOptions = append(readerOptions, internaleventstream.WithRenderedBytes(settings.renderedBytes))
 	}
-	reader := internaleventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(pools.OpenWorkload(t, "event_stream", nil)), readerOptions...)
+	reader := internaleventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, pools, nil)), readerOptions...)
 	events := httptest.NewServer(eventsFactory(reader, verifier, signer.PublicKeyBase64()))
 	t.Cleanup(events.Close)
 	edge, err := newPublicEdge(authServer.URL, apiServer.URL, events.URL, startEdgeAuthorization(t, authPool, signer, time.Minute))
@@ -102,5 +107,5 @@ func startConfiguredPublicEdge(t *testing.T, pools *storagetest.WorkloadDB, obje
 	}
 	server := httptest.NewServer(edge)
 	t.Cleanup(server.Close)
-	return server.URL, mintPublicEdgeAPIKey(t, server.URL, bootstrapKey)
+	return server.URL, mintPublicEdgeAPIKey(t, server.URL, operatorKey)
 }

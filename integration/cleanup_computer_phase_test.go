@@ -16,20 +16,18 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workload"
 	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
 )
 
-// computerPhase is Cleanup's computer phase as the installed Cleanup role,
-// with a claim timeout of 2 minutes and a pending expiry of 3 minutes read
-// from its environment, logging to logs; tracer, when set, sees its queries.
 func (f *machineTools) computerPhase(logs *lockedBuffer, tracer pgx.QueryTracer) tetralcleanup.ComputerPhase {
 	f.t.Helper()
-	cfg, err := tetralcleanup.ConfigFromEnv(identityEnv{tetralcleanup.EnvRequestClaimTimeout: "2m", tetralcleanup.EnvRequestPendingExpiry: "3m"})
+	cfg, err := tetralcleanup.ConfigFromEnv(mapEnv{tetralcleanup.EnvRequestClaimTimeout: "2m", tetralcleanup.EnvRequestPendingExpiry: "3m"})
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return tetralcleanup.ComputerPhase{Client: dbconnect.NewClientForTesting(f.workloads.OpenWorkload(f.t, "cleanup", tracer)),
+	return tetralcleanup.ComputerPhase{Client: dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(f.t, f.workloads, tracer)),
 		ClaimTimeout: cfg.RequestClaimTimeout, PendingExpiry: cfg.RequestPendingExpiry, Logger: workload.NewLogger(logs, "cleanup", "test", "unit")}
 }
 
@@ -42,7 +40,6 @@ func (f *machineTools) runPhase(phase tetralcleanup.ComputerPhase) tetralcleanup
 	return result
 }
 
-// instanceRead is the instance as a Controller reads it.
 func (f *machineTools) instanceRead(instanceID string) map[string]any {
 	f.t.Helper()
 	status, data := f.controller(http.MethodGet, "/v1/instances/"+instanceID, "")
@@ -53,8 +50,6 @@ func (f *machineTools) instanceRead(instanceID string) map[string]any {
 	return object
 }
 
-// connectionState is the state of the instance's connection as the instance
-// read serves it.
 func (f *machineTools) connectionState(instanceID string) string {
 	f.t.Helper()
 	connection, _ := f.instanceRead(instanceID)["connection"].(map[string]any)
@@ -64,7 +59,6 @@ func (f *machineTools) connectionState(instanceID string) string {
 	return connection["state"].(string)
 }
 
-// computerRead is the Session's computer as a developer reads it.
 func (s *toolSession) computerRead(computerID string) map[string]any {
 	s.f.t.Helper()
 	status, data := s.f.developer(http.MethodGet, "/v1/sessions/"+s.id+"/computers/"+computerID, "")
@@ -75,8 +69,6 @@ func (s *toolSession) computerRead(computerID string) map[string]any {
 	return object
 }
 
-// rowVersions fingerprints every row the end of a connection writes, so a
-// run that writes nothing leaves it unchanged.
 func (f *machineTools) rowVersions() string {
 	f.t.Helper()
 	return f.row(`SELECT concat_ws('|',
@@ -91,14 +83,6 @@ func (f *machineTools) rowVersions() string {
 		(SELECT string_agg(xmin::text, ',' ORDER BY id) FROM computer_requests)) AS versions`)["versions"].(string)
 }
 
-// A connection that ends, at its lease's expiry through a Cleanup run, at
-// the CLI's disconnect or at its credential's revocation, with an issued and
-// unreported tool.execute and a
-// call waiting for a withheld preparation report: its instance reads
-// offline, its bindings are invalid and their computers waiting, the first
-// call settles "computer offline, result unknown" and the second ends not
-// executed with "computer offline", and neither Session gets an error. A
-// Cleanup run after the end changes nothing.
 func TestAnEndedConnectionEndsItsCalls(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -177,12 +161,6 @@ func TestAnEndedConnectionEndsItsCalls(t *testing.T) {
 	}
 }
 
-// A command whose call settled on its running report is running when its
-// connection's lease passes: one run ends it unknown_outcome with one
-// task_notification and one runtime_input job for the calling thread, its
-// terminal report afterwards gets 409 stale_connection and changes nothing,
-// and a second run writes nothing. The notification of a command whose
-// calling thread is closed is born parked, with no job.
 func TestTheComputerPhaseEndsARunningCommandOnce(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -246,9 +224,6 @@ func TestTheComputerPhaseEndsARunningCommandOnce(t *testing.T) {
 	}
 }
 
-// renewAfterDiscovery renews a connection's lease once the connection
-// discovery has returned, as a heartbeat accepted between discovery and
-// handling does.
 type renewAfterDiscovery struct {
 	f            *machineTools
 	connectionID string
@@ -272,9 +247,6 @@ func (r *renewAfterDiscovery) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, da
 	}
 }
 
-// A connection whose ready never arrived reads registering, past its lease
-// as before it, until a run ends it, and then reads offline; a connection
-// whose lease was renewed after discovery found it is left online.
 func TestTheComputerPhaseEndsAConnectionNeverReadyAndKeepsARenewedOne(t *testing.T) {
 	f := newMachineTools(t)
 	silent := f.userInstance("silent")
@@ -298,10 +270,6 @@ func TestTheComputerPhaseEndsAConnectionNeverReadyAndKeepsARenewedOne(t *testing
 	}
 }
 
-// A new request's claim 2 minutes old with no CLI returns to pending in one
-// run: its instance becomes unused and its credential is revoked with cause
-// new_claim_returned, audited with Engine's Cleanup as the actor; a claim
-// 1 minute 59 seconds old is untouched.
 func TestTheComputerPhaseReturnsTimedOutClaims(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -331,8 +299,6 @@ func TestTheComputerPhaseReturnsTimedOutClaims(t *testing.T) {
 	}
 }
 
-// A claim whose CLI was refused at ready returns to pending with its
-// instance unused after the run that follows its claim timeout.
 func TestTheComputerPhaseReturnsAClaimRefusedAtReady(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -358,8 +324,6 @@ func TestTheComputerPhaseReturnsAClaimRefusedAtReady(t *testing.T) {
 	requireReturned(t, f, requestID, claim)
 }
 
-// requireReturned checks that requestID is pending again, the claim's
-// instance unused and its credential revoked with cause new_claim_returned.
 func requireReturned(t *testing.T, f *machineTools, requestID string, claim claimed) {
 	t.Helper()
 	if state := f.row(`SELECT state FROM computer_requests WHERE id=$1`, requestID)["state"]; state != "pending" {
@@ -374,12 +338,6 @@ func requireReturned(t *testing.T, f *machineTools, requestID string, claim clai
 	}
 }
 
-// A new request pending for 3 minutes expires in one run: it is counted once
-// as pending_expired in the run's one controller_requests.expired record and
-// in cleanup_controller_requests_expired_total, the call waiting on it ends
-// not executed with "No machine could be provided for the computer.", the
-// Session gets no error, and the next call records a new request. One
-// pending for 2 minutes 59 seconds is untouched.
 func TestTheComputerPhaseExpiresOverduePendingRequests(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -431,11 +389,6 @@ func TestTheComputerPhaseExpiresOverduePendingRequests(t *testing.T) {
 	}
 }
 
-// A wake request that fails or expires ends the call waiting on it not
-// executed with machine_not_started and changes nothing else: the computer
-// keeps its instance, the instance stays without a connection and in use, and
-// the Session gets no machine message, no replacement and no error. Each
-// next call records a new wake request of the same instance.
 func TestAnEndedWakeRequestKeepsTheComputersInstance(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -491,7 +444,6 @@ func TestAnEndedWakeRequestKeepsTheComputersInstance(t *testing.T) {
 	wake("next")
 }
 
-// diagnosticRecords returns the JSON records of event in logs.
 func diagnosticRecords(t *testing.T, logs *lockedBuffer, event string) []map[string]any {
 	t.Helper()
 	var records []map[string]any

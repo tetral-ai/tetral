@@ -17,14 +17,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workload/workloadtest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// usageClock is the recorder's local monotonic scheduling clock under test.
 type usageClock struct {
 	mu  sync.Mutex
 	now time.Time
@@ -42,9 +40,6 @@ func (c *usageClock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// testUsageRecorder returns an unstarted recorder with a controlled clock.
-// Tests run its tick body, flush, directly; lifecycle tests start the actual
-// worker loop with a fake tick channel instead.
 func testUsageRecorder(db *sql.DB, logger *slog.Logger) (*APIKeyUsageRecorder, *usageClock) {
 	clock := &usageClock{now: time.Now()}
 	r := NewAPIKeyUsageRecorder(db, logger)
@@ -80,9 +75,6 @@ func keyUsage(t *testing.T, admin *sql.DB, id string) keyUsageRow {
 	return row
 }
 
-// sqlPause holds the first pool statement starting with match, before it is
-// sent or after it completes. Unless honor is set, the pause outlives the
-// statement's own deadline, so a transaction can be held deliberately.
 type sqlPause struct {
 	match   string
 	end     bool
@@ -130,7 +122,6 @@ func (p *sqlPause) hold(ctx context.Context, conn *pgx.Conn) {
 	<-p.release
 }
 
-// sqlTrace records every statement sent on its pool and applies its pauses.
 type sqlTrace struct {
 	pauses     []*sqlPause
 	mu         sync.Mutex
@@ -186,7 +177,6 @@ func (s *sqlTrace) all() []string {
 	return append([]string(nil), s.statements...)
 }
 
-// sent counts statements other than driver liveness probes.
 func (s *sqlTrace) sent() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -254,7 +244,7 @@ func TestAPIKeyUsageWorkerAndAdmissionContention(t *testing.T) {
 			t.Fatal(err)
 		}
 		r, _ := testUsageRecorder(store.db, nil)
-		if _, err := NewAuthorityResolver(store.db, workspace.DefaultID, r).AuthenticateKey(ctx, key.APIKey); err != nil {
+		if _, err := NewAuthorityResolver(store.db, r).AuthenticateKey(ctx, key.APIKey); err != nil {
 			t.Fatal(err)
 		}
 		paused, release := make(chan struct{}), make(chan struct{})
@@ -272,7 +262,7 @@ func TestAPIKeyUsageWorkerAndAdmissionContention(t *testing.T) {
 		<-paused
 		admission, stop := context.WithTimeout(ctx, 2*time.Second)
 		defer stop()
-		if _, err := NewAuthorityResolver(store.db, workspace.DefaultID, nil).AuthenticateKey(admission, key.APIKey); err != nil {
+		if _, err := NewAuthorityResolver(store.db, nil).AuthenticateKey(admission, key.APIKey); err != nil {
 			t.Fatalf("admission waited on a worker that had not begun its transaction: %T", err)
 		}
 		close(release)
@@ -296,17 +286,17 @@ func TestAPIKeyUsageWorkerAndAdmissionContention(t *testing.T) {
 		update := newSQLPause(usageUpdatePrefix, true, false)
 		pool := storagetest.OpenRuntimeRoleDBWithTracer(t, store.db, newSQLTrace(t, update))
 		r, _ := testUsageRecorder(pool, nil)
-		if _, err := NewAuthorityResolver(pool, workspace.DefaultID, r).AuthenticateKey(ctx, busy.APIKey); err != nil {
+		if _, err := NewAuthorityResolver(pool, r).AuthenticateKey(ctx, busy.APIKey); err != nil {
 			t.Fatal(err)
 		}
 		flushed := make(chan struct{})
 		go func() { defer close(flushed); r.flush(ctx) }()
 		t.Cleanup(func() { update.resume(); <-flushed })
 		worker := update.wait(ctx, t)
-		// The worker owns one pooled connection and the other key's row lock.
+
 		admission, stop := context.WithTimeout(ctx, 2*time.Second)
 		defer stop()
-		if _, err := NewAuthorityResolver(pool, workspace.DefaultID, nil).AuthenticateKey(admission, other.APIKey); err != nil {
+		if _, err := NewAuthorityResolver(pool, nil).AuthenticateKey(admission, other.APIKey); err != nil {
 			t.Fatalf("unrelated admission waited on the worker transaction: %T", err)
 		}
 		var blocked int
@@ -326,7 +316,7 @@ func TestAPIKeyUsageWorkerAndAdmissionContention(t *testing.T) {
 		pool := storagetest.OpenRuntimeRoleDBWithTracer(t, store.db, newSQLTrace(t, update))
 		var logs bytes.Buffer
 		r, _ := testUsageRecorder(pool, workloadtest.Logger(t, &logs, "auth", "../../services/auth/observability.json"))
-		if _, err := NewAuthorityResolver(pool, workspace.DefaultID, r).AuthenticateKey(ctx, key.APIKey); err != nil {
+		if _, err := NewAuthorityResolver(pool, r).AuthenticateKey(ctx, key.APIKey); err != nil {
 			t.Fatal(err)
 		}
 		flushed := make(chan struct{})
@@ -335,13 +325,11 @@ func TestAPIKeyUsageWorkerAndAdmissionContention(t *testing.T) {
 		worker := update.wait(ctx, t)
 		admitted := make(chan error, 1)
 		go func() {
-			_, err := NewAuthorityResolver(store.db, workspace.DefaultID, nil).AuthenticateKey(ctx, key.APIKey)
+			_, err := NewAuthorityResolver(store.db, nil).AuthenticateKey(ctx, key.APIKey)
 			admitted <- err
 		}()
 		awaitAuthorityBlock(ctx, t, admin, int(worker.pid))
-		// The worker's 100 ms transaction deadline expires while it holds the
-		// updated row. The real driver then fails commit, closes the connection
-		// and PostgreSQL rolls back, releasing the admission's share lock wait.
+
 		select {
 		case <-worker.ctx.Done():
 		case <-ctx.Done():
@@ -370,11 +358,7 @@ func TestAPIKeyUsageWorkerAndAdmissionContention(t *testing.T) {
 		if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
 			t.Fatalf("expected exactly one failure warning: %v", err)
 		}
-		// The cause is the expired deadline as the commit reports it: the
-		// context's error, in database/sql's words or, when database/sql checks
-		// before the expiry has reached the transaction's own context, in pgx's;
-		// or, when database/sql's own rollback at the deadline ran first, the
-		// transaction it ended.
+
 		cause, _ := record["error.message"].(string)
 		if record["msg"] != "auth.api_key_usage.failed" || record["failed.count"] != float64(1) ||
 			!strings.HasSuffix(cause, context.DeadlineExceeded.Error()) && cause != sql.ErrTxDone.Error() {
@@ -394,7 +378,7 @@ func TestAPIKeyUsageWorkerAndAdmissionContention(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := NewAuthorityResolver(store.db, workspace.DefaultID, r).AuthenticateKey(ctx, key.APIKey); err != nil {
+			if _, err := NewAuthorityResolver(store.db, r).AuthenticateKey(ctx, key.APIKey); err != nil {
 				t.Fatal(err)
 			}
 			keys = append(keys, key.ID)
@@ -407,9 +391,7 @@ func TestAPIKeyUsageWorkerAndAdmissionContention(t *testing.T) {
 		if err := conn.Close(); err != nil {
 			t.Fatal(err)
 		}
-		// Each attempt gives up at its own 100 ms transaction deadline, so all
-		// three fail as database drops inside the one-second batch; waiting for
-		// the batch deadline instead would leave the later two as deadline drops.
+
 		requireUsageCounters(t, r, map[string]uint64{"database": 3})
 		for _, id := range keys {
 			if keyUsage(t, admin, id).lastUsed.Valid {
@@ -449,7 +431,7 @@ func TestAPIKeyUsageWorkerAndAdmissionContention(t *testing.T) {
 		defer stopApp()
 		r.Start(app)
 		t.Cleanup(r.Close)
-		resolver := NewAuthorityResolver(store.db, workspace.DefaultID, r)
+		resolver := NewAuthorityResolver(store.db, r)
 		request, endRequest := context.WithCancel(ctx)
 		if _, err := resolver.AuthenticateKey(request, first.APIKey); err != nil {
 			t.Fatal(err)
@@ -464,7 +446,7 @@ func TestAPIKeyUsageWorkerAndAdmissionContention(t *testing.T) {
 		pauseBatch.Store(true)
 		ticks <- time.Now()
 		batch := <-paused
-		// The first tick has returned; it warns only for an unconfirmed write.
+
 		if strings.Count(logs.String(), `"failed.count":1`) != int(r.droppedUnconfirmed.Load()) {
 			t.Fatalf("first tick warning=%s counters=%v", logs.String(), usageCounters(r))
 		}
@@ -478,8 +460,7 @@ func TestAPIKeyUsageWorkerAndAdmissionContention(t *testing.T) {
 		if !errors.Is(batch.Err(), context.Canceled) {
 			t.Fatalf("worker batch ended by %v, not application cancellation", batch.Err())
 		}
-		// Application cancellation alone ends the worker and closes submissions,
-		// before any explicit Close.
+
 		<-r.done
 		if keyUsage(t, admin, second.ID).lastUsed.Valid {
 			t.Fatal("application cancellation did not cancel the submitted sample")
@@ -507,7 +488,7 @@ func TestAPIKeyUsageSamplesByDatabaseObservationAcrossRecorders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Two replicas: independent recorders and pools of the actual Auth role.
+
 	first, firstClock := testUsageRecorder(store.db, nil)
 	second, secondClock := testUsageRecorder(storagetest.OpenRuntimeRoleDBWithTracer(t, store.db, nil), nil)
 	base := dbClock(t, admin).Truncate(time.Microsecond)
@@ -543,115 +524,6 @@ func TestAPIKeyUsageSamplesByDatabaseObservationAcrossRecorders(t *testing.T) {
 	}
 	if usageMatched(first) != 3 || usageMatched(second) != 0 {
 		t.Fatalf("matched rows first=%v second=%v", usageCounters(first), usageCounters(second))
-	}
-}
-
-func TestAPIKeyUsageGenerationFencesCredentialInstances(t *testing.T) {
-	admin, _, store, _ := authorityFixture(t)
-	ctx := context.Background()
-	rawA, err := GenerateAPIKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	rawB, err := GenerateAPIKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.UpsertBootstrap(ctx, workspace.DefaultID, rawA); err != nil {
-		t.Fatal(err)
-	}
-	var keyID string
-	if err := admin.QueryRow(`SELECT id FROM api_keys WHERE key_kind='bootstrap'`).Scan(&keyID); err != nil {
-		t.Fatal(err)
-	}
-	r, clock := testUsageRecorder(store.db, nil)
-	resolver := NewAuthorityResolver(store.db, workspace.DefaultID, r)
-	admit := func() {
-		t.Helper()
-		if _, err := resolver.AuthenticateKey(ctx, rawA); err != nil {
-			t.Fatal(err)
-		}
-	}
-	requireRow := func(generation int64, used bool) keyUsageRow {
-		t.Helper()
-		row := keyUsage(t, admin, keyID)
-		if row.generation != generation || row.lastUsed.Valid != used {
-			t.Fatalf("bootstrap row generation=%d used=%t want generation=%d used=%t", row.generation, row.lastUsed.Valid, generation, used)
-		}
-		return row
-	}
-
-	admit() // captured under generation 1, then delayed
-	for _, raw := range []string{rawB, rawA} {
-		if err := store.UpsertBootstrap(ctx, workspace.DefaultID, raw); err != nil {
-			t.Fatal(err)
-		}
-	}
-	requireRow(3, false)
-	r.flush(ctx)
-	requireRow(3, false)
-	admit()
-	r.flush(ctx)
-	written := requireRow(3, true)
-	if err := store.UpsertBootstrap(ctx, workspace.DefaultID, rawA); err != nil {
-		t.Fatal(err)
-	}
-	if row := requireRow(3, true); !row.lastUsed.Time.Equal(written.lastUsed.Time) {
-		t.Fatal("same active bootstrap refresh reset usage")
-	}
-
-	admit() // a newer generation-3 sample, delayed across revoke and reactivation
-	if err := store.RevokeForWorkspace(ctx, workspace.DefaultID, keyID); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.UpsertBootstrap(ctx, workspace.DefaultID, rawA); err != nil {
-		t.Fatal(err)
-	}
-	requireRow(5, false)
-	clock.Advance(apiKeyUsageSuppression)
-	r.flush(ctx)
-	requireRow(5, false)
-	if usageMatched(r) != 1 {
-		t.Fatalf("stale generations matched rows: %v", usageCounters(r))
-	}
-	admit()
-	r.flush(ctx)
-	current := requireRow(5, true)
-
-	// Only the exact workspace, ID, digest and generation can update the row,
-	// even with an observation well past the sampling interval.
-	if _, err := workspace.NewSeeder(admin).Seed(ctx, "ws_usage_foreign", "foreign"); err != nil {
-		t.Fatal(err)
-	}
-	later := current.lastUsed.Time.Add(time.Hour)
-	for _, identity := range []apiKeyUsageIdentity{
-		usageIdentity("ws_usage_foreign", keyID, rawA, 5),
-		usageIdentity(workspace.DefaultID, keyID, rawB, 5),
-		usageIdentity(workspace.DefaultID, "ak_usage_missing", rawA, 5),
-		usageIdentity(workspace.DefaultID, keyID, rawA, 4),
-	} {
-		r.submit(apiKeyUsageObservation{identity: identity, observedAt: later})
-	}
-	r.flush(ctx)
-	if row := requireRow(5, true); !row.lastUsed.Time.Equal(current.lastUsed.Time) || usageMatched(r) != 2 {
-		t.Fatal("a sample for another workspace, digest, key or generation updated the row")
-	}
-
-	// Callers cannot choose a generation, and exhaustion rejects the change.
-	if _, err := admin.Exec(`UPDATE api_keys SET usage_generation=1,name=name WHERE id=$1`, keyID); err != nil {
-		t.Fatal(err)
-	}
-	requireRow(5, true)
-	if _, err := admin.Exec(`INSERT INTO api_keys(id,workspace_id,name,key_prefix,key_digest,key_kind,authority_kind,created_at,usage_generation) VALUES('ak_usage_exhausted',$1,'exhausted generation','fixture',$2,'standard','independent_key',clock_timestamp(),9223372036854775807)`, string(workspace.DefaultID), DigestAPIKey("test-only-exhausted-generation")); err != nil {
-		t.Fatal(err)
-	}
-	var pgErr *pgconn.PgError
-	if err := store.RevokeForWorkspace(ctx, workspace.DefaultID, "ak_usage_exhausted"); !errors.As(err, &pgErr) || pgErr.Code != "22003" {
-		t.Fatalf("exhausted generation revoke: %v", err)
-	}
-	var revoked bool
-	if err := admin.QueryRow(`SELECT revoked_at IS NOT NULL FROM api_keys WHERE id='ak_usage_exhausted'`).Scan(&revoked); err != nil || revoked {
-		t.Fatal("generation overflow did not reject the revoke")
 	}
 }
 
@@ -730,8 +602,7 @@ func TestAPIKeyUsageRecorderBounds(t *testing.T) {
 		at := time.Now()
 		ids := make([]apiKeyUsageIdentity, apiKeyUsageBatchSize+2)
 		for i := range ids {
-			// The fake clock does not move, so every identity becomes eligible at
-			// the same instant and only insertion order separates them.
+
 			ids[i] = usageIdentity(workspace.DefaultID, fmt.Sprintf("ak_tie_%03d", i), "raw", 1)
 			r.submit(apiKeyUsageObservation{identity: ids[i], observedAt: at})
 		}
@@ -818,7 +689,7 @@ func TestAPIKeyUsageRecorderBounds(t *testing.T) {
 		trace := newSQLTrace(t)
 		var logs bytes.Buffer
 		r, clock := testUsageRecorder(storagetest.OpenRuntimeRoleDBWithTracer(t, store.db, trace), workloadtest.Logger(t, &logs, "auth", "../../services/auth/observability.json"))
-		resolver := NewAuthorityResolver(store.db, workspace.DefaultID, r)
+		resolver := NewAuthorityResolver(store.db, r)
 		if _, err := resolver.AuthenticateKey(ctx, key.APIKey); err != nil {
 			t.Fatal(err)
 		}
@@ -836,8 +707,7 @@ func TestAPIKeyUsageRecorderBounds(t *testing.T) {
 		if trace.count(usageUpdatePrefix) != 1 || keyUsage(t, admin, key.ID).lastUsed.Valid {
 			t.Fatal("failed identity retried inside its five-minute suppression")
 		}
-		// The failed write closed the pool's only connection; dial now, outside
-		// the next write's 100 ms deadline.
+
 		if err := r.db.PingContext(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -850,7 +720,7 @@ func TestAPIKeyUsageRecorderBounds(t *testing.T) {
 		if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
 			t.Fatalf("expected exactly one failure warning: %v", err)
 		}
-		// The write waited on the held row past its deadline.
+
 		if record["msg"] != "auth.api_key_usage.failed" || record["failed.count"] != float64(1) || record["error.class"] != "dependency_unavailable" ||
 			record["error.message"] != "timeout: context deadline exceeded" {
 			t.Fatalf("failure warning=%v", record)

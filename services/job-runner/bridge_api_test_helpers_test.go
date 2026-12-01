@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"testing"
 	"time"
 
@@ -144,30 +143,21 @@ func bridgeAcceptedMessageDeliveryPayload(t *testing.T, runtime *sql.DB, workspa
 
 func seedBridgeAPIRuntimeBinding(t *testing.T, db *sql.DB, workspaceID string, sessionID string, bindingID string, generation int64, podUID string) {
 	t.Helper()
-	processIdentity := runtimecontrol.ProcessIdentity{Namespace: "tetral-agent-runtime", PodUID: podUID, ID: "process_" + podUID}
-	registered, err := runtimecontrol.RegisterProcess(context.Background(), dbconnect.NewClientForTesting(db), processIdentity)
+	processIdentity := runtimecontrol.ProcessIdentity{RuntimeID: podUID, ID: "process_" + podUID}
+	registered, err := runtimecontrol.RegisterProcess(context.Background(), dbconnect.NewClientForTesting(db), processIdentity, runtimecontrol.Registration{Address: "127.0.0.1:1", Capacity: 64})
 	if err != nil {
 		t.Fatalf("register fixture Runtime process: %v", err)
 	}
-	if _, _, err := runtimecontrol.ReportProcess(context.Background(), dbconnect.NewClientForTesting(db), processIdentity, registered.RegistrationReceipt, runtimecontrol.ProcessAccepting); err != nil {
+	if _, _, err := runtimecontrol.ReportProcess(context.Background(), dbconnect.NewClientForTesting(db), processIdentity, registered.RegistrationReceipt, runtimecontrol.ProcessAccepting, runtimecontrol.DefaultAuthority()); err != nil {
 		t.Fatalf("promote fixture Runtime process: %v", err)
 	}
 
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_runtime_bindings (
-			workspace_id, session_id, binding_id, binding_generation, agent_runtime_namespace,
-			agent_runtime_pod_name, agent_runtime_pod_uid, agent_runtime_pod_ip, runtime_process_id, bound_at, updated_at
-		) VALUES ($1, $2, $3, $4, 'tetral-agent-runtime', 'runtime-pod-0', $5, '10.0.0.10', $6, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+			workspace_id, session_id, binding_id, binding_generation, runtime_id, runtime_process_id, bound_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
 		workspaceID, sessionID, bindingID, generation, podUID, processIdentity.ID); err != nil {
 		t.Fatalf("seed runtime binding: %v", err)
-	}
-}
-
-func assertRuntimePodLostRetryableError(t *testing.T, err error, kind string) {
-	t.Helper()
-	var prepareErr runtimecontrol.PreparationError
-	if !errors.As(err, &prepareErr) || prepareErr.Kind != kind || !prepareErr.Retryable {
-		t.Fatalf("repair error = %#v; want retryable %q", err, kind)
 	}
 }
 
@@ -303,15 +293,6 @@ func leasedRuntimeInputJob(t *testing.T, db *sql.DB, job RuntimeJob) RuntimeJob 
 		t.Fatalf("enqueue the job of %s: %v", job.RuntimeInputID, err)
 	}
 	return leasedQueueJob(t, db, request.DedupeKey)
-}
-
-func leasedLossRepairJob(t *testing.T, db *sql.DB, sessionID string) RuntimeJob {
-	t.Helper()
-	return leasedRuntimeInputJob(t, db, RuntimeJob{
-		WorkspaceID: "default", SessionID: sessionID, SessionThreadID: "thr_repair_" + sessionID,
-		RuntimeInputID: "rin_repair_" + sessionID, InputKind: "messages", SequenceFrom: 1, SequenceTo: 1,
-		EventIDs: []string{"evt_repair_" + sessionID},
-	})
 }
 
 func leasedQueueJob(t *testing.T, db *sql.DB, dedupeKey string) RuntimeJob {

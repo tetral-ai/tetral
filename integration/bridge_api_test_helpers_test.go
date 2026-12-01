@@ -281,13 +281,12 @@ func bridgeAPIChildFinishIdleFailureRequest(suffix string) *bridgev1.FinishIdleR
 
 func seedBridgeAPIRuntimeBinding(t *testing.T, db *sql.DB, workspaceID string, sessionID string, bindingID string, generation int64, podUID string) {
 	t.Helper()
-	processID := seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(db), "tetral-agent-runtime", podUID)
+	processID := seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(db), podUID)
 
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_runtime_bindings (
-			workspace_id, session_id, binding_id, binding_generation, agent_runtime_namespace,
-			agent_runtime_pod_name, agent_runtime_pod_uid, agent_runtime_pod_ip, runtime_process_id, bound_at, updated_at
-		) VALUES ($1, $2, $3, $4, 'tetral-agent-runtime', 'runtime-pod-0', $5, '10.0.0.10', $6, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+			workspace_id, session_id, binding_id, binding_generation, runtime_id, runtime_process_id, bound_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
 		workspaceID, sessionID, bindingID, generation, podUID, processID); err != nil {
 		t.Fatalf("seed runtime binding: %v", err)
 	}
@@ -552,14 +551,14 @@ func seedBridgeAPIProjectedUserMessage(t *testing.T, db *sql.DB, sessionID, thre
 	}
 }
 
-func seedFixtureRuntimeProcess(t *testing.T, client *dbconnect.Client, namespace, podUID string) string {
+func seedFixtureRuntimeProcess(t *testing.T, client *dbconnect.Client, runtimeID string) string {
 	t.Helper()
-	identity := runtimecontrol.ProcessIdentity{Namespace: namespace, PodUID: podUID, ID: "process_" + podUID}
-	registered, err := runtimecontrol.RegisterProcess(context.Background(), client, identity)
+	identity := runtimecontrol.ProcessIdentity{RuntimeID: runtimeID, ID: "process_" + runtimeID}
+	registered, err := runtimecontrol.RegisterProcess(context.Background(), client, identity, runtimecontrol.Registration{Address: "127.0.0.1:1", Capacity: 64})
 	if err != nil {
 		t.Fatalf("register fixture Runtime process: %v", err)
 	}
-	if _, _, err := runtimecontrol.ReportProcess(context.Background(), client, identity, registered.RegistrationReceipt, runtimecontrol.ProcessAccepting); err != nil {
+	if _, _, err := runtimecontrol.ReportProcess(context.Background(), client, identity, registered.RegistrationReceipt, runtimecontrol.ProcessAccepting, runtimecontrol.DefaultAuthority()); err != nil {
 		t.Fatalf("promote fixture Runtime process: %v", err)
 	}
 	return identity.ID

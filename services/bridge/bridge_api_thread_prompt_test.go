@@ -72,7 +72,7 @@ func acceptedMachineMessage(t *testing.T, runtime *sql.DB, mainThreadID string, 
 	}
 	queueStore := queue.NewPostgreSQLStore(client)
 	job := mustLeaseBridgeQueueJob(t, queueStore, "machine-message-delivery")
-	binding := runtimecontrol.Binding{BindingID: scope.GetBinding().GetBindingId(), BindingGeneration: scope.GetBinding().GetBindingGeneration(), PodUID: scope.GetBinding().GetTargetRuntimeId()}
+	binding := runtimecontrol.Binding{BindingID: scope.GetBinding().GetBindingId(), BindingGeneration: scope.GetBinding().GetBindingGeneration(), RuntimeID: scope.GetBinding().GetTargetRuntimeId()}
 	if err := client.WithWorkspaceTx(ctx, "default", "test.accept_machine_message", func(tx *dbconnect.Tx) error {
 		claimed, err := runtimecontrol.ClaimInputDeliveryTx(ctx, tx, runtimecontrol.InputDeliveryClaim{
 			WorkspaceID: "default", SessionID: scope.GetSessionId(), SessionThreadID: mainThreadID,
@@ -285,7 +285,7 @@ func TestAMachineMessageIsCommittedOnlyByTheMainThreadsNoticeAndNoHandBackMovesI
 	committed := inboxRow(t, admin, committedID)
 
 	client := dbconnect.NewClientForTesting(runtime)
-	binding := runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, PodUID: podUID}
+	binding := runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, RuntimeID: podUID}
 	if err := client.WithWorkspaceTx(ctx, "default", "test.pod_loss_hand_back", func(tx *dbconnect.Tx) error {
 		_, err := runtimecontrol.HandBackRuntimeInputsTx(ctx, tx, "default", sessionID, binding, time.Now().UTC())
 		return err

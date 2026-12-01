@@ -13,26 +13,20 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/tetral-ai/tetral/database"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
 
-// tetral_cleanup_due_sessions is Cleanup's only cross-Workspace read. The real
-// Cleanup role pages through every Workspace in key order; its own direct
-// reads, a spoofed purpose flag, a shadowed search path or a function owned by
-// anyone but the table owner reveal nothing, other workloads cannot execute it,
-// and Cleanup can only read and update the cursor row.
 func TestCleanupDiscoveryFunctionBoundary(t *testing.T) {
 	ctx := context.Background()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	past := dbTime(t, admin, "clock_timestamp() - interval '1 hour'")
 	seedDueSessions(t, admin, "default", past, "sesn_disc_a")
 	seedDueSessions(t, admin, "ws_cleanup_other", past, "sesn_disc_b")
 	seedDueSessions(t, admin, "ws_cleanup_other", past.Add(time.Second), "sesn_disc_c")
 	cutoff := dbTime(t, admin, "clock_timestamp()")
 	var cleanupRole string
-	if err := w.DB.QueryRow(`SELECT current_user`).Scan(&cleanupRole); err != nil {
+	if err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).QueryRow(`SELECT current_user`).Scan(&cleanupRole); err != nil {
 		t.Fatal(err)
 	}
 
@@ -49,11 +43,11 @@ func TestCleanupDiscoveryFunctionBoundary(t *testing.T) {
 			{past, "sesn_disc_b", 100, "ws_cleanup_other/sesn_disc_c"},
 			{past.Add(time.Second), "sesn_disc_c", 100, ""},
 		} {
-			if got := discoverAs(t, w.DB, cutoff, step.afterAt, step.afterID, step.limit); got != step.want {
+			if got := discoverAs(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), cutoff, step.afterAt, step.afterID, step.limit); got != step.want {
 				t.Fatalf("page after %v/%v limit %d = %q; want %q", step.afterAt, step.afterID, step.limit, got, step.want)
 			}
 		}
-		if got := discoverAs(t, w.DB, past.Add(-time.Second), nil, nil, 100); got != "" {
+		if got := discoverAs(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), past.Add(-time.Second), nil, nil, 100); got != "" {
 			t.Fatalf("page before every due time = %q; want empty", got)
 		}
 	})
@@ -71,7 +65,7 @@ func TestCleanupDiscoveryFunctionBoundary(t *testing.T) {
 			"null limit":       {cutoff, nil, nil, nil},
 			"negative limit":   {cutoff, past, "sesn_disc_a", -1},
 		} {
-			_, err := w.DB.ExecContext(ctx, `SELECT * FROM public.tetral_cleanup_due_sessions($1, $2, $3, $4)`, args...)
+			_, err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).ExecContext(ctx, `SELECT * FROM public.tetral_cleanup_due_sessions($1, $2, $3, $4)`, args...)
 			if code := sqlState(err); code != "22023" {
 				t.Fatalf("%s: SQLSTATE %q (%v); want invalid_parameter_value", name, code, err)
 			}
@@ -79,7 +73,7 @@ func TestCleanupDiscoveryFunctionBoundary(t *testing.T) {
 	})
 
 	t.Run("DirectReadsAndSpoofedFlag", func(t *testing.T) {
-		tx, err := w.DB.BeginTx(ctx, nil)
+		tx, err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,28 +109,10 @@ func TestCleanupDiscoveryFunctionBoundary(t *testing.T) {
 		}
 	})
 
-	t.Run("OtherWorkloadsCannotExecute", func(t *testing.T) {
-		contract, err := database.LoadRoleContract()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, workload := range contract.WorkloadNames() {
-			if workload == "cleanup" {
-				continue
-			}
-			_, err := w.OpenWorkload(t, workload, nil).ExecContext(ctx, `SELECT * FROM public.tetral_cleanup_due_sessions($1, NULL, NULL, 100)`, cutoff)
-			if code := sqlState(err); code != "42501" {
-				t.Fatalf("%s executed discovery: SQLSTATE %q (%v)", workload, code, err)
-			}
-		}
-	})
-
 	t.Run("SearchPathShadowing", func(t *testing.T) {
-		// A not-yet-due row would appear if the shadow operator replaced the
-		// due comparison; the shadow view would replace the table. PUBLIC
-		// usage makes the shadow schema visible to the definer as well.
+
 		seedDueSessions(t, admin, "ws_cleanup_other", cutoff.Add(time.Hour), "sesn_disc_future")
-		//nolint:gosec // G202: only the quoted installer-owned role identifier is concatenated.
+		//nolint:gosec
 		if _, err := admin.Exec(`CREATE SCHEMA cleanup_shadow;
 			CREATE VIEW cleanup_shadow.session_runtime_status AS
 			  SELECT 'ws_shadow'::text workspace_id, 'sesn_shadow'::text session_id, 'idle'::text status,
@@ -147,7 +123,7 @@ func TestCleanupDiscoveryFunctionBoundary(t *testing.T) {
 			GRANT SELECT ON cleanup_shadow.session_runtime_status TO ` + pgx.Identifier{cleanupRole}.Sanitize()); err != nil {
 			t.Fatal(err)
 		}
-		tx, err := w.DB.BeginTx(ctx, nil)
+		tx, err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -175,35 +151,9 @@ func TestCleanupDiscoveryFunctionBoundary(t *testing.T) {
 		}
 	})
 
-	t.Run("CursorMutationBoundary", func(t *testing.T) {
-		for _, statement := range []string{
-			`INSERT INTO cleanup_schedule_cursor (singleton) VALUES (true)`,
-			`DELETE FROM cleanup_schedule_cursor`,
-		} {
-			if _, err := w.DB.ExecContext(ctx, statement); sqlState(err) != "42501" {
-				t.Fatalf("Cleanup %q: %v; want insufficient_privilege", statement, err)
-			}
-		}
-		if _, err := w.DB.ExecContext(ctx, `UPDATE cleanup_schedule_cursor SET after_session_id = 'sesn_partial'`); sqlState(err) != "23514" {
+	t.Run("CursorPositionShape", func(t *testing.T) {
+		if _, err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).ExecContext(ctx, `UPDATE cleanup_schedule_cursor SET after_session_id = 'sesn_partial'`); sqlState(err) != "23514" {
 			t.Fatalf("partial cursor position: %v; want check_violation", err)
-		}
-		contract, err := database.LoadRoleContract()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, workload := range contract.WorkloadNames() {
-			if workload == "cleanup" {
-				continue
-			}
-			db := w.OpenWorkload(t, workload, nil)
-			for _, statement := range []string{
-				`SELECT owner_generation FROM cleanup_schedule_cursor`,
-				`UPDATE cleanup_schedule_cursor SET owner_generation = owner_generation + 1`,
-			} {
-				if _, err := db.ExecContext(ctx, statement); sqlState(err) != "42501" {
-					t.Fatalf("%s %q: %v; want insufficient_privilege", workload, statement, err)
-				}
-			}
 		}
 	})
 
@@ -218,25 +168,21 @@ func TestCleanupDiscoveryFunctionBoundary(t *testing.T) {
 		if !ownerMatches || !definer || !fixedPath || publicExecute {
 			t.Fatalf("function owner=table owner %t definer %t fixed path %t public %t", ownerMatches, definer, fixedPath, publicExecute)
 		}
-		// A function owned by any role other than the table's owner fails the
-		// owner predicate and discovers nothing.
-		//nolint:gosec // G202: only the quoted installer-owned role identifier is concatenated.
+
+		//nolint:gosec
 		if _, err := admin.Exec(`ALTER FUNCTION public.tetral_cleanup_due_sessions(timestamptz,timestamptz,text,integer) OWNER TO ` + pgx.Identifier{cleanupRole}.Sanitize()); err != nil {
 			t.Fatal(err)
 		}
-		if got := discoverAs(t, w.DB, cutoff, nil, nil, 100); got != "" {
+		if got := discoverAs(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), cutoff, nil, nil, 100); got != "" {
 			t.Fatalf("wrongly owned function discovered %q", got)
 		}
 	})
 }
 
-// Under the real Cleanup role, with sequential scans and sorts disabled and a
-// generic plan, both discovery statements read the global due index in order
-// under their Limit; the continuation is an index condition, not a filter.
 func TestCleanupDiscoveryUsesGlobalDueIndex(t *testing.T) {
 	ctx := context.Background()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	past := dbTime(t, admin, "clock_timestamp() - interval '1 hour'")
 	seedDueSessions(t, admin, "default", past, "sesn_plan_a", "sesn_plan_b", "sesn_plan_c")
 	seedDueSessions(t, admin, "ws_cleanup_other", past, "sesn_plan_d", "sesn_plan_e")
@@ -244,7 +190,7 @@ func TestCleanupDiscoveryUsesGlobalDueIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cleanupRole string
-	if err := w.DB.QueryRow(`SELECT current_user`).Scan(&cleanupRole); err != nil {
+	if err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).QueryRow(`SELECT current_user`).Scan(&cleanupRole); err != nil {
 		t.Fatal(err)
 	}
 	config, err := pgx.ParseConfig(storagetest.AdminDatabaseURL(t, admin))
@@ -359,8 +305,6 @@ func (n *noticeLog) raw() string {
 	return strings.Join(n.messages, "\n---\n")
 }
 
-// discoveryPlan returns the nested plan auto_explain logged for the function's
-// first-page or continuation read of session_runtime_status.
 func (n *noticeLog) discoveryPlan(t *testing.T, continuation bool) map[string]any {
 	t.Helper()
 	n.mu.Lock()

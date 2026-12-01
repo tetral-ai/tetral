@@ -23,10 +23,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// An attachment resolves for its own Session until its lifetime ends: one
-// second before, its bytes; at the end, unavailable, as for another
-// Session's scope and an unknown ID. The next collection pass deletes its row
-// and its bytes.
 func TestResolveAttachmentServesItsSessionUntilTheLifetimeEnds(t *testing.T) {
 	f := newImageStoreFixture(t)
 	reference := f.store("sesn_image_one", []byte("one image"))
@@ -52,9 +48,6 @@ func TestResolveAttachmentServesItsSessionUntilTheLifetimeEnds(t *testing.T) {
 	}
 }
 
-// Two rows of one content keep its bytes until the second expires: the pass
-// that deletes the first leaves the bytes and the second resolves; the pass
-// that deletes the second deletes them.
 func TestAttachmentCollectionKeepsSharedBytesUntilTheLastRowExpires(t *testing.T) {
 	f := newImageStoreFixture(t)
 	first := f.store("sesn_image_one", []byte("shared image"))
@@ -71,9 +64,6 @@ func TestAttachmentCollectionKeepsSharedBytesUntilTheLastRowExpires(t *testing.T
 	}
 }
 
-// imageStoreFixture is a Bridge store, as the bridge role, with a 60-second
-// attachment lifetime over a fresh MinIO bucket, and two Sessions with a
-// runtime binding each.
 type imageStoreFixture struct {
 	t      *testing.T
 	admin  *sql.DB
@@ -89,14 +79,12 @@ func newImageStoreFixture(t *testing.T) *imageStoreFixture {
 		seedBridgeAPIRuntimeBinding(t, admin, "default", session, "bind_"+session, 1, "pod_"+session)
 	}
 	f := &imageStoreFixture{t: t, admin: admin, blobs: imageStoreMinIO(t)}
-	f.bridge = NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenWorkloadDB(t, admin, "bridge").DB))
+	f.bridge = NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)))
 	f.bridge.AttachmentBlobStore = f.blobs
 	f.bridge.AttachmentLifetime = time.Minute
 	return f
 }
 
-// store uploads data as a PNG attachment of session's thread and stores it,
-// as Bridge stores an MCP Connector result.
 func (f *imageStoreFixture) store(session string, data []byte) imagestore.Reference {
 	f.t.Helper()
 	upload, err := imagestore.Upload(context.Background(), f.bridge.Client, f.blobs, workspace.DefaultID, "image/png", data)
@@ -114,7 +102,6 @@ func (f *imageStoreFixture) store(session string, data []byte) imagestore.Refere
 	return reference
 }
 
-// age sets the attachment's created_at that far before the database clock.
 func (f *imageStoreFixture) age(reference imagestore.Reference, age time.Duration) {
 	f.t.Helper()
 	if _, err := f.admin.ExecContext(context.Background(), `UPDATE session_attachments SET created_at=clock_timestamp()-make_interval(secs => $2) WHERE attachment_id=$1`, reference.AttachmentID, age.Seconds()); err != nil {
@@ -143,9 +130,6 @@ func (f *imageStoreFixture) rows() int {
 	return rows
 }
 
-// collectPass runs Bridge's collection task until a pass deletes
-// attachments and returns how many that one pass deleted, from its log
-// record; successful empty summaries are skipped under one overall deadline.
 func (f *imageStoreFixture) collectPass() int {
 	f.t.Helper()
 	records := make(chan slog.Record, 16)
@@ -200,7 +184,6 @@ func (f *imageStoreFixture) blobExists(data string) bool {
 	return true
 }
 
-// imageStoreMinIO is an S3 blob store on a fresh bucket of the test MinIO.
 func imageStoreMinIO(t *testing.T) *blob.S3BlobStore {
 	t.Helper()
 	endpoint := os.Getenv("TETRAL_TEST_MINIO_ENDPOINT")

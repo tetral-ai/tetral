@@ -15,9 +15,9 @@ import (
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
-	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -362,7 +362,7 @@ func TestADriveBoundOnlyByADeletedSessionIsCleanedUp(t *testing.T) {
 	if status, body := f.developer(http.MethodDelete, "/v1/drives/"+team, ""); status != http.StatusNoContent {
 		t.Fatalf("DELETE of a drive bound only by a deleted Session = %d %s; want 204", status, body)
 	}
-	runner := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "cleanup", nil))
+	runner := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))
 	if err := tetralcleanup.RunDrives(f.ctx, runner, f.blobs, nil); err != nil {
 		t.Fatalf("drive cleanup: %v", err)
 	}
@@ -717,11 +717,8 @@ func TestTheConfigJobOfASessionArchivedAndReleasedAfterItsChangeCompletesWithNoR
 	if got, answer := f.developer(http.MethodPost, "/v1/sessions/"+s.id+"/archive", ""); got != http.StatusOK {
 		t.Fatalf("the archive = %d %s", got, answer)
 	}
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "job_runner", nil)), f.admin, 9090)
-	store.TargetResolver = jobrunner.KubernetesRuntimeTargetResolver{GetPod: fixtureConfirmedMissingRuntimePod, Snapshot: func() kubernetes.BindingVisibilitySnapshot {
-		return kubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
-	}}
-	if run := jobrunner.NewRuntimePodLossRepair(store, nil, nil).RepairRun(f.ctx); run.Err() != nil || run.Repaired != 1 {
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil)))
+	if run := loseRuntime(f.ctx, store, f.runtime.ID); run.Err() != nil || run.Repaired != 1 {
 		t.Fatalf("the repair that releases the archived Session = %+v, %v", run, run.Err())
 	}
 	if bindings := f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, s.id); bindings != 0 {

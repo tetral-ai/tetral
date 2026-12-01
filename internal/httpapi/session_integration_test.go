@@ -59,7 +59,7 @@ func newSessionIntegrationEnvOn(t *testing.T, runtimeDB, adminDB *sql.DB) *sessi
 		session.WithClock(func() time.Time { return testEnv.clock }),
 	)
 	authenticator := auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {
-		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_session_integration"), nil //nolint:gosec // G101: synthetic test API key id
+		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_session_integration"), nil //nolint:gosec
 	})
 	testEnv.service = service
 	testEnv.router = newRouter(t, httpapi.NewSessionHandler(service), httpapi.WithAuthenticator(authenticator))
@@ -546,7 +546,7 @@ func TestPublicAuthorizationSessionLookupsPreserveMutationLifecycle(t *testing.T
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
 	}
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	env := newSessionIntegrationEnvOn(t, storagetest.OpenWorkloadDB(t, admin, "api").DB, admin)
+	env := newSessionIntegrationEnvOn(t, storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil), admin)
 	created := env.createSession(t, `{"agent":{"type":"agent","id":"agent_http_session","version":2},"vault_ids":[]}`)
 	sibling := env.createSession(t, `{"agent":"agent_http_session","vault_ids":[]}`)
 	mainThreads := map[string]string{}
@@ -593,7 +593,7 @@ func TestPublicAuthorizationSessionLookupsPreserveMutationLifecycle(t *testing.T
 	assertErrorType(t, archivedUpdate, "invalid_request_error")
 
 	foreign := newRouter(t, httpapi.NewSessionHandler(env.service), httpapi.WithAuthenticator(auth.AuthenticatorFunc(func(context.Context, string) (auth.Principal, error) {
-		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: "workspace_lookup_foreign"}, "ak_session_lookup_foreign"), nil //nolint:gosec // G101: synthetic test API key id
+		return auth.IndependentKeyPrincipal(workspace.Workspace{ID: "workspace_lookup_foreign"}, "ak_session_lookup_foreign"), nil //nolint:gosec
 	})))
 	for _, request := range []struct{ method, path, body string }{
 		{http.MethodPost, sessionPath, `{"title":"foreign"}`},

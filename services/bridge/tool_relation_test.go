@@ -16,6 +16,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
@@ -112,7 +113,7 @@ func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 		seedBridgeAPIEvent(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, f.scope.SessionThreadId, "evt_relation_interrupt", sequence, "user.interrupt", `{}`)
 		sessionfixture.SeedBridgeAPIRuntimeInbox(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, f.scope.SessionThreadId, "rin_relation_interrupt",
 			"interrupt_control", `["evt_relation_interrupt"]`, "accepted", f.scope.Binding.BindingId, f.scope.Binding.TargetRuntimeId, sequence, sequence)
-		queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workload.OpenWorkload(t, "queue", nil)))
+		queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workload, nil)))
 		enqueueInterruptExhaustionJob(t, queueStore, f.scope.SessionId, f.scope.SessionThreadId, "rin_relation_interrupt", "interrupt_control",
 			"evt_relation_interrupt", sequence, queue.DefaultMaxAttempts, time.Now().UTC())
 		lease := mustLeaseBridgeQueueJob(t, queueStore, "relation-interrupt")
@@ -309,7 +310,7 @@ func TestPostgreSQLToolRelationConstraintsRejectMalformedRows(t *testing.T) {
 	sessionfixture.BridgeRequireToolSettlementOutcomeForTest(t, settled, "committed")
 	const otherThreadID = "thr_constraint_other"
 	sessionfixture.SeedBridgeAPIChildThread(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, f.scope.SessionThreadId, otherThreadID)
-	client := dbconnect.NewClientForTesting(f.workload.DB)
+	client := dbconnect.NewClientForTesting(f.workload)
 	insert := func(threadID, eventID, eventType, payload string, modelRequestID, callID, toolUseID any) error {
 		return client.WithWorkspaceTx(f.ctx, f.scope.WorkspaceId, "test.tool_relation_constraint", func(tx *dbconnect.Tx) error {
 			_, err := tx.Exec(f.ctx, `INSERT INTO session_events (
@@ -502,7 +503,7 @@ func TestPostgreSQLToolResultHasOneWinnerAndRollsBackAsOneTransaction(t *testing
 		f.start(t)
 		toolUse := declareToolForRelationTest(t, f, f.scope, "race-tool", "request",
 			sessionfixture.BridgeToolDeclarationForTest(callID, "Read", `{"path":"a.txt"}`, "allow", "machine_tool"))
-		queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workload.OpenWorkload(t, "queue", nil)))
+		queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workload, nil)))
 		settle := func() *bridgev1.SettleToolResultResponse {
 			t.Helper()
 			response, err := f.store.SettleToolResult(f.ctx, sessionfixture.BridgeToolSettlementRequestForTest(f.scope, sessionfixture.BridgeCompletedToolSettlementForTest(toolUse, "done")))

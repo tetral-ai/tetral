@@ -517,7 +517,7 @@ func TestRequestRoutesRefuseMalformedInput(t *testing.T) {
 
 func (f *hubFixture) otherWorkspace(id workspace.ID) *hubFixture {
 	f.t.Helper()
-	if _, err := workspace.NewSeeder(f.admin).Seed(f.ctx, id, string(id)); err != nil {
+	if _, err := storagetest.SeedWorkspace(f.ctx, f.admin, id, string(id)); err != nil {
 		f.t.Fatal(err)
 	}
 	return &hubFixture{t: f.t, ctx: f.ctx, admin: f.admin, ws: id, url: f.url, owner: f.owner, client: f.client, signer: f.signer, http: f.http,

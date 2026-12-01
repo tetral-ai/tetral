@@ -19,7 +19,6 @@ func TestSessionEventPackageDependencyBoundaries(t *testing.T) {
 			packageDir: "internal/sessionevent",
 			forbidden: []string{
 				"github.com/tetral-ai/tetral/internal/httpapi",
-				"github.com/tetral-ai/tetral/internal/kubernetes",
 				"github.com/tetral-ai/tetral/internal/" + "runtimeauth",
 				"github.com/tetral-ai/tetral/internal/" + "runtimeownership",
 				"github.com/tetral-ai/tetral/internal/run",

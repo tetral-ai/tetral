@@ -27,8 +27,6 @@ import (
 	computerhub "github.com/tetral-ai/tetral/services/computer-hub"
 )
 
-// computerHubManagementRoutes are the developer and Controller routes of
-// instances, instance requests and Session computers.
 var computerHubManagementRoutes = [][2]string{
 	{"GET", "/v1/instance_requests"},
 	{"GET", "/v1/instance_requests/stream"},
@@ -48,27 +46,22 @@ var computerHubManagementRoutes = [][2]string{
 	{"DELETE", "/v1/sessions/sesn_class/computers/comp_class"},
 }
 
-// TestComputerHubSeparatesConnectionKeysFromWorkspaceCredentials sends each
-// credential class to the routes of the other class, once through auth's
-// Check and a Go edge that routes the hub's prefixes to computer-hub, and
-// once straight to computer-hub with a principal Check never mints there.
-// No attempt changes a row of any table.
 func TestComputerHubSeparatesConnectionKeysFromWorkspaceCredentials(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	ws := workspace.DefaultID
-	if _, err := workspace.NewSeeder(admin).Seed(ctx, ws, "class"); err != nil {
+	if _, err := storagetest.SeedWorkspace(ctx, admin, ws, "class"); err != nil {
 		t.Fatal(err)
 	}
-	workloads := storagetest.OpenWorkloadDB(t, admin, "auth")
-	authDB := workloads.DB
+	workloads := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+	authDB := storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil)
 	apiKey, err := authtest.SeedIndependentKey(ctx, authDB, ws, "class")
 	if err != nil {
 		t.Fatal(err)
 	}
 	accessToken := seedClassAccessToken(ctx, t, admin, ws)
-	if _, err := auth.NewAuthorityResolver(authDB, ws, nil).AuthenticateBearer(ctx, accessToken); err != nil {
+	if _, err := auth.NewAuthorityResolver(authDB, nil).AuthenticateBearer(ctx, accessToken); err != nil {
 		t.Fatalf("seeded access token does not authenticate: %v", err)
 	}
 	var (
@@ -103,7 +96,7 @@ func TestComputerHubSeparatesConnectionKeysFromWorkspaceCredentials(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	hubDB := dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "computer_hub", nil))
+	hubDB := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil))
 	instances := computerhub.InstanceRoutes{Database: hubDB, MaxCredentialLifetime: time.Hour, PageTokenKey: make([]byte, 32), Events: computerhub.NewInstanceEvents(hubDB, "0.0.0", nil)}
 	hub := httptest.NewServer(computerhub.BuildHTTPHandler(workload.NewReadiness(), computerhub.NewRouter(verifier, computerhub.WithInstanceRoutes(instances))))
 	t.Cleanup(hub.Close)
@@ -194,9 +187,6 @@ func TestComputerHubSeparatesConnectionKeysFromWorkspaceCredentials(t *testing.T
 	}
 }
 
-// classEdge stands in for the public edge: Check first, then the route rules
-// that send the hub's prefixes to computer-hub. This test reaches no other
-// backend.
 type classEdge struct {
 	checkAddress string
 	hubURL       string
@@ -223,14 +213,14 @@ func (e classEdge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no backend in this test", http.StatusBadGateway)
 		return
 	}
-	//nolint:gosec // G704: the URL is this test's own hub server.
+	//nolint:gosec
 	outbound, err := http.NewRequestWithContext(r.Context(), r.Method, e.hubURL+r.URL.RequestURI(), r.Body)
 	if err != nil {
 		http.Error(w, "bad request", http.StatusBadGateway)
 		return
 	}
 	outbound.Header.Set("X-Tetral-Internal-Principal", principal)
-	//nolint:gosec // G704: the URL is this test's own hub server.
+	//nolint:gosec
 	forwarded, err := http.DefaultClient.Do(outbound)
 	if err != nil {
 		http.Error(w, "upstream unavailable", http.StatusBadGateway)
@@ -242,8 +232,6 @@ func (e classEdge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, forwarded.Body)
 }
 
-// seedClassAccessToken writes a valid access token for a service identity
-// with a full-access grant in ws and returns its raw value.
 func seedClassAccessToken(ctx context.Context, t *testing.T, admin *sql.DB, ws workspace.ID) string {
 	t.Helper()
 	raw := "tetral_at_class_" + strings.Repeat("a", 32)
@@ -265,7 +253,6 @@ func seedClassAccessToken(ctx context.Context, t *testing.T, admin *sql.DB, ws w
 	return raw
 }
 
-// countEveryTable returns the row count of every table in the test schema.
 func countEveryTable(ctx context.Context, t *testing.T, admin *sql.DB) map[string]int64 {
 	t.Helper()
 	rows, err := admin.QueryContext(ctx, `SELECT tablename FROM pg_tables WHERE schemaname=current_schema() ORDER BY tablename`)
@@ -284,7 +271,7 @@ func countEveryTable(ctx context.Context, t *testing.T, admin *sql.DB) map[strin
 	counts := make(map[string]int64, len(tables))
 	for _, table := range tables {
 		var count int64
-		//nolint:gosec // G202: table names come from the catalog of the test database.
+		//nolint:gosec
 		if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM "`+table+`"`).Scan(&count); err != nil {
 			t.Fatal(err)
 		}

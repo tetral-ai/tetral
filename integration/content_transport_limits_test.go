@@ -14,20 +14,17 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	bridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// serveContentBridge uses the production Bridge transport ceilings. Only the
-// external TokenReview result is supplied; method authorization, caller identity
-// and the real store remain in the request path. The after hook may lose an
-// already committed response without synthesizing a business result.
 func serveContentBridge(t *testing.T, store bridge.BridgeAPIStore, identities map[string]string, after func(context.Context, string, any) error) replicaBridge {
 	t.Helper()
 	verified := make(map[string]auth.Identity, len(identities))
 	for token, pod := range identities {
-		verified[token] = auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}, KubernetesPodUID: pod}
+		verified[token] = auth.Identity{Role: roletoken.RoleRuntime, RuntimeID: pod}
 	}
 	return serveContentBridgeIdentities(t, store, verified, after)
 }

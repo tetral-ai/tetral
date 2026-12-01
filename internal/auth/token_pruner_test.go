@@ -14,22 +14,20 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/tetral-ai/tetral/database"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workload/workloadtest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-func prunerFixture(t *testing.T) (*sql.DB, *storagetest.WorkloadDB, *AuthorityResolver) {
+func prunerFixture(t *testing.T) (*sql.DB, *sql.DB, *AuthorityResolver) {
 	t.Helper()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
 	if _, err := NewPolicyStore(admin).Apply(context.Background(), policyFixture()); err != nil {
 		t.Fatal(err)
 	}
-	w := storagetest.OpenWorkloadDB(t, admin, "auth")
-	return admin, w, NewAuthorityResolver(w.DB, workspace.DefaultID, nil)
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+	return admin, w, NewAuthorityResolver(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), nil)
 }
 
 func seedPruneToken(t *testing.T, db *sql.DB, label string, expiry time.Time, revoked bool) string {
@@ -77,9 +75,6 @@ func pruneIDs(t *testing.T, db *sql.DB) []string {
 	return ids
 }
 
-// controlPruneClock replaces only the deployed pruner's one clock expression in
-// this private clone. Retention boundaries cannot be observed reliably with
-// wall time; owner, security, search path and ACL stay as installed.
 func controlPruneClock(t *testing.T, admin *sql.DB, at time.Time) {
 	t.Helper()
 	var definition, metadata string
@@ -115,7 +110,7 @@ func TestAuthTokenPrunerRetentionAndBatch(t *testing.T) {
 		seedPruneToken(t, admin, "at_revoked_recent", cutoff.Add(time.Hour), true)
 		seedPruneToken(t, admin, "at_live", cutoff.Add(25*time.Hour), false)
 		seedPruneToken(t, admin, "at_future", cutoff.Add(48*time.Hour), false)
-		key, err := seedIndependentKeyForTest(context.Background(), w.DB, workspace.DefaultID, "pruner-surviving-independent-key")
+		key, err := seedIndependentKeyForTest(context.Background(), storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), workspace.DefaultID, "pruner-surviving-independent-key")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -147,8 +142,7 @@ func TestAuthTokenPrunerRetentionAndBatch(t *testing.T) {
 		admin, _, resolver := prunerFixture(t)
 		now := dbClock(t, admin)
 		expiry := now.Add(-48 * time.Hour)
-		// Expiry dominates ID; tied expiries use ID. Deliberately reverse the
-		// first row's lexical position to distinguish both ordering keys.
+
 		seedPruneToken(t, admin, "at_z_earliest", expiry.Add(-time.Hour), false)
 		seedPruneToken(t, admin, "at_a_tied", expiry, false)
 		seedPruneToken(t, admin, "at_b_tied", expiry, true)
@@ -213,7 +207,7 @@ func TestAuthTokenPrunerConcurrentReplicas(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	first, err := w.DB.BeginTx(ctx, nil)
+	first, err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,9 +219,8 @@ func TestAuthTokenPrunerConcurrentReplicas(t *testing.T) {
 	if a.DeletedCount != 1 || a.ExpiredBacklog != 2 {
 		t.Fatalf("first replica=%+v", a)
 	}
-	// The first deletion remains uncommitted and row-locked. The second
-	// Auth connection must skip it rather than await the first transaction's commit.
-	second := NewAuthorityResolver(w.OpenWorkload(t, "auth", nil), workspace.DefaultID, nil)
+
+	second := NewAuthorityResolver(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), nil)
 	b, err := second.PruneTokens(ctx, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -250,40 +243,6 @@ func TestAuthTokenPrunerConcurrentReplicas(t *testing.T) {
 	}
 	if final.DeletedCount != 1 || final.ExpiredBacklog != 0 {
 		t.Fatalf("remaining replica pass=%+v", final)
-	}
-}
-
-func TestAuthTokenPrunerRoleIsolation(t *testing.T) {
-	admin, w, resolver := prunerFixture(t)
-	seedPruneToken(t, admin, "at_role_control", dbClock(t, admin).Add(-48*time.Hour), false)
-	contract, err := database.LoadRoleContract()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, role := range contract.WorkloadNames() {
-		if role == "auth" {
-			continue
-		}
-		t.Run(role, func(t *testing.T) {
-			_, err := NewAuthorityResolver(w.OpenWorkload(t, role, nil), workspace.DefaultID, nil).PruneTokens(context.Background(), 1000)
-			var pgErr *pgconn.PgError
-			if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-				t.Fatalf("non-Auth role prune: want insufficient_privilege, got %T", err)
-			}
-		})
-	}
-	if _, err := w.DB.Exec(`DELETE FROM auth_access_tokens`); err == nil {
-		t.Fatal("Auth bypassed narrow pruner with direct DELETE")
-	}
-	if ids := pruneIDs(t, admin); !slices.Equal(ids, []string{"at_role_control"}) {
-		t.Fatal("role-denied pass changed rows")
-	}
-	result, err := resolver.PruneTokens(context.Background(), 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result.DeletedCount != 1 {
-		t.Fatal("Auth narrow deletion denied")
 	}
 }
 
@@ -375,11 +334,10 @@ func TestAuthTokenPrunerAdmissionAndShutdown(t *testing.T) {
 		admin, w, _ := prunerFixture(t)
 		now := dbClock(t, admin)
 		raw := seedPruneToken(t, admin, "at_admission", now.Add(time.Hour), false)
-		// Hold after initial lookup/root checks but before the credential row
-		// lock, so expiry update and physical purge can precede admission.
+
 		barrier := &pruneQueryBarrier{match: "SELECT id FROM auth_access_tokens WHERE", entered: make(chan struct{}), release: make(chan struct{})}
-		traced := storagetest.OpenRuntimeRoleDBWithTracer(t, w.DB, barrier)
-		resolver := NewAuthorityResolver(traced, workspace.DefaultID, nil)
+		traced := storagetest.OpenRuntimeRoleDBWithTracer(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), barrier)
+		resolver := NewAuthorityResolver(traced, nil)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		result := make(chan error, 1)
 		done := make(chan struct{})
@@ -399,7 +357,7 @@ func TestAuthTokenPrunerAdmissionAndShutdown(t *testing.T) {
 		if _, err := admin.ExecContext(ctx, `UPDATE auth_access_tokens SET expires_at=$1 WHERE id='at_admission'`, now.Add(-48*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
-		pruned, err := NewAuthorityResolver(w.DB, workspace.DefaultID, nil).PruneTokens(ctx, 1000)
+		pruned, err := NewAuthorityResolver(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), nil).PruneTokens(ctx, 1000)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -425,12 +383,10 @@ func TestAuthTokenPrunerAdmissionAndShutdown(t *testing.T) {
 		now := dbClock(t, admin)
 		raw := seedPruneToken(t, admin, "at_live_admission", now.Add(time.Hour), false)
 		seedPruneToken(t, admin, "at_other_expired", now.Add(-48*time.Hour), false)
-		// Admission's real clock still accepts the live token, while this pruner
-		// clock already makes it eligible. Only the admission's held credential
-		// share lock keeps pruning from deleting it mid-admission.
+
 		controlPruneClock(t, admin, now.Add(48*time.Hour))
 		barrier := &pruneQueryBarrier{match: "SELECT id FROM auth_access_tokens WHERE", end: true, entered: make(chan struct{}), release: make(chan struct{})}
-		resolver := NewAuthorityResolver(storagetest.OpenRuntimeRoleDBWithTracer(t, w.DB, barrier), workspace.DefaultID, nil)
+		resolver := NewAuthorityResolver(storagetest.OpenRuntimeRoleDBWithTracer(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), barrier), nil)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		result := make(chan error, 1)
 		done := make(chan struct{})
@@ -447,7 +403,7 @@ func TestAuthTokenPrunerAdmissionAndShutdown(t *testing.T) {
 			waitPruneSignal(joinCtx, t, done)
 		}()
 		waitPruneSignal(ctx, t, barrier.entered)
-		pruner := NewAuthorityResolver(w.DB, workspace.DefaultID, nil)
+		pruner := NewAuthorityResolver(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), nil)
 		pruned, err := pruner.PruneTokens(ctx, 1000)
 		if err != nil {
 			t.Fatal(err)
@@ -478,7 +434,7 @@ func TestAuthTokenPrunerAdmissionAndShutdown(t *testing.T) {
 	t.Run("DatabaseDeadlineAndJoinedCancellation", func(t *testing.T) {
 		admin, w, _ := prunerFixture(t)
 		tracer := &pruneBackendTracer{started: make(chan uint32, 4)}
-		resolver := NewAuthorityResolver(storagetest.OpenRuntimeRoleDBWithTracer(t, w.DB, tracer), workspace.DefaultID, nil)
+		resolver := NewAuthorityResolver(storagetest.OpenRuntimeRoleDBWithTracer(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), tracer), nil)
 		seedPruneToken(t, admin, "at_blocked", dbClock(t, admin).Add(-48*time.Hour), false)
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
@@ -506,7 +462,7 @@ func TestAuthTokenPrunerAdmissionAndShutdown(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("maintenance query did not start")
 		}
-		// Observe the actual lock-wait in PostgreSQL, not a guessed delay.
+
 		for {
 			var waiting bool
 			if err := admin.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND pid=$1 AND query LIKE 'SELECT deleted_count,expired_backlog,oldest_expiry FROM public.tetral_auth_prune_tokens%' AND state='active' AND wait_event_type='Lock')`, maintenancePID).Scan(&waiting); err != nil {
@@ -527,10 +483,7 @@ func TestAuthTokenPrunerAdmissionAndShutdown(t *testing.T) {
 		default:
 			t.Fatal("Close returned before maintenance joined")
 		}
-		// Go cancellation joins the client loop before pgx's asynchronous
-		// cancellation necessarily reaches PostgreSQL. Keep the table locked
-		// until both old backends are gone, so they cannot resume pruning
-		// between the retained-row check and the fresh pass below.
+
 		for _, pid := range []uint32{deadlinePID, maintenancePID} {
 			for pruneBackendState(ctx, t, admin, pid) != "gone" {
 				select {
@@ -587,8 +540,7 @@ func TestTokenPrunerFailureRecoveryAndMetrics(t *testing.T) {
 			return PruneResult{DeletedCount: 2, ExpiredBacklog: 7, OldestExpiry: sql.NullTime{Time: time.Now().Add(-48 * time.Hour), Valid: true}}, nil
 		}, logger, ticks)
 	}()
-	// Collection races with passes by design; its fixed label vocabulary cannot
-	// grow with a token, workspace or error. The race detector checks ownership.
+
 	scrapesDone := make(chan struct{})
 	go func() {
 		defer close(scrapesDone)
@@ -640,7 +592,7 @@ func TestTokenPrunerFailureRecoveryAndMetrics(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatal("pass release deadline")
 		}
-		// The next receive proves the preceding pass completed its result update.
+
 		if n < 3 {
 			continue
 		}
@@ -683,7 +635,7 @@ func TestTokenPrunerFailureRecoveryAndMetrics(t *testing.T) {
 		}
 		records = append(records, record)
 	}
-	// The cause has its control characters as spaces and is cut at 1,024 bytes.
+
 	wantCause := ("secret sentinel  forged oversized " + strings.Repeat("x", 4096))[:1024] + "[TRUNCATED]"
 	if len(records) != 2 || records[0]["msg"] != "auth.token_prune.failed" || records[0]["error.class"] != "dependency_unavailable" || records[0]["error.message"] != wantCause || records[1]["recovery.event"] != "auth.token_prune.failed" {
 		t.Fatalf("failure and recovery records = %v", records)

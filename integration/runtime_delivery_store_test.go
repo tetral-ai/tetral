@@ -11,7 +11,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -92,7 +91,7 @@ func TestRuntimeRecoveryChildFinalExhaustionSkipsMailAfterParentCloseAdmission(t
 		t.Fatalf("admit parent close after recovery lease = %#v/%v", admitted, err)
 	}
 
-	deliveryStore := fixtureRuntimeDeliveryStore(client, admin, 9090)
+	deliveryStore := fixtureRuntimeDeliveryStore(client)
 	finalized, err := deliveryStore.FinalizeRuntimeDelivery(context.Background(), job, jobrunner.RuntimeDeliveryResult{
 		Status: jobrunner.RuntimeDeliveryRejected, Retryable: true,
 		ErrorKind: "runtime_transport_unavailable", ErrorMessage: "runtime recovery failed",
@@ -168,13 +167,10 @@ func TestPostgreSQLRuntimeDeliveryStoreBuildsTaskNotificationFromBackgroundTask(
 	resolver := &recordingRuntimeTargetResolver{binding: runtimecontrol.Binding{
 		BindingID:         "bind_bridge_task_delivery",
 		BindingGeneration: 1,
-		Namespace:         "runtime-ns",
-		PodName:           "runtime-pod",
-		PodUID:            "pod_uid_task_delivery",
+		RuntimeID:         "pod_uid_task_delivery",
 		RuntimeProcessID:  "process_pod_uid_task_delivery",
-		PodIP:             "10.0.0.1",
 	}}
-	store := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), 9090, resolver)
+	store := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), resolver)
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 2, 0, 0, time.UTC) }
 
 	job := jobrunner.RuntimeJob{
@@ -319,7 +315,7 @@ func TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndCommitsAFollo
 	enqueue(interruptJob, 3)
 	enqueue(messageJob, queue.DefaultMaxAttempts)
 
-	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	deliveryStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 3, 0, 0, time.UTC) }
 	apiStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	sender := &receiptGatedInterruptSender{
@@ -328,18 +324,8 @@ func TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndCommitsAFollo
 		scope:                         sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_bridge_interrupt_replay_fence", 1, "pod_uid_interrupt_replay_fence"),
 		inputID:                       interruptJob.RuntimeInputID,
 	}
-	candidate := enginekubernetes.BindingCandidate{
-		Namespace: "tetral-agent-runtime", PodName: "runtime-pod-0",
-		PodUID: "pod_uid_interrupt_replay_fence", PodIP: "10.0.0.10",
-	}
 	newRunner := func() *jobrunner.JobRunner {
-		freshStore := jobrunner.NewJobRunnerRuntimeDeliveryStore(
-			dbconnect.NewClientForTesting(runtime), nil, jobrunner.JobRunnerConfig{AgentRuntimeGRPCPort: 9090},
-			func() enginekubernetes.BindingVisibilitySnapshot {
-				return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, []enginekubernetes.BindingCandidate{candidate})
-			},
-		)
-		installFixtureRuntimeLoad(t, freshStore)
+		freshStore := jobrunner.NewJobRunnerRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), nil, jobrunner.JobRunnerConfig{})
 		freshStore.Clock = deliveryStore.Clock
 		return &jobrunner.JobRunner{
 			Queue:     tetralqueue.NewServer(queueStore, nil),
@@ -470,7 +456,7 @@ type receiptGatedInterruptSender struct {
 
 func (s *receiptGatedInterruptSender) Interrupt(
 	_ context.Context,
-	target jobrunner.RuntimePodTarget,
+	target jobrunner.RuntimeTarget,
 	request *agentruntimev1.InterruptRequest,
 ) (*agentruntimev1.InterruptResponse, error) {
 	s.targets = append(s.targets, target)

@@ -6,12 +6,13 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
 
 func TestAPodLossHandsTheInputsBackInTheirMailboxOrder(t *testing.T) {
 	s := newRowsSession(t)
 	first := s.message("first")
-	s.api = sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "api", nil))),
+	s.api = sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, s.workloads, nil))),
 		sessionevent.WithClock(func() time.Time { return time.Now().Add(-time.Hour) }))
 	second := s.message("second, from a replica whose clock runs behind")
 	s.acceptByTheRuntime(first)

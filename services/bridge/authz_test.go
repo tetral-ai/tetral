@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 
 	"google.golang.org/grpc"
@@ -41,25 +42,23 @@ func TestBridgeAPIMethodAuthorizerSeparatesConnectorPrivileges(t *testing.T) {
 		bridgev1.AgentRuntimeBridgeService_CommitMcpToolResult_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_RelinquishMcpToolResult_FullMethodName,
 	}
-	for _, sa := range []string{"provider-gateway", "mcp-connector", "bridge", "job-runner", "gateway", "unknown"} {
+	for _, role := range []roletoken.Role{roletoken.RoleProviderGateway, roletoken.RoleMCPConnector, roletoken.RoleBridge, roletoken.RoleJobRunner, roletoken.RoleAPI, ""} {
 		for _, method := range append(append(append([]string{}, provider...), mcp...), bridgev1.AgentRuntimeBridgeService_WriteEvent_FullMethodName, "/unknown") {
-			want := sa == "provider-gateway" && containsAuthMethod(provider, method) || sa == "mcp-connector" && containsAuthMethod(mcp, method)
-			for _, ns := range []string{"tetral-system", "wrong-system"} {
-				err := BridgeAPIMethodAuthorizer(auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: ns, Name: sa}}, method)
-				if want && ns == "tetral-system" {
-					if err != nil {
-						t.Fatalf("%s/%s %s: %v", ns, sa, method, err)
-					}
-				} else if status.Code(err) != codes.PermissionDenied {
-					t.Fatalf("%s/%s %s status=%v; want permission denied", ns, sa, method, err)
+			want := role == roletoken.RoleProviderGateway && containsAuthMethod(provider, method) || role == roletoken.RoleMCPConnector && containsAuthMethod(mcp, method)
+			err := BridgeAPIMethodAuthorizer(auth.Identity{Role: role}, method)
+			if want {
+				if err != nil {
+					t.Fatalf("%s %s: %v", role, method, err)
 				}
+			} else if status.Code(err) != codes.PermissionDenied {
+				t.Fatalf("%s %s status=%v; want permission denied", role, method, err)
 			}
 		}
 	}
 }
 
 func TestBridgeAPIMethodAuthorizerPreservesRuntimePrivileges(t *testing.T) {
-	caller := auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}}
+	caller := auth.Identity{Role: roletoken.RoleRuntime}
 	for _, method := range []string{
 		bridgev1.AgentRuntimeBridgeService_SettleToolResult_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_RefreshRuntimeBindingToken_FullMethodName,
@@ -92,7 +91,7 @@ func containsAuthMethod(methods []string, method string) bool {
 
 func TestRuntimePodChildInterruptRPCsCrossAuthorizedGRPCSurface(t *testing.T) {
 	listener := bufconn.Listen(1024 * 1024)
-	identity := auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}}
+	identity := auth.Identity{Role: roletoken.RoleRuntime}
 	server := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, request any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		if err := BridgeAPIMethodAuthorizer(identity, info.FullMethod); err != nil {
 			return nil, err

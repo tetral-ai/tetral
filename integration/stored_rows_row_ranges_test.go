@@ -22,6 +22,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
@@ -363,7 +364,7 @@ func TestAReadBetweenTwoRangesOfAMailboxRowIsStaleForALostBindingAndRefusedForAD
 		t.Fatalf("the lost binding's read of the next range = %v, %v; want stale", stale, err)
 	}
 
-	apiClient := dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "api", nil))
+	apiClient := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, s.workloads, nil))
 	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(apiClient)), nil, session.NewPostgreSQLSessionStore(apiClient))
 	if _, err := sessions.Delete(s.ctx, workspace.DefaultID, s.sessionID); err != nil {
 		t.Fatalf("the API's deletion of the Session: %v", err)

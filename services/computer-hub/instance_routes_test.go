@@ -144,10 +144,10 @@ func newHubFixture(t *testing.T, maxLifetime time.Duration, opts ...hubOption) *
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	f := &hubFixture{t: t, ctx: ctx, admin: admin, ws: workspace.DefaultID, logs: &lockedBuffer{}, pods: map[string]*hubPod{}, settings: settings,
 		http: &http.Client{Transport: enginetest.NewDeveloper(t).Transport(http.DefaultTransport)}}
-	if _, err := workspace.NewSeeder(admin).Seed(ctx, f.ws, "hub"); err != nil {
+	if _, err := storagetest.SeedWorkspace(ctx, admin, f.ws, "hub"); err != nil {
 		t.Fatal(err)
 	}
-	hubDB := storagetest.OpenWorkloadDB(t, admin, "computer_hub").OpenWorkload(t, "computer_hub", hubTracer{f})
+	hubDB := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, hubTracer{f})
 	hubDB.SetMaxOpenConns(16)
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {

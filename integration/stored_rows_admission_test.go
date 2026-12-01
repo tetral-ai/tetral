@@ -14,6 +14,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
@@ -55,8 +56,8 @@ func TestAnAnsweredCallIsAdmittedFromItsStoredDecisionBeforeItsCommit(t *testing
 	f := newMachineTools(t)
 	s := f.session()
 	computerID, _ := s.preparedUserComputer("laptop")
-	api := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))))
-	jobs := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workloads.DB))
+	api := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))))
+	jobs := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workloads))
 	machineRows := func(use string) int {
 		return f.count(`SELECT count(*) FROM session_runtime_tool_results WHERE session_id=$1 AND tool_use_event_id=$2`, s.id, use) +
 			f.count(`SELECT count(*) FROM session_tool_dispatches WHERE session_id=$1 AND tool_use_event_id=$2`, s.id, use)

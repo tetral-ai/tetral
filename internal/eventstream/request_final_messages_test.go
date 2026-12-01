@@ -44,7 +44,7 @@ func TestPostgreSQLRequestFinalMessagesAndPreviewAdmission(t *testing.T) {
 	seedRequestEvent(t, admin, "sesn_final", "thr_final", "evt_message_one", 2, "agent.message", "mreq_final", payload, "", true)
 	seedRequestEvent(t, admin, "sesn_final", "thr_final", "evt_permission", 3, "agent.tool_use", "mreq_final", `{"name":"Write","input":{},"evaluated_permission":"ask"}`, "", true)
 	seedRequestEvent(t, admin, "sesn_final", "thr_final", "evt_message_two", 4, "agent.message", "mreq_final", `{"content":[{"type":"text","text":"second\n"}]}`, "", true)
-	runtime := storagetest.OpenWorkloadDB(t, admin, "event_stream").DB
+	runtime := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	reader := newPostgreSQLEventReader(runtime)
 	scope := eventstream.ReadScope{WorkspaceID: workspace.DefaultID, SessionID: "sesn_final"}
 	descriptor, err := reader.ReadPreviewRequest(t.Context(), workspace.DefaultID, "sesn_final", "thr_final", "mreq_final", "evt_start")
@@ -149,7 +149,7 @@ func TestPostgreSQLSessionChangeLifecyclePreservesDeletion(t *testing.T) {
 	if _, err := admin.ExecContext(t.Context(), `UPDATE sessions SET lifecycle_state='deleted' WHERE id='sesn_delete_feed'`); err != nil {
 		t.Fatal(err)
 	}
-	runtime := storagetest.OpenWorkloadDB(t, admin, "event_stream").DB
+	runtime := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	reader := newPostgreSQLEventReader(runtime)
 	changes, err := reader.ListSessionEventChanges(t.Context(), workspace.DefaultID, "sesn_delete_feed", 0, 100)
 	if err != nil || len(changes) != 1 || changes[0].Event.Type != "session.deleted" {

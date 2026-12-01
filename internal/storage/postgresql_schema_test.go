@@ -338,7 +338,7 @@ func TestSessionRuntimeInboxBindingShapeRequiresCompleteDeliveryIdentity(t *test
 	)`); err != nil {
 		t.Fatalf("seed inbox binding thread: %v", err)
 	}
-	insert := func(id, kind, statusValue string, bindingID any, generation any, podUID any) error {
+	insert := func(id, kind, statusValue string, bindingID any, generation any, runtimeID any) error {
 		_, err := admin.Exec(`INSERT INTO session_runtime_inbox (
 			workspace_id, session_id, session_thread_id, runtime_input_id,
 			input_kind, event_ids_json, status, binding_id, binding_generation,
@@ -346,7 +346,7 @@ func TestSessionRuntimeInboxBindingShapeRequiresCompleteDeliveryIdentity(t *test
 		) VALUES (
 			'workspace_inbox_binding', 'sesn_inbox_binding', 'thr_inbox_binding', $1,
 			$2, '[]', $3, $4, $5, $6, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
-		)`, id, kind, statusValue, bindingID, generation, podUID)
+		)`, id, kind, statusValue, bindingID, generation, runtimeID)
 		return err
 	}
 	type shape struct {
@@ -355,10 +355,10 @@ func TestSessionRuntimeInboxBindingShapeRequiresCompleteDeliveryIdentity(t *test
 		status     string
 		bindingID  any
 		generation any
-		podUID     any
+		runtimeID  any
 	}
 	bound := func(name, kind, statusValue string) shape {
-		return shape{name: name, kind: kind, status: statusValue, bindingID: "bind_inbox", generation: int64(1), podUID: "pod_inbox"}
+		return shape{name: name, kind: kind, status: statusValue, bindingID: "bind_inbox", generation: int64(1), runtimeID: "runtime_inbox"}
 	}
 	for _, test := range []shape{
 		{name: "queued unbound", kind: "messages", status: "queued"},
@@ -371,7 +371,7 @@ func TestSessionRuntimeInboxBindingShapeRequiresCompleteDeliveryIdentity(t *test
 		bound("parked task notification bound", "task_notification", "parked"),
 		{name: "parked task notification unbound", kind: "task_notification", status: "parked"},
 	} {
-		if err := insert("rin_inbox_valid_"+strings.ReplaceAll(test.name, " ", "_"), test.kind, test.status, test.bindingID, test.generation, test.podUID); err != nil {
+		if err := insert("rin_inbox_valid_"+strings.ReplaceAll(test.name, " ", "_"), test.kind, test.status, test.bindingID, test.generation, test.runtimeID); err != nil {
 			t.Fatalf("insert %s inbox row: %v", test.name, err)
 		}
 	}
@@ -389,13 +389,13 @@ func TestSessionRuntimeInboxBindingShapeRequiresCompleteDeliveryIdentity(t *test
 		prefix := partial.kind + " " + partial.status
 		invalidShapes = append(invalidShapes,
 			shape{name: prefix + " identity without pod", kind: partial.kind, status: partial.status, bindingID: "bind_inbox", generation: int64(1)},
-			shape{name: prefix + " identity without generation", kind: partial.kind, status: partial.status, bindingID: "bind_inbox", podUID: "pod_inbox"},
-			shape{name: prefix + " identity without binding", kind: partial.kind, status: partial.status, generation: int64(1), podUID: "pod_inbox"},
+			shape{name: prefix + " identity without generation", kind: partial.kind, status: partial.status, bindingID: "bind_inbox", runtimeID: "runtime_inbox"},
+			shape{name: prefix + " identity without binding", kind: partial.kind, status: partial.status, generation: int64(1), runtimeID: "runtime_inbox"},
 		)
 	}
 	for _, test := range invalidShapes {
 		t.Run(test.name, func(t *testing.T) {
-			if err := insert("rin_inbox_invalid_"+strings.ReplaceAll(test.name, " ", "_"), test.kind, test.status, test.bindingID, test.generation, test.podUID); err == nil {
+			if err := insert("rin_inbox_invalid_"+strings.ReplaceAll(test.name, " ", "_"), test.kind, test.status, test.bindingID, test.generation, test.runtimeID); err == nil {
 				t.Fatal("invalid inbox binding shape was accepted")
 			}
 		})
@@ -1072,10 +1072,7 @@ func TestSessionRuntimeBindingsSchemaShapeAndRLS(t *testing.T) {
 		"session_id",
 		"binding_id",
 		"binding_generation",
-		"agent_runtime_namespace",
-		"agent_runtime_pod_name",
-		"agent_runtime_pod_uid",
-		"agent_runtime_pod_ip",
+		"runtime_id",
 		"runtime_process_id",
 		"bound_at",
 		"updated_at",
@@ -1170,10 +1167,7 @@ func TestSessionRuntimeBindingsStateInvariants(t *testing.T) {
 		sessionID:         "sesn_binding_active",
 		bindingID:         "bind_active",
 		bindingGeneration: 1,
-		namespace:         "runtime-ns",
-		podName:           "agent-runtime-0",
-		podUID:            "uid-active",
-		podIP:             "10.0.0.4",
+		runtimeID:         "uid-active",
 		boundAt:           "2026-06-09T10:00:00Z",
 		updatedAt:         "2026-06-09T10:00:01Z",
 	})
@@ -1184,10 +1178,7 @@ func TestSessionRuntimeBindingsStateInvariants(t *testing.T) {
 		sessionID:         "sesn_binding_max_generation",
 		bindingID:         "bind_max_generation",
 		bindingGeneration: 4294967295,
-		namespace:         "runtime-ns",
-		podName:           "agent-runtime-max",
-		podUID:            "uid-max",
-		podIP:             "10.0.0.9",
+		runtimeID:         "uid-max",
 		boundAt:           "2026-06-09T10:00:00Z",
 		updatedAt:         "2026-06-09T10:00:01Z",
 	})
@@ -1198,10 +1189,7 @@ func TestSessionRuntimeBindingsStateInvariants(t *testing.T) {
 			workspaceID:       "workspace_binding",
 			sessionID:         "sesn_binding_missing_binding_id",
 			bindingGeneration: 1,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
-			podUID:            "uid-active",
-			podIP:             "10.0.0.4",
+			runtimeID:         "uid-active",
 			boundAt:           "2026-06-09T10:00:00Z",
 			updatedAt:         "2026-06-09T10:00:01Z",
 		},
@@ -1211,10 +1199,7 @@ func TestSessionRuntimeBindingsStateInvariants(t *testing.T) {
 			bindingIDPresent:  true,
 			bindingID:         "",
 			bindingGeneration: 1,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
-			podUID:            "uid-active",
-			podIP:             "10.0.0.4",
+			runtimeID:         "uid-active",
 			boundAt:           "2026-06-09T10:00:00Z",
 			updatedAt:         "2026-06-09T10:00:01Z",
 		},
@@ -1223,10 +1208,7 @@ func TestSessionRuntimeBindingsStateInvariants(t *testing.T) {
 			sessionID:         "sesn_binding_zero_generation",
 			bindingID:         "bind_zero_generation",
 			bindingGeneration: 0,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
-			podUID:            "uid-active",
-			podIP:             "10.0.0.4",
+			runtimeID:         "uid-active",
 			boundAt:           "2026-06-09T10:00:00Z",
 			updatedAt:         "2026-06-09T10:00:01Z",
 		},
@@ -1235,59 +1217,25 @@ func TestSessionRuntimeBindingsStateInvariants(t *testing.T) {
 			sessionID:         "sesn_binding_high_generation",
 			bindingID:         "bind_high_generation",
 			bindingGeneration: 4294967296,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
-			podUID:            "uid-active",
-			podIP:             "10.0.0.4",
+			runtimeID:         "uid-active",
 			boundAt:           "2026-06-09T10:00:00Z",
 			updatedAt:         "2026-06-09T10:00:01Z",
 		},
-		"partial active identity": {
+		"missing runtime id": {
 			workspaceID:       "workspace_binding",
-			sessionID:         "sesn_binding_partial_identity",
-			bindingID:         "bind_partial_identity",
+			sessionID:         "sesn_binding_missing_runtime_id",
+			bindingID:         "bind_missing_runtime_id",
 			bindingGeneration: 1,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
 			boundAt:           "2026-06-09T10:00:00Z",
 			updatedAt:         "2026-06-09T10:00:01Z",
 		},
-		"empty active identity component": {
+		"empty runtime id": {
 			workspaceID:       "workspace_binding",
-			sessionID:         "sesn_binding_empty_identity",
-			bindingID:         "bind_empty_identity",
+			sessionID:         "sesn_binding_empty_runtime_id",
+			bindingID:         "bind_empty_runtime_id",
 			bindingGeneration: 1,
-			namespacePresent:  true,
-			namespace:         "",
-			podName:           "agent-runtime-0",
-			podUID:            "uid-active",
-			podIP:             "10.0.0.4",
-			boundAt:           "2026-06-09T10:00:00Z",
-			updatedAt:         "2026-06-09T10:00:01Z",
-		},
-		"empty pod name": {
-			workspaceID:       "workspace_binding",
-			sessionID:         "sesn_binding_empty_pod_name",
-			bindingID:         "bind_empty_pod_name",
-			bindingGeneration: 1,
-			namespace:         "runtime-ns",
-			podNamePresent:    true,
-			podName:           "",
-			podUID:            "uid-active",
-			podIP:             "10.0.0.4",
-			boundAt:           "2026-06-09T10:00:00Z",
-			updatedAt:         "2026-06-09T10:00:01Z",
-		},
-		"empty pod uid": {
-			workspaceID:       "workspace_binding",
-			sessionID:         "sesn_binding_empty_pod_uid",
-			bindingID:         "bind_empty_pod_uid",
-			bindingGeneration: 1,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
-			podUIDPresent:     true,
-			podUID:            "",
-			podIP:             "10.0.0.4",
+			runtimeIDPresent:  true,
+			runtimeID:         "",
 			boundAt:           "2026-06-09T10:00:00Z",
 			updatedAt:         "2026-06-09T10:00:01Z",
 		},
@@ -1296,23 +1244,7 @@ func TestSessionRuntimeBindingsStateInvariants(t *testing.T) {
 			sessionID:         "sesn_binding_missing_bound",
 			bindingID:         "bind_missing_bound",
 			bindingGeneration: 1,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
-			podUID:            "uid-active",
-			podIP:             "10.0.0.4",
-			updatedAt:         "2026-06-09T10:00:01Z",
-		},
-		"empty optional pod ip": {
-			workspaceID:       "workspace_binding",
-			sessionID:         "sesn_binding_empty_ip",
-			bindingID:         "bind_empty_ip",
-			bindingGeneration: 1,
-			namespace:         "runtime-ns",
-			podName:           "agent-runtime-0",
-			podUID:            "uid-active",
-			podIPPresent:      true,
-			podIP:             "",
-			boundAt:           "2026-06-09T10:00:00Z",
+			runtimeID:         "uid-active",
 			updatedAt:         "2026-06-09T10:00:01Z",
 		},
 	}
@@ -1335,10 +1267,7 @@ func TestSessionRuntimeBindingsWorkspaceIsolation(t *testing.T) {
 		sessionID:         "sesn_binding_a",
 		bindingID:         "bind_a",
 		bindingGeneration: 1,
-		namespace:         "runtime-ns",
-		podName:           "agent-runtime-a",
-		podUID:            "uid-a",
-		podIP:             "10.0.0.4",
+		runtimeID:         "uid-a",
 		boundAt:           "2026-06-09T10:00:00Z",
 		updatedAt:         "2026-06-09T10:00:00Z",
 	})
@@ -1347,10 +1276,7 @@ func TestSessionRuntimeBindingsWorkspaceIsolation(t *testing.T) {
 		sessionID:         "sesn_binding_b",
 		bindingID:         "bind_b",
 		bindingGeneration: 2,
-		namespace:         "runtime-ns",
-		podName:           "agent-runtime-b",
-		podUID:            "uid-b",
-		podIP:             "10.0.0.5",
+		runtimeID:         "uid-b",
 		boundAt:           "2026-06-09T10:00:00Z",
 		updatedAt:         "2026-06-09T10:00:00Z",
 	})
@@ -1367,7 +1293,7 @@ func TestSessionRuntimeBindingsWorkspaceIsolation(t *testing.T) {
 		result, err := tx.ExecContext(context.Background(),
 			`INSERT INTO session_runtime_bindings (
 				workspace_id, session_id, binding_id, binding_generation,
-				agent_runtime_namespace, agent_runtime_pod_name, agent_runtime_pod_uid, agent_runtime_pod_ip, runtime_process_id,
+				runtime_id, runtime_process_id,
 				bound_at, updated_at
 			 )
 			 VALUES ('workspace_binding_b', 'sesn_binding_b', 'bind_b_cross', 3,
@@ -1398,10 +1324,7 @@ func TestSessionRuntimeBindingGenerationAllocatorIsMonotonic(t *testing.T) {
 		sessionID:         "sesn_generation",
 		bindingID:         "bind_first",
 		bindingGeneration: first,
-		namespace:         "runtime-ns",
-		podName:           "agent-runtime-0",
-		podUID:            "uid-first",
-		podIP:             "10.0.0.4",
+		runtimeID:         "uid-first",
 		boundAt:           "2026-06-09T10:00:00Z",
 		updatedAt:         "2026-06-09T10:00:00Z",
 	})
@@ -1415,10 +1338,7 @@ func TestSessionRuntimeBindingGenerationAllocatorIsMonotonic(t *testing.T) {
 		sessionID:         "sesn_generation",
 		bindingID:         "bind_second",
 		bindingGeneration: second,
-		namespace:         "runtime-ns",
-		podName:           "agent-runtime-1",
-		podUID:            "uid-second",
-		podIP:             "10.0.0.5",
+		runtimeID:         "uid-second",
 		boundAt:           "2026-06-09T10:01:00Z",
 		updatedAt:         "2026-06-09T10:01:00Z",
 	})
@@ -1440,10 +1360,7 @@ func TestSessionRuntimeBindingGenerationAllocatorIsMonotonic(t *testing.T) {
 		sessionID:         "sesn_generation",
 		bindingID:         "bind_third",
 		bindingGeneration: third,
-		namespace:         "runtime-ns",
-		podName:           "agent-runtime-2",
-		podUID:            "uid-third",
-		podIP:             "10.0.0.6",
+		runtimeID:         "uid-third",
 		boundAt:           "2026-06-09T10:02:00Z",
 		updatedAt:         "2026-06-09T10:02:00Z",
 	})
@@ -1532,14 +1449,8 @@ type bindingRow struct {
 	bindingID         string
 	bindingIDPresent  bool
 	bindingGeneration int64
-	namespace         string
-	namespacePresent  bool
-	podName           string
-	podNamePresent    bool
-	podUID            string
-	podUIDPresent     bool
-	podIP             string
-	podIPPresent      bool
+	runtimeID         string
+	runtimeIDPresent  bool
 	boundAt           string
 	boundAtPresent    bool
 	updatedAt         string
@@ -1561,25 +1472,18 @@ func insertSessionRuntimeBinding(t *testing.T, db *sql.DB, row bindingRow) error
 			session_id,
 			binding_id,
 			binding_generation,
-			agent_runtime_namespace,
-			agent_runtime_pod_name,
-			agent_runtime_pod_uid,
-			agent_runtime_pod_ip,
- runtime_process_id,
+			runtime_id, runtime_process_id,
 			bound_at,
 			updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $11, $9, $10)`,
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		row.workspaceID,
 		row.sessionID,
 		nullableString(row.bindingID, row.bindingIDPresent),
 		row.bindingGeneration,
-		nullableString(row.namespace, row.namespacePresent),
-		nullableString(row.podName, row.podNamePresent),
-		nullableString(row.podUID, row.podUIDPresent),
-		nullableString(row.podIP, row.podIPPresent),
+		nullableString(row.runtimeID, row.runtimeIDPresent),
+		"process_"+row.runtimeID,
 		nullableString(row.boundAt, row.boundAtPresent),
 		row.updatedAt,
-		"process_"+row.podUID,
 	)
 	return err
 }
@@ -1593,35 +1497,25 @@ func mustReplaceSessionRuntimeBinding(t *testing.T, db *sql.DB, row bindingRow) 
 			session_id,
 			binding_id,
 			binding_generation,
-			agent_runtime_namespace,
-			agent_runtime_pod_name,
-			agent_runtime_pod_uid,
-			agent_runtime_pod_ip,
- runtime_process_id,
+			runtime_id, runtime_process_id,
 			bound_at,
 			updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $11, $9, $10)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (workspace_id, session_id) DO UPDATE SET
 			binding_id = EXCLUDED.binding_id,
 			binding_generation = EXCLUDED.binding_generation,
-			agent_runtime_namespace = EXCLUDED.agent_runtime_namespace,
-			agent_runtime_pod_name = EXCLUDED.agent_runtime_pod_name,
-			agent_runtime_pod_uid = EXCLUDED.agent_runtime_pod_uid,
-			agent_runtime_pod_ip = EXCLUDED.agent_runtime_pod_ip,
- runtime_process_id = EXCLUDED.runtime_process_id,
+			runtime_id = EXCLUDED.runtime_id,
+			runtime_process_id = EXCLUDED.runtime_process_id,
 			bound_at = EXCLUDED.bound_at,
 			updated_at = EXCLUDED.updated_at`,
 		row.workspaceID,
 		row.sessionID,
 		row.bindingID,
 		row.bindingGeneration,
-		row.namespace,
-		row.podName,
-		row.podUID,
-		row.podIP,
+		row.runtimeID,
+		"process_"+row.runtimeID,
 		row.boundAt,
 		row.updatedAt,
-		"process_"+row.podUID,
 	)
 	if err != nil {
 		t.Fatalf("replace session runtime binding: %v", err)
@@ -1749,7 +1643,7 @@ func expectedVersionOneControlPlaneTables() []string {
 		"platform_provider_keys",
 		"queue_jobs",
 		"queue_partition_counters",
-		"runtime_process_liveness", "runtime_process_pods", "runtime_processes",
+		"runtime_identities", "runtime_process_liveness", "runtime_processes",
 		"session_attachment_uploads",
 		"session_attachments",
 		"session_background_tasks",
@@ -2214,15 +2108,15 @@ func equalStringSlices(a, b []string) bool {
 
 func seedSchemaBindingProcess(t *testing.T, db *sql.DB, row bindingRow) {
 	t.Helper()
-	if row.namespace == "" || row.podUID == "" {
+	if row.runtimeID == "" {
 		return
 	}
-	identity := runtimecontrol.ProcessIdentity{Namespace: row.namespace, PodUID: row.podUID, ID: "process_" + row.podUID}
-	registered, err := runtimecontrol.RegisterProcess(context.Background(), dbconnect.NewClientForTesting(db), identity)
+	identity := runtimecontrol.ProcessIdentity{RuntimeID: row.runtimeID, ID: "process_" + row.runtimeID}
+	registered, err := runtimecontrol.RegisterProcess(context.Background(), dbconnect.NewClientForTesting(db), identity, runtimecontrol.Registration{Address: "127.0.0.1:1", Capacity: 64})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := runtimecontrol.ReportProcess(context.Background(), dbconnect.NewClientForTesting(db), identity, registered.RegistrationReceipt, runtimecontrol.ProcessAccepting); err != nil {
+	if _, _, err := runtimecontrol.ReportProcess(context.Background(), dbconnect.NewClientForTesting(db), identity, registered.RegistrationReceipt, runtimecontrol.ProcessAccepting, runtimecontrol.DefaultAuthority()); err != nil {
 		t.Fatal(err)
 	}
 }

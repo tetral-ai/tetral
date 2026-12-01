@@ -424,13 +424,13 @@ func TestAppendClientEventsRevalidatesAfterQueueLeaseOwnsSession(t *testing.T) {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
 	}
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	api := storagetest.OpenWorkloadDB(t, admin, "api")
+	api := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	const sessionID = "sesn_event_lease_birth_race"
 	seedSessionEventSession(t, admin, workspace.DefaultID, sessionID)
 	seedSessionEventRunnableRuntime(t, admin, workspace.DefaultID, sessionID)
-	service := NewService(NewPostgreSQLStore(dbconnect.NewClientForTesting(api.DB)))
+	service := NewService(NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, api, nil))))
 	seed, err := service.AppendClientEvents(ctx, workspace.DefaultID, sessionID, "idem_lease_birth_seed", messageAppendRequest("lease predecessor"))
 	if err != nil || len(seed.Data) != 1 {
 		t.Fatalf("seed lease predecessor = %#v/%v; want one event", seed, err)
@@ -442,7 +442,7 @@ func TestAppendClientEventsRevalidatesAfterQueueLeaseOwnsSession(t *testing.T) {
 
 	hold := &leaseUpdateHold{reached: make(chan struct{}), release: make(chan struct{})}
 	defer hold.resume()
-	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(api.OpenWorkload(t, "queue", hold)))
+	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, api, hold)))
 	leased := make(chan queue.LeaseJobRunnerJobsResult, 1)
 	leaseErr := make(chan error, 1)
 	go func() {
@@ -1368,7 +1368,7 @@ func newSessionEventStoreTestDB(t *testing.T) (runtime, admin *sql.DB) {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
 	}
 	_, admin = storagetest.NewPostgreSQLDBWithAdmin(t)
-	return storagetest.OpenWorkloadDB(t, admin, "api").DB, admin
+	return storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil), admin
 }
 
 func newSessionEventServiceForTest(db *sql.DB, options ...Option) *Service {
@@ -1695,9 +1695,9 @@ func assertSessionEventLedger(t *testing.T, db *sql.DB, sessionID string, want [
 	if len(got) != len(want) {
 		t.Fatalf("events = %#v; want %#v", got, want)
 	}
-	for index := range got { //nolint:gosec // Length equality is checked immediately above.
+	for index := range got { //nolint:gosec
 		gotEvent := got[index]
-		wantEvent := want[index] //nolint:gosec // Length equality is checked immediately above.
+		wantEvent := want[index] //nolint:gosec
 		if gotEvent.sequence != wantEvent.sequence || gotEvent.eventType != wantEvent.eventType {
 			t.Fatalf("event[%d] = %#v; want %#v", index, gotEvent, wantEvent)
 		}

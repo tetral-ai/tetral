@@ -21,7 +21,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -99,18 +98,21 @@ func (c *loopLeaseControl) intercept(ctx context.Context, method string, request
 	return nil
 }
 
-type repairDiscoveryTrace struct{ runs chan struct{} }
+type observerPassTrace struct{ runs chan struct{} }
 
-type repairDiscoveryTraceKey struct{}
+type observerPassTraceKey struct{}
 
-func (tr repairDiscoveryTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	return context.WithValue(ctx, repairDiscoveryTraceKey{}, data.SQL)
+func (tr observerPassTrace) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	return context.WithValue(ctx, observerPassTraceKey{}, data.SQL)
 }
 
-func (tr repairDiscoveryTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	query, _ := ctx.Value(repairDiscoveryTraceKey{}).(string)
-	if data.Err == nil && strings.Contains(query, "tetral_job_runner_binding_upper()") {
-		tr.runs <- struct{}{}
+func (tr observerPassTrace) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	query, _ := ctx.Value(observerPassTraceKey{}).(string)
+	if data.Err == nil && strings.Contains(query, "FROM runtime_processes process JOIN runtime_process_liveness live") {
+		select {
+		case tr.runs <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -118,13 +120,13 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	t.Cleanup(cancel)
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	pools := storagetest.OpenWorkloadDB(t, admin, "bridge")
+	pools := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	base, defaultKey := startContentPublicEdge(t, pools, blob.NewFakeBlobStore())
 	other := workspace.ID(id.New("workspace_"))
-	if _, err := workspace.NewSeeder(admin).Seed(ctx, other, "runner loop other"); err != nil {
+	if _, err := storagetest.SeedWorkspace(ctx, admin, other, "runner loop other"); err != nil {
 		t.Fatal(err)
 	}
-	otherKey, err := authtest.SeedIndependentKey(ctx, pools.OpenWorkload(t, "auth", nil), other, "runner-loop-other")
+	otherKey, err := authtest.SeedIndependentKey(ctx, storagetest.OpenRuntimeRoleDBWithTracer(t, pools, nil), other, "runner-loop-other")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +156,7 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 		developers[sessionWorkspace[sessionID]].send(t, sessionID, "runner loop "+sessionID)
 	}
 
-	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(pools.OpenWorkload(t, "queue", nil)))
+	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, pools, nil)))
 	queueStore.StartJobRunnerScheduler()
 	t.Cleanup(queueStore.QuiesceJobRunnerScheduler)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -174,13 +176,8 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 
-	repairRuns := make(chan struct{}, 32)
-	runnerClient := dbconnect.NewClientForTesting(pools.OpenWorkload(t, "job_runner", repairDiscoveryTrace{runs: repairRuns}))
-	repairStore := jobrunner.NewPostgreSQLRuntimeDeliveryStore(runnerClient, 9090, jobrunner.KubernetesRuntimeTargetResolver{Snapshot: func() kubernetes.BindingVisibilitySnapshot {
-		return kubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
-	}})
-	repairSignal := jobrunner.NewRuntimePodLossRepairSignal()
-	repairRequests := make(chan struct{}, 8)
+	observerPasses := make(chan struct{}, 1)
+	runnerClient := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, pools, observerPassTrace{runs: observerPasses}))
 	deliverer := &loopDeliverer{release: map[string]chan struct{}{}, delivered: make(chan jobrunner.RuntimeJob, 8)}
 	wake := queue.NewWakeSignal()
 	acquisition, closeAcquisition := context.WithCancel(ctx)
@@ -190,18 +187,14 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 	listenerDone := make(chan struct{})
 	go func() {
 		defer close(listenerDone)
-		_ = queue.RunNotificationListenerWithSignals(acquisition, queue.PostgreSQLNotificationListener{Client: runnerClient}, queue.ConsumerClassJobRunner, wake,
-			map[string]func(){queue.NotificationClassRuntimeProcess: func() {
-				repairRequests <- struct{}{}
-				repairSignal.Mark()
-			}}, nil)
+		_ = queue.RunNotificationListener(acquisition, queue.PostgreSQLNotificationListener{Client: runnerClient}, queue.ConsumerClassJobRunner, wake, nil)
 	}()
 	go func() {
 		defer close(loopDone)
 		loopErr = jobrunner.RunJobRunnerLoop(acquisition, &jobrunner.JobRunner{
 			Queue:     jobrunner.QueueClientFromGRPC(queuev1.NewQueueServiceClient(conn)),
 			Deliverer: deliverer,
-			Repair:    jobrunner.NewRuntimePodLossRepair(repairStore, repairSignal, nil),
+			Observer:  &jobrunner.RuntimeObserver{Client: runnerClient, Interval: 200 * time.Millisecond},
 			Config:    jobrunner.JobRunnerConfig{LeaseOwner: "runner-loop-developer", MaxJobs: 2, LeaseDuration: 30 * time.Second, HeartbeatInterval: 10 * time.Second, DrainTimeout: 5 * time.Second, CancelJoinTimeout: 5 * time.Second},
 		}, nil, wake)
 	}()
@@ -212,8 +205,8 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 	})
 
 	const (
-		stepBound       = 30 * time.Second
-		repairWakeBound = 10 * time.Second
+		stepBound     = 30 * time.Second
+		observerBound = 10 * time.Second
 	)
 	awaitWithin := func(what string, ready <-chan struct{}, bound time.Duration) {
 		t.Helper()
@@ -265,14 +258,8 @@ func TestJobRunnerProductionLoopServesDeveloperWorkAcrossWorkspaces(t *testing.T
 	send(b1)
 	b1Job := expectDelivery(b1)
 
-	awaitWithin("the startup repair run", repairRuns, repairWakeBound)
-	awaitWithin("the listener's catch-up repair request", repairRequests, repairWakeBound)
-	awaitWithin("the catch-up repair run", repairRuns, repairWakeBound)
-	if _, err := admin.ExecContext(ctx, `SELECT pg_notify($1, $2)`, queue.NotificationChannel, queue.NotificationClassRuntimeProcess); err != nil {
-		t.Fatal(err)
-	}
-	awaitWithin("the process-takeover repair request", repairRequests, repairWakeBound)
-	awaitWithin("the signalled repair run", repairRuns, repairWakeBound)
+	awaitWithin("the Runtime observer's first pass", observerPasses, observerBound)
+	awaitWithin("the Runtime observer's next pass", observerPasses, observerBound)
 
 	send(a2)
 	close(deliverer.releaseChannel(a1))

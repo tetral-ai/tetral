@@ -3,39 +3,14 @@ package jobrunner
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
-	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
-	"github.com/tetral-ai/tetral/internal/workspace"
 )
-
-func TestPostgreSQLRuntimePodLossDeliveryStaleBindingFencePreventsSettlement(t *testing.T) {
-	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	fixture := seedRuntimePodLostDeliveryFixture(t, admin, 22, "send_message", "idle", true, true, false, true, false)
-	stale := fixture.binding
-	stale.BindingGeneration--
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
-	err := store.repairLostRuntimeBinding(context.Background(), leasedLossRepairJob(t, admin, fixture.sessionID), stale, fixture.now)
-	assertRuntimePodLostRetryableError(t, err, "runtime_pod_lost_claim_stale")
-	var resultCount int
-	if err := admin.QueryRowContext(context.Background(),
-		`SELECT count(*) FROM session_events
-		  WHERE workspace_id = 'default' AND session_id = $1 AND type = 'agent.tool_result'
-		    AND tool_use_event_id = $2`, fixture.sessionID, fixture.toolUseEventID).Scan(&resultCount); err != nil {
-		t.Fatalf("count stale-fenced result: %v", err)
-	}
-	if resultCount != 0 {
-		t.Fatalf("stale-fenced results = %d; want 0", resultCount)
-	}
-}
 
 type runtimePodLostDeliveryFixture struct {
 	sessionID      string
@@ -73,7 +48,7 @@ func seedRuntimePodLostDeliveryFixture(
 	bindingID := fmt.Sprintf("bind_pod_loss_delivery_%d", index)
 	fixture.binding = sessionfixture.LostRuntimeBinding(fixture.sessionID, bindingID, int64(index+2))
 	sessionfixture.SeedBridgeAPISession(t, db, "default", fixture.sessionID, fixture.parentThreadID)
-	seedBridgeAPIRuntimeBinding(t, db, "default", fixture.sessionID, bindingID, fixture.binding.BindingGeneration, fixture.binding.PodUID)
+	seedBridgeAPIRuntimeBinding(t, db, "default", fixture.sessionID, bindingID, fixture.binding.BindingGeneration, fixture.binding.RuntimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(t, db, fixture.sessionID, bindingID, fixture.binding.BindingGeneration)
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_threads (
@@ -123,7 +98,7 @@ func seedRuntimePodLostDeliveryFixture(
 				    target_runtime_id=$6, updated_at=$7
 				WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$2`,
 				fixture.sessionID, runtimecontrol.CompletionRuntimeInputID(fixture.deliveryID), receivedEventID,
-				fixture.binding.BindingID, fixture.binding.BindingGeneration, fixture.binding.PodUID, fixture.now); err != nil {
+				fixture.binding.BindingID, fixture.binding.BindingGeneration, fixture.binding.RuntimeID, fixture.now); err != nil {
 				t.Fatalf("accept received agent-mail custody: %v", err)
 			}
 		}
@@ -166,45 +141,9 @@ func seedRuntimePodLostDeliveryEvent(t *testing.T, db *sql.DB, fixture runtimePo
 	}
 }
 
-func runRuntimePodLostRepairTransaction(ctx context.Context, runtime *sql.DB, sessionID string, binding runtimecontrol.Binding, now time.Time) (int, error) {
-	client := dbconnect.NewClientForTesting(runtime)
-	repaired := 0
-	err := client.WithWorkspaceTx(ctx, "default", "test.runtime_pod_lost_delivery_repair", func(tx *dbconnect.Tx) error {
-		var err error
-		repaired, _, err = repairLostRuntimeBindingDetailedTx(ctx, tx, "default", sessionID, binding, (*PostgreSQLRuntimeDeliveryStore)(nil).retryBudgets(), time.Hour, now)
-		return err
-	})
-	return repaired, err
-}
-
-func TestTheDeliverysOwnLossRepairWritesNothingAfterItsLeaseWasTakenAndRepairsUnderTheHoldersLease(t *testing.T) {
-	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	serving := storagetest.OpenWorkloadDB(t, admin, "job_runner")
-	fixture := seedRuntimePodLostDeliveryFixture(t, admin, 183, "Write", "idle", false, false, false, false, true)
-	store := runtimePodLossSweepStore(t, serving.DB, nil, func() enginekubernetes.BindingVisibilitySnapshot {
-		return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
-	})
-	former := leasedLossRepairJob(t, admin, fixture.sessionID)
-	if released, err := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(admin)).ReleaseUnstartedJob(context.Background(), queue.ReleaseUnstartedJobRequest{
-		WorkspaceID: workspace.ID(former.WorkspaceID), JobID: former.JobID, LeaseToken: former.LeaseToken,
-	}); err != nil || !released {
-		t.Fatalf("release the former worker's lease = %t, %v", released, err)
-	}
-	holder := leasedQueueJob(t, admin, former.DedupeKey)
-	bindings := func() int {
-		t.Helper()
-		var count int
-		if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, fixture.sessionID).Scan(&count); err != nil {
-			t.Fatal(err)
-		}
-		return count
-	}
-	before := bindings()
-	formerErr := store.repairLostRuntimeBinding(context.Background(), former, fixture.binding, fixture.now)
-	afterFormer := bindings()
-	holderErr := store.repairLostRuntimeBinding(context.Background(), holder, fixture.binding, fixture.now)
-	got := fmt.Sprintf("bindings=%d former=%t bindings=%d holder=%v bindings=%d", before, errors.Is(formerErr, errRuntimeDeliveryLeaseLost), afterFormer, holderErr, bindings())
-	if want := "bindings=1 former=true bindings=1 holder=<nil> bindings=0"; got != want {
-		t.Fatalf("the delivery's repair under a taken and a held lease = %s (former: %v); want %s", got, formerErr, want)
-	}
+func runRuntimePodLostRepairTransaction(ctx context.Context, runtime *sql.DB, _ string, binding runtimecontrol.Binding, _ time.Time) (int, error) {
+	silent := runtimecontrol.DefaultAuthority()
+	silent.Freshness = time.Nanosecond
+	_, retirement, err := runtimecontrol.RetireOverdueProcess(ctx, dbconnect.NewClientForTesting(runtime), binding.Process(), silent)
+	return retirement.Sessions, err
 }

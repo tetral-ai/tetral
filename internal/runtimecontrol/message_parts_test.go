@@ -28,8 +28,8 @@ func TestPostgreSQLAssistantPartsAreAppendOnlyForServingRoles(t *testing.T) {
 		t.Run(workload, func(t *testing.T) {
 			ctx := context.Background()
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-			roles := storagetest.OpenWorkloadDB(t, admin, workload)
-			client := dbconnect.NewClientForTesting(roles.DB)
+			roles := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+			client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil))
 			const (
 				sessionID   = "sesn_parts_roles"
 				threadID    = "thr_parts_roles"

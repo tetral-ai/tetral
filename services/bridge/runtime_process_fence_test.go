@@ -157,12 +157,12 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 		"CommitRuntimeTermination":      &bridgev1.CommitRuntimeTerminationRequest{Scope: scope, RuntimeWriteId: running.GetCommitted().GetEventId(), Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"}},
 	}
 
-	identity := runtimecontrol.ProcessIdentity{Namespace: "tetral-agent-runtime", PodUID: podUID, ID: "process_retired_fence_replacement"}
-	replacement, err := runtimecontrol.RegisterProcess(ctx, dbconnect.NewClientForTesting(admin), identity)
+	identity := runtimecontrol.ProcessIdentity{RuntimeID: podUID, ID: "process_retired_fence_replacement"}
+	replacement, err := runtimecontrol.RegisterProcess(ctx, dbconnect.NewClientForTesting(admin), identity, runtimecontrol.Registration{Address: "127.0.0.1:1", Capacity: 64})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := runtimecontrol.ReportProcess(ctx, dbconnect.NewClientForTesting(admin), identity, replacement.RegistrationReceipt, runtimecontrol.ProcessAccepting); err != nil {
+	if _, _, err := runtimecontrol.ReportProcess(ctx, dbconnect.NewClientForTesting(admin), identity, replacement.RegistrationReceipt, runtimecontrol.ProcessAccepting, runtimecontrol.DefaultAuthority()); err != nil {
 		t.Fatal(err)
 	}
 	before := receiptTenantSnapshot(t, admin)

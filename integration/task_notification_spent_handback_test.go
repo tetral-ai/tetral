@@ -11,8 +11,8 @@ import (
 
 	"github.com/tetral-ai/tetral/integration/enginetest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -89,17 +89,14 @@ func TestATaskNotificationThatARunTookAndWhoseDeliveriesRanOutIsHandedBackWithIt
 			var repeatHandoff func()
 			switch handoff {
 			case "the pod is lost":
-				store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(b.f.workloads.OpenWorkload(t, "job_runner", nil)), b.f.admin, 9090)
-				store.TargetResolver = jobrunner.KubernetesRuntimeTargetResolver{GetPod: fixtureConfirmedMissingRuntimePod, Snapshot: func() kubernetes.BindingVisibilitySnapshot {
-					return kubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
-				}}
-				repair := jobrunner.NewRuntimePodLossRepair(store, nil, nil).RepairRun(b.f.ctx)
-				if repair.Candidates != 1 || repair.Repaired != 1 || repair.Failed != 0 {
-					t.Fatalf("the pod-loss repair = %+v; want one candidate repaired", repair)
+				store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, b.f.workloads, nil)))
+				repair := loseRuntime(b.f.ctx, store, lost.GetTargetRuntimeId())
+				if repair.Err() != nil || repair.Repaired != 1 {
+					t.Fatalf("the Runtime's retirement = %+v; want one Session handed back", repair)
 				}
 				repeatHandoff = func() {
-					if again := jobrunner.NewRuntimePodLossRepair(store, nil, nil).RepairRun(b.f.ctx); again.Repaired != 0 || again.Failed != 0 {
-						t.Fatalf("the second pod-loss repair = %+v; want nothing repaired", again)
+					if again := observeRuntimes(b.f.ctx, store); again != 0 {
+						t.Fatalf("a later observer pass retired %d Runtimes; want none", again)
 					}
 				}
 			default:
@@ -131,8 +128,8 @@ func TestATaskNotificationThatARunTookAndWhoseDeliveriesRanOutIsHandedBackWithIt
 				if !recovered {
 					t.Fatalf("the release's threads = %v; want the child's thread to recover", released.GetThreads())
 				}
-				pod := enginetest.RuntimePod{Namespace: "tetral-agent-runtime", Name: "agent-runtime-1", UID: "pod_machine_tools_next"}
-				next, err := enginetest.NewRuntime(b.f.bridgePod(pod.UID), dbconnect.NewClientForTesting(b.f.workloads.DB), pod, "process_machine_tools_next")
+				runtimeID := "pod_machine_tools_next"
+				next, err := enginetest.NewRuntime(b.f.bridgePod(runtimeID), dbconnect.NewClientForTesting(b.f.workloads), runtimeID, "process_machine_tools_next")
 				if err != nil {
 					t.Fatal(err)
 				}

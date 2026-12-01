@@ -25,7 +25,6 @@ import (
 	"github.com/tetral-ai/tetral/integration/transporttest"
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
-	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 func oidcIsolatedIdentityCases(t *testing.T, body func(*testing.T)) {
@@ -200,8 +199,6 @@ func startOIDCAuthProcessFromBinary(ctx context.Context, t *testing.T, binary st
 		"TETRAL_DATABASE_TLS_CA_PATH":                    filepath.Join(os.Getenv(envIsolatedTLSPGCerts), "ca.pem"),
 		"TETRAL_DATABASE_TLS_SERVER_NAME":                "postgres.transport.test",
 		"TETRAL_AUTH_INTERNAL_PRINCIPAL_PRIVATE_KEY_B64": privateKey,
-		"ENGINE_API_KEY":                                 strings.Repeat("o", auth.MinBootstrapKeyBytes),
-		"ENGINE_BOOTSTRAP_WORKSPACE_ID":                  string(workspace.DefaultID),
 		"TETRAL_DEPLOYMENT_ENVIRONMENT":                  "test",
 		"TETRAL_SERVICE_VERSION":                         "oidc-fixture",
 		"TETRAL_AUTH_EXCHANGE_REQUESTS_PER_MINUTE":       "600",
@@ -224,7 +221,7 @@ func startOIDCAuthProcessFromBinary(ctx context.Context, t *testing.T, binary st
 	if err != nil {
 		t.Fatal(err)
 	}
-	process.command = exec.Command(binary) //nolint:gosec // Previously built actual repository-owned Auth command.
+	process.command = exec.Command(binary) //nolint:gosec
 	process.command.Env = oidcChildEnvironment(values)
 	process.command.Stdout, process.command.Stderr = &process.output, &process.output
 	release()
@@ -361,7 +358,7 @@ func (edge *oidcEdge) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	}
 	outbound.Header.Set("X-Tetral-Internal-Principal", principal)
 	outbound.Header.Set("X-Request-Id", id)
-	upstream, err := edge.client.Do(outbound) //nolint:gosec // Fixture-owned actual API URL.
+	upstream, err := edge.client.Do(outbound) //nolint:gosec
 	if err != nil {
 		http.Error(w, "fixture upstream unavailable", http.StatusBadGateway)
 		return
@@ -386,7 +383,7 @@ func (edge *oidcEdge) exchange(w http.ResponseWriter, request *http.Request) {
 	outbound.Header = request.Header.Clone()
 	stripPublicEdgeClientHeaders(outbound.Header)
 	outbound.Header.Del("Authorization")
-	response, err := edge.client.Do(outbound) //nolint:gosec // Fixture-owned actual Auth URL.
+	response, err := edge.client.Do(outbound) //nolint:gosec
 	if err != nil {
 		http.Error(w, "fixture exchange unavailable", http.StatusBadGateway)
 		return

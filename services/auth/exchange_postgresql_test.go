@@ -33,7 +33,7 @@ func TestPostgreSQLOIDCExchange(t *testing.T) {
 	issuer, key, unavailable, _ := newTestFederationIssuer(t)
 	defer issuer.Close()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	if _, err := workspace.NewSeeder(admin).Seed(ctx, "workspace_exchange_b", "second"); err != nil {
+	if _, err := storagetest.SeedWorkspace(ctx, admin, "workspace_exchange_b", "second"); err != nil {
 		t.Fatal(err)
 	}
 	rule := auth.FederationRule{ID: "rule_exchange", OrganizationID: "organization_exchange", Issuer: issuer.URL, Audience: "tetral-engine", JWKSURL: issuer.URL + "/keys", Algorithm: "RS256", AllowedCIDRs: []string{"127.0.0.1/32"}, TrustedCAPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuer.Certificate().Raw})), Enabled: true}
@@ -53,9 +53,9 @@ func TestPostgreSQLOIDCExchange(t *testing.T) {
 	if _, err := auth.NewPolicyStore(admin).Apply(ctx, document); err != nil {
 		t.Fatal(err)
 	}
-	installed := storagetest.OpenWorkloadDB(t, admin, "auth")
-	runtime := installed.DB
-	resolver := auth.NewAuthorityResolver(runtime, "workspace_exchange_b", nil)
+	installed := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+	runtime := storagetest.OpenRuntimeRoleDBWithTracer(t, installed, nil)
+	resolver := auth.NewAuthorityResolver(runtime, nil)
 	store := auth.NewAPIKeyStore(runtime)
 	verifier := auth.NewAssertionVerifier(ctx)
 	defer verifier.Close()
@@ -73,8 +73,7 @@ func TestPostgreSQLOIDCExchange(t *testing.T) {
 	}
 	server := httptest.NewServer(router)
 	defer server.Close()
-	// client holds every exchange request and answer to Engine's OpenAPI
-	// file.
+
 	client := &http.Client{Transport: enginetest.NewDeveloper(t).Transport(http.DefaultTransport)}
 	counts := func(t *testing.T) (tokens, identities, grants int) {
 		t.Helper()
@@ -261,14 +260,14 @@ func TestPostgreSQLOIDCExchange(t *testing.T) {
 		}
 	})
 	t.Run("DatabaseUnavailableIsDependencyFailure", func(t *testing.T) {
-		closed := installed.OpenWorkload(t, "auth", nil)
+		closed := storagetest.OpenRuntimeRoleDBWithTracer(t, installed, nil)
 		if err := closed.Close(); err != nil {
 			t.Fatal(err)
 		}
-		unavailableRouter := NewRouter(RouterConfig{Logger: processLogger.Logger, Store: auth.NewAPIKeyStore(closed), Resolver: auth.NewAuthorityResolver(closed, "workspace_exchange_b", nil), AssertionVerifier: verifier, Signer: signer})
+		unavailableRouter := NewRouter(RouterConfig{Logger: processLogger.Logger, Store: auth.NewAPIKeyStore(closed), Resolver: auth.NewAuthorityResolver(closed, nil), AssertionVerifier: verifier, Signer: signer})
 		endpoint := httptest.NewServer(unavailableRouter)
 		defer endpoint.Close()
-		unavailableAdapter, err := NewExternalAuthorization(ExternalAuthorizationConfig{Authenticator: &auth.RequestAuthenticator{Resolver: auth.NewAuthorityResolver(closed, "workspace_exchange_b", nil)}, Signer: signer, PrincipalTTL: DefaultInternalPrincipalTTL, Logger: processLogger.Logger})
+		unavailableAdapter, err := NewExternalAuthorization(ExternalAuthorizationConfig{Authenticator: &auth.RequestAuthenticator{Resolver: auth.NewAuthorityResolver(closed, nil)}, Signer: signer, PrincipalTTL: DefaultInternalPrincipalTTL, Logger: processLogger.Logger})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -362,13 +361,12 @@ func TestPostgreSQLOIDCExchange(t *testing.T) {
 		"auth_jwks_unavailable":  {"assertion", "unavailable", "authentication unavailable: the issuer answered status 503"},
 	} {
 		event, ok := events[code+":"+want.stage]
-		// Store failure occurs through admission and exchange; process suppression
-		// partitions by fixed stage as well as safe code, not by identity/revision.
+
 		if !ok || event["auth.stage"] != want.stage || event["auth.result"] != want.result || event["error.message"] != want.cause {
 			t.Fatalf("diagnostic %s = %v; want stage %s, result %s, cause %q", code, event, want.stage, want.result, want.cause)
 		}
 	}
-	// The request's own failure record names what the 503 was answered for.
+
 	if event := events["server_error:"]; event == nil || event["event"] != "http.request.failed" || event["error.message"] != "authentication unavailable: sql: database is closed" {
 		t.Fatalf("request failure record = %v", event)
 	}
@@ -386,8 +384,6 @@ func TestPostgreSQLOIDCExchange(t *testing.T) {
 
 }
 
-// newTestFederationIssuer supplies the same real HTTPS/JWKS fixture to exchange
-// and external authorization owner tests.
 func newTestFederationIssuer(t *testing.T) (*httptest.Server, *rsa.PrivateKey, *atomic.Bool, *atomic.Int64) {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)

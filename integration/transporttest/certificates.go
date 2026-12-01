@@ -1,5 +1,3 @@
-// Package transporttest contains local certificate and proxy fixtures. It does
-// not claim to exercise Kubernetes issuance, interception or policy application.
 package transporttest
 
 import (
@@ -10,7 +8,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
-	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -31,8 +28,6 @@ func NewAuthority(name string) (*Authority, error) {
 	return NewAuthorityWithValidity(name, time.Now().Add(-30*time.Second), time.Now().Add(time.Hour))
 }
 
-// NewAuthorityWithValidity builds a root with an explicit validity window, so
-// expired and not-yet-valid anchors need no host clock change.
 func NewAuthorityWithValidity(name string, from, until time.Time) (*Authority, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -53,7 +48,7 @@ func NewAuthorityWithValidity(name string, from, until time.Time) (*Authority, e
 	}
 	return &Authority{Certificate: parsed, Key: key, PEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}, nil
 }
-func (a *Authority) Issue(dns, uri string, from, until time.Time) (Leaf, error) {
+func (a *Authority) Issue(dns string, from, until time.Time) (Leaf, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return Leaf{}, err
@@ -62,11 +57,7 @@ func (a *Authority) Issue(dns, uri string, from, until time.Time) (Leaf, error) 
 	if err != nil {
 		return Leaf{}, err
 	}
-	parsedURI, err := url.Parse(uri)
-	if err != nil {
-		return Leaf{}, err
-	}
-	cert := &x509.Certificate{SerialNumber: id, Subject: pkix.Name{CommonName: dns}, DNSNames: []string{dns}, URIs: []*url.URL{parsedURI}, NotBefore: from, NotAfter: until, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}}
+	cert := &x509.Certificate{SerialNumber: id, Subject: pkix.Name{CommonName: dns}, DNSNames: []string{dns}, NotBefore: from, NotAfter: until, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, cert, a.Certificate, &key.PublicKey, a.Key)
 	if err != nil {
 		return Leaf{}, err
@@ -81,19 +72,14 @@ func (a *Authority) Issue(dns, uri string, from, until time.Time) (Leaf, error) 
 	}
 	return Leaf{Certificate: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), Key: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), Parsed: parsed}, nil
 }
-func (a *Authority) ValidLeaf(dns, uri string) (Leaf, error) {
-	return a.Issue(dns, uri, time.Now().Add(-30*time.Second), time.Now().Add(10*time.Minute))
+func (a *Authority) ValidLeaf(dns string) (Leaf, error) {
+	return a.Issue(dns, time.Now().Add(-30*time.Second), time.Now().Add(10*time.Minute))
 }
 
-// StoreLeaf is the server leaf of a store fixture. It lasts as long as its
-// authority, since a test may run for an hour and every connection the store
-// accepts after the leaf ends fails its handshake.
 func (a *Authority) StoreLeaf(dns string) (Leaf, error) {
-	return a.Issue(dns, "", time.Now().Add(-30*time.Second), a.Certificate.NotAfter)
+	return a.Issue(dns, time.Now().Add(-30*time.Second), a.Certificate.NotAfter)
 }
 
-// Project replaces a complete generation using the same parent/symlink shape
-// as a projected volume. The old directory remains readable by existing users.
 func Project(parent, name string, files map[string][]byte) error {
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return err

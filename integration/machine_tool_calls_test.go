@@ -20,6 +20,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workload"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -1148,7 +1149,7 @@ func TestRuntimeTerminationClosesItsMachineCalls(t *testing.T) {
 			RuntimeInputID: inputID, InputKind: "interrupt_control", EventIDs: []string{eventID}, SequenceFrom: sequence, SequenceTo: sequence})
 		queueStore := queue.NewPostgreSQLStore(f.owner)
 		enqueueInterruptExhaustionJob(t, queueStore, s.id, s.thread, inputID, "interrupt_control", eventID, sequence, 1, time.Now().UTC().Add(-time.Minute))
-		deliverer := &postgresFinalizingDeliverer{store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "job_runner", nil)), f.admin, 9090)}
+		deliverer := &postgresFinalizingDeliverer{store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil)))}
 		runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(queueStore, nil), Deliverer: deliverer,
 			Config: jobrunner.JobRunnerConfig{LeaseOwner: "machine-tools-exhaustion", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 		if active, err := acquireAndJoinJobRunnerActive(f.ctx, runner); err != nil || !active {

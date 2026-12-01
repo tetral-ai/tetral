@@ -9,7 +9,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -27,7 +26,7 @@ type committingInterruptRuntimeSender struct {
 	bridge *agentruntimebridge.PostgreSQLBridgeAPIStore
 }
 
-func (s *committingInterruptRuntimeSender) Interrupt(ctx context.Context, target jobrunner.RuntimePodTarget, request *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error) {
+func (s *committingInterruptRuntimeSender) Interrupt(ctx context.Context, target jobrunner.RuntimeTarget, request *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error) {
 	s.targets = append(s.targets, target)
 	s.requests = append(s.requests, request)
 	lease := request.GetInterruptLeaseRef()
@@ -94,12 +93,8 @@ func TestPostgreSQLAcceptedMessageQueueResidueDoesNotFreezeInterrupt(t *testing.
 		recordingRuntimeCommandSender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}},
 		bridge:                        apiStore,
 	}
-	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(admin), "tetral-agent-runtime", podUID)
-	deliveryStore := jobrunner.NewPostgreSQLRuntimeDeliveryStore(client, 9090, jobrunner.KubernetesRuntimeTargetResolver{LoadClient: fixtureRuntimeLoadClient(t), Snapshot: func() enginekubernetes.BindingVisibilitySnapshot {
-		return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, []enginekubernetes.BindingCandidate{{
-			Namespace: "tetral-agent-runtime", PodName: "runtime-pod-0", PodUID: podUID, PodIP: "10.0.0.10",
-		}})
-	}})
+	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(admin), podUID)
+	deliveryStore := jobrunner.NewPostgreSQLRuntimeDeliveryStore(client, jobrunner.ProcessTargetResolver{})
 	direct := jobrunner.RuntimeDirectDeliverer{Store: deliveryStore, Sender: sender}
 	if result, err := direct.DeliverRuntimeJob(context.Background(), messageJob); err != nil || result.Status != jobrunner.RuntimeDeliveryAccepted {
 		t.Fatalf("deliver accepted-residue message = %+v/%v", result, err)
@@ -230,12 +225,8 @@ func TestPostgreSQLInterruptBarrierFollowsSessionQueueOrderAcrossThreads(t *test
 		recordingRuntimeCommandSender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}},
 		bridge:                        apiStore,
 	}
-	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(admin), "tetral-agent-runtime", podUID)
-	deliveryStore := jobrunner.NewPostgreSQLRuntimeDeliveryStore(client, 9090, jobrunner.KubernetesRuntimeTargetResolver{LoadClient: fixtureRuntimeLoadClient(t), Snapshot: func() enginekubernetes.BindingVisibilitySnapshot {
-		return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, []enginekubernetes.BindingCandidate{{
-			Namespace: "tetral-agent-runtime", PodName: "runtime-pod-0", PodUID: podUID, PodIP: "10.0.0.10",
-		}})
-	}})
+	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(admin), podUID)
+	deliveryStore := jobrunner.NewPostgreSQLRuntimeDeliveryStore(client, jobrunner.ProcessTargetResolver{})
 	runner := &jobrunner.JobRunner{
 		Queue:     tetralqueue.NewServer(queue.NewPostgreSQLStore(client), nil),
 		Deliverer: jobrunner.RuntimeDirectDeliverer{Store: deliveryStore, Sender: sender},

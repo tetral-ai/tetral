@@ -20,8 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/grpc"
 
 	"github.com/tetral-ai/tetral/internal/auth"
@@ -47,8 +45,8 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bootstrap := strings.Repeat("b", auth.MinBootstrapKeyBytes)
-	authDB := storagetest.OpenWorkloadDB(t, admin, "auth").DB
+	operatorKey := auth.TokenPrefix + strings.Repeat("b", 43)
+	authDB := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	var canReadWorkspace, canUpdateWorkspace bool
 	if err := authDB.QueryRowContext(ctx, `SELECT has_table_privilege(current_user,'public.workspaces','SELECT'),has_table_privilege(current_user,'public.workspaces','UPDATE')`).Scan(&canReadWorkspace, &canUpdateWorkspace); err != nil || !canReadWorkspace || canUpdateWorkspace {
 		t.Fatalf("installed Auth workspace privileges: read=%t update=%t err=%v", canReadWorkspace, canUpdateWorkspace, err)
@@ -56,13 +54,12 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 	authRouters := make([]http.Handler, 2)
 	var starts sync.WaitGroup
 	errs := make(chan error, 2)
-	bootstrapBarrier := &replicaBootstrapBarrier{t: t, ready: make(chan struct{})}
 	for i := range authRouters {
-		pool := storagetest.OpenRuntimeRoleDBWithTracer(t, authDB, bootstrapBarrier)
+		pool := storagetest.OpenRuntimeRoleDBWithTracer(t, authDB, nil)
 		starts.Add(1)
 		go func(i int) {
 			defer starts.Done()
-			router, err := authservice.BuildRouter(ctx, authservice.RouterBuildConfig{RawDatabase: pool, Config: authservice.Config{BootstrapAPIKey: bootstrap, BootstrapWorkspaceID: workspace.DefaultID, InternalPrincipalPrivateKeyB64: key, InternalPrincipalTTL: 2 * time.Second}})
+			router, err := authservice.BuildRouter(ctx, authservice.RouterBuildConfig{RawDatabase: pool, Config: authservice.Config{InternalPrincipalPrivateKeyB64: key, InternalPrincipalTTL: 2 * time.Second}})
 			authRouters[i] = router
 			errs <- err
 		}(i)
@@ -74,9 +71,8 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var bootstrapCount int
-	if err := admin.QueryRowContext(ctx, `SELECT count(*) FROM api_keys WHERE workspace_id='default' AND key_kind='bootstrap' AND revoked_at IS NULL`).Scan(&bootstrapCount); err != nil || bootstrapCount != 1 {
-		t.Fatalf("bootstrap authorities=%d/%v", bootstrapCount, err)
+	if _, err := authtest.SeedKey(ctx, authDB, workspace.DefaultID, "operator", operatorKey); err != nil {
+		t.Fatal(err)
 	}
 	authServers := make([]*httptest.Server, 2)
 	authGRPCAddresses := make([]string, 2)
@@ -90,7 +86,7 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 			authRouters[index].ServeHTTP(w, r)
 		}))
 		t.Cleanup(authServers[i].Close)
-		adapter, err := authservice.NewExternalAuthorization(authservice.ExternalAuthorizationConfig{Authenticator: &auth.RequestAuthenticator{Resolver: auth.NewAuthorityResolver(authDB, workspace.DefaultID, nil)}, Signer: signer, PrincipalTTL: 2 * time.Second})
+		adapter, err := authservice.NewExternalAuthorization(authservice.ExternalAuthorizationConfig{Authenticator: &auth.RequestAuthenticator{Resolver: auth.NewAuthorityResolver(authDB, nil)}, Signer: signer, PrincipalTTL: 2 * time.Second})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,7 +131,7 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 		t.Cleanup(server.Close)
 		edges = append(edges, server)
 	}
-	standard := mintPublicEdgeAPIKey(t, edges[0].URL, bootstrap)
+	standard := mintPublicEdgeAPIKey(t, edges[0].URL, operatorKey)
 	if _, err := admin.ExecContext(ctx, `INSERT INTO workspaces(id,type,name,created_at) VALUES('replica_other','workspace','Other',now())`); err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +412,7 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 	if err := admin.QueryRowContext(ctx, `SELECT id FROM api_keys WHERE key_digest=$1`, auth.DigestAPIKey(standard)).Scan(&keyID); err != nil {
 		t.Fatal(err)
 	}
-	code, raw = request(edges[0].URL, "DELETE", "/v1/api_keys/"+keyID, bootstrap, "", nil)
+	code, raw = request(edges[0].URL, "DELETE", "/v1/api_keys/"+keyID, operatorKey, "", nil)
 	if code != 204 {
 		t.Fatalf("revoke=%d %s", code, raw)
 	}
@@ -431,36 +427,7 @@ func TestPostgreSQLReplicaPublicControlPlane(t *testing.T) {
 			t.Fatalf("replica%d unexercised", i)
 		}
 	}
-	t.Logf("developer create/read/list/approval patch,4 Auth/API routes; effects=%d/%d/%d; concurrent bootstrap1; principals both Auth→both API with expiry/method/path/query/scope fences; lost committed append replay exact; ordinary lost write reconciled without replay; survivor admitted+new read; actual API child SIGKILL/join at proven uncommitted transaction then existing survivor lists/reads/appends/replays; revocation both Auth; private replica requests Auth=%d/%d API=%d/%d", eventCount, inboxCount, queueCount, authCounts[0].Load(), authCounts[1].Load(), apiCounts[0].Load(), apiCounts[1].Load())
-}
-
-type replicaBootstrapBarrier struct {
-	t       *testing.T
-	mu      sync.Mutex
-	arrived int
-	ready   chan struct{}
-}
-
-func (b *replicaBootstrapBarrier) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if strings.Contains(data.SQL, "pg_advisory_xact_lock(hashtextextended('tetral.auth.bootstrap:'") {
-		b.mu.Lock()
-		b.arrived++
-		if b.arrived == 2 {
-			close(b.ready)
-		}
-		b.mu.Unlock()
-		select {
-		case <-b.ready:
-		case <-ctx.Done():
-		}
-	}
-	return ctx
-}
-func (b *replicaBootstrapBarrier) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	var pgErr *pgconn.PgError
-	if errors.As(data.Err, &pgErr) {
-		b.t.Logf("bootstrap database error code=%s constraint=%s", pgErr.Code, pgErr.ConstraintName)
-	}
+	t.Logf("developer create/read/list/approval patch,4 Auth/API routes; effects=%d/%d/%d; principals both Auth→both API with expiry/method/path/query/scope fences; lost committed append replay exact; ordinary lost write reconciled without replay; survivor admitted+new read; actual API child SIGKILL/join at proven uncommitted transaction then existing survivor lists/reads/appends/replays; revocation both Auth; private replica requests Auth=%d/%d API=%d/%d", eventCount, inboxCount, queueCount, authCounts[0].Load(), authCounts[1].Load(), apiCounts[0].Load(), apiCounts[1].Load())
 }
 
 func replicaToolsetDisabled(agent map[string]any) bool {

@@ -7,20 +7,14 @@ import (
 
 	"github.com/tetral-ai/tetral/integration/enginetest"
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/auth/authtest"
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// bootstrapEnvKey is the test ENGINE_API_KEY value for U2 HTTP
-// integration tests. It is exactly 32 bytes (the strength floor)
-// plus filler so any future floor bump still leaves the helper
-// passing.
-const bootstrapEnvKey = "tetral_test_bootstrap_key_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+const testKey = "tetral_test_key_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 
-// authTestEnv groups the dependencies the api_key + workspace HTTP
-// tests share: a runtime *sql.DB, an admin *sql.DB for fixture
-// seeding, and the bootstrap raw key.
 type authTestEnv struct {
 	t       *testing.T
 	runtime *sql.DB
@@ -31,31 +25,24 @@ type authTestEnv struct {
 func newAuthTestEnv(t *testing.T) *authTestEnv {
 	t.Helper()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	store := auth.NewAPIKeyStore(runtime)
-	if err := auth.RefreshBootstrap(defaultWorkspaceContext(), store, workspace.DefaultID, bootstrapEnvKey); err != nil {
-		t.Fatalf("seed bootstrap: %v", err)
+	if _, err := authtest.SeedKey(defaultWorkspaceContext(), runtime, workspace.DefaultID, "test", testKey); err != nil {
+		t.Fatalf("seed the test key: %v", err)
 	}
 	return &authTestEnv{
 		t:       t,
 		runtime: runtime,
 		admin:   admin,
-		envKey:  bootstrapEnvKey,
+		envKey:  testKey,
 	}
 }
 
-// router returns a chi router wired with the U2 auth surface and the
-// supplied options. API-key management lives outside httpapi in the draft
-// architecture, so this helper only installs authentication context for
-// route families that still belong here.
 func (e *authTestEnv) router(opts ...httpapi.RouterOption) http.Handler {
 	return enginetest.NewDeveloper(e.t).Handler(e.unchecked(opts...))
 }
 
-// unchecked is router for a test that serves it over a socket and holds its
-// requests and answers to the OpenAPI file at its HTTP client.
 func (e *authTestEnv) unchecked(opts ...httpapi.RouterOption) http.Handler {
 	options := []httpapi.RouterOption{
-		httpapi.WithAuthenticator(auth.AuthenticatorFunc(auth.NewAuthorityResolver(e.runtime, "", nil).AuthenticateKey)),
+		httpapi.WithAuthenticator(auth.AuthenticatorFunc(auth.NewAuthorityResolver(e.runtime, nil).AuthenticateKey)),
 	}
 	return httpapi.NewRouter(nil, "", append(options, opts...)...)
 }

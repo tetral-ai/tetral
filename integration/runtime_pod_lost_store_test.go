@@ -11,6 +11,6 @@ import (
 )
 
 func runRuntimePodLostRepairTransaction(ctx context.Context, runtime *sql.DB, sessionID string, binding runtimecontrol.Binding, now time.Time) (int, error) {
-	store := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), 9090, nil)
+	store := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), jobrunner.ProcessTargetResolver{})
 	return 0, repairLostBindingThroughProduction(ctx, store, "default", sessionID, binding, now)
 }

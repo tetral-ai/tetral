@@ -18,6 +18,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -114,7 +115,7 @@ func (s *rowsSession) servedEvents(reader *eventstream.PostgreSQLReader, threadI
 
 func TestEveryStoredPayloadHoldsTheKeysOfItsServedEvent(t *testing.T) {
 	s := newRowsSession(t)
-	reader := eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "event_stream", nil)), eventstream.WithPageTokenSecret([]byte("stored-rows-payload-page-secret!")))
+	reader := eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, s.workloads, nil)), eventstream.WithPageTokenSecret([]byte("stored-rows-payload-page-secret!")))
 	terminate := func(threadID string) {
 		t.Helper()
 		response, err := s.bridge.CommitRuntimeTermination(s.ctx, &bridgev1.CommitRuntimeTerminationRequest{
@@ -126,7 +127,7 @@ func TestEveryStoredPayloadHoldsTheKeysOfItsServedEvent(t *testing.T) {
 		}
 	}
 
-	apiClient := dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "api", nil))
+	apiClient := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, s.workloads, nil))
 	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(apiClient)), nil, session.NewPostgreSQLSessionStore(apiClient))
 	title := "renamed"
 	if _, err := sessions.Update(s.ctx, workspace.DefaultID, s.sessionID, session.UpdateRequest{Title: &title, TitlePresent: true}); err != nil {
@@ -244,7 +245,7 @@ func TestEveryStoredPayloadHoldsTheKeysOfItsServedEvent(t *testing.T) {
 	}
 
 	f := newMachineTools(t)
-	machines := eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "event_stream", nil)), eventstream.WithPageTokenSecret([]byte("stored-rows-payload-page-secret!")))
+	machines := eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil)), eventstream.WithPageTokenSecret([]byte("stored-rows-payload-page-secret!")))
 	feed := func(served *eventstream.PostgreSQLReader, sessionID string) map[string][]byte {
 		t.Helper()
 		changes, err := served.ListSessionEventChanges(s.ctx, workspace.DefaultID, sessionID, 0, 1000)

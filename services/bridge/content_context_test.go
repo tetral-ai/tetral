@@ -12,6 +12,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -155,7 +156,7 @@ func runContentColdContextVariants(t *testing.T) {
 				if variant == "decided-deny" {
 					decision = sessionevent.ToolConfirmationResultDeny
 				}
-				api := f.workload.OpenWorkload(t, "api", nil)
+				api := storagetest.OpenRuntimeRoleDBWithTracer(t, f.workload, nil)
 				born, err := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(api))).AppendClientEvents(f.ctx, "default", f.scope.SessionId, "cold-decision", sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{Type: sessionevent.EventTypeUserToolConfirmation, ToolUseID: pendingToolID, Result: decision}}})
 				if err != nil || len(born.Data) != 1 {
 					t.Fatalf("owning public confirmation=%v/%v", born, err)

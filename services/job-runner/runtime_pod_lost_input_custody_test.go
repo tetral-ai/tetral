@@ -127,7 +127,7 @@ func TestPostgreSQLRuntimePodLossPreservesActiveQueueCustody(t *testing.T) {
 			}
 			if test.name == "accepted leased" {
 				staleAttempt := retryableExhaustionResultForBinding(bindingID, 1, podUID)
-				deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+				deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 				if finalized, err := deliveryStore.FinalizeRuntimeDelivery(context.Background(), leasedRuntimeJob, staleAttempt); err != nil || finalized.Status != RuntimeDeliveryAuthorityLost {
 					t.Fatalf("stale finalization = %+v, %v; want its authority lost", finalized, err)
 				}
@@ -220,7 +220,7 @@ func TestPostgreSQLRuntimePodLossLeavesExhaustedInterruptForCurrentLeaseTerminal
 	if inboxStatus != "queued" || queueStatus != queue.StatusPending || attempts != 2 || lineage != 1 {
 		t.Fatalf("exhausted handoff = inbox:%s queue:%s attempts:%d lineage:%d; want queued/pending/2/1", inboxStatus, queueStatus, attempts, lineage)
 	}
-	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	deliverer := &postgresFinalizingDeliverer{store: deliveryStore}
 	runner := &JobRunner{
 		Queue: queueOverGRPC(t, queueStore), Deliverer: deliverer,
@@ -356,7 +356,7 @@ func TestPostgreSQLRuntimeDeliveryAcknowledgesReclaimedJobAlreadyAcceptedByLiveB
 	}
 
 	resolver := &recordingRuntimeTargetResolver{err: errors.New("target availability must not be consulted")}
-	store := NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), 9090, resolver)
+	store := NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), resolver)
 	store.Clock = func() time.Time { return now.Add(2 * time.Second) }
 	sender := &recordingRuntimeCommandSender{}
 	reclaimed, err := DecodeRuntimeJob(queueJobProto(leased[0]))
@@ -415,7 +415,7 @@ func TestPostgreSQLRuntimePodLossRejectsADeliveringInputWithoutQueueCustodyThatN
 			err := client.WithWorkspaceTx(context.Background(), "default", "test.runtime_pod_loss_missing_queue_custody", func(tx *dbconnect.Tx) error {
 				var err error
 				handedOff, err = runtimecontrol.HandBackRuntimeInputsTx(context.Background(), tx, "default", sessionID,
-					runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, PodUID: podUID},
+					runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, RuntimeID: podUID},
 					time.Date(2026, 8, 10, 14, 0, 0, 0, time.UTC))
 				return err
 			})
@@ -453,7 +453,7 @@ func handOffLostRuntimeInputsForTest(t *testing.T, runtime *sql.DB, sessionID st
 	if err := client.WithWorkspaceTx(context.Background(), "default", "test.runtime_pod_loss_queue_custody", func(tx *dbconnect.Tx) error {
 		var err error
 		handedOff, err = runtimecontrol.HandBackRuntimeInputsTx(context.Background(), tx, "default", sessionID,
-			runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, PodUID: podUID}, now)
+			runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, RuntimeID: podUID}, now)
 		return err
 	}); err != nil {
 		t.Fatalf("hand off lost Runtime inputs: %v", err)

@@ -266,10 +266,10 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 			return !state.DidResume && len(state.PeerCertificates) > 0 && sha256.Sum256(state.PeerCertificates[0].Raw) == sha256.Sum256(leaf.Parsed.Raw)
 		})
 	}
-	renewed := transporttest.Must(p.Authority.ValidLeaf("postgres.transport.test", ""))
+	renewed := transporttest.Must(p.Authority.ValidLeaf("postgres.transport.test"))
 	p.Reload(t, "renewed", renewed)
 	observeLeaf(renewed)
-	short := transporttest.Must(p.Authority.Issue("postgres.transport.test", "", time.Now().Add(-time.Second), time.Now().Add(5*time.Second)))
+	short := transporttest.Must(p.Authority.Issue("postgres.transport.test", time.Now().Add(-time.Second), time.Now().Add(5*time.Second)))
 	p.Reload(t, "issuer-short", short)
 	observeLeaf(short)
 	awaitStore(t, 7*time.Second, func() bool { return time.Now().After(short.Parsed.NotAfter) })
@@ -317,7 +317,7 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 	}
 
 	transporttest.Must(0, os.WriteFile(ca, append(append([]byte{}, p.Authority.PEM...), root2.PEM...), 0600))
-	leafR2 := transporttest.Must(root2.ValidLeaf("postgres.transport.test", ""))
+	leafR2 := transporttest.Must(root2.ValidLeaf("postgres.transport.test"))
 	activatedBeforeRecovery, recoveredBeforeRecovery := state()["activated"].(float64), state()["recovered"].(float64)
 	p.Reload(t, "R2-leaf", leafR2)
 	observeLeaf(leafR2)

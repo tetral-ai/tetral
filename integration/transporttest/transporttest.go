@@ -9,9 +9,6 @@ import (
 	"time"
 )
 
-const CallerURI = "spiffe://transport.test/ns/test/sa/caller"
-const ReceiverURI = "spiffe://transport.test/ns/test/sa/receiver"
-
 func RepositoryRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()

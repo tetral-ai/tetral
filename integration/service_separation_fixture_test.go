@@ -17,7 +17,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
-	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
@@ -39,7 +38,7 @@ type separatedOwners struct {
 	bridge                    *agentruntimebridge.PostgreSQLBridgeAPIStore
 	bridgeTrace               *bridgeExecutionQueryTracer
 	queue                     *queue.PostgreSQLQueueStore
-	workloads                 *storagetest.WorkloadDB
+	workloads                 *sql.DB
 	sessionID, threadID       string
 }
 
@@ -49,12 +48,12 @@ func newSeparatedOwners(t *testing.T, suffix string, mcp bool) *separatedOwners 
 		t.Fatal("separated-owner acceptance requires managed PostgreSQL; missing TETRAL_TEST_DATABASE_URL")
 	}
 	peerDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	installed := storagetest.OpenWorkloadDB(t, admin, "job_runner")
+	installed := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	bridgeTrace := &bridgeExecutionQueryTracer{}
-	bridgeDB := installed.OpenWorkload(t, "bridge", bridgeTrace)
+	bridgeDB := storagetest.OpenRuntimeRoleDBWithTracer(t, installed, bridgeTrace)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
-	f := &separatedOwners{ctx: ctx, admin: admin, runnerDB: installed.DB, bridgeDB: bridgeDB, peerDB: peerDB, bridgeTrace: bridgeTrace, workloads: installed, sessionID: "sesn_separated_" + suffix, threadID: "thr_separated_" + suffix}
+	f := &separatedOwners{ctx: ctx, admin: admin, runnerDB: storagetest.OpenRuntimeRoleDBWithTracer(t, installed, nil), bridgeDB: bridgeDB, peerDB: peerDB, bridgeTrace: bridgeTrace, workloads: installed, sessionID: "sesn_separated_" + suffix, threadID: "thr_separated_" + suffix}
 	if mcp {
 		seedMCPFamilySession(t, admin, f.sessionID, f.threadID, "claude")
 	} else {
@@ -63,18 +62,15 @@ func newSeparatedOwners(t *testing.T, suffix string, mcp bool) *separatedOwners 
 	if _, err := admin.ExecContext(ctx, `INSERT INTO session_runtime_status(workspace_id,session_id,status,created_at,updated_at) VALUES('default',$1,'idle',clock_timestamp(),clock_timestamp()) ON CONFLICT (workspace_id,session_id) DO NOTHING`, f.sessionID); err != nil {
 		t.Fatalf("seed Session runtime-status invariant: %v", err)
 	}
-	runnerClient := dbconnect.NewClientForTesting(installed.DB)
+	runnerClient := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, installed, nil))
 	bridgeClient := dbconnect.NewClientForTesting(bridgeDB)
-	seedFixtureRuntimeProcess(t, bridgeClient, "tetral-agent-runtime", "pod_separation")
-	f.runner = jobrunner.NewJobRunnerRuntimeDeliveryStore(runnerClient, nil, jobrunner.JobRunnerConfig{AgentRuntimeGRPCPort: 9090, SessionIdleCleanup: time.Hour}, func() enginekubernetes.BindingVisibilitySnapshot {
-		return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, []enginekubernetes.BindingCandidate{{Namespace: "tetral-agent-runtime", PodName: "runtime-separation", PodUID: "pod_separation", PodIP: "127.0.0.1"}})
-	})
-	installFixtureRuntimeLoad(t, f.runner)
+	seedFixtureRuntimeProcess(t, bridgeClient, "pod_separation")
+	f.runner = jobrunner.NewJobRunnerRuntimeDeliveryStore(runnerClient, nil, jobrunner.JobRunnerConfig{SessionIdleCleanup: time.Hour})
 	f.bridge = agentruntimebridge.NewPostgreSQLBridgeAPIStore(bridgeClient)
 	f.bridge.RuntimeBindingTokenHMACKey = []byte("test-only-separation-token-signing-key")
 	f.queue = queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(peerDB))
 	roles := map[string]string{}
-	for owner, db := range map[string]*sql.DB{"job_runner": installed.DB, "bridge": bridgeDB} {
+	for owner, db := range map[string]*sql.DB{"job_runner": storagetest.OpenRuntimeRoleDBWithTracer(t, installed, nil), "bridge": bridgeDB} {
 		var role string
 		var super, bypass bool
 		if err := db.QueryRowContext(ctx, `SELECT current_user, rolsuper, rolbypassrls FROM pg_roles WHERE rolname=current_user`).Scan(&role, &super, &bypass); err != nil || super || bypass {
@@ -82,7 +78,7 @@ func newSeparatedOwners(t *testing.T, suffix string, mcp bool) *separatedOwners 
 		}
 		roles[owner] = role
 	}
-	if installed.DB == bridgeDB || roles["job_runner"] == roles["bridge"] {
+	if storagetest.OpenRuntimeRoleDBWithTracer(t, installed, nil) == bridgeDB || roles["job_runner"] == roles["bridge"] {
 		t.Fatal("owner pools must be distinct and authenticate as distinct production roles")
 	}
 	t.Logf("independent owner pools authenticate as installed job_runner and bridge roles; watchdog=60s")
@@ -264,11 +260,8 @@ func acquireJobRunnerJobs(ctx context.Context, runner *jobrunner.JobRunner, want
 	return dispatched, nil
 }
 
-func repairRuntimePodLoss(ctx context.Context, store *jobrunner.PostgreSQLRuntimeDeliveryStore) (int, error) {
-	run := jobrunner.NewRuntimePodLossRepair(store, nil, nil).RepairRun(ctx)
-	if run.FirstFailure != nil {
-		return run.Repaired, fmt.Errorf("%w: %w", run.Err(), run.FirstFailure)
-	}
+func repairRuntimePodLoss(ctx context.Context, store *jobrunner.PostgreSQLRuntimeDeliveryStore, runtimeID string) (int, error) {
+	run := loseRuntime(ctx, store, runtimeID)
 	return run.Repaired, run.Err()
 }
 
@@ -319,7 +312,7 @@ func (f *separatedOwners) row(t *testing.T, query string, args ...any) string {
 
 func (f *separatedOwners) updateTools(t *testing.T, tools string) {
 	t.Helper()
-	client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
+	client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))
 	service := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client))
 	patch := agent.RawArray{}
 	if err := json.Unmarshal([]byte(tools), &patch); err != nil {

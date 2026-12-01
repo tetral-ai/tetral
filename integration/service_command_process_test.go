@@ -3,20 +3,14 @@ package integration
 import (
 	"database/sql"
 	"encoding/json"
-	"errors"
-	"io"
 	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol/resultnotify"
@@ -26,19 +20,19 @@ import (
 
 type commandDatabase struct {
 	admin     *sql.DB
-	workloads *storagetest.WorkloadDB
+	workloads *sql.DB
 }
 
 func newCommandDatabase(t *testing.T) *commandDatabase {
 	t.Helper()
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	return &commandDatabase{admin: admin, workloads: storagetest.OpenWorkloadDB(t, admin, "job_runner")}
+	return &commandDatabase{admin: admin, workloads: storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)}
 }
 
 func (d *commandDatabase) env(t *testing.T, variable, workload string) map[string]string {
 	t.Helper()
 	return map[string]string{
-		variable:                          storagetest.RuntimeDatabaseURL(t, d.workloads.OpenWorkload(t, workload, nil)),
+		variable:                          storagetest.RuntimeDatabaseURL(t, storagetest.OpenRuntimeRoleDBWithTracer(t, d.workloads, nil)),
 		"TETRAL_DATABASE_TLS_CA_PATH":     filepath.Join(os.Getenv(envIsolatedTLSPGCerts), "ca.pem"),
 		"TETRAL_DATABASE_TLS_SERVER_NAME": "postgres.transport.test",
 	}
@@ -103,7 +97,6 @@ type serviceCommand struct {
 	exits                       []commandExit
 	serving                     func(t *testing.T, db *commandDatabase, addresses []string) (ended func())
 	neverServes                 bool
-	pod                         bool
 }
 
 func takenCommandAddress(t *testing.T) string {
@@ -122,7 +115,7 @@ func commandDataDir(t *testing.T, name string, mode os.FileMode) string {
 	if err := os.Mkdir(dir, mode); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, mode); err != nil { //nolint:gosec // G302: a row's directory is open to others on purpose.
+	if err := os.Chmod(dir, mode); err != nil { //nolint:gosec
 		t.Fatal(err)
 	}
 	return dir
@@ -203,20 +196,11 @@ func serviceCommands(t *testing.T) []serviceCommand {
 					"TETRAL_AUTH_HTTP_ADDR":                          addresses[0],
 					"TETRAL_AUTH_METRICS_ADDR":                       addresses[1],
 					"TETRAL_AUTH_INTERNAL_PRINCIPAL_PRIVATE_KEY_B64": privateKey,
-					"ENGINE_API_KEY":                                 strings.Repeat("o", auth.MinBootstrapKeyBytes),
-					"ENGINE_BOOTSTRAP_WORKSPACE_ID":                  string(workspace.DefaultID),
 				}
 			},
 			exits: []commandExit{
-				{name: "no bootstrap Workspace", set: map[string]string{"ENGINE_BOOTSTRAP_WORKSPACE_ID": ""},
-					want: map[string]string{"error.class": "config_error"}, messageHas: []string{"ENGINE_BOOTSTRAP_WORKSPACE_ID is required"}},
-				{name: "TLS material that does not exist", set: map[string]string{
-					"TETRAL_HTTP_TRANSPORT":           "native-mtls",
-					"TETRAL_HTTP_TLS_CA_PATH":         "/nonexistent/ca.pem",
-					"TETRAL_HTTP_TLS_CERT_PATH":       "/nonexistent/tls.crt",
-					"TETRAL_HTTP_TLS_KEY_PATH":        "/nonexistent/tls.key",
-					"TETRAL_HTTP_TLS_EDGE_CLIENT_URI": "spiffe://tetral.test/ns/envoy-gateway-system/sa/tetral-public-edge",
-				}, want: map[string]string{"startup.cause": "configuration"}, messageHas: []string{"TLS mounted generation is unavailable"}},
+				{name: "no internal principal key", set: map[string]string{"TETRAL_AUTH_INTERNAL_PRINCIPAL_PRIVATE_KEY_B64": ""},
+					want: map[string]string{"error.class": "config_error"}, messageHas: []string{"TETRAL_AUTH_INTERNAL_PRINCIPAL_PRIVATE_KEY_B64 is required"}},
 			},
 			serving: func(t *testing.T, _ *commandDatabase, addresses []string) func() {
 				if public, metrics := get("http://"+addresses[0]+"/metrics", nil), get("http://"+addresses[1]+"/metrics", nil); public != http.StatusNotFound || metrics != http.StatusOK {
@@ -318,15 +302,11 @@ func serviceCommands(t *testing.T) []serviceCommand {
 						}
 					}},
 			}},
-		{name: "job-runner", pkg: "./services/job-runner/cmd/job-runner", workload: "job_runner", pod: true,
+		{name: "job-runner", pkg: "./services/job-runner/cmd/job-runner", workload: "job_runner",
 			env: func(_ *testing.T, addresses []string) map[string]string {
 				env := map[string]string{
-					"TETRAL_BRIDGE_JOB_RUNNER_HTTP_ADDR":   addresses[0],
-					"TETRAL_QUEUE_GRPC_ADDR":               "127.0.0.1:9",
-					"TETRAL_KUBERNETES_NAMESPACE":          "tetral-agent-runtime",
-					"TETRAL_AGENT_RUNTIME_LABEL_SELECTOR":  "app=runtime",
-					"TETRAL_BRIDGE_RUNTIME_POD_TOKEN_PATH": "/runtime-token",
-					"KUBERNETES_SERVICE_HOST":              "",
+					"TETRAL_BRIDGE_JOB_RUNNER_HTTP_ADDR": addresses[0],
+					"TETRAL_QUEUE_GRPC_ADDR":             "127.0.0.1:9",
 				}
 				maps.Copy(env, commandBlobEnvironment())
 				return env
@@ -337,7 +317,6 @@ func serviceCommands(t *testing.T) []serviceCommand {
 					messageHas: []string{"TETRAL_QUEUE_GRPC_ADDR is required"}},
 				{name: "one database connection, before the database opens", set: map[string]string{"TETRAL_DB_MAX_OPEN_CONNS": "1", "TETRAL_DATABASE_URL": refusedDatabaseURL},
 					want: configuration, messageHas: []string{"TETRAL_DB_MAX_OPEN_CONNS must be at least 2"}},
-				{name: "no cluster", want: map[string]string{"startup.cause": "dependency_readiness"}, messageHas: []string{"KUBERNETES_SERVICE_HOST"}},
 			}},
 		{name: "provider-gateway", bun: "services/gateway/packages/provider-gateway/src/command.ts", workload: "provider_gateway",
 			component: "gateway", refusal: "startup_failed", refusalClass: "startup_error", ready: 0, readyPath: "/readyz",
@@ -505,12 +484,7 @@ func TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM(t *testing.T) {
 				if command.neverServes {
 					return
 				}
-				var process servingProcess
-				if command.pod {
-					process = startPodCommand(t, command.name, command.pkg, good["TETRAL_KUBERNETES_NAMESPACE"], good)
-				} else {
-					process = startCommand(t, command.name, binary, good, entry...)
-				}
+				process := startCommand(t, command.name, binary, good, entry...)
 				process.ready(t, "http://"+addresses[command.ready]+command.readyPath)
 				process.runs(t, time.Second)
 				ended := func() {}
@@ -533,87 +507,4 @@ func TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM(t *testing.T) {
 		}
 		t.Log("service_command_assertion=refused_and_ended")
 	})
-}
-
-func TestEveryDatabaseContainerIsAStartedCommand(t *testing.T) {
-	root := repoRootFromBridgeTest(t)
-	var started []string
-	for _, command := range serviceCommands(t) {
-		started = append(started, command.name)
-	}
-	slices.Sort(started)
-	manifests := map[bool][]string{}
-	for _, pattern := range []string{"deploy/kubernetes/*.yaml", "services/*/k8s/*.yaml", "services/*/k8s/*/*.yaml"} {
-		files, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
-		if err != nil || len(files) == 0 {
-			t.Fatalf("%s: %d files, %v", pattern, len(files), err)
-		}
-		manifests[strings.HasPrefix(pattern, "services/")] = append(manifests[strings.HasPrefix(pattern, "services/")], files...)
-	}
-	for own, files := range manifests {
-		if containers := databaseContainers(t, files); !slices.Equal(containers, started) {
-			t.Errorf("the manifests (the services' own: %t) give a database to %v; the started commands are %v", own, containers, started)
-		}
-	}
-}
-
-var databaseSource = regexp.MustCompile(`(?i)database|postgres`)
-
-func databaseContainers(t *testing.T, files []string) []string {
-	t.Helper()
-	found := map[string]bool{}
-	var reads func(node any) bool
-	reads = func(node any) bool {
-		switch value := node.(type) {
-		case []any:
-			return slices.ContainsFunc(value, reads)
-		case map[string]any:
-			name, _ := value["name"].(string)
-			if name == "TETRAL_DATABASE_URL" || name == "TETRAL_POSTGRES_DSN" || name == "TETRAL_EVENT_STREAM_DATABASE_URL" {
-				return true
-			}
-			for key, child := range value {
-				reference, _ := child.(map[string]any)
-				source, _ := reference["name"].(string)
-				if strings.HasSuffix(key, "Ref") && databaseSource.MatchString(source) || reads(child) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	var walk func(node any)
-	walk = func(node any) {
-		switch value := node.(type) {
-		case []any:
-			for _, child := range value {
-				walk(child)
-			}
-		case map[string]any:
-			name, named := value["name"].(string)
-			if _, container := value["image"]; container && named && reads(value) {
-				found[name] = true
-			}
-			for _, child := range value {
-				walk(child)
-			}
-		}
-	}
-	for _, file := range files {
-		content, err := os.Open(file) //nolint:gosec // A manifest of this repository.
-		if err != nil {
-			t.Fatal(err)
-		}
-		for decoder := yaml.NewDecoder(content); ; {
-			var document any
-			if err := decoder.Decode(&document); errors.Is(err, io.EOF) {
-				break
-			} else if err != nil {
-				t.Fatalf("%s: %v", file, err)
-			}
-			walk(document)
-		}
-		_ = content.Close()
-	}
-	return slices.Sorted(maps.Keys(found))
 }

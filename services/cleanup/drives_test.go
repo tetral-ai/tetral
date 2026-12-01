@@ -18,8 +18,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// driveFixture writes drives as api does and runs the cleanup as the
-// installed cleanup role, both over one blob store.
 type driveFixture struct {
 	t      *testing.T
 	ctx    context.Context
@@ -32,13 +30,13 @@ type driveFixture struct {
 func newDriveFixture(t *testing.T) *driveFixture {
 	t.Helper()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	blobs := blob.NewFakeBlobStore()
-	api, err := drive.NewService(dbconnect.NewClientForTesting(w.OpenWorkload(t, "api", nil)), blobs, t.TempDir())
+	api, err := drive.NewService(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)), blobs, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &driveFixture{t: t, ctx: context.Background(), admin: admin, api: api, blobs: blobs, runner: dbconnect.NewClientForTesting(w.DB)}
+	return &driveFixture{t: t, ctx: context.Background(), admin: admin, api: api, blobs: blobs, runner: dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil))}
 }
 
 var fixtureWriter = drive.Writer{Kind: drive.WriterAPIKey, ID: "apikey_fixture"}
@@ -61,8 +59,6 @@ func (f *driveFixture) put(ws workspace.ID, driveID, body string) drive.Content 
 	return content
 }
 
-// commit writes body at path, or deletes path when body is nil, and returns
-// the commit's seq.
 func (f *driveFixture) commit(ws workspace.ID, driveID, path string, body *string) int64 {
 	f.t.Helper()
 	change := drive.Change{Path: path, Base: drive.Base{Kind: drive.BaseAny}, Delete: body == nil}
@@ -92,9 +88,6 @@ func (f *driveFixture) count(query string, args ...any) int {
 	return n
 }
 
-// age sets the times of one commit's versions and change records to the
-// database clock minus age, and the time its versions' predecessors stopped
-// being current.
 func (f *driveFixture) age(driveID string, seq int64, age string) {
 	f.t.Helper()
 	f.exec(`UPDATE drive_versions SET created_at=clock_timestamp()-$3::interval WHERE drive_id=$1 AND seq=$2`, driveID, seq, age)
@@ -113,18 +106,11 @@ func (f *driveFixture) run() {
 
 func text(s string) *string { return &s }
 
-// After one run, removed versions, change records and content are deleted, kept
-// ones stay, and stored_bytes counts each named content once, current and old,
-// while usage counts current files only. A restore to before the removed
-// history restores nothing, lists the file whose version of that time is
-// gone, and leaves out the path whose deletion expired.
 func TestDriveCleanupDeletesWhatRetentionRemoved(t *testing.T) {
 	f := newDriveFixture(t)
 	ws := workspace.DefaultID
 	id := f.newDrive(ws)
-	// Commits in seq order with non-decreasing times: b.txt is deleted 41
-	// days ago; a.txt's first version is replaced 31 days ago and shares its
-	// content with a.txt's and copy.txt's current versions.
+
 	f.age(id, f.commit(ws, id, "b.txt", text("bee")), "42 days")
 	f.age(id, f.commit(ws, id, "b.txt", nil), "41 days")
 	f.age(id, f.commit(ws, id, "a.txt", text("one")), "40 days")
@@ -156,8 +142,7 @@ func TestDriveCleanupDeletesWhatRetentionRemoved(t *testing.T) {
 	if removedSeq.Int64 != 4 || removedIndex.Int64 != 0 {
 		t.Fatalf("removed change = (%v, %v); want (4, 0), the newest deleted record", removedSeq, removedIndex)
 	}
-	// one + two-two + three-three-3: "one" once, although a removed version
-	// and two kept ones name it, while usage counts both current files.
+
 	if !stored.Valid || stored.Int64 != 3+7+13 || usage != 3+3 {
 		t.Fatalf("stored_bytes = %v, usage_bytes = %d; want 23 and 6", stored, usage)
 	}
@@ -169,7 +154,6 @@ func TestDriveCleanupDeletesWhatRetentionRemoved(t *testing.T) {
 		t.Fatalf("restore to before b.txt's deletion = %+v, %v; want nothing restored, a.txt listed as removed and b.txt absent", restored, err)
 	}
 
-	// A second pass must preserve accounting and the removed cursor watermark.
 	f.run()
 	var secondSeq, secondIndex, secondStored int64
 	if err := f.admin.QueryRow(`SELECT removed_change_seq,removed_change_index,stored_bytes FROM drives WHERE drive_id=$1`, id).Scan(&secondSeq, &secondIndex, &secondStored); err != nil {
@@ -183,8 +167,6 @@ func TestDriveCleanupDeletesWhatRetentionRemoved(t *testing.T) {
 		t.Fatalf("expired cursor after repeated cleanup: %v", err)
 	}
 
-	// stored_bytes above max_bytes never refuses a write that fits by current
-	// files.
 	limit := int64(10)
 	if _, err := f.api.Update(f.ctx, ws, id, drive.SettingsUpdate{Limits: &drive.LimitSettings{MaxBytes: &limit}}); err != nil {
 		t.Fatal(err)
@@ -192,7 +174,6 @@ func TestDriveCleanupDeletesWhatRetentionRemoved(t *testing.T) {
 	f.commit(ws, id, "c.txt", text("1234"))
 }
 
-// blobKey is the blob of the drive's content body.
 func blobKey(f *driveFixture, driveID, body string) string {
 	f.t.Helper()
 	var key string
@@ -204,8 +185,6 @@ func blobKey(f *driveFixture, driveID, body string) string {
 	return key
 }
 
-// Unnamed content survives until 24 hours after its upload, measured from the
-// upload and not from the drive's last commit.
 func TestDriveCleanupKeepsRecentUnnamedContent(t *testing.T) {
 	f := newDriveFixture(t)
 	id := f.newDrive(workspace.DefaultID)
@@ -240,10 +219,6 @@ func TestDriveCleanupKeepsRecentUnnamedContent(t *testing.T) {
 	}
 }
 
-// A deleted drive in another Workspace leaves no row and no blob, and a blob
-// left by a killed upload is deleted once its delete_after has passed, also
-// in a Workspace that no longer has a drive; one already missing counts as
-// deleted.
 func TestDriveCleanupRemovesDeletedDrivesAndDueBlobs(t *testing.T) {
 	f := newDriveFixture(t)
 	other := workspace.ID("ws_drive_cleanup_other")

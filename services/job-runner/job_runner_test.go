@@ -216,7 +216,7 @@ func TestPostgreSQLJobRunnerHeartbeatLossYieldsToReclaimedExactOwner(t *testing.
 			queueStatus, leaseToken, inboxStatus, startsBeforeWinner)
 	}
 
-	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtimeDB), admin, 9090)
+	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtimeDB))
 	sender := &recordingRuntimeCommandSender{result: RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}}
 	winner := &JobRunner{
 		Queue:     queueServer,
@@ -1189,7 +1189,7 @@ func TestRunJobRunnerLoopWakesFromCommittedPostgreSQLRuntimeInput(t *testing.T) 
 	listenerDone := make(chan error, 1)
 	readySnapshot := wake.Snapshot()
 	go func() {
-		listenerDone <- queue.RunNotificationListenerWithSignals(listenerCtx, queue.PostgreSQLNotificationListener{Client: client}, queue.ConsumerClassJobRunner, wake, nil, nil)
+		listenerDone <- queue.RunNotificationListener(listenerCtx, queue.PostgreSQLNotificationListener{Client: client}, queue.ConsumerClassJobRunner, wake, nil)
 	}()
 	readyCtx, cancelReady := context.WithTimeout(context.Background(), time.Second)
 	defer cancelReady()

@@ -81,7 +81,7 @@ func TestAForkCopyCarriesEachInheritedEntryWithTheFieldsOfTheParentsLoad(t *test
 				t.Fatalf("the second message's commit = %v", committed)
 			}
 			answered("the second answer")
-			if err := dbconnect.NewClientForTesting(s.workloads.DB).WithWorkspaceTx(s.ctx, "default", "test.fork_fields_notification", func(tx *dbconnect.Tx) error {
+			if err := dbconnect.NewClientForTesting(s.workloads).WithWorkspaceTx(s.ctx, "default", "test.fork_fields_notification", func(tx *dbconnect.Tx) error {
 				_, _, err := runtimecontrol.InsertHistoryEntryTx(context.Background(), tx, runtimecontrol.HistoryEntry{Scope: s.scope(s.mainID), Kind: "runtime_notification",
 					InputKey: "task_notification:task_fork_fields", Parts: []map[string]any{runtimecontrol.TextPart(`{"status":"success"}`)}, Now: time.Now().UTC()})
 				return err

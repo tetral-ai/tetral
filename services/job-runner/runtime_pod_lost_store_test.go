@@ -36,7 +36,7 @@ func TestRuntimePodLossUsesDurablePrivateRequestKind(t *testing.T) {
 	}
 	sessionfixture.SeedRunningRequestForTest(t, admin, "default", sessionID, threadID, modelRequestID, "compaction_summary", "evt_compaction_pod_loss_start", 1)
 	binding := runtimecontrol.Binding{
-		BindingID: "bind_compaction_pod_loss", BindingGeneration: 1, PodUID: "pod_compaction_pod_loss",
+		BindingID: "bind_compaction_pod_loss", BindingGeneration: 1, RuntimeID: "pod_compaction_pod_loss",
 	}
 	if _, err := runRuntimePodLostRepairTransaction(
 		context.Background(), runtime, sessionID, binding, time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC),
@@ -54,8 +54,8 @@ func TestRuntimePodLossUsesDurablePrivateRequestKind(t *testing.T) {
 	).Scan(&state, &errorKind, &providerAttempts, &compactionAttempts); err != nil {
 		t.Fatalf("read repaired compaction request: %v", err)
 	}
-	if state != "failed" || errorKind != "runtime_pod_lost" || providerAttempts != 0 || compactionAttempts != 1 {
-		t.Fatalf("repaired compaction request = %s/%s attempts provider=%d compaction=%d; want failed/runtime_pod_lost 0/1",
+	if state != "failed" || errorKind != "runtime_lost" || providerAttempts != 0 || compactionAttempts != 1 {
+		t.Fatalf("repaired compaction request = %s/%s attempts provider=%d compaction=%d; want failed/runtime_lost 0/1",
 			state, errorKind, providerAttempts, compactionAttempts)
 	}
 }

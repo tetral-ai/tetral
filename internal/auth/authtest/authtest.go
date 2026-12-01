@@ -1,6 +1,3 @@
-// Package authtest seeds Auth credential fixtures for tests. Production code
-// issues API keys only through bootstrap refresh and
-// auth.APIKeyStore.CreateForPrincipal; this package is imported only by tests.
 package authtest
 
 import (
@@ -14,16 +11,15 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// SeedIndependentKey inserts a standard independent API key for ws and returns
-// its one-time raw material. The row matches the independent key that
-// CreateForPrincipal issues: key_kind 'standard', authority_kind
-// 'independent_key' and no identity lineage. It is a fixture shortcut for tests
-// that need a key without first admitting an issuing principal.
 func SeedIndependentKey(ctx context.Context, db *sql.DB, ws workspace.ID, name string) (*auth.CreateAPIKeyResult, error) {
 	raw, err := auth.GenerateAPIKey()
 	if err != nil {
 		return nil, err
 	}
+	return SeedKey(ctx, db, ws, name, raw)
+}
+
+func SeedKey(ctx context.Context, db *sql.DB, ws workspace.ID, name, raw string) (*auth.CreateAPIKeyResult, error) {
 	keyID := id.New("ak_")
 	prefix := auth.KeyPrefixFor(raw)
 	createdAt := storage.Now().Format(time.RFC3339)

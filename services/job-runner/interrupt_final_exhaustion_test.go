@@ -55,7 +55,7 @@ func TestPostgreSQLInterruptFinalizerLosingLeaseAfterReclaimWritesNothing(t *tes
 		t.Fatal("reclaimed interrupt lease reused its old token")
 	}
 
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	result, err := store.FinalizeRuntimeDelivery(context.Background(), staleJob, RuntimeDeliveryResult{
 		Status: RuntimeDeliveryRejected, ErrorKind: "runtime_delivery_exhausted",
 	})
@@ -127,7 +127,7 @@ func TestPostgreSQLJobRunnerLosingInterruptLeaseBeforeReplayCannotCancelMessages
 		t.Fatalf("current interrupt lease = %s/%s; want reclaimed %s with a new token", current.ID, current.LeaseToken, first.ID)
 	}
 
-	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	deliverer := &postgresFinalizingDeliverer{store: deliveryStore}
 	runner := &JobRunner{Queue: queueOverGRPC(t, queueStore), Deliverer: deliverer}
 	if err := runner.processRuntimeJob(context.Background(), queueJobProto(first), JobRunnerConfig{}); err != nil {
@@ -177,7 +177,7 @@ func TestPostgreSQLInterruptLeaseLossAfterReplayStopsBeforePreparationAndSend(t 
 	if err != nil {
 		t.Fatalf("decode first interrupt lease: %v", err)
 	}
-	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	if replayed, found, err := deliveryStore.ReplayRuntimeDeliveryFinalization(context.Background(), job); err != nil || found {
 		t.Fatalf("successful pre-delivery replay = %+v/%v/%v; want no receipt", replayed, found, err)
 	}
@@ -264,7 +264,7 @@ func TestPostgreSQLJobRunnerFinalChildInterruptExhaustionPreservesSessionAndSibl
 
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, childThreadID, interruptID, "interrupt_control", interruptEvent, 3, 1, now)
-	deliverer := &postgresFinalizingDeliverer{store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)}
+	deliverer := &postgresFinalizingDeliverer{store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))}
 	runner := &JobRunner{
 		Queue: queueOverGRPC(t, queueStore), Deliverer: deliverer,
 		Config: JobRunnerConfig{LeaseOwner: "child-interrupt-final-exhaustion", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour},
@@ -328,7 +328,7 @@ func TestPostgreSQLJobRunnerMalformedInterruptAtomicallyTerminatesDurableCustody
 		t.Fatalf("malform canonical interrupt metadata: %v", err)
 	}
 
-	deliverer := &postgresFinalizingDeliverer{store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)}
+	deliverer := &postgresFinalizingDeliverer{store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))}
 	runner := &JobRunner{
 		Queue: queueOverGRPC(t, queueStore), Deliverer: deliverer,
 		Config: JobRunnerConfig{LeaseOwner: "malformed-interrupt-terminal", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour},
@@ -404,7 +404,7 @@ func TestPostgreSQLJobRunnerFinalInterruptFenceRejectsPostPlanLeaseTakeover(t *t
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, inputID, "interrupt_control", eventID, 2, 3, now)
 
-	baseStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	baseStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	pausingStore := &postPlanInterruptFenceStore{
 		PostgreSQLRuntimeDeliveryStore: baseStore,
 		planned:                        make(chan struct{}), resume: make(chan struct{}),
@@ -551,7 +551,7 @@ func TestJobRunnerFinalAttemptInvalidInterruptUsesExactTerminalOwner(t *testing.
 	now := time.Now().UTC().Add(-time.Minute)
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, inputID, "interrupt_control", eventID, 1, 1, now)
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, followerID, "messages", followerEvt, 2, queue.DefaultMaxAttempts, now.Add(time.Microsecond))
-	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	deliverer := invalidFinalizationInterruptDeliverer{direct: RuntimeDirectDeliverer{Store: deliveryStore}}
 	runner := &JobRunner{
 		Queue: queueOverGRPC(t, queueStore), Deliverer: deliverer,
@@ -643,7 +643,7 @@ func TestPostgreSQLMalformedInterruptFinalizationRollbackPreservesExactLease(t *
 		FOR EACH ROW EXECUTE FUNCTION fail_malformed_interrupt_terminal_event()`); err != nil {
 		t.Fatalf("install malformed interrupt rollback trigger: %v", err)
 	}
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	if _, err := store.FinalizeMalformedRuntimeInputCustody(context.Background(), malformedRuntimeInputLease(queueJobProto(leased))); err == nil {
 		t.Fatal("malformed interrupt finalization survived injected transaction failure")
 	}
@@ -689,7 +689,7 @@ func TestPostgreSQLMalformedInterruptResponseLossReplaysTerminalResult(t *testin
 	leased := mustLeaseBridgeQueueJob(t, queueStore, queue.LeaseJobRunnerJobsRequest{
 		LeaseOwner: "malformed-interrupt-replay", MaxJobs: 1, LeaseDuration: time.Minute,
 	})
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	lease := malformedRuntimeInputLease(queueJobProto(leased))
 	first, err := store.FinalizeMalformedRuntimeInputCustody(context.Background(), lease)
 	if err != nil || !first.Handled || !first.InterruptTerminalized || !first.QueueLeaseSettled {

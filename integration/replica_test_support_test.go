@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	bridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
@@ -23,18 +24,8 @@ type replicaBridge struct {
 	Client  bridgev1.AgentRuntimeBridgeServiceClient
 }
 
-// Each call owns a separately addressable server and channel. Tokens represent
-// the verified TokenReview identity at the authentication seam; production
-// method authorization and durable scope checks still execute unchanged.
-func serveReplicaBridge(t *testing.T, store bridge.BridgeAPIStore, identities map[string]string, after func(context.Context, string, any) error) replicaBridge {
-	verified := map[string]auth.Identity{}
-	for token, podUID := range identities {
-		verified[token] = auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}, KubernetesPodUID: podUID}
-	}
-	return serveReplicaBridgeIdentities(t, store, verified, after)
-}
 func serveReplicaMCPBridge(t *testing.T, store bridge.BridgeAPIStore, token string, after func(context.Context, string, any) error) replicaBridge {
-	return serveReplicaBridgeIdentities(t, store, map[string]auth.Identity{token: {ServiceAccount: auth.ServiceAccount{Namespace: "tetral-system", Name: "mcp-connector"}, KubernetesPodUID: "mcp-replica"}}, after)
+	return serveReplicaBridgeIdentities(t, store, map[string]auth.Identity{token: {Role: roletoken.RoleMCPConnector, RuntimeID: "mcp-replica"}}, after)
 }
 func serveReplicaBridgeIdentities(t *testing.T, store bridge.BridgeAPIStore, identities map[string]auth.Identity, after func(context.Context, string, any) error) replicaBridge {
 	t.Helper()

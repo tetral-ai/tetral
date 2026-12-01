@@ -16,6 +16,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
@@ -47,7 +48,7 @@ type unavailableRuntime struct {
 
 func (s *rowsSession) unavailableRuntime() *unavailableRuntime {
 	s.t.Helper()
-	client := dbconnect.NewClientForTesting(s.workloads.OpenWorkload(s.t, "job_runner", nil))
+	client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(s.t, s.workloads, nil))
 	fast := queue.NewPostgreSQLStoreWithRetryPolicy(client, queue.RetryPolicy{BaseDelay: time.Millisecond, MaxDelay: time.Millisecond, RandomInt64: func(bound int64) int64 { return bound - 1 }})
 	sender := &recordingRuntimeCommandSender{err: status.Error(codes.Unavailable, "runtime unavailable")}
 	recorded := &jobRecordingDeliverer{RuntimeDirectDeliverer: jobrunner.RuntimeDirectDeliverer{Store: s.runner, Sender: sender}, jobs: map[string]jobrunner.RuntimeJob{}, results: map[string]jobrunner.RuntimeDeliveryResult{}}

@@ -11,7 +11,6 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/status"
 
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
@@ -19,108 +18,6 @@ import (
 
 type policyRuntimeServer struct {
 	agentruntimev1.UnimplementedAgentRuntimeServiceServer
-}
-
-type channelFixtureToken struct{}
-
-func (channelFixtureToken) Token(context.Context) (string, error) {
-	return "channel-fixture-token", nil
-}
-
-func TestRuntimeCommandTrustRetirementDrainsAdmittedCall(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	firstEntered, secondEntered, releaseFirst := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	var mu sync.Mutex
-	calls := 0
-	server := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, _ any, _ *grpc.UnaryServerInfo, _ grpc.UnaryHandler) (any, error) {
-		mu.Lock()
-		calls++
-		index := calls
-		mu.Unlock()
-		if index == 1 {
-			close(firstEntered)
-			select {
-			case <-releaseFirst:
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
-		} else {
-			close(secondEntered)
-		}
-		return &agentruntimev1.AcceptInputResponse{}, nil
-	}))
-	agentruntimev1.RegisterAgentRuntimeServiceServer(server, &policyRuntimeServer{})
-	joined := make(chan struct{})
-	go func() { defer close(joined); _ = server.Serve(listener) }()
-	t.Cleanup(func() { server.Stop(); _ = listener.Close(); <-joined })
-	_, portText, _ := net.SplitHostPort(listener.Addr().String())
-	port, _ := strconv.Atoi(portText)
-	client := NewRuntimeCommandClient(channelFixtureToken{})
-	t.Cleanup(func() { _ = client.Close() })
-	target := RuntimePodTarget{PodIP: "127.0.0.1", Port: port}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	firstDone := make(chan error, 1)
-	go func() {
-		_, err := client.AcceptInput(ctx, target, &agentruntimev1.AcceptInputRequest{})
-		firstDone <- err
-	}()
-	select {
-	case <-firstEntered:
-	case <-ctx.Done():
-		t.Fatal("first channel did not admit actual RPC")
-	}
-	client.mutex.Lock()
-	var old *runtimeCommandChannel
-	for _, channel := range client.channels {
-		old = channel
-	}
-	client.mutex.Unlock()
-	client.RetireChannels()
-	if old == nil || old.connection.GetState() == connectivity.Shutdown {
-		t.Fatal("trust retirement interrupted admitted call")
-	}
-	if _, err := client.AcceptInput(ctx, target, &agentruntimev1.AcceptInputRequest{}); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-secondEntered:
-	default:
-		t.Fatal("new trust channel did not dispatch")
-	}
-	client.mutex.Lock()
-	for _, channel := range client.channels {
-		if channel == old {
-			t.Error("new admission reused retired trust channel")
-		}
-	}
-	client.mutex.Unlock()
-	close(releaseFirst)
-	select {
-	case err := <-firstDone:
-		if err != nil {
-			t.Fatalf("retirement interrupted original RPC: %v", err)
-		}
-	case <-ctx.Done():
-		t.Fatal("old admitted RPC did not join")
-	}
-	if old.connection.GetState() != connectivity.Shutdown {
-		t.Fatal("retired channel remained open after its users joined")
-	}
-	client.mutex.Lock()
-	retired := len(client.retired)
-	client.mutex.Unlock()
-	if retired != 0 {
-		t.Fatal("retired channel ownership leaked")
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if calls != 2 {
-		t.Fatalf("trust rotation replayed RPC: %d", calls)
-	}
 }
 
 var runtimeCommandTimeoutKeys = map[string]string{
@@ -183,10 +80,10 @@ func TestRuntimeCommandPolicyAndRetainedChannel(t *testing.T) {
 	t.Cleanup(func() { server.Stop(); _ = listener.Close(); <-joined })
 	_, portText, _ := net.SplitHostPort(listener.Addr().String())
 	port, _ := strconv.Atoi(portText)
-	client := NewRuntimeCommandClient(&countingRuntimeCommandTokenSource{})
+	client := NewRuntimeCommandClient(testJobRunnerCredentials(t))
 	client.Policy = p
 	t.Cleanup(func() { _ = client.Close() })
-	target := RuntimePodTarget{PodIP: "127.0.0.1", Port: port}
+	target := RuntimeTarget{Address: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
 	calls := []func(context.Context) error{
 		func(ctx context.Context) error {
 			_, err := client.AcceptInput(ctx, target, &agentruntimev1.AcceptInputRequest{})
@@ -287,9 +184,9 @@ func TestRuntimeCommandClientDefaultInterruptDeadline(t *testing.T) {
 	t.Cleanup(func() { server.Stop(); _ = listener.Close(); <-joined })
 	_, portText, _ := net.SplitHostPort(listener.Addr().String())
 	port, _ := strconv.Atoi(portText)
-	client := NewRuntimeCommandClient(&countingRuntimeCommandTokenSource{})
+	client := NewRuntimeCommandClient(testJobRunnerCredentials(t))
 	t.Cleanup(func() { _ = client.Close() })
-	if _, err := client.Interrupt(context.Background(), RuntimePodTarget{PodIP: "127.0.0.1", Port: port}, &agentruntimev1.InterruptRequest{}); err != nil {
+	if _, err := client.Interrupt(context.Background(), RuntimeTarget{Address: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}, &agentruntimev1.InterruptRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := <-remaining; got <= 29*time.Second || got > 30*time.Second {

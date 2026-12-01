@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -49,12 +48,8 @@ func TestPostgreSQLMalformedAgentMailReplacementPassesReplayAndDelivers(t *testi
 		t.Fatalf("corrupt agent-mail Queue thread: %v", err)
 	}
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
-	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(admin), "tetral-agent-runtime", podUID)
-	deliveryStore := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), 9090, jobrunner.KubernetesRuntimeTargetResolver{LoadClient: fixtureRuntimeLoadClient(t), Snapshot: func() enginekubernetes.BindingVisibilitySnapshot {
-		return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, []enginekubernetes.BindingCandidate{{
-			Namespace: "tetral-agent-runtime", PodName: "runtime-pod-0", PodUID: podUID, PodIP: "10.0.0.10",
-		}})
-	}})
+	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(admin), podUID)
+	deliveryStore := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), jobrunner.ProcessTargetResolver{})
 	deliveryStore.Clock = func() time.Time { return now }
 	bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	sender := &committingAgentMailSender{
@@ -107,7 +102,7 @@ type committingAgentMailSender struct {
 
 func (s *committingAgentMailSender) AcceptAgentMail(
 	ctx context.Context,
-	target jobrunner.RuntimePodTarget,
+	target jobrunner.RuntimeTarget,
 	request *agentruntimev1.AcceptAgentMailRequest,
 ) (*agentruntimev1.AcceptAgentMailResponse, error) {
 	response, err := s.recordingRuntimeCommandSender.AcceptAgentMail(ctx, target, request)
@@ -325,19 +320,11 @@ func TestPostgreSQLRuntimePodLossReplacementCommitsTheSameAcceptedInputOnce(t *t
 		t.Fatalf("ACK original input custody = %t, %v; want true", updated, err)
 	}
 
-	oldPod := enginekubernetes.BoundRuntimePod{
-		Namespace: "tetral-agent-runtime", PodName: "runtime-pod-0", PodUID: oldPodUID, PodIP: "10.0.0.10",
-	}
-	replacement := enginekubernetes.BindingCandidate{
-		Namespace: "tetral-agent-runtime", PodName: "runtime-pod-1", PodUID: "pod_pod_loss_commit_new", PodIP: "10.0.0.11",
-	}
-	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(admin), replacement.Namespace, replacement.PodUID)
-	store := runtimePodLossSweepStore(t, runtime, nil, func() enginekubernetes.BindingVisibilitySnapshot {
-		return enginekubernetes.NewBindingVisibilitySnapshotStateWithCandidatesForTest(
-			true, oldPod, enginekubernetes.BindingVisibilityDeleted, []enginekubernetes.BindingCandidate{replacement},
-		)
-	})
-	if repaired, err := repairRuntimePodLoss(context.Background(), store); err != nil || repaired != 1 {
+	replacement := "pod_pod_loss_commit_new"
+	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(admin), replacement)
+	store := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), jobrunner.ProcessTargetResolver{})
+	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC) }
+	if repaired, err := repairRuntimePodLoss(context.Background(), store, oldPodUID); err != nil || repaired != 1 {
 		t.Fatalf("repair accepted input after proven Pod loss = %d, %v; want one", repaired, err)
 	}
 	replacementLease, err := leaseJobRunnerJobs(queueStore, "bridge-pod-loss-replacement", 1)
@@ -349,7 +336,7 @@ func TestPostgreSQLRuntimePodLossReplacementCommitsTheSameAcceptedInputOnce(t *t
 		t.Fatalf("decode replacement input custody: %v", err)
 	}
 	plan, err := store.PrepareRuntimeCommand(context.Background(), job)
-	if err != nil || plan.AcceptInput == nil || plan.AcceptInput.GetTargetRuntimeId() != replacement.PodUID {
+	if err != nil || plan.AcceptInput == nil || plan.AcceptInput.GetTargetRuntimeId() != replacement {
 		t.Fatalf("prepare replacement input = %#v, %v; want new Pod", plan, err)
 	}
 	requireACommandTheSenderSends(t, plan)
@@ -391,8 +378,8 @@ func TestPostgreSQLRuntimePodLossReplacementCommitsTheSameAcceptedInputOnce(t *t
 
 func handOffLostRuntimeInputsForTest(t *testing.T, runtime *sql.DB, sessionID string, bindingID string, podUID string, now time.Time) int {
 	t.Helper()
-	store := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), 9090, nil)
-	if err := repairLostBindingThroughProduction(context.Background(), store, "default", sessionID, runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, PodUID: podUID}, now); err != nil {
+	store := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), nil)
+	if err := repairLostBindingThroughProduction(context.Background(), store, "default", sessionID, runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, RuntimeID: podUID}, now); err != nil {
 		t.Fatalf("hand off lost Runtime inputs: %v", err)
 	}
 	var handedOff int

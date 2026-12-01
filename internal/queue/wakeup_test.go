@@ -104,7 +104,7 @@ func TestRunNotificationListenerBroadcastsCatchupAndRelevantPayloadAfterReconnec
 		select {
 		case err := <-done:
 			if err != nil {
-				t.Errorf("RunNotificationListenerWithSignals: %v", err)
+				t.Errorf("RunNotificationListener: %v", err)
 			}
 		case <-time.After(time.Second):
 			t.Error("listener did not stop")
@@ -112,7 +112,7 @@ func TestRunNotificationListenerBroadcastsCatchupAndRelevantPayloadAfterReconnec
 	})
 	initial := wake.Snapshot()
 	go func() {
-		done <- RunNotificationListenerWithSignals(ctx, listener, ConsumerClassJobRunner, wake, nil, nil)
+		done <- RunNotificationListener(ctx, listener, ConsumerClassJobRunner, wake, nil)
 	}()
 
 	waitForGeneration := func(after WakeSnapshot) {
@@ -134,9 +134,6 @@ func TestRunNotificationListenerBroadcastsCatchupAndRelevantPayloadAfterReconnec
 	}
 	waitForGeneration(initial)
 
-	// Capture the baseline before allowing a disconnect. Otherwise the
-	// reconnect broadcast can precede this snapshot, leaving us waiting for
-	// an additional notification that the test has not sent.
 	reconnect := wake.Snapshot()
 	close(listener.allowDisconnect)
 	select {
@@ -150,7 +147,7 @@ func TestRunNotificationListenerBroadcastsCatchupAndRelevantPayloadAfterReconnec
 	waitForGeneration(reconnect)
 
 	payload := wake.Snapshot()
-	listener.notify(NotificationClassRuntimeProcess)
+	listener.notify("unrelated")
 	unchangedCtx, unchangedCancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
 	if err := wake.Wait(unchangedCtx, time.Hour, payload); !errors.Is(err, context.DeadlineExceeded) {
 		unchangedCancel()
@@ -175,7 +172,7 @@ func (l *scriptedNotificationListener) Listen(ctx context.Context, _ string, onR
 	call := l.count
 	l.onNotify = onNotification
 	l.mu.Unlock()
-	// A published fixture call means its readiness callback has completed.
+
 	onReady()
 	select {
 	case l.calls <- call:
@@ -280,7 +277,7 @@ func TestNotificationListenerExistingReconnectEmitsFailureThenRecovery(t *testin
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- RunNotificationListenerWithSignals(ctx, listener, ConsumerClassJobRunner, wake, nil, workloadtest.Logger(t, &logs, "queue", "../../services/queue/observability.json"))
+		done <- RunNotificationListener(ctx, listener, ConsumerClassJobRunner, wake, workloadtest.Logger(t, &logs, "queue", "../../services/queue/observability.json"))
 	}()
 	waitCall := func(want int) {
 		t.Helper()
@@ -323,7 +320,7 @@ func TestNotificationReconnectWakeSurvivesDiagnosticSinkFault(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		defer close(done)
-		done <- RunNotificationListenerWithSignals(ctx, listener, ConsumerClassJobRunner, wake, nil, owner.Logger)
+		done <- RunNotificationListener(ctx, listener, ConsumerClassJobRunner, wake, owner.Logger)
 	}()
 	t.Cleanup(func() {
 		cancel()

@@ -25,6 +25,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
@@ -43,7 +44,7 @@ func (s *rowsSession) raisedLimits(maxEvents int) sessionevent.Limits {
 	s.t.Helper()
 	limits := sessionevent.DefaultLimits()
 	limits.MaxEventsPerRequest = maxEvents
-	s.api = sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(s.t, "api", nil))), sessionevent.WithLimits(limits))
+	s.api = sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(s.t, s.workloads, nil))), sessionevent.WithLimits(limits))
 	return limits
 }
 
@@ -325,10 +326,6 @@ func (p *fakeRuntimePod) received() []podCommand {
 	return append([]podCommand(nil), p.commands...)
 }
 
-type podToken struct{}
-
-func (podToken) Token(context.Context) (string, error) { return "request-rows-pod-token", nil }
-
 func (s *rowsSession) podBehindTheCommandClient() (*fakeRuntimePod, jobrunner.RuntimeDirectDeliverer) {
 	s.t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -340,7 +337,7 @@ func (s *rowsSession) podBehindTheCommandClient() (*fakeRuntimePod, jobrunner.Ru
 	agentruntimev1.RegisterAgentRuntimeServiceServer(server, pod)
 	served := make(chan struct{})
 	go func() { defer close(served); _ = server.Serve(listener) }()
-	client := jobrunner.NewRuntimeCommandClient(podToken{}, grpc.WithTransportCredentials(insecure.NewCredentials()),
+	client := jobrunner.NewRuntimeCommandClient(signedJobRunnerCredentials(s.t), grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
 			var dialer net.Dialer
 			return dialer.DialContext(ctx, "tcp", listener.Addr().String())

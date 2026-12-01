@@ -92,7 +92,7 @@ func startAttachmentEdgeWith(t *testing.T, settings publicEdgeSettings) attachme
 	settings.attachmentLifetime = time.Minute
 	var stream *internaleventstream.PostgreSQLReader
 	events := openEventsRouter(t)
-	base, key := startConfiguredPublicEdge(t, storagetest.OpenWorkloadDB(t, admin, "auth"), objects, settings,
+	base, key := startConfiguredPublicEdge(t, admin, objects, settings,
 		func(reader *internaleventstream.PostgreSQLReader, verifier *auth.InternalPrincipalVerifier, publicKey string) http.Handler {
 			stream = reader
 			return events(reader, verifier, publicKey)

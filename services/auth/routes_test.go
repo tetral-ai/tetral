@@ -11,6 +11,7 @@ import (
 
 	"github.com/tetral-ai/tetral/integration/enginetest"
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/auth/authtest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -142,6 +143,9 @@ func newTestAuthRouter(t *testing.T) (http.Handler, *sql.DB, string) {
 		t.Fatal(err)
 	}
 
+	if _, err := authtest.SeedKey(context.Background(), adminDB, "ws_auth_test", "operator", testOperatorAPIKey()); err != nil {
+		t.Fatal(err)
+	}
 	privateKey, err := auth.GenerateEd25519PrivateKeyBase64()
 	if err != nil {
 		t.Fatalf("generate signing key: %v", err)
@@ -149,8 +153,6 @@ func newTestAuthRouter(t *testing.T) (http.Handler, *sql.DB, string) {
 	router, err := BuildRouter(context.Background(), RouterBuildConfig{
 		RawDatabase: runtimeDB,
 		Config: Config{
-			BootstrapAPIKey:                testBootstrapAPIKey(),
-			BootstrapWorkspaceID:           workspace.ID("ws_auth_test"),
 			InternalPrincipalPrivateKeyB64: privateKey,
 			InternalPrincipalTTL:           60_000_000_000,
 		},
@@ -183,6 +185,6 @@ func mustGenerateTestPrivateKey(t *testing.T) string {
 	return privateKey
 }
 
-func testBootstrapAPIKey() string {
-	return "tetral_sk_bootstrap_auth_test_012345678901234567890123456789"
+func testOperatorAPIKey() string {
+	return "tetral_sk_operator_auth_test_0123456789012345678901234567890"
 }

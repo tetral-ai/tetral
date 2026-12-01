@@ -16,7 +16,7 @@ import (
 
 func TestADeveloperWalksThePublicResources(t *testing.T) {
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	base, key := startContentPublicEdge(t, storagetest.OpenWorkloadDB(t, admin, "auth"), blob.NewFakeBlobStore())
+	base, key := startContentPublicEdge(t, admin, blob.NewFakeBlobStore())
 	d := newPublicDeveloper(t, base, key)
 	get := func(t *testing.T, path string) map[string]any { return d.object(t, http.MethodGet, path, nil) }
 	post := func(t *testing.T, path string, body any) map[string]any {

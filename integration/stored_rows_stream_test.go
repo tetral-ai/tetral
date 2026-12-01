@@ -15,6 +15,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	internaleventstream "github.com/tetral-ai/tetral/internal/eventstream"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	eventstream "github.com/tetral-ai/tetral/services/event-stream"
 )
@@ -35,7 +36,7 @@ func subscribeToSessionStream(t *testing.T, s *rowsSession) <-chan servedFrame {
 func (s *rowsSession) streamReader(options ...internaleventstream.ReaderOption) *internaleventstream.PostgreSQLReader {
 	s.t.Helper()
 	options = append([]internaleventstream.ReaderOption{internaleventstream.WithPageTokenSecret([]byte("stored-rows-stream-page-secret!!"))}, options...)
-	return internaleventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(s.t, "event_stream", nil)), options...)
+	return internaleventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(s.t, s.workloads, nil)), options...)
 }
 
 type streamSource interface {
@@ -155,7 +156,7 @@ func TestACommittedMessageIsServedAgainWithItsProcessingTime(t *testing.T) {
 	if versions != 2 {
 		t.Fatalf("the message has %d stream positions; want its acceptance and one processing", versions)
 	}
-	reader := internaleventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "event_stream", nil)), internaleventstream.WithPageTokenSecret([]byte("stored-rows-stream-page-secret!!")))
+	reader := internaleventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, s.workloads, nil)), internaleventstream.WithPageTokenSecret([]byte("stored-rows-stream-page-secret!!")))
 	listed, err := reader.ListSessionEvents(s.ctx, workspace.DefaultID, s.sessionID, internaleventstream.ListOptions{Limit: 100})
 	if err != nil {
 		t.Fatal(err)

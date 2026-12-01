@@ -8,9 +8,9 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
@@ -25,19 +25,12 @@ func (s *rowsSession) runnerWithRescheduleBudget(budget string) *jobrunner.Postg
 		runtimecontrol.EnvProviderRescheduleBudget: budget,
 		jobrunner.EnvQueueGRPCAddress:              "queue:9090",
 		jobrunner.EnvDatabaseURL:                   "postgres://job-runner",
-		jobrunner.EnvKubernetesNamespace:           "tetral-agent-runtime",
-		jobrunner.EnvAgentRuntimeLabelSelector:     "app=agent-runtime",
-		jobrunner.EnvRuntimePodServiceTokenPath:    "/var/run/token",
 	})
 	if err != nil || cfg.ProviderRescheduleBudget != 1 {
 		s.t.Fatalf("Job Runner's config with the budget %s = %+v, %v", budget, cfg.ProviderRescheduleBudget, err)
 	}
-	cfg.AgentRuntimeGRPCPort = 9090
-	seedFixtureRuntimeProcess(s.t, dbconnect.NewClientForTesting(s.admin), "tetral-agent-runtime", "pod_next")
-	store := jobrunner.NewJobRunnerRuntimeDeliveryStore(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(s.t, "job_runner", nil)), nil, cfg, func() kubernetes.BindingVisibilitySnapshot {
-		return kubernetes.NewBindingVisibilitySnapshotForTest(true, []kubernetes.BindingCandidate{{Namespace: "tetral-agent-runtime", PodName: "runtime-next", PodUID: "pod_next", PodIP: "10.255.0.11"}})
-	})
-	installFixtureRuntimeLoad(s.t, store)
+	seedFixtureRuntimeProcess(s.t, dbconnect.NewClientForTesting(s.admin), "pod_next")
+	store := jobrunner.NewJobRunnerRuntimeDeliveryStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(s.t, s.workloads, nil)), nil, cfg)
 	return store
 }
 
@@ -134,7 +127,7 @@ func TestThePodLossRepairRecoversEachThreadWithOwedWork(t *testing.T) {
 			if got := s.inputRows(interrupt); got != "[queued run=false job=pending]" {
 				t.Fatalf("the interrupt's row = %s; want queued with its job", got)
 			}
-			if state := s.requestRow(open); state != "failed/runtime_pod_lost" {
+			if state := s.requestRow(open); state != "failed/runtime_lost" {
 				t.Fatalf("the request with no stored end = %s; want failed", state)
 			}
 			row := s.threadRow(requesting)

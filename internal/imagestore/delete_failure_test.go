@@ -33,8 +33,6 @@ func (s *retryDeleteStore) Delete(ctx context.Context, key string) error {
 	return s.BlobStore.Delete(ctx, key)
 }
 
-// Attachment production writers are staged. These fixtures exercise the shared
-// storage owner using installed computer_hub and bridge database roles.
 func TestAttachmentDeleteFailurePreservesCustodyAndReleasesLock(t *testing.T) {
 	for _, mode := range []string{"returned error", "deadline"} {
 		for _, stored := range []bool{true, false} {
@@ -43,9 +41,9 @@ func TestAttachmentDeleteFailurePreservesCustodyAndReleasesLock(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 					sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_delete", "thr_delete")
-					roles := storagetest.OpenWorkloadDB(t, admin, "computer_hub")
-					writer := dbconnect.NewClientForTesting(roles.DB)
-					collector := dbconnect.NewClientForTesting(roles.OpenWorkload(t, "bridge", nil))
+					roles := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+					writer := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil))
+					collector := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil))
 					var store blob.BlobStore
 					var retry atomic.Bool
 					var calls atomic.Int32
@@ -108,7 +106,7 @@ func TestAttachmentDeleteFailurePreservesCustodyAndReleasesLock(t *testing.T) {
 						t.Fatalf("stalled DELETE attempts %d", calls.Load())
 					}
 					var count int
-					// table comes from the two fixed custody shapes above.
+
 					if err := admin.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 1 {
 						t.Fatalf("custody count %d %v", count, err)
 					}

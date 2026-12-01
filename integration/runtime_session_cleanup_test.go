@@ -11,7 +11,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
-	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -48,7 +47,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionKeepsResolvingConfirmationA
 		t.Fatalf("mark cleanup enqueued: %v", err)
 	}
 
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
 	job := jobrunner.RuntimeJob{ //nolint:gosec
 		JobID:          "qjob_cleanup_bridge_confirm",
@@ -142,7 +141,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionClaimsOverAMessageEventWith
 		t.Fatalf("mark cleanup enqueued: %v", err)
 	}
 
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
 	plan, err := store.PrepareRuntimeCommand(context.Background(), leaseCleanupRuntimeJobForTest(t, runtime, jobrunner.RuntimeJob{ //nolint:gosec
 		JobID:          "qjob_cleanup_bridge_preidle",
@@ -190,7 +189,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionRejectsAChildMessageQueuedI
 	seedBridgeAPIUserMessageEvent(t, admin, "default", "sesn_bridge_cleanup_child_postidle", "thr_bridge_cleanup_child_postidle_child", "sevt_cleanup_child_postidle_message", 1)
 	seedQueuedBridgeAPIInput(t, admin, "sesn_bridge_cleanup_child_postidle", "thr_bridge_cleanup_child_postidle_child", "input_cleanup_child_postidle", "messages", "sevt_cleanup_child_postidle_message", 1)
 
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
 	plan, err := store.PrepareRuntimeCommand(context.Background(), leaseCleanupRuntimeJobForTest(t, runtime, jobrunner.RuntimeJob{ //nolint:gosec
 		JobID:          "qjob_cleanup_bridge_child_postidle",
@@ -225,7 +224,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionReschedulesWhileChildRuns(t
 		t.Fatalf("mark child running: %v", err)
 	}
 
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
 	first := leaseCleanupRuntimeJobForTest(t, runtime, cleanupTreeJob(sessionID, cleanupID))
 	plan, err := store.PrepareRuntimeCommand(context.Background(), first)
@@ -275,7 +274,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionReschedulesWhenChildStartsB
 		cleanupID = "cleanup_bridge_tree_finalize_1"
 	)
 	seedBridgeCleanupTreeFixture(t, runtime, admin, sessionID, mainID, childID, cleanupID, false)
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
 	job := leaseCleanupRuntimeJobForTest(t, runtime, cleanupTreeJob(sessionID, cleanupID))
 	plan, err := store.PrepareRuntimeCommand(context.Background(), job)
@@ -325,7 +324,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionTreeFenceClassifiesQuiescen
 			sessionID, childID); err != nil {
 			t.Fatalf("mark child requires_action: %v", err)
 		}
-		store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+		store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 		store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
 		plan, err := store.PrepareRuntimeCommand(context.Background(), leaseCleanupRuntimeJobForTest(t, runtime, cleanupTreeJob(sessionID, cleanupID)))
 		if err != nil {
@@ -352,7 +351,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionTreeFenceClassifiesQuiescen
 		}
 		seedBridgeAPIToolConfirmationEvent(t, admin, "default", sessionID, childID, "sevt_cleanup_tree_confirmation", 1, "sevt_cleanup_tree_wait", "allow")
 		seedQueuedBridgeAPIInput(t, admin, sessionID, childID, "input_cleanup_tree_confirmation", "tool_confirmation", "sevt_cleanup_tree_confirmation", 1)
-		store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+		store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 		store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
 		plan, err := store.PrepareRuntimeCommand(context.Background(), leaseCleanupRuntimeJobForTest(t, runtime, cleanupTreeJob(sessionID, cleanupID)))
 		if err != nil {
@@ -378,7 +377,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionTreeFenceClassifiesQuiescen
 			sessionID, reviewer); err != nil {
 			t.Fatalf("mark reviewer running: %v", err)
 		}
-		store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+		store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 		store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
 		plan, err := store.PrepareRuntimeCommand(context.Background(), leaseCleanupRuntimeJobForTest(t, runtime, cleanupTreeJob(sessionID, cleanupID)))
 		if err != nil {
@@ -418,16 +417,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionFinalizesWhenRuntimePodProv
 	}
 
 	sender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
-	store := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), 9090, jobrunner.KubernetesRuntimeTargetResolver{GetPod: fixtureConfirmedMissingRuntimePod,
-		Snapshot: func() enginekubernetes.BindingVisibilitySnapshot {
-			return enginekubernetes.NewBindingVisibilitySnapshotStateForTest(true, enginekubernetes.BoundRuntimePod{
-				Namespace: "tetral-agent-runtime",
-				PodName:   "runtime-pod-0",
-				PodUID:    "pod_uid_cleanup_gone",
-				PodIP:     "10.0.0.10",
-			}, enginekubernetes.BindingVisibilityAbsent)
-		},
-	})
+	store := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), jobrunner.ProcessTargetResolver{})
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
 	job := jobrunner.RuntimeJob{ //nolint:gosec
 		JobID:          "qjob_cleanup_bridge_gone",
@@ -547,17 +537,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSet
 		t.Fatalf("mark cleanup approval enqueued: %v", err)
 	}
 
-	cleanupStore := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), 9090, jobrunner.KubernetesRuntimeTargetResolver{GetPod: fixtureConfirmedMissingRuntimePod,
-		Snapshot: func() enginekubernetes.BindingVisibilitySnapshot {
-			return enginekubernetes.NewBindingVisibilitySnapshotStateForTest(
-				true,
-				enginekubernetes.BoundRuntimePod{
-					Namespace: "tetral-agent-runtime", PodName: "runtime-pod-0", PodUID: podUID, PodIP: "10.0.0.10",
-				},
-				enginekubernetes.BindingVisibilityAbsent,
-			)
-		},
-	})
+	cleanupStore := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), jobrunner.ProcessTargetResolver{})
 	cleanupStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
 	job := leaseCleanupRuntimeJobForTest(t, runtime, jobrunner.RuntimeJob{ //nolint:gosec
 		Kind: queue.KindCleanupSession, WorkspaceID: "default", SessionID: sessionID,

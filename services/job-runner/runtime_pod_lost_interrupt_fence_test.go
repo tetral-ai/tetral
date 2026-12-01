@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -30,7 +30,7 @@ func TestPostgreSQLRuntimePodLossInterruptFenceMatrix(t *testing.T) {
 				}
 				bindingID := "bind_pod_loss_interrupt_" + suffix
 				binding := sessionfixture.LostRuntimeBinding(sessionID, bindingID, 1)
-				seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, binding.PodUID)
+				seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, binding.RuntimeID)
 				sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 				requestID := "mreq_pod_loss_interrupt_" + suffix
 				startID := "sevt_start_" + suffix
@@ -52,7 +52,7 @@ func TestPostgreSQLRuntimePodLossInterruptFenceMatrix(t *testing.T) {
 					}
 				}
 				sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, targetThreadID, "rin_interrupt_"+suffix, "interrupt_control",
-					`["`+interruptEventID+`"]`, interruptStatus, bindingID, binding.PodUID, 2, 2)
+					`["`+interruptEventID+`"]`, interruptStatus, bindingID, binding.RuntimeID, 2, 2)
 
 				now := time.Date(2026, 1, 1, 0, 0, 4, 0, time.UTC)
 				for attempt := 0; attempt < 2; attempt++ {
@@ -115,7 +115,7 @@ func TestPostgreSQLRuntimePodLossRepairsSiblingWithoutClosingInterruptedThread(t
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, interruptedID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, siblingID)
 	binding := sessionfixture.LostRuntimeBinding(sessionID, bindingID, 1)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, binding.PodUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, binding.RuntimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_threads
 		SET status='running' WHERE workspace_id='default' AND session_id=$1 AND id IN ($2,$3)`,
@@ -155,11 +155,8 @@ func TestPostgreSQLRuntimePodLossRepairsSiblingWithoutClosingInterruptedThread(t
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, interruptedID, interruptInput, "interrupt_control", interruptEvent, 3, queue.DefaultMaxAttempts, time.Now().UTC())
 
-	now := time.Date(2026, 8, 24, 21, 0, 0, 0, time.UTC)
-	store := NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), 9090, KubernetesRuntimeTargetResolver{GetPod: fixtureAbsentRuntimePod, Snapshot: func() enginekubernetes.BindingVisibilitySnapshot {
-		return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
-	}})
-	if _, err := store.mutateLostRuntimeBinding(context.Background(), "default", sessionID, binding, now, false); err != nil {
+	store := NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), ProcessTargetResolver{})
+	if _, err := retireBindingRuntime(context.Background(), store.Client, binding, runtimecontrol.DefaultAuthority()); err != nil {
 		t.Fatalf("repair mixed pod-loss Threads: %v", err)
 	}
 	var interruptedEnds, interruptedResults, siblingEnds, siblingResults, bindings int

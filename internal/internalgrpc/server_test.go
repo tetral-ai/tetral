@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workload/workloadtest"
 
@@ -136,7 +137,7 @@ func TestInternalGRPCAuthenticatesBeforeDispatchAndLogsSafely(t *testing.T) {
 			registerTestService(server, func(ctx context.Context) error {
 				dispatches++
 				identity, ok := auth.IdentityFromContext(ctx)
-				if !ok || identity.ServiceAccount.String() != "runtime/agent" {
+				if !ok || string(identity.Role) != "runtime" {
 					t.Fatalf("identity = %#v ok=%v; want runtime/agent", identity, ok)
 				}
 				return status.Error(codes.Unimplemented, "not implemented")
@@ -172,7 +173,7 @@ func TestInternalGRPCAuthenticatesBeforeDispatchAndLogsSafely(t *testing.T) {
 		`"component":"internal-grpc"`,
 		`"grpc.method":"` + testMethod + `"`,
 		`"grpc.code":"Unimplemented"`,
-		`"caller.service_account":"runtime/agent"`,
+		`"caller.service_account":"runtime"`,
 		`"retryable":false`,
 		`"terminal":true`,
 		`"error.class":"grpc_error"`,
@@ -214,7 +215,7 @@ func TestInternalGRPCOKBoundaryLogOmitsFailureClassification(t *testing.T) {
 		`"component":"internal-grpc"`,
 		`"grpc.method":"` + testMethod + `"`,
 		`"grpc.code":"OK"`,
-		`"caller.service_account":"runtime/agent"`,
+		`"caller.service_account":"runtime"`,
 		`"duration.ms":`,
 	} {
 		if !strings.Contains(logOutput, want) {
@@ -236,8 +237,8 @@ func TestInternalGRPCAuthorizesMethodBeforeDispatchAndLogsSafely(t *testing.T) {
 		Authenticator: &allowingAuthenticator{},
 		Logger:        newTestLogger(t, &buffer),
 		MethodAuthorizer: func(identity auth.Identity, method string) error {
-			if identity.ServiceAccount.String() != "runtime/agent" {
-				t.Fatalf("identity = %s; want runtime/agent", identity.ServiceAccount.String())
+			if string(identity.Role) != "runtime" {
+				t.Fatalf("identity = %s; want runtime/agent", string(identity.Role))
 			}
 			if method != testMethod {
 				t.Fatalf("method = %s; want %s", method, testMethod)
@@ -272,7 +273,7 @@ func TestInternalGRPCAuthorizesMethodBeforeDispatchAndLogsSafely(t *testing.T) {
 		`"component":"internal-grpc"`,
 		`"grpc.method":"` + testMethod + `"`,
 		`"grpc.code":"PermissionDenied"`,
-		`"caller.service_account":"runtime/agent"`,
+		`"caller.service_account":"runtime"`,
 		`"retryable":false`,
 		`"terminal":true`,
 		`"error.class":"grpc_error"`,
@@ -482,7 +483,7 @@ func newInternalGRPCClient(t *testing.T, cfg Config) (*grpc.ClientConn, func()) 
 type allowingAuthenticator struct{}
 
 func (a *allowingAuthenticator) Authenticate(context.Context, string) (auth.Identity, error) {
-	return auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "runtime", Name: "agent"}}, nil
+	return auth.Identity{Role: roletoken.RoleRuntime}, nil
 }
 
 type panicAuthenticator struct{}

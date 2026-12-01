@@ -26,12 +26,12 @@ func TestPostgreSQLPodLossAfterRetryStartReschedulesTheRetry(t *testing.T) {
 	)
 	binding := sessionfixture.LostRuntimeBinding(sessionID, bindingID, 1)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, binding.PodUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, binding.RuntimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
 	acceptedAt := time.Date(2026, 8, 19, 14, 0, 0, 0, time.UTC)
 	store.Clock = func() time.Time { return acceptedAt }
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, binding.PodUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, binding.RuntimeID)
 	seedBridgeAPIOpenDurableTurn(t, admin, scope, durableTurn)
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_consumed_reschedule_original_start", originalID, runtimecontrol.RequestKindAgentProviderRequest, 0)
 	if ended, err := store.WriteRequestEnd(context.Background(), &bridgev1.WriteRequestEndRequest{
@@ -57,7 +57,7 @@ func TestPostgreSQLPodLossAfterRetryStartReschedulesTheRetry(t *testing.T) {
 		(SELECT status FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1),
 		(SELECT provider_attempts FROM session_threads WHERE workspace_id='default' AND session_id=$1 AND id=$2),
 		(SELECT count(*) FROM session_model_requests WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2
-		  AND model_request_id=$3 AND state='failed' AND error_kind='runtime_pod_lost')`,
+		  AND model_request_id=$3 AND state='failed' AND error_kind='runtime_lost')`,
 		sessionID, threadID, retryID).Scan(&sessionStatus, &threadStatus, &runtimeStatus, &providerAttempts, &retryEnds); err != nil {
 		t.Fatalf("read the repaired retry: %v", err)
 	}

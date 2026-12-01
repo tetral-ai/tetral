@@ -9,6 +9,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -24,7 +25,7 @@ func TestDriveSyncReportsWaitForTheNextRuntime(t *testing.T) {
 		f.exec(statement)
 	}
 	const driveSync = `{"committed":0,"deleted":0,"rejected":[{"path":"/tetral/drives/drv_notes/a.txt","change":"write","reason":"limit","rule":"max_bytes"}],"not_synced":[]}`
-	hub := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "computer_hub", nil))
+	hub := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))
 	for _, report := range []runtimecontrol.DriveSyncReport{
 		{MessageID: "msg_dsync_task", TaskID: "task_00000000000000a1"},
 		{MessageID: "msg_dsync_untasked"},
@@ -91,7 +92,7 @@ func (f *machineMessageFixture) storeDriveSyncReport(messageID string) {
 	} {
 		f.exec(statement, instance)
 	}
-	hub := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(f.t, "computer_hub", nil))
+	hub := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(f.t, f.workloads, nil))
 	if err := hub.WithWorkspaceTx(f.ctx, "default", "test.drive_sync_report", func(tx *dbconnect.Tx) error {
 		return runtimecontrol.StoreDriveSyncReportTx(f.ctx, tx, workspace.DefaultID, runtimecontrol.DriveSyncReport{
 			MessageID: messageID, SessionID: f.sessionID, ConnectionID: "conn_0000000000000000000000000000d5b1", BindingID: "bind_cli_" + f.sessionID,

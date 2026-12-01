@@ -9,9 +9,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Under the real Event Stream role, one statement reports each requested
-// Session's lifecycle and the greater of its newest change of any visibility
-// and its highest feed watermark; a missing Session is reported as missing.
 func TestSessionSignalsReportLifecycleAndTheHighestPosition(t *testing.T) {
 	f := newRetentionReaderFixture(t)
 	ctx := context.Background()
@@ -61,10 +58,6 @@ func TestSessionSignalsReportLifecycleAndTheHighestPosition(t *testing.T) {
 	}
 }
 
-// Under the real Event Stream role, with sequential scans and sorts disabled,
-// the signal statement seeks each Session's newest change through the change
-// primary key and its highest watermark through the watermark index, both
-// under their Limit.
 func TestSessionSignalsSeekTheChangeKeyAndTheWatermarkIndex(t *testing.T) {
 	f := newRetentionReaderFixture(t)
 	seedEventStreamSession(t, f.admin, "default", "sesn_signal_plan", "thr_signal_plan")
@@ -76,7 +69,7 @@ func TestSessionSignalsSeekTheChangeKeyAndTheWatermarkIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	var role string
-	if err := f.workload.DB.QueryRow(`SELECT current_user`).Scan(&role); err != nil {
+	if err := f.workload.QueryRow(`SELECT current_user`).Scan(&role); err != nil {
 		t.Fatal(err)
 	}
 	plan := explainAs(t, f.admin, role, eventstream.SessionSignalsQueryForTest, "default", []string{"sesn_signal_plan"})

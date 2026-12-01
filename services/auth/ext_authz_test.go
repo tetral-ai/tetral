@@ -32,7 +32,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workload"
-	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 func externalTestHeader(key, value string) *corev3.HeaderValue {
@@ -50,8 +49,7 @@ func externalTestRequest(method, path, key string, authorization []string) *auth
 }
 
 func TestExternalRequestMetadataUsesGeneratedHeaderIdentity(t *testing.T) {
-	// Envoy v1.39.2 CheckRequestUtils::setHttpRequest serializes stream_id
-	// into HttpRequest.Id; the generated UUID remains a separate raw header.
+
 	const requestID = "b321ef5e-fb32-4f42-8811-efb5b7e997aa"
 	req := externalTestRequest("POST", "/v1/sessions?limit=1", "", nil)
 	req.Attributes.Request.Http.HeaderMap.Headers[0].RawValue = []byte(requestID)
@@ -59,7 +57,7 @@ func TestExternalRequestMetadataUsesGeneratedHeaderIdentity(t *testing.T) {
 	if err != nil || metadata.requestID != requestID || metadata.method != "POST" || metadata.path != "/v1/sessions" {
 		t.Fatal("independent Envoy stream ID changed trusted request metadata")
 	}
-	// A valid stream ID cannot replace a missing or duplicated trusted header.
+
 	for _, values := range [][]string{nil, {""}, {requestID, requestID}} {
 		req := externalTestRequest("POST", "/v1/sessions", "", nil)
 		req.Attributes.Request.Http.HeaderMap.Headers = req.Attributes.Request.Http.HeaderMap.Headers[1:]
@@ -86,7 +84,6 @@ func externalTestPrincipal(response *authv3.CheckResponse) string {
 	return ""
 }
 
-// deniedHeader returns the value of a denial's header, or "" when it has none.
 func deniedHeader(response *authv3.CheckResponse, key string) string {
 	for _, option := range response.GetDeniedResponse().GetHeaders() {
 		if option.GetHeader().GetKey() == key {
@@ -96,18 +93,16 @@ func deniedHeader(response *authv3.CheckResponse, key string) string {
 	return ""
 }
 
-// TestPostgreSQLAuthExternalAuthorization exercises the real gRPC listener,
-// Auth-role transactions, and signer against a private PostgreSQL database.
 func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	_, admin, privateKey := newTestAuthRouter(t)
-	workloadDB := storagetest.OpenWorkloadDB(t, admin, "auth")
-	runtime := workloadDB.DB
+	workloadDB := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+	runtime := storagetest.OpenRuntimeRoleDBWithTracer(t, workloadDB, nil)
 	usage := auth.NewAPIKeyUsageRecorder(runtime, nil)
 	usage.Start(ctx)
 	t.Cleanup(usage.Close)
-	resolver := auth.NewAuthorityResolver(runtime, "ws_auth_test", usage)
+	resolver := auth.NewAuthorityResolver(runtime, usage)
 	signer, err := auth.NewInternalPrincipalSignerFromBase64(privateKey)
 	if err != nil {
 		t.Fatal(err)
@@ -115,27 +110,27 @@ func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 	var diagnosticOutput bytes.Buffer
 	diagnosticConfig := workload.DefaultDiagnosticConfig()
 	diagnosticConfig.Level = slog.LevelDebug
-	diagnosticConfig.Burst = 1 << 20 // every failure is written, so each subtest's record can be read
+	diagnosticConfig.Burst = 1 << 20
 	diagnosticOwner := workload.NewProcessLogger(&diagnosticOutput, "auth", "test", "owning", diagnosticConfig)
 	defer diagnosticOwner.CloseWithBudget()
 	adapter, err := NewExternalAuthorization(ExternalAuthorizationConfig{Authenticator: &auth.RequestAuthenticator{Resolver: resolver}, Signer: signer, PrincipalTTL: DefaultInternalPrincipalTTL, Logger: diagnosticOwner.Logger})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The validated Auth configuration owns the principal TTL and the process
-	// owns its exported metrics; neither has a constructor default.
+
 	if _, err := NewExternalAuthorization(ExternalAuthorizationConfig{Authenticator: &auth.RequestAuthenticator{Resolver: resolver}, Signer: signer, Logger: diagnosticOwner.Logger}); err == nil {
 		t.Fatal("external authorization accepted an unset principal TTL")
 	} else if _, ok := workload.AsConfigError(err); !ok {
 		t.Fatalf("unset principal TTL error = %v; want config error", err)
 	}
-	if _, err := OpenExternalAuthorizationServer(ctx, Config{GRPCAddress: "127.0.0.1:0", GRPCTransport: "plaintext"}, adapter, diagnosticOwner.Logger, nil); err == nil {
+	callers, entry := testCheckCallers(t)
+	if _, err := OpenExternalAuthorizationServer(ctx, Config{GRPCAddress: "127.0.0.1:0", CheckCallers: callers}, adapter, diagnosticOwner.Logger, nil); err == nil {
 		t.Fatal("Check listener opened without its operation metrics")
 	} else if _, ok := workload.AsConfigError(err); !ok {
 		t.Fatalf("missing Check metrics error = %v; want config error", err)
 	}
 	metrics := workload.NewOperationMetrics("auth")
-	server, err := OpenExternalAuthorizationServer(ctx, Config{GRPCAddress: "127.0.0.1:0", GRPCTransport: "plaintext"}, adapter, diagnosticOwner.Logger, metrics)
+	server, err := OpenExternalAuthorizationServer(ctx, Config{GRPCAddress: "127.0.0.1:0", CheckCallers: callers}, adapter, diagnosticOwner.Logger, metrics)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +147,7 @@ func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 		}
 		_ = server.Close()
 	})
-	connection, err := grpc.NewClient(server.listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	connection, err := grpc.NewClient(server.listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()), entry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +185,7 @@ func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 			if err := json.Unmarshal([]byte(response.GetDeniedResponse().Body), &envelope); err != nil || envelope.Type != "error" || envelope.Error.Type == "" {
 				t.Fatal("denial lost SDK JSON envelope")
 			}
-			// A denial whose request ID could not be read has none.
+
 			if got := deniedHeader(response, "request-id"); got != envelope.RequestID {
 				t.Fatalf("denial request-id header = %q; want the body's request_id %q", got, envelope.RequestID)
 			}
@@ -209,7 +204,7 @@ func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 		return p
 	}
 	t.Run("CurrentKeyTouchPathBindingAndHeaderRemoval", func(t *testing.T) {
-		request := externalTestRequest("GET", "/v1/api_keys%2Fdetail?limit=1", testBootstrapAPIKey(), nil)
+		request := externalTestRequest("GET", "/v1/api_keys%2Fdetail?limit=1", testOperatorAPIKey(), nil)
 		for _, key := range []string{"X-Tetral-Arbitrary", "x-TeTrAl-Workspace-Id", "X-Original-Method", "x-original-path", "X-Tetral-Internal-Principal"} {
 			request.Attributes.Request.Http.HeaderMap.Headers = append(request.Attributes.Request.Http.HeaderMap.Headers, externalTestHeader(key, "forged"))
 		}
@@ -241,7 +236,7 @@ func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 		awaitAPIKeyUsage(ctx, t, admin, p.APIKeyID)
 	})
 	t.Run("ForeignKeyKeepsActualWorkspace", func(t *testing.T) {
-		if _, err := workspace.NewSeeder(admin).Seed(ctx, "ws_foreign_ext", "foreign"); err != nil {
+		if _, err := storagetest.SeedWorkspace(ctx, admin, "ws_foreign_ext", "foreign"); err != nil {
 			t.Fatal(err)
 		}
 		key, err := authtest.SeedIndependentKey(ctx, runtime, "ws_foreign_ext", "foreign")
@@ -254,8 +249,7 @@ func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 		}
 	})
 	t.Run("MetadataDenials", func(t *testing.T) {
-		// A denial carries the request's ID whenever its one x-request-id
-		// header could be read, whatever else of the request is refused.
+
 		const id = "req_ext_authz"
 		for _, tc := range []struct {
 			name      string
@@ -268,7 +262,7 @@ func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 			}, ""},
 			{"empty request id", func(h *authv3.AttributeContext_HttpRequest) { h.HeaderMap.Headers[0].RawValue = nil }, ""},
 			{"combined header map", func(h *authv3.AttributeContext_HttpRequest) {
-				h.Headers = map[string]string{"x-api-key": testBootstrapAPIKey()}
+				h.Headers = map[string]string{"x-api-key": testOperatorAPIKey()}
 			}, ""},
 			{"missing raw headers", func(h *authv3.AttributeContext_HttpRequest) { h.HeaderMap = nil }, ""},
 			{"missing forwarded for", func(h *authv3.AttributeContext_HttpRequest) {
@@ -287,7 +281,7 @@ func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 			{"invalid method", func(h *authv3.AttributeContext_HttpRequest) { h.Method = "GET\r\n" }, id},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				req := externalTestRequest("GET", "/v1/sessions", testBootstrapAPIKey(), nil)
+				req := externalTestRequest("GET", "/v1/sessions", testOperatorAPIKey(), nil)
 				tc.mutate(req.Attributes.Request.Http)
 				var envelope errorResponse
 				if err := json.Unmarshal([]byte(check(t, req, 400).GetDeniedResponse().Body), &envelope); err != nil || envelope.RequestID != tc.requestID {
@@ -477,7 +471,7 @@ func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		response, err := good.Check(ctx, externalTestRequest("GET", "/v1/sessions", testBootstrapAPIKey(), nil))
+		response, err := good.Check(ctx, externalTestRequest("GET", "/v1/sessions", testOperatorAPIKey(), nil))
 		if err != nil || externalTestStatus(response) != 200 {
 			t.Fatal("healthy admission failed")
 		}
@@ -492,7 +486,7 @@ func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 		for _, tc := range []struct {
 			key  string
 			want int
-		}{{testBootstrapAPIKey(), 200}, {"invalid", 401}} {
+		}{{testOperatorAPIKey(), 200}, {"invalid", 401}} {
 			response, err := throwing.Check(ctx, externalTestRequest("GET", "/v1/sessions", tc.key, nil))
 			if err != nil || externalTestStatus(response) != tc.want {
 				t.Fatal("diagnostic sink changed Check outcome")
@@ -505,16 +499,16 @@ func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		closedDB := workloadDB.OpenWorkload(t, "auth", nil)
+		closedDB := storagetest.OpenRuntimeRoleDBWithTracer(t, workloadDB, nil)
 		if err := closedDB.Close(); err != nil {
 			t.Fatal(err)
 		}
-		failedAdapter, err := NewExternalAuthorization(ExternalAuthorizationConfig{Authenticator: &auth.RequestAuthenticator{Resolver: auth.NewAuthorityResolver(closedDB, "ws_auth_test", usage)}, Signer: signer, PrincipalTTL: DefaultInternalPrincipalTTL, Logger: diagnosticOwner.Logger})
+		failedAdapter, err := NewExternalAuthorization(ExternalAuthorizationConfig{Authenticator: &auth.RequestAuthenticator{Resolver: auth.NewAuthorityResolver(closedDB, usage)}, Signer: signer, PrincipalTTL: DefaultInternalPrincipalTTL, Logger: diagnosticOwner.Logger})
 		if err != nil {
 			t.Fatal(err)
 		}
 		failedMetrics := workload.NewOperationMetrics("auth")
-		failedServer, err := OpenExternalAuthorizationServer(ctx, Config{GRPCAddress: "127.0.0.1:0", GRPCTransport: "plaintext"}, failedAdapter, diagnosticOwner.Logger, failedMetrics)
+		failedServer, err := OpenExternalAuthorizationServer(ctx, Config{GRPCAddress: "127.0.0.1:0", CheckCallers: callers}, failedAdapter, diagnosticOwner.Logger, failedMetrics)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -528,7 +522,7 @@ func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 			}
 			_ = failedServer.Close()
 		}()
-		conn, err := grpc.NewClient(failedServer.listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, err := grpc.NewClient(failedServer.listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()), entry)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -550,8 +544,8 @@ func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 			t.Fatal("unavailable Check submitted credential usage")
 		}
 	})
-	t.Run("NativeTLSGenerationAndPeerAdmission", func(t *testing.T) {
-		externalTestNativeTLS(ctx, t, admin, workloadDB, runtime, usage, adapter, signer)
+	t.Run("CheckCallersAndDrain", func(t *testing.T) {
+		externalTestCheckListener(ctx, t, admin, workloadDB, runtime, usage, adapter, signer)
 	})
 	stop()
 	if err := <-joined; err != nil {
@@ -587,7 +581,7 @@ func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 	if !closedStore {
 		t.Fatal("the closed database's admission record lost its cause")
 	}
-	for _, forbidden := range []string{testBootstrapAPIKey(), "tetral_sk_", "tetral_at_", "ws_auth_test", "identity_ext_service", "rule_ext_service", "grant_ext_service", "/v1/sessions"} {
+	for _, forbidden := range []string{testOperatorAPIKey(), "tetral_sk_", "tetral_at_", "ws_auth_test", "identity_ext_service", "rule_ext_service", "grant_ext_service", "/v1/sessions"} {
 		if strings.Contains(diagnosticOutput.String(), forbidden) {
 			t.Fatalf("Check diagnostic disclosed %q", forbidden)
 		}
@@ -595,8 +589,6 @@ func TestPostgreSQLAuthExternalAuthorization(t *testing.T) {
 
 }
 
-// awaitAPIKeyUsage waits for the production usage worker, which samples a
-// committed admission on a later one-second tick, to write keyID.
 func awaitAPIKeyUsage(ctx context.Context, t *testing.T, admin *sql.DB, keyID string) {
 	t.Helper()
 	ticker := time.NewTicker(10 * time.Millisecond)
@@ -617,10 +609,6 @@ func awaitAPIKeyUsage(ctx context.Context, t *testing.T, admin *sql.DB, keyID st
 	}
 }
 
-// flushAPIKeyUsage admits a fresh control key through resolver and waits for
-// its sample. A sample submitted earlier for another fresh key through the same
-// recorder is due no later than the control's, so it has been attempted by
-// then; a negative usage assertion after this call is not vacuous.
 func flushAPIKeyUsage(ctx context.Context, t *testing.T, admin, runtime *sql.DB, resolver *auth.AuthorityResolver) {
 	t.Helper()
 	control, err := authtest.SeedIndependentKey(ctx, runtime, "ws_auth_test", "usage flush control")
@@ -654,7 +642,6 @@ func externalAwaitBlock(ctx context.Context, t *testing.T, admin *sql.DB, holder
 	}
 }
 
-// lookupCounter counts the statements that call an Auth lookup function.
 type lookupCounter struct {
 	calls             atomic.Int64
 	failConnectionKey atomic.Bool
@@ -673,17 +660,14 @@ func (c *lookupCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data p
 }
 func (*lookupCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
-// TestPostgreSQLAuthCheckSeparatesConnectionKeysFromOtherCredentials drives
-// Check with each credential class on the client routes and on management
-// routes, counting the lookup statements Auth's pool sends.
 func TestPostgreSQLAuthCheckSeparatesConnectionKeysFromOtherCredentials(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	_, admin, privateKey := newTestAuthRouter(t)
-	workloadDB := storagetest.OpenWorkloadDB(t, admin, "auth")
+	workloadDB := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	lookups := &lookupCounter{}
-	lookupDB := workloadDB.OpenWorkload(t, "auth", lookups)
-	resolver := auth.NewAuthorityResolver(lookupDB, "ws_auth_test", nil)
+	lookupDB := storagetest.OpenRuntimeRoleDBWithTracer(t, workloadDB, lookups)
+	resolver := auth.NewAuthorityResolver(lookupDB, nil)
 	signer, err := auth.NewInternalPrincipalSignerFromBase64(privateKey)
 	if err != nil {
 		t.Fatal(err)
@@ -692,7 +676,7 @@ func TestPostgreSQLAuthCheckSeparatesConnectionKeysFromOtherCredentials(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	bearer, _ := externalTestBearer(ctx, t, admin, workloadDB.DB)
+	bearer, _ := externalTestBearer(ctx, t, admin, storagetest.OpenRuntimeRoleDBWithTracer(t, workloadDB, nil))
 	unknown := instance.GenerateKey()
 	var (
 		registered instance.Instance
@@ -720,7 +704,7 @@ func TestPostgreSQLAuthCheckSeparatesConnectionKeysFromOtherCredentials(t *testi
 		clientCode, apiErrorType   string
 		lookups                    int64
 	}{
-		{"api key on the client event stream", "GET", "/v1/client/events", testBootstrapAPIKey(), nil, 401, "credential_invalid", "", 0},
+		{"api key on the client event stream", "GET", "/v1/client/events", testOperatorAPIKey(), nil, 401, "credential_invalid", "", 0},
 		{"access token on a client heartbeat", "POST", "/v1/client/heartbeat", "", []string{"Bearer " + bearer}, 401, "credential_invalid", "", 0},
 		{"unknown connection key on ready", "POST", "/v1/client/ready", "", []string{"Bearer " + unknown.Reveal()}, 401, "credential_invalid", "", 1},
 		{"no credential on ready", "POST", "/v1/client/ready", "", nil, 401, "credential_invalid", "", 0},
@@ -749,7 +733,7 @@ func TestPostgreSQLAuthCheckSeparatesConnectionKeysFromOtherCredentials(t *testi
 				return
 			}
 			body := response.GetDeniedResponse().GetBody()
-			if strings.Contains(body, known.Reveal()) || strings.Contains(body, unknown.Reveal()) || strings.Contains(body, bearer) || strings.Contains(body, testBootstrapAPIKey()) {
+			if strings.Contains(body, known.Reveal()) || strings.Contains(body, unknown.Reveal()) || strings.Contains(body, bearer) || strings.Contains(body, testOperatorAPIKey()) {
 				t.Fatal("denial body holds a credential")
 			}
 			if tc.clientCode != "" {
@@ -810,7 +794,7 @@ func externalTestBearer(ctx context.Context, t *testing.T, admin, runtime *sql.D
 	if _, err := auth.NewPolicyStore(admin).Apply(ctx, document); err != nil {
 		t.Fatal(err)
 	}
-	resolver := auth.NewAuthorityResolver(runtime, "ws_auth_test", nil)
+	resolver := auth.NewAuthorityResolver(runtime, nil)
 	loaded, err := resolver.LoadFederationRule(ctx, rule.ID, rule.OrganizationID)
 	if err != nil {
 		t.Fatal(err)

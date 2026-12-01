@@ -19,11 +19,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Upload and Store pairs racing a collection pass that deletes their
-// content's last expired row all leave a row that resolves. A Store whose
-// transaction stays open while a whole pass runs keeps the bytes through its
-// upload entry. Uploads queued behind the pass on the content's lock record
-// their entries after it has deleted the bytes, and only then put them.
 func TestUploadsAndStoresRacingACollectionAllResolve(t *testing.T) {
 	f := newUploadFixture(t)
 	data := []byte("raced image bytes")
@@ -113,10 +108,6 @@ func TestUploadsAndStoresRacingACollectionAllResolve(t *testing.T) {
 	}
 }
 
-// An upload whose caller's transaction rolls back keeps its bytes until its
-// check_after; the first collection pass after it deletes the bytes and the
-// entry, and an entry whose content a row still names loses only the entry.
-// An upload whose Store commits leaves no entry.
 func TestUncommittedUploadsAreCollectedAfterTheirCheck(t *testing.T) {
 	f := newUploadFixture(t)
 	orphan, shared := []byte("orphan bytes"), []byte("shared bytes")
@@ -139,8 +130,6 @@ func TestUncommittedUploadsAreCollectedAfterTheirCheck(t *testing.T) {
 	}
 }
 
-// uploadFixture uploads and stores as the computer_hub role and collects as
-// the bridge role, over a fresh MinIO bucket, for one seeded Session.
 type uploadFixture struct {
 	t         *testing.T
 	ctx       context.Context
@@ -154,12 +143,11 @@ func newUploadFixture(t *testing.T) *uploadFixture {
 	t.Helper()
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_race", "thr_race")
-	roles := storagetest.OpenWorkloadDB(t, admin, "computer_hub")
-	// Every racing upload holds its own connection while it waits for the
-	// content's lock.
-	roles.DB.SetMaxOpenConns(64)
-	return &uploadFixture{t: t, ctx: context.Background(), admin: admin, writer: dbconnect.NewClientForTesting(roles.DB),
-		collector: dbconnect.NewClientForTesting(roles.OpenWorkload(t, "bridge", nil)), blobs: minioStore(t)}
+	roles := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+
+	storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil).SetMaxOpenConns(64)
+	return &uploadFixture{t: t, ctx: context.Background(), admin: admin, writer: dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil)),
+		collector: dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil)), blobs: minioStore(t)}
 }
 
 func (f *uploadFixture) upload(data []byte) Uploaded {
@@ -171,7 +159,6 @@ func (f *uploadFixture) upload(data []byte) Uploaded {
 	return upload
 }
 
-// store records upload in a committed transaction of the Session's thread.
 func (f *uploadFixture) store(upload Uploaded) Reference {
 	f.t.Helper()
 	var reference Reference
@@ -185,7 +172,6 @@ func (f *uploadFixture) store(upload Uploaded) Reference {
 	return reference
 }
 
-// rolledBack records upload in a transaction that rolls back.
 func (f *uploadFixture) rolledBack(upload Uploaded) {
 	f.t.Helper()
 	rollback := errors.New("roll back the caller's transaction")
@@ -225,7 +211,6 @@ func (f *uploadFixture) exec(query string, args ...any) {
 	}
 }
 
-// blobExists reports whether the bytes data are stored for the Workspace.
 func (f *uploadFixture) blobExists(data []byte) bool {
 	f.t.Helper()
 	_, err := f.blobs.HeadObject(f.ctx, blobKey("default", contentHash(data)))
@@ -239,8 +224,6 @@ func (f *uploadFixture) blobExists(data []byte) bool {
 	return true
 }
 
-// waitForLockWaiters returns once n sessions of the test database wait for
-// an advisory lock.
 func waitForLockWaiters(t *testing.T, admin *sql.DB, n int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -260,7 +243,6 @@ func waitForLockWaiters(t *testing.T, admin *sql.DB, n int) {
 	}
 }
 
-// resolve resolves attachmentID of sessionID with a one-minute lifetime.
 func resolve(t *testing.T, client *dbconnect.Client, blobs blob.BlobStore, sessionID, attachmentID string) (Attachment, bool) {
 	t.Helper()
 	var attachment Attachment
@@ -275,7 +257,6 @@ func resolve(t *testing.T, client *dbconnect.Client, blobs blob.BlobStore, sessi
 	return attachment, found
 }
 
-// minioStore is an S3 blob store on a fresh bucket of the test MinIO.
 func minioStore(t *testing.T) *blob.S3BlobStore {
 	t.Helper()
 	endpoint := os.Getenv("TETRAL_TEST_MINIO_ENDPOINT")

@@ -423,7 +423,7 @@ func TestSessionCreationPreparesAnOnlineUserComputer(t *testing.T) {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
 	}
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	runtimeDB := storagetest.OpenWorkloadDB(t, admin, "api").DB
+	runtimeDB := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	env := newSessionIntegrationEnvOn(t, runtimeDB, admin)
 	seedComputerInstances(t, env)
 	owner := dbconnect.NewClientForTesting(admin)

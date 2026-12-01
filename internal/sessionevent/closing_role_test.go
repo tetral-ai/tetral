@@ -16,7 +16,7 @@ func TestAppendClientEventsChecksCommittedChildCloseWithAPIRole(t *testing.T) {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
 	}
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	workload := storagetest.OpenWorkloadDB(t, admin, "api")
+	workload := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	const sessionID = "sesn_api_close_role"
 	const childID = "thr_api_close_role"
 	seedSessionEventSession(t, admin, workspace.DefaultID, sessionID)
@@ -36,7 +36,7 @@ func TestAppendClientEventsChecksCommittedChildCloseWithAPIRole(t *testing.T) {
    'ctrl_close','close','pending_control','evt_close_source')`, sessionID, childID); err != nil {
 		t.Fatal(err)
 	}
-	service := newSessionEventServiceForTest(workload.DB)
+	service := newSessionEventServiceForTest(storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil))
 	seedSessionEventPendingApproval(t, admin, workspace.DefaultID, sessionID, "evt_child_pending_tool")
 	if _, err := admin.Exec(`UPDATE session_tool_calls SET session_thread_id=$2
  WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id='evt_child_pending_tool'`, sessionID, childID); err != nil {
@@ -58,7 +58,7 @@ func TestAppendClientEventsChecksCommittedChildCloseWithAPIRole(t *testing.T) {
 		assertSessionEventIdempotencyRowCount(t, admin, sessionID, 0)
 		assertSessionEventPendingApprovalStatus(t, admin, sessionID, "evt_child_pending_tool", "pending")
 	}
-	workload.RequirePrivilege(t, "session_tool_calls", "SELECT", appendConfirmation)
+	storagetest.RequirePrivilege(t, admin, "session_tool_calls", "SELECT", appendConfirmation)
 	assertNoAdmission()
 	var conflict *ConflictError
 	if err := appendConfirmation(); !errors.As(err, &conflict) || conflict.Message != "session thread is closing" {

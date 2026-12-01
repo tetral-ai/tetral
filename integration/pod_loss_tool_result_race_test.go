@@ -6,11 +6,9 @@ import (
 	"sync"
 	"testing"
 
-	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
-	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
 func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
@@ -34,17 +32,6 @@ func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
 			var confirmationOnce sync.Once
 			releaseConfirmation := func() { confirmationOnce.Do(func() { close(allowConfirmation) }) }
 			t.Cleanup(releaseConfirmation)
-			f.runner.TargetResolver = jobrunner.KubernetesRuntimeTargetResolver{GetPod: func(ctx context.Context, namespace, name string) (*enginekubernetes.PodObservation, error) {
-				close(confirmationStarted)
-				select {
-				case <-allowConfirmation:
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				}
-				return fixtureConfirmedMissingRuntimePod(ctx, namespace, name)
-			}, LoadClient: fixtureRuntimeLoadClient(t), Snapshot: func() enginekubernetes.BindingVisibilitySnapshot {
-				return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
-			}}
 			type outcome struct {
 				owner      string
 				settlement *bridgev1.SettleToolResultResponse
@@ -58,7 +45,7 @@ func TestPostgreSQLSeparatedOwnersPodLossToolResultRace(t *testing.T) {
 				return nil
 			}
 			recover := func(ctx context.Context) error {
-				count, err := repairRuntimePodLoss(ctx, f.runner)
+				count, err := repairRuntimePodLoss(ctx, f.runner, scope.GetBinding().GetTargetRuntimeId())
 				results <- outcome{owner: "recovery", repaired: count, err: err}
 				return nil
 			}

@@ -26,6 +26,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/session"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workload"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
@@ -46,7 +47,7 @@ func (f *machineTools) developerOutside(method, path, body string) (int, []byte)
 func (f *machineTools) buildAPI() {
 	f.t.Helper()
 	if f.api == nil {
-		client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(f.t, "api", nil))
+		client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(f.t, f.workloads, nil))
 		drives, err := drive.NewService(client, f.blobs, f.t.TempDir())
 		if err != nil {
 			f.t.Fatal(err)
@@ -537,7 +538,7 @@ func TestARemovedCloudComputerKeepsItsRequest(t *testing.T) {
 		t.Fatalf("instance of the removed computer unused = %v; want true", unused)
 	}
 
-	cfg, err := tetralcleanup.ConfigFromEnv(identityEnv{})
+	cfg, err := tetralcleanup.ConfigFromEnv(mapEnv{})
 	if err != nil {
 		t.Fatal(err)
 	}

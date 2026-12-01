@@ -25,7 +25,7 @@ func (s observedPutStore) Put(ctx context.Context, key string, r io.Reader, size
 
 func TestContentReservationSurvivesFailureAfterBytesAreStored(t *testing.T) {
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	roles := storagetest.OpenWorkloadDB(t, admin, "api")
+	roles := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	fake := blob.NewFakeBlobStore()
 	var observedKey string
 	failure := errors.New("failed after writing object")
@@ -43,7 +43,7 @@ func TestContentReservationSurvivesFailureAfterBytesAreStored(t *testing.T) {
 		}
 		return failure
 	}}
-	service, err := drive.NewService(dbconnect.NewClientForTesting(roles.DB), store, t.TempDir())
+	service, err := drive.NewService(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil)), store, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestContentReservationSurvivesFailureAfterBytesAreStored(t *testing.T) {
 	if _, err := admin.Exec(`UPDATE drive_blob_cleanup SET delete_after=now()-interval '1 minute' WHERE blob_key=$1`, observedKey); err != nil {
 		t.Fatal(err)
 	}
-	cleaner := drive.NewCleaner(dbconnect.NewClientForTesting(roles.OpenWorkload(t, "cleanup", nil)), store)
+	cleaner := drive.NewCleaner(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil)), store)
 	if err := cleaner.DeleteDueBlobs(context.Background(), workspace.DefaultID); err != nil {
 		t.Fatal(err)
 	}

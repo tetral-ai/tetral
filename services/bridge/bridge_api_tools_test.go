@@ -14,6 +14,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -216,30 +217,30 @@ func TestVerifyRuntimeScopeRejectsRuntimePodUIDMismatchFromIdentity(t *testing.T
 		{
 			name: "bridge service account without pod uid is not a runtime caller",
 			ctx: internalgrpcauth.ContextWithIdentity(context.Background(), internalgrpcauth.Identity{
-				ServiceAccount: internalgrpcauth.ServiceAccount{Namespace: "tetral-system", Name: "bridge"},
+				Role: roletoken.RoleBridge,
 			}),
 			wantCode: codes.OK,
 		},
 		{
 			name: "runtime pod with matching tokenreview pod uid",
 			ctx: internalgrpcauth.ContextWithIdentity(context.Background(), internalgrpcauth.Identity{
-				ServiceAccount:   internalgrpcauth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"},
-				KubernetesPodUID: "pod_uid_scope_identity",
+				Role:      roletoken.RoleRuntime,
+				RuntimeID: "pod_uid_scope_identity",
 			}),
 			wantCode: codes.OK,
 		},
 		{
 			name: "runtime pod without tokenreview pod uid",
 			ctx: internalgrpcauth.ContextWithIdentity(context.Background(), internalgrpcauth.Identity{
-				ServiceAccount: internalgrpcauth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"},
+				Role: roletoken.RoleRuntime,
 			}),
 			wantCode: codes.PermissionDenied,
 		},
 		{
 			name: "runtime pod cannot claim another target pod uid",
 			ctx: internalgrpcauth.ContextWithIdentity(context.Background(), internalgrpcauth.Identity{
-				ServiceAccount:   internalgrpcauth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"},
-				KubernetesPodUID: "pod_uid_other",
+				Role:      roletoken.RoleRuntime,
+				RuntimeID: "pod_uid_other",
 			}),
 			wantCode: codes.PermissionDenied,
 		},

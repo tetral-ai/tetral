@@ -138,8 +138,8 @@ func TestPostgreSQLRequestEndProjectionResidency(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/cancel_%v", mode, cancelAtWrite), func(t *testing.T) {
 				_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 				seedProjectionSession(t, admin)
-				role := storagetest.OpenWorkloadDB(t, admin, "event_stream")
-				real := readerpkg.NewPostgreSQLReader(dbconnect.NewClientForTesting(role.DB))
+				role := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+				real := readerpkg.NewPostgreSQLReader(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, role, nil)))
 				reader := &projectionReader{Reader: real}
 				scope := ReadScope{WorkspaceID: workspace.DefaultID, SessionID: "sesn_preview"}
 				if mode == "thread_formal" {

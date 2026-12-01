@@ -18,10 +18,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Pruning every change of a feed keeps the feed's head: the head is the
-// greater of the newest retained eligible change and the feed's watermark,
-// for the Session feed and for each Thread feed. A viewer opening at that head
-// sees no gap and receives later changes.
 func TestFeedHeadKeepsThePrunedThroughWatermark(t *testing.T) {
 	f := newRetentionReaderFixture(t)
 	seedEventStreamSession(t, f.admin, "default", "sesn_head", "thr_head")
@@ -50,12 +46,6 @@ func TestFeedHeadKeepsThePrunedThroughWatermark(t *testing.T) {
 	}
 }
 
-// The gap rule compares the watermark with the viewer's actual cursor only.
-// A connection that keeps up survives several retention windows, sparse
-// global positions shared with another Session are not gaps, equality is not a
-// gap, and only a viewer behind an eligible pruned position fails. A pruned
-// revision-1 change leaves its retained revision 2 readable from the
-// watermark.
 func TestChangeFeedGapRuleUsesTheActualCursor(t *testing.T) {
 	f := newRetentionReaderFixture(t)
 	ctx := context.Background()
@@ -105,11 +95,6 @@ func TestChangeFeedGapRuleUsesTheActualCursor(t *testing.T) {
 	}
 }
 
-// A change batch shares one repeatable-read snapshot with its watermark read:
-// a prune committing after that snapshot hides no row of the batch and fakes
-// no gap, and the next batch compares its consumed cursor with the new
-// watermark. A prune committed before the snapshot is a real gap, and a
-// rolled-back prune changes nothing.
 func TestChangeFeedBatchSnapshotOrdersWithConcurrentPruning(t *testing.T) {
 	f := newRetentionReaderFixture(t)
 	ctx := context.Background()
@@ -134,7 +119,7 @@ func TestChangeFeedBatchSnapshotOrdersWithConcurrentPruning(t *testing.T) {
 	}
 
 	pause := &pauseAtStatement{fragment: "FROM session_event_feed_retention", paused: make(chan struct{}), resume: make(chan struct{})}
-	paused := eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(f.workload.OpenWorkload(t, "event_stream", pause)))
+	paused := eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workload, pause)))
 	done := make(chan readOutcome, 1)
 	go func() {
 		changes, err := paused.ListSessionEventChanges(ctx, workspace.DefaultID, "sesn_snapshot", 0, 100)
@@ -155,11 +140,6 @@ func TestChangeFeedBatchSnapshotOrdersWithConcurrentPruning(t *testing.T) {
 	}
 }
 
-// An open Session feed and a selected Session End group stay readable while
-// the Session's permanent session.deleted event lies after their position,
-// even after its change row was pruned: the End group still completes, and the
-// feed then reports the real gap rather than a missing Session. Behind the
-// deletion, or without a permanent deletion event, the Session is unreadable.
 func TestDeletedSessionReadsUseThePermanentDeletionEvent(t *testing.T) {
 	f := newRetentionReaderFixture(t)
 	ctx := context.Background()
@@ -198,8 +178,6 @@ func TestDeletedSessionReadsUseThePermanentDeletionEvent(t *testing.T) {
 	}
 }
 
-// Under the real Event Stream role, with sequential scans and sorts disabled,
-// each feed head reads its partial head index newest first under its Limit.
 func TestFeedHeadsReadTheHeadIndexes(t *testing.T) {
 	f := newRetentionReaderFixture(t)
 	seedEventStreamSession(t, f.admin, "default", "sesn_head_plan", "thr_head_plan")
@@ -210,7 +188,7 @@ func TestFeedHeadsReadTheHeadIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var role string
-	if err := f.workload.DB.QueryRow(`SELECT current_user`).Scan(&role); err != nil {
+	if err := storagetest.OpenRuntimeRoleDBWithTracer(t, f.workload, nil).QueryRow(`SELECT current_user`).Scan(&role); err != nil {
 		t.Fatal(err)
 	}
 	for _, probe := range []struct {
@@ -237,7 +215,7 @@ func TestFeedHeadsReadTheHeadIndexes(t *testing.T) {
 
 type retentionReaderFixture struct {
 	admin    *sql.DB
-	workload *storagetest.WorkloadDB
+	workload *sql.DB
 	cleanup  *sql.DB
 	reader   *eventstream.PostgreSQLReader
 }
@@ -248,17 +226,15 @@ func newRetentionReaderFixture(t *testing.T) retentionReaderFixture {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
 	}
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	workload := storagetest.OpenWorkloadDB(t, admin, "event_stream")
+	workload := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	return retentionReaderFixture{
 		admin:    admin,
 		workload: workload,
-		cleanup:  workload.OpenWorkload(t, "cleanup", nil),
-		reader:   eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(workload.DB)),
+		cleanup:  storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil),
+		reader:   eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil))),
 	}
 }
 
-// seedChange inserts one event with an old revision-1 change, eligible for
-// pruning, and returns its stream position.
 func (f retentionReaderFixture) seedChange(t *testing.T, sessionID, threadID, eventID string, sessionVisible bool, visibility string) int64 {
 	t.Helper()
 	return f.seedChangeIn(t, "default", sessionID, threadID, eventID, sessionVisible, visibility)
@@ -275,8 +251,6 @@ func (f retentionReaderFixture) seedChangeIn(t *testing.T, workspaceID, sessionI
 	return f.position(t, eventID)
 }
 
-// seedFreshChange inserts a current change row, not yet eligible for pruning,
-// for an existing or new event.
 func (f retentionReaderFixture) seedFreshChange(t *testing.T, sessionID, threadID, eventID string, revision int64) int64 {
 	t.Helper()
 	if revision == 1 {
@@ -306,8 +280,6 @@ func (f retentionReaderFixture) position(t *testing.T, eventID string) int64 {
 	return position
 }
 
-// pruneAll runs Cleanup's change retention as the real Cleanup role until no
-// change older than 24 hours remains.
 func (f retentionReaderFixture) pruneAll(t *testing.T) {
 	t.Helper()
 	for {
@@ -359,8 +331,6 @@ type readOutcome struct {
 	err     error
 }
 
-// pauseAtStatement holds the first statement containing fragment until
-// resume closes, after signalling paused.
 type pauseAtStatement struct {
 	fragment string
 	paused   chan struct{}

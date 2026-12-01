@@ -70,7 +70,7 @@ func TestThePodLossRepairAndAReloadingRuntimeCloseAnOpenRequestAlike(t *testing.
 	reloaded.openRequestWithCalls()
 	requestID := reloaded.load(reloaded.mainID).GetOpenRequests()[0].GetModelRequestId()
 	if response := reloaded.end(reloaded.mainID, &bridgev1.WriteRequestEndRequest{
-		ModelRequestId: requestID, FinishReason: "error", IsError: true, ErrorKind: "runtime_pod_lost",
+		ModelRequestId: requestID, FinishReason: "error", IsError: true, ErrorKind: "runtime_lost",
 		Reschedule: &bridgev1.RequestEndReschedule{Attempt: 1, Deadline: time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano), BackoffMs: 1000},
 	}); response.GetCommitted().GetRescheduled() == nil {
 		t.Fatalf("the reloading Runtime's end = %v; want rescheduled", response)
@@ -80,7 +80,7 @@ func TestThePodLossRepairAndAReloadingRuntimeCloseAnOpenRequestAlike(t *testing.
 	if got != want {
 		t.Fatalf("the reloading Runtime's close:\n%s\nthe repair's:\n%s", got, want)
 	}
-	for _, line := range []string{"thread rescheduling run=true interrupted=false attempts=1/0 retry=true", "ended agent_provider_request failed runtime_pod_lost same-run=true",
+	for _, line := range []string{"thread rescheduling run=true interrupted=false attempts=1/0 retry=true", "ended agent_provider_request failed runtime_lost same-run=true",
 		"call call_ask Read", "machine call_machine machine_tool exec_command task=true pending", "calls with a result 0"} {
 		if !strings.Contains(want, line) {
 			t.Fatalf("the repair's rows lack %q:\n%s", line, want)

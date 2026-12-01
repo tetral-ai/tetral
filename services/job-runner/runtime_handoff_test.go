@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -27,19 +26,19 @@ func TestPostgreSQLRuntimeHandoffRecoveryExactSourceAndLease(t *testing.T) {
 		WHERE workspace_id='default' AND session_id='session_handoff' AND id='thread_handoff'`); err != nil {
 		t.Fatal(err)
 	}
-	identity := runtimecontrol.ProcessIdentity{Namespace: "tetral-agent-runtime", PodUID: "pod_old", ID: "process_pod_old"}
+	identity := runtimecontrol.ProcessIdentity{RuntimeID: "pod_old", ID: "process_pod_old"}
 	var receipt string
 	if err := admin.QueryRowContext(ctx, `SELECT registration_receipt FROM runtime_processes WHERE runtime_process_id=$1`, identity.ID).Scan(&receipt); err != nil {
 		t.Fatal(err)
 	}
 	client := dbconnect.NewClientForTesting(runtime)
-	if _, _, err := runtimecontrol.ReportProcess(ctx, client, identity, receipt, runtimecontrol.ProcessDraining); err != nil {
+	if _, _, err := runtimecontrol.ReportProcess(ctx, client, identity, receipt, runtimecontrol.ProcessDraining, runtimecontrol.DefaultAuthority()); err != nil {
 		t.Fatal(err)
 	}
 	var released *bridgev1.ReleaseRuntimeBindingResponse
 	if err := client.WithWorkspaceTx(ctx, "default", "runtime_handoff_test.release", func(tx *dbconnect.Tx) error {
 		var err error
-		released, _, err = runtimecontrol.ReleaseBindingTx(ctx, tx, identity, &bridgev1.ReleaseRuntimeBindingRequest{WorkspaceId: "default", SessionId: "session_handoff", BindingId: "binding_old", BindingGeneration: 1, RuntimeProcessId: identity.ID, OperationId: "release-original"}, time.Now())
+		released, _, err = runtimecontrol.ReleaseBindingTx(ctx, tx, identity, &bridgev1.ReleaseRuntimeBindingRequest{WorkspaceId: "default", SessionId: "session_handoff", BindingId: "binding_old", BindingGeneration: 1, RuntimeProcessId: identity.ID, OperationId: "release-original"}, runtimecontrol.DefaultAuthority(), time.Now())
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -61,9 +60,7 @@ func TestPostgreSQLRuntimeHandoffRecoveryExactSourceAndLease(t *testing.T) {
 		t.Fatalf("decoded recovery aliases event: %+v", job)
 	}
 	seedBridgeAPIRuntimeBinding(t, admin, "default", "session_handoff", "binding_new", 2, "pod_new")
-	store := NewPostgreSQLRuntimeDeliveryStore(client, 19090, KubernetesRuntimeTargetResolver{Snapshot: func() enginekubernetes.BindingVisibilitySnapshot {
-		return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, []enginekubernetes.BindingCandidate{{Namespace: "tetral-agent-runtime", PodName: "runtime-pod-0", PodUID: "pod_new", PodIP: "10.0.0.10"}})
-	}})
+	store := NewPostgreSQLRuntimeDeliveryStore(client, ProcessTargetResolver{})
 	plan, err := store.ActivateRuntimeRecovery(ctx, job)
 	if err != nil {
 		t.Fatal(err)

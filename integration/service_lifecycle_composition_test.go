@@ -25,7 +25,7 @@ type separatedBlockingInputSender struct {
 	once    sync.Once
 }
 
-func (s *separatedBlockingInputSender) AcceptInput(ctx context.Context, target jobrunner.RuntimePodTarget, request *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error) {
+func (s *separatedBlockingInputSender) AcceptInput(ctx context.Context, target jobrunner.RuntimeTarget, request *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error) {
 	s.once.Do(func() { close(s.entered) })
 	select {
 	case <-s.release:
@@ -95,7 +95,7 @@ func TestPostgreSQLSeparatedOwnersResourceLifecycle(t *testing.T) {
 			wake := queue.NewWakeSignal()
 			runnerListener := &separatedReadyListener{NotificationListener: queue.PostgreSQLNotificationListener{Client: f.runner.Client}, ready: make(chan struct{})}
 			runnerNotify := separatedStartRun(f.ctx, t, func(ctx context.Context) error {
-				return queue.RunNotificationListenerWithSignals(ctx, runnerListener, queue.ConsumerClassJobRunner, wake, nil, nil)
+				return queue.RunNotificationListener(ctx, runnerListener, queue.ConsumerClassJobRunner, wake, nil)
 			})
 			runnerWork := separatedStartRun(f.ctx, t, func(ctx context.Context) error { return jobrunner.RunJobRunnerLoop(ctx, worker, nil, wake) })
 			bridgeListen := separatedStartRun(f.ctx, t, f.bridge.RunExecutionResultListener)

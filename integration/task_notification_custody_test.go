@@ -17,10 +17,10 @@ import (
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
@@ -43,7 +43,7 @@ func (b childTask) claimNotification(t *testing.T) string {
 func (b childTask) runner(sender jobrunner.RuntimeCommandSender) *jobrunner.JobRunner {
 	fast := queue.NewPostgreSQLStoreWithRetryPolicy(b.f.owner, queue.RetryPolicy{BaseDelay: time.Millisecond, MaxDelay: time.Millisecond, RandomInt64: func(bound int64) int64 { return bound - 1 }})
 	return &jobrunner.JobRunner{Queue: tetralqueue.NewServer(fast, nil),
-		Deliverer: jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(b.f.workloads.DB), b.f.admin, 9090), Sender: sender},
+		Deliverer: jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(b.f.workloads)), Sender: sender},
 		Config:    jobrunner.JobRunnerConfig{LeaseOwner: "task-notification-custody", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 }
 
@@ -113,7 +113,7 @@ type admittingRuntimeCommandSender struct {
 	beforeAnswer func()
 }
 
-func (s *admittingRuntimeCommandSender) AcceptTaskNotification(ctx context.Context, target jobrunner.RuntimePodTarget, request *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {
+func (s *admittingRuntimeCommandSender) AcceptTaskNotification(ctx context.Context, target jobrunner.RuntimeTarget, request *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {
 	s.beforeAnswer()
 	return s.recordingRuntimeCommandSender.AcceptTaskNotification(ctx, target, request)
 }
@@ -208,7 +208,7 @@ func TestEachWriterOfTheDueTimeAddsTheOneSessionIdleTimeWhileAParkedRowWaits(t *
 	s.finishIdle()
 	due("Bridge's idle of the Session")
 
-	events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))))
+	events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))))
 	if _, err := events.AppendClientEvents(f.ctx, f.ws, s.id, "interrupt-"+s.id, sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{Type: sessionevent.EventTypeUserInterrupt}}}); err != nil {
 		t.Fatalf("the API accepts an interrupt of the idle Session: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestEachWriterOfTheDueTimeAddsTheOneSessionIdleTimeWhileAParkedRowWaits(t *
 	due("Bridge's commit of an input that starts no run")
 
 	f.exec(`UPDATE session_runtime_status SET cleanup_after=clock_timestamp()-interval '1 second' WHERE session_id=$1`, s.id)
-	cleanup := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "cleanup", nil)), 10)
+	cleanup := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil)), 10)
 	if scheduled, err := cleanup.RunSchedulingPhase(f.ctx); err != nil || scheduled.Claimed != 1 {
 		t.Fatalf("the cleanup scheduling = %+v, %v; want one claim", scheduled, err)
 	}
@@ -243,7 +243,7 @@ func TestEachWriterOfTheDueTimeAddsTheOneSessionIdleTimeWhileAParkedRowWaits(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "job_runner", nil)), f.admin, 9090)
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil)))
 	store.SessionIdleCleanup = idle
 	if plan, err := store.PrepareRuntimeCommand(f.ctx, claim); err != nil || plan.CleanupSession == nil {
 		t.Fatalf("Job Runner's claim of the idle Session = %+v, %v; want a CleanupSession prepared", plan, err)
@@ -310,7 +310,7 @@ func TestTheArchiveRefusesASessionThatOwesATaskNotificationAndChangesNothing(t *
 	}
 	before := f.row(`SELECT lifecycle_state, archived_at IS NULL AS open, (SELECT count(*) FROM session_events e WHERE e.session_id=$1) AS events,
 		(SELECT count(*) FROM queue_jobs q WHERE q.payload_json::jsonb->>'session_id'=$1) AS jobs FROM sessions WHERE id=$1`, s.id)
-	client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
+	client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))
 	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client))
 	_, err := sessions.Archive(f.ctx, f.ws, s.id)
 	var conflict *session.ConflictError
@@ -341,7 +341,7 @@ func TestTheDeletedSessionsCleanupJobKeepsTheRowsOfItsTasks(t *testing.T) {
 	if before["status"] != "completed" {
 		t.Fatalf("the child's task before the deletion = %v; want completed", before)
 	}
-	client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
+	client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))
 	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client))
 	if _, err := sessions.Delete(f.ctx, f.ws, s.id); err != nil {
 		t.Fatalf("the API's deletion: %v", err)
@@ -373,7 +373,7 @@ func TestTheDeletedSessionsCleanupJobKeepsTheRowsOfItsTasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deliverer := jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(f.workloads.DB), f.admin, 9090),
+	deliverer := jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(f.workloads)),
 		Sender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}}
 	for round := 1; round <= 2; round++ {
 		result, err := deliverer.DeliverRuntimeJob(f.ctx, job)
@@ -421,7 +421,7 @@ func TestAnIdleSessionWhoseOnlyRowIsParkedIsArchivedAndTheRowStaysAsItIs(t *test
 	if owed := f.count(`SELECT count(*) FROM session_runtime_inbox WHERE session_id=$1 AND status IN ('queued','delivering','accepted')`, s.id); owed != 0 {
 		t.Fatalf("the Session owes %d rows before the archive; want none", owed)
 	}
-	client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
+	client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))
 	sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client))
 	if _, err := sessions.Archive(f.ctx, f.ws, s.id); err != nil {
 		t.Fatalf("the archive of a Session whose only row is parked = %v; want it archived", err)
@@ -470,7 +470,7 @@ func TestAnIdleSessionWhoseOnlyRowsAreParkedOrDeadLetteredIsReleasedAndItsRowsSt
 	}
 
 	f.exec(`UPDATE session_runtime_status SET cleanup_after=clock_timestamp()-interval '1 second' WHERE session_id=$1`, s.id)
-	if scheduled, err := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "cleanup", nil)), 10).RunSchedulingPhase(f.ctx); err != nil || scheduled.Claimed != 1 {
+	if scheduled, err := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil)), 10).RunSchedulingPhase(f.ctx); err != nil || scheduled.Claimed != 1 {
 		t.Fatalf("the cleanup scheduling = %+v, %v; want one claim", scheduled, err)
 	}
 	released := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
@@ -565,11 +565,8 @@ func TestAParkedRowStaysThroughAFailedTurnAndAPodLossAndIsCancelledByTheMainThre
 			}
 		}},
 		{name: "the loss of the pod", ending: "unchanged", event: func(t *testing.T, b childTask) {
-			store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(b.f.workloads.DB), b.f.admin, 9090)
-			store.TargetResolver = jobrunner.KubernetesRuntimeTargetResolver{GetPod: fixtureConfirmedMissingRuntimePod, Snapshot: func() kubernetes.BindingVisibilitySnapshot {
-				return kubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
-			}}
-			if err := jobrunner.NewRuntimePodLossRepair(store, nil, nil).RepairRun(b.f.ctx).Err(); err != nil {
+			store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(b.f.workloads))
+			if err := loseRuntime(b.f.ctx, store, b.c.scope.GetBinding().GetTargetRuntimeId()).Err(); err != nil {
 				t.Fatalf("the pod-loss repair: %v", err)
 			}
 			if bindings := b.f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, b.s.id); bindings != 0 {
@@ -582,7 +579,7 @@ func TestAParkedRowStaysThroughAFailedTurnAndAPodLossAndIsCancelledByTheMainThre
 			}
 		}},
 		{name: "the deletion of the Session", ending: "cancelled live=0", event: func(t *testing.T, b childTask) {
-			client := dbconnect.NewClientForTesting(b.f.workloads.OpenWorkload(t, "api", nil))
+			client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, b.f.workloads, nil))
 			sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client))
 			if _, err := sessions.Delete(b.f.ctx, b.f.ws, b.s.id); err != nil {
 				t.Fatalf("the API's deletion: %v", err)
@@ -637,7 +634,7 @@ func TestAnAcceptedMachineMessageStaysThroughAnInterruptsCommitAndIsCancelledByT
 				t.Fatalf("end the main thread's request = %v, %v", ended, err)
 			}
 			s.finishIdle()
-			client := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
+			client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))
 			sessions := session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client))
 			if _, err := sessions.Delete(f.ctx, f.ws, s.id); err != nil {
 				t.Fatalf("the API's deletion: %v", err)
@@ -723,7 +720,7 @@ func TestANoticeAColdLoadDefersToAContinuationArrivesThereAsThePayloadJobRunnerD
 			if c.reader == "child" {
 				reader, _ = s.child("catch_up")
 			}
-			events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))))
+			events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))))
 			for request := range 23 {
 				if reader != s {
 					break

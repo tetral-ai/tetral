@@ -17,7 +17,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
@@ -111,17 +110,6 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 			var confirmationOnce sync.Once
 			releaseConfirmation := func() { confirmationOnce.Do(func() { close(allowConfirmation) }) }
 			t.Cleanup(releaseConfirmation)
-			f.runner.TargetResolver = jobrunner.KubernetesRuntimeTargetResolver{GetPod: func(ctx context.Context, namespace, name string) (*enginekubernetes.PodObservation, error) {
-				close(confirmationStarted)
-				select {
-				case <-allowConfirmation:
-				case <-ctx.Done():
-					return nil, ctx.Err()
-				}
-				return fixtureConfirmedMissingRuntimePod(ctx, namespace, name)
-			}, LoadClient: fixtureRuntimeLoadClient(t), Snapshot: func() enginekubernetes.BindingVisibilitySnapshot {
-				return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
-			}}
 			type outcome struct {
 				owner      string
 				settlement *bridgev1.SettleToolResultResponse
@@ -135,7 +123,7 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 				return nil
 			}
 			recover := func(ctx context.Context) error {
-				count, err := repairRuntimePodLoss(ctx, f.runner)
+				count, err := repairRuntimePodLoss(ctx, f.runner, scope.GetBinding().GetTargetRuntimeId())
 				results <- outcome{owner: "recovery", repaired: count, err: err}
 				return nil
 			}
@@ -195,7 +183,7 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 			if err := f.admin.QueryRowContext(f.ctx, `SELECT event_id,payload_json,sequence FROM session_events WHERE session_id=$1 AND type='agent.tool_result' AND tool_use_event_id=$2`, f.sessionID, toolID).Scan(&resultID, &payload, &resultSequence); err != nil {
 				t.Fatalf("one durable result for original Tool Use %s: %v", toolID, err)
 			}
-			if !strings.Contains(payload, `"settled-before-loss"`) || strings.Contains(payload, "runtime_pod_lost") {
+			if !strings.Contains(payload, `"settled-before-loss"`) || strings.Contains(payload, "runtime_lost") {
 				t.Fatalf("settlement literal durable output=%s", payload)
 			}
 			if err := f.admin.QueryRowContext(f.ctx, `SELECT sequence FROM session_events WHERE session_id=$1 AND session_thread_id=$2 AND type='span.model_request_end' AND model_request_id=$3`, f.sessionID, scope.SessionThreadId, requestID).Scan(&endSequence); err != nil {
@@ -217,7 +205,7 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 				t.Fatal("loss changed sibling pending approval")
 			}
 			replacement := declareReplacementScope(t, f.bridge.Client, f.runner.Client, f.queue, scope)
-			if f.count(t, `SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, f.sessionID) != 1 || f.count(t, `SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1 AND binding_id=$2 AND binding_generation=$3 AND agent_runtime_pod_uid=$4`, f.sessionID, replacement.Binding.BindingId, replacement.Binding.BindingGeneration, replacement.Binding.TargetRuntimeId) != 1 {
+			if f.count(t, `SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, f.sessionID) != 1 || f.count(t, `SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1 AND binding_id=$2 AND binding_generation=$3 AND runtime_id=$4`, f.sessionID, replacement.Binding.BindingId, replacement.Binding.BindingGeneration, replacement.Binding.TargetRuntimeId) != 1 {
 				t.Fatal("current binding does not match actual replacement receipt identity")
 			}
 			loaded := f.cold(t, replacement)
@@ -229,7 +217,7 @@ func TestPostgreSQLSeparatedOwnersSettlementRecovery(t *testing.T) {
 					}
 				}
 			}
-			if pair != "tool_call,tool_result," || loaded.GetLatestEndedRequest().GetModelRequestId() != requestID || loaded.GetLatestEndedRequest().GetErrorKind() != "runtime_pod_lost" {
+			if pair != "tool_call,tool_result," || loaded.GetLatestEndedRequest().GetModelRequestId() != requestID || loaded.GetLatestEndedRequest().GetErrorKind() != "runtime_lost" {
 				t.Fatalf("replacement cold context: pair %q, latest ended %v; want the call's pair and the loss", pair, loaded.GetLatestEndedRequest())
 			}
 			late, lateErr := f.bridge.SettleToolResult(f.ctx, sessionfixture.BridgeToolSettlementRequestForTest(scope, sessionfixture.BridgeCompletedToolSettlementForTest(toolID, "late-forbidden")))

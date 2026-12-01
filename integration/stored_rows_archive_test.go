@@ -22,6 +22,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -97,7 +98,7 @@ func TestAThreadIsNotArchivedWhileAnInterruptOrAnAnswerOfItWaits(t *testing.T) {
 
 func (s *rowsSession) listed(threadID string) []eventstream.Event {
 	s.t.Helper()
-	reader := eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(s.t, "api", nil)), eventstream.WithPageTokenSecret([]byte("stored-rows-archive-page-secret")))
+	reader := eventstream.NewPostgreSQLReader(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(s.t, s.workloads, nil)), eventstream.WithPageTokenSecret([]byte("stored-rows-archive-page-secret")))
 	var events []eventstream.Event
 	options := eventstream.ListOptions{Limit: 100}
 	for {
@@ -396,7 +397,7 @@ func (s *rowsSession) waitAfterAnEndedCall(threadID, runID string, turnError *br
 
 func (s *rowsSession) releaseByCleanup(sender *recordingRuntimeCommandSender) jobrunner.RuntimeDeliveryResult {
 	s.t.Helper()
-	scheduled, err := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(s.t, "cleanup", nil)), 10).RunSchedulingPhase(s.ctx)
+	scheduled, err := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(s.t, s.workloads, nil)), 10).RunSchedulingPhase(s.ctx)
 	if err != nil || scheduled.Claimed != 1 {
 		s.t.Fatalf("the cleanup scheduling = %+v, %v; want one claim", scheduled, err)
 	}
@@ -439,7 +440,7 @@ func TestTheReleaseOfAnArchivedSessionEndsEachTurnThatCannotGoOnAndQueuesNoRecov
 					t.Fatalf("the release sent %d commands; want one CleanupSession", len(sender.requests))
 				}
 			default:
-				if run := s.runTheRepair(); run.Repaired != 1 || run.Failed != 0 {
+				if run := s.runTheRepair(); run.Repaired != 1 {
 					t.Fatalf("the repair of the archived Session = %+v; want its one binding released", run)
 				}
 			}
@@ -491,7 +492,7 @@ type cleanupAnswers struct {
 	answer   func(call int) (*agentruntimev1.CleanupSessionResponse, error)
 }
 
-func (c *cleanupAnswers) CleanupSession(_ context.Context, _ jobrunner.RuntimePodTarget, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
+func (c *cleanupAnswers) CleanupSession(_ context.Context, _ jobrunner.RuntimeTarget, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
 	c.mu.Lock()
 	c.cleanups = append(c.cleanups, request)
 	call := len(c.cleanups)
@@ -510,7 +511,7 @@ func cleanupCompleted() *agentruntimev1.CleanupSessionResponse {
 }
 
 func (s *rowsSession) cleanupRunner(sender jobrunner.RuntimeCommandSender, owner string) *jobrunner.JobRunner {
-	fast := queue.NewPostgreSQLStoreWithRetryPolicy(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(s.t, "job_runner", nil)),
+	fast := queue.NewPostgreSQLStoreWithRetryPolicy(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(s.t, s.workloads, nil)),
 		queue.RetryPolicy{BaseDelay: time.Millisecond, MaxDelay: time.Millisecond, RandomInt64: func(bound int64) int64 { return bound - 1 }})
 	return &jobrunner.JobRunner{Queue: tetralqueue.NewServer(fast, nil), Deliverer: jobrunner.RuntimeDirectDeliverer{Store: s.runner, Sender: sender},
 		Config: jobrunner.JobRunnerConfig{LeaseOwner: owner, MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
@@ -519,7 +520,7 @@ func (s *rowsSession) cleanupRunner(sender jobrunner.RuntimeCommandSender, owner
 func (s *rowsSession) claimForCleanup() (cleanupJobID, jobID string) {
 	s.t.Helper()
 	s.exec(`UPDATE session_runtime_status SET cleanup_after=LEAST(cleanup_after, clock_timestamp()-interval '1 millisecond') WHERE workspace_id='default' AND session_id=$1`, s.sessionID)
-	scheduled, err := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(s.t, "cleanup", nil)), 10).RunSchedulingPhase(s.ctx)
+	scheduled, err := tetralcleanup.NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(s.t, s.workloads, nil)), 10).RunSchedulingPhase(s.ctx)
 	if err != nil || scheduled.Claimed != 1 {
 		s.t.Fatalf("the cleanup scheduling = %+v, %v; want one claim", scheduled, err)
 	}

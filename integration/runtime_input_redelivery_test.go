@@ -10,7 +10,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -70,8 +69,8 @@ func TestDeliveringInputsReachReplacementRuntimeAfterPodLoss(t *testing.T) {
 				t.Fatalf("input after transport failure = %s; want delivering", inboxStatus)
 			}
 			f.sender.err = nil
-			f.candidate = enginekubernetes.BindingCandidate{Namespace: f.candidate.Namespace, PodName: "runtime-pod-1", PodUID: "pod_replacement", PodIP: "10.0.0.11"}
-			seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(f.admin), f.candidate.Namespace, f.candidate.PodUID)
+			f.runtimeID = "pod_replacement"
+			seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(f.admin), f.runtimeID)
 			f.exec(`UPDATE queue_jobs SET available_at=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND dedupe_key=$1 AND status='pending'`, enqueue.DedupeKey)
 			f.deliverAll()
 
@@ -84,7 +83,7 @@ func TestDeliveringInputsReachReplacementRuntimeAfterPodLoss(t *testing.T) {
 				Scan(&inboxStatus, &targetPodUID, &jobStatus, &jobCount); err != nil {
 				t.Fatal(err)
 			}
-			if inboxStatus != "accepted" || targetPodUID != f.candidate.PodUID || jobStatus != queue.StatusAcknowledged || jobCount != 1 {
+			if inboxStatus != "accepted" || targetPodUID != f.runtimeID || jobStatus != queue.StatusAcknowledged || jobCount != 1 {
 				t.Fatalf("replacement delivery = inbox %s, pod %s, job %s, jobs %d; want accepted on replacement, original job acknowledged", inboxStatus, targetPodUID, jobStatus, jobCount)
 			}
 			calls := 0
@@ -104,7 +103,7 @@ func TestDeliveringInputsReachReplacementRuntimeAfterPodLoss(t *testing.T) {
 						delivered = input
 					}
 				}
-				bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "bridge", nil)))
+				bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil)))
 				bridgeStore.RuntimeBindingTokenHMACKey = []byte("redelivery-commit-test-signing-key")
 				scope := sessionfixture.BridgeAPIScope(f.sessionID, f.mainID, delivered.GetBindingId(), delivered.GetBindingGeneration(), delivered.GetTargetRuntimeId())
 				committed, err := bridgeStore.CommitInputs(f.ctx, &bridgev1.CommitInputsRequest{Scope: scope, RuntimeInputId: runtimeInputID})
@@ -127,12 +126,12 @@ type inputRedeliveryFixture struct {
 	t                 *testing.T
 	ctx               context.Context
 	admin             *sql.DB
-	workloads         *storagetest.WorkloadDB
+	workloads         *sql.DB
 	queue             *queue.PostgreSQLQueueStore
 	runner            *jobrunner.JobRunner
 	store             *jobrunner.PostgreSQLRuntimeDeliveryStore
 	sender            *recordingRuntimeCommandSender
-	candidate         enginekubernetes.BindingCandidate
+	runtimeID         string
 	sessionID, mainID string
 }
 
@@ -142,18 +141,13 @@ func newInputRedeliveryFixture(t *testing.T, sessionID string) *inputRedeliveryF
 	t.Cleanup(cancel)
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	f := &inputRedeliveryFixture{t: t, ctx: ctx, admin: admin, sessionID: sessionID, mainID: "sthr_" + sessionID,
-		candidate: enginekubernetes.BindingCandidate{Namespace: "tetral-agent-runtime", PodName: "runtime-pod-0", PodUID: "pod_original", PodIP: "10.0.0.10"}}
+		runtimeID: "pod_original"}
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, f.mainID)
-	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(admin), f.candidate.Namespace, f.candidate.PodUID)
-	f.workloads = storagetest.OpenWorkloadDB(t, admin, "job_runner")
-	client := dbconnect.NewClientForTesting(f.workloads.DB)
+	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(admin), f.runtimeID)
+	f.workloads = storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+	client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))
 	f.queue = queue.NewPostgreSQLStoreWithRetryPolicy(client, queue.RetryPolicy{BaseDelay: time.Minute, MaxDelay: time.Minute, RandomInt64: func(bound int64) int64 { return bound - 1 }})
-	store := jobrunner.NewPostgreSQLRuntimeDeliveryStore(client, 9090, jobrunner.KubernetesRuntimeTargetResolver{
-		LoadClient: fixtureRuntimeLoadClient(t), GetPod: fixtureConfirmedMissingRuntimePod,
-		Snapshot: func() enginekubernetes.BindingVisibilitySnapshot {
-			return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, []enginekubernetes.BindingCandidate{f.candidate})
-		},
-	})
+	store := jobrunner.NewPostgreSQLRuntimeDeliveryStore(client, jobrunner.ProcessTargetResolver{})
 	f.sender = &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
 	f.store = store
 	f.runner = &jobrunner.JobRunner{Queue: tetralqueue.NewServer(f.queue, nil), Deliverer: jobrunner.RuntimeDirectDeliverer{Store: store, Sender: f.sender}, Config: jobrunner.JobRunnerConfig{LeaseOwner: "input-redelivery", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
@@ -167,9 +161,9 @@ func (f *inputRedeliveryFixture) exec(query string, args ...any) {
 }
 func (f *inputRedeliveryFixture) bind(bindingID string) runtimecontrol.Binding {
 	f.t.Helper()
-	seedBridgeAPIRuntimeBinding(f.t, f.admin, "default", f.sessionID, bindingID, 1, f.candidate.PodUID)
+	seedBridgeAPIRuntimeBinding(f.t, f.admin, "default", f.sessionID, bindingID, 1, f.runtimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(f.t, f.admin, f.sessionID, bindingID, 1)
-	return runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, PodUID: f.candidate.PodUID}
+	return runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, RuntimeID: f.runtimeID}
 }
 func (f *inputRedeliveryFixture) nextSequence() int64 {
 	f.t.Helper()

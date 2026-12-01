@@ -95,7 +95,7 @@ func TestPostgreSQLInitialEventInsertsOneEventAndChangeUnderServingRoles(t *test
 			ctx := context.Background()
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 			tracer := &eventStatementTracer{}
-			client := dbconnect.NewClientForTesting(storagetest.OpenWorkloadDB(t, admin, workload).OpenWorkload(t, workload, tracer))
+			client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, admin, tracer))
 			const sessionID, threadID = "sesn_initial_event", "thr_initial_event"
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 			now := time.Now().UTC()
@@ -142,7 +142,7 @@ func TestPostgreSQLProcessedRevisionKeepsInsertPosition(t *testing.T) {
 		t.Run(workload, func(t *testing.T) {
 			ctx := context.Background()
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-			client := dbconnect.NewClientForTesting(storagetest.OpenWorkloadDB(t, admin, workload).DB)
+			client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil))
 			const sessionID, threadID, eventID = "sesn_processed_revision", "thr_processed_revision", "evt_processed_revision"
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 			now := time.Now().UTC()
@@ -232,7 +232,7 @@ func TestPostgreSQLInitialEventRefusesAPublicPayloadKeyItsEventDoesNotServe(t *t
 		t.Run(workload, func(t *testing.T) {
 			ctx := context.Background()
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-			client := dbconnect.NewClientForTesting(storagetest.OpenWorkloadDB(t, admin, workload).OpenWorkload(t, workload, nil))
+			client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil))
 			const sessionID, threadID = "sesn_unserved_key", "thr_unserved_key"
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 			now := time.Now().UTC()

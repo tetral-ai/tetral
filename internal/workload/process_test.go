@@ -24,6 +24,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
 	grpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/workload"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 	tetralqueue "github.com/tetral-ai/tetral/services/queue"
@@ -132,7 +133,7 @@ func runProcessTestChild(t *testing.T, mode string) {
 		defer owner.CloseWithBudget()
 		workload.ConfigureProcessShutdown(ctx, 5*time.Second, owner)
 		defer workload.ProcessCleanup(ctx, func() {
-			if err := os.WriteFile(filepath.Join(dir, "closed"), nil, 0600); err != nil { //nolint:gosec // G703: isolated parent-owned test directory passed to this child.
+			if err := os.WriteFile(filepath.Join(dir, "closed"), nil, 0600); err != nil { //nolint:gosec
 				panic(err)
 			}
 		})
@@ -155,12 +156,12 @@ func runProcessTestChild(t *testing.T, mode string) {
 		hold := processTestHold(ctx, mode, entered)
 		go func() {
 			<-entered
-			if err := os.WriteFile(filepath.Join(dir, "ready"), []byte(fmt.Sprint(os.Getpid())), 0600); err != nil { //nolint:gosec // G703: isolated parent-owned test directory.
+			if err := os.WriteFile(filepath.Join(dir, "ready"), []byte(fmt.Sprint(os.Getpid())), 0600); err != nil { //nolint:gosec
 				panic(err)
 			}
 			if strings.HasSuffix(mode, "listener-failure") {
 				for {
-					if _, err := os.Stat(filepath.Join(dir, "fail")); err == nil { //nolint:gosec // G703: isolated parent-owned test control file.
+					if _, err := os.Stat(filepath.Join(dir, "fail")); err == nil { //nolint:gosec
 						_ = listener.Close()
 						return
 					}
@@ -198,7 +199,7 @@ func runProcessTestChild(t *testing.T, mode string) {
 				callCtx := metadata.NewOutgoingContext(context.WithoutCancel(ctx), metadata.Pairs("authorization", "Bearer fixture"))
 				_ = conn.Invoke(callCtx, "/test.Process/Call", &emptypb.Empty{}, &emptypb.Empty{})
 			}()
-			return internalgrpc.Run(ctx, internalgrpc.Config{ServiceName: "test-process", Listener: listener, Authenticator: processAuthenticator{}, ShutdownTimeout: 2 * time.Second, CancelJoinTimeout: 3 * time.Second, Logger: owner.Logger, Register: func(server *grpc.Server) { registerProcessCall(server, hold) }})
+			return internalgrpc.Run(ctx, internalgrpc.Config{ServiceName: "test-process", Listener: listener, Authenticator: processAuthenticator{}, MethodAuthorizer: func(grpcauth.Identity, string) error { return nil }, ShutdownTimeout: 2 * time.Second, CancelJoinTimeout: 3 * time.Second, Logger: owner.Logger, Register: func(server *grpc.Server) { registerProcessCall(server, hold) }})
 		}
 		go func() {
 			response, err := http.Get("http://" + listener.Addr().String())
@@ -228,7 +229,7 @@ func processTestHold(ctx context.Context, mode string, entered chan struct{}) fu
 type processAuthenticator struct{}
 
 func (processAuthenticator) Authenticate(context.Context, string) (grpcauth.Identity, error) {
-	return grpcauth.Identity{ServiceAccount: grpcauth.ServiceAccount{Namespace: "test", Name: "process"}}, nil
+	return grpcauth.Identity{Role: roletoken.RoleJobRunner}, nil
 }
 func registerProcessCall(server *grpc.Server, hold func()) {
 	server.RegisterService(&grpc.ServiceDesc{ServiceName: "test.Process", HandlerType: (*interface{})(nil), Methods: []grpc.MethodDesc{{MethodName: "Call", Handler: func(_ any, ctx context.Context, decode func(any) error, interceptor grpc.UnaryServerInterceptor) (any, error) {

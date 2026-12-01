@@ -59,15 +59,15 @@ func TestCleanupCommandSuccessLogUsesSharedOperationFields(t *testing.T) {
 	}
 }
 
-func TestExportCleanupMetricsExportsSchedulerSeries(t *testing.T) {
+func TestCleanupMetricsCollectSchedulerSeries(t *testing.T) {
 	metrics := tetralcleanup.NewSchedulerMetrics()
 	metrics.ObserveClaimDue(3, 40*time.Millisecond, nil)
-	exporter := &recordingMetricsExporter{}
-
-	exportCleanupMetrics(context.Background(), nil, exporter, metrics, time.Second)
-
+	samples, err := metrics.Collector()(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
 	legacy, budget, expired := 0, map[string]bool{}, map[string]bool{}
-	for _, sample := range exporter.samples {
+	for _, sample := range samples {
 		switch {
 		case sample.Family == "tetral_operation_duration_seconds":
 		case sample.Name == "tetral_cleanup_retention_budget_exhausted_total":
@@ -88,17 +88,17 @@ func TestExportCleanupMetricsExportsSchedulerSeries(t *testing.T) {
 		}
 	}
 	if legacy != 3 || !budget[tetralcleanup.RetentionPhaseIdempotency] || !budget[tetralcleanup.RetentionPhaseStreamChanges] || len(budget) != 2 {
-		t.Fatalf("exported samples = %#v; want three scheduler series and one budget series per retention phase", exporter.samples)
+		t.Fatalf("collected samples = %#v; want three scheduler series and one budget series per retention phase", samples)
 	}
 	if !expired[tetralcleanup.RequestCauseClaimExpired] || !expired[tetralcleanup.RequestCausePendingExpired] || len(expired) != 2 {
-		t.Fatalf("exported samples = %#v; want one request expiry series per cause", exporter.samples)
+		t.Fatalf("collected samples = %#v; want one request expiry series per cause", samples)
 	}
 }
 
-func TestCleanupRunsEveryPhaseInOrderAndReturnsJoinedErrorsAfterExport(t *testing.T) {
+func TestCleanupPhasesRunInOrderAndReturnJoinedErrors(t *testing.T) {
 	ctx := context.Background()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	for _, statement := range []string{
 		`INSERT INTO workspaces (id, type, name, created_at) VALUES ('ws_phases', 'workspace', 'ws_phases', now())`,
 		`INSERT INTO agents (workspace_id, id, name, version, created_at, updated_at) VALUES ('ws_phases', 'agent_phases', 'agent', 1, now(), now())`,
@@ -119,18 +119,15 @@ func TestCleanupRunsEveryPhaseInOrderAndReturnsJoinedErrorsAfterExport(t *testin
 		}
 	}
 	tracer := &phaseTracer{}
-	previousOpen, previousVerify, previousExporter := openDatabase, verifySchema, newMetricsExporter
-	exporter := &recordingMetricsExporter{}
-	openDatabase = func(context.Context) (dbconnect.OpenResult, error) {
-		return dbconnect.OpenResult{Client: dbconnect.NewClientForTesting(w.OpenWorkload(t, "cleanup", tracer))}, nil
+	client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, tracer))
+	cfg, err := tetralcleanup.ConfigFromEnv(cleanupEnvMap{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	verifySchema = func(context.Context, *dbconnect.Client) error { return nil }
-	newMetricsExporter = func(string) tetralcleanup.MetricsExporter { return exporter }
-	t.Cleanup(func() {
-		openDatabase, verifySchema, newMetricsExporter = previousOpen, previousVerify, previousExporter
-	})
-
-	err := run(ctx, cleanupEnvMap{tetralcleanup.EnvMetricsExportURL: "http://metrics.invalid/push"}, nil)
+	metrics := tetralcleanup.NewSchedulerMetrics()
+	var output bytes.Buffer
+	logger := workload.NewLogger(&output, tetralcleanup.ServiceName, "test", "unit")
+	err = runPhases(ctx, logger, client, cfg, metrics)
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "P0001" {
 		t.Fatalf("run error = %v; want the receipt phase's fixture failure", err)
@@ -142,42 +139,66 @@ func TestCleanupRunsEveryPhaseInOrderAndReturnsJoinedErrorsAfterExport(t *testin
 	if err := admin.QueryRow(`SELECT count(*) FROM session_event_stream_changes`).Scan(&changes); err != nil || changes != 0 {
 		t.Fatalf("change retention after the receipt failure left %d rows (%v)", changes, err)
 	}
+	samples, err := metrics.Collector()(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	expired := map[string]float64{}
-	for _, sample := range exporter.samples {
+	for _, sample := range samples {
 		if sample.Name == "cleanup_controller_requests_expired_total" {
 			expired[sample.Labels[0].Value] = sample.Value
 		}
 	}
 	if expired[tetralcleanup.RequestCausePendingExpired] != 1 || expired[tetralcleanup.RequestCauseClaimExpired] != 0 {
-		t.Fatalf("exported request expiries = %v; want the overdue pending request counted before the joined error returned", expired)
+		t.Fatalf("collected request expiries = %v; want the overdue pending request counted before the joined error returned", expired)
 	}
 
 	cancelled, cancel := context.WithCancel(ctx)
 	tracer.reset()
 	tracer.cancelAt, tracer.cancel = "tetral_prune_event_idempotency", cancel
-	stderr, finish := captureStderr(t)
-	err = run(cancelled, cleanupEnvMap{}, nil)
-	finish()
+	output.Reset()
+	err = runPhases(cancelled, logger, client, cfg, metrics)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled run error = %v; want cancellation", err)
 	}
 	if got := strings.Join(tracer.phases(), " "); got != "computers schedule idempotency" {
 		t.Fatalf("phases after cancellation = %q; want change retention skipped", got)
 	}
-	if strings.Contains(stderr.String(), `"phase":"stream_changes"`) {
-		t.Fatalf("change retention ran after cancellation: %s", stderr.String())
+	if strings.Contains(output.String(), `"phase":"stream_changes"`) {
+		t.Fatalf("change retention ran after cancellation: %s", output.String())
 	}
 }
 
 func TestCleanupRecordsItsColdStartBeforeItsRun(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
-	previousOpen, previousVerify := openDatabase, verifySchema
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+	scheduled := make(chan struct{})
+	var once sync.Once
+	tracer := &phaseTracer{onPhase: func(phase string) {
+		if phase == "schedule" {
+			once.Do(func() { close(scheduled) })
+		}
+	}}
+	previousOpen, previousVerify, previousBlobConfig, previousBlobStore, previousRun := openDatabase, verifySchema, loadBlobConfig, openBlobStore, runWorkload
 	openDatabase = func(context.Context) (dbconnect.OpenResult, error) {
-		return dbconnect.OpenResult{Client: dbconnect.NewClientForTesting(w.OpenWorkload(t, "cleanup", nil))}, nil
+		return dbconnect.OpenResult{Client: dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, tracer))}, nil
 	}
 	verifySchema = func(context.Context, *dbconnect.Client) error { return nil }
-	t.Cleanup(func() { openDatabase, verifySchema = previousOpen, previousVerify })
+	loadBlobConfig = func() (*blob.Config, error) { return &blob.Config{}, nil }
+	openBlobStore = func(context.Context, *blob.Config) (driveBlobStore, error) {
+		return closableBlobStore{blob.NewFakeBlobStore()}, nil
+	}
+	runWorkload = func(ctx context.Context, _ workload.Config) error {
+		select {
+		case <-scheduled:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	t.Cleanup(func() {
+		openDatabase, verifySchema, loadBlobConfig, openBlobStore, runWorkload = previousOpen, previousVerify, previousBlobConfig, previousBlobStore, previousRun
+	})
 
 	stderr, finish := captureStderr(t)
 	err := run(context.Background(), cleanupEnvMap{}, nil)
@@ -194,7 +215,7 @@ func TestCleanupRecordsItsColdStartBeforeItsRun(t *testing.T) {
 		}
 		event, _ := record["event"].(string)
 		events = append(events, event)
-		if event == "cold_start.completed" && record["cold_start.kind"] == "service_pod" {
+		if event == "cold_start.completed" && record["cold_start.kind"] == "service" {
 			coldStart = i
 		}
 		if strings.HasPrefix(event, "cleanup.") && firstRunRecord < 0 {
@@ -202,7 +223,7 @@ func TestCleanupRecordsItsColdStartBeforeItsRun(t *testing.T) {
 		}
 	}
 	if coldStart < 0 || firstRunRecord < 0 || coldStart > firstRunRecord {
-		t.Fatalf("records %v; want the service_pod cold_start.completed before the run's first cleanup record", events)
+		t.Fatalf("records %v; want the service cold_start.completed before the run's first cleanup record", events)
 	}
 }
 
@@ -211,6 +232,7 @@ type phaseTracer struct {
 	seen     []string
 	cancelAt string
 	cancel   context.CancelFunc
+	onPhase  func(string)
 }
 
 func (p *phaseTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
@@ -229,6 +251,9 @@ func (p *phaseTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx
 	defer p.mu.Unlock()
 	if phase != "" && (len(p.seen) == 0 || p.seen[len(p.seen)-1] != phase) {
 		p.seen = append(p.seen, phase)
+	}
+	if phase != "" && p.onPhase != nil {
+		p.onPhase(phase)
 	}
 	if p.cancelAt != "" && strings.Contains(data.SQL, p.cancelAt) && p.cancel != nil {
 		p.cancel()
@@ -250,39 +275,9 @@ func (p *phaseTracer) reset() {
 	p.seen = nil
 }
 
-func TestExportCleanupMetricsBoundsAndLogsExporterFailure(t *testing.T) {
-	metrics := tetralcleanup.NewSchedulerMetrics()
-	metrics.ObserveClaimDue(1, time.Millisecond, nil)
-	exporter := &recordingMetricsExporter{waitForCancellation: true, err: errors.New("export: collector unavailable")}
-	var buffer bytes.Buffer
-	logger := workload.NewLogger(&buffer, tetralcleanup.ServiceName, "test", "unit")
-	started := time.Now()
-
-	exportCleanupMetrics(context.Background(), logger, exporter, metrics, 10*time.Millisecond)
-
-	if elapsed := time.Since(started); elapsed > 250*time.Millisecond {
-		t.Fatalf("export failure took %s; want bounded return", elapsed)
-	}
-	output := buffer.String()
-	for _, want := range []string{
-		`"msg":"cleanup.metrics_export.failed"`,
-		`"operation":"cleanup.metrics_export"`,
-		`"terminal":true`,
-		`"retryable":false`,
-		`"error.class":"metrics_export_error"`,
-		`"error.code":"cleanup_metrics_export_failed"`,
-		`"error.message_safe":"cleanup metrics export failed"`,
-		`"error.message":"export: collector unavailable"`,
-	} {
-		if !strings.Contains(output, want) {
-			t.Fatalf("export failure log missing %s: %s", want, output)
-		}
-	}
-}
-
-func TestCleanupCommandModes(t *testing.T) {
+func TestCleanupDrivePassLogsFailuresAndDeletesDueBlobs(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	const dueKey = "drives/default/drive_mode_test/due"
 
 	for _, statement := range []string{
@@ -300,29 +295,16 @@ func TestCleanupCommandModes(t *testing.T) {
 	if err := blobs.Put(context.Background(), dueKey, strings.NewReader("partial"), 7); err != nil {
 		t.Fatal(err)
 	}
-	previousOpen, previousVerify, previousBlobConfig, previousBlobStore := openDatabase, verifySchema, loadBlobConfig, openBlobStore
-	openDatabase = func(context.Context) (dbconnect.OpenResult, error) {
-		return dbconnect.OpenResult{Client: dbconnect.NewClientForTesting(w.OpenWorkload(t, "cleanup", nil))}, nil
-	}
-	verifySchema = func(context.Context, *dbconnect.Client) error { return nil }
-	loadBlobConfig = func() (*blob.Config, error) { return &blob.Config{}, nil }
-	openBlobStore = func(context.Context, *blob.Config) (driveBlobStore, error) {
-		return closableBlobStore{blobs}, nil
-	}
-	t.Cleanup(func() {
-		openDatabase, verifySchema, loadBlobConfig, openBlobStore = previousOpen, previousVerify, previousBlobConfig, previousBlobStore
-	})
-
-	stderr, finish := captureStderr(t)
-	err := run(context.Background(), cleanupEnvMap{}, []string{"drives"})
-	finish()
+	var output bytes.Buffer
+	logger := workload.NewLogger(&output, tetralcleanup.ServiceName, "test", "unit")
+	err := tetralcleanup.RunDrives(context.Background(), dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)), closableBlobStore{blobs}, logger)
 	if err == nil {
-		t.Fatal("run drives with a failed drive succeeded; want an error")
+		t.Fatal("a drive pass with a failed drive succeeded; want an error")
 	}
-	if output := stderr.String(); !strings.Contains(output, `"drive.cleanup_failed"`) || !strings.Contains(output, "drive_mode_failing") {
-		t.Fatalf("drive run log has no drive.cleanup_failed record for drive_mode_failing: %s", output)
+	if !strings.Contains(output.String(), `"drive.cleanup_failed"`) || !strings.Contains(output.String(), "drive_mode_failing") {
+		t.Fatalf("drive pass log has no drive.cleanup_failed record for drive_mode_failing: %s", output.String())
 	}
-	if failed := workloadtest.Find(workloadtest.Records(t, stderr.Bytes()), "drive.cleanup_failed"); len(failed) != 1 ||
+	if failed := workloadtest.Find(workloadtest.Records(t, output.Bytes()), "drive.cleanup_failed"); len(failed) != 1 ||
 		failed[0]["error.message"] != "ERROR: injected drive cleanup failure (SQLSTATE P0001)" {
 		t.Fatalf("drive.cleanup_failed = %v; want the injected failure as its cause", failed)
 	}
@@ -342,20 +324,6 @@ func (closableBlobStore) Close() error { return nil }
 type cleanupEnvMap map[string]string
 
 func (m cleanupEnvMap) Getenv(key string) string { return m[key] }
-
-type recordingMetricsExporter struct {
-	samples             []workload.Metric
-	waitForCancellation bool
-	err                 error
-}
-
-func (e *recordingMetricsExporter) Export(ctx context.Context, samples []workload.Metric) error {
-	e.samples = append([]workload.Metric(nil), samples...)
-	if e.waitForCancellation {
-		<-ctx.Done()
-	}
-	return e.err
-}
 
 func captureStderr(t *testing.T) (*bytes.Buffer, func()) {
 	t.Helper()

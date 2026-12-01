@@ -12,6 +12,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
@@ -52,14 +53,14 @@ type sandboxCompositionAuthenticator struct {
 
 func (a sandboxCompositionAuthenticator) Authenticate(_ context.Context, token string) (internalgrpcauth.Identity, error) {
 	identity := internalgrpcauth.Identity{
-		ServiceAccount:   internalgrpcauth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"},
-		KubernetesPodUID: a.runtimePodUID,
+		Role:      roletoken.RoleRuntime,
+		RuntimeID: a.runtimePodUID,
 	}
 	switch token {
 	case "sandbox-production-runtime-token":
 		return identity, nil
 	case "sandbox-production-wrong-pod-token":
-		identity.KubernetesPodUID = "pod_sandbox_production_wrong"
+		identity.RuntimeID = "pod_sandbox_production_wrong"
 		return identity, nil
 	default:
 		return internalgrpcauth.Identity{}, status.Error(codes.Unauthenticated, "composition token rejected")

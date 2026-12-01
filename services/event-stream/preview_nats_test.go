@@ -37,8 +37,8 @@ func fixtureNATSCredentials(t *testing.T) NATSConfig {
 
 func TestNATSSubscriberConnectBudgetCoversTLSAndINFO(t *testing.T) {
 	authority := transporttest.Must(transporttest.NewAuthority("subscriber-budget"))
-	serverLeaf := transporttest.Must(authority.ValidLeaf("localhost", ""))
-	clientLeaf := transporttest.Must(authority.ValidLeaf("client.nats.test", ""))
+	serverLeaf := transporttest.Must(authority.ValidLeaf("localhost"))
+	clientLeaf := transporttest.Must(authority.ValidLeaf("client.nats.test"))
 	dir := t.TempDir()
 	if err := transporttest.Project(dir, "tls", map[string][]byte{"ca.crt": authority.PEM, "tls.crt": clientLeaf.Certificate, "tls.key": clientLeaf.Key}); err != nil {
 		t.Fatal(err)
@@ -95,8 +95,7 @@ func TestNATSSubscriberConnectBudgetCoversTLSAndINFO(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("TLS client did not connect")
 	}
-	// This fixture spends most of the one connection budget in the handshake,
-	// then deliberately withholds INFO. INFO must use only the remaining budget.
+
 	timer := time.AfterFunc(150*time.Millisecond, func() { close(gate) })
 	defer timer.Stop()
 	select {
@@ -198,9 +197,6 @@ func TestNATSSubscriberUnavailableRecordCarriesTheConnectError(t *testing.T) {
 	}
 }
 
-// A local file the subscriber cannot load fails startup with the file's own
-// error, which the startup failure record carries as its cause, without the
-// configured path.
 func TestNATSPreviewTransportStartupKeepsTheErrorOfAFileItCannotLoad(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
 	for _, test := range []struct {

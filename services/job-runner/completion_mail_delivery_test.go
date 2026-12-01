@@ -124,7 +124,7 @@ func TestPostgreSQLCompletionMailWakeAcceptsEveryStaleRecipientArm(t *testing.T)
 				job = leasedRuntimeInputJob(t, admin, completionMailRuntimeJob(sessionID, threadID, "agent_mail:delivery_stale_"+suffix))
 				test.mutate(t, admin, sessionID, threadID)
 			}
-			store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+			store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 			plan, err := store.PrepareRuntimeCommand(context.Background(), job)
 			if err != nil {
 				t.Fatalf("prepare stale completion-mail wake: %v", err)
@@ -184,7 +184,7 @@ func TestPostgreSQLCompletionMailFinalizationRechecksTerminalRecipientFences(t *
 				sessionfixture.BridgeInterAgentSentEventJSON(t, deliveryID, childID, threadID, "", "sevt_completion_mail_finalize_stale_"+suffix, messageJSON))
 			sessionfixture.SeedAgentMailCustody(t, admin, sessionID, threadID, deliveryID, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_"+suffix, 1, "pod_"+suffix)
-			store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+			store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 			store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC) }
 			job := leaseCompletionMailRuntimeJob(t, runtime)
 

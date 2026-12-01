@@ -10,12 +10,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/tetral-ai/tetral/internal/auth/authtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
 
-// usageWritePause holds the usage worker's first UPDATE before it is sent,
-// regardless of its context, until the test releases it.
 type usageWritePause struct {
 	claimed atomic.Bool
 	entered chan struct{}
@@ -63,8 +62,11 @@ func TestAuthApplicationCloseStopsUsageBeforePool(t *testing.T) {
 		}
 	}
 	t.Cleanup(release)
-	pool := storagetest.OpenWorkloadDB(t, admin, "auth").OpenWorkload(t, "auth", pause)
-	cfg := Config{BootstrapAPIKey: testBootstrapAPIKey(), BootstrapWorkspaceID: "ws_auth_test", InternalPrincipalPrivateKeyB64: mustGenerateTestPrivateKey(t), InternalPrincipalTTL: DefaultInternalPrincipalTTL, JWKSCacheTTL: time.Minute}
+	if _, err := authtest.SeedKey(ctx, admin, "ws_auth_test", "operator", testOperatorAPIKey()); err != nil {
+		t.Fatal(err)
+	}
+	pool := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, pause)
+	cfg := Config{InternalPrincipalPrivateKeyB64: mustGenerateTestPrivateKey(t), InternalPrincipalTTL: DefaultInternalPrincipalTTL, JWKSCacheTTL: time.Minute}
 	app, err := BuildApplication(ctx, cfg, func(context.Context) (StartupDatabase, error) {
 		return StartupDatabase{OpenResult: dbconnect.OpenResult{Client: dbconnect.NewClientForTesting(pool), RawDatabaseForExcludedStores: pool}, Client: &recordingSchemaStartupClient{}}, nil
 	})
@@ -73,13 +75,13 @@ func TestAuthApplicationCloseStopsUsageBeforePool(t *testing.T) {
 	}
 	admit := func() {
 		t.Helper()
-		response, err := app.ExternalAuthorization.Check(ctx, externalTestRequest("GET", "/v1/sessions", testBootstrapAPIKey(), nil))
+		response, err := app.ExternalAuthorization.Check(ctx, externalTestRequest("GET", "/v1/sessions", testOperatorAPIKey(), nil))
 		if err != nil || externalTestStatus(response) != 200 {
 			t.Fatalf("production Check admission failed: %v", err)
 		}
 	}
 	admit()
-	// The production one-second tick starts writing the sample; hold it there.
+
 	select {
 	case <-pause.entered:
 	case <-ctx.Done():
@@ -87,8 +89,7 @@ func TestAuthApplicationCloseStopsUsageBeforePool(t *testing.T) {
 	}
 	closed := make(chan error, 1)
 	go func() { closed <- app.Close() }()
-	// Close marks submissions closed first and cannot close the pool until the
-	// worker joins: admission still runs on the open pool, and its sample drops.
+
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 	for usageDroppedClosed(t, app) == 0 {

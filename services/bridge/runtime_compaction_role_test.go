@@ -21,8 +21,8 @@ func TestPostgreSQLBridgeCompactionRoleCommitsCheckpointAndConsumesPrefix(t *tes
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_compaction_role", "thr_main")
 			seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_compaction_role", "bind_compaction_role", 1, "pod_compaction_role")
-			workload := storagetest.OpenWorkloadDB(t, admin, "bridge")
-			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(workload.DB))
+			workload := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil)))
 			ctx := context.Background()
 			scope := sessionfixture.BridgeAPIScope("sesn_compaction_role", "thr_main", "bind_compaction_role", 1, "pod_compaction_role")
 			running, err := store.WriteEvent(ctx, &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: "rw_running", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`})
@@ -51,7 +51,7 @@ func TestPostgreSQLBridgeCompactionRoleCommitsCheckpointAndConsumesPrefix(t *tes
 				CompactionContext: sessionfixture.BridgeTextContextDeltaForTest("retained summary"), CompactedThroughMessageSequence: &boundary,
 				CompactionEventPayloadJson: `{"type":"agent.thread_context_compacted"}`, PrefixConsumption: prefix,
 			}
-			workload.RequirePrivilege(t, "session_thread_context_prefixes", "UPDATE", func() error {
+			storagetest.RequirePrivilege(t, admin, "session_thread_context_prefixes", "UPDATE", func() error {
 				_, err := store.WriteRequestEnd(ctx, request)
 				return err
 			})

@@ -18,12 +18,9 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/tetral-ai/tetral/internal/auth"
-	"github.com/tetral-ai/tetral/internal/workspace"
 	tetralauth "github.com/tetral-ai/tetral/services/auth"
 )
 
-// directEdgeCheck is the owning integration migration seam for direct Auth
-// oracles. Actual public-edge proofs send these inputs through Envoy instead.
 func directEdgeCheck(ctx context.Context, address, method, target, requestID string, headers http.Header) (*authv3.CheckResponse, error) {
 	connection, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
@@ -61,11 +58,9 @@ func directEdgeCheckStatus(response *authv3.CheckResponse) (int, string) {
 	return http.StatusOK, principal
 }
 
-// startEdgeAuthorization uses the same production Auth domain and Check adapter;
-// the Go edge remains a routing fixture, separately from the real Envoy proof.
 func startEdgeAuthorization(t *testing.T, database *sql.DB, signer *auth.InternalPrincipalSigner, ttl time.Duration) string {
 	t.Helper()
-	adapter, err := tetralauth.NewExternalAuthorization(tetralauth.ExternalAuthorizationConfig{Authenticator: &auth.RequestAuthenticator{Resolver: auth.NewAuthorityResolver(database, workspace.DefaultID, nil)}, Signer: signer, PrincipalTTL: ttl})
+	adapter, err := tetralauth.NewExternalAuthorization(tetralauth.ExternalAuthorizationConfig{Authenticator: &auth.RequestAuthenticator{Resolver: auth.NewAuthorityResolver(database, nil)}, Signer: signer, PrincipalTTL: ttl})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +121,6 @@ func forwardFixtureCheckDenial(w http.ResponseWriter, response *authv3.CheckResp
 		}
 	}
 	w.WriteHeader(int(denied.GetStatus().GetCode()))
-	//nolint:gosec // G705: the fixture forwards the owning Auth adapter's typed JSON denial and application/json header, never HTML.
+	//nolint:gosec
 	_, _ = io.WriteString(w, denied.GetBody())
 }

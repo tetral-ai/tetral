@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -20,7 +19,7 @@ func TestPodLossPreservesFinishedMainTurnWhileChildRuns(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-			workloads := storagetest.OpenWorkloadDB(t, admin, "job_runner")
+			workloads := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 			const (
 				sessionID = "sesn_podloss_child"
 				mainID    = "thrd_podloss_main"
@@ -32,7 +31,7 @@ func TestPodLossPreservesFinishedMainTurnWhileChildRuns(t *testing.T) {
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 			sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainID, childID)
 			binding := sessionfixture.LostRuntimeBinding(sessionID, bindingID, 1)
-			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, binding.PodUID)
+			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, binding.RuntimeID)
 			if _, err := admin.ExecContext(ctx, `UPDATE session_runtime_status SET binding_id=$2, binding_generation=1 WHERE workspace_id='default' AND session_id=$1`, sessionID, bindingID); err != nil {
 				t.Fatal(err)
 			}
@@ -49,7 +48,7 @@ func TestPodLossPreservesFinishedMainTurnWhileChildRuns(t *testing.T) {
 				t.Fatal(err)
 			}
 			sessionfixture.SeedRunningRequestForTest(t, admin, "default", sessionID, childID, childReq, "agent_provider_request", "evt_child_start", 1)
-			client := dbconnect.NewClientForTesting(workloads.DB)
+			client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil))
 			{
 				if err := client.WithWorkspaceTx(ctx, "default", "test.refresh", func(tx *dbconnect.Tx) error {
 					if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, "default", sessionID); err != nil {
@@ -64,12 +63,10 @@ func TestPodLossPreservesFinishedMainTurnWhileChildRuns(t *testing.T) {
 			if err := admin.QueryRowContext(ctx, `SELECT status FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1`, sessionID).Scan(&srsBefore); err != nil {
 				t.Fatal(err)
 			}
-			now := time.Date(2026, 8, 24, 21, 0, 0, 0, time.UTC)
-			store := NewPostgreSQLRuntimeDeliveryStore(client, 9090, KubernetesRuntimeTargetResolver{GetPod: fixtureAbsentRuntimePod, Snapshot: func() enginekubernetes.BindingVisibilitySnapshot {
-				return enginekubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
-			}})
-			store.RetryBudgets = runtimeRetryBudgets{}
-			if _, err := store.mutateLostRuntimeBinding(ctx, "default", sessionID, binding, now, false); err != nil {
+			store := NewPostgreSQLRuntimeDeliveryStore(client, ProcessTargetResolver{})
+			spent := runtimecontrol.DefaultAuthority()
+			spent.Budgets = runtimecontrol.RescheduleBudgets{}
+			if _, err := retireBindingRuntime(ctx, store.Client, binding, spent); err != nil {
 				t.Fatalf("repair: %v", err)
 			}
 			sessionfixture.RequireEventsProcessedForTest(t, admin, sessionID, true, "session.error", "session.thread_status_idle")

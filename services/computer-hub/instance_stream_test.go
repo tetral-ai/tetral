@@ -11,16 +11,14 @@ import (
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/instance"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// TestInstanceStreamDeliversOnlyItsWorkspaceEvents opens one stream in each
-// of two Workspaces, notices an event in the second Workspace and then one in
-// the first, and reads each stream's first event.
 func TestInstanceStreamDeliversOnlyItsWorkspaceEvents(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	other := workspace.ID("ws_hub_other")
-	if _, err := workspace.NewSeeder(f.admin).Seed(f.ctx, other, "other"); err != nil {
+	if _, err := storagetest.SeedWorkspace(f.ctx, f.admin, other, "other"); err != nil {
 		t.Fatal(err)
 	}
 	admin := dbconnect.NewClientForTesting(f.admin)
@@ -67,10 +65,6 @@ func TestInstanceStreamDeliversOnlyItsWorkspaceEvents(t *testing.T) {
 	}
 }
 
-// TestInstanceStreamsEndWhenTheListenerListensAgain drops the LISTEN
-// connection of the instance event channel: the open stream ends once it
-// listens again, since the notices sent meanwhile are lost, and a stream
-// opened after that gets the next event.
 func TestInstanceStreamsEndWhenTheListenerListensAgain(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	before := f.instanceEvents()
@@ -114,7 +108,6 @@ func (f *hubFixture) openStream(principal auth.Principal) *bufio.Reader {
 	return bufio.NewReader(response.Body)
 }
 
-// readServerSentEvent returns the next event's name and data.
 func readServerSentEvent(t *testing.T, stream *bufio.Reader) (string, string) {
 	t.Helper()
 	var event, data string

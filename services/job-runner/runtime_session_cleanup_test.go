@@ -18,7 +18,7 @@ import (
 
 func TestPostgreSQLRuntimeDeliveryStoreDeletedSessionSilentlyStalesOrdinaryJobs(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(admin))
 	for _, kind := range []string{queue.KindRuntimeInput, queue.KindRuntimeConfigUpdate, queue.KindCleanupSession} {
 		sessionID := "sesn_deleted_job_gate_" + kind
@@ -119,7 +119,7 @@ func TestPostgreSQLSessionDeleteRevokesPausedRuntimeWorkerBeforeDurableEffects(t
 	workerDone := make(chan RuntimeDeliveryResult, 1)
 	sender := &recordingRuntimeCommandSender{result: RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}}
 	deliverer := RuntimeDirectDeliverer{
-		Store:  fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtimeDB), admin, 9090),
+		Store:  fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtimeDB)),
 		Sender: sender,
 	}
 	go func() {

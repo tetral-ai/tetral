@@ -18,12 +18,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// A selected End group publishes its bodies from permanent events even when
-// retention prunes the group's change rows while it is being written. The
-// discarded suffix is then requeried from the End's position: if retention
-// also pruned an unread suffix position, the stream closes through its
-// reader-failure path with a fixed safe log line; if it pruned only through
-// the End, the suffix is delivered.
 func TestEndGroupCompletesBeforeAPrunedSuffixClosesTheStream(t *testing.T) {
 	if os.Getenv(storagetest.EnvTestDatabaseURL) == "" {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
@@ -40,9 +34,9 @@ func TestEndGroupCompletesBeforeAPrunedSuffixClosesTheStream(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 			seedProjectionSession(t, admin)
-			role := storagetest.OpenWorkloadDB(t, admin, "event_stream")
-			cleanup := role.OpenWorkload(t, "cleanup", nil)
-			real := readerpkg.NewPostgreSQLReader(dbconnect.NewClientForTesting(role.DB))
+			role := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+			cleanup := storagetest.OpenRuntimeRoleDBWithTracer(t, role, nil)
+			real := readerpkg.NewPostgreSQLReader(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, role, nil)))
 			scope := ReadScope{WorkspaceID: workspace.DefaultID, SessionID: "sesn_preview"}
 			var logs bytes.Buffer
 			handler := &handler{reader: real, options: newOptions(WithIdleCoalescer(idleChecksForTest(t, unchangedSignals{}, false)), WithLogger(workload.NewLogger(&logs, "event-stream", "test", "unit")))}
@@ -70,7 +64,7 @@ func TestEndGroupCompletesBeforeAPrunedSuffixClosesTheStream(t *testing.T) {
 							}
 						}
 						if deliveredSuffix {
-							// The requeried suffix was delivered; end the connection.
+
 							cancel()
 							return nil, ctx.Err()
 						}
@@ -98,9 +92,8 @@ func TestEndGroupCompletesBeforeAPrunedSuffixClosesTheStream(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("End-group body write not reached")
 			}
-			// The End group is mid-publication. Age the selected rows and prune
-			// them as the real Cleanup role.
-			//nolint:gosec // G202: fixed event-ID list from the test table.
+
+			//nolint:gosec
 			if _, err := admin.Exec(`UPDATE session_event_stream_changes SET changed_at = clock_timestamp() - interval '2 days' WHERE event_id IN (` + testCase.prunedRows + `)`); err != nil {
 				t.Fatal(err)
 			}

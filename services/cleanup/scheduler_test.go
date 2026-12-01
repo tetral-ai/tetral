@@ -22,7 +22,7 @@ import (
 
 func TestSchedulingPhaseClaimsDueSessionsAcrossWorkspaces(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	past := dbTime(t, admin, "clock_timestamp() - interval '2 hours'")
 	seedDueSessions(t, admin, "default", past.Add(time.Minute), "sesn_due_b")
 	seedDueSessions(t, admin, "ws_cleanup_other", past, "sesn_due_a")
@@ -35,7 +35,7 @@ func TestSchedulingPhaseClaimsDueSessionsAcrossWorkspaces(t *testing.T) {
 		t.Fatalf("shape ineligible runtime rows: %v", err)
 	}
 	ids := 0
-	scheduler := NewScheduler(dbconnect.NewClientForTesting(w.DB), 10)
+	scheduler := NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)), 10)
 	scheduler.IDStrategy = func(prefix string) string {
 		ids++
 		return prefix + strconv.Itoa(ids)
@@ -89,7 +89,7 @@ func TestSchedulingPhaseClaimsDueSessionsAcrossWorkspaces(t *testing.T) {
 
 func TestSchedulingClaimStampsDatabaseTimeAfterSessionArbitration(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	seedDueSessions(t, admin, "default", dbTime(t, admin, "clock_timestamp() - interval '1 hour'"), "sesn_arbitrated")
 	resource, err := storage.SessionRuntimeMutationAdvisoryLockResource("default", "sesn_arbitrated")
 	if err != nil {
@@ -107,7 +107,7 @@ func TestSchedulingClaimStampsDatabaseTimeAfterSessionArbitration(t *testing.T) 
 	arbitration := &arbitrationTracer{requested: make(chan struct{})}
 	done := make(chan error, 1)
 	go func() {
-		_, err := NewScheduler(dbconnect.NewClientForTesting(w.OpenWorkload(t, "cleanup", arbitration)), 10).RunSchedulingPhase(context.Background())
+		_, err := NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, arbitration)), 10).RunSchedulingPhase(context.Background())
 		done <- err
 	}()
 	<-arbitration.requested
@@ -131,17 +131,17 @@ func TestSchedulingClaimStampsDatabaseTimeAfterSessionArbitration(t *testing.T) 
 
 func TestSchedulingOwnershipLossFencesTheOldOwner(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	past := dbTime(t, admin, "clock_timestamp() - interval '1 hour'")
 	seedDueSessions(t, admin, "default", past, "sesn_own_1", "sesn_own_2", "sesn_own_3", "sesn_own_4")
 
-	ownerA := NewScheduler(dbconnect.NewClientForTesting(w.DB), 100)
+	ownerA := NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)), 100)
 	pauseA := pauseScheduler(ownerA, stageClaimed, "sesn_own_1")
 	doneA := runSchedulerInBackground(ownerA)
 	<-pauseA.paused
 	terminateElectionBackend(t, admin)
 
-	ownerB := NewScheduler(dbconnect.NewClientForTesting(w.OpenWorkload(t, "cleanup", nil)), 100)
+	ownerB := NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)), 100)
 	pauseB := pauseScheduler(ownerB, stageClaimed, "sesn_own_3")
 	doneB := runSchedulerInBackground(ownerB)
 	<-pauseB.paused
@@ -169,10 +169,10 @@ func TestSchedulingOwnershipLossFencesTheOldOwner(t *testing.T) {
 
 func TestSchedulingReplacedOwnerMakesNoFurtherClaim(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	seedDueSessions(t, admin, "default", dbTime(t, admin, "clock_timestamp() - interval '1 hour'"), "sesn_take_1", "sesn_take_2", "sesn_take_3")
 
-	ownerA := NewScheduler(dbconnect.NewClientForTesting(w.DB), 100)
+	ownerA := NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)), 100)
 	ownerA.IDStrategy = ownerIDs("a")
 	pauseA := pauseScheduler(ownerA, stageGenerationCheck, "sesn_take_2")
 	doneA := runSchedulerInBackground(ownerA)
@@ -182,7 +182,7 @@ func TestSchedulingReplacedOwnerMakesNoFurtherClaim(t *testing.T) {
 	}
 	terminateElectionBackend(t, admin)
 
-	ownerB := NewScheduler(dbconnect.NewClientForTesting(w.OpenWorkload(t, "cleanup", nil)), 100)
+	ownerB := NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)), 100)
 	ownerB.IDStrategy = ownerIDs("b")
 	pauseB := pauseScheduler(ownerB, stageGenerationCheck, "sesn_take_2")
 	doneB := runSchedulerInBackground(ownerB)
@@ -217,16 +217,16 @@ func TestSchedulingReplacedOwnerCannotStartOrResetTheCycle(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			admin := storagetest.NewPostgreSQLAdminDB(t)
-			w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+			w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 			seedDueSessions(t, admin, "default", dbTime(t, admin, "clock_timestamp() - interval '1 hour'"), "sesn_cycle_1", "sesn_cycle_2")
 
-			ownerA := NewScheduler(dbconnect.NewClientForTesting(w.DB), 100)
+			ownerA := NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)), 100)
 			pauseA := pauseScheduler(ownerA, test.stage, "")
 			doneA := runSchedulerInBackground(ownerA)
 			<-pauseA.paused
 			terminateElectionBackend(t, admin)
 
-			ownerB := NewScheduler(dbconnect.NewClientForTesting(w.OpenWorkload(t, "cleanup", nil)), 100)
+			ownerB := NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)), 100)
 			pauseB := pauseScheduler(ownerB, stageGenerationCheck, "sesn_cycle_1")
 			if test.stage == stageCycleReset {
 				pauseB = pauseScheduler(ownerB, stageCycleReset, "")
@@ -257,9 +257,9 @@ func TestSchedulingReplacedOwnerCannotStartOrResetTheCycle(t *testing.T) {
 func TestSchedulingPhaseDeadlineHidesNoOtherError(t *testing.T) {
 	t.Run("BudgetExhaustionIsSuccess", func(t *testing.T) {
 		admin := storagetest.NewPostgreSQLAdminDB(t)
-		w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+		w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 		seedDueSessions(t, admin, "default", dbTime(t, admin, "clock_timestamp() - interval '1 hour'"), "sesn_budget_1", "sesn_budget_2")
-		scheduler := NewScheduler(dbconnect.NewClientForTesting(w.DB), 100)
+		scheduler := NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)), 100)
 		budget := withExpiringPhase(scheduler)
 		scheduler.pause = func(_ context.Context, stage schedulingStage, candidate dueSession) {
 			if stage == stageGenerationCheck && candidate.sessionID == "sesn_budget_2" {
@@ -276,12 +276,12 @@ func TestSchedulingPhaseDeadlineHidesNoOtherError(t *testing.T) {
 	})
 	t.Run("OwnershipLossAtTheDeadlineIsAnError", func(t *testing.T) {
 		admin := storagetest.NewPostgreSQLAdminDB(t)
-		w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+		w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 		seedDueSessions(t, admin, "default", dbTime(t, admin, "clock_timestamp() - interval '1 hour'"), "sesn_late_1")
 		var budget *expiringContext
 
 		tracer := &queryEndHook{match: "SET cycle_cutoff = NULL", onEnd: func() { budget.expire() }}
-		scheduler := NewScheduler(dbconnect.NewClientForTesting(w.OpenWorkload(t, "cleanup", tracer)), 100)
+		scheduler := NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, tracer)), 100)
 		budget = withExpiringPhase(scheduler)
 		scheduler.pause = func(_ context.Context, stage schedulingStage, _ dueSession) {
 			if stage == stageCycleReset {
@@ -300,7 +300,7 @@ func TestSchedulingPhaseDeadlineHidesNoOtherError(t *testing.T) {
 
 func TestSchedulingCrossesAPersistentFailingPrefix(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	sessionIDs := make([]string, 0, 1001)
 	for index := 1; index <= 1000; index++ {
 		sessionIDs = append(sessionIDs, fmt.Sprintf("sesn_fail_%04d", index))
@@ -314,7 +314,7 @@ func TestSchedulingCrossesAPersistentFailingPrefix(t *testing.T) {
 		FOR EACH ROW WHEN (NEW.partition_key LIKE 'session:default:sesn_fail_%') EXECUTE FUNCTION cleanup_fixture_fail_enqueue()`); err != nil {
 		t.Fatalf("install enqueue fault: %v", err)
 	}
-	scheduler := NewScheduler(dbconnect.NewClientForTesting(w.DB), 1)
+	scheduler := NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)), 1)
 
 	first, err := scheduler.RunSchedulingPhase(context.Background())
 	var pgErr *pgconn.PgError
@@ -351,9 +351,9 @@ func TestSchedulingCrossesAPersistentFailingPrefix(t *testing.T) {
 
 func TestSchedulingStopBetweenClaimAndCheckpointRepeatsWithoutDuplicates(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	seedDueSessions(t, admin, "default", dbTime(t, admin, "clock_timestamp() - interval '1 hour'"), "sesn_stop_1", "sesn_stop_2", "sesn_stop_3")
-	client := dbconnect.NewClientForTesting(w.DB)
+	client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil))
 	ctx, stop := context.WithCancel(context.Background())
 	crashed := NewScheduler(client, 100)
 	var repeated dueSession
@@ -390,14 +390,14 @@ func TestSchedulingStopBetweenClaimAndCheckpointRepeatsWithoutDuplicates(t *test
 
 func TestSchedulingClaimLimitAboveOneHundredYieldsPagesOfOneHundred(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	sessionIDs := make([]string, 0, 150)
 	for index := 1; index <= 150; index++ {
 		sessionIDs = append(sessionIDs, fmt.Sprintf("sesn_page_%03d", index))
 	}
 	seedDueSessions(t, admin, "default", dbTime(t, admin, "clock_timestamp() - interval '1 hour'"), sessionIDs...)
 	tracer := &discoveryLimitTracer{}
-	result, err := NewScheduler(dbconnect.NewClientForTesting(w.OpenWorkload(t, "cleanup", tracer)), 250).RunSchedulingPhase(context.Background())
+	result, err := NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, tracer)), 250).RunSchedulingPhase(context.Background())
 	if err != nil || result.Claimed != 150 || !result.CycleCompleted {
 		t.Fatalf("result = %+v/%v; want all 150 claimed", result, err)
 	}
@@ -408,12 +408,12 @@ func TestSchedulingClaimLimitAboveOneHundredYieldsPagesOfOneHundred(t *testing.T
 
 func TestSchedulingGenerationOverflowIsAnError(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	seedDueSessions(t, admin, "default", dbTime(t, admin, "clock_timestamp() - interval '1 hour'"), "sesn_overflow")
 	if _, err := admin.Exec(`UPDATE cleanup_schedule_cursor SET owner_generation = 9223372036854775807`); err != nil {
 		t.Fatal(err)
 	}
-	result, err := NewScheduler(dbconnect.NewClientForTesting(w.DB), 100).RunSchedulingPhase(context.Background())
+	result, err := NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)), 100).RunSchedulingPhase(context.Background())
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "22003" || result.Attempted != 0 {
 		t.Fatalf("overflow = %+v/%v; want numeric_value_out_of_range before any attempt", result, err)
@@ -428,12 +428,12 @@ func TestSchedulingGenerationOverflowIsAnError(t *testing.T) {
 
 func TestSchedulingMissingCursorIsAnInvariantError(t *testing.T) {
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "cleanup")
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	seedDueSessions(t, admin, "default", dbTime(t, admin, "clock_timestamp() - interval '1 hour'"), "sesn_no_cursor")
 	if _, err := admin.Exec(`DELETE FROM cleanup_schedule_cursor`); err != nil {
 		t.Fatal(err)
 	}
-	result, err := NewScheduler(dbconnect.NewClientForTesting(w.DB), 100).RunSchedulingPhase(context.Background())
+	result, err := NewScheduler(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil)), 100).RunSchedulingPhase(context.Background())
 	if !errors.Is(err, ErrScheduleCursorMissing) || !result.Elected || result.Attempted != 0 {
 		t.Fatalf("missing cursor = %+v/%v; want the invariant error", result, err)
 	}

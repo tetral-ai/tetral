@@ -35,10 +35,10 @@ func TestPostgreSQLAuthPolicyCommand(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		command := exec.CommandContext(ctx, executable, "-test.run=^TestPostgreSQLAuthPolicyCommand$", "-test.v") //nolint:gosec // Fixed owning root in current test executable.
+		command := exec.CommandContext(ctx, executable, "-test.run=^TestPostgreSQLAuthPolicyCommand$", "-test.v") //nolint:gosec
 		command.Env = append(os.Environ(), "TETRAL_POLICY_COMMAND_TEST_CHILD=yes", storagetest.EnvTestDatabaseURL+"="+connection.String(), storagetest.EnvTestRunID+"=", "TETRAL_POLICY_COMMAND_TEST_CA="+filepath.Join(postgres.Directory, "ca.pem"))
 		output, err := command.CombinedOutput()
-		// Child emits only safe counts, never protected connection or policy contents.
+
 		t.Logf("protected policy command assertions:\n%s", output)
 		if err != nil || !bytes.Contains(output, []byte("policy_command_assertion=protected_admin_noop_serving_denied")) {
 			t.Fatal("protected administrative command proof did not complete")
@@ -46,7 +46,7 @@ func TestPostgreSQLAuthPolicyCommand(t *testing.T) {
 		return
 	}
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	workload := storagetest.OpenWorkloadDB(t, admin, "auth")
+	workload := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	document := auth.PolicyDocument{
 		FederationRules: []auth.FederationRule{{ID: "rule_command", OrganizationID: "organization_command", Issuer: "https://issuer.command.test", Audience: "tetral-engine", JWKSURL: "https://issuer.command.test/keys", Algorithm: "RS256", Enabled: true}},
 		Identities:      []auth.IdentityBinding{{ID: "identity_command", OrganizationID: "organization_command", Issuer: "https://issuer.command.test", Subject: "subject_command", Kind: auth.IdentityHuman, Enabled: true}},
@@ -87,7 +87,7 @@ func TestPostgreSQLAuthPolicyCommand(t *testing.T) {
 			t.Fatal("command emitted policy or connection material")
 		}
 	}
-	administrativeURL = storagetest.RuntimeDatabaseURL(t, workload.DB)
+	administrativeURL = storagetest.RuntimeDatabaseURL(t, storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil))
 	var output bytes.Buffer
 	err = run(context.Background(), getenv, bytes.NewReader(input), &output)
 	var denied *auth.PermissionError

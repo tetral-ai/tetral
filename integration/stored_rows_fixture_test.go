@@ -14,8 +14,8 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
-	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/session"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
@@ -26,7 +26,6 @@ import (
 	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
-	"github.com/tetral-ai/tetral/services/job-runner/jobrunnertest"
 )
 
 type rowsSession struct {
@@ -34,7 +33,7 @@ type rowsSession struct {
 	t          *testing.T
 	ctx        context.Context
 	admin      *sql.DB
-	workloads  *storagetest.WorkloadDB
+	workloads  *sql.DB
 	store      *agentruntimebridge.PostgreSQLBridgeAPIStore
 	bridge     agentruntimebridge.BridgeAPIServer
 	api        *sessionevent.Service
@@ -56,32 +55,32 @@ type rowsSession struct {
 func newRowsSession(t *testing.T) *rowsSession {
 	t.Helper()
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	return newRowsSessionIn(t, admin, storagetest.OpenWorkloadDB(t, admin, "bridge"))
+	return newRowsSessionIn(t, admin, admin)
 }
 
-func newRowsSessionIn(t *testing.T, admin *sql.DB, workloads *storagetest.WorkloadDB) *rowsSession {
+func newRowsSessionIn(t *testing.T, admin *sql.DB, workloads *sql.DB) *rowsSession {
 	t.Helper()
 	return newRowsSessionOn(t, admin, workloads, id.New("pod_"))
 }
 
-func newRowsSessionOn(t *testing.T, admin *sql.DB, workloads *storagetest.WorkloadDB, podUID string) *rowsSession {
+func newRowsSessionOn(t *testing.T, admin *sql.DB, workloads *sql.DB, podUID string) *rowsSession {
 	t.Helper()
 	s := &rowsSession{t: t, ctx: context.Background(), admin: admin, workloads: workloads}
-	s.sessions, s.sessionID, s.mainID = createRowsSession(s.ctx, t, admin, dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "api", nil)))
-	s.store = agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(workloads.DB))
+	s.sessions, s.sessionID, s.mainID = createRowsSession(s.ctx, t, admin, dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil)))
+	s.store = agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(workloads))
 	s.store.RuntimeBindingTokenHMACKey = []byte("stored-rows-integration-signing-key")
 	s.bridge = agentruntimebridge.NewBridgeAPIServer(s.store)
-	s.api = sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "api", nil))))
-	runnerDB := workloads.OpenWorkload(t, "job_runner", nil)
+	s.api = sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil))))
+	runnerDB := storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil)
 	s.queue = queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runnerDB))
-	s.runner = jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runnerDB), 9090, s.placement())
+	s.runner = jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runnerDB), s.placement())
 	s.startPod(podUID)
 	return s
 }
 
 func createRowsSession(ctx context.Context, t *testing.T, admin *sql.DB, client *dbconnect.Client) (sessions *session.Service, sessionID, mainID string) {
 	t.Helper()
-	if _, err := workspace.NewSeeder(admin).Seed(ctx, workspace.DefaultID, "default"); err != nil {
+	if _, err := storagetest.SeedWorkspace(ctx, admin, workspace.DefaultID, "default"); err != nil {
 		t.Fatal(err)
 	}
 	agents := agent.NewService(agent.NewPostgreSQLAgentStore(client))
@@ -105,30 +104,8 @@ func createRowsSession(ctx context.Context, t *testing.T, admin *sql.DB, client 
 	return sessions, response.ID, mainID
 }
 
-func (s *rowsSession) placement() jobrunner.KubernetesRuntimeTargetResolver {
-	visibility := jobrunnertest.NewBindingVisibility(s.admin)
-	return jobrunner.KubernetesRuntimeTargetResolver{
-		Snapshot: func() kubernetes.BindingVisibilitySnapshot {
-			bound := visibility.Snapshot()
-			if !bound.Ready {
-				return bound
-			}
-			pods := []kubernetes.BindingCandidate{rowsPod(s.nextPod)}
-			for _, pod := range bound.Candidates {
-				if pod.PodUID == s.podUID && pod.PodUID != s.nextPod {
-					pods = append(pods, pod)
-				}
-			}
-			return kubernetes.NewBindingVisibilitySnapshotForTest(true, pods)
-		},
-		GetPod:      visibility.GetPod,
-		LoadClient:  jobrunnertest.PlacementLoadClient(s.t),
-		RandomIndex: func(n int) int { return n - 1 },
-	}
-}
-
-func rowsPod(podUID string) kubernetes.BindingCandidate {
-	return kubernetes.BindingCandidate{Namespace: "tetral-agent-runtime", PodName: "runtime-" + podUID, PodUID: podUID, PodIP: "10.0.0.10"}
+func (s *rowsSession) placement() jobrunner.ProcessTargetResolver {
+	return jobrunner.ProcessTargetResolver{}
 }
 
 func (s *rowsSession) startNewPod() {
@@ -151,7 +128,7 @@ func (s *rowsSession) startPod(podUID string) {
 }
 
 func (s *rowsSession) runtimeContext(podUID string) context.Context {
-	return internalgrpcauth.ContextWithIdentity(s.ctx, internalgrpcauth.Identity{ServiceAccount: internalgrpcauth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}, KubernetesPodUID: podUID})
+	return internalgrpcauth.ContextWithIdentity(s.ctx, internalgrpcauth.Identity{Role: roletoken.RoleRuntime, RuntimeID: podUID})
 }
 
 func (s *rowsSession) waitingStatus(inputID string) string {
@@ -164,7 +141,7 @@ func (s *rowsSession) waitingStatus(inputID string) string {
 func (s *rowsSession) observeBinding() {
 	s.t.Helper()
 	read := func() error {
-		return s.admin.QueryRowContext(s.ctx, `SELECT binding_id, binding_generation, agent_runtime_pod_uid FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, s.sessionID).
+		return s.admin.QueryRowContext(s.ctx, `SELECT binding_id, binding_generation, runtime_id FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, s.sessionID).
 			Scan(&s.bindingID, &s.generation, &s.podUID)
 	}
 	err := read()

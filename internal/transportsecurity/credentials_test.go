@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,12 +41,17 @@ func nativeOwner(t *testing.T, root *transporttest.Authority, leaf transporttest
 	})
 	return owner, dir
 }
-func nativeServer(t *testing.T, owner *transportsecurity.Owner) string {
+func requiringServer(t *testing.T, clientCAs []*transporttest.Authority, leaf transporttest.Leaf) string {
 	t.Helper()
-	config, err := owner.ServerTLSConfig(transporttest.CallerURI)
+	pair, err := tls.X509KeyPair(leaf.Certificate, leaf.Key)
 	if err != nil {
 		t.Fatal(err)
 	}
+	pool := x509.NewCertPool()
+	for _, authority := range clientCAs {
+		pool.AddCert(authority.Certificate)
+	}
+	config := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{pair}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -66,70 +72,68 @@ func nativeServer(t *testing.T, owner *transportsecurity.Owner) string {
 				if err := connection.Handshake(); err != nil {
 					return
 				}
-				_, _ = connection.Write([]byte("verified"))
+				presented := sha256.Sum256(connection.ConnectionState().PeerCertificates[0].Raw)
+				_, _ = connection.Write(presented[:])
 			}()
 		}
 	}()
 	return listener.Addr().String()
 }
-func nativeHandshake(ctx context.Context, address string, owner *transportsecurity.Owner) (tls.ConnectionState, error) {
-	cfg, err := owner.ClientTLSConfig("receiver.transport.test", transporttest.ReceiverURI)
+
+func presentedLeaf(ctx context.Context, address string, owner *transportsecurity.Owner) ([32]byte, error) {
+	cfg, err := owner.ClientTLSConfig("receiver.transport.test")
 	if err != nil {
-		return tls.ConnectionState{}, err
+		return [32]byte{}, err
 	}
 	dialer := &tls.Dialer{Config: cfg}
 	connection, err := dialer.DialContext(ctx, "tcp", address)
 	if err != nil {
-		return tls.ConnectionState{}, err
+		return [32]byte{}, err
 	}
 	defer func() { _ = connection.Close() }()
 	_ = connection.SetDeadline(time.Now().Add(2 * time.Second))
-	_, err = io.ReadAll(connection)
-	return connection.(*tls.Conn).ConnectionState(), err
+	presented, err := io.ReadAll(connection)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	if len(presented) != sha256.Size {
+		return [32]byte{}, errors.New("the server refused the presented leaf")
+	}
+	return [32]byte(presented), nil
 }
 
 func TestCredentialGenerationAtomicActivationAndProjectedReload(t *testing.T) {
 	root := transporttest.Must(transporttest.NewAuthority("loader"))
-	serverLeaf := transporttest.Must(root.ValidLeaf("receiver.transport.test", transporttest.ReceiverURI))
-	callerLeaf := transporttest.Must(root.ValidLeaf("caller.transport.test", transporttest.CallerURI))
-	server, dir := nativeOwner(t, root, serverLeaf)
-	caller, _ := nativeOwner(t, root, callerLeaf)
-	// Every native listener is mutual; an absent client role identity is not a
-	// weaker server-only mode.
-	if _, err := server.ServerTLSConfig(""); err == nil {
-		t.Fatal("server configuration accepted an absent client role identity")
-	}
-	if _, err := server.GRPCServerCredentials(""); err == nil {
-		t.Fatal("gRPC server credentials accepted an absent client role identity")
-	}
-	address := nativeServer(t, server)
-	before, err := nativeHandshake(t.Context(), address, caller)
+	serverLeaf := transporttest.Must(root.ValidLeaf("receiver.transport.test"))
+	callerLeaf := transporttest.Must(root.ValidLeaf("caller.transport.test"))
+	caller, dir := nativeOwner(t, root, callerLeaf)
+	address := requiringServer(t, []*transporttest.Authority{root}, serverLeaf)
+	before, err := presentedLeaf(t.Context(), address, caller)
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := transporttest.Must(root.ValidLeaf("receiver.transport.test", transporttest.ReceiverURI))
+	if before != sha256.Sum256(callerLeaf.Parsed.Raw) {
+		t.Fatal("the client presented another leaf than its generation's")
+	}
+	next := transporttest.Must(root.ValidLeaf("caller.transport.test"))
 	if err := transporttest.Project(dir, "replacement", map[string][]byte{"ca.crt": root.PEM, "tls.crt": next.Certificate, "tls.key": next.Key}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	if err := transporttest.Await(ctx, func() bool {
-		state, err := nativeHandshake(ctx, address, caller)
-		return err == nil && !state.DidResume && len(state.PeerCertificates) > 0 && sha256.Sum256(state.PeerCertificates[0].Raw) == sha256.Sum256(next.Parsed.Raw)
+		presented, err := presentedLeaf(ctx, address, caller)
+		return err == nil && presented == sha256.Sum256(next.Parsed.Raw)
 	}); err != nil {
 		t.Fatal("projected generation was not activated within observation bound")
-	}
-	if sha256.Sum256(before.PeerCertificates[0].Raw) == sha256.Sum256(next.Parsed.Raw) {
-		t.Fatal("fixture did not change its leaf")
 	}
 	if err := transporttest.Project(dir, "mismatched", map[string][]byte{"ca.crt": root.PEM, "tls.crt": next.Certificate, "tls.key": callerLeaf.Key}); err != nil {
 		t.Fatal(err)
 	}
-	if err := server.Reload(); err == nil {
+	if err := caller.Reload(); err == nil {
 		t.Fatal("mismatched generation activated")
 	}
-	state, err := nativeHandshake(t.Context(), address, caller)
-	if err != nil || sha256.Sum256(state.PeerCertificates[0].Raw) != sha256.Sum256(next.Parsed.Raw) {
+	if presented, err := presentedLeaf(t.Context(), address, caller); err != nil || presented != sha256.Sum256(next.Parsed.Raw) {
 		t.Fatal("malformed update replaced the valid last-known generation")
 	}
 }
@@ -156,8 +160,8 @@ func projectedOwner(t *testing.T, trust []byte, leaf transporttest.Leaf) (*trans
 func TestCredentialLoadFailureCarriesTheUnderlyingError(t *testing.T) {
 	authority := transporttest.Must(transporttest.NewAuthority("current"))
 	other := transporttest.Must(transporttest.NewAuthority("other"))
-	leaf := transporttest.Must(authority.ValidLeaf("receiver.transport.test", transporttest.ReceiverURI))
-	foreign := transporttest.Must(other.ValidLeaf("receiver.transport.test", transporttest.ReceiverURI))
+	leaf := transporttest.Must(authority.ValidLeaf("receiver.transport.test"))
+	foreign := transporttest.Must(other.ValidLeaf("receiver.transport.test"))
 	missing := filepath.Join(t.TempDir(), "ca.crt")
 	if _, err := transportsecurity.Open(t.Context(), transportsecurity.Config{CAPath: missing}); !errors.Is(err, fs.ErrNotExist) || strings.Contains(err.Error(), missing) {
 		t.Fatalf("missing trust bundle = %v; want the file system's error without the mounted path", err)
@@ -175,32 +179,25 @@ func TestCredentialLoadFailureCarriesTheUnderlyingError(t *testing.T) {
 	}
 }
 
-// An expired anchor cannot validate a chain, so the loader leaves it out
-// instead of disabling the generation; a not-yet-valid anchor keeps the update
-// invalid so the last-known-good generation stays active.
 func TestCredentialTrustBundleAnchorValidity(t *testing.T) {
 	now := time.Now()
 	expired := transporttest.Must(transporttest.NewAuthorityWithValidity("expired", now.Add(-2*time.Hour), now.Add(-time.Hour)))
 	current := transporttest.Must(transporttest.NewAuthority("current"))
 	future := transporttest.Must(transporttest.NewAuthorityWithValidity("future", now.Add(time.Hour), now.Add(2*time.Hour)))
-	serverLeaf := transporttest.Must(current.ValidLeaf("receiver.transport.test", transporttest.ReceiverURI))
-	callerLeaf := transporttest.Must(current.ValidLeaf("caller.transport.test", transporttest.CallerURI))
+	serverLeaf := transporttest.Must(current.ValidLeaf("receiver.transport.test"))
+	callerLeaf := transporttest.Must(current.ValidLeaf("caller.transport.test"))
 
 	t.Run("ExpiredAnchorIgnored", func(t *testing.T) {
-		server, _, err := projectedOwner(t, trustBundle(expired, current), serverLeaf)
+		caller, _, err := projectedOwner(t, trustBundle(expired, current), callerLeaf)
 		if err != nil {
 			t.Fatal("expired anchor disabled a bundle with a current CA:", err)
 		}
-		caller, _, err := projectedOwner(t, trustBundle(expired, current), callerLeaf)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := nativeHandshake(t.Context(), nativeServer(t, server), caller); err != nil {
+		if _, err := presentedLeaf(t.Context(), requiringServer(t, []*transporttest.Authority{current}, serverLeaf), caller); err != nil {
 			t.Fatal("handshake under the current anchor failed:", err)
 		}
 	})
 	t.Run("OnlyExpiredAnchors", func(t *testing.T) {
-		expiredLeaf := transporttest.Must(expired.Issue("receiver.transport.test", transporttest.ReceiverURI, now.Add(-2*time.Hour), now.Add(-time.Hour-time.Minute)))
+		expiredLeaf := transporttest.Must(expired.Issue("receiver.transport.test", now.Add(-2*time.Hour), now.Add(-time.Hour-time.Minute)))
 		if _, _, err := projectedOwner(t, expired.PEM, expiredLeaf); err == nil {
 			t.Fatal("bundle without a currently valid CA was accepted")
 		}
@@ -217,43 +214,38 @@ func TestCredentialTrustBundleAnchorValidity(t *testing.T) {
 		if err := owner.Reload(); err == nil {
 			t.Fatal("not-yet-valid anchor activated")
 		}
-		if _, err := owner.ServerTLSConfig(transporttest.CallerURI); err != nil {
+		if _, err := owner.ClientTLSConfig("receiver.transport.test"); err != nil {
 			t.Fatal("valid last-known generation was not retained:", err)
 		}
 	})
 	t.Run("OverlapSurvivesOldAnchorExpiry", func(t *testing.T) {
-		// Old trust R1 expires during an R1+R2 overlap. Generations whose leaf
-		// chains to R2 stay usable; a generation whose leaf chains only to R1
-		// stops admitting handshakes when R1 expires.
+
 		r1 := transporttest.Must(transporttest.NewAuthorityWithValidity("expiring", time.Now().Add(-30*time.Second), time.Now().Add(2*time.Second)))
 		r2 := transporttest.Must(transporttest.NewAuthority("replacement"))
 		overlap := trustBundle(r1, r2)
-		server, _, err := projectedOwner(t, overlap, transporttest.Must(r2.ValidLeaf("receiver.transport.test", transporttest.ReceiverURI)))
+		serverLeaf := transporttest.Must(r2.ValidLeaf("receiver.transport.test"))
+		caller, _, err := projectedOwner(t, overlap, transporttest.Must(r2.ValidLeaf("caller.transport.test")))
 		if err != nil {
 			t.Fatal(err)
 		}
-		caller, _, err := projectedOwner(t, overlap, transporttest.Must(r2.ValidLeaf("caller.transport.test", transporttest.CallerURI)))
+		retiring, _, err := projectedOwner(t, overlap, transporttest.Must(r1.ValidLeaf("caller.transport.test")))
 		if err != nil {
 			t.Fatal(err)
 		}
-		retiring, _, err := projectedOwner(t, overlap, transporttest.Must(r1.ValidLeaf("receiver.transport.test", transporttest.ReceiverURI)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		address := nativeServer(t, server)
-		if _, err := nativeHandshake(t.Context(), address, caller); err != nil {
+		address := requiringServer(t, []*transporttest.Authority{r1, r2}, serverLeaf)
+		if _, err := presentedLeaf(t.Context(), address, caller); err != nil {
 			t.Fatal("overlap handshake failed before R1 expiry:", err)
 		}
 		ctx, cancel := context.WithDeadline(t.Context(), r1.Certificate.NotAfter.Add(100*time.Millisecond))
 		defer cancel()
 		<-ctx.Done()
-		if _, err := caller.ClientTLSConfig("receiver.transport.test", transporttest.ReceiverURI); err != nil {
+		if _, err := caller.ClientTLSConfig("receiver.transport.test"); err != nil {
 			t.Fatal("expired old anchor disabled the R2 generation:", err)
 		}
-		if _, err := nativeHandshake(t.Context(), address, caller); err != nil {
+		if _, err := presentedLeaf(t.Context(), address, caller); err != nil {
 			t.Fatal("R2 handshake failed after R1 expiry:", err)
 		}
-		if _, err := retiring.ServerTLSConfig(transporttest.CallerURI); err == nil {
+		if _, err := retiring.ClientTLSConfig("receiver.transport.test"); err == nil {
 			t.Fatal("leaf chained only to an expired anchor admitted a new handshake")
 		}
 	})
@@ -261,7 +253,7 @@ func TestCredentialTrustBundleAnchorValidity(t *testing.T) {
 
 func TestCredentialLastKnownGoodExpiryFailsNewHandshake(t *testing.T) {
 	root := transporttest.Must(transporttest.NewAuthority("expiry"))
-	leaf := transporttest.Must(root.Issue("receiver.transport.test", transporttest.ReceiverURI, time.Now().Add(-30*time.Second), time.Now().Add(2*time.Second)))
+	leaf := transporttest.Must(root.Issue("receiver.transport.test", time.Now().Add(-30*time.Second), time.Now().Add(2*time.Second)))
 	owner, dir := nativeOwner(t, root, leaf)
 	if err := transporttest.Project(dir, "malformed", map[string][]byte{"ca.crt": root.PEM, "tls.crt": []byte("invalid"), "tls.key": leaf.Key}); err != nil {
 		t.Fatal(err)
@@ -269,23 +261,20 @@ func TestCredentialLastKnownGoodExpiryFailsNewHandshake(t *testing.T) {
 	if err := owner.Reload(); err == nil {
 		t.Fatal("malformed update did not fail")
 	}
-	if _, err := owner.ServerTLSConfig(transporttest.CallerURI); err != nil {
+	if _, err := owner.ClientTLSConfig("receiver.transport.test"); err != nil {
 		t.Fatal("valid last-known generation was not retained")
 	}
 	ctx, cancel := context.WithDeadline(t.Context(), leaf.Parsed.NotAfter.Add(100*time.Millisecond))
 	defer cancel()
 	<-ctx.Done()
-	if _, err := owner.ServerTLSConfig(transporttest.CallerURI); err == nil {
-		t.Fatal("expired retained server leaf admitted a new handshake")
-	}
-	if _, err := owner.ClientTLSConfig("receiver.transport.test", transporttest.ReceiverURI); err == nil {
+	if _, err := owner.ClientTLSConfig("receiver.transport.test"); err == nil {
 		t.Fatal("expired retained client leaf admitted a new handshake")
 	}
 }
 
 func TestCredentialWatcherCloseJoinsAndBlocksNewConnections(t *testing.T) {
 	root := transporttest.Must(transporttest.NewAuthority("close"))
-	leaf := transporttest.Must(root.ValidLeaf("receiver.transport.test", transporttest.ReceiverURI))
+	leaf := transporttest.Must(root.ValidLeaf("receiver.transport.test"))
 	owner, _ := nativeOwner(t, root, leaf)
 	if err := owner.Close(); err != nil {
 		t.Fatal(err)
@@ -293,7 +282,7 @@ func TestCredentialWatcherCloseJoinsAndBlocksNewConnections(t *testing.T) {
 	if err := owner.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := owner.ClientTLSConfig("receiver.transport.test", transporttest.ReceiverURI); err == nil {
+	if _, err := owner.ClientTLSConfig("receiver.transport.test"); err == nil {
 		t.Fatal("closed credential owner admitted a connection")
 	}
 }
@@ -315,7 +304,7 @@ func (h failingReloadHandler) WithGroup(string) slog.Handler      { return h }
 
 func TestCredentialReloadDiagnosticsAreBoundedAndIndependent(t *testing.T) {
 	root := transporttest.Must(transporttest.NewAuthority("diagnostics"))
-	leaf := transporttest.Must(root.ValidLeaf("receiver.transport.test", transporttest.ReceiverURI))
+	leaf := transporttest.Must(root.ValidLeaf("receiver.transport.test"))
 	for _, mode := range []string{"json", "silent", "error", "panic"} {
 		t.Run(mode, func(t *testing.T) {
 			var records bytes.Buffer
@@ -334,7 +323,7 @@ func TestCredentialReloadDiagnosticsAreBoundedAndIndependent(t *testing.T) {
 					t.Fatal("malformed generation accepted")
 				}
 			}
-			if _, err := owner.ClientTLSConfig("receiver.transport.test", transporttest.ReceiverURI); err != nil {
+			if _, err := owner.ClientTLSConfig("receiver.transport.test"); err != nil {
 				t.Fatal("diagnostics changed retained credential", err)
 			}
 			transporttest.Must(0, transporttest.Project(dir, "recovered", map[string][]byte{"ca.crt": root.PEM, "tls.crt": leaf.Certificate, "tls.key": leaf.Key}))
@@ -377,8 +366,6 @@ func TestCredentialReloadDiagnosticsAreBoundedAndIndependent(t *testing.T) {
 	}
 }
 
-// A reload that cannot load the mounted generation is recorded with the load's
-// error as its cause, without the mounted path.
 func TestCredentialReloadFailureRecordCarriesTheLoadError(t *testing.T) {
 	root := transporttest.Must(transporttest.NewAuthority("reload-cause"))
 	var records bytes.Buffer

@@ -22,6 +22,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
@@ -132,7 +133,7 @@ func TestJobRunnersClientEndsTheHandlersWaitByCancelAndByDeadlineAndMeetsAPanicA
 
 func (f *machineTools) agentListing(listed int, schemaBytes int) string {
 	f.t.Helper()
-	agents := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(f.t, "api", nil))))
+	agents := agent.NewService(agent.NewPostgreSQLAgentStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(f.t, f.workloads, nil))))
 	create := func(body string) *agent.Agent {
 		f.t.Helper()
 		request, err := agent.DecodeCreateAgentRequest([]byte(body))
@@ -175,7 +176,7 @@ func TestJobRunnersDeliveryOfAConfigAboveTheCommandLimitInstallsOnTheResidentSes
 			if err != nil {
 				t.Fatal(err)
 			}
-			served := probe.do(map[string]any{"id": "pod", "step": "serve_pod_commands", "pod_uid": f.runtime.Pod.UID, "process_id": f.runtime.ProcessID})
+			served := probe.do(map[string]any{"id": "pod", "step": "serve_runtime_commands", "runtime_id": f.runtime.ID, "process_id": f.runtime.ProcessID})
 			address, _ := served["address"].(string)
 			_, port, err := net.SplitHostPort(address)
 			if err != nil {
@@ -196,7 +197,7 @@ func TestJobRunnersDeliveryOfAConfigAboveTheCommandLimitInstallsOnTheResidentSes
 			requireBindingBody(t, status, body, http.StatusCreated, team, "read_only")
 			generation := s.configGeneration()
 			dedupe := queue.FormatRuntimeConfigUpdateDedupeKey(f.ws, s.id, strconv.FormatInt(generation, 10))
-			f.deliverThrough(s.id, dedupe, jobrunner.NewRuntimeCommandClient(podToken{}))
+			f.deliverThrough(s.id, dedupe, jobrunner.NewRuntimeCommandClient(jobRunnerCredentials(t, served["job_runner_token"].(string))))
 			job := f.row(`SELECT status, attempt_count FROM queue_jobs WHERE kind='runtime_config_update' AND dedupe_key=$1`, dedupe)
 			cold, err := f.runtime.Bridge.LoadContext(f.ctx, &bridgev1.LoadContextRequest{Scope: s.scope})
 			if err != nil {

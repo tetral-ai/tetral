@@ -39,7 +39,7 @@ import (
 
 type publicProjectionFixture struct {
 	*publicStreamingHarness
-	pools      *storagetest.WorkloadDB
+	pools      *sql.DB
 	bridge     bridgev1.AgentRuntimeBridgeServiceClient
 	ctx        context.Context
 	scope      *bridgev1.RuntimeScope
@@ -55,7 +55,7 @@ type publicProjectionOptions struct {
 	transform  func(eventwire.PreviewFrame, string, []byte) [][]byte
 	config     func(*eventstream.StreamConfig)
 	wrapWriter func(http.Handler) http.Handler
-	publicEdge func(*testing.T, *storagetest.WorkloadDB, blob.BlobStore, func(*internaleventstream.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler) (string, string, string)
+	publicEdge func(*testing.T, *sql.DB, blob.BlobStore, func(*internaleventstream.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler) (string, string, string)
 }
 
 type publicProjectionRequest struct {
@@ -98,7 +98,7 @@ func loadPublicStreamingVectors(t *testing.T) publicStreamingVectors {
 func newPublicProjectionFixture(t *testing.T, options publicProjectionOptions) *publicProjectionFixture {
 	t.Helper()
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	pools := storagetest.OpenWorkloadDB(t, admin, "bridge")
+	pools := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	broker, err := testinfra.LoadNATSFixture()
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ func newPublicProjectionFixture(t *testing.T, options publicProjectionOptions) *
 	t.Cleanup(hub.Close)
 	edgeFactory := options.publicEdge
 	if edgeFactory == nil {
-		edgeFactory = func(t *testing.T, pools *storagetest.WorkloadDB, objects blob.BlobStore, events func(*internaleventstream.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler) (string, string, string) {
+		edgeFactory = func(t *testing.T, pools *sql.DB, objects blob.BlobStore, events func(*internaleventstream.PostgreSQLReader, *auth.InternalPrincipalVerifier, string) http.Handler) (string, string, string) {
 			if objects == nil {
 				objects = blob.NewFakeBlobStore()
 			}
@@ -168,7 +168,7 @@ func newPublicProjectionFixture(t *testing.T, options publicProjectionOptions) *
 	binding, pod := id.New("bind_"), id.New("pod_")
 	seedBridgeAPIRuntimeBinding(t, admin, "default", h.session, binding, 1, pod)
 	f.scope = sessionfixture.BridgeAPIScope(h.session, h.thread(t), binding, 1, pod)
-	store := bridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(pools.DB))
+	store := bridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, pools, nil)))
 	store.RuntimeBindingTokenHMACKey = []byte("projection-test-binding-hmac-key-32")
 	endpoint := serveContentBridge(t, store, map[string]string{"projection-runtime-token": pod}, func(_ context.Context, method string, response any) error {
 		if method == bridgev1.AgentRuntimeBridgeService_WriteRequestEnd_FullMethodName && f.lostEnd.CompareAndSwap(true, false) {

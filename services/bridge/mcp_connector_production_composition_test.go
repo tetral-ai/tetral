@@ -22,6 +22,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -163,7 +164,7 @@ func TestPostgreSQLMCPConnectorExecutionLostACKAndLeaseTakeover(t *testing.T) {
 		cancelledToolUseEventID,
 		oauthSuccessToolUseEventID,
 		oauthFailureToolUseEventID,
-	) //nolint:gosec // fixed repository fixture and test-owned arguments.
+	) //nolint:gosec
 	command.Dir = gatewayRoot
 	command.Env = append(os.Environ(),
 		"TETRAL_TEST_DATABASE_URL="+storagetest.AdminDatabaseURL(t, admin),
@@ -494,17 +495,17 @@ func (a mcpCompositionBridgeAuthenticator) Authenticate(_ context.Context, token
 	switch token {
 	case "mcp-production-gateway-token":
 		return internalgrpcauth.Identity{
-			ServiceAccount: internalgrpcauth.ServiceAccount{Namespace: "tetral-system", Name: "mcp-connector"},
+			Role: roletoken.RoleMCPConnector,
 		}, nil
 	case "mcp-production-runtime-token":
 		return internalgrpcauth.Identity{
-			ServiceAccount:   internalgrpcauth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"},
-			KubernetesPodUID: a.runtimePodUID,
+			Role:      roletoken.RoleRuntime,
+			RuntimeID: a.runtimePodUID,
 		}, nil
 	case "mcp-production-wrong-runtime-token":
 		return internalgrpcauth.Identity{
-			ServiceAccount:   internalgrpcauth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"},
-			KubernetesPodUID: "pod_mcp_production_wrong",
+			Role:      roletoken.RoleRuntime,
+			RuntimeID: "pod_mcp_production_wrong",
 		}, nil
 	default:
 		return internalgrpcauth.Identity{}, status.Error(codes.Unauthenticated, "composition token rejected")

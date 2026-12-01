@@ -9,6 +9,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
@@ -29,7 +30,7 @@ func TestTerminalInputSettlementRestoresIdleCleanup(t *testing.T) {
 			if outcome == "delivery failure after consumed mail" {
 				seedAcceptedCleanupMail(f, true)
 			}
-			api := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))
+			api := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))
 			events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(api))
 			input := sessionevent.IncomingEvent{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "hello"}}}
 			if outcome == "idle interrupt" {
@@ -55,7 +56,7 @@ func TestTerminalInputSettlementRestoresIdleCleanup(t *testing.T) {
 				t.Fatalf("admission cleared timer = %t/%v", cleared, err)
 			}
 			if outcome == "idle interrupt" || cancelMessage {
-				bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "bridge", nil)))
+				bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil)))
 				bridgeStore.RuntimeBindingTokenHMACKey = []byte("idle-interrupt-cleanup-signing-key")
 				f.runner.Deliverer = jobrunner.RuntimeDirectDeliverer{Store: f.store, Sender: &committingInterruptRuntimeSender{recordingRuntimeCommandSender: f.sender, bridge: bridgeStore}}
 				f.deliverAll()
@@ -78,7 +79,7 @@ func TestTerminalInputSettlementRestoresIdleCleanup(t *testing.T) {
 				if _, err := f.store.PrepareRuntimeCommand(f.ctx, job); err != nil {
 					t.Fatal(err)
 				}
-				result := retryableExhaustionResultForBinding(binding.BindingID, 1, binding.PodUID)
+				result := retryableExhaustionResultForBinding(binding.BindingID, 1, binding.RuntimeID)
 				if outcome == "context load failure" {
 					result.Retryable = false
 					result.ErrorKind = "context_load_failed"
@@ -132,7 +133,7 @@ func TestTerminalInputSettlementRestoresIdleCleanup(t *testing.T) {
 				t.Fatalf("repeat settlement unchanged=%t/%v", unchanged, err)
 			}
 			f.exec(`UPDATE session_runtime_status SET cleanup_after=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND session_id=$1`, f.sessionID)
-			cleanup := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "cleanup", nil))
+			cleanup := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))
 			result, err := tetralcleanup.NewScheduler(cleanup, 10).RunSchedulingPhase(f.ctx)
 			if err != nil || result.Claimed != 1 {
 				t.Fatalf("cleanup scheduling = %+v/%v; want one claim", result, err)
@@ -185,7 +186,7 @@ func TestIdleCleanupSchedulingPreservesExistingOwnership(t *testing.T) {
 				f.exec(`UPDATE session_runtime_status SET cleanup_after=NULL,cleanup_job_id='cleanup_claimed',cleanup_enqueued_at=clock_timestamp(),cleanup_claimed_at=clock_timestamp() WHERE workspace_id='default' AND session_id=$1`, f.sessionID)
 			}
 			if state == "new message" {
-				events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))))
+				events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))))
 				if _, err := events.AppendClientEvents(f.ctx, workspace.DefaultID, f.sessionID, "new-input", sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "next"}}}}}); err != nil {
 					t.Fatal(err)
 				}
@@ -219,7 +220,7 @@ func seedAcceptedCleanupMail(f *inputRedeliveryFixture, consumed bool) {
 	f.exec(`INSERT INTO session_runtime_inbox
 		(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,status,binding_id,binding_generation,target_runtime_id,
 		 mail_delivery_id,mail_source_thread_id,mail_cause,created_at,updated_at,committed_at)
-		SELECT 'default',$1,$2,'agent_mail:previous','agent_mail','[]','accepted',binding_id,binding_generation,agent_runtime_pod_uid,
+		SELECT 'default',$1,$2,'agent_mail:previous','agent_mail','[]','accepted',binding_id,binding_generation,runtime_id,
 		'mail_previous',$2,'send_message',clock_timestamp(),clock_timestamp(),
 		CASE WHEN $3 THEN clock_timestamp() END FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, f.sessionID, f.mainID, consumed)
 }
@@ -252,7 +253,7 @@ func TestInterruptCancellationProcessesOnlySelectedEvents(t *testing.T) {
 			f := newInputRedeliveryFixture(t, "sesn_interrupt_event_settlement")
 			f.bind("bind_interrupt_event_settlement")
 			setInputSessionIdle(t, f)
-			events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))))
+			events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))))
 			appendEvent := func(key string, event sessionevent.IncomingEvent) string {
 				t.Helper()
 				result, err := events.AppendClientEvents(f.ctx, workspace.DefaultID, f.sessionID, key, sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{event}})
@@ -276,7 +277,7 @@ func TestInterruptCancellationProcessesOnlySelectedEvents(t *testing.T) {
 			if err != nil || job.InputKind != "interrupt_control" {
 				t.Fatalf("interrupt job = %+v/%v", job, err)
 			}
-			bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "bridge", nil)))
+			bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil)))
 			bridgeStore.RuntimeBindingTokenHMACKey = []byte("interrupt-events-signing-key")
 			sender := &committingInterruptRuntimeSender{recordingRuntimeCommandSender: f.sender, bridge: bridgeStore}
 			direct := jobrunner.RuntimeDirectDeliverer{Store: f.store, Sender: sender}
@@ -296,7 +297,7 @@ func TestInterruptCancellationProcessesOnlySelectedEvents(t *testing.T) {
 			}
 			for _, request := range sender.requests {
 				if interrupt, ok := request.(*agentruntimev1.InterruptRequest); ok {
-					if _, err := sender.Interrupt(f.ctx, jobrunner.RuntimePodTarget{}, interrupt); err != nil {
+					if _, err := sender.Interrupt(f.ctx, jobrunner.RuntimeTarget{}, interrupt); err != nil {
 						t.Fatal(err)
 					}
 					break
@@ -310,7 +311,7 @@ func TestInterruptCancellationProcessesOnlySelectedEvents(t *testing.T) {
 
 func TestFirstIdleCleanupWaitsForOpenInput(t *testing.T) {
 	f := newInputRedeliveryFixture(t, "sesn_fresh_cleanup_open_input")
-	events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))))
+	events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))))
 	if _, err := events.AppendClientEvents(f.ctx, workspace.DefaultID, f.sessionID, "open-input", sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "pending"}}}}}); err != nil {
 		t.Fatal(err)
 	}

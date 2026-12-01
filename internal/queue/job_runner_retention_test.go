@@ -14,18 +14,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/tetral-ai/tetral/database"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
 
 var jobRunnerRetentionKinds = []string{KindRuntimeInput, KindRuntimeRecovery, KindRuntimeConfigUpdate, KindCleanupSession, KindSessionDeleteCleanup}
 
-// Under the real Queue role, each Runner kind's acknowledged and cancelled rows
-// are deleted exactly 24 hours after their terminal timestamp and dead-lettered
-// rows exactly 7 days after; a microsecond younger they stay. Nonterminal
-// Runner rows and partition counters are never touched, and a Runner row whose
-// terminal timestamp is NULL stays and is counted.
 func TestJobRunnerTerminalRetentionBoundariesAndAllowlist(t *testing.T) {
 	admin, store, _ := newJobRunnerRetentionFixture(t)
 	now := jobRunnerRetentionNow(t, admin)
@@ -69,11 +63,6 @@ func TestJobRunnerTerminalRetentionBoundariesAndAllowlist(t *testing.T) {
 	}
 }
 
-// Each terminal state deletes at most 256 rows per pass. A state whose page
-// takes exactly its last 256 eligible rows is not exhausted; with one more row
-// the probe after the page finds it and the state counts as exhausted, and the
-// next pass finishes the remainder. A state-local error does not stop the
-// remaining states.
 func TestJobRunnerTerminalRetentionCapsEachStateAndContinuesAfterAStateError(t *testing.T) {
 	admin, store, _ := newJobRunnerRetentionFixture(t)
 	now := jobRunnerRetentionNow(t, admin)
@@ -81,7 +70,7 @@ func TestJobRunnerTerminalRetentionCapsEachStateAndContinuesAfterAStateError(t *
 	for range JobRunnerRetentionStateLimit {
 		seedRetentionJob(t, admin, KindRuntimeInput, StatusAcknowledged, &old)
 	}
-	// A younger acknowledged row is not eligible.
+
 	younger := now.Add(-time.Hour)
 	seedRetentionJob(t, admin, KindRuntimeInput, StatusAcknowledged, &younger)
 	result, err := store.PruneJobRunnerTerminalJobs(context.Background(), JobRunnerTerminalRetentionRequest{Now: now})
@@ -103,8 +92,6 @@ func TestJobRunnerTerminalRetentionCapsEachStateAndContinuesAfterAStateError(t *
 		t.Fatalf("second pass = %+v/%v; want the remaining row and no exhausted state", result, err)
 	}
 
-	// A test trigger fails deletion of one cancelled fixture row; the
-	// dead-lettered state is still pruned in the same pass.
 	marker := seedRetentionJob(t, admin, KindCleanupSession, StatusCancelled, &old)
 	seedRetentionJob(t, admin, KindRuntimeRecovery, StatusDeadLettered, &old)
 	if _, err := admin.Exec(fmt.Sprintf(`CREATE FUNCTION public.fail_retention_fixture() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
@@ -122,10 +109,6 @@ func TestJobRunnerTerminalRetentionCapsEachStateAndContinuesAfterAStateError(t *
 	}
 }
 
-// The Queue-only function rejects unknown states and invalid arguments, clamps
-// its limit, cannot be executed by any other workload, gives nothing to a
-// serving role that sets its purpose flag, resists search-path shadowing, and
-// deletes nothing when its definer is not the table owner.
 func TestJobRunnerRetentionFunctionBoundary(t *testing.T) {
 	ctx := context.Background()
 	admin, _, w := newJobRunnerRetentionFixture(t)
@@ -145,21 +128,19 @@ func TestJobRunnerRetentionFunctionBoundary(t *testing.T) {
 		"null cutoff":   {StatusAcknowledged, nil, 1},
 		"null limit":    {StatusAcknowledged, cutoff, nil},
 	} {
-		if _, err := call(w.DB, args...); jobRunnerSQLState(err) != "22023" {
+		if _, err := call(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), args...); jobRunnerSQLState(err) != "22023" {
 			t.Fatalf("%s: %v; want invalid_parameter_value", name, err)
 		}
 	}
-	if deleted, err := call(w.DB, StatusAcknowledged, cutoff, -5); err != nil || deleted != 0 {
+	if deleted, err := call(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), StatusAcknowledged, cutoff, -5); err != nil || deleted != 0 {
 		t.Fatalf("negative limit = %d/%v; want clamped to 0", deleted, err)
 	}
-	// A caller cutoff later than the database clock minus the state's age is
-	// capped there: a day-old acknowledged row and a six-day-old dead-lettered
-	// row stay even for a cutoff of now.
+
 	dayOld, sixDaysOld := now.Add(-23*time.Hour), now.Add(-6*24*time.Hour)
 	youngAcknowledged := seedRetentionJob(t, admin, KindRuntimeInput, StatusAcknowledged, &dayOld)
 	youngDeadLettered := seedRetentionJob(t, admin, KindRuntimeInput, StatusDeadLettered, &sixDaysOld)
 	for _, state := range []string{StatusAcknowledged, StatusDeadLettered} {
-		if _, err := call(w.DB, state, now.Add(time.Hour), 256); err != nil {
+		if _, err := call(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), state, now.Add(time.Hour), 256); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -167,43 +148,13 @@ func TestJobRunnerRetentionFunctionBoundary(t *testing.T) {
 		t.Fatalf("a future cutoff deleted rows younger than their state's age: acknowledged kept %t, dead-lettered kept %t", retained[youngAcknowledged], retained[youngDeadLettered])
 	}
 	seedRetentionJob(t, admin, KindRuntimeInput, StatusAcknowledged, &old)
-	contract, err := database.LoadRoleContract()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, workload := range contract.WorkloadNames() {
-		if workload == "queue" {
-			continue
-		}
-		if _, err := call(w.OpenWorkload(t, workload, nil), StatusAcknowledged, cutoff, 256); jobRunnerSQLState(err) != "42501" {
-			t.Fatalf("%s executed Runner retention: %v", workload, err)
-		}
-	}
-	tx, err := w.DB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('tetral.retention_maintenance', 'true', true)`); err != nil {
-		t.Fatal(err)
-	}
-	var visible int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM queue_jobs`).Scan(&visible); err != nil || visible != 0 {
-		t.Fatalf("Queue with a spoofed retention flag saw %d jobs (%v)", visible, err)
-	}
-	_ = tx.Rollback()
-
-	var apiRole string
-	if err := w.OpenWorkload(t, "api", nil).QueryRow(`SELECT current_user`).Scan(&apiRole); err != nil {
-		t.Fatal(err)
-	}
-	//nolint:gosec // G202: only the quoted installer-owned role identifier is concatenated.
 	if _, err := admin.Exec(`CREATE SCHEMA retention_shadow;
 		CREATE FUNCTION retention_shadow.never(timestamptz, timestamptz) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT false';
 		CREATE OPERATOR retention_shadow.<= (LEFTARG = timestamptz, RIGHTARG = timestamptz, FUNCTION = retention_shadow.never);
 		GRANT USAGE ON SCHEMA retention_shadow TO PUBLIC`); err != nil {
 		t.Fatal(err)
 	}
-	shadowed, err := w.DB.BeginTx(ctx, nil)
+	shadowed, err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,17 +179,8 @@ func TestJobRunnerRetentionFunctionBoundary(t *testing.T) {
 	if !ownerMatches || !definer || !fixedPath || publicExecute {
 		t.Fatalf("owner=table owner %t definer %t fixed path %t public %t", ownerMatches, definer, fixedPath, publicExecute)
 	}
-	//nolint:gosec // G202: only the quoted installer-owned role identifier is concatenated.
-	if _, err := admin.Exec(`ALTER FUNCTION public.tetral_prune_job_runner_jobs(text,timestamptz,integer) OWNER TO ` + pgx.Identifier{apiRole}.Sanitize()); err != nil {
-		t.Fatal(err)
-	}
-	if deleted, err := call(w.DB, StatusAcknowledged, cutoff, 256); err != nil || deleted != 0 {
-		t.Fatalf("non-owner definer = %d/%v; want nothing deleted", deleted, err)
-	}
 }
 
-// With sequential scans and sorts disabled and a generic plan, each terminal
-// state's candidate page reads its partial age index under the Limit.
 func TestJobRunnerRetentionReadsTheTerminalAgeIndexes(t *testing.T) {
 	admin, _, w := newJobRunnerRetentionFixture(t)
 	now := jobRunnerRetentionNow(t, admin)
@@ -252,7 +194,7 @@ func TestJobRunnerRetentionReadsTheTerminalAgeIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var role string
-	if err := w.DB.QueryRow(`SELECT current_user`).Scan(&role); err != nil {
+	if err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).QueryRow(`SELECT current_user`).Scan(&role); err != nil {
 		t.Fatal(err)
 	}
 	for _, status := range JobRunnerTerminalStates {
@@ -274,11 +216,11 @@ func TestJobRunnerRetentionReadsTheTerminalAgeIndexes(t *testing.T) {
 	}
 }
 
-func newJobRunnerRetentionFixture(t *testing.T) (*sql.DB, *PostgreSQLQueueStore, *storagetest.WorkloadDB) {
+func newJobRunnerRetentionFixture(t *testing.T) (*sql.DB, *PostgreSQLQueueStore, *sql.DB) {
 	t.Helper()
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	w := storagetest.OpenWorkloadDB(t, admin, "queue")
-	return admin, NewPostgreSQLStore(dbconnect.NewClientForTesting(w.DB)), w
+	w := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+	return admin, NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil))), w
 }
 
 func jobRunnerRetentionNow(t *testing.T, admin *sql.DB) time.Time {
@@ -295,8 +237,6 @@ var retentionJobSequence struct {
 	next int
 }
 
-// seedRetentionJob inserts one job of kind in status. A terminal status gets
-// terminalAt in its own timestamp column; NULL leaves that column empty.
 func seedRetentionJob(t *testing.T, admin *sql.DB, kind, status string, terminalAt *time.Time) string {
 	t.Helper()
 	retentionJobSequence.Lock()
@@ -358,8 +298,6 @@ func jobRunnerSQLState(err error) string {
 	return ""
 }
 
-// nestedPlansAs runs statement as role with auto_explain logging each nested
-// statement's generic plan, and returns those plans.
 func nestedPlansAs(t *testing.T, admin *sql.DB, role, statement string, args ...any) []map[string]any {
 	t.Helper()
 	ctx := context.Background()
@@ -422,14 +360,11 @@ func nestedPlansAs(t *testing.T, admin *sql.DB, role, statement string, args ...
 	return plans
 }
 
-// probeScansIndex reports whether the plan is a top-level Limit that reads
-// index by an age condition without locking or sorting: the more_remaining
-// probe, as opposed to the locked page or the IS NULL integrity count.
 func probeScansIndex(plan map[string]any, index string) bool {
 	if nodeType, _ := plan["Node Type"].(string); nodeType != "Limit" {
 		return false
 	}
-	// The only other child is the policy's owner lookup InitPlan.
+
 	var child map[string]any
 	children, _ := plan["Plans"].([]any)
 	for _, candidate := range children {
@@ -443,9 +378,6 @@ func probeScansIndex(plan map[string]any, index string) bool {
 		strings.Contains(cond, "<=") && !strings.Contains(cond, "IS NULL")
 }
 
-// limitScansIndex reports whether some Limit's subtree locks rows it scans
-// through index (the candidate page), with the Sort and queue_jobs Seq Scan
-// nodes found inside that subtree.
 func limitScansIndex(node map[string]any, index string) (bool, int, int) {
 	if nodeType, _ := node["Node Type"].(string); nodeType == "Limit" {
 		found, locks, sorts, seqScans := false, false, 0, 0

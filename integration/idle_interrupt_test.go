@@ -5,6 +5,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
 )
@@ -20,7 +21,7 @@ func TestIdleInterruptDoesNotPlaceRuntime(t *testing.T) {
 			if cleaned {
 				f.bind("bind_before_cleanup")
 				setInputSessionIdle(t, f)
-				cleanup := dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "cleanup", nil))
+				cleanup := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))
 				result, err := tetralcleanup.NewScheduler(cleanup, 10).RunSchedulingPhase(f.ctx)
 				if err != nil || result.Claimed != 1 {
 					t.Fatalf("schedule idle cleanup = %+v/%v", result, err)
@@ -28,7 +29,7 @@ func TestIdleInterruptDoesNotPlaceRuntime(t *testing.T) {
 				f.deliverAll()
 				f.sender.requests = nil
 			}
-			events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "api", nil))))
+			events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil))))
 			appended, err := events.AppendClientEvents(f.ctx, workspace.DefaultID, f.sessionID, "idle-interrupt", sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{Type: sessionevent.EventTypeUserInterrupt}}})
 			if err != nil {
 				t.Fatal(err)

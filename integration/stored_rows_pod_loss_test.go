@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -32,18 +31,11 @@ func (s *rowsSession) repairThePod() {
 	}
 }
 
-func (s *rowsSession) runTheRepair() jobrunner.RuntimePodLossRepairRun {
+func (s *rowsSession) runTheRepair() retirementRun {
 	s.t.Helper()
-	clock, resolver := s.runner.Clock, s.runner.TargetResolver
-	now := time.Now().UTC()
-	s.runner.Clock = func() time.Time { return now }
-	s.runner.TargetResolver = jobrunner.KubernetesRuntimeTargetResolver{GetPod: fixtureConfirmedMissingRuntimePod, Snapshot: func() kubernetes.BindingVisibilitySnapshot {
-		return kubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
-	}}
-	run := jobrunner.NewRuntimePodLossRepair(s.runner, nil, nil).RepairRun(s.ctx)
-	s.runner.Clock, s.runner.TargetResolver = clock, resolver
+	run := loseRuntime(s.ctx, s.runner, s.podUID)
 	if err := run.Err(); err != nil {
-		s.t.Fatalf("pod-loss repair: %v", err)
+		s.t.Fatalf("the Runtime's retirement: %v", err)
 	}
 	return run
 }
@@ -106,7 +98,7 @@ func TestAStoredInterruptEndsOnlyTheRunItInterrupted(t *testing.T) {
 	if row.Status != "rescheduling" || !row.RunID.Valid || row.RunInterrupted || row.Attempts != "1/0" || !row.RetryAt {
 		t.Fatalf("the thread after the second repair = %+v; want the new run rescheduled with one attempt", row)
 	}
-	if state := s.requestRow("mreq_second"); state != "failed/runtime_pod_lost" {
+	if state := s.requestRow("mreq_second"); state != "failed/runtime_lost" {
 		t.Fatalf("the new run's request after the second repair = %s; want failed by the loss", state)
 	}
 	if state := s.requestRow("mreq_first"); state != "interrupted/" {
@@ -247,7 +239,7 @@ func TestAPodLossReleasesAnIdleSessionAndRecoversOnlyAThreadThatOwesWork(t *test
 			bindings := s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`)
 			statusHeld := s.count(`SELECT count(*) FROM session_runtime_status WHERE workspace_id='default' AND session_id=$1
 				AND (binding_id IS NOT NULL OR binding_generation IS NOT NULL OR cleanup_after IS NOT NULL)`)
-			if run.Candidates != 1 || run.Repaired != 1 || bindings != 0 || statusHeld != 0 {
+			if run.Repaired != 1 || bindings != 0 || statusHeld != 0 {
 				t.Fatalf("the repair = %+v with %d bindings and %d held status rows; want the Session released", run, bindings, statusHeld)
 			}
 			jobs := s.recoveryJobs(s.mainID)

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	grpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/workload"
 
 	"google.golang.org/grpc"
@@ -18,9 +18,12 @@ import (
 
 func TestRunGRPCWorkloadMetricsIncludeDatabaseStats(t *testing.T) {
 	checkedMetrics := false
-	err := RunGRPCWorkload(context.Background(), grpcWorkloadEnv{
-		"TETRAL_INTERNAL_GRPC_AUDIENCE":            grpcauth.Audience,
-		"TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS": "tetral/runtime",
+	public, _, err := roletoken.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = RunGRPCWorkload(context.Background(), grpcWorkloadEnv{
+		roletoken.EnvPublicKey: roletoken.EncodePublicKey(public),
 	}, GRPCWorkloadParams{
 		ServiceName:       "bridge",
 		HTTPListenEnvKey:  "TEST_HTTP_ADDR",
@@ -32,9 +35,6 @@ func TestRunGRPCWorkloadMetricsIncludeDatabaseStats(t *testing.T) {
 		DBStatsProvider:   grpcWorkloadDBStatsProvider{stats: sql.DBStats{OpenConnections: 4}},
 		Listen: func(string, string) (net.Listener, error) {
 			return net.Listen("tcp", "127.0.0.1:0")
-		},
-		NewAuthenticator: func(grpcauth.Config) (Authenticator, error) {
-			return grpcWorkloadAuthenticator{}, nil
 		},
 		RunInternalGRPC: func(ctx context.Context, cfg Config) error {
 			if cfg.CancelJoinTimeout != 73*time.Millisecond {
@@ -82,12 +82,6 @@ type grpcWorkloadDBStatsProvider struct {
 
 func (p grpcWorkloadDBStatsProvider) Stats() sql.DBStats { return p.stats }
 
-type grpcWorkloadAuthenticator struct{}
-
-func (grpcWorkloadAuthenticator) Authenticate(context.Context, string) (grpcauth.Identity, error) {
-	return grpcauth.Identity{ServiceAccount: grpcauth.ServiceAccount{Namespace: "tetral", Name: "runtime"}}, nil
-}
-
 func TestRunGRPCWorkloadJoinsCancelledServer(t *testing.T) {
 	for _, beforeServing := range []bool{true, false} {
 		name := "after_serving"
@@ -104,12 +98,10 @@ func TestRunGRPCWorkloadJoinsCancelledServer(t *testing.T) {
 			defer func() { cancel(); close(release); <-done }()
 			go func() {
 				done <- RunGRPCWorkload(ctx, grpcWorkloadEnv{
-					"TETRAL_INTERNAL_GRPC_AUDIENCE":            grpcauth.Audience,
-					"TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS": "tetral/runtime",
+					roletoken.EnvPublicKey: testRolePublicKey(t),
 				}, GRPCWorkloadParams{
 					ServiceName: "bridge", HTTPListenDefault: "127.0.0.1:0", GRPCListenDefault: "127.0.0.1:0",
-					ShutdownTimeout:  5 * time.Millisecond,
-					NewAuthenticator: func(grpcauth.Config) (Authenticator, error) { return grpcWorkloadAuthenticator{}, nil },
+					ShutdownTimeout: 5 * time.Millisecond,
 					RunInternalGRPC: func(ctx context.Context, cfg Config) error {
 						if !beforeServing {
 							cfg.OnServing()
@@ -142,4 +134,13 @@ func TestRunGRPCWorkloadJoinsCancelledServer(t *testing.T) {
 			}
 		})
 	}
+}
+
+func testRolePublicKey(t *testing.T) string {
+	t.Helper()
+	public, _, err := roletoken.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return roletoken.EncodePublicKey(public)
 }

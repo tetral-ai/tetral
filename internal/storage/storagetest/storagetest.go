@@ -177,7 +177,11 @@ func OpenRuntimeRoleDBWithTracer(t testing.TB, source *sql.DB, tracer pgx.QueryT
 		_ = db.Close()
 		t.Fatal("storagetest: open traced runtime-role database")
 	}
-	t.Cleanup(func() { _ = db.Close() })
+	registerHandle(db, handle)
+	t.Cleanup(func() {
+		unregisterHandle(db)
+		_ = db.Close()
+	})
 	return db
 }
 
@@ -1320,4 +1324,35 @@ func (d databaseFailure) suffix() string {
 		result += " sqlstate=" + d.sqlstate
 	}
 	return result + ")"
+}
+
+func SeedWorkspace(ctx context.Context, db *sql.DB, id workspace.ID, name string) (bool, error) {
+	result, err := db.ExecContext(ctx, `INSERT INTO workspaces (id, type, name, created_at) VALUES ($1, 'workspace', $2, now()) ON CONFLICT (id) DO NOTHING`, id, name)
+	if err != nil {
+		return false, err
+	}
+	rows, err := result.RowsAffected()
+	return rows == 1, err
+}
+
+func RequirePrivilege(t testing.TB, admin *sql.DB, table, privilege string, operation func() error) {
+	t.Helper()
+	var owner string
+	if err := admin.QueryRow(`SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = to_regclass('public.' || quote_ident($1))`, table).Scan(&owner); err != nil {
+		t.Fatalf("the owner of %s: %v", table, err)
+	}
+	target, grantee := pgx.Identifier{"public", table}.Sanitize(), pgx.Identifier{owner}.Sanitize()
+	if _, err := admin.Exec("REVOKE " + privilege + " ON TABLE " + target + " FROM " + grantee); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if _, err := admin.Exec("GRANT " + privilege + " ON TABLE " + target + " TO " + grantee); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	err := operation()
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+		t.Fatalf("the operation without %s on %s: want SQLSTATE 42501, got %v", privilege, table, err)
+	}
 }

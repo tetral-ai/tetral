@@ -22,6 +22,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	bridge "github.com/tetral-ai/tetral/services/bridge"
@@ -109,7 +110,7 @@ func serveReplicaAttachmentBridge(t *testing.T, store bridge.BridgeAPIStore, rep
 		if values := md.Get("authorization"); len(values) != 1 || values[0] != "Bearer replica-provider" {
 			return nil, status.Error(codes.Unauthenticated, "fixture TokenReview denied")
 		}
-		identity := auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "tetral-system", Name: "provider-gateway"}}
+		identity := auth.Identity{Role: roletoken.RoleProviderGateway}
 		if err := bridge.BridgeAPIMethodAuthorizer(identity, info.FullMethod); err != nil {
 			return nil, err
 		}

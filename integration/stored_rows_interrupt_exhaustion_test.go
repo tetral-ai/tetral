@@ -23,7 +23,7 @@ type interruptCommittingRuntime struct {
 	committed  bool
 }
 
-func (r *interruptCommittingRuntime) Interrupt(ctx context.Context, target jobrunner.RuntimePodTarget, request *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error) {
+func (r *interruptCommittingRuntime) Interrupt(ctx context.Context, target jobrunner.RuntimeTarget, request *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error) {
 	r.deliveries++
 	if r.deliveries == r.commitOn {
 		lease := request.GetInterruptLeaseRef()

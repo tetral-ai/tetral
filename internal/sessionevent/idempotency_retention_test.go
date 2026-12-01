@@ -17,13 +17,10 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// An admission without an Idempotency-Key header never reads or writes the
-// receipt table, so two identical requests are two admissions. A supplied key
-// on the same traced pool does reach the table, proving the trace observes it.
 func TestAppendWithoutIdempotencyKeyReadsAndWritesNoReceipt(t *testing.T) {
 	fixture := newIdempotencyRetentionFixture(t)
 	tracer := &statementRecorder{}
-	service := newSessionEventServiceForTest(fixture.workload.OpenWorkload(t, "api", tracer))
+	service := newSessionEventServiceForTest(storagetest.OpenRuntimeRoleDBWithTracer(t, fixture.workload, tracer))
 	sessionID := fixture.seedSession(t, "sesn_no_idempotency_key")
 
 	for range 2 {
@@ -51,15 +48,10 @@ func TestAppendWithoutIdempotencyKeyReadsAndWritesNoReceipt(t *testing.T) {
 	assertSessionEventIdempotencyRowCount(t, fixture.admin, sessionID, 1)
 }
 
-// A receipt is live precisely while the admission time is before created_at
-// plus 24 hours. A live replay returns the stored response without moving the
-// receipt's timestamps; an expired receipt, still present because retention
-// has not run, no longer deduplicates or conflicts and is replaced with
-// created_at = updated_at = the database admission time, not the service clock.
 func TestIdempotencyReceiptExpiresAtTheDatabaseAdmissionTime(t *testing.T) {
 	fixture := newIdempotencyRetentionFixture(t)
 	serviceClock := time.Date(2026, 6, 9, 10, 0, 0, 0, time.UTC)
-	service := newSessionEventServiceForTest(fixture.workload.DB, WithClock(func() time.Time { return serviceClock }))
+	service := newSessionEventServiceForTest(storagetest.OpenRuntimeRoleDBWithTracer(t, fixture.workload, nil), WithClock(func() time.Time { return serviceClock }))
 	sessionID := fixture.seedSession(t, "sesn_receipt_expiry")
 	const key = "idem_receipt_expiry"
 
@@ -101,12 +93,9 @@ func TestIdempotencyReceiptExpiresAtTheDatabaseAdmissionTime(t *testing.T) {
 	}
 }
 
-// The admission time is read after the receipt lock is granted. A receipt
-// that the lock holder ages to expiry while the admission waits is expired for
-// that admission.
 func TestIdempotencyAdmissionTimeIsReadAfterTheReceiptLockWait(t *testing.T) {
 	fixture := newIdempotencyRetentionFixture(t)
-	service := newSessionEventServiceForTest(fixture.workload.DB)
+	service := newSessionEventServiceForTest(storagetest.OpenRuntimeRoleDBWithTracer(t, fixture.workload, nil))
 	sessionID := fixture.seedSession(t, "sesn_receipt_lock_wait")
 	const key = "idem_receipt_lock_wait"
 	first, err := service.AppendClientEvents(context.Background(), workspace.DefaultID, sessionID, key, messageAppendRequest("first"))
@@ -127,10 +116,7 @@ func TestIdempotencyAdmissionTimeIsReadAfterTheReceiptLockWait(t *testing.T) {
 		done <- appendOutcomeForTest{result: result, err: err}
 	}()
 	waitForStatementLockWait(t, fixture.admin, "session_event_idempotency_keys")
-	// While the admission waits, the holder ages the receipt to exactly 24
-	// hours before the holder's own clock and commits. Any admission clock
-	// read after the lock is later, so the receipt is expired; a clock read
-	// before the lock wait would still see it live and replay.
+
 	if _, err := holder.Exec(`UPDATE session_event_idempotency_keys k SET created_at = aged.at, updated_at = aged.at
 		FROM (SELECT clock_timestamp() - interval '24 hours' AS at) aged WHERE k.session_id = $1`, sessionID); err != nil {
 		t.Fatal(err)
@@ -144,17 +130,15 @@ func TestIdempotencyAdmissionTimeIsReadAfterTheReceiptLockWait(t *testing.T) {
 	}
 }
 
-// Replacing an expired receipt is part of the admission transaction: a failed
-// admission restores the expired receipt and writes no event.
 func TestExpiredReceiptReplacementRollsBackWithItsAdmission(t *testing.T) {
 	fixture := newIdempotencyRetentionFixture(t)
 	sessionID := fixture.seedSession(t, "sesn_receipt_rollback")
 	const key = "idem_receipt_rollback"
-	if _, err := newSessionEventServiceForTest(fixture.workload.DB).AppendClientEvents(context.Background(), workspace.DefaultID, sessionID, key, messageAppendRequest("first")); err != nil {
+	if _, err := newSessionEventServiceForTest(storagetest.OpenRuntimeRoleDBWithTracer(t, fixture.workload, nil)).AppendClientEvents(context.Background(), workspace.DefaultID, sessionID, key, messageAppendRequest("first")); err != nil {
 		t.Fatal(err)
 	}
 	expired := fixture.ageReceipt(t, sessionID, "interval '25 hours'")
-	store := NewPostgreSQLStore(dbconnect.NewClientForTesting(fixture.workload.DB))
+	store := NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, fixture.workload, nil)))
 	store.beforeIdempotencyInsert = func() error { return errors.New("injected receipt failure") }
 	if _, err := NewService(store).AppendClientEvents(context.Background(), workspace.DefaultID, sessionID, key, messageAppendRequest("second")); err == nil {
 		t.Fatal("admission succeeded despite the injected receipt failure")
@@ -167,14 +151,10 @@ func TestExpiredReceiptReplacementRollsBackWithItsAdmission(t *testing.T) {
 	}
 }
 
-// Receipt replacement and Cleanup's receipt retention serialize on the receipt
-// row. When the pruner holds it first, admission waits, then finds no receipt
-// and admits anew. When admission holds it first, the pruner skips it, and the
-// replacement's new timestamp keeps it out of later pruning.
 func TestIdempotencyReplacementAndRetentionInEitherOrder(t *testing.T) {
 	t.Run("PrunerFirst", func(t *testing.T) {
 		fixture := newIdempotencyRetentionFixture(t)
-		service := newSessionEventServiceForTest(fixture.workload.DB)
+		service := newSessionEventServiceForTest(storagetest.OpenRuntimeRoleDBWithTracer(t, fixture.workload, nil))
 		sessionID := fixture.seedSession(t, "sesn_receipt_pruner_first")
 		const key = "idem_pruner_first"
 		first, err := service.AppendClientEvents(context.Background(), workspace.DefaultID, sessionID, key, messageAppendRequest("first"))
@@ -214,11 +194,11 @@ func TestIdempotencyReplacementAndRetentionInEitherOrder(t *testing.T) {
 		fixture := newIdempotencyRetentionFixture(t)
 		sessionID := fixture.seedSession(t, "sesn_receipt_replacement_first")
 		const key = "idem_replacement_first"
-		if _, err := newSessionEventServiceForTest(fixture.workload.DB).AppendClientEvents(context.Background(), workspace.DefaultID, sessionID, key, messageAppendRequest("first")); err != nil {
+		if _, err := newSessionEventServiceForTest(storagetest.OpenRuntimeRoleDBWithTracer(t, fixture.workload, nil)).AppendClientEvents(context.Background(), workspace.DefaultID, sessionID, key, messageAppendRequest("first")); err != nil {
 			t.Fatal(err)
 		}
 		fixture.ageReceipt(t, sessionID, "interval '25 hours'")
-		store := NewPostgreSQLStore(dbconnect.NewClientForTesting(fixture.workload.DB))
+		store := NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, fixture.workload, nil)))
 		entered, release := make(chan struct{}), make(chan struct{})
 		store.beforeIdempotencyInsert = func() error {
 			close(entered)
@@ -253,7 +233,7 @@ func TestIdempotencyReplacementAndRetentionInEitherOrder(t *testing.T) {
 
 type idempotencyRetentionFixture struct {
 	admin    *sql.DB
-	workload *storagetest.WorkloadDB
+	workload *sql.DB
 	cleanup  *sql.DB
 }
 
@@ -263,8 +243,8 @@ func newIdempotencyRetentionFixture(t *testing.T) idempotencyRetentionFixture {
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
 	}
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	workload := storagetest.OpenWorkloadDB(t, admin, "api")
-	return idempotencyRetentionFixture{admin: admin, workload: workload, cleanup: workload.OpenWorkload(t, "cleanup", nil)}
+	workload := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+	return idempotencyRetentionFixture{admin: admin, workload: workload, cleanup: storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil)}
 }
 
 func (f idempotencyRetentionFixture) seedSession(t *testing.T, sessionID string) string {
@@ -274,12 +254,10 @@ func (f idempotencyRetentionFixture) seedSession(t *testing.T, sessionID string)
 	return sessionID
 }
 
-// ageReceipt moves the Session's only receipt to the database clock minus age
-// and returns the stored timestamp.
 func (f idempotencyRetentionFixture) ageReceipt(t *testing.T, sessionID, age string) time.Time {
 	t.Helper()
 	var createdAt time.Time
-	//nolint:gosec // G202: age is a fixed interval literal from the test.
+	//nolint:gosec
 	if err := f.admin.QueryRow(`UPDATE session_event_idempotency_keys k SET created_at = aged.at, updated_at = aged.at
 		FROM (SELECT clock_timestamp() - `+age+` AS at) aged WHERE k.session_id = $1 RETURNING k.created_at`, sessionID).Scan(&createdAt); err != nil {
 		t.Fatalf("age receipt: %v", err)
@@ -341,8 +319,6 @@ func dbTimeExpression(t *testing.T, db *sql.DB, expression string) time.Time {
 	return value
 }
 
-// waitForStatementLockWait blocks until another backend of this database whose
-// current statement mentions fragment waits on a lock.
 func waitForStatementLockWait(t *testing.T, admin *sql.DB, fragment string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

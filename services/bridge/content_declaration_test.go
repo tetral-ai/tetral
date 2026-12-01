@@ -27,7 +27,7 @@ import (
 
 type contentDeclarationFixture struct {
 	admin    *sql.DB
-	workload *storagetest.WorkloadDB
+	workload *sql.DB
 	store    *PostgreSQLBridgeAPIStore
 	scope    *bridgev1.RuntimeScope
 	ctx      context.Context
@@ -39,8 +39,8 @@ func newContentDeclarationFixture(t *testing.T) contentDeclarationFixture {
 		t.Fatal("content declaration requires its declared PostgreSQL dependency")
 	}
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	workload := storagetest.OpenWorkloadDB(t, admin, "bridge")
-	fixture := seedContentDeclarationScope(t, admin, workload.DB, "default")
+	workload := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+	fixture := seedContentDeclarationScope(t, admin, storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil), "default")
 	fixture.workload = workload
 	return fixture
 }
@@ -205,7 +205,7 @@ func TestPostgreSQLContentWriteAuthorization(t *testing.T) {
 					ctx = metadata.AppendToOutgoingContext(f.ctx, "authorization", "Bearer sandbox-production-wrong-pod-token")
 					wantStale = true
 				case "cross-workspace-collision":
-					other := seedContentDeclarationScope(t, f.admin, f.workload.OpenWorkload(t, "bridge", nil), "workspace_content_foreign")
+					other := seedContentDeclarationScope(t, f.admin, storagetest.OpenRuntimeRoleDBWithTracer(t, f.workload, nil), "workspace_content_foreign")
 					other.start(t)
 					if _, err := other.store.WriteEvent(other.ctx, other.request(eventType, "foreign-write", request.GetPreallocatedEventId())); err != nil {
 						t.Fatal(err)
@@ -275,7 +275,7 @@ func TestPostgreSQLContentWriteReplay(t *testing.T) {
 				request := f.request(eventType, "write", "evt_00000000000000000000000000000001")
 				loss := &contentResponseLossServer{BridgeAPIServer: NewBridgeAPIServer(f.store), drop: true}
 				first, _ := startSandboxProductionBoundaryBridgeClient(t, loss, f.scope.Binding.TargetRuntimeId)
-				secondStore := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(f.workload.OpenWorkload(t, "bridge", nil)))
+				secondStore := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workload, nil)))
 				second, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(secondStore), f.scope.Binding.TargetRuntimeId)
 				ctx := metadata.AppendToOutgoingContext(f.ctx, "authorization", "Bearer sandbox-production-runtime-token")
 				if _, err := first.WriteEvent(ctx, request); status.Code(err) != codes.Unavailable {

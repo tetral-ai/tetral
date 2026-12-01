@@ -32,8 +32,8 @@ func TestSessionDeleteCleanupReleasesOnlyUnsharedAttachmentBytes(t *testing.T) {
 		sessionfixture.SeedBridgeAPISession(t, admin, "default", session, "thr_"+session)
 	}
 	blobs := cleanupMinIO(t)
-	roles := storagetest.OpenWorkloadDB(t, admin, "job_runner")
-	writer := dbconnect.NewClientForTesting(roles.OpenWorkload(t, "api", nil))
+	roles := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+	writer := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil))
 	upload := func(data string) imagestore.Uploaded {
 		t.Helper()
 		upload, err := imagestore.Upload(context.Background(), writer, blobs, workspace.DefaultID, "image/png", []byte(data))
@@ -53,9 +53,9 @@ func TestSessionDeleteCleanupReleasesOnlyUnsharedAttachmentBytes(t *testing.T) {
 	}
 	upload("uploaded again")
 
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(roles.DB), admin, 9090)
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil)))
 	store.AttachmentBlobStore = blobs
-	if err := session.NewPostgreSQLSessionStore(dbconnect.NewClientForTesting(roles.OpenWorkload(t, "api", nil))).WithWorkspaceTx(context.Background(), workspace.DefaultID, func(tx session.Transaction) error {
+	if err := session.NewPostgreSQLSessionStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil))).WithWorkspaceTx(context.Background(), workspace.DefaultID, func(tx session.Transaction) error {
 		return tx.DeleteSession(context.Background(), deleted)
 	}); err != nil {
 		t.Fatalf("delete the Session: %v", err)
@@ -134,8 +134,8 @@ func TestSessionDeleteCleanupRemovesNoAttachmentRowAfterItsLeaseWasTakenAndTheHo
 	const deleted = "sesn_delete_attachments_taken"
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", deleted, "thr_"+deleted)
 	blobs := cleanupMinIO(t)
-	roles := storagetest.OpenWorkloadDB(t, admin, "job_runner")
-	writer := dbconnect.NewClientForTesting(roles.OpenWorkload(t, "api", nil))
+	roles := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+	writer := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil))
 	for _, data := range []string{"first attachment", "second attachment"} {
 		uploaded, err := imagestore.Upload(context.Background(), writer, blobs, workspace.DefaultID, "image/png", []byte(data))
 		if err != nil {
@@ -148,7 +148,7 @@ func TestSessionDeleteCleanupRemovesNoAttachmentRowAfterItsLeaseWasTakenAndTheHo
 			t.Fatal(err)
 		}
 	}
-	if err := session.NewPostgreSQLSessionStore(dbconnect.NewClientForTesting(roles.OpenWorkload(t, "api", nil))).WithWorkspaceTx(context.Background(), workspace.DefaultID, func(tx session.Transaction) error {
+	if err := session.NewPostgreSQLSessionStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil))).WithWorkspaceTx(context.Background(), workspace.DefaultID, func(tx session.Transaction) error {
 		return tx.DeleteSession(context.Background(), deleted)
 	}); err != nil {
 		t.Fatalf("delete the Session: %v", err)
@@ -189,7 +189,7 @@ func TestSessionDeleteCleanupRemovesNoAttachmentRowAfterItsLeaseWasTakenAndTheHo
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(roles.DB), admin, 9090)
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil)))
 	store.AttachmentBlobStore = taking
 	rows := func() int {
 		t.Helper()

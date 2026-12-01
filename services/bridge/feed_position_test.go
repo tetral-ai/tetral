@@ -14,9 +14,6 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// fencedFeedWriter holds the Session runtime-mutation fence in its own Bridge
-// transaction until released, then optionally writes one event and commits or
-// rolls back.
 type fencedFeedWriter struct {
 	locked   chan struct{}
 	proceed  chan bool
@@ -87,9 +84,6 @@ func (writer *fencedFeedWriter) finish(t *testing.T, commit bool) int64 {
 	}
 }
 
-// waitForSessionFenceWaiter returns once another backend of this database is
-// waiting on a lock, which here is only the Session fence held by the paused
-// writer.
 func waitForSessionFenceWaiter(t *testing.T, f contentDeclarationFixture) {
 	t.Helper()
 	for {
@@ -137,11 +131,6 @@ func eventInsertPosition(t *testing.T, f contentDeclarationFixture, eventID stri
 	return position
 }
 
-// A feed position is reserved only after the writer holds the Session fence:
-// a writer on another Thread of the same Session waits and commits at a later
-// position, so a reader that advanced through the first commit still sees
-// the second. A rolled-back reservation leaves a legal gap. Other Sessions
-// are not serialized behind the fence.
 func TestPostgreSQLFeedPositionsFollowTheSessionFence(t *testing.T) {
 	f := newContentDeclarationFixture(t)
 	const childID = "thr_feed_fence_child"
@@ -188,8 +177,7 @@ func TestPostgreSQLFeedPositionsFollowTheSessionFence(t *testing.T) {
 	if childPosition <= firstPosition {
 		t.Fatalf("waiting writer committed at %d, not after the fence holder's %d", childPosition, firstPosition)
 	}
-	// The child is the Session's first running thread, so its transaction also
-	// writes the Session's session.status_running.
+
 	var sessionRunningPosition int64
 	if err := f.admin.QueryRowContext(f.ctx, `SELECT insert_stream_position FROM session_events
 		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id IS NULL AND type='session.status_running'`,
@@ -216,7 +204,7 @@ func TestPostgreSQLFeedPositionsFollowTheSessionFence(t *testing.T) {
 			rolledBackRows, reserved, afterRollback, childPosition)
 	}
 
-	other := seedContentDeclarationScope(t, f.admin, f.workload.DB, f.scope.WorkspaceId)
+	other := seedContentDeclarationScope(t, f.admin, f.workload, f.scope.WorkspaceId)
 	held := startFencedFeedWriter(t, f, "")
 	response, err := other.store.WriteEvent(other.ctx, &bridgev1.WriteEventRequest{
 		Scope: other.scope, RuntimeWriteId: "feed-fence-other-session", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`,

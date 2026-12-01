@@ -5,10 +5,7 @@ import (
 	"testing"
 
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/kubernetes"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
-	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
-	"github.com/tetral-ai/tetral/services/job-runner/jobrunnertest"
 )
 
 func TestADeliveryAfterAPodLossRepairsTheLostBindingBeforeItBindsAnotherPod(t *testing.T) {
@@ -36,26 +33,19 @@ func TestADeliveryAfterAPodLossRepairsTheLostBindingBeforeItBindsAnotherPod(t *t
 
 	s.startNewPod()
 	newPod := s.podUID
-	lost := rowsPod(lostPod)
-	s.runner.TargetResolver = jobrunner.KubernetesRuntimeTargetResolver{
-		Snapshot: func() kubernetes.BindingVisibilitySnapshot {
-			return kubernetes.NewBindingVisibilitySnapshotStateWithCandidatesForTest(true,
-				kubernetes.BoundRuntimePod(lost),
-				kubernetes.BindingVisibilityDeleted, []kubernetes.BindingCandidate{rowsPod(newPod)})
-		},
-		GetPod:     fixtureConfirmedMissingRuntimePod,
-		LoadClient: jobrunnertest.PlacementLoadClient(s.t),
+	if run := loseRuntime(s.ctx, s.runner, lostPod); run.Err() != nil || run.Repaired != 1 {
+		t.Fatalf("the lost Runtime's retirement = %+v, %v; want one Session handed back", run, run.Err())
 	}
 	plan := s.prepare(s.leaseInput(later))
 	if plan.AcceptInput == nil || plan.AcceptInput.GetTargetRuntimeId() != newPod || plan.AttemptedBinding.TargetRuntimeID != newPod {
-		t.Fatalf("the later message's delivery = %+v; want it bound to the new pod %s", plan, newPod)
+		t.Fatalf("the later message's delivery = %+v; want it bound to the new Runtime %s", plan, newPod)
 	}
-	if repaired, err := repairRuntimePodLoss(s.ctx, s.runner); err != nil || repaired != 0 {
-		t.Fatalf("a repair after the delivery = %d, %v; want nothing left to repair", repaired, err)
+	if retired := observeRuntimes(s.ctx, s.runner); retired != 0 {
+		t.Fatalf("an observer pass after the delivery retired %d Runtimes; want none", retired)
 	}
 
-	if state := s.requestRow(open); state != "failed/runtime_pod_lost" {
-		t.Fatalf("the open request after the repair = %s; want failed/runtime_pod_lost", state)
+	if state := s.requestRow(open); state != "failed/runtime_lost" {
+		t.Fatalf("the open request after the repair = %s; want failed/runtime_lost", state)
 	}
 	end := s.queryString(`SELECT payload_json FROM session_events WHERE workspace_id='default' AND session_id=$1 AND type='span.model_request_end' AND model_request_id=$2`, open)
 	if strings.Contains(end, "error_kind") || !strings.Contains(end, `"is_error":true`) {
@@ -79,7 +69,7 @@ func TestADeliveryAfterAPodLossRepairsTheLostBindingBeforeItBindsAnotherPod(t *t
 	if got := s.queryString(`SELECT status || '/' || target_runtime_id FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$2`, later); got != "delivering/"+newPod {
 		t.Fatalf("the later message = %s; want delivering to %s", got, newPod)
 	}
-	if remaining := s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1 AND agent_runtime_pod_uid=$2`, lostPod); remaining != 0 {
+	if remaining := s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1 AND runtime_id=$2`, lostPod); remaining != 0 {
 		t.Fatalf("%d bindings to the lost pod remain", remaining)
 	}
 }

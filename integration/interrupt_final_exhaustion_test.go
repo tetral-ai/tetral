@@ -53,7 +53,7 @@ func runInterruptReceiptExhaustionRace(t *testing.T, receiptFirst bool) {
 		t.Fatalf("decode interrupt race lease: %v", err)
 	}
 	apiStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	commitRequest := &bridgev1.CommitInputsRequest{
 		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), RuntimeInputId: inputID,
 		InterruptLeaseRef: sessionfixture.BridgeInterruptLeaseRef(leased),
@@ -268,7 +268,7 @@ func TestPostgreSQLJobRunnerFinalInterruptExhaustionTerminatesSessionAndFollower
 		t.Fatalf("enqueue terminalized Session cleanup custody: %v", err)
 	}
 
-	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	deliverer := &postgresFinalizingDeliverer{store: deliveryStore}
 	runner := &jobrunner.JobRunner{
 		Queue: tetralqueue.NewServer(queueStore, nil), Deliverer: deliverer,

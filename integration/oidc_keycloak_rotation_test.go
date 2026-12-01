@@ -18,9 +18,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// This composition sends real Keycloak JWTs through the actual Auth command.
-// A typed short cache lifetime permits a bounded real-time retirement check;
-// deterministic verifier tests separately own exact equality and network counts.
 func TestOIDCKeycloakAuthRotation(t *testing.T) {
 	isolatedTLSPostgreSQLRoot(t, "oidc_rotation_assertion=", isolatedTLSRootBudget, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -46,8 +43,8 @@ func TestOIDCKeycloakAuthRotation(t *testing.T) {
 		}
 		t.Cleanup(client.CloseIdleConnections)
 		_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-		pools := storagetest.OpenWorkloadDB(t, admin, "auth")
-		if _, err := workspace.NewSeeder(admin).Seed(ctx, workspace.DefaultID, "OIDC real signing rotation"); err != nil {
+		pools := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+		if _, err := storagetest.SeedWorkspace(ctx, admin, workspace.DefaultID, "OIDC real signing rotation"); err != nil {
 			t.Fatal(err)
 		}
 		ca, err := os.ReadFile(realm.CAPath)
@@ -73,7 +70,7 @@ func TestOIDCKeycloakAuthRotation(t *testing.T) {
 			t.Fatal(err)
 		}
 		const cacheLifetime = 2 * time.Second
-		process := startOIDCAuthProcessFromBinary(ctx, t, buildOIDCAuthCommand(ctx, t), pools.DB, privateKey, map[string]string{"TETRAL_AUTH_JWKS_CACHE_TTL_SECONDS": "2"})
+		process := startOIDCAuthProcessFromBinary(ctx, t, buildOIDCAuthCommand(ctx, t), storagetest.OpenRuntimeRoleDBWithTracer(t, pools, nil), privateKey, map[string]string{"TETRAL_AUTH_JWKS_CACHE_TTL_SECONDS": "2"})
 		oldAssertion, err := realm.HumanAssertion(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -125,9 +122,7 @@ func TestOIDCKeycloakAuthRotation(t *testing.T) {
 		}
 		oidcRotationAssertLiveAssertion(t, oldExpires)
 		oidcReplicaExchange(ctx, t, process, rule, oldAssertion)
-		// The cache fill cannot occur after its complete HTTP response. Waiting past
-		// this response plus the configured maximum lifetime covers all possible
-		// fill instants, without changing the trusted rule or restarting Auth.
+
 		latestSuccessfulResponse := time.Now()
 		if err := realm.SetSigningKeyState(ctx, oldComponent, false, false); err != nil {
 			t.Fatal(err)
@@ -157,8 +152,7 @@ func TestOIDCKeycloakAuthRotation(t *testing.T) {
 		}
 		currentBearer := oidcReplicaExchange(ctx, t, process, rule, newAssertion)
 		oidcRotationAssertBearer(ctx, t, process, currentBearer, identity.ID, "rotation-current")
-		// Upstream key retirement ends new exchanges after cache expiry. It does not
-		// revoke otherwise-live opaque Engine tokens issued from that signer.
+
 		oidcRotationAssertBearer(ctx, t, process, oldBearer, identity.ID, "rotation-issued-before-retirement")
 		var finalRevision int64
 		if err := admin.QueryRowContext(ctx, `SELECT revision FROM auth_federation_rules WHERE id=$1`, rule.ID).Scan(&finalRevision); err != nil {
@@ -172,9 +166,6 @@ func TestOIDCKeycloakAuthRotation(t *testing.T) {
 	})
 }
 
-// Only public key IDs and expiry are inspected locally. The production command
-// owns cryptographic verification; fixture-specific independent RSA controls
-// are covered by TestKeycloakHTTPSIdentityAndSigningKeyLifecycle.
 func oidcRotationJWTMetadata(t *testing.T, assertion string) (string, time.Time) {
 	t.Helper()
 	parts := strings.Split(assertion, ".")

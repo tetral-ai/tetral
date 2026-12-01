@@ -10,14 +10,13 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-// Observe the actual handler's return separately from the TCP caller deadline:
-// client expiry can precede server cancellation and transaction cleanup.
 func receiptJoinedRPC(t *testing.T, store *PostgreSQLBridgeAPIStore, podUID string) (bridgev1.AgentRuntimeBridgeServiceClient, <-chan struct{}) {
 	t.Helper()
-	identity := auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}, KubernetesPodUID: podUID}
+	identity := auth.Identity{Role: roletoken.RoleRuntime, RuntimeID: podUID}
 	returned := make(chan struct{}, 2)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -39,8 +38,7 @@ func receiptJoinedRPC(t *testing.T, store *PostgreSQLBridgeAPIStore, podUID stri
 	}
 	t.Cleanup(func() {
 		_ = conn.Close()
-		// A released tracer lets GracefulStop join all admitted handlers;
-		// Stop/Serve exit alone would not establish that ownership proof.
+
 		joined := make(chan struct{})
 		go func() { server.GracefulStop(); close(joined) }()
 		select {

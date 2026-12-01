@@ -16,6 +16,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
@@ -224,7 +225,7 @@ func TestPostgreSQLAssistantPartsAppendInCommitOrder(t *testing.T) {
 	f := newContentDeclarationFixture(t)
 	f.start(t)
 	tracer := &partsStatementTracer{}
-	traced := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(f.workload.OpenWorkload(t, "bridge", tracer)))
+	traced := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workload, tracer)))
 
 	declarationA := sessionfixture.BridgeToolDeclarationForTest("call_parts_a", "Read", `{"path":"a.txt"}`, "allow", "machine_tool")
 	declarationA.LeadingReasoning = []*bridgev1.RuntimeContextReasoning{{Text: "r"}}

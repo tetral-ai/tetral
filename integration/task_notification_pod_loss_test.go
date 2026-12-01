@@ -11,8 +11,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
@@ -20,11 +20,8 @@ import (
 func (b childTask) loseThePodAndRebind(t *testing.T) (*bridgev1.RuntimeScope, notificationState) {
 	t.Helper()
 	lost := b.c.scope.GetBinding()
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(b.f.workloads.OpenWorkload(t, "job_runner", nil)), b.f.admin, 9090)
-	store.TargetResolver = jobrunner.KubernetesRuntimeTargetResolver{GetPod: fixtureConfirmedMissingRuntimePod, Snapshot: func() kubernetes.BindingVisibilitySnapshot {
-		return kubernetes.NewBindingVisibilitySnapshotForTest(true, nil)
-	}}
-	if err := jobrunner.NewRuntimePodLossRepair(store, nil, nil).RepairRun(b.f.ctx).Err(); err != nil {
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, b.f.workloads, nil)))
+	if err := loseRuntime(b.f.ctx, store, lost.GetTargetRuntimeId()).Err(); err != nil {
 		t.Fatalf("the pod-loss repair: %v", err)
 	}
 	if bindings := b.f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, b.s.id); bindings != 0 {

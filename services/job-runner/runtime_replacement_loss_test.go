@@ -7,21 +7,19 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	kubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 )
 
-func TestPostgreSQLRuntimePromotedReplacementRetainsLossAuthority(t *testing.T) {
+func TestPostgreSQLRuntimePromotedReplacementHandsBackTheOldProcessSessions(t *testing.T) {
 	for _, scenario := range []struct {
-		name                                                                            string
-		promote, drainReplacement, absent, laterCandidate, drainOwner, abandonCandidate bool
+		name                                                                    string
+		promote, drainReplacement, laterCandidate, drainOwner, abandonCandidate bool
 	}{
 		{name: "promoted accepting", promote: true},
 		{name: "promoted then draining", promote: true, drainReplacement: true},
-		{name: "promoted then draining and Pod absent", promote: true, drainReplacement: true, absent: true},
 		{name: "promoted then draining with later candidate", promote: true, drainReplacement: true, laterCandidate: true},
 		{name: "unpromoted candidate retains old owner"},
 		{name: "abandoned candidate retains old owner", abandonCandidate: true},
@@ -44,18 +42,18 @@ func TestPostgreSQLRuntimePromotedReplacementRetainsLossAuthority(t *testing.T) 
 			if _, err := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(admin)).Enqueue(context.Background(), request); err != nil {
 				t.Fatal(err)
 			}
-			installed := storagetest.OpenWorkloadDB(t, admin, "job_runner")
+			installed := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			registry := dbconnect.NewClientForTesting(admin)
-			replacement := runtimecontrol.ProcessIdentity{Namespace: "tetral-agent-runtime", PodUID: "replacement-pod", ID: "replacement-p2"}
-			candidate, err := runtimecontrol.RegisterProcess(ctx, registry, replacement)
+			replacement := runtimecontrol.ProcessIdentity{RuntimeID: "replacement-pod", ID: "replacement-p2"}
+			candidate, err := runtimecontrol.RegisterProcess(ctx, registry, replacement, runtimecontrol.Registration{Address: "127.0.0.1:1", Capacity: 64})
 			if err != nil {
 				t.Fatal(err)
 			}
 			report := func(identity runtimecontrol.ProcessIdentity, receipt, phase string) {
 				t.Helper()
-				if _, _, err := runtimecontrol.ReportProcess(ctx, registry, identity, receipt, phase); err != nil {
+				if _, _, err := runtimecontrol.ReportProcess(ctx, registry, identity, receipt, phase, runtimecontrol.DefaultAuthority()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -68,46 +66,19 @@ func TestPostgreSQLRuntimePromotedReplacementRetainsLossAuthority(t *testing.T) 
 			if scenario.laterCandidate {
 				later := replacement
 				later.ID = "replacement-p3"
-				if _, err := runtimecontrol.RegisterProcess(ctx, registry, later); err != nil {
+				if _, err := runtimecontrol.RegisterProcess(ctx, registry, later, runtimecontrol.Registration{Address: "127.0.0.1:1", Capacity: 64}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			binding := runtimecontrol.Binding{BindingID: "replacement-binding", BindingGeneration: 1, Namespace: replacement.Namespace, PodName: "runtime-pod-0", PodUID: replacement.PodUID, PodIP: "10.0.0.10", RuntimeProcessID: "process_replacement-pod"}
+			binding := runtimecontrol.Binding{BindingID: "replacement-binding", BindingGeneration: 1, RuntimeID: replacement.RuntimeID, RuntimeProcessID: "process_replacement-pod"}
 			if scenario.drainOwner {
 				var receipt string
 				if err := admin.QueryRowContext(ctx, `SELECT registration_receipt FROM runtime_processes WHERE runtime_process_id=$1`, binding.RuntimeProcessID).Scan(&receipt); err != nil {
 					t.Fatal(err)
 				}
-				report(runtimecontrol.ProcessIdentity{Namespace: binding.Namespace, PodUID: binding.PodUID, ID: binding.RuntimeProcessID}, receipt, runtimecontrol.ProcessDraining)
+				report(runtimecontrol.ProcessIdentity{RuntimeID: binding.RuntimeID, ID: binding.RuntimeProcessID}, receipt, runtimecontrol.ProcessDraining)
 			}
-			visibility := kubernetes.BindingVisibilityReusable
-			if scenario.absent {
-				visibility = kubernetes.BindingVisibilityAbsent
-			}
-			if scenario.drainOwner {
-				visibility = kubernetes.BindingVisibilityNotReady
-			}
-			getCalls := 0
-			store := NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(installed.DB), 19090, KubernetesRuntimeTargetResolver{
-				Snapshot: func() kubernetes.BindingVisibilitySnapshot {
-					return kubernetes.NewBindingVisibilitySnapshotStateForTest(true, kubernetes.BoundRuntimePod{Namespace: binding.Namespace, PodName: binding.PodName, PodUID: binding.PodUID, PodIP: binding.PodIP}, visibility)
-				},
-				GetPod: func(context.Context, string, string) (*kubernetes.PodObservation, error) {
-					getCalls++
-					return &kubernetes.PodObservation{Namespace: binding.Namespace, Name: binding.PodName, UID: binding.PodUID, IP: binding.PodIP, Running: true, Absent: scenario.absent}, nil
-				},
-			})
-			first, err := store.mutateLostRuntimeBinding(ctx, "default", "replacement-session", binding, time.Now(), true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := runtimePodLossMutationStale
-			if scenario.promote {
-				want = runtimePodLossMutationRepaired
-			}
-			if first.status != want {
-				t.Fatalf("recovery=%s want=%s", first.status, want)
-			}
+			observer := &RuntimeObserver{Client: dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, installed, nil))}
 			type effects struct {
 				bindings, statusBindings, events, jobs int
 				inbox, job                             string
@@ -138,17 +109,12 @@ func TestPostgreSQLRuntimePromotedReplacementRetainsLossAuthority(t *testing.T) 
 			if after.bindings != wantBindings || after.statusBindings != wantBindings {
 				t.Fatalf("durable custody=%+v want bindings=%d", after, wantBindings)
 			}
-			if scenario.promote && getCalls != 0 {
-				t.Fatalf("durable promotion required %d external observations", getCalls)
-			}
-			again, err := store.mutateLostRuntimeBinding(ctx, "default", "replacement-session", binding, time.Now(), true)
-			if err != nil || again.status != runtimePodLossMutationStale {
-				t.Fatalf("replay=%s/%v", again.status, err)
+			if retired := observer.Observe(ctx); retired != 0 {
+				t.Fatalf("an observer pass retired %d Runtimes; want none, every process reports in time", retired)
 			}
 			if got := read(); got != after {
-				t.Fatalf("replay duplicated effects: before=%+v after=%+v", after, got)
+				t.Fatalf("a later pass changed the effects: before=%+v after=%+v", after, got)
 			}
-			t.Logf("installed Runner role recovery=%s bindings=%d effects stable on replay; fresh GETs=%d", first.status, after.bindings, getCalls)
 		})
 	}
 }

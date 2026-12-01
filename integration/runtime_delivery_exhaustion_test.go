@@ -60,7 +60,7 @@ func TestRuntimeDeliveryExhaustionDoesNotProjectMessageOrAdvanceRequestBoundary(
 	job.SequenceFrom = 2
 	job.SequenceTo = 2
 	job = leasedRuntimeInputJob(t, admin, job)
-	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	if _, err := deliveryStore.FinalizeRuntimeDelivery(context.Background(), job, retryableExhaustionResultForBinding(bindingID, 1, podUID)); err != nil {
 		t.Fatalf("finalize exhausted delivery: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestPostgreSQLRuntimeDeliveryStoreConcurrentQueuedInboxFinalizationLineariz
 	const eventID = "evt_exhaust_concurrent_event"
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.message", `{"type":"user.message"}`)
-	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 1, 1, 30, 0, time.UTC) }
 	job := exhaustionRuntimeJob(sessionID, threadID, "rin_exhaust_concurrent_event", "messages", []string{eventID})
 	seedRuntimeInboxBirthForJob(t, admin, job)
@@ -156,7 +156,7 @@ func TestPostgreSQLCompletionMailProducerAndJobRunnerTerminalizeQueuedInbox(t *t
 	}
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	sender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
-	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	runner := &jobrunner.JobRunner{
 		Queue:     tetralqueue.NewServer(queueStore, nil),
 		Deliverer: manifestCompositionDeliverer{direct: jobrunner.RuntimeDirectDeliverer{Store: deliveryStore, Sender: sender}},

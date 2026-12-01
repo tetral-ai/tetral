@@ -12,6 +12,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/session"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -33,7 +34,7 @@ func (s *rowsSession) answer(threadID, requestID, text string) string {
 
 func TestUsageCountsEndedRequestsAndTheStreamShowsOnlyProviderAnswers(t *testing.T) {
 	s := newRowsSession(t)
-	api := session.NewPostgreSQLSessionStore(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "api", nil)))
+	api := session.NewPostgreSQLSessionStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, s.workloads, nil)))
 	usage := func() string {
 		t.Helper()
 		thread, err := api.GetThread(s.ctx, workspace.DefaultID, s.sessionID, s.mainID)

@@ -261,8 +261,8 @@ func TestJobRunnerLeaseAlternatesPerProcessAndReplicasShareExactCustody(t *testi
 			})
 		}
 	}}
-	replicaOne := widenJobRunnerLimits(NewPostgreSQLStore(dbconnect.NewClientForTesting(workload.OpenWorkload(t, "queue", tracer))))
-	replicaTwo := widenJobRunnerLimits(NewPostgreSQLStore(dbconnect.NewClientForTesting(workload.OpenWorkload(t, "queue", nil))))
+	replicaOne := widenJobRunnerLimits(NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workload, tracer))))
+	replicaTwo := widenJobRunnerLimits(NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil))))
 	first := make(chan LeaseJobRunnerJobsResult, 1)
 	go func() {
 		result, err := replicaOne.LeaseJobRunnerJobs(context.Background(), LeaseJobRunnerJobsRequest{LeaseOwner: "replica-one", MaxJobs: 1, LeaseDuration: time.Minute})
@@ -1160,13 +1160,13 @@ func TestDirectLeaseProvenanceIsClearedByEveryQueueTransitionOutOfLeased(t *test
 	}
 }
 
-func newJobRunnerTestStore(t *testing.T, tracer pgx.QueryTracer) (*PostgreSQLQueueStore, *sql.DB, *storagetest.WorkloadDB) {
+func newJobRunnerTestStore(t *testing.T, tracer pgx.QueryTracer) (*PostgreSQLQueueStore, *sql.DB, *sql.DB) {
 	t.Helper()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	workload := storagetest.OpenWorkloadDB(t, admin, "queue")
-	db := workload.DB
+	workload := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+	db := storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil)
 	if tracer != nil {
-		db = workload.OpenWorkload(t, "queue", tracer)
+		db = storagetest.OpenRuntimeRoleDBWithTracer(t, workload, tracer)
 	}
 	return widenJobRunnerLimits(NewPostgreSQLStore(dbconnect.NewClientForTesting(db))), admin, workload
 }

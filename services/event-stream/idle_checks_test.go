@@ -160,7 +160,7 @@ func (b *lockedBuffer) String() string {
 
 type idleFixture struct {
 	admin   *sql.DB
-	role    *storagetest.WorkloadDB
+	role    *sql.DB
 	reader  *readerpkg.PostgreSQLReader
 	trace   *signalTrace
 	logs    *lockedBuffer
@@ -182,9 +182,9 @@ func newIdleFixture(t *testing.T, wrap func(SessionSignalReader) SessionSignalRe
 		t.Skip(storagetest.EnvTestDatabaseURL + " is not set")
 	}
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	role := storagetest.OpenWorkloadDB(t, admin, "event_stream")
+	role := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	f := &idleFixture{admin: admin, role: role, trace: newSignalTrace(), logs: &lockedBuffer{}, clock: time.Unix(1_800_000_000, 0), published: map[workspace.ID][]error{}, chunks: map[workspace.ID][]int{}}
-	f.reader = readerpkg.NewPostgreSQLReader(dbconnect.NewClientForTesting(role.OpenWorkload(t, "event_stream", f.trace)))
+	f.reader = readerpkg.NewPostgreSQLReader(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, role, f.trace)))
 	var signals SessionSignalReader = f.reader
 	if wrap != nil {
 		signals = wrap(signals)
@@ -656,7 +656,7 @@ func TestIdleViewerWakesForAChangePrunedBeforeTheCheckRan(t *testing.T) {
 	waitCondition(t, func() bool { return f.trace.startedIn(ws) == 2 })
 	pruned := seedIdleChange(t, f.admin, scope, "evt_prune_lost", 48*time.Hour)
 	var deleted int
-	cleanup := f.role.OpenWorkload(t, "cleanup", nil)
+	cleanup := storagetest.OpenRuntimeRoleDBWithTracer(t, f.role, nil)
 	if err := cleanup.QueryRowContext(t.Context(), `SELECT deleted_count FROM public.tetral_prune_event_changes(clock_timestamp() - interval '24 hours', NULL, NULL, NULL, NULL, 256)`).Scan(&deleted); err != nil || deleted != 1 {
 		t.Fatalf("prune = %d/%v", deleted, err)
 	}

@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 
 	"github.com/jackc/pgx/v5"
@@ -112,7 +113,7 @@ func TestPostgreSQLRuntimeProcessServingMutationRaces(t *testing.T) {
 				}
 				var fired, release chan struct{}
 				if promotionFirst {
-					fired, release = promotionTrace.armBarrier("", "UPDATE runtime_process_pods SET last_promoted_order", 1)
+					fired, release = promotionTrace.armBarrier("", "UPDATE runtime_identities SET last_promoted_order", 1)
 				} else {
 					fired, release = writerTrace.armBarrier("", servingProcessLockSQL, 1)
 				}
@@ -185,7 +186,7 @@ func TestPostgreSQLRuntimeProcessServingMutationRaces(t *testing.T) {
 					}
 				}
 				var current string
-				if err := admin.QueryRow(`SELECT runtime_process_id FROM runtime_processes WHERE pod_uid=$1 AND is_current`, scope.Binding.TargetRuntimeId).Scan(&current); err != nil || current != next.RuntimeProcessId {
+				if err := admin.QueryRow(`SELECT runtime_process_id FROM runtime_processes WHERE runtime_id=$1 AND is_current`, scope.Binding.TargetRuntimeId).Scan(&current); err != nil || current != next.RuntimeProcessId {
 					t.Fatalf("current process=%s/%v", current, err)
 				}
 				if _, err := admin.Exec(`UPDATE session_runtime_bindings SET runtime_process_id=$1,binding_id='replacement-binding',binding_generation=2 WHERE workspace_id='default' AND session_id=$2`, next.RuntimeProcessId, scope.SessionId); err != nil {
@@ -216,7 +217,7 @@ type registerBeforeLockTracer struct {
 }
 
 func (tr *registerBeforeLockTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
-	if strings.Contains(data.SQL, "INSERT INTO runtime_process_pods") {
+	if strings.Contains(data.SQL, "INSERT INTO runtime_identities") {
 		tr.once.Do(func() { close(tr.reached); <-tr.release })
 	}
 	return ctx
@@ -248,7 +249,7 @@ func TestPostgreSQLRuntimeUnseenRegistrationCrossesPromotion(t *testing.T) {
 			}
 			tracer := &registerBeforeLockTracer{reached: make(chan struct{}), release: make(chan struct{})}
 			pool := storagetest.OpenRuntimeRoleDBWithTracer(t, runtime, tracer)
-			_, address := processRegistryRPCWithIdentityAddress(t, NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(pool)), auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}, KubernetesPodUID: scope.Binding.TargetRuntimeId}, nil)
+			_, address := processRegistryRPCWithIdentityAddress(t, NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(pool)), auth.Identity{Role: roletoken.RoleRuntime, RuntimeID: scope.Binding.TargetRuntimeId}, nil)
 			proxyAddress, resumeDisconnect := holdRegistrationDisconnect(t, address)
 			defer resumeDisconnect()
 			winner := processRegistryRPC(t, dbconnect.NewClientForTesting(runtime), scope.Binding.TargetRuntimeId)
@@ -335,7 +336,7 @@ func TestPostgreSQLRuntimeUnseenRegistrationCrossesPromotion(t *testing.T) {
 			}
 			var current string
 			var lateCurrent bool
-			if err := admin.QueryRow(`SELECT runtime_process_id FROM runtime_processes WHERE pod_uid=$1 AND is_current`, scope.Binding.TargetRuntimeId).Scan(&current); err != nil || current != next.RuntimeProcessId {
+			if err := admin.QueryRow(`SELECT runtime_process_id FROM runtime_processes WHERE runtime_id=$1 AND is_current`, scope.Binding.TargetRuntimeId).Scan(&current); err != nil || current != next.RuntimeProcessId {
 				t.Fatalf("unconfirmed higher candidate displaced/blocked live winner:%s/%v", current, err)
 			}
 			if err := admin.QueryRow(`SELECT is_current FROM runtime_processes WHERE runtime_process_id=$1`, "unseen-delayed-boot").Scan(&lateCurrent); err != nil || lateCurrent {
@@ -649,12 +650,12 @@ func TestPostgreSQLRuntimeScopeTransactionsLockBindingAndProcessOnce(t *testing.
 		return outcome(response.GetCommitted() != nil, response)
 	})
 
-	identity := runtimecontrol.ProcessIdentity{Namespace: "tetral-agent-runtime", PodUID: podUID, ID: "process_single_lock_replacement"}
-	replacement, err := runtimecontrol.RegisterProcess(ctx, dbconnect.NewClientForTesting(admin), identity)
+	identity := runtimecontrol.ProcessIdentity{RuntimeID: podUID, ID: "process_single_lock_replacement"}
+	replacement, err := runtimecontrol.RegisterProcess(ctx, dbconnect.NewClientForTesting(admin), identity, runtimecontrol.Registration{Address: "127.0.0.1:1", Capacity: 64})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := runtimecontrol.ReportProcess(ctx, dbconnect.NewClientForTesting(admin), identity, replacement.RegistrationReceipt, runtimecontrol.ProcessAccepting); err != nil {
+	if _, _, err := runtimecontrol.ReportProcess(ctx, dbconnect.NewClientForTesting(admin), identity, replacement.RegistrationReceipt, runtimecontrol.ProcessAccepting, runtimecontrol.DefaultAuthority()); err != nil {
 		t.Fatal(err)
 	}
 	verified("retired child creation replay", once, func() error {

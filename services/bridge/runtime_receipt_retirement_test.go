@@ -13,6 +13,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -60,7 +61,7 @@ func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", mcpScope.SessionId, mcpScope.SessionThreadId)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", mcpScope.SessionId, mcpScope.Binding.BindingId, 1, podUID)
 	mcpTool := writeDurableMCPToolUseForTest(t, store, mcpScope)
-	mcp := processRegistryRPCWithIdentity(t, store, auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "tetral-system", Name: "mcp-connector"}}, nil)
+	mcp := processRegistryRPCWithIdentity(t, store, auth.Identity{Role: roletoken.RoleMCPConnector}, nil)
 	claimRequest := &bridgev1.ClaimMcpToolResultRequest{Scope: mcpScope, ToolUseEventId: mcpTool, ClaimId: "claim_retired_mcp"}
 	claimed, err := mcp.ClaimMcpToolResult(context.Background(), claimRequest)
 	if err != nil || claimed.GetAcquired() == nil {

@@ -38,6 +38,7 @@ import (
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol/resultnotify"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
@@ -72,7 +73,7 @@ type machineTools struct {
 	hubBinary     string
 	runtime       *enginetest.Runtime
 	sessions      atomic.Int64
-	workloads     *storagetest.WorkloadDB
+	workloads     *sql.DB
 	api           http.Handler
 	http          *http.Client
 	hubSQL        *statementTracer
@@ -167,16 +168,16 @@ func newMachineTools(t testing.TB, options ...machineToolsOption) *machineTools 
 	ctx, cancel := context.WithTimeout(context.Background(), f.timeout)
 	t.Cleanup(cancel)
 	f.ctx = ctx
-	if _, err := workspace.NewSeeder(admin).Seed(ctx, f.ws, "machine"); err != nil {
+	if _, err := storagetest.SeedWorkspace(ctx, admin, f.ws, "machine"); err != nil {
 		t.Fatal(err)
 	}
 	f.principal = auth.IndependentKeyPrincipal(workspace.Workspace{ID: f.ws}, "key_machine_tools")
-	workloads := storagetest.OpenWorkloadDB(t, admin, "job_runner")
+	workloads := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	f.workloads = workloads
-	runner := dbconnect.NewClientForTesting(workloads.DB)
-	f.bridgeDB = dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "bridge", f.bridgeSQL))
+	runner := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil))
+	f.bridgeDB = dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, f.bridgeSQL))
 	f.blobs = blob.NewFakeBlobStore()
-	hubPool := workloads.OpenWorkload(t, "computer_hub", f.hubSQL)
+	hubPool := storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, f.hubSQL)
 	hubPool.SetMaxOpenConns(32)
 	f.hubPool = hubPool
 	hubDB := dbconnect.NewClientForTesting(hubPool)
@@ -200,9 +201,9 @@ func newMachineTools(t testing.TB, options ...machineToolsOption) *machineTools 
 		f.hubs = append(f.hubs, f.startHub(hubDB, verifier, pod))
 	}
 
-	pod := enginetest.RuntimePod{Namespace: "tetral-agent-runtime", Name: "agent-runtime-0", UID: "pod_machine_tools"}
-	client := f.bridgePod(pod.UID)
-	if f.runtime, err = enginetest.NewRuntime(client, runner, pod, "process_machine_tools"); err != nil {
+	runtimeID := "pod_machine_tools"
+	client := f.bridgePod(runtimeID)
+	if f.runtime, err = enginetest.NewRuntime(client, runner, runtimeID, "process_machine_tools"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(f.runtime.Close)
@@ -298,7 +299,7 @@ func (a machineToolIdentity) Authenticate(_ context.Context, token string) (inte
 	if token != machineToolRuntimeToken {
 		return internalgrpcauth.Identity{}, status.Error(codes.Unauthenticated, "unknown token")
 	}
-	return internalgrpcauth.Identity{ServiceAccount: internalgrpcauth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}, KubernetesPodUID: a.podUID}, nil
+	return internalgrpcauth.Identity{Role: roletoken.RoleRuntime, RuntimeID: a.podUID}, nil
 }
 
 type toolSession struct {
@@ -1134,7 +1135,7 @@ func (f *machineTools) bindByMessage(runtime *enginetest.Runtime, sessionID, thr
 
 func (f *machineTools) queueMessage(sessionID, idempotencyKey string) string {
 	f.t.Helper()
-	events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(f.t, "api", nil))))
+	events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(f.t, f.workloads, nil))))
 	appended, err := events.AppendClientEvents(f.ctx, f.ws, sessionID, idempotencyKey, sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{
 		Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "start the session"}}}}})
 	if err != nil || len(appended.Data) != 1 {

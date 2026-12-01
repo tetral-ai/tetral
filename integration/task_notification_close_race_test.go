@@ -80,7 +80,7 @@ func runTaskNotificationCloseLeaseRace(t *testing.T, admissionFirst bool) {
 		Scope: parentScope, SourceToolUseEventId: closeSource, TargetChildThreadId: childID,
 		Action: bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE,
 	}
-	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
+	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	deliveryStore.Clock = func() time.Time { return now.Add(2 * time.Second) }
 
 	blocker, err := admin.BeginTx(context.Background(), nil)

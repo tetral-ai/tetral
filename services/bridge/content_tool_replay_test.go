@@ -12,6 +12,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
@@ -66,7 +67,7 @@ func testToolDeclarationReplay(t *testing.T, afterEnd bool) {
 		}
 	}
 	before := f.snapshot(t)
-	other := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(f.workload.OpenWorkload(t, "bridge", nil)))
+	other := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workload, nil)))
 	otherClient, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(other), f.scope.Binding.TargetRuntimeId)
 	for range 2 {
 		replayed, err := otherClient.WriteEvent(ctx, proto.Clone(firstRequest).(*bridgev1.WriteEventRequest))

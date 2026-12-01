@@ -115,7 +115,7 @@ func TestRuntimeDirectDelivererSendsPreparedRuntimeCommand(t *testing.T) {
 		Content:        &agentruntimev1.AcceptInputRequest_MessagesJson{MessagesJson: `{}`},
 	}
 	store := &recordingRuntimeDeliveryStore{plan: RuntimeCommandPlan{
-		Target:      RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090, PodName: "runtime-a", PodUID: "uid-a", Namespace: "tetral-agent-runtime"},
+		Target:      RuntimeTarget{RuntimeID: "uid-a", Address: "10.0.0.1:9090"},
 		AcceptInput: request,
 	}}
 	sender := &recordingRuntimeCommandSender{result: RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}}
@@ -162,7 +162,7 @@ func TestRuntimeDirectDelivererSendsFirstInterruptOnce(t *testing.T) {
 		RuntimeInputId: "rin_interrupt_1", InterruptLeaseRef: testRuntimeInterruptLeaseRef("rin_interrupt_1"),
 	}
 	store := &recordingRuntimeDeliveryStore{plan: RuntimeCommandPlan{
-		Target:    RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090},
+		Target:    RuntimeTarget{Address: "10.0.0.1:9090"},
 		Interrupt: request,
 	}, replayFound: true, replayResult: RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}}
 	sender := &recordingRuntimeCommandSender{result: RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}}
@@ -192,7 +192,7 @@ func TestRuntimeDirectDelivererRevalidatesInterruptLeaseAfterPreparation(t *test
 	}
 	store := &recordingRuntimeDeliveryStore{
 		plan: RuntimeCommandPlan{
-			Target:    RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090},
+			Target:    RuntimeTarget{Address: "10.0.0.1:9090"},
 			Interrupt: request,
 		},
 		interruptAuthorityLost: true,
@@ -221,7 +221,7 @@ func TestRuntimeDirectDelivererDoesNotSettleInterruptOnRuntimeAcceptanceAlone(t 
 		RuntimeInputId: "rin_interrupt_pending", InterruptLeaseRef: testRuntimeInterruptLeaseRef("rin_interrupt_pending"),
 	}
 	store := &recordingRuntimeDeliveryStore{plan: RuntimeCommandPlan{
-		Target:    RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090},
+		Target:    RuntimeTarget{Address: "10.0.0.1:9090"},
 		Interrupt: request,
 	}}
 	sender := &recordingRuntimeCommandSender{result: RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}}
@@ -244,7 +244,7 @@ func TestRuntimeDirectDelivererDoesNotSettleInterruptOnRuntimeAcceptanceAlone(t 
 func TestRuntimeDirectDelivererStaleAcceptedSkipsRuntimeCommand(t *testing.T) {
 	store := &recordingRuntimeDeliveryStore{plan: RuntimeCommandPlan{
 		StaleAccepted: true,
-		Target:        RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090},
+		Target:        RuntimeTarget{Address: "10.0.0.1:9090"},
 		Interrupt: &agentruntimev1.InterruptRequest{
 			WorkspaceId: "ws_bridge", SessionId: "sesn_1", SessionThreadId: "thr_1", RuntimeInputId: "rin_1",
 		},
@@ -268,7 +268,7 @@ func TestRuntimeDirectDelivererStaleAcceptedSkipsRuntimeCommand(t *testing.T) {
 func TestRuntimeDirectDelivererRejectsWhenAcceptedMarkerFails(t *testing.T) {
 	store := &recordingRuntimeDeliveryStore{
 		plan: RuntimeCommandPlan{
-			Target: RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090, PodName: "runtime-a", PodUID: "uid-a", Namespace: "tetral-agent-runtime"},
+			Target: RuntimeTarget{RuntimeID: "uid-a", Address: "10.0.0.1:9090"},
 			AcceptInput: &agentruntimev1.AcceptInputRequest{
 				WorkspaceId:    "ws_bridge",
 				SessionId:      "sesn_1",
@@ -291,7 +291,7 @@ func TestRuntimeDirectDelivererRejectsWhenAcceptedMarkerFails(t *testing.T) {
 
 func TestRuntimeDirectDelivererRecordsNonRetryableRejectedRuntimeInput(t *testing.T) {
 	store := &recordingRuntimeDeliveryStore{plan: RuntimeCommandPlan{
-		Target: RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090, PodName: "runtime-a", PodUID: "uid-a", Namespace: "tetral-agent-runtime"},
+		Target: RuntimeTarget{RuntimeID: "uid-a", Address: "10.0.0.1:9090"},
 		AcceptInput: &agentruntimev1.AcceptInputRequest{
 			WorkspaceId:    "ws_bridge",
 			SessionId:      "sesn_1",
@@ -332,11 +332,11 @@ func TestRuntimeDirectDelivererRedeliversBoundedRejectionToTheLoop(t *testing.T)
 	}}
 	store := &recordingRuntimeDeliveryStore{
 		plan: RuntimeCommandPlan{
-			Target:      RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090, PodName: "runtime-a", PodUID: "uid-a", Namespace: "tetral-agent-runtime"},
+			Target:      RuntimeTarget{RuntimeID: "uid-a", Address: "10.0.0.1:9090"},
 			AcceptInput: originalRequest,
 		},
 		rejectionPlan: &RuntimeCommandPlan{
-			Target:      RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090, PodName: "runtime-a", PodUID: "uid-a", Namespace: "tetral-agent-runtime"},
+			Target:      RuntimeTarget{RuntimeID: "uid-a", Address: "10.0.0.1:9090"},
 			AcceptInput: rejectionRequest,
 		},
 		convertRejection: true,
@@ -390,7 +390,7 @@ func TestRuntimeDirectDelivererSendsTaskNotificationRuntimeCommand(t *testing.T)
 	}
 	store := &recordingRuntimeDeliveryStore{
 		plan: RuntimeCommandPlan{
-			Target:           RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090, PodName: "runtime-a", PodUID: "uid-a", Namespace: "tetral-agent-runtime"},
+			Target:           RuntimeTarget{RuntimeID: "uid-a", Address: "10.0.0.1:9090"},
 			AcceptTask:       prepared,
 			TaskNotification: &RuntimeTaskNotificationPlan{TaskID: "task_1", SourceToolUseEventID: "sevt_1", ResultJSON: prepared.NotificationJson},
 		},
@@ -440,7 +440,7 @@ func TestRuntimeDirectDelivererMapsPrepareFailuresWithoutAck(t *testing.T) {
 
 func TestRuntimeDirectDelivererPropagatesTransportUncertainty(t *testing.T) {
 	store := &recordingRuntimeDeliveryStore{plan: RuntimeCommandPlan{
-		Target:      RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090},
+		Target:      RuntimeTarget{Address: "10.0.0.1:9090"},
 		AcceptInput: &agentruntimev1.AcceptInputRequest{},
 	}}
 	senderErr := errors.New("connection refused")
@@ -494,7 +494,7 @@ func TestRuntimeDirectDelivererClassifiesRuntimeTransportErrors(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			store := &recordingRuntimeDeliveryStore{plan: RuntimeCommandPlan{
-				Target:      RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090},
+				Target:      RuntimeTarget{Address: "10.0.0.1:9090"},
 				AcceptInput: &agentruntimev1.AcceptInputRequest{},
 			}}
 			sender := &recordingRuntimeCommandSender{err: test.err}
@@ -520,7 +520,6 @@ func TestRuntimeDirectDelivererClassifiesRuntimeTransportErrors(t *testing.T) {
 }
 
 func TestRuntimeDirectDelivererDeadLettersOversizedCommandBeforeTransport(t *testing.T) {
-	tokenSource := &countingRuntimeCommandTokenSource{}
 	request := &agentruntimev1.AcceptInputRequest{
 		WorkspaceId:    "ws_bridge",
 		SessionId:      "sesn_1",
@@ -528,22 +527,19 @@ func TestRuntimeDirectDelivererDeadLettersOversizedCommandBeforeTransport(t *tes
 		Content:        &agentruntimev1.AcceptInputRequest_MessagesJson{MessagesJson: strings.Repeat("x", 4*1024*1024)},
 	}
 	store := &recordingRuntimeDeliveryStore{plan: RuntimeCommandPlan{
-		Target:      RuntimePodTarget{PodIP: "127.0.0.1", Port: 9090},
+		Target:      RuntimeTarget{Address: "127.0.0.1:9090"},
 		AcceptInput: request,
 	}}
 
 	result, err := (RuntimeDirectDeliverer{
 		Store:  store,
-		Sender: NewRuntimeCommandClient(tokenSource),
+		Sender: NewRuntimeCommandClient(testJobRunnerCredentials(t)),
 	}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
 	if err != nil {
 		t.Fatalf("DeliverRuntimeJob oversized command: %v", err)
 	}
 	if result.Status != RuntimeDeliveryRejected || result.Retryable || result.ErrorKind != "runtime_command_payload_too_large" {
 		t.Fatalf("delivery result = %#v; want terminal runtime_command_payload_too_large", result)
-	}
-	if tokenSource.calls != 0 {
-		t.Fatalf("token calls = %d; want zero before transport", tokenSource.calls)
 	}
 	if len(store.rejectedResults) != 1 || store.rejectedResults[0].ErrorKind != "runtime_command_payload_too_large" {
 		t.Fatalf("recorded rejections = %#v; want deterministic oversized result", store.rejectedResults)
@@ -645,20 +641,11 @@ type recordingRuntimeCommandSender struct {
 	result   RuntimeDeliveryResult
 	results  []RuntimeDeliveryResult
 	err      error
-	targets  []RuntimePodTarget
+	targets  []RuntimeTarget
 	requests []proto.Message
 }
 
-type countingRuntimeCommandTokenSource struct {
-	calls int
-}
-
-func (s *countingRuntimeCommandTokenSource) Token(context.Context) (string, error) {
-	s.calls++
-	return "test-token", nil
-}
-
-func (s *recordingRuntimeCommandSender) record(target RuntimePodTarget, request proto.Message) (RuntimeDeliveryResult, error) {
+func (s *recordingRuntimeCommandSender) record(target RuntimeTarget, request proto.Message) (RuntimeDeliveryResult, error) {
 	s.targets = append(s.targets, target)
 	s.requests = append(s.requests, request)
 	if s.err != nil {
@@ -672,7 +659,7 @@ func (s *recordingRuntimeCommandSender) record(target RuntimePodTarget, request 
 	return s.result, nil
 }
 
-func (s *recordingRuntimeCommandSender) AcceptInput(_ context.Context, target RuntimePodTarget, request *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error) {
+func (s *recordingRuntimeCommandSender) AcceptInput(_ context.Context, target RuntimeTarget, request *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -686,7 +673,7 @@ func (s *recordingRuntimeCommandSender) AcceptInput(_ context.Context, target Ru
 	return &agentruntimev1.AcceptInputResponse{Outcome: &agentruntimev1.AcceptInputResponse_Rejected{Rejected: &agentruntimev1.AcceptInputRejected{Reason: agentruntimev1.AcceptInputFailure_ACCEPT_INPUT_FAILURE_IDENTITY_CONFLICT, Retryable: result.Retryable}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) RecoverThread(_ context.Context, target RuntimePodTarget, request *agentruntimev1.RecoverThreadRequest) (*agentruntimev1.RecoverThreadResponse, error) {
+func (s *recordingRuntimeCommandSender) RecoverThread(_ context.Context, target RuntimeTarget, request *agentruntimev1.RecoverThreadRequest) (*agentruntimev1.RecoverThreadResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -700,7 +687,7 @@ func (s *recordingRuntimeCommandSender) RecoverThread(_ context.Context, target 
 	return &agentruntimev1.RecoverThreadResponse{Outcome: &agentruntimev1.RecoverThreadResponse_Accepted{Accepted: &agentruntimev1.RecoverThreadAccepted{}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) AcceptAgentMail(_ context.Context, target RuntimePodTarget, request *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error) {
+func (s *recordingRuntimeCommandSender) AcceptAgentMail(_ context.Context, target RuntimeTarget, request *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -714,7 +701,7 @@ func (s *recordingRuntimeCommandSender) AcceptAgentMail(_ context.Context, targe
 	return &agentruntimev1.AcceptAgentMailResponse{Outcome: &agentruntimev1.AcceptAgentMailResponse_Accepted{Accepted: &agentruntimev1.AcceptAgentMailAccepted{}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) AcceptTaskNotification(_ context.Context, target RuntimePodTarget, request *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {
+func (s *recordingRuntimeCommandSender) AcceptTaskNotification(_ context.Context, target RuntimeTarget, request *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -728,7 +715,7 @@ func (s *recordingRuntimeCommandSender) AcceptTaskNotification(_ context.Context
 	return &agentruntimev1.AcceptTaskNotificationResponse{Outcome: &agentruntimev1.AcceptTaskNotificationResponse_Accepted{Accepted: &agentruntimev1.AcceptTaskNotificationAccepted{}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) AcceptNonStartingInput(_ context.Context, target RuntimePodTarget, request *agentruntimev1.AcceptNonStartingInputRequest) (*agentruntimev1.AcceptNonStartingInputResponse, error) {
+func (s *recordingRuntimeCommandSender) AcceptNonStartingInput(_ context.Context, target RuntimeTarget, request *agentruntimev1.AcceptNonStartingInputRequest) (*agentruntimev1.AcceptNonStartingInputResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -742,7 +729,7 @@ func (s *recordingRuntimeCommandSender) AcceptNonStartingInput(_ context.Context
 	return &agentruntimev1.AcceptNonStartingInputResponse{Outcome: &agentruntimev1.AcceptNonStartingInputResponse_Accepted{Accepted: &agentruntimev1.AcceptNonStartingInputAccepted{}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) Interrupt(_ context.Context, target RuntimePodTarget, request *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error) {
+func (s *recordingRuntimeCommandSender) Interrupt(_ context.Context, target RuntimeTarget, request *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -756,7 +743,7 @@ func (s *recordingRuntimeCommandSender) Interrupt(_ context.Context, target Runt
 	return &agentruntimev1.InterruptResponse{Outcome: &agentruntimev1.InterruptResponse_Accepted{Accepted: &agentruntimev1.InterruptAccepted{}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) ResolveToolConfirmation(_ context.Context, target RuntimePodTarget, request *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error) {
+func (s *recordingRuntimeCommandSender) ResolveToolConfirmation(_ context.Context, target RuntimeTarget, request *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -770,7 +757,7 @@ func (s *recordingRuntimeCommandSender) ResolveToolConfirmation(_ context.Contex
 	return &agentruntimev1.ResolveToolConfirmationResponse{Outcome: &agentruntimev1.ResolveToolConfirmationResponse_Accepted{Accepted: &agentruntimev1.ResolveToolConfirmationAccepted{}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) ApplyRuntimeConfig(_ context.Context, target RuntimePodTarget, request *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
+func (s *recordingRuntimeCommandSender) ApplyRuntimeConfig(_ context.Context, target RuntimeTarget, request *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err
@@ -784,7 +771,7 @@ func (s *recordingRuntimeCommandSender) ApplyRuntimeConfig(_ context.Context, ta
 	return &agentruntimev1.ApplyRuntimeConfigResponse{Outcome: &agentruntimev1.ApplyRuntimeConfigResponse_Applied{Applied: &agentruntimev1.ApplyRuntimeConfigApplied{}}}, nil
 }
 
-func (s *recordingRuntimeCommandSender) CleanupSession(_ context.Context, target RuntimePodTarget, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
+func (s *recordingRuntimeCommandSender) CleanupSession(_ context.Context, target RuntimeTarget, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
 	result, err := s.record(target, request)
 	if err != nil || result.Status == "" {
 		return nil, err

@@ -18,6 +18,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
 	grpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol/resultnotify"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workload"
@@ -59,29 +60,28 @@ func (m bridgeEnvMap) Getenv(key string) string { return m[key] }
 type bridgeDrainAuthenticator struct{}
 
 func (bridgeDrainAuthenticator) Authenticate(context.Context, string) (grpcauth.Identity, error) {
-	return grpcauth.Identity{ServiceAccount: grpcauth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}, KubernetesPodUID: "drain-pod"}, nil
+	return grpcauth.Identity{Role: roletoken.RoleRuntime, RuntimeID: "drain-pod"}, nil
 }
 
-// The command serves its store over its gRPC server: a request larger than
-// gRPC's default 4 MiB bound is admitted, and the store's record of its
-// refusal reaches the process log. A drain past its budget cancels the
-// handler while the listener and pool stay owned until it joins.
 func TestBridgeCommandForcedJoinPreservesListenerAndPool(t *testing.T) {
+	rolePublic, _, err := roletoken.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := dbconnect.NewClientForTesting(runtime)
-	oldOpen, oldBlob, oldRPC, oldHTTP, oldReview := openDatabase, newBlobStore, runInternalGRPC, runWorkload, newTokenReviewClient
+	oldOpen, oldBlob, oldRPC, oldHTTP := openDatabase, newBlobStore, runInternalGRPC, runWorkload
 	t.Cleanup(func() {
-		openDatabase, newBlobStore, runInternalGRPC, runWorkload, newTokenReviewClient = oldOpen, oldBlob, oldRPC, oldHTTP, oldReview
+		openDatabase, newBlobStore, runInternalGRPC, runWorkload = oldOpen, oldBlob, oldRPC, oldHTTP
 	})
 	openDatabase = func(context.Context, string, string) (dbconnect.OpenResult, error) {
 		return dbconnect.OpenResult{Client: client}, nil
 	}
-	newBlobStore = blob.NewS3BlobStore
-	newTokenReviewClient = func(envReader) (grpcauth.TokenReviewClient, error) { return nil, nil }
+	newBlobStore = blob.Open
 	for key, value := range map[string]string{blob.EnvEndpoint: "https://blob.example.invalid", blob.EnvRegion: "us-east-1", blob.EnvBucket: "drain-test", blob.EnvAccessKey: "test-access", blob.EnvSecretKey: "test-secret", blob.EnvAllowInsecure: "false", blob.EnvLocalTestMode: "false"} {
 		t.Setenv(key, value)
 	}
-	env := bridgeEnvMap{bridge.EnvDatabaseURL: "postgres://fixture", bridge.EnvRuntimeBindingTokenHMACKey: strings.Repeat("x", 32), bridge.EnvBridgeAPIHTTPAddress: "127.0.0.1:0", bridge.EnvBridgeAPIGRPCAddress: "127.0.0.1:0", "TETRAL_INTERNAL_GRPC_AUDIENCE": grpcauth.Audience, "TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS": "tetral-agent-runtime/agent-runtime", "TETRAL_DRAIN_TIMEOUT_MS": "40", "TETRAL_CANCEL_JOIN_TIMEOUT_MS": "30", "TETRAL_BRIDGE_ADMISSION_TIMEOUT_MS": "10", "TETRAL_BRIDGE_RELEASE_RUNTIME_BINDING_TIMEOUT_MS": "20"}
+	env := bridgeEnvMap{bridge.EnvDatabaseURL: "postgres://fixture", bridge.EnvRuntimeBindingTokenHMACKey: strings.Repeat("x", 32), bridge.EnvBridgeAPIHTTPAddress: "127.0.0.1:0", bridge.EnvBridgeAPIGRPCAddress: "127.0.0.1:0", roletoken.EnvPublicKey: roletoken.EncodePublicKey(rolePublic), "TETRAL_DRAIN_TIMEOUT_MS": "40", "TETRAL_CANCEL_JOIN_TIMEOUT_MS": "30", "TETRAL_BRIDGE_ADMISSION_TIMEOUT_MS": "10", "TETRAL_BRIDGE_RELEASE_RUNTIME_BINDING_TIMEOUT_MS": "20"}
 	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	releaseHandler := func() { once.Do(func() { close(release) }) }
@@ -99,7 +99,7 @@ func TestBridgeCommandForcedJoinPreservesListenerAndPool(t *testing.T) {
 			}
 			close(entered)
 			<-ctx.Done()
-			// The pool and result listener remain owned throughout cancellation cleanup.
+
 			if queryErr := runtime.QueryRow(`SELECT 1`).Scan(&one); queryErr != nil {
 				t.Errorf("pool closed before handler cleanup=%v", queryErr)
 			}
@@ -202,9 +202,7 @@ func TestBridgeCommandForcedJoinPreservesListenerAndPool(t *testing.T) {
 	if stats := runtime.Stats(); stats.OpenConnections != 0 || stats.InUse != 0 || stats.Idle != 0 {
 		t.Fatalf("Bridge retained local pool ownership after join: %+v", stats)
 	}
-	// Driver Close sends Terminate and closes the local socket; PostgreSQL's
-	// backend exit is a separate observation, not an acknowledgement of Close.
-	// Keep the local join strict and bound observation of this exact remote PID.
+
 	observeCtx, stopObservation := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stopObservation()
 	ticker := time.NewTicker(10 * time.Millisecond)

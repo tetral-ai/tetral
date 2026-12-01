@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 )
 
 type exchangeTestEnv map[string]string
@@ -25,7 +26,11 @@ func TestAuthExchangeConfigDefaultAndBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := exchangeTestEnv{EnvBootstrapWorkspaceID: "default", EnvBootstrapAPIKey: strings.Repeat("x", 32), EnvInternalPrincipalPrivateKeyB64: private}
+	public, _, err := roletoken.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := exchangeTestEnv{roletoken.EnvPublicKey: roletoken.EncodePublicKey(public), EnvInternalPrincipalPrivateKeyB64: private}
 	cfg, err := ConfigFromEnv(base)
 	if err != nil {
 		t.Fatal(err)
@@ -112,8 +117,6 @@ func (b *observedSlowBody) Close() error {
 	return b.body.Close()
 }
 
-// These use real server sockets. Recorder-only tests cannot exercise deadline,
-// body draining or the lifecycle of an acquired concurrency slot.
 func TestAuthExchangeSlowBodiesRemainBounded(t *testing.T) {
 	for _, contentType := range []string{"application/json", "application/x-www-form-urlencoded"} {
 		t.Run(contentType, func(t *testing.T) {
@@ -147,8 +150,7 @@ func TestAuthExchangeSlowBodiesRemainBounded(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("slow request did not enter actual handler")
 			}
-			// The socket body has reached Read (valid media) or Close (wrong
-			// media), after admission. No scheduling delay substitutes for this.
+
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			second, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/oauth/token", strings.NewReader("{}"))
 			if err != nil {
@@ -202,7 +204,7 @@ func TestAuthExchangeRejectedSlowBodyDoesNotDrainForFullBudget(t *testing.T) {
 	limits.RequestsPerMinute = 1
 	server := httptest.NewServer(NewRouter(RouterConfig{ExchangeLimits: limits}))
 	defer server.Close()
-	// A completed parser rejection consumes the configured per-minute allowance.
+
 	request, err := http.NewRequest(http.MethodPost, server.URL+"/v1/oauth/token", strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)
@@ -222,8 +224,7 @@ func TestAuthExchangeRejectedSlowBodyDoesNotDrainForFullBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = connection.Close() }()
-	// This deadline is deliberately shorter than the admitted five-second read
-	// budget: a rejected body must not start a full-budget drain outside a slot.
+
 	if err := connection.SetDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}

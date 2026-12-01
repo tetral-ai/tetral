@@ -236,7 +236,7 @@ func (f driveSyncChild) acceptPending(t *testing.T, inputIDs ...string) {
 	t.Helper()
 	client := dbconnect.NewClientForTesting(f.runtime)
 	queueStore := queue.NewPostgreSQLStore(client)
-	binding := runtimecontrol.Binding{BindingID: f.bindingID, BindingGeneration: 1, PodUID: f.podUID}
+	binding := runtimecontrol.Binding{BindingID: f.bindingID, BindingGeneration: 1, RuntimeID: f.podUID}
 	for range inputIDs {
 		job := mustLeaseBridgeQueueJob(t, queueStore, "drive-sync-delivery")
 		var claim runtimecontrol.InputDeliveryClaim

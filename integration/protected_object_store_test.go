@@ -31,8 +31,7 @@ func TestObjectStoreProtectedConnections(t *testing.T) {
 	if err := blobtest.CreateBucket(ctx, &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{TLSClientConfig: m.TLS(t)}}, *cfg); err != nil {
 		t.Fatal(err)
 	}
-	// Environment proxy is deliberately outside the native store owner. A
-	// hostile CONNECT endpoint must see no traffic while real store bytes move.
+
 	var proxyCalls atomic.Int64
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		proxyCalls.Add(1)
@@ -63,7 +62,7 @@ func TestObjectStoreProtectedConnections(t *testing.T) {
 	if string(content) != "verified bytes" {
 		t.Fatalf("store bytes changed %q", content)
 	}
-	// A streamed body, which cannot seek, larger than MinIO's 16 MiB chunk.
+
 	const streamed = 17 << 20
 	if err := store.Put(ctx, "native/streamed", io.MultiReader(bytes.NewReader(make([]byte, streamed))), streamed); err != nil {
 		t.Fatalf("streamed put of %d bytes: %v", streamed, err)
@@ -88,7 +87,7 @@ func TestObjectStoreProtectedConnections(t *testing.T) {
 		defer func() { _ = held.Close() }()
 		replacement := transporttest.Must(transporttest.NewAuthority("retired-object-root"))
 		transporttest.Must(0, transporttest.Project(trust, "retired", map[string][]byte{"ca.pem": replacement.PEM}))
-		// R1 remains valid on the server, so an R2-only fresh connection rejects it.
+
 		awaitStore(t, 4*time.Second, func() bool {
 			probe, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 			defer cancel()
@@ -149,10 +148,10 @@ func TestObjectStoreProtectedConnections(t *testing.T) {
 				return !state.DidResume && len(state.PeerCertificates) > 0 && sha256.Sum256(state.PeerCertificates[0].Raw) == sha256.Sum256(leaf.Parsed.Raw)
 			})
 		}
-		renewed := transporttest.Must(m.Authority.ValidLeaf("minio.transport.test", ""))
+		renewed := transporttest.Must(m.Authority.ValidLeaf("minio.transport.test"))
 		m.Reload(t, "renewed", renewed)
 		observe(renewed)
-		short := transporttest.Must(m.Authority.Issue("minio.transport.test", "", time.Now().Add(-time.Second), time.Now().Add(5*time.Second)))
+		short := transporttest.Must(m.Authority.Issue("minio.transport.test", time.Now().Add(-time.Second), time.Now().Add(5*time.Second)))
 		m.Reload(t, "issuer-short", short)
 		observe(short)
 		awaitStore(t, 7*time.Second, func() bool { return time.Now().After(short.Parsed.NotAfter) })
@@ -173,7 +172,7 @@ func TestObjectStoreProtectedConnections(t *testing.T) {
 		_ = reader.Close()
 		r2 := transporttest.Must(transporttest.NewAuthority("minio-R2"))
 		transporttest.Must(0, os.WriteFile(cfg.TLSCAPath, append(append([]byte{}, m.Authority.PEM...), r2.PEM...), 0600))
-		leafR2 := transporttest.Must(r2.ValidLeaf("minio.transport.test", ""))
+		leafR2 := transporttest.Must(r2.ValidLeaf("minio.transport.test"))
 		m.Reload(t, "R2-leaf", leafR2)
 		observe(leafR2)
 		transporttest.Must(0, os.WriteFile(cfg.TLSCAPath, r2.PEM, 0600))

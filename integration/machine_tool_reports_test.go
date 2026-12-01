@@ -353,8 +353,8 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 				requireNotification(t, r, r.c.thread, "parked", nil, 0)
 			}
 
-			pod := enginetest.RuntimePod{Namespace: "tetral-agent-runtime", Name: "agent-runtime-1", UID: "pod_machine_tools_next"}
-			next, err := enginetest.NewRuntime(r.f.bridgePod(pod.UID), dbconnect.NewClientForTesting(r.f.workloads.DB), pod, "process_machine_tools_next")
+			runtimeID := "pod_machine_tools_next"
+			next, err := enginetest.NewRuntime(r.f.bridgePod(runtimeID), dbconnect.NewClientForTesting(r.f.workloads), runtimeID, "process_machine_tools_next")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -379,7 +379,7 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 			input := queue.FormatTaskNotificationRuntimeInputID(r.task)
 			runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
 			runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(queue.NewPostgreSQLStore(r.f.owner), nil),
-				Deliverer: jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(r.f.workloads.DB), r.f.admin, 9090), Sender: runtimePod},
+				Deliverer: jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(r.f.workloads)), Sender: runtimePod},
 				Config:    jobrunner.JobRunnerConfig{LeaseOwner: "machine-tools-notification", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 			if active, err := acquireAndJoinJobRunnerActive(r.f.ctx, runner); err != nil || !active {
 				t.Fatalf("deliver the notification = active %t, %v", active, err)
@@ -388,7 +388,7 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 				t.Fatalf("Runtime requests = %#v; want one", runtimePod.requests)
 			}
 			accepted, ok := runtimePod.requests[0].(*agentruntimev1.AcceptTaskNotificationRequest)
-			if !ok || accepted.GetRuntimeInputId() != input || accepted.GetSessionThreadId() != r.c.thread || accepted.GetTargetRuntimeId() != pod.UID ||
+			if !ok || accepted.GetRuntimeInputId() != input || accepted.GetSessionThreadId() != r.c.thread || accepted.GetTargetRuntimeId() != runtimeID ||
 				!strings.Contains(accepted.GetNotificationJson(), `"done"`) {
 				t.Fatalf("Runtime request = %#v; want the notification's completed result for the next Runtime", runtimePod.requests[0])
 			}

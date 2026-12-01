@@ -32,12 +32,9 @@ func TestJobRunnerConfigRejectsNilEnvironment(t *testing.T) {
 }
 
 func validJobRunnerConfigEnv() configTestEnv {
-	return configTestEnv{ //nolint:gosec // Test env values are fixture paths/DSNs, not secrets.
-		EnvQueueGRPCAddress:           "queue:9090",
-		EnvDatabaseURL:                "postgres://bridge@example.invalid/tetral",
-		EnvKubernetesNamespace:        "tetral-agent-runtime",
-		EnvAgentRuntimeLabelSelector:  "app.kubernetes.io/name=agent-runtime",
-		EnvRuntimePodServiceTokenPath: "/var/run/secrets/tetral-internal-grpc/agent-runtime/token",
+	return configTestEnv{ //nolint:gosec
+		EnvQueueGRPCAddress: "queue:9090",
+		EnvDatabaseURL:      "postgres://bridge@example.invalid/tetral",
 	}
 }
 
@@ -45,9 +42,6 @@ func TestJobRunnerConfigRequiresDeliveryDependencies(t *testing.T) {
 	for _, missing := range []string{
 		EnvQueueGRPCAddress,
 		EnvDatabaseURL,
-		EnvKubernetesNamespace,
-		EnvAgentRuntimeLabelSelector,
-		EnvRuntimePodServiceTokenPath,
 	} {
 		t.Run(missing, func(t *testing.T) {
 			env := validJobRunnerConfigEnv()
@@ -160,7 +154,7 @@ func TestJobRunnerConfigRejectsLeaseOwnerAboveTransportBound(t *testing.T) {
 	}
 }
 
-func TestLifecycleConfigFitsPodApplicationAllocation(t *testing.T) {
+func TestLifecycleConfigFitsTheApplicationAllocation(t *testing.T) {
 	for _, tc := range []struct {
 		drain, join string
 		valid       bool
@@ -205,43 +199,6 @@ func TestJobRunnerConfigPinsRuntimeCommandTimeoutKeys(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestJobRunnerConfigPinsRuntimePlacementKeys(t *testing.T) {
-	env := validJobRunnerConfigEnv()
-	env["TETRAL_RUNTIME_LOAD_PROBE_TIMEOUT_MS"] = "500"
-	env["TETRAL_RUNTIME_PLACEMENT_TIMEOUT_MS"] = "1500"
-	env["TETRAL_RUNTIME_PLACEMENT_ROUNDS"] = "1"
-	env["TETRAL_RUNTIME_LOAD_MAX_BYTES"] = "131072"
-	env["TETRAL_RUNTIME_PLACEMENT_MEMORY_CUTOFF"] = "0.75"
-	cfg, err := JobRunnerConfigFromEnv(env)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := RuntimePlacementPolicy{ProbeTimeout: 500 * time.Millisecond, ProbeBudget: 1500 * time.Millisecond, Rounds: 1, MaxResponseBytes: 131072, MemoryCutoff: 0.75}
-	if cfg.PlacementPolicy != want {
-		t.Fatalf("placement policy=%+v want %+v", cfg.PlacementPolicy, want)
-	}
-	for _, invalid := range []map[string]string{
-		{"TETRAL_RUNTIME_PLACEMENT_ROUNDS": "0"},
-		{"TETRAL_RUNTIME_PLACEMENT_ROUNDS": "3"},
-		{"TETRAL_RUNTIME_PLACEMENT_ROUNDS": "x"},
-		{"TETRAL_RUNTIME_LOAD_MAX_BYTES": "0"},
-		{"TETRAL_RUNTIME_LOAD_MAX_BYTES": "262145"},
-		{"TETRAL_RUNTIME_PLACEMENT_MEMORY_CUTOFF": "0"},
-		{"TETRAL_RUNTIME_PLACEMENT_MEMORY_CUTOFF": "1.01"},
-		{"TETRAL_RUNTIME_PLACEMENT_MEMORY_CUTOFF": "NaN"},
-		{"TETRAL_RUNTIME_PLACEMENT_MEMORY_CUTOFF": "+Inf"},
-		{"TETRAL_RUNTIME_LOAD_PROBE_TIMEOUT_MS": "1500", "TETRAL_RUNTIME_PLACEMENT_TIMEOUT_MS": "1000"},
-	} {
-		env := validJobRunnerConfigEnv()
-		for key, value := range invalid {
-			env[key] = value
-		}
-		if _, err := JobRunnerConfigFromEnv(env); err == nil {
-			t.Fatalf("invalid placement settings %v accepted", invalid)
-		}
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -407,8 +408,8 @@ func TestPostgreSQLBridgeAPIStoreTaskNotificationRejectsEveryRuntimeScopeMismatc
 	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inputID, bindingID, podUID)
 	valid := sessionfixture.BridgeTaskNotificationRequestForTest(t, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), inputID)
 	wrongCaller := internalgrpcauth.ContextWithIdentity(context.Background(), internalgrpcauth.Identity{
-		ServiceAccount:   internalgrpcauth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"},
-		KubernetesPodUID: "pod_task_scope_other",
+		Role:      roletoken.RoleRuntime,
+		RuntimeID: "pod_task_scope_other",
 	})
 	tests := []struct {
 		name   string

@@ -1,5 +1,3 @@
-// Layer 2: the release records and the repository's release scripts, with
-// real git and stand-ins for the registry and the go command.
 package release
 
 import (
@@ -99,15 +97,6 @@ func TestOCIArtifactUsesExactMediaTypesAndBytes(t *testing.T) {
 	if err := ValidateOCIArtifact(mutated, CandidateType, CandidateType); err == nil {
 		t.Fatal("accepted same-name artifact with different bytes")
 	}
-
-	chart := []byte("exact packaged chart")
-	helmArtifact, err := BuildOCIArtifact(HelmCandidateType, HelmChartLayerType, chart)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ValidateOCIArtifact(helmArtifact, HelmCandidateType, HelmChartLayerType); err != nil || !bytes.Equal(helmArtifact.Layer, chart) {
-		t.Fatalf("Helm artifact = %v", err)
-	}
 }
 
 func TestRemoteJSONArtifactRequiresCanonicalBytesAndExactEnvelope(t *testing.T) {
@@ -121,7 +110,7 @@ func TestRemoteJSONArtifactRequiresCanonicalBytesAndExactEnvelope(t *testing.T) 
 	if err := ValidateCanonicalJSONLayer(artifact); err == nil {
 		t.Fatal("accepted noncanonical remote JSON bytes")
 	}
-	artifact.Manifest.ArtifactType = RehearsalType
+	artifact.Manifest.ArtifactType = AuthorizationType
 	if err := ValidateOCIArtifact(artifact, CandidateType, CandidateType); err == nil {
 		t.Fatal("accepted a candidate under another OCI artifact type")
 	}
@@ -141,31 +130,23 @@ func TestRemoteJSONArtifactRequiresCanonicalBytesAndExactEnvelope(t *testing.T) 
 	}
 }
 
-func TestOCILayoutReplaysExactCandidateAndChartBytes(t *testing.T) {
+func TestOCILayoutReplaysExactCandidateBytes(t *testing.T) {
 	candidateArtifact, err := BuildJSONArtifact(CandidateType, validCandidate(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	chartArtifact, err := BuildOCIArtifact(HelmCandidateType, HelmChartLayerType, []byte("exact chart package bytes"))
+	root := t.TempDir()
+	if err := WriteOCILayout(root, candidateArtifact); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := ReadSingleOCIArtifact(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, artifact := range map[string]OCIArtifact{"candidate": candidateArtifact, "chart": chartArtifact} {
-		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
-			if err := WriteOCILayout(root, artifact); err != nil {
-				t.Fatal(err)
-			}
-			replayed, err := ReadSingleOCIArtifact(root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Equal(replayed.ManifestJSON, artifact.ManifestJSON) || !bytes.Equal(replayed.Layer, artifact.Layer) || replayed.ManifestDigest != artifact.ManifestDigest {
-				t.Fatal("digest-addressed promotion changed candidate bytes")
-			}
-		})
+	if !bytes.Equal(replayed.ManifestJSON, candidateArtifact.ManifestJSON) || !bytes.Equal(replayed.Layer, candidateArtifact.Layer) || replayed.ManifestDigest != candidateArtifact.ManifestDigest {
+		t.Fatal("digest-addressed promotion changed candidate bytes")
 	}
-	root := t.TempDir()
+	root = t.TempDir()
 	if err := WriteOCILayout(root, candidateArtifact); err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +158,7 @@ func TestOCILayoutReplaysExactCandidateAndChartBytes(t *testing.T) {
 	}
 }
 
-func TestCandidateRejectsWrongRepositoryMediaAndRenderRecipe(t *testing.T) {
+func TestCandidateRejectsWrongRepositoryAndMedia(t *testing.T) {
 	for name, mutate := range map[string]func(*CandidateManifest){
 		"repository": func(candidate *CandidateManifest) {
 			image := candidate.Images["tetral"]
@@ -194,7 +175,6 @@ func TestCandidateRejectsWrongRepositoryMediaAndRenderRecipe(t *testing.T) {
 			image.ChildMedia = OCIImageIndexMediaType
 			candidate.Images["tetral"] = image
 		},
-		"render-command": func(candidate *CandidateManifest) { candidate.Chart.RenderCommand = "helm template another chart" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			candidate := validCandidate(t)
@@ -209,7 +189,7 @@ func TestCandidateRejectsWrongRepositoryMediaAndRenderRecipe(t *testing.T) {
 func TestReleaseStateClassifiesPublicationProgress(t *testing.T) {
 	now := time.Date(2026, 8, 29, 3, 0, 0, 0, time.UTC)
 	facts := validFacts(t, now)
-	wantStates := []State{StateAuthorized, StatePartiallyPromoted, StatePartiallyPromoted, StatePartiallyPromoted, StateReleased}
+	wantStates := []State{StateAuthorized, StatePartiallyPromoted, StatePartiallyPromoted, StateReleased}
 	for index, want := range wantStates {
 		state, err := Reconstruct(facts, now)
 		if err != nil || state != want {
@@ -223,17 +203,12 @@ func TestReleaseStateClassifiesPublicationProgress(t *testing.T) {
 				facts.Final.Images[name] = image.TopLevelDigest
 			}
 		case 2:
-			facts.Final.ChartManifest = testDigest("released-chart-manifest")
-			facts.Final.ChartPackageDigest = facts.Candidate.Chart.PackageDigest
-		case 3:
 			facts.Final.GitTagCommit = facts.Candidate.SourceCommit
 			facts.Final.GitHubRelease = &GitHubRelease{Prerelease: true}
 			candidatePayloadDigest, _ := ContentDigest(facts.Candidate)
-			evidencePayloadDigest, _ := ContentDigest(facts.Rehearsal)
 			authorizationPayloadDigest, _ := ContentDigest(facts.Authorization)
 			facts.Final.GitHubReleaseAssets = map[string]string{
 				"candidate.json":     candidatePayloadDigest,
-				"evidence.json":      evidencePayloadDigest,
 				"authorization.json": authorizationPayloadDigest,
 			}
 		}
@@ -263,51 +238,27 @@ func TestReleaseStateClassifiesPublicationProgress(t *testing.T) {
 	disposed := validFacts(t, now)
 	disposed.Authorization = nil
 	disposed.AuthorizationDigest = ""
-	disposed.Rehearsal = nil
-	disposed.RehearsalDigest = ""
 	disposed.Disposition = &Disposition{Schema: DispositionSchema, Version: disposed.Candidate.Version, CandidateDigest: disposed.CandidateDigest, Kind: string(StateSuperseded), RecordedAt: now}
 	if state, err := Reconstruct(disposed, now); err != nil || state != StateSuperseded {
 		t.Fatalf("disposed state = %q, %v", state, err)
 	}
-	disposed.Rehearsal = facts.Rehearsal
-	disposed.RehearsalDigest = facts.RehearsalDigest
+	disposed.Authorization = facts.Authorization
+	disposed.AuthorizationDigest = facts.AuthorizationDigest
 	if _, err := Reconstruct(disposed, now); err == nil {
-		t.Fatal("accepted a disposition that conflicts with rehearsal evidence")
+		t.Fatal("accepted a disposition that conflicts with an authorization")
 	}
 }
 
-func TestRehearsalEvidenceBindsCandidateCaseAndOperatorRender(t *testing.T) {
+func TestAuthorizationBindsExactCandidate(t *testing.T) {
 	now := time.Date(2026, 8, 29, 3, 0, 0, 0, time.UTC)
 	facts := validFacts(t, now)
-	if err := ValidateRehearsal(*facts.Candidate, facts.CandidateDigest, *facts.Rehearsal, now); err != nil {
-		t.Fatal(err)
-	}
-	for name, mutate := range map[string]func(*RehearsalEvidence){
-		"candidate": func(e *RehearsalEvidence) { e.CandidateDigest = testDigest("other-candidate") },
-		"case":      func(e *RehearsalEvidence) { e.CaseManifestDigest = "invalid" },
-		"result":    func(e *RehearsalEvidence) { e.Result = "fail" },
-		"render":    func(e *RehearsalEvidence) { e.RenderDigest = "invalid" },
-	} {
-		t.Run(name, func(t *testing.T) {
-			copy := *facts.Rehearsal
-			mutate(&copy)
-			if err := ValidateRehearsal(*facts.Candidate, facts.CandidateDigest, copy, now); err == nil {
-				t.Fatal("accepted mismatched rehearsal evidence")
-			}
-		})
-	}
-}
-
-func TestAuthorizationBindsExactCandidateEvidenceAndRun(t *testing.T) {
-	now := time.Date(2026, 8, 29, 3, 0, 0, 0, time.UTC)
-	facts := validFacts(t, now)
-	if err := ValidateAuthorization(*facts.Candidate, facts.CandidateDigest, facts.RehearsalDigest, *facts.Authorization); err != nil {
+	if err := ValidateAuthorization(*facts.Candidate, facts.CandidateDigest, *facts.Authorization); err != nil {
 		t.Fatal(err)
 	}
 	mutated := *facts.Authorization
-	mutated.EvidenceDigest = testDigest("other-evidence")
-	if err := ValidateAuthorization(*facts.Candidate, facts.CandidateDigest, facts.RehearsalDigest, mutated); err == nil {
-		t.Fatal("accepted authorization for another rehearsal")
+	mutated.CandidateDigest = testDigest("other-candidate")
+	if err := ValidateAuthorization(*facts.Candidate, facts.CandidateDigest, mutated); err == nil {
+		t.Fatal("accepted an authorization of another candidate")
 	}
 }
 
@@ -315,7 +266,7 @@ func TestCleanupSelectsOnlyOldNonPromotableCandidates(t *testing.T) {
 	now := time.Date(2026, 8, 29, 3, 0, 0, 0, time.UTC)
 	items := []CleanupCandidate{
 		{Version: mustVersion(t, "v0.1.0-alpha.1"), State: StateCandidate, Digest: testDigest("one"), CreatedAt: now.Add(-31 * 24 * time.Hour)},
-		{Version: mustVersion(t, "v0.1.0-alpha.2"), State: StateRehearsed, Digest: testDigest("two"), CreatedAt: now.Add(-40 * 24 * time.Hour)},
+		{Version: mustVersion(t, "v0.1.0-alpha.2"), State: StateAuthorized, Digest: testDigest("two"), CreatedAt: now.Add(-40 * 24 * time.Hour)},
 		{Version: mustVersion(t, "v0.1.0-alpha.3"), State: StateRevoked, Digest: testDigest("three"), CreatedAt: now.Add(-35 * 24 * time.Hour)},
 		{Version: mustVersion(t, "v0.1.0-alpha.4"), State: StateCandidate, Digest: testDigest("four"), CreatedAt: now.Add(-2 * 24 * time.Hour)},
 	}
@@ -367,7 +318,7 @@ esac
 	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(fake), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command(filepath.Join(root, "scripts", "release-github-deployment.sh"), "0123456789abcdef0123456789abcdef01234567", "42", "7") //nolint:gosec // Repository-owned script under a bounded fake CLI.
+	command := exec.Command(filepath.Join(root, "scripts", "release-github-deployment.sh"), "0123456789abcdef0123456789abcdef01234567", "42", "7") //nolint:gosec
 	command.Dir = root
 	command.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "GH_TOKEN=test", "GITHUB_REPOSITORY=tetral-ai/tetral")
 	output, err := command.CombinedOutput()
@@ -376,77 +327,19 @@ esac
 	}
 }
 
-func TestReleaseStateReadsPublishedHelmManifest(t *testing.T) {
-	root, err := filepath.Abs(filepath.Join("..", ".."))
-	if err != nil {
-		t.Fatal(err)
-	}
-	directory := t.TempDir()
-	for name, script := range map[string]string{
-		"oras": `#!/usr/bin/env bash
-case "$*" in
-  *charts/tetral:0.1.0-alpha.2*) printf '%s' "$CHART_DIGEST" ;;
-  *charts/tetral@*) cat "$HELM_MANIFEST" ;;
-  *) exit 1 ;;
-esac
-`,
-		"gh": "#!/usr/bin/env bash\nexit 1\n",
-	} {
-		if err := os.WriteFile(filepath.Join(directory, name), []byte(script), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// This fixture is the manifest emitted by the release workflow's Helm push.
-	// Registry reads are replaced; the complete state-discovery script executes.
-	const chartDigest = "sha256:c5a836252393b4d741a463fd8a00d671e7b258ae47292836d6e4c74a061ad936"
-	factsPath := filepath.Join(directory, "facts.json")
-	command := exec.Command(filepath.Join(root, "scripts", "release-state.sh"), "0.1.0-alpha.2", factsPath) //nolint:gosec // Repository-owned script with bounded fake remote CLIs.
-	command.Dir = root
-	command.Env = append(os.Environ(), "PATH="+directory+":"+os.Getenv("PATH"), "CHART_DIGEST="+chartDigest,
-		"HELM_MANIFEST="+filepath.Join(root, "internal", "release", "testdata", "helm-push-manifest.json"),
-		"RELEASE_METADATA_REPOSITORY=ghcr.io/tetral-ai/tetral-release-metadata", "GITHUB_REPOSITORY=tetral-ai/tetral")
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("published Helm discovery = %q, %v", output, err)
-	}
-	body, err := os.ReadFile(factsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var facts Facts
-	if err := json.Unmarshal(body, &facts); err != nil {
-		t.Fatal(err)
-	}
-	if facts.Final.ChartManifest != chartDigest || facts.Final.ChartPackageDigest != "sha256:f3d5552cdaef38dc90249380b61a5fadd5425803b064b9d40162c8d936a72b78" {
-		t.Fatalf("published chart identity = %#v", facts.Final)
-	}
-}
-
 func validFacts(t *testing.T, now time.Time) Facts {
 	t.Helper()
-	candidate, _, report, _ := reportFixtureAt(t, now.Add(-20*time.Minute))
+	candidate := validCandidate(t)
 	candidateDigest, _ := ContentDigest(candidate)
-	report.Plan.CandidateDigest = candidateDigest
-	setPlanDigest(t, &report)
-	reportDigest, err := RehearsalReportArtifactDigest(report)
-	if err != nil {
-		t.Fatal(err)
-	}
-	evidence, err := RecordRehearsal(candidate, candidateDigest, report, reportDigest, RehearsalRecording{
-		WorkflowRunID: 42, WorkflowRunAttempt: 1, DeploymentID: 7, RecordedAt: now.Add(-20 * time.Minute),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	evidenceDigest, _ := ContentDigest(evidence)
 	authorization := Authorization{
 		Schema: AuthorizationSchema, Version: candidate.Version, SourceCommit: candidate.SourceCommit,
-		CandidateDigest: candidateDigest, EvidenceDigest: evidenceDigest, WorkflowRunID: 43,
+		CandidateDigest: candidateDigest, WorkflowRunID: 43,
 		WorkflowRunAttempt: 1, DeploymentID: 8, AuthorizedAt: now.Add(-10 * time.Minute),
 	}
 	authorizationDigest, _ := ContentDigest(authorization)
 	return Facts{
 		Reservation: &Reservation{Schema: ReservationSchema, Version: candidate.Version, SourceCommit: candidate.SourceCommit, CreatedAt: now.Add(-2 * time.Hour)},
-		Candidate:   &candidate, CandidateDigest: candidateDigest, Rehearsal: &evidence, RehearsalDigest: evidenceDigest,
+		Candidate:   &candidate, CandidateDigest: candidateDigest,
 		Authorization: &authorization, AuthorizationDigest: authorizationDigest, Final: FinalReferences{Images: map[string]string{}},
 	}
 }
@@ -464,7 +357,7 @@ func validCandidate(t *testing.T) CandidateManifest {
 	}
 	return CandidateManifest{
 		Schema: CandidateSchema, Version: version, SourceCommit: "0123456789abcdef0123456789abcdef01234567", Platform: PlatformLinuxAMD64,
-		Images: images, Chart: ChartIdentity{CandidateManifestDigest: testDigest("chart-manifest"), PackageDigest: testDigest("chart"), RenderDigest: testDigest("render"), ValuesDigest: testDigest("values"), RenderCommand: "helm template tetral dist/tetral-0.1.0-alpha.1.tgz -f release-values.json"},
+		Images:        images,
 		SchemaVersion: int(CurrentDatabaseIdentity().Version), SchemaChecksum: CurrentDatabaseIdentity().Checksum, CreatedAt: time.Date(2026, 8, 29, 1, 0, 0, 0, time.UTC),
 		Bases: []BaseIdentity{{Reference: "docker.io/library/golang:1.26.9-alpine", TopLevelDigest: testDigest("base-top"), ChildDigest: testDigest("base-child"), Platform: Platform{OS: "linux", Architecture: "amd64"}}},
 	}
@@ -492,7 +385,7 @@ func cloneStrings(input map[string]string) map[string]string {
 	return result
 }
 
-func TestCandidateManifestScriptRecordsTheMigrationOwnersDatabaseIdentity(t *testing.T) {
+func TestCandidateManifestScriptRecordsTheDatabaseIdentity(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
@@ -501,19 +394,18 @@ func TestCandidateManifestScriptRecordsTheMigrationOwnersDatabaseIdentity(t *tes
 	for name, body := range map[string]string{
 		"images.json": `{"api":{"top_level_digest":"` + testDigest("index") + `","top_level_media_type":"application/vnd.oci.image.index.v1+json",` +
 			`"child_digest":"` + testDigest("child") + `","child_media_type":"application/vnd.oci.image.manifest.v1+json"}}`,
-		"chart.digest": testDigest("chart"), "values.digest": testDigest("values"), "render.digest": testDigest("render"),
 	} {
 		if err := os.WriteFile(filepath.Join(work, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	command := exec.Command(filepath.Join(root, "scripts", "release-candidate-manifest.sh")) //nolint:gosec // The repository's own script.
+	command := exec.Command(filepath.Join(root, "scripts", "release-candidate-manifest.sh")) //nolint:gosec
 	command.Dir = work
 	command.Env = append(os.Environ(), "VERSION=v0.1.0-alpha.7", "ARTIFACT_VERSION=0.1.0-alpha.7", "SOURCE_COMMIT="+strings.Repeat("c", 40))
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("candidate manifest script: %v\n%s", err, output)
 	}
-	body, err := os.ReadFile(filepath.Join(work, "candidate.json")) //nolint:gosec // Written by the script into the test's directory.
+	body, err := os.ReadFile(filepath.Join(work, "candidate.json")) //nolint:gosec
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,16 +420,15 @@ func TestCandidateManifestScriptRecordsTheMigrationOwnersDatabaseIdentity(t *tes
 	image := candidate.Images["api"]
 	if candidate.Version.Git != "v0.1.0-alpha.7" || candidate.Version.Sequence != 7 || candidate.SourceCommit != strings.Repeat("c", 40) ||
 		image.Repository != "ghcr.io/tetral-ai/api" || image.TopLevelDigest != testDigest("index") || image.ChildDigest != testDigest("child") ||
-		candidate.Chart.PackageDigest != testDigest("chart") || len(candidate.Bases) == 0 {
+		len(candidate.Bases) == 0 {
 		t.Fatalf("candidate = %+v", candidate)
 	}
 }
 
-// writeExecutables writes each named script into directory as an executable.
 func writeExecutables(t *testing.T, directory string, scripts map[string]string) {
 	t.Helper()
 	for name, script := range scripts {
-		if err := os.WriteFile(filepath.Join(directory, name), []byte(script), 0o700); err != nil { //nolint:gosec // Test fakes must be executable.
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(script), 0o700); err != nil { //nolint:gosec
 			t.Fatal(err)
 		}
 	}
@@ -552,8 +443,6 @@ func repositoryRoot(t *testing.T) string {
 	return root
 }
 
-// In candidate mode the release builds only the workflow's own commit; the
-// other modes name an earlier commit.
 func TestCandidateSourceIsTheWorkflowsCommit(t *testing.T) {
 	root := repositoryRoot(t)
 	repository := t.TempDir()
@@ -583,7 +472,7 @@ func TestCandidateSourceIsTheWorkflowsCommit(t *testing.T) {
 		{"a candidate of the workflow's commit", "candidate", workflow, true},
 		{"a state query naming an earlier commit", "state", earlier, true},
 	} {
-		command := exec.Command(filepath.Join(root, "scripts", "release-validate-source.sh")) //nolint:gosec // Repository-owned script under a fake toolchain.
+		command := exec.Command(filepath.Join(root, "scripts", "release-validate-source.sh")) //nolint:gosec
 		command.Dir = repository
 		command.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "MODE="+row.mode, "VERSION=v0.1.0-alpha.1",
 			"SOURCE_COMMIT="+row.source, "WORKFLOW_SHA="+workflow, "WORKFLOW_REF=refs/heads/main", "GITHUB_OUTPUT="+filepath.Join(t.TempDir(), "output"))
@@ -594,12 +483,10 @@ func TestCandidateSourceIsTheWorkflowsCommit(t *testing.T) {
 	}
 }
 
-// Cleanup deletes a candidate digest only while its expected tag alone holds
-// it.
 func TestCandidateDigestIsHeldByItsExpectedTagAlone(t *testing.T) {
 	root := repositoryRoot(t)
 	bin := t.TempDir()
-	// HOLDERS is the repository's tags, each tag=digest.
+
 	writeExecutables(t, bin, map[string]string{"oras": `#!/usr/bin/env bash
 case "$1 $2" in
   "repo tags") for pair in $HOLDERS; do printf '%s\n' "${pair%%=*}"; done | jq -R . | jq -cs '{tags:.}' ;;
@@ -616,7 +503,7 @@ esac
 		{"another tag as well", expected + "=" + candidate + " kept=" + candidate, "also retained by tag kept"},
 		{"no tag", expected + "=" + other, "does not own the candidate digest"},
 	} {
-		command := exec.Command(filepath.Join(root, "scripts", "release-require-exclusive-tag.sh"), "ghcr.io/tetral-ai/tetral", candidate, expected) //nolint:gosec // Repository-owned script under a fake registry.
+		command := exec.Command(filepath.Join(root, "scripts", "release-require-exclusive-tag.sh"), "ghcr.io/tetral-ai/tetral", candidate, expected) //nolint:gosec
 		command.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "HOLDERS="+row.holders)
 		output, err := command.CombinedOutput()
 		if row.refusal == "" && err != nil || row.refusal != "" && (err == nil || !strings.Contains(string(output), row.refusal)) {

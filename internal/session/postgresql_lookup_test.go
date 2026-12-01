@@ -39,10 +39,10 @@ func (r *lookupStatementTracer) take() []string {
 
 func TestPostgreSQLSessionLookupsResolveIdentityUnderAPIRole(t *testing.T) {
 	_, admin := newControlPlaneSessionStoreTestDB(t)
-	workload := storagetest.OpenWorkloadDB(t, admin, "api")
-	fixtures := newControlPlaneSessionStore(t, workload.DB)
+	workload := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
+	fixtures := newControlPlaneSessionStore(t, storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil))
 	tracer := &lookupStatementTracer{}
-	store := newControlPlaneSessionStore(t, storagetest.OpenRuntimeRoleDBWithTracer(t, workload.DB, tracer))
+	store := newControlPlaneSessionStore(t, storagetest.OpenRuntimeRoleDBWithTracer(t, storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil), tracer))
 	ctx := context.Background()
 	ws := workspace.DefaultID
 	foreign := workspace.ID("workspace_lookup_foreign")

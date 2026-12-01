@@ -13,7 +13,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
@@ -31,7 +30,7 @@ type agentConfigurationCase struct {
 
 func TestTheAPIRefusesEveryUnusableAgentConfigurationAndAcceptsItsValidTwin(t *testing.T) {
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	base, key := startContentPublicEdge(t, storagetest.OpenWorkloadDB(t, admin, "auth"), blob.NewFakeBlobStore())
+	base, key := startContentPublicEdge(t, admin, blob.NewFakeBlobStore())
 	d := newPublicDeveloper(t, base, key)
 
 	toolset := func(fields map[string]any) map[string]any {
@@ -184,7 +183,7 @@ func sessionRow(t *testing.T, admin *sql.DB, sessionID string) string {
 
 func TestASessionKeepsItsOwnConfigurationCopy(t *testing.T) {
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	workloads := storagetest.OpenWorkloadDB(t, admin, "auth")
+	workloads := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	base, key := startContentPublicEdge(t, workloads, blob.NewFakeBlobStore())
 	d := newPublicDeveloper(t, base, key)
 	delivery := newConfigDelivery(t, admin, workloads)
@@ -349,15 +348,12 @@ func (c *configDelivery) queryString(t *testing.T, query string, args ...any) st
 	return value
 }
 
-func newConfigDelivery(t *testing.T, admin *sql.DB, workloads *storagetest.WorkloadDB) *configDelivery {
+func newConfigDelivery(t *testing.T, admin *sql.DB, workloads *sql.DB) *configDelivery {
 	t.Helper()
 	const podUID = "pod_uid_config_copy"
-	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "bridge", nil)), "tetral-agent-runtime", podUID)
-	client := dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "job_runner", nil))
-	runner := jobrunner.NewJobRunnerRuntimeDeliveryStore(client, nil, jobrunner.JobRunnerConfig{AgentRuntimeGRPCPort: 9090}, func() kubernetes.BindingVisibilitySnapshot {
-		return kubernetes.NewBindingVisibilitySnapshotForTest(true, []kubernetes.BindingCandidate{{Namespace: "tetral-agent-runtime", PodName: "runtime-config-copy", PodUID: podUID, PodIP: "10.255.0.20"}})
-	})
-	installFixtureRuntimeLoad(t, runner)
+	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil)), podUID)
+	client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil))
+	runner := jobrunner.NewJobRunnerRuntimeDeliveryStore(client, nil, jobrunner.JobRunnerConfig{})
 	return &configDelivery{admin: admin, queue: queue.NewPostgreSQLStore(client), runner: runner}
 }
 
@@ -403,21 +399,21 @@ func (c *configDelivery) deliver(t *testing.T, sessionID string) {
 	}
 }
 
-func (c *configDelivery) writeRunningThroughBridge(t *testing.T, workloads *storagetest.WorkloadDB, sessionID string) {
+func (c *configDelivery) writeRunningThroughBridge(t *testing.T, workloads *sql.DB, sessionID string) {
 	t.Helper()
 	ctx := context.Background()
 	var threadID string
 	if err := c.admin.QueryRowContext(ctx, `SELECT main_thread_id FROM sessions WHERE id = $1`, sessionID).Scan(&threadID); err != nil {
 		t.Fatal(err)
 	}
-	events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "api", nil))))
+	events := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil))))
 	if _, err := events.AppendClientEvents(ctx, workspace.DefaultID, sessionID, "config-copy-run", sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{
 		Type: sessionevent.EventTypeUserMessage, Content: []sessionevent.ContentBlock{{Type: sessionevent.ContentBlockTypeText, Text: "start the run"}}}}}); err != nil {
 		t.Fatalf("the API accepts the message that starts the run: %v", err)
 	}
 	scope := bindBySessionHead(t, c.queue, c.runner, "default", sessionID, threadID)
 	inputID := c.queryString(t, `SELECT runtime_input_id FROM session_runtime_inbox WHERE session_id=$1 AND status='accepted'`, sessionID)
-	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(workloads.OpenWorkload(t, "bridge", nil)))
+	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil)))
 	running, err := store.WriteEvent(ctx, &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_config_copy_running", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`,
 		RunInputIds: []string{inputID},

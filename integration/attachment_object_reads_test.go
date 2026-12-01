@@ -19,6 +19,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	internaleventstream "github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
@@ -177,7 +178,7 @@ func (r *heldStreamReader) ListSessionEventChanges(ctx context.Context, ws works
 func TestAStreamReadsAPictureBehindModelRequestEndsAtMostOnceForEachEndAndOnceForItsFrame(t *testing.T) {
 	s := newRowsSession(t)
 	objects := &attachmentObjects{FakeBlobStore: blob.NewFakeBlobStore()}
-	s.api = sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(t, "api", nil)),
+	s.api = sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, s.workloads, nil)),
 		sessionevent.WithAttachmentBlobs(objects)))
 	reader := &heldStreamReader{PostgreSQLReader: s.streamReader(internaleventstream.WithAttachments(objects, time.Hour)), objects: objects}
 	frames := subscribeToSessionStreamOf(t, s, reader)

@@ -63,7 +63,7 @@ func counters(t *testing.T, admin *sql.DB, ws workspace.ID) map[string]int64 {
 func TestCounterSweepDeletesOnlyTheCounterOfAPartitionWithoutAJob(t *testing.T) {
 	ctx := context.Background()
 	admin := storagetest.NewPostgreSQLAdminDB(t)
-	store := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenWorkloadDB(t, admin, "queue").DB))
+	store := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)))
 	ws := workspace.ID("ws_counter_sweep")
 	kept, swept := queue.FormatSessionPartitionKey(ws, "sesn_kept"), queue.FormatSessionPartitionKey(ws, "sesn_swept")
 	if _, err := store.Enqueue(ctx, configUpdate(ws, "sesn_kept")); err != nil {

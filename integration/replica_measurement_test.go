@@ -8,12 +8,6 @@ import (
 	"time"
 )
 
-// Samples use monotonic operation boundaries and are emitted as structured
-// replica_completion records in the test log output for offline analysis;
-// nothing in the repository computes percentiles from them. The tests enforce
-// operation correctness and failure counts, not latency bounds, and whole-test
-// elapsed times are never substituted for these call/stream completion
-// measurements.
 type replicaCompletionSample struct {
 	Cohort        string `json:"cohort"`
 	Method        string `json:"method"`
@@ -26,7 +20,7 @@ type replicaCompletionSample struct {
 	EndNS         int64  `json:"end_ns"`
 	DurationNS    int64  `json:"duration_ns"`
 	BindingID     string `json:"binding_id,omitempty"`
-	PodUID        string `json:"pod_uid,omitempty"`
+	PodUID        string `json:"runtime_id,omitempty"`
 	ProcessID     string `json:"process_id,omitempty"`
 	ErrorCode     string `json:"error_code,omitempty"`
 }

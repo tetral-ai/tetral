@@ -13,6 +13,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
@@ -30,7 +31,7 @@ func TestPostgreSQLToolSettlementReplayTransactions(t *testing.T) {
 				t.Fatalf("actual Tool declaration=%v/%v", tool, err)
 			}
 			toolID := tool.GetCommitted().GetEventId()
-			api := f.workload.OpenWorkload(t, "api", nil)
+			api := storagetest.OpenRuntimeRoleDBWithTracer(t, f.workload, nil)
 			born, err := sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(api))).AppendClientEvents(f.ctx, "default", f.scope.SessionId, "settlement-confirmation", sessionevent.AppendRequest{Events: []sessionevent.IncomingEvent{{Type: sessionevent.EventTypeUserToolConfirmation, ToolUseID: toolID, Result: sessionevent.ToolConfirmationResultAllow}}})
 			if err != nil || len(born.Data) != 1 {
 				t.Fatalf("owning public confirmation service=%v/%v", born, err)
@@ -42,7 +43,7 @@ func TestPostgreSQLToolSettlementReplayTransactions(t *testing.T) {
 			fault := &contentSettlementResponseFault{BridgeAPIServer: NewBridgeAPIServer(f.store), lose: variant == "committed-response-loss"}
 			client, _ := startSandboxProductionBoundaryBridgeClient(t, fault, f.scope.Binding.TargetRuntimeId)
 			ctx := metadata.AppendToOutgoingContext(f.ctx, "authorization", "Bearer sandbox-production-runtime-token")
-			other := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(f.workload.OpenWorkload(t, "bridge", nil)))
+			other := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, f.workload, nil)))
 			second, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(other), f.scope.Binding.TargetRuntimeId)
 			before := f.snapshot(t)
 			if variant == "unknown-target" {
