@@ -119,9 +119,12 @@ export class ProviderGatewayMetricsRegistry {
 
   /** Renders readiness, admission, model speed, provider-stream, and process-memory metrics in Prometheus text format. */
   render(input: { readonly ready: boolean }): string {
+    return operationMetricsText(this.operations) + this.renderOwn(input);
+  }
+
+  renderOwn(input: { readonly ready: boolean }): string {
     const memory = process.memoryUsage();
     return [
-      operationMetricsText(this.operations),
       renderMetrics(this.registry.collect()),
       metric("providergateway_ready", "Provider Gateway readiness state.", "gauge", input.ready ? 1 : 0),
       metric("providergateway_provider_streams_total", "Provider streams admitted by Provider Gateway.", "counter", this.#providerStreamsTotal),

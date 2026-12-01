@@ -18,10 +18,9 @@ const (
 const (
 	portAgentControllerGRPC = iota + 10
 	portAgentControllerHTTP
-	portGatewayGRPC
+	portProviderGatewayGRPC
 	portGatewayHTTP
-	portMCPGRPC
-	portMCPHTTP
+	portMCPConnectorGRPC
 	portRuntimeGRPC = 40
 	portRuntimeHTTP = 41
 )
@@ -60,20 +59,13 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_AGENT_CONTROLLER_HTTP_ADDR":     p.addr(portAgentControllerHTTP),
 			"TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY": s.BindingTokenKey,
 		}},
-		{name: "provider-gateway", role: roletoken.RoleProviderGateway, command: p.script("provider-gateway"), ready: p.url(portGatewayHTTP) + "/readyz", env: map[string]string{
-			"TETRAL_PROVIDER_GATEWAY_GRPC_ADDR":     p.addr(portGatewayGRPC),
-			"TETRAL_PROVIDER_GATEWAY_HTTP_ADDR":     p.addr(portGatewayHTTP),
+		{name: "gateway", role: roletoken.RoleGateway, command: p.script("gateway"), ready: p.url(portGatewayHTTP) + "/readyz", env: map[string]string{
+			"TETRAL_GATEWAY_HTTP_ADDR":              p.addr(portGatewayHTTP),
+			"TETRAL_PROVIDER_GATEWAY_GRPC_ADDR":     p.addr(portProviderGatewayGRPC),
+			"TETRAL_MCP_CONNECTOR_GRPC_ADDR":        p.addr(portMCPConnectorGRPC),
 			"TETRAL_AGENT_CONTROLLER_GRPC_ADDR":     p.addr(portAgentControllerGRPC),
 			"TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY": s.BindingTokenKey,
 			"ENGINE_VAULT_KEY":                      s.VaultKey,
-		}},
-		{name: "mcp-connector", role: roletoken.RoleMCPConnector, command: p.script("mcp-connector"), ready: p.url(portMCPHTTP) + "/readyz", env: map[string]string{
-			"TETRAL_MCP_CONNECTOR_GRPC_ADDR":        p.addr(portMCPGRPC),
-			"TETRAL_MCP_CONNECTOR_HTTP_ADDR":        p.addr(portMCPHTTP),
-			"TETRAL_AGENT_CONTROLLER_GRPC_ADDR":     p.addr(portAgentControllerGRPC),
-			"TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY": s.BindingTokenKey,
-			"ENGINE_VAULT_KEY":                      s.VaultKey,
-			"TETRAL_DATABASE_POOL_MAX":              "10",
 		}},
 	}
 	for _, runtime := range runtimes {
@@ -83,7 +75,7 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_RUNTIME_HTTP_ADDR":          runtime.HTTPAddress,
 			"TETRAL_RUNTIME_CAPACITY":           strconv.Itoa(runtime.Capacity),
 			"TETRAL_AGENT_CONTROLLER_GRPC_ADDR": p.addr(portAgentControllerGRPC),
-			"TETRAL_GATEWAY_GRPC_ADDR":          p.addr(portGatewayGRPC),
+			"TETRAL_PROVIDER_GATEWAY_GRPC_ADDR": p.addr(portProviderGatewayGRPC),
 		}})
 	}
 	programs = append(programs, program{name: "entry", role: roletoken.RoleEntry, command: p.binary("tetral-entry"), ready: p.url(portEntryMetrics) + "/ready", env: map[string]string{

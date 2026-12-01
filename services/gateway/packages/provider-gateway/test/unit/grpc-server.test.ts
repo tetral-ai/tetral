@@ -13,7 +13,7 @@ import {
 import { parseDeclarations, traceparentClientInterceptor } from "@tetral/ts-observability";
 import { recordingTelemetry } from "@tetral/ts-observability/test-support/recording-telemetry";
 import { createGatewayGrpcServer, writeProviderStreamEvents } from "../../src/grpc-server.js";
-import observabilityTable from "../../observability.json";
+import observabilityTable from "../../../../observability.json";
 import { ProviderGatewayServiceShell } from "../../src/service.js";
 import { validProviderRequest } from "./fixtures.js";
 import type { ProviderStreamEvent } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";

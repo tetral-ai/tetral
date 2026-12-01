@@ -9,29 +9,9 @@
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "bun test --coverage --coverage-reporter=text --coverage-reporter=lcov packages/protocol/test/unit/ packages/lowering/test/ packages/provider-gateway/test/unit/ packages/provider-gateway/test/golden/ packages/mcp-connector/test/unit/",
-    "build": "bun build packages/provider-gateway/src/command.ts packages/provider-gateway/src/index.ts packages/mcp-connector/src/command.ts packages/mcp-connector/src/server.ts --outdir dist --entry-naming '[dir]-[name].[ext]' --target bun",
+    "test": "bun test --coverage --coverage-reporter=text --coverage-reporter=lcov packages/gateway/test/unit/ packages/protocol/test/unit/ packages/lowering/test/ packages/provider-gateway/test/unit/ packages/provider-gateway/test/golden/ packages/mcp-connector/test/unit/",
+    "build": "bun build packages/gateway/src/command.ts --target bun --outfile dist/gateway.js",
     "audit": "bun audit"
-  },
-  "tetral": {
-    "providerGateway": {
-      "entrypoint": "packages/provider-gateway/src/command.ts",
-      "buildArtifact": "dist/provider-gateway/src-command.js",
-      "image": "ghcr.io/tetral-ai/gateway:0.0.0-dev",
-      "containerCommand": [
-        "bun",
-        "/app/dist/provider-gateway/src-command.js"
-      ]
-    },
-    "mcpConnector": {
-      "entrypoint": "packages/mcp-connector/src/command.ts",
-      "buildArtifact": "dist/mcp-connector/src-command.js",
-      "image": "ghcr.io/tetral-ai/gateway:0.0.0-dev",
-      "containerCommand": [
-        "bun",
-        "/app/dist/mcp-connector/src-command.js"
-      ]
-    }
   },
   "devDependencies": {
     "@types/bun": "latest",

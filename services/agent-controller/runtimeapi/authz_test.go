@@ -32,7 +32,7 @@ func (s *childInterruptTransportStore) AwaitChildInterrupt(context.Context, *age
 	return &agentcontrollerv1.AwaitChildInterruptResponse{Outcome: &agentcontrollerv1.AwaitChildInterruptResponse_Completed{Completed: &agentcontrollerv1.AwaitChildInterruptCompleted{}}}, nil
 }
 
-func TestRuntimeAPIMethodAuthorizerSeparatesConnectorPrivileges(t *testing.T) {
+func TestRuntimeAPIMethodAuthorizerGivesTheGatewayItsCallsOnly(t *testing.T) {
 	provider := []string{
 		agentcontrollerv1.AgentControllerService_ResolveTransientAttachment_FullMethodName,
 		agentcontrollerv1.AgentControllerService_ResolveAttachment_FullMethodName,
@@ -42,9 +42,9 @@ func TestRuntimeAPIMethodAuthorizerSeparatesConnectorPrivileges(t *testing.T) {
 		agentcontrollerv1.AgentControllerService_CommitMcpToolResult_FullMethodName,
 		agentcontrollerv1.AgentControllerService_RelinquishMcpToolResult_FullMethodName,
 	}
-	for _, role := range []roletoken.Role{roletoken.RoleProviderGateway, roletoken.RoleMCPConnector, roletoken.RoleAgentController, roletoken.RoleAgentController, roletoken.RoleEntry, ""} {
+	for _, role := range []roletoken.Role{roletoken.RoleGateway, roletoken.RoleAgentController, roletoken.RoleEntry, ""} {
 		for _, method := range append(append(append([]string{}, provider...), mcp...), agentcontrollerv1.AgentControllerService_WriteEvent_FullMethodName, "/unknown") {
-			want := role == roletoken.RoleProviderGateway && containsAuthMethod(provider, method) || role == roletoken.RoleMCPConnector && containsAuthMethod(mcp, method)
+			want := role == roletoken.RoleGateway && (containsAuthMethod(provider, method) || containsAuthMethod(mcp, method))
 			err := MethodAuthorizer(auth.Identity{Role: role}, method)
 			if want {
 				if err != nil {

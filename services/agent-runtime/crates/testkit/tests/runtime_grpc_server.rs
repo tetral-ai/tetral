@@ -288,14 +288,17 @@ async fn unlisted_method(address: SocketAddr, token: &str) -> Result<(), (Code, 
 fn only_a_signed_agent_controller_token_reaches_a_handler_and_a_refusal_records_the_verified_role()
 {
     let foreign = RoleKeys::generate().token("agent-controller");
-    let agent_controller = shared_keys().token("entry");
+    let entry = shared_keys().token("entry");
     let agent_controller = agent_controller_token();
     let rows: Vec<(&str, Vec<&str>)> = vec![
         ("no token", vec![]),
         ("two tokens", vec![&agent_controller, &agent_controller]),
         ("an unsigned token", vec!["token"]),
-        ("an agent-controller token signed by another key", vec![&foreign]),
-        ("another role", vec![&agent_controller]),
+        (
+            "an agent-controller token signed by another key",
+            vec![&foreign],
+        ),
+        ("another role", vec![&entry]),
     ];
     let unauthenticated = || Err((Code::Unauthenticated, "unauthenticated".to_owned()));
     let denied = || Err((Code::PermissionDenied, "permission denied".to_owned()));

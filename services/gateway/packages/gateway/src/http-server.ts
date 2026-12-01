@@ -1,28 +1,14 @@
-/**
- * @packageDocumentation
- *
- * Hosts the provider-gateway operations-only HTTP listener. Application
- * composition supplies live health, readiness, and metrics callbacks; this
- * module maps them to fixed probe and Prometheus paths without exposing
- * provider requests, credentials, or stream data. Liveness remains independent
- * of traffic readiness, unready probes return HTTP 503, and every unknown path
- * returns HTTP 404.
- */
-
-/** Supplies live process state to the operations listener without transferring ownership. */
 export interface GatewayHealthState {
   readonly health: () => { readonly ok: true };
   readonly ready: () => { readonly ready: boolean };
   readonly metricsText: () => string;
 }
 
-/** Exposes the bound operations URL and its asynchronous stop operation. */
 export interface GatewayHttpServer {
   readonly url: URL;
   readonly stop: () => Promise<void>;
 }
 
-/** Binds the operations listener and serves its three fixed paths from injected state. */
 export function createGatewayHttpServer(address: string, state: GatewayHealthState): GatewayHttpServer {
   const bind = parseBindAddress(address);
   const server = Bun.serve({

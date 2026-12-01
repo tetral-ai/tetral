@@ -29,8 +29,8 @@ every service and no Runtime.
 | --- | --- |
 | `role.key` | `start`, which signs each process's role token from it and passes the token as `TETRAL_ROLE_TOKEN`; no token is written to a file |
 | `role.pub` | every process (`TETRAL_ROLE_PUBLIC_KEY`), to verify a caller's role token |
-| `binding.key` | Agent Controller, Provider Gateway and MCP Connector (`TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY`) |
-| `vault.key` | API, Provider Gateway, MCP Connector (`ENGINE_VAULT_KEY`) and `provider-key add`, which encrypts with it |
+| `binding.key` | Agent Controller and the gateway (`TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY`) |
+| `vault.key` | the public entry, the gateway (`ENGINE_VAULT_KEY`) and `provider-key add`, which encrypts with it |
 | `page-token.key` | the public entry (`TETRAL_ENTRY_PAGE_TOKEN_KEY`) |
 
 Each key reaches its processes in their environment only, never on a command

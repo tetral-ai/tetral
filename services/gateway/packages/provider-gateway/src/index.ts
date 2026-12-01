@@ -1,7 +1,7 @@
 export { createProviderGatewayApp } from "./app.js";
 export { validateProviderRequest, validateProviderStreamEvent } from "@tetral/gateway-protocol/src/bounds.js";
-export { buildProviderGatewayCommandDependencies, runProviderGatewayCommand } from "./command.js";
-export { loadProviderGatewayConfig, loadProviderGatewayConfigFromEnv } from "./config.js";
+export { buildProviderGatewayDependencies } from "./dependencies.js";
+export { parseProviderGatewaySettings } from "./config.js";
 export { createGatewayGrpcServer } from "./grpc-server.js";
 export { createJsonLogger } from "./logger.js";
 export { ProviderGatewayServiceShell } from "./service.js";

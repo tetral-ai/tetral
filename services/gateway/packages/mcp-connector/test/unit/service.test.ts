@@ -716,7 +716,7 @@ expect(await observed).toBeInstanceOf(Error);
     for (const [index, record] of records.entries()) {
       expect(record).toMatchObject({
         level: "INFO",
-        "service.name": "mcp-connector",
+        "service.name": "gateway",
         "request.id": expect.stringMatching(/^mcpclaim_/),
         "workspace.id": "wksp_1",
         "session.id": "sesn_1",

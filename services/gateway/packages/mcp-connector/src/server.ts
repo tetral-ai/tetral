@@ -13,6 +13,7 @@
  * tool execution.
  */
 
+import { grpcCloseBy } from "@tetral/gateway-protocol/src/service-lifecycle.js";
 import { McpConnectorError } from "./errors.js";
 import {
   Metadata,
@@ -114,7 +115,7 @@ export function createMcpConnectorGrpcServer(service: McpConnectorServiceShell):
             server.forceShutdown();
             resolve();
           },
-          Math.max(0, deadline.getTime() - Date.now()),
+          grpcCloseBy(deadline),
         );
         server.tryShutdown(() => {
           clearTimeout(timer);

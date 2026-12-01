@@ -19,9 +19,9 @@ import {
   OpenAIOAuthDummyAPIKey,
 } from "../../src/providers/openai-oauth.js";
 import { unusedProviderFetch, validProviderRequest, writtenLogs } from "./fixtures.js";
-import { buildProviderGatewayCommandDependencies } from "../../src/command.js";
-import { loadProviderGatewayConfigFromEnv } from "../../src/config.js";
-import { commandEnv } from "../fixtures/command-process.js";
+import { buildProviderGatewayDependencies } from "../../src/dependencies.js";
+import { fixedSQLSource } from "@tetral/ts-dbconnect";
+import { testRoleKeys } from "../../../protocol/test/unit/role-keys.js";
 import type { GatewayCredentialSQL } from "../../src/providers/credentials.js";
 import type { TextStreamPart, ToolSet } from "ai";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
@@ -1157,15 +1157,21 @@ describe("ProviderClientRegistry provider streaming", () => {
       begin: async <T>(fn: (tx: GatewayCredentialSQL) => Promise<T>): Promise<T> => fn(sql),
       close: async () => undefined,
     }) as unknown as GatewayCredentialSQL & { readonly close: () => Promise<void> };
-    const config = loadProviderGatewayConfigFromEnv(commandEnv());
-    if (!config.ok) throw new Error(config.error.message);
-    const dependencies = await buildProviderGatewayCommandDependencies({
-      config: config.config,
-      logger: writtenLogs([]),
-      builderOptions: {
-        sqlFactory: () => sql,
-        schemaVerifier: async () => undefined,
+    const dependencies = await buildProviderGatewayDependencies({
+      config: {
+        grpcBindAddress: "127.0.0.1:0",
+        maxConcurrentTurns: 8,
+        roleToken: "tetral-role.test",
+        rolePublicKey: testRoleKeys.publicKey,
+        runtimeBindingTokenHMACKey: "0123456789abcdef0123456789abcdef",
+        vaultKeyHex: "00".repeat(32),
+        agentControllerGrpcAddress: "127.0.0.1:1",
+        drainTimeoutMs: 30000,
+        cancelJoinTimeoutMs: 5000,
       },
+      logger: writtenLogs([]),
+      sql: fixedSQLSource(sql),
+      ready: () => true,
     });
     try {
       reachable = false;
@@ -1180,7 +1186,7 @@ describe("ProviderClientRegistry provider streaming", () => {
       expect(((refused as ProviderRequestLoweringError).cause as Error | undefined)?.message).toBe("database unavailable");
       expect(queries).not.toEqual([]);
     } finally {
-      await dependencies.close?.();
+      await dependencies.close();
     }
   });
 

@@ -29,7 +29,7 @@ It has four parts, each a package:
 
 | Part | What it does | Its README |
 | --- | --- | --- |
-| `runtimeapi` | the gRPC service (`AgentControllerService`, 38 calls) that the Runtime, provider-gateway and mcp-connector call: load a context, commit inputs, write events, settle tools, resolve attachments | [runtimeapi](runtimeapi/README.md) |
+| `runtimeapi` | the gRPC service (`AgentControllerService`, 38 calls) that the Runtime and the gateway call: load a context, commit inputs, write events, settle tools, resolve attachments | [runtimeapi](runtimeapi/README.md) |
 | `delivery` | finds what a Session is owed from its rows and delivers it to a Runtime | [delivery](delivery/README.md) |
 | `upkeep` | the periodic work: idle Sessions released, computer requests timed out, retention, drive cleanup | [upkeep](upkeep/README.md) |
 | `runtimes` | the client that sends a command to a Runtime, with a time limit for each command, and the observer that retires a Runtime that stopped reporting | [runtimes](runtimes/README.md) |
@@ -132,8 +132,7 @@ made and checked by `runtimeapi` (`runtimeapi.MethodAuthorizer`):
 | Role | Calls |
 | --- | --- |
 | `runtime` | the 33 calls of a Runtime |
-| `provider-gateway` | `ResolveTransientAttachment`, `ResolveAttachment` |
-| `mcp-connector` | `ClaimMcpToolResult`, `CommitMcpToolResult`, `RelinquishMcpToolResult` |
+| `gateway` | `ResolveTransientAttachment`, `ResolveAttachment` (its part provider-gateway); `ClaimMcpToolResult`, `CommitMcpToolResult`, `RelinquishMcpToolResult` (its part mcp-connector) |
 
 Agent Controller itself calls a Runtime with the role `agent-controller`.
 
@@ -163,7 +162,7 @@ write the records their READMEs name.
 
 The control side of every path is written. A path is **proven** when one test
 on the whole-system fixture ([integration](../../integration/README.md))
-drives it through the five real processes and reads the rows. The Runtime
+drives it through the four real processes and reads the rows. The Runtime
 today accepts an input and a configuration and releases a Session; it answers
 `unimplemented` to five commands, so their paths cannot be proven yet.
 

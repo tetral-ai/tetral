@@ -1,7 +1,7 @@
 # integration
 
 Tests that cross more than one component. The main one is the **whole-system
-fixture**: a test starts the five real processes through `tetral-server` on a
+fixture**: a test starts the four real processes through `tetral-server` on a
 real PostgreSQL, calls the public address as a developer does, and reads the
 rows. A path of the product is proven by one such test.
 
@@ -36,8 +36,7 @@ export TETRAL_TEST_ENGINE_BIN="$PWD/bin"
 ```
 
 `make build` puts `tetral-server`, `tetral-entry`, `tetral-agent-controller`,
-`tetral-auth-policy`, `tetral-agent-runtime`, `provider-gateway.js` and
-`mcp-connector.js` there. After a change, build again: a test runs what is in
+`tetral-auth-policy`, `tetral-agent-runtime` and `gateway.js` there. After a change, build again: a test runs what is in
 that folder, not the source.
 
 **3. The tests.**
@@ -47,7 +46,7 @@ go test ./integration -count=1 -timeout 20m -run 'TestEngineChain' -v
 ```
 
 All of them take about two minutes; the ten of the public side
-(`K1`, `K2`, `K3`, `K8`, `K9`, `K11`) about half a minute. Without
+(`K1`, `K2`, `K3`, `K8`, `K9`, `K11`) and the gateway's about half a minute. Without
 `TETRAL_TEST_ENGINE_BIN` the tests skip. The two database tests of `K1` start
 a PostgreSQL of their own in Docker, the second with `docker compose` under a
 project name of its own.
@@ -77,6 +76,7 @@ yourself.
 | `TestEngineChainK8AnImageStoredThroughTheAPIIsReadBackThroughTheEventList` | `engine_chain_k8_test.go` | an image goes into the object store and comes back through the event list |
 | `TestEngineChainK9AProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAfterARestart` | `engine_chain_k9_test.go` | a model key given on standard input is in no file of the home and is found again after a restart |
 | `TestEngineChainK11ACrossingOperationLeavesOrdinaryReadsInTheirWorkspace` | `engine_chain_k11_test.go` | one workspace's reads are untouched by another workspace's work |
+| `TestEngineChainOneGatewayProcessServesItsTwoPartsAndStopsClean` | `engine_chain_gateway_test.go` | one gateway process serves each part at its own address to a Runtime's token only, gives one metrics text, and stops at once while a caller still holds its channels |
 
 The paths no test drives yet, and the check that would prove each, are listed
 in [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).

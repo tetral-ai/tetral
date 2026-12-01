@@ -10,11 +10,11 @@ is restated here.
 | Doc | What it holds |
 |-----|---------------|
 | `README.md` | The front page: what Tetral is, how to run it on one machine, where to go next. |
-| `docs/architecture.md` | The map: the five processes, where each responsibility lives, how work reaches a Runtime, what a developer is told, what is not proven yet. Read it before the service READMEs. |
+| `docs/architecture.md` | The map: the four processes, where each responsibility lives, how work reaches a Runtime, what a developer is told, what is not proven yet. Read it before the service READMEs. |
 | `services/<name>/README.md` | Per-process contract: `services/entry` and `services/agent-controller` each have one for the process and one for each of their parts. `services/entry/api` also holds the boot environment, the workspace isolation model, and `/v1` surface status. |
 | `internal/protocol/doc.go` | The protocol package's responsibilities, lifecycle invariants, file map and update dependencies. |
 | `internal/<name>/README.md` | Shared-package contracts: process lifecycle and diagnostics (`internal/workload`), Runtime configuration and control, the computer-hub steps that span packages (`internal/hubflow`), the launcher (`internal/launcher`), TypeScript observability and database pools. |
-| `integration/README.md` | The whole-system tests: how to start the five processes in a test, run the tests and add one. `integration/<name>/README.md` holds the other harnesses: the test clients (`integration/enginetest`). |
+| `integration/README.md` | The whole-system tests: how to start the four processes in a test, run the tests and add one. `integration/<name>/README.md` holds the other harnesses: the test clients (`integration/enginetest`). |
 | `cli/README.md` | The Tetral CLI: its Cargo workspace, crates, state owners, dependencies, and build and test commands; each crate's own `README.md` is its orientation. |
 | `protocol/README.md` | The protocol between the CLI and Engine: connections, tool execution, the MCP proxy, drive transfer and drives on a machine, with every limit, timeout and error code; its schemas and fixtures sit beside it. |
 | `docs/*.md` | Cross-service guides, for example testing and CI ownership, authentication (`docs/authentication.md`) and reading a Session's events (`docs/session-events.md`). |
@@ -29,12 +29,12 @@ is restated here.
 | `services/entry/auth` | API-key and federated bearer authentication; current workspace authority; the admission of every public request; token exchange and `/v1/api_keys`. |
 | `services/entry/api` | Public REST control plane (sessions and their computers, drives, agents, vaults). |
 | `services/agent-controller` | Agent Controller: the one process between the database and the Runtimes. Its four parts are the packages below. |
-| `services/agent-controller/runtimeapi` | The gRPC service the Runtime and the TypeScript services call: context loading, declaration and result settlement, attachment reads. |
+| `services/agent-controller/runtimeapi` | The gRPC service the Runtime and the gateway call: context loading, declaration and result settlement, attachment reads. |
 | `services/agent-controller/delivery` | Finds what a Session is owed from its rows and delivers it to a Runtime: scan, decide, send, store. |
 | `services/agent-controller/upkeep` | The periodic work: idle Sessions released, the computer side's clock, retention, daily drive cleanup. |
 | `services/agent-controller/runtimes` | Commands to a Runtime, and the retirement of one that stopped reporting. |
 | `services/agent-runtime` | The Runtime process (agent loop, tools): the Rust workspace (`Cargo.toml`, `crates/`) and the files other services read beside it. |
-| `services/gateway` | Provider lowering and MCP connector packages, each its own process. |
+| `services/gateway` | The gateway: one Bun process for everything that calls out. Its two parts are the packages `provider-gateway` (model providers) and `mcp-connector` (MCP servers); `packages/gateway` is the process. |
 | `services/entry/eventstream` | Read-only public event list and SSE. |
 | `services/entry/computerhub` | The machine side: CLI connections under `/v1/client/`, instances and their connection credentials, instance requests and Session preparation reports. |
 

@@ -1,3 +1,4 @@
+import { grpcCloseBy } from "@tetral/gateway-protocol/src/service-lifecycle.js";
 import { MaxProviderResponseFrameBytes } from "@tetral/gateway-protocol/src/bounds.js";
 import { ProviderStreamEvent as ProviderStreamFrame } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 
@@ -66,7 +67,7 @@ export function createGatewayGrpcServer(service: GatewayGrpcService): GatewayGrp
             server.forceShutdown();
             resolve();
           },
-          Math.max(0, deadline.getTime() - Date.now()),
+          grpcCloseBy(deadline),
         );
         server.tryShutdown(() => {
           clearTimeout(timer);

@@ -12,7 +12,7 @@
 
 import { causeOf, createTetralJsonLogger, semanticErrorFields, serviceDeclarations } from "@tetral/ts-observability";
 import type { DiagnosticConfig, TetralDiagnosticLogger, TetralJsonLogger, TetralLogRecord, UndeclaredNamePolicy } from "@tetral/ts-observability";
-import observabilityTable from "../observability.json";
+import observabilityTable from "../../../observability.json";
 
 /** Every event, operation, metric family and span this process writes. */
 export const providerGatewayDeclarations = serviceDeclarations(observabilityTable);
@@ -45,7 +45,7 @@ export function createJsonLogger(options: {
     write: options.write,
     sinkFailures: options.sinkFailures,
     diagnostics: options.diagnostics,
-    serviceName: options.serviceName ?? "provider-gateway",
+    serviceName: options.serviceName ?? "gateway",
     deploymentEnvironment: options.deploymentEnvironment,
     serviceVersion: options.serviceVersion,
     clock: options.clock,

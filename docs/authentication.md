@@ -138,7 +138,7 @@ recursively revoke other keys issued from the same grant.
 ## Verification
 
 The whole-system test
-`TestEngineChainK2EachCredentialOnItsOwnPathsThroughTheEntry` starts the five
+`TestEngineChainK2EachCredentialOnItsOwnPathsThroughTheEntry` starts the four
 processes and sends an API key, an exchanged bearer and a connection key each
 on its own routes and on the others' ([integration](../integration/README.md)).
 No test against a real identity provider, with its key rotation, is in the

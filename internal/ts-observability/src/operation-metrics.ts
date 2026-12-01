@@ -6,7 +6,7 @@ import type { Histogram, MetricSample } from "./metric-registry.js";
 /** Minimal scalar record emitted at the completed owning shutdown boundary. */
 export type ShutdownPhaseLogRecord = {
   readonly event: "workload.shutdown.phase_completed";
-  readonly component: "workload";
+  readonly component: OperationService;
   readonly operation: string;
   readonly outcome: string;
   readonly "duration.seconds": number;
@@ -55,7 +55,7 @@ export class OperationMetricsRegistry {
     const recorded = this.#record(operation, outcome, durationSeconds);
     if (recorded === undefined) return;
     try {
-      logger?.info({ event: "workload.shutdown.phase_completed", component: "workload",
+      logger?.info({ event: "workload.shutdown.phase_completed", component: this.service,
         operation: recorded.operation, outcome: recorded.outcome,
         "duration.seconds": durationSeconds, "metric.observation.count": recorded.count });
     } catch { /* Diagnostic delivery cannot change the owning shutdown result. */ }

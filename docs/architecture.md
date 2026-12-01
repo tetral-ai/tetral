@@ -25,9 +25,9 @@ own contract is its README; this document is the map between them.
                   └──▲───────────────────┬──┘
         gRPC calls   │                   │  gRPC commands
                   ┌──┴───────────────────▼──┐        ┌──────────────────┐
-                  │  tetral-agent-runtime   │──gRPC─▶│ provider-gateway │─▶ model providers
-                  │  (one or more)          │        ├──────────────────┤
-                  └─────────────────────────┘        │  mcp-connector   │─▶ MCP servers
+                  │  tetral-agent-runtime   │──gRPC─▶│     gateway      │─▶ model providers
+                  │  (one or more)          │        │ provider-gateway │─▶ MCP servers
+                  └─────────────────────────┘        │ · mcp-connector  │
                                                      └──────────────────┘
 ```
 
@@ -36,14 +36,13 @@ own contract is its README; this document is the map between them.
 | 1 | Runtime | `tetral-agent-runtime` | Rust | the agent loop and its tools; hot state only | [agent-runtime](../services/agent-runtime/README.md) |
 | 2 | Public entry | `tetral-entry` | Go | every public route | [entry](../services/entry/README.md) |
 | 3 | Agent Controller | `tetral-agent-controller` | Go | everything between the database and the Runtimes | [agent-controller](../services/agent-controller/README.md) |
-| 4 | provider-gateway | Bun | TypeScript | the lowering of a model request to a provider and the raising of its stream | [gateway](../services/gateway/README.md) |
-| 5 | mcp-connector | Bun | TypeScript | calls to MCP servers | [gateway](../services/gateway/README.md) |
+| 4 | Gateway | `gateway.js` under Bun | TypeScript | everything that calls out: provider-gateway lowers a model request to a provider and raises its stream; mcp-connector calls MCP servers | [gateway](../services/gateway/README.md) |
 
-`tetral-server` ([launcher](../internal/launcher/README.md)) starts these five
+`tetral-server` ([launcher](../internal/launcher/README.md)) starts these four
 from one home folder: `init`, `start`, `stop`. It is separate from the
 `tetral` CLI, which runs on a developer's machines.
 
-Outside the five: PostgreSQL, reached by **one ordinary account for all of
+Outside the four: PostgreSQL, reached by **one ordinary account for all of
 them**; an object store, a folder on the machine by default; NATS, optional.
 There is no platform: no cluster, no images, no chart. A process finds another
 by an address in its settings. More Runtimes are more Runtime files in the
@@ -51,14 +50,16 @@ home and more processes.
 
 A component is a process of its own for one of two reasons only: its language,
 or because it runs code that is not trusted. Protection between our own
-processes is no reason to split one.
+processes is no reason to split one. The entry and Agent Controller are both
+Go and stay two by choice: one faces the public, the other the Runtimes. The
+two parts of the gateway are both TypeScript and are one process.
 
 ### Who may call whom
 
 Each process carries a role token signed with a key that `tetral-server init`
 makes; the callee checks the signature and the role
-(`internal/roletoken`). There are five roles: `entry`, `agent-controller`,
-`runtime`, `provider-gateway`, `mcp-connector`. A role token opens no public
+(`internal/roletoken`). There are four roles, one for each process: `entry`,
+`agent-controller`, `runtime`, `gateway`. A role token opens no public
 route, and a developer's credential opens no call between processes. Calls
 between processes are not encrypted: they are meant for one machine or a
 private network.
@@ -84,7 +85,7 @@ One process, four parts:
 
 | Part | What it does |
 | --- | --- |
-| `runtimeapi` | the gRPC service the Runtime and the two TypeScript services call: load a context, commit inputs, write events, settle tools |
+| `runtimeapi` | the gRPC service the Runtime and the gateway call: load a context, commit inputs, write events, settle tools |
 | `delivery` | finds what a Session is owed from its rows and delivers it to a Runtime |
 | `upkeep` | the periodic work: idle Sessions released, computer requests timed out, retention, drive cleanup |
 | `runtimes` | commands to a Runtime, and the retirement of one that stopped reporting |
@@ -220,15 +221,12 @@ of Neon (`storage_controller`, `control_plane`, `test_runner`) and Temporal
   run by the commands in [integration](../integration/README.md).
 - Computer Hub carries a replica identity and notifies its other replicas by a
   PostgreSQL notification; with one entry process it notifies itself.
-- provider-gateway and mcp-connector are two processes, though both are
-  TypeScript and neither runs code that is not trusted. By the rule above they
-  are one process; that merge is not made yet.
 - No encryption between the processes.
 - One database engine.
 
 ## What is not proven yet
 
 The control side of every path is written. A path is proven when one
-whole-system test drives it through the five processes. The paths that wait
+whole-system test drives it through the four processes. The paths that wait
 for the Runtime, and the check that proves each, are the table in
 [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).

@@ -17,7 +17,6 @@ Entry points:
 | --- | --- |
 | `@tetral/ts-observability` | Logger, configuration, tables, telemetry, observations, metrics, pressure points, cold starts, trace propagation |
 | `@tetral/ts-observability/test-support/recording-telemetry` | Test-only telemetry that keeps records and ended spans in memory |
-| `@tetral/ts-observability/test-support/executable-shutdown` | Test-only executable shutdown driver |
 | `@tetral/ts-observability/test-support/handled-failure-record.json` | The field names of one handled failure record, which the Go, TypeScript and Rust library tests all compare their records with |
 | `@tetral/ts-observability/test-support/cause-shaping.json` | Causes and their shaped form, which the Go, TypeScript and Rust entries are all tested with |
 | `@tetral/ts-observability/test-support/go-typescript-rules.json` | One row per rule the Go and TypeScript libraries once applied differently, with the result both, and the Rust library, must give |
@@ -312,8 +311,9 @@ counters. Histogram rendering is read-only and observer failures remain
 business-independent.
 
 `observeShutdown` records a completed owning phase in that same registry and
-emits `workload.shutdown.phase_completed` through the existing logger. Its
-closed `operation`/`outcome`, exact `duration.seconds` and per-operation/outcome
+emits `workload.shutdown.phase_completed` through the existing logger, with
+the registry's service as the record's `component`, so that two owners in one
+process are told apart. Its closed `operation`/`outcome`, exact `duration.seconds` and per-operation/outcome
 `metric.observation.count` survive field filtering. Resource fields remain
 logger-owned, including `service.instance.id` and `process.pid`. The record is
 emitted at phase completion before command diagnostic cleanup; a drain cutoff
@@ -334,13 +334,6 @@ Shared contract tests run through Provider Gateway's selected unit-test entry:
 `shared-observability` covers the logger and configuration, `shared-telemetry`
 the record shape against Go's, the UTF-8 bound, observation outcomes, gRPC
 server spans, the span queue, cold starts and pressure points. The owning
-service packages typecheck and bundle these file dependencies. Their selected
-command-failure tests exercise real Bun executable and signal exits,
-acquired-resource cleanup, and diagnostic backpressure. Their `shutdown-process` tests run each service's own command fixture through
-the `executable-shutdown` driver. Held work under a normal, silent or throwing
-diagnostic sink, triggered respectively by SIGTERM, SIGINT and command finally,
-must exit nonzero between 50 ms before and two seconds after the fixture's
-application budget elapses, without a join, dependency close or handoff; only
-the normal sink reports the deadline diagnostic. A cooperative run must exit
-zero after the service's expected joins and before dependency close. The driver
-module documents the fixture arguments and event lines.
+service packages typecheck and bundle these file dependencies. The gateway
+process's start, a failed start and its stop under a held channel are run for
+real by the whole-system tests ([integration](../../integration/README.md)).

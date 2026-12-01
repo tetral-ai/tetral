@@ -100,7 +100,7 @@ func (c *engineChain) noLogOrOutputHolds(name, secret string) {
 func (c *engineChain) commandLinesHold(secret string) []string {
 	c.t.Helper()
 	var holding []string
-	for _, name := range []string{"entry", "agent-controller", "provider-gateway", "mcp-connector", "runtime-1"} {
+	for _, name := range []string{"entry", "agent-controller", "gateway", "runtime-1"} {
 		data, err := os.ReadFile("/proc/" + strconv.Itoa(c.pid(name)) + "/cmdline") //nolint:gosec
 		if err != nil {
 			c.t.Fatalf("the command line of %s: %v", name, err)

@@ -72,6 +72,10 @@ export class McpConnectorMetricsRegistry {
 
   /** Renders a deterministic Prometheus text snapshot of the current registry. */
   render(): string {
+    return this.renderOwn() + operationMetricsText(this.operations);
+  }
+
+  renderOwn(): string {
     const lines: string[] = [
       "# HELP mcpconnector_calls_total MCP connector tool calls by tool, status, and error kind.",
       "# TYPE mcpconnector_calls_total counter",
@@ -97,7 +101,7 @@ export class McpConnectorMetricsRegistry {
       `mcpconnector_refresh_attempts_total{outcome="success"} ${this.#refreshAttempts.success}`,
       `mcpconnector_refresh_attempts_total{outcome="failed"} ${this.#refreshAttempts.failed}`,
     );
-    return `${lines.join("\n")}\n${operationMetricsText(this.operations)}`;
+    return `${lines.join("\n")}\n`;
   }
 }
 

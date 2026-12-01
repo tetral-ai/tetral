@@ -73,7 +73,7 @@ func TestEngineChainK9AProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolA
 		if _, err := c.command(startCtx, nil, nil, "start"); err == nil {
 			t.Fatal("start succeeded with a pool row the Gateway cannot open")
 		}
-		if !c.logHolds("provider-gateway", "gateway service startup failed") {
+		if !c.logHolds("gateway", "gateway service startup failed") {
 			t.Fatal("Provider Gateway's log records no startup failure")
 		}
 	})

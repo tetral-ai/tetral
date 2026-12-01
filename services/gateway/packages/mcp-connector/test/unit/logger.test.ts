@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { causeOf, semanticErrorFields, semanticErrorOutcome } from "@tetral/ts-observability";
-import { createJsonLogger, mcpPhaseCompletedLogRecord, logWorkloadStarted, recordMcpOAuthRefreshCompleted, startupFailureLogRecord, workloadStartedLogRecord } from "../../src/logger.js";
+import { createJsonLogger, mcpPhaseCompletedLogRecord, recordMcpOAuthRefreshCompleted } from "../../src/logger.js";
 
 describe("MCP Connector logger", () => {
   test("emits shared resource fields through the TS observability wrapper", () => {
@@ -21,7 +21,7 @@ describe("MCP Connector logger", () => {
     const record = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
     expect(record).toMatchObject({
       level: "INFO",
-      "service.name": "mcp-connector",
+      "service.name": "gateway",
       "deployment.environment": "test",
       "service.version": "unit",
       event: "mcp_readiness_completed",
@@ -88,39 +88,6 @@ describe("MCP Connector logger", () => {
       logger.info({ event: "mcpconnector.call", [semanticErrorOutcome]: true });
     }
     expect(logger).toBeDefined();
-  });
-
-  test("a startup failure record names the configuration problem as its cause", () => {
-    const lines: string[] = [];
-    createJsonLogger({ write: (line) => lines.push(line) }).error(startupFailureLogRecord({ kind: "config_error", message: "invalid mcp config" }));
-    expect(JSON.parse(lines[0] ?? "{}")).toMatchObject({
-      event: "startup_failed",
-      "event.kind": "startup_failed",
-      operation: "startup",
-      component: "mcp-connector",
-      kind: "config_error",
-      message: "invalid mcp config",
-      "startup.config_problem": "invalid mcp config",
-      "error.class": "config_error",
-      "error.code": "config_error",
-      "error.message_safe": "configuration invalid",
-      "error.message": "invalid mcp config",
-    });
-  });
-
-  test("started helper uses the shared workload lifecycle vocabulary", () => {
-    expect(workloadStartedLogRecord()).toEqual({
-      event: "workload.started",
-      "event.kind": "started",
-      operation: "workload.lifecycle",
-      component: "workload",
-      "listener.transport": "tcp",
-      "readiness.state": "ready",
-    });
-    expect(() => logWorkloadStarted({
-      info: () => { throw new Error("sink unavailable"); },
-      error: () => undefined,
-    })).not.toThrow();
   });
 
   test("OAuth refresh completion records successful owner outcomes with matching attempt metrics", () => {

@@ -18,7 +18,7 @@ missing, out of its bounds or of another form fails the parse with a
 | `TETRAL_RUNTIME_CAPACITY` | 256 | a positive integer of at most 2147483647: the Sessions it may hold, sent with the registration |
 | `TETRAL_ROLE_TOKEN`, `TETRAL_ROLE_PUBLIC_KEY` | required | the Runtime's role token, which must verify under the key with the role `runtime`, and the key that verifies every caller's token |
 | `TETRAL_DEPLOYMENT_ENVIRONMENT`, `TETRAL_SERVICE_VERSION` | required | 1 to 253 bytes |
-| `TETRAL_AGENT_CONTROLLER_GRPC_ADDR`, `TETRAL_GATEWAY_GRPC_ADDR` | required | 1 to 512 bytes |
+| `TETRAL_AGENT_CONTROLLER_GRPC_ADDR`, `TETRAL_PROVIDER_GATEWAY_GRPC_ADDR` | required | 1 to 512 bytes |
 | `TETRAL_RUNTIME_REPORT_INTERVAL_MS` | 2000 | a positive integer of at most 2147483647 |
 | `TETRAL_RUNTIME_PROCESS_FRESHNESS_MS` | 10000 | a positive integer of at most 2147483647 |
 | `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS` | 60000 | a positive integer of at most 2147483647 |

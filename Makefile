@@ -16,8 +16,7 @@ engine-programs:
 	@mkdir -p $(BIN)
 	@for program in $(GO_PROGRAMS); do go build -o $(BIN)/$${program%%:*} $${program#*:} || exit 1; done
 	cd services/gateway && bun install --frozen-lockfile && \
-		bun build packages/provider-gateway/src/command.ts --target bun --outfile $(abspath $(BIN))/provider-gateway.js && \
-		bun build packages/mcp-connector/src/command.ts --target bun --outfile $(abspath $(BIN))/mcp-connector.js
+		bun build packages/gateway/src/command.ts --target bun --outfile $(abspath $(BIN))/gateway.js
 
 TEST_RUNNER := .test-results/bin/tetral-test
 

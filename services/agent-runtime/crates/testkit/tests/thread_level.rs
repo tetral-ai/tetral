@@ -322,7 +322,8 @@ fn each_kept_cold_load_vector_decodes_into_a_thread_that_holds_its_entries_calls
 }
 
 #[test]
-fn the_draft_of_each_loaded_message_row_is_agent_controllers_command_and_its_widest_measure_bounds_it() {
+fn the_draft_of_each_loaded_message_row_is_agent_controllers_command_and_its_widest_measure_bounds_it()
+ {
     let mut compared = Vec::new();
     for name in vector_files("queued-input") {
         let vector = read_vector("queued-input", &name);

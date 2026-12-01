@@ -1,7 +1,7 @@
 import { Metadata, status } from "@grpc/grpc-js";
 import type { RuntimeCaller, RuntimeCallerResult } from "@tetral/gateway-protocol/src/role-token.js";
 import { causeOf, grpcStatusCodeName, semanticErrorFields } from "@tetral/ts-observability";
-import type { FailureCause } from "@tetral/ts-observability";
+import type { FailureCause, MetricSample } from "@tetral/ts-observability";
 import type {
   ProviderAttachmentRejection,
   ProviderRequest,
@@ -362,6 +362,14 @@ export class ProviderGatewayServiceShell {
 
   metricsText(): string {
     return this.metrics.render({ ready: this.options.ready() });
+  }
+
+  ownMetricsText(): string {
+    return this.metrics.renderOwn({ ready: this.options.ready() });
+  }
+
+  operationSamples(): MetricSample[] {
+    return this.metrics.operations.collect();
   }
 
   private async authorize(metadata: Metadata, method: string): Promise<RuntimeCaller> {

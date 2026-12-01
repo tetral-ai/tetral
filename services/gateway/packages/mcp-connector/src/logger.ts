@@ -10,9 +10,9 @@
  * TypeScript observability package.
  */
 
-import { causeOf, createTetralJsonLogger, semanticErrorFields, serviceDeclarations } from "@tetral/ts-observability";
+import { createTetralJsonLogger, serviceDeclarations } from "@tetral/ts-observability";
 import type { DiagnosticConfig, TetralDiagnosticLogger, TetralJsonLogger, TetralLogRecord, UndeclaredNamePolicy } from "@tetral/ts-observability";
-import observabilityTable from "../observability.json";
+import observabilityTable from "../../../observability.json";
 import type { McpOAuthRefreshCompletedEvent } from "./credential-update-path.js";
 
 /** Every event, operation, metric family and span this process writes. */
@@ -40,42 +40,12 @@ export function createJsonLogger(options: {
     write: options.write,
     sinkFailures: options.sinkFailures,
     diagnostics: options.diagnostics,
-    serviceName: "mcp-connector",
+    serviceName: "gateway",
     deploymentEnvironment: options.deploymentEnvironment,
     serviceVersion: options.serviceVersion,
     declarations: mcpConnectorDeclarations,
     undeclared: options.undeclared,
   });
-}
-
-/**
- * Builds the record emitted when startup configuration fails: the problem,
- * which never holds a supplied value, in `startup.config_problem` and as the
- * failure's cause.
- */
-export function startupFailureLogRecord(input: { readonly kind: "config_error"; readonly message: string }): McpConnectorLogRecord {
-  return {
-    event: "startup_failed",
-    "event.kind": "startup_failed",
-    operation: "startup",
-    component: "mcp-connector",
-    kind: input.kind,
-    message: input.message,
-    "startup.config_problem": input.message,
-    ...semanticErrorFields({ errorCode: input.kind, cause: causeOf(input.message) }),
-  };
-}
-
-/** Builds the lifecycle record emitted after both connector listeners are ready. */
-export function workloadStartedLogRecord(): McpConnectorLogRecord {
-  return {
-    event: "workload.started",
-    "event.kind": "started",
-    operation: "workload.lifecycle",
-    component: "workload",
-    "listener.transport": "tcp",
-    "readiness.state": "ready",
-  };
 }
 
 /** Builds the bounded owner-exit record for one OAuth refresh decision. */
@@ -104,15 +74,6 @@ export function recordMcpOAuthRefreshCompleted(
     logger?.info(mcpOAuthRefreshCompletedLogRecord(event));
   } catch {
     // Credential rotation and fail-closed resolution are authoritative.
-  }
-}
-
-/** Emits the started record without allowing a logging sink to change process readiness. */
-export function logWorkloadStarted(logger: McpConnectorLogger): void {
-  try {
-    logger.info(workloadStartedLogRecord());
-  } catch {
-    // Listener readiness, not observability delivery, determines startup success.
   }
 }
 

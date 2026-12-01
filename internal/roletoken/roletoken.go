@@ -14,8 +14,7 @@ const (
 	RoleAgentController Role = "agent-controller"
 	RoleEntry           Role = "entry"
 	RoleRuntime         Role = "runtime"
-	RoleProviderGateway Role = "provider-gateway"
-	RoleMCPConnector    Role = "mcp-connector"
+	RoleGateway         Role = "gateway"
 )
 
 const (
@@ -27,7 +26,7 @@ const (
 var ErrInvalid = errors.New("role token is invalid")
 
 func Roles() []Role {
-	return []Role{RoleAgentController, RoleEntry, RoleRuntime, RoleProviderGateway, RoleMCPConnector}
+	return []Role{RoleAgentController, RoleEntry, RoleRuntime, RoleGateway}
 }
 
 func (r Role) Known() bool {

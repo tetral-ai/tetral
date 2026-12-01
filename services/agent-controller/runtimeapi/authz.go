@@ -15,12 +15,8 @@ func MethodAuthorizer(identity auth.Identity, method string) error {
 		if isRuntimeMethod(method) {
 			return nil
 		}
-	case roletoken.RoleProviderGateway:
-		if isProviderAttachmentMethod(method) {
-			return nil
-		}
-	case roletoken.RoleMCPConnector:
-		if isMcpConnectorMethod(method) {
+	case roletoken.RoleGateway:
+		if isProviderAttachmentMethod(method) || isMcpConnectorMethod(method) {
 			return nil
 		}
 	}

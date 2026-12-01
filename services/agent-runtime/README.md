@@ -460,7 +460,7 @@ old-incarnation commands, writes and reports are stale.
 The gRPC server listens on `TETRAL_RUNTIME_GRPC_ADDR` and the HTTP server
 (`/ready`, `/metrics`) on `TETRAL_RUNTIME_HTTP_ADDR`, both without encryption.
 Agent Controller is at `TETRAL_AGENT_CONTROLLER_GRPC_ADDR` and Provider Gateway at
-`TETRAL_GATEWAY_GRPC_ADDR`. A failed cross-field check reports the keys
+`TETRAL_PROVIDER_GATEWAY_GRPC_ADDR`. A failed cross-field check reports the keys
 involved, never their values.
 
 Shutdown withdraws admission immediately and joins command ingress while each

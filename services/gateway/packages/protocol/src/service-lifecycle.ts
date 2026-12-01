@@ -13,3 +13,9 @@ export function validServiceLifecycle(drain: number, join: number): boolean {
     drain + join + ServiceLifecycleDefaults.proxyCleanupMs < ServiceLifecycleDefaults.shutdownAllocationMs
   );
 }
+
+export const GrpcCloseGraceMs = 1000;
+
+export function grpcCloseBy(deadline: Date): number {
+  return Math.max(0, Math.min(deadline.getTime() - Date.now(), GrpcCloseGraceMs));
+}

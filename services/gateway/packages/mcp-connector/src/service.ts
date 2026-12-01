@@ -4,8 +4,8 @@ import { mcpPhaseCompletedLogRecord } from "./logger.js";
 import { McpExecutionBudget, MCP_EXECUTION_TIMEOUT_MS, MCP_FIRST_COMMIT_RESERVE_MS } from "./execution-budget.js";
 import { Metadata, status } from "@grpc/grpc-js";
 import { createHash, randomUUID } from "node:crypto";
-import { causeOf, noCause, semanticErrorFields } from "@tetral/ts-observability";
-import type { FailureCause } from "@tetral/ts-observability";
+import { causeOf, noCause, operationMetricsText, semanticErrorFields } from "@tetral/ts-observability";
+import type { FailureCause, MetricSample } from "@tetral/ts-observability";
 import type { TetralLogRecord } from "@tetral/ts-observability";
 import {
   McpErrorKind,
@@ -563,11 +563,19 @@ export class McpConnectorServiceShell {
   }
 
   metricsText(): string {
+    return this.ownMetricsText() + operationMetricsText(this.#metrics.operations);
+  }
+
+  ownMetricsText(): string {
     const activeSessionCount = this.options.activeSessionCount ?? this.options.client.connectionCount;
     if (activeSessionCount !== undefined) {
       this.#metrics.setSessionsActive(activeSessionCount());
     }
-    return this.#metrics.render();
+    return this.#metrics.renderOwn();
+  }
+
+  operationSamples(): MetricSample[] {
+    return this.#metrics.operations.collect();
   }
 
   private recordRunToolMetrics(

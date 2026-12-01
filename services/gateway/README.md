@@ -1,15 +1,75 @@
 # gateway
 
-This workspace owns the Provider Gateway and MCP Connector Bun processes in
-`packages/provider-gateway` and `packages/mcp-connector`. Each runs as its own process, started by
-`tetral-server start` under Bun, with its own role token, readiness and
-metrics address. Shared protocol, lowering and schema packages remain in
-this workspace; dependencies run one way, `provider-gateway` → `lowering` →
-`protocol`, and nothing in `lowering` or `protocol` imports the process package.
+One Bun process, `gateway`, which `tetral-server start` runs from `gateway.js`.
+It has two parts, each a package of this workspace:
+
+| Part | Package | Serves |
+| --- | --- | --- |
+| provider-gateway | `packages/provider-gateway` | `ProviderGatewayService` on `TETRAL_PROVIDER_GATEWAY_GRPC_ADDR`: a model request lowered to a provider, and its stream raised |
+| mcp-connector | `packages/mcp-connector` | `McpConnectorService` on `TETRAL_MCP_CONNECTOR_GRPC_ADDR`: calls to MCP servers |
+
+The process is `packages/gateway`. Shared protocol, lowering and schema
+packages remain in this workspace; dependencies run one way, `gateway` → the
+two parts → `lowering` → `protocol`. Neither part imports the other or the
+process package.
+
+## The process
+
+Both parts are TypeScript and neither runs code that is not trusted, so they
+are one process ([architecture](../../docs/architecture.md#processes)). What
+the process owns once, and each part no longer owns
+(`packages/gateway/src/command.ts`):
+
+| One | How |
+| --- | --- |
+| configuration | `loadGatewayConfig` (`packages/gateway/src/config.ts`) reads the shared settings once; each part parses only its own (`parseProviderGatewaySettings`, `parseMcpConnectorSettings`) and receives the shared values it reads |
+| role | `gateway`: one role token, with which both parts call Agent Controller |
+| logger and telemetry | `service.name` is `gateway`; a record's `component` names the part. One table declares every record, operation and metric: `services/gateway/observability.json` |
+| database pool | opened and schema-verified once, used by both parts, closed last |
+| operations listener | `TETRAL_GATEWAY_HTTP_ADDR`: `/healthz`, `/readyz`, `/metrics` (`packages/gateway/src/http-server.ts`). Ready means both parts' gRPC listeners are bound |
+| metrics text | one text; the operation histograms of both parts are one family, told apart by the label `service`, which holds the part's name |
+| shutdown | one deadline for both parts (below) |
+
+Each part keeps its own gRPC listener, so that each keeps its own limits on
+the size of a message (`MaxProviderRequestMessageBytes` in and
+`MaxProviderResponseFrameBytes` out for provider-gateway,
+`MCP_CONNECTOR_GRPC_MAX_MESSAGE_BYTES` both ways for mcp-connector). A call
+for one part's service at the other part's address is answered
+`UNIMPLEMENTED`.
+
+One process is one failure domain and one event loop: a failure that ends the
+process ends both parts. Load is bounded inside it: provider-gateway admits
+at most `TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS` turns at once, and
+every MCP phase has its time limit.
+
+The Runtime reaches provider-gateway at its own setting
+`TETRAL_PROVIDER_GATEWAY_GRPC_ADDR`. It has no setting for mcp-connector's
+address yet: no Runtime code calls `McpConnectorService`.
+
+### Settings
+
+| Setting | Of | Default | Meaning |
+| --- | --- | --- | --- |
+| `TETRAL_GATEWAY_HTTP_ADDR` | process | required | the operations listener |
+| `TETRAL_ROLE_TOKEN`, `TETRAL_ROLE_PUBLIC_KEY` | process | required | its role token, and the key that verifies a caller's |
+| `TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY` | process | required | verifies the per-thread token a Runtime shows |
+| `TETRAL_AGENT_CONTROLLER_GRPC_ADDR` | process | required | where both parts call Agent Controller |
+| `ENGINE_VAULT_KEY` | process | required | opens stored credentials |
+| `TETRAL_DATABASE_URL`, `TETRAL_DATABASE_TLS_CA_PATH`, `TETRAL_DATABASE_TLS_SERVER_NAME`, `TETRAL_DATABASE_POOL_*`, `TETRAL_DATABASE_STATEMENT_TIMEOUT_MS` | process | pool: see below | the one database pool |
+| `TETRAL_DRAIN_TIMEOUT_MS`, `TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS` | process | 30000, 5000 | the two phases of shutdown |
+| `TETRAL_DEPLOYMENT_ENVIRONMENT`, `TETRAL_SERVICE_VERSION`, `TETRAL_LOG_*`, `TETRAL_TRACE_SAMPLE_RATIO`, `TETRAL_DB_SLOW_QUERY_MS`, `OTEL_EXPORTER_OTLP_ENDPOINT` | process | | diagnostics |
+| `TETRAL_PROVIDER_GATEWAY_GRPC_ADDR` | provider-gateway | required | its gRPC listener |
+| `TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS` | provider-gateway | 8 | turns admitted at once |
+| `TETRAL_NATS_*` | provider-gateway | off | stream previews |
+| `TETRAL_MCP_CONNECTOR_GRPC_ADDR` | mcp-connector | required | its gRPC listener |
+| `TETRAL_MCP_{CREDENTIAL,CONNECT,CALL,DISCOVERY,EXECUTION,SESSION_IDLE}_TIMEOUT_MS`, `TETRAL_AGENT_CONTROLLER_{CLAIM,COMMIT,RELINQUISH}_MCP_TOOL_RESULT_TIMEOUT_MS` | mcp-connector | see "Process lifecycle" | the time limit of each MCP phase and of each result call |
+
+A setting that is invalid fails the start with a `startup_failed` record that
+names the problem and never a value.
 
 ## Responsibilities
 
-`provider-gateway` terminates the Runtime-to-Gateway gRPC protocol
+The part `provider-gateway` terminates the Runtime-to-Gateway gRPC protocol
 (`ProviderGatewayService.StreamProviderRequest`), lowers a Tetral-internal
 request into the native API of a **closed ten-model catalog**, streams the
 provider response back as a normalized internal event set, and classifies
@@ -64,7 +124,7 @@ runs only after the prior succeeds.
 | --- | --- | --- |
 | Authenticate | Verify the caller's role token (role `runtime`, Runtime ID in `tetral-runtime-id`) and the per-thread `runtime_binding_token` (scope triple, binding id/generation, Runtime ID, Runtime process ID, expiry) | gRPC `UNAUTHENTICATED`/`PERMISSION_DENIED` before any credential is resolved; a token that does not verify answers `UNAUTHENTICATED` and its own error reaches only the operator record |
 | Readiness | Reject if the process is not ready | gRPC `UNAVAILABLE` ("gateway service not ready") — transient, runtime retries |
-| Admission | Bounded concurrent in-flight turns (`TurnAdmissionGate`, default 8, `TETRAL_GATEWAY_MAX_CONCURRENT_TURNS`) | fast retryable `provider-error` rather than event-loop queueing |
+| Admission | Bounded concurrent in-flight turns (`TurnAdmissionGate`, default 8, `TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS`) | fast retryable `provider-error` rather than event-loop queueing |
 | Validate | `validateProviderRequest` (pure, in `packages/protocol`) | deterministic `INVALID_ARGUMENT` — **non-retryable** for that turn |
 | Catalog lookup | Model → rules + client | unknown model → `provider_unavailable` (non-retryable) |
 | Lower | `lowerProviderRequest` (hop ①, pure, once per turn) | lowering failure closes the turn |
@@ -258,7 +318,7 @@ enters the platform pool. The gateway does not own Runtime turn retries.
 ### Process lifecycle
 
 Ops plane is bare `Bun.serve` on a separate port (`/healthz`, `/readyz`,
-`/metrics`; `packages/provider-gateway/src/http-server.ts`). SIGTERM withdraws
+`/metrics`; `packages/gateway/src/http-server.ts`). SIGTERM withdraws
 readiness and admission immediately. Provider and MCP allow a configured 30-second business drain
 (`TETRAL_DRAIN_TIMEOUT_MS`), followed by a configured five-second
 cancellation and join phase (`TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS`).
@@ -270,7 +330,11 @@ force-closes its remaining streams, including writes held by HTTP/2 flow
 control, so their workers can join; Runtime treats the closed stream as an
 interruption under its recovery contract. A missed join deadline
 is reported after the owned workers join, so dependency closure cannot
-overtake work. Listener and client close reuse the same remaining budget. SQL closes last, after producers join,
+overtake work. Both parts drain at once under the same two deadlines. A part's
+gRPC listener closes once that part's calls have joined: it is given at most
+one second (`GrpcCloseGraceMs`) and is then closed by force, so a caller that
+keeps its channel open cannot hold the stop. Client close reuses the remaining
+budget. SQL closes last, after producers join,
 with a five-second allocation clipped to the remaining application deadline.
 A cleanup failure does not skip other owned resources. Reusable service owners
 retain an unjoined worker and its dependencies; they do not terminate the host
@@ -650,13 +714,13 @@ it preserves the stated invariants and passes the named suites.
 | `leak-guards.test.ts` | No key/token sentinel appears in any captured log, event, or error payload |
 | `service.test.ts`, `grpc-server.test.ts` | End-to-end streaming turn, drain backpressure, cancellation, header/inter-chunk and semantic-progress timeouts, admission cap and its refusal episode, and the Bun/grpc-js tripwire (many private records → complete frames + trailers + clean status) |
 | `provider-stream-observations.test.ts` | Stage durations on independent clocks, model speed and tokens once per stream, no record per fragment, provider `429`/`503`/`529` refusal counts |
-| `http-server.test.ts` | Ops-route responses and readiness-first graceful shutdown |
+| `packages/gateway/test/unit/http-server.test.ts` | Ops-route responses and readiness-first graceful shutdown |
 | `attachments.test.ts` | Transient resolution, per-ref rejection reporting, and the integrity-mismatch fatal path |
-| `schema-startup.test.ts`, `ai-sdk-pins.test.ts` | Migration-registry verification, and the exact AI SDK versions the workspace and the package both declare |
+| `ai-sdk-pins.test.ts` | The exact AI SDK versions the workspace and the package both declare |
 | `preview-protocol.test.ts`, `preview-publisher.test.ts`, `preview-metrics.test.ts` | Strict cross-language preview fixture, UTF-8/scalar boundaries, charged bounded batches/queues, uncertain flush/reconnect/shutdown, request eligibility and safe local instruments |
 
-Run from `services/gateway`. The whole workspace suite (both workload packages
-plus the shared packages) is `bun run test` — the `test` script in
+Run from `services/gateway`. The whole workspace suite (the process package,
+both parts and the shared packages) is `bun run test` — the `test` script in
 `package.json`, the same set the `gateway-ts` CI job runs. For a single suite,
 `bun test` filters by path substring per package (e.g. `bun test
 packages/provider-gateway/test/unit/service.test.ts`), matching the
@@ -1102,9 +1166,8 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
 | `credential.test.ts`, `credential-postgresql.test.ts` | The full match/fail-closed enumeration, single-flight refresh, rotation write-back, and the `mcp-credential-vectors.json` set |
 | `agent-controller-client.test.ts` | Claim/Commit idempotency, owner fence, and commit message-size admission |
 | `formatter.test.ts` | Closed content mapping goldens, attachment bounds, omission lines, `structuredContent` guard |
-| `http-server.test.ts` | Ops-route responses and readiness-first shutdown |
-| `schema-startup.test.ts`, `static-boundaries.test.ts` | Migration-registry verification and the no-`lowering`/no-`provider-gateway` import guard |
-| `config.test.ts`, `logger.test.ts` | Env config parsing and the leak-free structured log envelope |
+| `static-boundaries.test.ts` | The no-`lowering`/no-`provider-gateway` import guard |
+| `logger.test.ts` | The leak-free structured log envelope |
 
 If a PR changes the adapter registry, the installed Server resolver, the credential match or refresh path, the connection
 policy, the idempotency RPCs, the formatter table, or the error
@@ -1113,7 +1176,7 @@ conformance suites.
 
 ## Boundaries
 
-Neither Gateway process writes `session_events`, `session_messages`, or
+Neither part writes `session_events`, `session_messages`, or
 `sessions.usage`; usage rides the `finish` event and Agent Controller commits it. The
 gateway never chooses or replaces a model. `provider-gateway` contains no MCP
 branch; `mcp-connector` contains no lowering; neither touches sandboxes.
@@ -1267,39 +1330,36 @@ attachment resolution in this folder, it updates the matching section here.
 and verifies its signed Session binding against the Runtime ID the call names.
 Provider model execution likewise admits only a Runtime. Provider Gateway has
 only the Agent Controller attachment methods; MCP has only the Agent Controller result methods.
-Each process verifies callers with `TETRAL_ROLE_PUBLIC_KEY` and calls Agent Controller
-with its own `TETRAL_ROLE_TOKEN`. Configuration changes require a process
-restart.
+The process verifies callers with `TETRAL_ROLE_PUBLIC_KEY` and calls Agent
+Controller with its one `TETRAL_ROLE_TOKEN`, of the role `gateway`, which Agent
+Controller allows those five calls and no other. Configuration changes require
+a process restart.
 
 ## Process diagnostics and database pools
 
-Provider Gateway and MCP Connector use the shared
+The process uses the shared
 [TypeScript diagnostic contract](../../internal/ts-observability/README.md).
 `TETRAL_LOG_LEVEL`, `TETRAL_LOG_MAX_RECORD_BYTES`,
 `TETRAL_LOG_SUMMARY_INTERVAL_MS`, `TETRAL_LOG_BURST`,
 `TETRAL_TRACE_SAMPLE_RATIO`, `TETRAL_DB_SLOW_QUERY_MS` and
 `OTEL_EXPORTER_OTLP_ENDPOINT` are restart-only controls.
-The default level is Info. Each package declares the events, operations and
-metric families it records in its `observability.json`
-(`packages/provider-gateway/observability.json`,
-`packages/mcp-connector/observability.json`); its logger refuses any other
-event.
+The default level is Info. One table, `observability.json` in this folder,
+declares the events, operations and metric families both parts record; the
+logger refuses any other event.
 
-Each process records one `service` cold start. Provider Gateway ends
-`dependencies` once its dependency graph is built (SQL owner, schema
-verification, credential and provider clients) and its preview publisher has
-started, and `ready` when both listeners are bound and readiness opens. MCP Connector ends `dependencies` after its SQL
-owner and schema verification are ready, and
-`ready` when both listeners are bound. Both gRPC servers continue the caller's
+The process records one `service` cold start. `dependencies` ends when the SQL
+owner and its schema verification, the credential and provider clients and the
+preview publisher are ready and both gRPC listeners are bound; `ready` when
+the operations listener is bound and readiness opens. Both gRPC servers continue the caller's
 trace from `traceparent` metadata, and both write it on their Agent Controller calls;
 calls to model providers and remote MCP servers carry no trace context. Safe builders retain fixed classifications and bounded
 identities; repeated degradation emits bounded summaries. Existing metrics expose
 drops and asynchronous stderr failures. Startup and shutdown finally blocks
 release diagnostic timers/listeners without waiting for stream flush.
 
-Each command attempts every acquired resource once after startup, listener,
-wait or shutdown failure. Provider and MCP stop admission, join producers and listeners, close owned
-clients, and close SQL last under their shared absolute deadline. A rejected earlier close does not skip
+The command attempts every acquired resource once after startup, listener,
+wait or shutdown failure. Both parts stop admission, join producers and listeners and close owned
+clients, and SQL closes last, under the one absolute deadline. A rejected earlier close does not skip
 later resources. Programmatic callers retain the original run failure, or the
 first cleanup failure after a successful run. Executable and signal boundaries
 emit fixed phase/class records, with the failure's text as `error.message`
@@ -1315,12 +1375,9 @@ The [Bun PostgreSQL pool owner](../../internal/ts-dbconnect/README.md) supplies
 `max` 10 connections, `idleTimeout` 30 seconds, `maxLifetime` 1800 seconds, a
 30-second `connectionTimeout` and `statementTimeoutMs` 30000 milliseconds. All
 five controls accept canonical positive
-safe integers. Missing values use defaults; Provider Gateway also treats explicit
-empty values as defaults, while MCP Connector rejects explicit empties.
-`TETRAL_DRAIN_TIMEOUT_MS` and `TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS`
-follow the same per-process rule: Provider Gateway treats an empty value as
-omitted, and MCP Connector rejects it. The pool values configure each owned SQL
-generation. Without a CA path the database address's `sslmode` decides; a CA
+safe integers. A missing or empty value uses the default;
+`TETRAL_DRAIN_TIMEOUT_MS` and `TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS` follow
+the same rule. The pool values configure each owned SQL generation. Without a CA path the database address's `sslmode` decides; a CA
 path (`TETRAL_DATABASE_TLS_CA_PATH` with `TETRAL_DATABASE_TLS_SERVER_NAME`)
 forces verified TLS with hostname verification and a complete verified initial
 generation before readiness.
@@ -1336,8 +1393,9 @@ Go's independently owned pool policy remains distinct.
 
 ## Operation measurement
 
-Both metrics listeners export the additive seconds histograms
-`tetral_operation_duration_seconds{service,operation,outcome}` and, for the
+The metrics text holds the additive seconds histograms
+`tetral_operation_duration_seconds{service,operation,outcome}`, where
+`service` is the part's name, and, for the
 operations a table marks long, `tetral_long_operation_duration_seconds`, with the
 [shared bucket sets](../../internal/workload/README.md#metrics); a success
 records as `ok`, and `cancelled` and `timeout` are codes the operations that

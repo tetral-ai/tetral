@@ -131,7 +131,7 @@ A client that shows a Session's conversation reads its events as the
 reload, the stream while connected, one copy per event ID, and the attachment
 lifetime.
 
-The [architecture](docs/architecture.md) is the map of the five processes.
+The [architecture](docs/architecture.md) is the map of the four processes.
 Each one's contract lives in `services/<name>/README.md`; the
 [service map](AGENTS.md#service-map) names their packages. The tests that
 start the whole system are in [integration](integration/README.md).
