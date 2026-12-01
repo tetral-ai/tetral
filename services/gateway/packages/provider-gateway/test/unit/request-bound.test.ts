@@ -133,7 +133,7 @@ async function serve(request: ProviderRequest): Promise<{ code: number; received
   });
   const server = createGatewayGrpcServer(new ProviderGatewayServiceShell({
     authenticator: {
-      authenticate: async () => ({ ok: true, serviceAccount: { namespace: "tetral", name: "agent-runtime", podUid: "pod_request_bound" } }),
+      authenticate: async () => ({ ok: true, runtimeId: "pod_request_bound" }),
     },
     runtimeBindingTokenVerifier: { verify: () => true },
     ready: () => true,

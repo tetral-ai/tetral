@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import {
   ProviderRequestKind,
   ProviderContextRole,
@@ -97,3 +98,26 @@ export const unusedProviderFetch: FetchFunction = Object.assign(
   },
   { preconnect: () => {} },
 );
+
+export function signedRuntimeBindingToken(request: {
+  readonly workspaceId: string;
+  readonly sessionId: string;
+  readonly sessionThreadId: string;
+  readonly bindingId: string;
+  readonly bindingGeneration: number;
+}, runtimeId: string, key: string, expiresAt = "2027-01-01T00:05:00Z"): string {
+  const payload = JSON.stringify({
+    v: 1,
+    workspace_id: request.workspaceId,
+    session_id: request.sessionId,
+    session_thread_id: request.sessionThreadId,
+    binding_id: request.bindingId,
+    binding_generation: request.bindingGeneration,
+    runtime_id: runtimeId,
+    runtime_process_id: "process-test",
+    exp: Math.floor(new Date(expiresAt).getTime() / 1000),
+  });
+  const payloadPart = Buffer.from(payload, "utf8").toString("base64url");
+  const signaturePart = createHmac("sha256", key).update(payloadPart).digest("base64url");
+  return `rtbt_v1.${payloadPart}.${signaturePart}`;
+}

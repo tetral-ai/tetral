@@ -1,5 +1,3 @@
-import {Metadata} from "@grpc/grpc-js";
-import {validProviderRequest} from "./fixtures.js";
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { Socket } from "node:net";
@@ -8,7 +6,7 @@ import { Writable } from "node:stream";
 import { causeOf, createDiagnosticStreamSink, semanticErrorFields } from "@tetral/ts-observability";
 import { runProviderGatewayCommand } from "../../src/command.js";
 import { createJsonLogger } from "../../src/logger.js";
-import { commandEnv, commandFixture, failureSentinel, failureText, laterFailureText } from "../fixtures/command-process.js";
+import { admittedProviderCall, commandEnv, commandFixture, failureSentinel, failureText, heldProviderStreamer, laterFailureText } from "../fixtures/command-process.js";
 
 describe("ProviderGateway command failure ownership", () => {
   test("actual app worker joins before command SQL closes even after cancellation deadline", async () => {
@@ -24,10 +22,10 @@ describe("ProviderGateway command failure ownership", () => {
       const command=runProviderGatewayCommand({logger:{info:()=>undefined,error:()=>undefined},
         dependencyBuilder:async input=>{
           const dependencies=await commandFixture("none").options.dependencyBuilder!(input);
-          app=createProviderGatewayApp({config:input.config,logger:input.logger,bootstrap:async()=>undefined,tokenReviewClient:{createTokenReview:async()=>{entered();await held;events.push("worker.released");return {authenticated:true,audiences:["tetral-internal-grpc"],username:"system:serviceaccount:tetral-agent-runtime:agent-runtime",podUid:"fixture"};}}});
+          app=createProviderGatewayApp({config:input.config,logger:input.logger,bootstrap:async()=>undefined,providerStreamer:heldProviderStreamer(entered,held,()=>events.push("worker.released"))});
           return {...dependencies,app,close:async()=>{events.push("database.close");}};
         },registerSignalHandlers:()=>undefined,
-        waitForever:async()=>{const metadata=new Metadata();metadata.set("authorization","Bearer fixture");worker=(async()=>{for await(const _event of app!.service.streamProviderRequest(validProviderRequest(),metadata)){}})().catch(error=>error);await Promise.race([admission,worker.then(error=>{throw error;})]);return undefined as never;},
+        waitForever:async()=>{const call=admittedProviderCall();worker=(async()=>{for await(const _event of app!.service.streamProviderRequest(call.request,call.metadata)){}})().catch(error=>error);await Promise.race([admission,worker.then(error=>{throw error;})]);return undefined as never;},
       });
       const outcome=command.catch(error=>error);
       await Promise.race([admission,outcome.then(error=>{throw error;})]);
@@ -140,7 +138,7 @@ describe("ProviderGateway command failure ownership", () => {
           dependencyBuilder: async (input) => {
             const fixture = commandFixture("none");
             const dependencies = await fixture.options.dependencyBuilder!(input);
-            const app = createProviderGatewayApp({ config: input.config, logger: input.logger, tokenReviewClient: dependencies.tokenReviewClient, });
+            const app = createProviderGatewayApp({ config: input.config, logger: input.logger, });
             return {
               ...dependencies,
               close: async () => { events.push("next.close"); },
@@ -175,7 +173,7 @@ describe("ProviderGateway command failure ownership", () => {
         dependencyBuilder: async (input) => {
           const dependencies = await commandFixture("none").options.dependencyBuilder!(input);
           app = createProviderGatewayApp({
-            config: input.config, logger: input.logger, tokenReviewClient: dependencies.tokenReviewClient,
+            config: input.config, logger: input.logger, 
             bootstrap: async () => { throw new Error(failureSentinel); },
           });
           return {
@@ -203,7 +201,7 @@ describe("ProviderGateway command failure ownership", () => {
     const records = result.stderr.trim().split("\n").map((line) => JSON.parse(line));
     expect(records.map((record) => record.event)).toEqual(["startup_failed", "cold_start.phase_started", "cold_start.completed"]);
     expect(records[0]).toMatchObject({ level: "ERROR", kind: "config_error", "error.message": "TETRAL_LOG_LEVEL must be debug, info, warn, or error" });
-    expect(records[2]).toMatchObject({ "cold_start.kind": "service_pod", outcome: "config_error" });
+    expect(records[2]).toMatchObject({ "cold_start.kind": "service", outcome: "config_error" });
   });
 
   test("actual Bun entry and both signal exits contain raw failures and report nonzero status", () => {

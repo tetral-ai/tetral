@@ -1165,7 +1165,6 @@ describe("ProviderClientRegistry provider streaming", () => {
       builderOptions: {
         sqlFactory: () => sql,
         schemaVerifier: async () => undefined,
-        tokenReviewClientFactory: () => ({ createTokenReview: async () => ({ authenticated: false, audiences: [], username: "", podUid: "" }) }),
       },
     });
     try {

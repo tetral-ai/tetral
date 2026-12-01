@@ -85,7 +85,7 @@ describe("MCP connector durable executor boundary", () => {
 function createService(client: RecordingMcpClient, idempotencyStore: McpIdempotencyStore = new InMemoryMcpIdempotencyStore(executor)): McpConnectorServiceShell {
   const logger: McpConnectorLogger = { info: () => undefined, error: () => undefined };
   const authenticator: McpAuthenticator = {
-    authenticate: async () => ({ ok: true, serviceAccount: { namespace: "tetral", name: "runtime", podUid: RuntimeId } }),
+    authenticate: async () => ({ ok: true, runtimeId: RuntimeId }),
   };
   return new McpConnectorServiceShell({
     authenticator,

@@ -1,12 +1,10 @@
 import { fixtureServerResolver } from "./registered-server.js";
-// Test-owned process fixture exercises acquired MCP listeners, SDK client and SQL.
 import { runMcpConnectorCommand } from "../../src/command.js";
 import { McpSDKClient } from "../../src/client.js";
 import type { SchemaSQL } from "../../../schema/src/verify.js";
 import { runProcessEntry } from "@tetral/ts-observability";
-/** A value no record may hold: tests give it to configuration and to a throwing logger. */
+import { testRoleKeys } from "../../../protocol/test/unit/role-keys.js";
 export const failureSentinel = "PRIVATE_COMMAND_FAILURE_NON_TOKEN_SENTINEL";
-/** The texts of the fixture's failures, which their records carry as the cause. */
 export const failureText = "the fixture failed this phase";
 export const laterFailureText = "the fixture failed a later close";
 export function commandEnv(): Record<string, string> {
@@ -15,16 +13,12 @@ export function commandEnv(): Record<string, string> {
     TETRAL_MCP_CONNECTOR_HTTP_ADDR: "127.0.0.1:8081",
     TETRAL_DEPLOYMENT_ENVIRONMENT: "test",
     TETRAL_SERVICE_VERSION: "unit",
-    TETRAL_INTERNAL_GRPC_AUDIENCE: "tetral-internal-grpc",
-    TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS: "tetral/runtime",
+    TETRAL_ROLE_TOKEN: testRoleKeys.token("mcp-connector"),
+    TETRAL_ROLE_PUBLIC_KEY: testRoleKeys.publicKey,
     TETRAL_BRIDGE_API_GRPC_ADDR: "bridge:9090",
-    TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH: "/bridge-token",
     TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: "x".repeat(32),
     TETRAL_DATABASE_URL: "postgres://gateway",
     ENGINE_VAULT_KEY: "01".repeat(32),
-    KUBERNETES_API_SERVER_URL: "https://kubernetes.default.svc",
-    KUBERNETES_API_CA_CERT_PATH: "/ca",
-    KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH: "/token",
   };
 }
 export function commandFixture(mode: string, event: (name: string) => void = () => undefined) {
@@ -45,7 +39,6 @@ export function commandFixture(mode: string, event: (name: string) => void = () 
   const options: Parameters<typeof runMcpConnectorCommand>[0] = {
     sql, client,
     schemaVerifier: async () => { event("dependency.build"); if (mode === "dependency") throw failure; },
-    reviewerMaterialValidator: async () => { if (mode === "reviewer") throw failure; },
     serverFactory: () => ({ server: undefined as never, bind: async () => { event("listener.start"); if (mode === "listener") throw failure; return 1; }, shutdown: async () => close("grpc") }),
     httpServerFactory: (_address, state) => { ready = state.ready; if (mode === "http_bind") throw failure; return { url: new URL("http://127.0.0.1:1"), stop: async () => { event("http.ready:" + ready?.().ready); await close("http"); } }; },
     waitForever: async () => {

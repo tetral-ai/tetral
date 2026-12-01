@@ -139,7 +139,7 @@ const bindingKey = "mcp-production-composition-binding-key";
 const client = new TakeoverMcpClient();
 const idempotencyStore = new BridgeAPIMcpToolResultIdempotencyStore({
 	address: bridgeAddress,
-	tokenPath: gatewayTokenPath,
+	roleToken: "role-token",
 	sleep: async () => undefined,
 });
 const firstService = serviceForClaim("claim_mcp_production_old");
@@ -238,11 +238,7 @@ function serviceForClaim(
 				)
 				? {
 						ok: true,
-						serviceAccount: {
-							namespace: "tetral",
-							name: "runtime",
-							podUid: runtimeId,
-						},
+						runtimeId: runtimeId,
 					}
 				: {
 						ok: false,

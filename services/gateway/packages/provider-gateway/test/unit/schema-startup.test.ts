@@ -9,6 +9,7 @@ import { causeOf } from "@tetral/ts-observability";
 import { buildProviderGatewayCommandDependencies } from "../../src/command.js";
 import type { ProviderGatewayConfig } from "../../src/config.js";
 import { PreviewPublisherDefaults } from "../../src/providers/preview-config.js";
+import { testRoleKeys } from "../../../protocol/test/unit/role-keys.js";
 
 describe("provider-gateway schema verification", () => {
 	test("accepts the exact current registry through SELECT-only SQL", async () => {
@@ -160,14 +161,6 @@ describe("provider-gateway schema verification", () => {
 				config: providerConfig(),
 				logger: { info: () => undefined, error: () => undefined },
 				builderOptions: {
-					tokenReviewClientFactory: () => ({
-						createTokenReview: async () => ({
-							authenticated: false,
-							username: "",
-							audiences: [],
-							podUid: "",
-						}),
-					}),
 					sqlFactory: (options) => {
 						sqlOptions = options;
 						return schemaSQL(events, []) as never;
@@ -200,9 +193,6 @@ describe("provider-gateway schema verification", () => {
 				config: providerConfig(),
 				logger: { info: () => undefined, error: () => undefined },
 				builderOptions: {
-					tokenReviewClientFactory: () => ({
-						createTokenReview: async () => ({ authenticated: false, username: "", audiences: [], podUid: "" }),
-					}),
 					sqlFactory: () => sql as never,
 					schemaVerifier: async () => { throw behind; },
 				},
@@ -220,9 +210,6 @@ describe("provider-gateway schema verification", () => {
 			config: { ...providerConfig(), previewNats: { servers: ["tls://nats:4222"], userPath: "/nonexistent/preview-user", passwordPath: "/nonexistent/preview-password", policy: PreviewPublisherDefaults } },
 			logger: { info: () => undefined, error: () => undefined },
 			builderOptions: {
-				tokenReviewClientFactory: () => ({
-					createTokenReview: async () => ({ authenticated: false, username: "", audiences: [], podUid: "" }),
-				}),
 				sqlFactory: () => schemaSQL([], []) as never,
 				schemaVerifier: async () => undefined,
 			},
@@ -284,7 +271,8 @@ function providerConfig(): ProviderGatewayConfig {
 		serviceVersion: "unit",
 		grpcBindAddress: "127.0.0.1:9090",
 		httpBindAddress: "127.0.0.1:8080",
-		allowedRuntimePod: { namespace: "tetral", serviceAccount: "runtime" },
+		roleToken: testRoleKeys.token("provider-gateway"),
+		rolePublicKey: testRoleKeys.publicKey,
 		runtimeBindingTokenHMACKey: "x".repeat(32),
 		databaseUrl: "postgres://gateway",
 		drainTimeoutMs: 30000,cancelJoinTimeoutMs:5000,
@@ -296,11 +284,7 @@ function providerConfig(): ProviderGatewayConfig {
 			statementTimeoutMs: 30_000,
 		},
 		vaultKeyHex: "01".repeat(32),
-		kubernetesApiServerUrl: "https://kubernetes.default.svc",
-		kubernetesApiCaCertPath: "/ca",
-		tokenReviewReviewerTokenPath: "/token",
 		bridgeApiGrpcAddress: "bridge:9090",
-		bridgeTokenPath: "/bridge-token",
 		maxConcurrentTurns: 1,
 	};
 }

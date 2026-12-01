@@ -257,7 +257,7 @@ class AllowingAuthenticator implements GatewayAuthenticator {
   async authenticate() {
     return {
       ok: true as const,
-      serviceAccount: { namespace: "tetral-agent-runtime", name: "agent-runtime", podUid: "pod_uid_gateway" },
+      runtimeId: "pod_uid_gateway",
     };
   }
 }

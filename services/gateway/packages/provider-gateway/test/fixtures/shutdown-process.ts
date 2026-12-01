@@ -1,13 +1,10 @@
-// Actual Provider app worker remains held while command shutdown owns SQL and listeners.
-import { Metadata } from "@grpc/grpc-js";
 import {
   runProcessEntry,
   registerProcessSignalHandlers,
 } from "@tetral/ts-observability";
 import { createProviderGatewayApp } from "../../src/app.js";
 import { runProviderGatewayCommand } from "../../src/command.js";
-import { validProviderRequest } from "../unit/fixtures.js";
-import { commandEnv, commandFixture } from "./command-process.js";
+import { admittedProviderCall, commandEnv, commandFixture, heldProviderStreamer } from "./command-process.js";
 import { createJsonLogger } from "../../src/logger.js";
 const [sink = "normal", trigger = "SIGTERM", mode = "held"] =
   process.argv.slice(2);
@@ -42,20 +39,14 @@ await runProcessEntry((processBoundary) =>
         },
         logger,
         bootstrap: async () => undefined,
-        tokenReviewClient: {
-          createTokenReview: async () => {
+        providerStreamer: heldProviderStreamer(
+          () => {
             emit("worker.held");
             entered();
-            await held;
-            emit("worker.joined");
-            return {
-              authenticated: false,
-              audiences: [],
-              username: "",
-              podUid: "",
-            };
           },
-        },
+          held,
+          () => emit("worker.joined"),
+        ),
       });
       const dependencies = await commandFixture("none").options
         .dependencyBuilder!({ config, logger });
@@ -74,12 +65,11 @@ await runProcessEntry((processBoundary) =>
         return shutdown();
       }),
     waitForever: async () => {
-      const metadata = new Metadata();
-      metadata.set("authorization", "bearer synthetic");
+      const call = admittedProviderCall();
       const worker = (async () => {
         for await (const _event of app.service.streamProviderRequest(
-          validProviderRequest(),
-          metadata,
+          call.request,
+          call.metadata,
         )) {
         }
       })();

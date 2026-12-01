@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { runMcpConnectorCommand } from "../../src/command.js";
 import { SchemaVerificationError } from "../../../schema/src/verify.js";
 import type { SchemaSQL } from "../../../schema/src/verify.js";
+import { testRoleKeys } from "../../../protocol/test/unit/role-keys.js";
 
 const savedEnv = { ...process.env };
 
@@ -64,7 +65,6 @@ describe("mcp-connector schema startup", () => {
     await runMcpConnectorCommand({
       sql,
       schemaVerifier: async () => { events.push("schema.verify"); },
-      reviewerMaterialValidator: async () => { events.push("reviewer.validate"); },
       client: {
         connectionCount: () => 0,
         listTools: async () => [],
@@ -107,7 +107,6 @@ describe("mcp-connector schema startup", () => {
       "log:cold_start.phase_completed",
       "log:cold_start.phase_started",
       "schema.verify",
-      "reviewer.validate",
       "log:cold_start.phase_completed",
       "log:cold_start.phase_started",
       "grpc.bind",
@@ -144,7 +143,7 @@ describe("mcp-connector schema startup", () => {
     const labels = 'service="mcp-connector",operation="shutdown_drain",outcome="ok"';
     expect(shutdownMetrics).toContain(`tetral_long_operation_duration_seconds_count{${labels}} 1\n`);
     expect(shutdownMetrics).toContain(`tetral_long_operation_duration_seconds_sum{${labels}} ${duration}\n`);
-    expect(shutdownMetrics).toContain('cold_start_seconds_count{service="mcp-connector",kind="service_pod",scope="total"} 1\n');
+    expect(shutdownMetrics).toContain('cold_start_seconds_count{service="mcp-connector",kind="service",scope="total"} 1\n');
   });
 });
 
@@ -154,15 +153,11 @@ function validEnv(): Record<string, string> {
     TETRAL_MCP_CONNECTOR_HTTP_ADDR: "127.0.0.1:8081",
     TETRAL_DEPLOYMENT_ENVIRONMENT: "test",
     TETRAL_SERVICE_VERSION: "unit",
-    TETRAL_INTERNAL_GRPC_AUDIENCE: "tetral-internal-grpc",
-    TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS: "tetral/runtime",
+    TETRAL_ROLE_TOKEN: testRoleKeys.token("mcp-connector"),
+    TETRAL_ROLE_PUBLIC_KEY: testRoleKeys.publicKey,
     TETRAL_BRIDGE_API_GRPC_ADDR: "bridge:9090",
-    TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH: "/bridge-token",
     TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: "x".repeat(32),
     TETRAL_DATABASE_URL: "postgres://gateway",
     ENGINE_VAULT_KEY: "01".repeat(32),
-    KUBERNETES_API_SERVER_URL: "https://kubernetes.default.svc",
-    KUBERNETES_API_CA_CERT_PATH: "/ca",
-    KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH: "/token",
   };
 }

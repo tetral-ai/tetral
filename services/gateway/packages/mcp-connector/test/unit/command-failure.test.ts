@@ -8,7 +8,7 @@ import { commandEnv, commandFixture, failureSentinel, failureText, laterFailureT
 
 describe("McpConnector command failure ownership", () => {
   test("listener, wait and cleanup failures preserve errors and attempt each later close once", async () => {
-    for (const mode of ["reviewer", "listener", "http_bind", "wait", "wait_both_cleanup", "http", "grpc", "mcp_clients", "database", "both_cleanup"]) {
+    for (const mode of ["listener", "http_bind", "wait", "wait_both_cleanup", "http", "grpc", "mcp_clients", "database", "both_cleanup"]) {
       const events: string[] = [], lines: string[] = [];
       const fixture = commandFixture(mode, (event) => events.push(event));
       let releases = 0;
@@ -20,15 +20,15 @@ describe("McpConnector command failure ownership", () => {
           expect(error).toBe(["grpc", "mcp_clients", "database"].includes(mode) ? fixture.laterFailure : fixture.failure);
         }
       });
-      const expectedCloses = mode === "reviewer" || mode === "listener" || mode === "http_bind"
+      const expectedCloses = mode === "listener" || mode === "http_bind"
         ? ["grpc.close", "mcp_clients.close", "database.close"]
         : ["http.close", "grpc.close", "mcp_clients.close", "database.close"];
       expect(events.filter((event) => event.endsWith(".close"))).toEqual(expectedCloses);
       if (expectedCloses.includes("http.close")) expect(events).toContain("http.ready:false");
       expect(releases).toBe(1);
       const records = lines.map((line) => JSON.parse(line));
-      const runPhase = mode === "reviewer" ? "dependency" : mode === "http_bind" ? "listener" : mode.startsWith("wait") ? "wait" : mode;
-      const businessFailure = ["reviewer", "listener", "http_bind"].includes(mode) || mode.startsWith("wait");
+      const runPhase = mode === "http_bind" ? "listener" : mode.startsWith("wait") ? "wait" : mode;
+      const businessFailure = ["listener", "http_bind"].includes(mode) || mode.startsWith("wait");
       expect(records).toContainEqual(expect.objectContaining({
         event: businessFailure ? "workload.command_failed" : "workload.cleanup_failed",
         phase: mode === "both_cleanup" ? "http" : runPhase,
@@ -103,7 +103,7 @@ describe("McpConnector command failure ownership", () => {
     const records = result.stderr.trim().split("\n").map((line) => JSON.parse(line));
     expect(records.map((record) => record.event)).toEqual(["startup_failed", "cold_start.phase_started", "cold_start.completed"]);
     expect(records[0]).toMatchObject({ level: "ERROR", kind: "config_error", "error.message": "TETRAL_LOG_LEVEL must be debug, info, warn, or error" });
-    expect(records[2]).toMatchObject({ "cold_start.kind": "service_pod", outcome: "config_error" });
+    expect(records[2]).toMatchObject({ "cold_start.kind": "service", outcome: "config_error" });
   });
 
   test("actual Bun entry and both signal exits contain raw failures and report nonzero status", () => {

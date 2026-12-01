@@ -6,6 +6,7 @@ import { buildProviderGatewayCommandDependencies } from "../../src/command.js";
 import type { ProviderGatewayConfig } from "../../src/config.js";
 import { encryptAES256GCM } from "../../src/providers/crypto.js";
 import { validProviderRequest, writtenLogs } from "./fixtures.js";
+import { testRoleKeys } from "../../../protocol/test/unit/role-keys.js";
 
 const fixtureCA = new URL("../fixtures/tls/cert.pem", import.meta.url);
 
@@ -34,9 +35,6 @@ describe("provider-gateway command records", () => {
 				config: { ...config(), databaseTLS: { caPath, serverName: "db.internal" } },
 				logger: writtenLogs(records),
 				builderOptions: {
-					tokenReviewClientFactory: () => ({
-						createTokenReview: async () => ({ authenticated: false, username: "", audiences: [], podUid: "" }),
-					}),
 					sqlFactory: () => fakeSQL(() => []) as never,
 					schemaVerifier: async () => {
 						verifications++;
@@ -66,9 +64,6 @@ describe("provider-gateway command records", () => {
 			config: config(),
 			logger: writtenLogs(records),
 			builderOptions: {
-				tokenReviewClientFactory: () => ({
-					createTokenReview: async () => ({ authenticated: false, username: "", audiences: [], podUid: "" }),
-				}),
 				sqlFactory: () => fakeSQL((query) => query.includes("platform_provider_keys")
 					? [{
 						key_id: "pfk_openai_1", provider_id: "openai", encrypted_key: encryptedKey, weight: 1, priority: 0,
@@ -114,18 +109,15 @@ function config(): ProviderGatewayConfig {
 		serviceVersion: "unit",
 		grpcBindAddress: "127.0.0.1:9090",
 		httpBindAddress: "127.0.0.1:8080",
-		allowedRuntimePod: { namespace: "tetral", serviceAccount: "runtime" },
+		roleToken: testRoleKeys.token("provider-gateway"),
+		rolePublicKey: testRoleKeys.publicKey,
 		runtimeBindingTokenHMACKey: "x".repeat(32),
 		databaseUrl: "postgres://gateway",
 		drainTimeoutMs: 30000,
 		cancelJoinTimeoutMs: 5000,
 		databasePool: { max: 10, idleTimeout: 30, maxLifetime: 1_800, connectionTimeout: 30, statementTimeoutMs: 30_000 },
 		vaultKeyHex: "01".repeat(32),
-		kubernetesApiServerUrl: "https://kubernetes.default.svc",
-		kubernetesApiCaCertPath: "/ca",
-		tokenReviewReviewerTokenPath: "/token",
 		bridgeApiGrpcAddress: "bridge:9090",
-		bridgeTokenPath: "/bridge-token",
 		maxConcurrentTurns: 1,
 	};
 }

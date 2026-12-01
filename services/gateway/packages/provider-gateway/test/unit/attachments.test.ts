@@ -37,19 +37,13 @@ describe("BridgeAPIAttachmentResolver", () => {
     );
     const resolver = new BridgeAPIAttachmentResolver({
       address: "bridge.test:9090",
-      tokenPath: "/var/run/bridge/token",
+      roleToken: "role-token",
       client,
-      metadataFactory: async ({ tokenPath }) => {
-        expect(tokenPath).toBe("/var/run/bridge/token");
-        const metadata = new Metadata();
-        metadata.set("authorization", "bearer gateway-token");
-        return metadata;
-      },
     });
 
     const result = await resolver.resolve({
       request: validProviderRequest({ attachments: [validProviderAttachment()] }),
-      runtimeId: "pod_uid_runtime",
+      runtimeId: "runtime-1",
     });
 
     expect(result).toEqual({
@@ -67,6 +61,7 @@ describe("BridgeAPIAttachmentResolver", () => {
       }],
       rejections: [],
     });
+    expect(client.authorizations).toEqual([["bearer role-token"]]);
     expect(client.requests[0]).toMatchObject({
       attachmentRef: "att_1",
       scope: {
@@ -77,7 +72,7 @@ describe("BridgeAPIAttachmentResolver", () => {
           bindingId: "bind_1",
           bindingGeneration: 42,
           runtimeProcessId: "process-test",
-          targetRuntimeId: "pod_uid_runtime",
+          targetRuntimeId: "runtime-1",
         },
       },
     });
@@ -86,12 +81,11 @@ describe("BridgeAPIAttachmentResolver", () => {
   test("a failed call to Bridge is handed on as the failure's cause", async () => {
     const unavailable = (text: string) => Object.assign(new Error(text), { code: status.UNAVAILABLE }) as ServiceError;
     const rows = [
-      { name: "the metadata source", attachment: validProviderAttachment(), client: new RecordingBridgeAttachmentClient(() => { throw new Error("unexpected transient resolution"); }), metadataFactory: async (): Promise<Metadata> => { throw new Error("service account token unavailable"); }, cause: "service account token unavailable" },
       { name: "the transient attachment call", attachment: validProviderAttachment(), client: new RecordingBridgeAttachmentClient(() => { throw unavailable("transient attachment blob read failed"); }), cause: "transient attachment blob read failed" },
     ];
     for (const row of rows) {
-      const resolver = new BridgeAPIAttachmentResolver({ address: "bridge.test:9090", tokenPath: "/var/run/bridge/token", client: row.client, metadataFactory: row.metadataFactory ?? (async () => new Metadata()) });
-      const result = await resolver.resolve({ request: validProviderRequest({ attachments: [row.attachment] }), runtimeId: "pod_uid_runtime" });
+      const resolver = new BridgeAPIAttachmentResolver({ address: "bridge.test:9090", roleToken: "role-token", client: row.client });
+      const result = await resolver.resolve({ request: validProviderRequest({ attachments: [row.attachment] }), runtimeId: "runtime-1" });
       expect(result, row.name).toMatchObject({ ok: false, error: { code: "attachment_unavailable" }, cause: expect.objectContaining({ message: row.cause }) });
     }
   });
@@ -107,14 +101,13 @@ describe("BridgeAPIAttachmentResolver", () => {
     );
     const resolver = new BridgeAPIAttachmentResolver({
       address: "bridge.test:9090",
-      tokenPath: "/var/run/bridge/token",
+      roleToken: "role-token",
       client,
-      metadataFactory: async () => new Metadata(),
     });
 
     const result = await resolver.resolve({
       request: validProviderRequest({ attachments: [validProviderAttachment()] }),
-      runtimeId: "pod_uid_runtime",
+      runtimeId: "runtime-1",
     });
 
     expect(result).toMatchObject({
@@ -137,14 +130,13 @@ describe("BridgeAPIAttachmentResolver", () => {
     };
     const resolver = new BridgeAPIAttachmentResolver({
       address: "bridge.test:9090",
-      tokenPath: "/var/run/bridge/token",
+      roleToken: "role-token",
       client,
-      metadataFactory: async () => new Metadata(),
     });
 
     const result = await resolver.resolve({
       request: validProviderRequest({ attachments: [validProviderAttachment()] }),
-      runtimeId: "pod_uid_runtime",
+      runtimeId: "runtime-1",
     });
 
     expect(result).toMatchObject({
@@ -160,14 +152,13 @@ describe("BridgeAPIAttachmentResolver", () => {
     }));
     const resolver = new BridgeAPIAttachmentResolver({
       address: "bridge.test:9090",
-      tokenPath: "/var/run/bridge/token",
+      roleToken: "role-token",
       client,
-      metadataFactory: async () => new Metadata(),
     });
 
     const result = await resolver.resolve({
       request: validProviderRequest({ attachments: [validProviderAttachment()] }),
-      runtimeId: "pod_uid_runtime",
+      runtimeId: "runtime-1",
     });
 
     expect(result).toEqual({
@@ -183,16 +174,18 @@ describe("BridgeAPIAttachmentResolver", () => {
 
 class RecordingBridgeAttachmentClient {
   readonly requests: ResolveTransientAttachmentRequest[] = [];
+  readonly authorizations: unknown[][] = [];
 
   constructor(private readonly response: (request: ResolveTransientAttachmentRequest) => ResolveTransientAttachmentResponse) {}
 
   resolveTransientAttachment(
     request: ResolveTransientAttachmentRequest,
-    _metadata: Metadata,
+    metadata: Metadata,
     _options: CallOptions,
     callback: (error: ServiceError | null, response: ResolveTransientAttachmentResponse) => void,
   ): unknown {
     this.requests.push(request);
+    this.authorizations.push(metadata.get("authorization"));
     callback(null, this.response(request));
     return {};
   }

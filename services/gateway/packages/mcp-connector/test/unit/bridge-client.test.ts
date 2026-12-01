@@ -66,7 +66,7 @@ describe("Bridge gRPC channels", () => {
 
   test("the connector's listener and both Bridge channels run with their keepalive", async () => {
     const { server } = createMcpConnectorGrpcServer({} as McpConnectorServiceShell);
-    const store = new BridgeAPIMcpToolResultIdempotencyStore({ address: "127.0.0.1:1", tokenPath: "/unused" });
+    const store = new BridgeAPIMcpToolResultIdempotencyStore({ address: "127.0.0.1:1", roleToken: "role-token"});
     const channelOptions = (owner: object) =>
       (owner as { client: Client }).client.getChannel() as unknown as { internalChannel: { options: ChannelOptions } };
     try {
@@ -190,8 +190,7 @@ describe("BridgeAPIMcpToolResultIdempotencyStore", () => {
     try {
       const store = new BridgeAPIMcpToolResultIdempotencyStore({
         address: `127.0.0.1:${port}`,
-        tokenPath: "/token",
-        metadataFactory: async () => new Metadata(),
+        roleToken: "role-token",
         claimTimeoutMs: 20,
       });
       await expect(store.claim(key, mcpContext())).rejects.toMatchObject({ code: status.DEADLINE_EXCEEDED });
@@ -228,9 +227,8 @@ describe("BridgeAPIMcpToolResultIdempotencyStore", () => {
     let clock = 1_000;
     const store = new BridgeAPIMcpToolResultIdempotencyStore({
       address: "unused",
-      tokenPath: "/token",
+      roleToken: "role-token",
       client,
-      metadataFactory: async () => new Metadata(),
       now: () => clock,
       sleep: async () => { clock = 3_000; },
     });
@@ -326,7 +324,7 @@ describe("BridgeAPIMcpToolResultIdempotencyStore", () => {
     }
   });
 
-  test("keeps unknown commit bytes frozen through capped backoff and refreshed metadata", async () => {
+  test("keeps unknown commit bytes frozen through capped backoff and sends the role token on every attempt", async () => {
     const attachmentBytes = Uint8Array.from([1, 2, 3]);
     const client = new ScriptedMcpClient([
       { response: { acquired: executor } },
@@ -338,16 +336,10 @@ describe("BridgeAPIMcpToolResultIdempotencyStore", () => {
       { response: { duplicate: { attachmentRef: "att_bridge_1" } } },
     ]);
     const delays: number[] = [];
-    let metadataGeneration = 0;
     const store = new BridgeAPIMcpToolResultIdempotencyStore({
       address: "unused",
-      tokenPath: "/token",
+      roleToken: "role-token",
       client,
-      metadataFactory: async () => {
-        const metadata = new Metadata();
-        metadata.set("authorization", `bearer token_${++metadataGeneration}`);
-        return metadata;
-      },
       claimTimeoutMs: 321,
       commitTimeoutMs: 1_234,
       now: () => 1_000,
@@ -372,13 +364,7 @@ describe("BridgeAPIMcpToolResultIdempotencyStore", () => {
     expect(client.commitOptions).toEqual(Array.from({ length: 5 }, () => ({ deadline: new Date(2_234) })));
     expect(new Set(client.commitRequests).size).toBe(1);
     expect(client.commitAttachmentSnapshots).toEqual(Array.from({ length: 5 }, () => [1, 2, 3]));
-    expect(client.commitAuthorizations).toEqual([
-      ["bearer token_2"],
-      ["bearer token_3"],
-      ["bearer token_4"],
-      ["bearer token_5"],
-      ["bearer token_6"],
-    ]);
+    expect(client.commitAuthorizations).toEqual(Array.from({ length: 5 }, () => ["bearer role-token"]));
     expect(delays).toEqual([100, 300, 1_000, 1_000]);
     expect(MCP_COMMIT_RPC_TIMEOUT_MS).toBe(10_000);
   });
@@ -455,9 +441,8 @@ function durableStore(
 ): BridgeAPIMcpToolResultIdempotencyStore {
   return new BridgeAPIMcpToolResultIdempotencyStore({
     address: "unused",
-    tokenPath: "/token",
+    roleToken: "role-token",
     client,
-    metadataFactory: async () => new Metadata(),
     sleep,
   });
 }

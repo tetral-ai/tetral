@@ -68,7 +68,7 @@ function okAuthenticator(): GatewayAuthenticator {
   return {
     authenticate: async () => ({
       ok: true,
-      serviceAccount: { namespace: "tetral-system", name: "bridge", podUid: RuntimeId },
+      runtimeId: RuntimeId,
     }),
   };
 }

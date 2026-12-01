@@ -27,7 +27,7 @@ const input = JSON.parse(await readFile(process.argv[2]!, "utf8")) as {
   bootID: string;
   retryReceiver: boolean;
   request: RunMcpToolRequest;
-  podUID: string;
+  runtimeID: string;
 };
 const exists = async (path: string) => {
   try {
@@ -71,9 +71,8 @@ const bridgeClient = {
 };
 const store = new BridgeAPIMcpToolResultIdempotencyStore({
   address: input.bridges[0]!,
-  tokenPath: "unused",
+  roleToken: "role-token",
   client: bridgeClient,
-  metadataFactory: async () => metadata,
   claimTimeoutMs: 2000,
   commitTimeoutMs: 500,
   relinquishTimeoutMs: 500,
@@ -104,7 +103,7 @@ const claims = {
   session_thread_id: input.request.sessionThreadId,
   binding_id: input.request.bindingId,
   binding_generation: input.request.bindingGeneration,
-  runtime_id: input.podUID,
+  runtime_id: input.runtimeID,
   runtime_process_id: input.request.runtimeProcessId,
   exp: Math.floor(Date.now() / 1000) + 300,
 };
@@ -119,14 +118,10 @@ const service = new McpConnectorServiceShell({
   authenticator: {
     authenticate: async ({ metadata }) => ({
       ok: true,
-      serviceAccount: {
-        namespace: "tetral-agent-runtime",
-        name: "agent-runtime",
-        podUid:
-          metadata.get("authorization")[0] === "Bearer new"
-            ? "pod_new"
-            : input.podUID,
-      },
+      runtimeId:
+        metadata.get("authorization")[0] === "Bearer new"
+          ? "runtime-new"
+          : input.runtimeID,
     }),
   },
   runtimeBindingTokenVerifier: createRuntimeBindingTokenVerifier({

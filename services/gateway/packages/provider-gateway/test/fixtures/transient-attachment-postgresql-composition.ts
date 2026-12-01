@@ -1,4 +1,3 @@
-import { Metadata } from "@grpc/grpc-js";
 import { ProviderRequestKind } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { BridgeAPIAttachmentResolver } from "../../src/attachments.js";
@@ -54,8 +53,7 @@ const request: ProviderRequest = {
 
 const resolver = new BridgeAPIAttachmentResolver({
   address,
-  tokenPath: "unused",
-  metadataFactory: async () => new Metadata(),
+  roleToken: "role-token",
 });
 const result = await resolver.resolve({ request, runtimeId });
 

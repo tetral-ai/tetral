@@ -78,7 +78,7 @@ function successStream(url: URL): string {
 export function gateway(store: GatewayCredentialStore, fetch: FetchFunction, masterKeyHex = MasterKeyHex): ProviderGatewayServiceShell {
   return new ProviderGatewayServiceShell({
     authenticator: {
-      authenticate: async () => ({ ok: true, serviceAccount: { namespace: "tetral-agent-runtime", name: "agent-runtime", podUid: "pod_credentials" } }),
+      authenticate: async () => ({ ok: true, runtimeId: "pod_credentials" }),
     },
     runtimeBindingTokenVerifier: { verify: () => true },
     ready: () => true,

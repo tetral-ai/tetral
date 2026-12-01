@@ -33,7 +33,7 @@ async function composition(sinkFails=false, loseAck=false, clock?: ClockCharges)
   relinquishMcpToolResult:(_call,callback)=>callback(null,{relinquished:{}}),
  }as AgentRuntimeBridgeServiceServer);
  const port=await new Promise<number>((resolve,reject)=>bridge.bindAsync('127.0.0.1:0',ServerCredentials.createInsecure(),(error,port)=>error?reject(error):resolve(port)));
- const store=new BridgeAPIMcpToolResultIdempotencyStore({address:'127.0.0.1:'+port,tokenPath:'unused',metadataFactory:async()=>metadata(),logger});
+ const store=new BridgeAPIMcpToolResultIdempotencyStore({address:'127.0.0.1:'+port,roleToken: "role-token",logger});
  let service!:McpConnectorServiceShell;
  const clientTimeouts:number[]=[];const sdkTimeouts:number[]=[];
  class ObservedSDK extends DiscoverySDKClient {
@@ -49,7 +49,7 @@ async function composition(sinkFails=false, loseAck=false, clock?: ClockCharges)
   }
  }
  const client=new ObservedClient({logger,monotonicNow:clock?.now,createClient:clock===undefined?undefined:()=>new ObservedSDK({name:'rpc-component-sdk',version:'1'},{}),serverResolver:{async resolve(){return registeredServer('github','work-github');}},credentialResolver:{async resolve(){return {ok:true,mode:'bearer',token:'fixture',tokenHash:'fixture',vaultId:'v',credentialId:'c'};},async refresh(){throw new Error('Unexpected refresh');}},createTransport:input=>new StreamableHTTPClientTransport(peer.url,streamableHTTPTransportOptions(input))});
- service=new McpConnectorServiceShell({monotonicNow:clock?.now,client,idempotencyStore:store,authenticator:{async authenticate({metadata}){return metadata.get('authorization')[0]==='Bearer component-caller'?{ok:true,serviceAccount:{namespace:'tetral-agent-runtime',name:'agent-runtime',podUid:'rpc-pod'}}:{ok:false,code:'Unauthenticated',message:'caller rejected'};}},runtimeBindingTokenVerifier:createRuntimeBindingTokenVerifier({hmacKey:key}),ready:()=>true,logger});
+ service=new McpConnectorServiceShell({monotonicNow:clock?.now,client,idempotencyStore:store,authenticator:{async authenticate({metadata}){return metadata.get('authorization')[0]==='Bearer component-caller'?{ok:true,runtimeId: 'rpc-pod'}:{ok:false,code:'Unauthenticated',message:'caller rejected'};}},runtimeBindingTokenVerifier:createRuntimeBindingTokenVerifier({hmacKey:key}),ready:()=>true,logger});
  const server=createMcpConnectorGrpcServer(service);const connectorPort=await server.bind('127.0.0.1:0');rpc=new McpConnectorServiceClient('127.0.0.1:'+connectorPort,credentials.createInsecure());
  const run=(event:string,timeoutMs=5000)=>new Promise<RunMcpToolResponse>((resolve,reject)=>rpc!.runMcpTool(request(event),metadata(),{deadline:new Date(Date.now()+timeoutMs)},(error,response)=>error?reject(error):resolve(response)));
  const start=(event:string,timeoutMs?:number)=>{

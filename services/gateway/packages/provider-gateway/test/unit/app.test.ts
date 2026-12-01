@@ -1,7 +1,6 @@
 import { NormalizedProviderEventType as FragmentType } from "@tetral/gateway-lowering/src/normalized-stream.js";
 import type { NormalizedProviderEvent } from "@tetral/gateway-lowering/src/normalized-stream.js";
 import { describe, expect, test } from "bun:test";
-import { createHmac } from "node:crypto";
 import { credentials, Metadata, status } from "@grpc/grpc-js";
 import {
   ProviderFinishReason,
@@ -10,12 +9,12 @@ import {
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { createProviderGatewayApp } from "../../src/app.js";
 import { GrpcStatusError } from "../../src/errors.js";
-import { validProviderRequest, writtenLogs } from "./fixtures.js";
-import type { GatewayTokenReviewClient } from "../../src/auth.js";
+import { signedRuntimeBindingToken, validProviderRequest, writtenLogs } from "./fixtures.js";
 import type { ProviderGatewayConfig } from "../../src/config.js";
 import type { ProviderStreamEvent } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import { generatedRoleKeys, testRoleKeys } from "../../../protocol/test/unit/role-keys.js";
 
-const RuntimeId = "pod_uid_gateway_app";
+const RuntimeId = "runtime-gateway-app";
 const BindingTokenKey = "gateway-runtime-binding-token-test-key-32";
 
 describe("ProviderGatewayApp lifecycle", () => {
@@ -30,7 +29,6 @@ describe("ProviderGatewayApp lifecycle", () => {
     const app = createProviderGatewayApp({
       config: validConfig(),
       logger: writtenLogs(logs),
-      tokenReviewClient: new AllowingTokenReviewClient(),
       previewPublisher: {
         start: () => undefined,
         createProducer: () => ({ offer: () => undefined, close: () => undefined }),
@@ -131,6 +129,57 @@ describe("ProviderGatewayApp lifecycle", () => {
     }
   });
 
+  test("a stream reaches the provider only under the runtime's role token signed by the configured key and its runtime id", async () => {
+    let streamed = 0;
+    const app = createProviderGatewayApp({
+      config: validConfig(),
+      logger: writtenLogs([]),
+      previewPublisher: {
+        start: () => undefined,
+        createProducer: () => ({ offer: () => undefined, close: () => undefined }),
+        metrics: { render: () => "" },
+        close: async () => undefined,
+      },
+      providerStreamer: {
+        stream: async function* () {
+          streamed += 1;
+          yield finishEvent();
+        },
+      },
+    });
+    const started = await app.start();
+    const client = new ProviderGatewayServiceClient(`127.0.0.1:${started.grpcPort}`, credentials.createInsecure());
+    const code = async (sent: Metadata): Promise<number> => {
+      try {
+        await collectEvents(client.streamProviderRequest(validAnthropicProviderRequest(), sent));
+        return status.OK;
+      } catch (error) {
+        return (error as { code: number }).code;
+      }
+    };
+    try {
+      const rows = [
+        ["no token", new Metadata()],
+        ["a runtime token signed by another key", metadata(generatedRoleKeys().token("runtime"))],
+        ["another role", metadata(testRoleKeys.token("bridge"))],
+        ["no runtime id", metadata(testRoleKeys.token("runtime"), null)],
+        ["the runtime", metadata()],
+      ] as const;
+      const got: [string, number][] = [];
+      for (const [name, sent] of rows) got.push([name, await code(sent)]);
+      expect([got, streamed]).toEqual([[
+        ["no token", status.UNAUTHENTICATED],
+        ["a runtime token signed by another key", status.UNAUTHENTICATED],
+        ["another role", status.PERMISSION_DENIED],
+        ["no runtime id", status.UNAUTHENTICATED],
+        ["the runtime", status.OK],
+      ], 1]);
+    } finally {
+      client.close();
+      await app.shutdown();
+    }
+  });
+
   test("started log sink failure does not replace successful listener startup", async () => {
     const app = createProviderGatewayApp({
       config: validConfig(),
@@ -138,7 +187,6 @@ describe("ProviderGatewayApp lifecycle", () => {
         info: () => { throw new Error("sink unavailable"); },
         error: () => undefined,
       },
-      tokenReviewClient: new AllowingTokenReviewClient(),
     });
 
     const started = await app.start();
@@ -158,10 +206,8 @@ function validConfig(): ProviderGatewayConfig {
     serviceVersion: "test",
     grpcBindAddress: "127.0.0.1:0",
     httpBindAddress: "127.0.0.1:0",
-    allowedRuntimePod: {
-      namespace: "tetral-agent-runtime",
-      serviceAccount: "agent-runtime",
-    },
+    roleToken: testRoleKeys.token("provider-gateway"),
+    rolePublicKey: testRoleKeys.publicKey,
     runtimeBindingTokenHMACKey: BindingTokenKey,
     databaseUrl: "postgres://gateway-readonly.example/tetral",
     drainTimeoutMs: 30000,cancelJoinTimeoutMs:5000,
@@ -173,11 +219,7 @@ function validConfig(): ProviderGatewayConfig {
       statementTimeoutMs: 30_000,
     },
     vaultKeyHex: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-    kubernetesApiServerUrl: "https://kubernetes.default.svc",
-    kubernetesApiCaCertPath: "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt",
-    tokenReviewReviewerTokenPath: "/var/run/secrets/kubernetes.io/serviceaccount/token",
     bridgeApiGrpcAddress: "bridge.tetral-system.svc.cluster.local:9090",
-    bridgeTokenPath: "/var/run/secrets/tetral-internal-grpc/bridge/token",
     maxConcurrentTurns: 8,
   };
 }
@@ -189,13 +231,14 @@ function validAnthropicProviderRequest() {
   });
   return {
     ...request,
-    runtimeBindingToken: signedRuntimeBindingToken(request, RuntimeId),
+    runtimeBindingToken: signedRuntimeBindingToken(request, RuntimeId, BindingTokenKey),
   };
 }
 
-function metadata(): Metadata {
+function metadata(token = testRoleKeys.token("runtime"), runtimeId: string | null = RuntimeId): Metadata {
   const value = new Metadata();
-  value.set("authorization", "bearer request-token");
+  value.set("authorization", `bearer ${token}`);
+  if (runtimeId !== null) value.set("tetral-runtime-id", runtimeId);
   return value;
 }
 
@@ -270,39 +313,5 @@ async function waitUntil(predicate: () => boolean): Promise<void> {
       throw new Error("condition did not become true");
     }
     await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
-
-function signedRuntimeBindingToken(request: {
-  readonly workspaceId: string;
-  readonly sessionId: string;
-  readonly sessionThreadId: string;
-  readonly bindingId: string;
-  readonly bindingGeneration: number;
-}, runtimeId: string, expiresAt = "2027-01-01T00:05:00Z"): string {
-  const payload = JSON.stringify({
-    v: 1,
-    workspace_id: request.workspaceId,
-    session_id: request.sessionId,
-    session_thread_id: request.sessionThreadId,
-    binding_id: request.bindingId,
-    binding_generation: request.bindingGeneration,
-    runtime_id: runtimeId,
-    runtime_process_id: "process-test",
-    exp: Math.floor(new Date(expiresAt).getTime() / 1000),
-  });
-  const payloadPart = Buffer.from(payload, "utf8").toString("base64url");
-  const signaturePart = createHmac("sha256", BindingTokenKey).update(payloadPart).digest("base64url");
-  return `rtbt_v1.${payloadPart}.${signaturePart}`;
-}
-
-class AllowingTokenReviewClient implements GatewayTokenReviewClient {
-  async createTokenReview() {
-    return {
-      authenticated: true,
-      audiences: ["tetral-internal-grpc"],
-      username: "system:serviceaccount:tetral-agent-runtime:agent-runtime",
-      podUid: RuntimeId,
-    };
   }
 }

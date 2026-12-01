@@ -647,9 +647,8 @@ expect(await observed).toBeInstanceOf(Error);
     const bridge = new DeadlineClaimBridgeClient();
     const store = new BridgeAPIMcpToolResultIdempotencyStore({
       address: "bridge.tetral-system.svc.cluster.local:9090",
-      tokenPath: "/token",
+      roleToken: "role-token",
       client: bridge,
-      metadataFactory: async () => new Metadata(),
       claimTimeoutMs: 1_234,
       now: () => 1_000,
     });
@@ -1053,13 +1052,8 @@ function createService(
 function bridgeBackedStore(client: RecordingMcpToolResultBridgeClient): BridgeAPIMcpToolResultIdempotencyStore {
   return new BridgeAPIMcpToolResultIdempotencyStore({
     address: "bridge.tetral-system.svc.cluster.local:9090",
-    tokenPath: "/token",
+    roleToken: "role-token",
     client,
-    metadataFactory: async () => {
-      const metadata = new Metadata();
-      metadata.set("authorization", "bearer projected-token");
-      return metadata;
-    },
     sleep: async () => undefined,
   });
 }
@@ -1409,7 +1403,7 @@ function grpcServiceError(code: status): ServiceError {
 
 class AllowingAuthenticator implements McpAuthenticator {
   async authenticate() {
-    return { ok: true as const, serviceAccount: { namespace: "tetral-agent-runtime", name: "agent-runtime", podUid: RuntimeId } };
+    return { ok: true as const, runtimeId: RuntimeId };
   }
 }
 

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { SchemaSQL } from "../../../schema/src/verify.js";
 import { runMcpConnectorCommand } from "../../src/command.js";
 import { createJsonLogger } from "../../src/logger.js";
+import { testRoleKeys } from "../../../protocol/test/unit/role-keys.js";
 
 const fixtureCA = new URL("../../../provider-gateway/test/fixtures/tls/cert.pem", import.meta.url);
 const savedEnv = { ...process.env };
@@ -14,13 +15,10 @@ afterEach(() => {
   Object.assign(process.env, savedEnv);
 });
 
-// The failure records the command writes itself, read through the product's writer.
 describe("mcp-connector command records", () => {
-  // Each update comes after a verified start: the first verification passes.
   for (const row of [
     {
       name: "a rotated trust bundle whose candidate pool fails verification is recorded with the verifier's error",
-      // The same anchor twice: a new bundle that removes no trust.
       update: async (caPath: string, ca: string) => writeFile(caPath, `${ca.trim()}\n${ca.trim()}\n`),
       want: ["candidate_verification_failed", "operation_failed", "database pool generation verification failed: connect ECONNREFUSED 10.0.0.7:5432"],
     },
@@ -48,13 +46,11 @@ describe("mcp-connector command records", () => {
           verifications++;
           if (verifications > 1) throw new Error("connect ECONNREFUSED 10.0.0.7:5432");
         },
-        reviewerMaterialValidator: async () => undefined,
         client: { connectionCount: () => 0, listTools: async () => [], callTool: async () => ({ content: [] }) },
         logger: createJsonLogger({ write: (line) => { records.push(JSON.parse(line) as Record<string, unknown>); } }),
         serverFactory: () => ({ server: undefined as never, bind: async () => 9091, shutdown: async () => undefined }),
         httpServerFactory: () => ({ url: new URL("http://127.0.0.1:8081"), stop: async () => undefined }),
         registerSignalHandlers: () => undefined,
-        // While the command runs, the bundle is updated.
         waitForever: async () => {
           await row.update(caPath, ca);
           const deadline = Date.now() + 5_000;
@@ -75,15 +71,11 @@ function env(): Record<string, string> {
     TETRAL_MCP_CONNECTOR_HTTP_ADDR: "127.0.0.1:8081",
     TETRAL_DEPLOYMENT_ENVIRONMENT: "test",
     TETRAL_SERVICE_VERSION: "unit",
-    TETRAL_INTERNAL_GRPC_AUDIENCE: "tetral-internal-grpc",
-    TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS: "tetral/runtime",
+    TETRAL_ROLE_TOKEN: testRoleKeys.token("mcp-connector"),
+    TETRAL_ROLE_PUBLIC_KEY: testRoleKeys.publicKey,
     TETRAL_BRIDGE_API_GRPC_ADDR: "bridge:9090",
-    TETRAL_MCP_CONNECTOR_BRIDGE_TOKEN_PATH: "/bridge-token",
     TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: "x".repeat(32),
     TETRAL_DATABASE_URL: "postgres://gateway",
     ENGINE_VAULT_KEY: "01".repeat(32),
-    KUBERNETES_API_SERVER_URL: "https://kubernetes.default.svc",
-    KUBERNETES_API_CA_CERT_PATH: "/ca",
-    KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH: "/token",
   };
 }

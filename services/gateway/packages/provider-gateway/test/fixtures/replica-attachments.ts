@@ -8,18 +8,19 @@ import { BridgeAPIAttachmentResolver, bridgeAttachmentGrpcChannelOptions } from 
 import { createProviderGatewayApp } from "../../src/app.js";
 import { validProviderRequest } from "../unit/fixtures.js";
 import type { ProviderGatewayConfig } from "../../src/config.js";
+import { testRoleKeys } from "../../../protocol/test/unit/role-keys.js";
 
 const completionSamples: Array<{cohort:string;method:string;receiver:string;outcome:string;start_boundary:string;end_boundary:string;clock_id:string;start_ns:number;end_ns:number;duration_ns:number}>=[];
 const [addressA,addressB,variant] = process.argv.slice(2);
 assert(addressA && addressB && variant);
 const signingKey="replica-provider-binding-key-at-least-32-bytes";
-const podUID="pod_replica_attachment";
-const runtimeProcessId=`process_${podUID}`;
+const runtimeID="runtime-replica-attachment";
+const runtimeProcessId=`process_${runtimeID}`;
 const a=new AgentRuntimeBridgeServiceClient(addressA,credentials.createInsecure(),bridgeAttachmentGrpcChannelOptions());
 const b=new AgentRuntimeBridgeServiceClient(addressB,credentials.createInsecure(),bridgeAttachmentGrpcChannelOptions());
 let clientCloses=0;const closeB=b.close.bind(b);
 b.close=()=>{clientCloses++;a.close();closeB();};
-const resolver=new BridgeAPIAttachmentResolver({address:addressB,tokenPath:"unused",client:b,metadataFactory:async()=>{const m=new Metadata();m.set("authorization","Bearer replica-provider");return m;}});
+const resolver=new BridgeAPIAttachmentResolver({address:addressB,roleToken:"replica-provider",client:b});
 const actualResolve=resolver.resolve.bind(resolver);
 resolver.resolve=async(input)=>{
  const startedAt=performance.now();let outcome="transport_error";
@@ -28,15 +29,13 @@ resolver.resolve=async(input)=>{
 };
 const config:ProviderGatewayConfig={
  deploymentEnvironment:"test",diagnostics:{level:"info",maxRecordBytes:16384,summaryIntervalMs:30000,burst:1,traceSampleRatio:1,dbSlowQueryMs:250},serviceVersion:"replica-test",
- grpcBindAddress:"127.0.0.1:0",httpBindAddress:"127.0.0.1:0",allowedRuntimePod:{namespace:"tetral-agent-runtime",serviceAccount:"agent-runtime"},
+ grpcBindAddress:"127.0.0.1:0",httpBindAddress:"127.0.0.1:0",roleToken:testRoleKeys.token("provider-gateway"),rolePublicKey:testRoleKeys.publicKey,
  runtimeBindingTokenHMACKey:signingKey,databaseUrl:"postgres://not-opened-by-this-app/fixture",databasePool:{max:2,idleTimeout:30,maxLifetime:1800,connectionTimeout:30,statementTimeoutMs:30000},drainTimeoutMs:100,cancelJoinTimeoutMs:1000,
- vaultKeyHex:"00".repeat(32),kubernetesApiServerUrl:"https://kubernetes.default.svc",kubernetesApiCaCertPath:"unused",tokenReviewReviewerTokenPath:"unused",
- bridgeApiGrpcAddress:addressB,bridgeTokenPath:"unused",maxConcurrentTurns:2,
+ vaultKeyHex:"00".repeat(32),bridgeApiGrpcAddress:addressB,maxConcurrentTurns:2,
 };
 let providerCalls=0;
 const logs:unknown[]=[];
 const app=createProviderGatewayApp({config,logger:{info:r=>logs.push(r),error:r=>logs.push(r)},
- tokenReviewClient:{createTokenReview:async()=>{await new Promise(resolve=>setTimeout(resolve,30));return{authenticated:true,audiences:["tetral-internal-grpc"],username:"system:serviceaccount:tetral-agent-runtime:agent-runtime",podUid:podUID};}},
  attachmentResolver:resolver,
  providerStreamer:{stream:async function*(input){
   providerCalls++;
@@ -51,9 +50,9 @@ try{
   model:{providerId:"anthropic",modelId:"claude-opus-5-5",variant:""},tools:[],limits:{maxOutputTokens:1024,timeoutMs:10000},
   attachments:[{transient:{attachmentRef:"att_fixture_replica_transient",sourcePath:"sandbox:replica_transient.png",pageRange:"",detail:"auto"},mime:"image/png",filename:"replica_transient.png"}],
  });
- const payload=Buffer.from(JSON.stringify({v:1,workspace_id:request.workspaceId,session_id:request.sessionId,session_thread_id:request.sessionThreadId,binding_id:request.bindingId,binding_generation:request.bindingGeneration,runtime_id:podUID,runtime_process_id:runtimeProcessId,exp:Math.floor(Date.now()/1000)+300})).toString("base64url");
+ const payload=Buffer.from(JSON.stringify({v:1,workspace_id:request.workspaceId,session_id:request.sessionId,session_thread_id:request.sessionThreadId,binding_id:request.bindingId,binding_generation:request.bindingGeneration,runtime_id:runtimeID,runtime_process_id:runtimeProcessId,exp:Math.floor(Date.now()/1000)+300})).toString("base64url");
  request.runtimeBindingToken=`rtbt_v1.${payload}.${createHmac("sha256",signingKey).update(payload).digest("base64url")}`;
- const md=new Metadata();md.set("authorization","Bearer runtime-fixture");
+ const md=new Metadata();md.set("authorization",`bearer ${testRoleKeys.token("runtime")}`);md.set("tetral-runtime-id",runtimeID);
  const call=client.streamProviderRequest(request,md,{deadline:Date.now()+15000});
  const events: any[]=[];
  const ended=new Promise<void>(resolve=>{call.on("data",event=>events.push(event));call.on("error",()=>resolve());call.on("end",()=>resolve());});

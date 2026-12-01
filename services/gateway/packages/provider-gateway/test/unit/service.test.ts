@@ -2341,7 +2341,7 @@ class RecordingAuthenticator implements GatewayAuthenticator {
   constructor(
     private readonly result: Awaited<ReturnType<GatewayAuthenticator["authenticate"]>> = {
       ok: true,
-      serviceAccount: { namespace: "tetral-agent-runtime", name: "agent-runtime", podUid: RuntimeId },
+      runtimeId: RuntimeId,
     },
   ) {}
 

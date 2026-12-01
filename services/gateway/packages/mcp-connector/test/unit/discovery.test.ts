@@ -44,12 +44,11 @@ function fixture(pages: (params: ListToolsRequest["params"]) => ListToolsResult 
   });
   cleanups.push(() => client.closeAll());
   const call = (toolName: string, input = {}) => client.callTool({ ...identity, sessionThreadId: "thr_test", toolName, input });
-  // Discovery does not use execution custody; exercise real shell auth and gRPC serialization.
   const shell = new McpConnectorServiceShell({
     client, ready: () => true,
     runtimeBindingTokenVerifier: { verify: () => false },
     idempotencyStore: new InMemoryMcpIdempotencyStore({ mcpServerName: "github", toolName: "checked", inputJson: "{}" }),
-    authenticator: { authenticate: async () => ({ ok: true, serviceAccount: { namespace: "tetral", name: "bridge", podUid: "test" } }) },
+    authenticator: { authenticate: async () => ({ ok: true, runtimeId: "test" }) },
     logger: { info: () => {}, error: (record) => written.error(record) },
   });
   return { client, call, calls, requests, logs, shell };
@@ -62,7 +61,7 @@ test("complete SDK pagination retains first-page output validation and required-
   expect((await f.client.listTools(identity)).map(t => t.name)).toEqual(["checked", "task_only", "actions_list", "actions_get", "get_job_logs", "actions_run_trigger"]);
   await expect(f.call("checked")).rejects.toMatchObject({ code: "mcp_invalid_input" });
   await expect(f.call("task_only")).rejects.toThrow("requires task-based execution");
-  expect(f.calls).toHaveLength(1); // required-task guard rejects before sending a tool call
+  expect(f.calls).toHaveLength(1);
   await f.call("actions_run_trigger", { method: "run_workflow", owner: "tetral-ai", repo: "tetral", workflow_id: "ci.yaml", ref: "main" });
   expect(f.calls[1]).toMatchObject({ name: "actions_run_trigger", arguments: { method: "run_workflow", owner: "tetral-ai", repo: "tetral" } });
 });
@@ -135,7 +134,6 @@ test("repeated cursor crosses actual gRPC as manifest_invalid with safe diagnost
   expect(JSON.stringify(f.logs)).not.toContain("private_cursor_do_not_log");
 });
 
-// The database is an Engine dependency: its error holds no MCP server text.
 for (const [name, options] of [
   ["the server resolver", (sql: McpCredentialSQL) => ({ serverResolver: new SQLMcpServerResolver(sql) })],
   ["the credential lookup", (sql: McpCredentialSQL) => ({ credentialResolver: new SQLMcpCredentialResolver(sql, "00".repeat(32)) })],
@@ -165,15 +163,11 @@ for (const [name, options] of [
     const f = fixture(() => { contacted = true; return { tools: [checked] }; }, options(sql), async () => { contacted = true; return { content: [] }; });
     const response = await runCheckedTool(f);
     expect(contacted).toBe(false);
-    // The model is told only that the connector failed; the record names the database's error.
     expect(response).toMatchObject({ resultText: "MCP connector failed.", errorKind: McpErrorKind.MCP_ERROR_KIND_INTERNAL });
     expect(failureRecords(f)).toEqual([["mcpconnector.call", "MCP connector failed: connection terminated unexpectedly"]]);
   });
 }
 
-// A typed error's cause is the connector's own (its credential store and its
-// decryption), never the MCP server's: the record names it after the sentence
-// the model is told.
 for (const [name, broken, resultText, errorKind, cause] of [
   ["the local decryption", "ciphertext", "MCP authentication failed after refresh.", McpErrorKind.MCP_ERROR_KIND_AUTHENTICATION_FAILED, "ciphertext is too short"],
   ["the refresh transaction", "transaction", "MCP credential refresh is temporarily unavailable.", McpErrorKind.MCP_ERROR_KIND_CONNECTION_FAILED, "connection terminated unexpectedly"],
@@ -191,14 +185,13 @@ for (const [name, broken, resultText, errorKind, cause] of [
   });
 }
 
-/** Runs the tool `checked` through the shell's RunMcpTool with the fixture's client, writing its records into the fixture's logs. */
 async function runCheckedTool(f: ReturnType<typeof fixture>) {
   const written = createJsonLogger({ write: (line) => { f.logs.push(JSON.parse(line) as Record<string, unknown>); } });
   const shell = new McpConnectorServiceShell({
     client: f.client, ready: () => true,
     runtimeBindingTokenVerifier: { verify: () => true },
     idempotencyStore: new InMemoryMcpIdempotencyStore({ mcpServerName: "github", toolName: "checked", inputJson: "{}" }),
-    authenticator: { authenticate: async () => ({ ok: true, serviceAccount: { namespace: "tetral", name: "runtime", podUid: "test" } }) },
+    authenticator: { authenticate: async () => ({ ok: true, runtimeId: "test" }) },
     logger: { info: (record) => written.info(record), error: (record) => written.error(record) },
   });
   return await shell.runMcpTool({
@@ -213,11 +206,6 @@ function failureRecords(f: ReturnType<typeof fixture>) {
 
 const credentialKey = "00".repeat(32);
 
-/**
- * A credential store holding one expired OAuth credential of the server, so
- * that resolving it refreshes it, broken at one place: its ciphertext, the
- * refresh's transaction, or the refresh's UPDATE.
- */
 async function expiredCredentialSQL(broken: "ciphertext" | "transaction" | "update"): Promise<McpCredentialSQL> {
   const endpoint = "https://api.githubcopilot.com/mcp/";
   const auth = {
@@ -239,7 +227,6 @@ async function expiredCredentialSQL(broken: "ciphertext" | "transaction" | "upda
   }) as McpCredentialSQL;
   let transactions = 0;
   sql.begin = async (fn) => {
-    // The first transaction reads the credential; the second is the refresh's.
     if (++transactions === 2 && broken === "transaction") throw new Error("connection terminated unexpectedly");
     return await fn(sql);
   };

@@ -317,7 +317,7 @@ describe("shared telemetry", () => {
     expect(performance.now() - stopping).toBeLessThan(1_000);
   });
 
-  test("the service_pod cold start gives a 2 s dependency wait its own phase and a startup failure observes no histogram", () => {
+  test("the service cold start gives a 2 s dependency wait its own phase and a startup failure observes no histogram", () => {
     let now = 0;
     const recording = recordingTelemetry({ serviceName: "provider-gateway", monotonicClock: () => now });
     try {
@@ -326,7 +326,7 @@ describe("shared telemetry", () => {
       now = 2_040; endServiceColdStartPhase("dependencies");
       now = 2_100; completeServiceColdStart(); completeServiceColdStart();
       expect(recording.records().filter((record) => record.event === "cold_start.completed")).toEqual([expect.objectContaining({
-        "cold_start.kind": "service_pod", "cold_start.start_kind": "new", outcome: "ok", config_ms: 40, dependencies_ms: 2_000, ready_ms: 60,
+        "cold_start.kind": "service", "cold_start.start_kind": "new", outcome: "ok", config_ms: 40, dependencies_ms: 2_000, ready_ms: 60,
       })]);
       const phaseRecords = recording.records().filter((record) => record.event === "cold_start.phase_started" || record.event === "cold_start.phase_completed");
       expect(phaseRecords.map((record) => `${String(record.event)} ${String(record["cold_start.phase"])}`)).toEqual([
@@ -335,14 +335,14 @@ describe("shared telemetry", () => {
         "cold_start.phase_started ready", "cold_start.phase_completed ready",
       ]);
       const text = renderMetrics(recording.telemetry.collect());
-      expect(text).toContain('cold_start_phase_seconds_sum{service="provider-gateway",kind="service_pod",phase="dependencies"} 2\n');
-      expect(text).toContain('cold_start_seconds_sum{service="provider-gateway",kind="service_pod",scope="total"} 2.1\n');
-      expect(text).toContain('cold_start_seconds_sum{service="provider-gateway",kind="service_pod",scope="engine"} 2.1\n');
-      expect(text).toContain('cold_start_seconds_count{service="provider-gateway",kind="service_pod",scope="engine"} 1\n');
+      expect(text).toContain('cold_start_phase_seconds_sum{service="provider-gateway",kind="service",phase="dependencies"} 2\n');
+      expect(text).toContain('cold_start_seconds_sum{service="provider-gateway",kind="service",scope="total"} 2.1\n');
+      expect(text).toContain('cold_start_seconds_sum{service="provider-gateway",kind="service",scope="engine"} 2.1\n');
+      expect(text).toContain('cold_start_seconds_count{service="provider-gateway",kind="service",scope="engine"} 1\n');
       beginServiceColdStart(recording.telemetry);
       now = 2_500; failServiceColdStart("startup_error"); completeServiceColdStart();
       expect(recording.records().filter((record) => record.event === "cold_start.completed").map((record) => record.outcome)).toEqual(["ok", "startup_error"]);
-      expect(renderMetrics(recording.telemetry.collect())).toContain('cold_start_seconds_count{service="provider-gateway",kind="service_pod",scope="total"} 1\n');
+      expect(renderMetrics(recording.telemetry.collect())).toContain('cold_start_seconds_count{service="provider-gateway",kind="service",scope="total"} 1\n');
     } finally { recording.restore(); }
   });
 
