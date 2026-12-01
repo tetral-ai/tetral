@@ -28,7 +28,7 @@
         "runtime_process_id": "process_runtime_0000000000000006",
         "session_id": "sesn_0000000000000007",
         "session_thread_id": "thread_0000000000000008",
-        "target_runtime_id": "runtime_0000000000000006",
+        "target_runtime_id": "runtime_0000000000000009",
         "workspace_id": "default"
       },
       "loads": [
@@ -75,12 +75,12 @@
                 "status": "queued"
               }
             ],
-            "machine_table_json": "[{\"computerId\":\"comp_0000000000000009\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"driveExclude\":[]}]",
+            "machine_table_json": "[{\"computerId\":\"comp_000000000000000a\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"driveExclude\":[]}]",
             "retry_budgets": {
               "compaction_reschedule": "2",
               "provider_reschedule": "3"
             },
-            "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[{\"type\":\"tetral_agent_toolset\"}],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",
+            "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",
             "thread": {
               "agent_type": "default",
               "role": "main",
@@ -105,21 +105,21 @@
         "runtime_process_id": "process_runtime_0000000000000006",
         "session_id": "sesn_0000000000000007",
         "session_thread_id": "thread_0000000000000008",
-        "target_runtime_id": "runtime_0000000000000006",
+        "target_runtime_id": "runtime_0000000000000009",
         "workspace_id": "default"
       }
     },
     {
       "command": {
         "binding_generation": "2",
-        "binding_id": "bind_000000000000000a",
+        "binding_id": "bind_000000000000000b",
         "input_order": "7",
         "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message after the new binding\",\"truncated\":false,\"type\":\"text\"}]}]}",
         "runtime_input_id": "rin_0000000000000004",
-        "runtime_process_id": "process_runtime_000000000000000b",
+        "runtime_process_id": "process_runtime_000000000000000c",
         "session_id": "sesn_0000000000000007",
         "session_thread_id": "thread_0000000000000008",
-        "target_runtime_id": "runtime_000000000000000b",
+        "target_runtime_id": "runtime_000000000000000d",
         "workspace_id": "default"
       },
       "loads": [
@@ -153,7 +153,7 @@
                 "content_bytes": "50",
                 "content_json": "[{\"content\":[{\"type\":\"text\",\"text\":\"message A\"}]}]",
                 "input_kind": "messages",
-                "run_id": "evt_000000000000000c",
+                "run_id": "evt_000000000000000e",
                 "runtime_input_id": "rin_0000000000000001",
                 "status": "committed"
               },
@@ -162,7 +162,7 @@
                 "content_bytes": "50",
                 "content_json": "[{\"content\":[{\"type\":\"text\",\"text\":\"message C\"}]}]",
                 "input_kind": "messages",
-                "run_id": "evt_000000000000000c",
+                "run_id": "evt_000000000000000e",
                 "runtime_input_id": "rin_0000000000000003",
                 "status": "committed"
               },
@@ -175,12 +175,12 @@
                 "status": "delivering"
               }
             ],
-            "machine_table_json": "[{\"computerId\":\"comp_0000000000000009\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"driveExclude\":[]}]",
+            "machine_table_json": "[{\"computerId\":\"comp_000000000000000a\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"driveExclude\":[]}]",
             "retry_budgets": {
               "compaction_reschedule": "2",
               "provider_reschedule": "3"
             },
-            "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[{\"type\":\"tetral_agent_toolset\"}],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",
+            "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",
             "thread": {
               "agent_type": "default",
               "role": "main",

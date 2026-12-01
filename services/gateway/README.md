@@ -731,7 +731,10 @@ explicit reviewed action, never a side effect of a failing run.
 
 ### Responsibilities
 
-`mcp-connector` is an independent TypeScript/Bun workload in this workspace. It
+`mcp-connector` is the second part of the one gateway process
+([The process](#the-process)): a package of this workspace that the process
+starts beside provider-gateway, with the same logger, database pool and ops
+HTTP listener. It
 terminates tool calls of `kind = mcp` on its own gRPC port (`McpConnectorService`,
 defined beside the provider service in
 `proto/tetral/provider_gateway/v1/provider_gateway.proto`), holds the MCP client
@@ -1051,8 +1054,8 @@ it preserves the stated invariants and passes the named suites.
   `proto/tetral/provider_gateway/v1/provider_gateway.proto`; request/response
   bounds validators live in `packages/mcp-connector/src/bounds.ts`.
 - **Lifecycle.** Each call is a complete snapshot for one tool use; there is no
-  cross-call protocol state. Ops plane is a bare Bun HTTP server on a separate
-  port (`http-server.ts`).
+  cross-call protocol state. The ops plane is the gateway process's one HTTP
+  listener (`packages/gateway/src/http-server.ts`).
 - **Invariants.** `RunMcpTool` is caller-authenticated as a Runtime by its role token plus a
   binding-token check; `ListMcpTools` admits no caller; identity
   failures are gRPC status errors, never tool results. Exactly one terminal

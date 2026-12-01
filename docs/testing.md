@@ -1,6 +1,6 @@
 # Testing and verification
 
-**State of this guide.** Engine now has five processes
+**State of this guide.** Engine now has four processes
 ([architecture](architecture.md)), and its paths are proven by the
 whole-system tests of [integration](../integration/README.md), run by the
 commands that README gives. The runner this guide describes

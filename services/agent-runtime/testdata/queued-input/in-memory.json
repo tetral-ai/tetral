@@ -62,7 +62,7 @@
         "runtime_process_id": "process_runtime_0000000000000008",
         "session_id": "sesn_0000000000000009",
         "session_thread_id": "thread_000000000000000a",
-        "target_runtime_id": "runtime_0000000000000008",
+        "target_runtime_id": "runtime_000000000000000b",
         "workspace_id": "default"
       },
       "loads": [
@@ -123,12 +123,12 @@
                 "status": "queued"
               }
             ],
-            "machine_table_json": "[{\"computerId\":\"comp_000000000000000b\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"driveExclude\":[]}]",
+            "machine_table_json": "[{\"computerId\":\"comp_000000000000000c\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"driveExclude\":[]}]",
             "retry_budgets": {
               "compaction_reschedule": "2",
               "provider_reschedule": "3"
             },
-            "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[{\"type\":\"tetral_agent_toolset\"}],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",
+            "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",
             "thread": {
               "agent_type": "default",
               "role": "main",
@@ -161,7 +161,7 @@
         "runtime_process_id": "process_runtime_0000000000000008",
         "session_id": "sesn_0000000000000009",
         "session_thread_id": "thread_000000000000000a",
-        "target_runtime_id": "runtime_0000000000000008",
+        "target_runtime_id": "runtime_000000000000000b",
         "workspace_id": "default"
       }
     },
@@ -190,7 +190,7 @@
         "runtime_process_id": "process_runtime_0000000000000008",
         "session_id": "sesn_0000000000000009",
         "session_thread_id": "thread_000000000000000a",
-        "target_runtime_id": "runtime_0000000000000008",
+        "target_runtime_id": "runtime_000000000000000b",
         "workspace_id": "default"
       }
     },
@@ -204,7 +204,7 @@
         "runtime_process_id": "process_runtime_0000000000000008",
         "session_id": "sesn_0000000000000009",
         "session_thread_id": "thread_000000000000000a",
-        "target_runtime_id": "runtime_0000000000000008",
+        "target_runtime_id": "runtime_000000000000000b",
         "workspace_id": "default"
       }
     },
@@ -221,7 +221,7 @@
         "runtime_process_id": "process_runtime_0000000000000008",
         "session_id": "sesn_0000000000000009",
         "session_thread_id": "thread_000000000000000a",
-        "target_runtime_id": "runtime_0000000000000008",
+        "target_runtime_id": "runtime_000000000000000b",
         "workspace_id": "default"
       }
     }

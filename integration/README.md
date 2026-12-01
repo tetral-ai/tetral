@@ -89,6 +89,8 @@ yourself.
 | `TestEngineChainMailDecidedByTheControllerNamesItsCallAndIsDecidedAgainAndAccepted` | `engine_chain_decisions_test.go` | *(controller played)* a mail's decision names its call and counts a try; it can be decided again and accepted |
 | `TestEngineChainAnInterruptIsSentWhileAConfigurationCallIsOut` | `engine_chain_decisions_test.go` | *(controller played)* an interrupt is sent while the Session's configuration call has not returned |
 | `TestEngineChainAThreadsNextInputIsSentWhileAnotherThreadsCallIsOut` | `engine_chain_decisions_test.go` | *(controller played)* a thread's next message is sent while another thread's call has not returned |
+| `TestEachSessionsMachineTableCarriesItsOwnComputersFacts` | `engine_chain_vectors_test.go` | each Session's machine table and machine messages hold its own computers' facts; pins `machine-table/two-sessions-one-device.json` for the Runtime's tests |
+| `TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAroundItArriveInOrder` | `engine_chain_queued_input_vectors_test.go` | *(Runtime played)* a message whose command is exactly one delivery is sent, one byte more ends undelivered with no error, and the messages around it arrive in order; pins the three `queued-input` vectors for the Runtime's tests |
 | `TestEngineChainOneGatewayProcessServesItsTwoPartsAndStopsClean` | `engine_chain_gateway_test.go` | one gateway process serves each part at its own address to a Runtime's token only, gives one metrics text, and stops at once while a caller still holds its channels |
 
 The paths no test drives yet, and the check that would prove each, are listed
@@ -117,6 +119,33 @@ for silence after that.
 | run the real controller loop against a Runtime of the test | `controller.run(sender)` |
 | a second controller of real processes | `c.startController(grpcOffset, httpOffset, settings…)` |
 | one input's row | `c.inputRow(session, input)`: `status/call/tries` |
+
+## A test that plays a Runtime
+
+A test that needs every command Agent Controller sends, byte for byte, starts
+the system with no Runtime (`c.removeRuntime("runtime-1")`) and plays one
+(`runtime := c.playRuntime()`): it registers with the real Agent Controller,
+reports every second, serves the Runtime's command service on a port of its
+own, loads the thread's context at the first command of a binding as the
+Runtime does, and answers each `AcceptInput` accepted. The test reads the
+commands in the order they came (`runtime.next(…)`) and writes a run's events
+as a Runtime would (`runtime.runAndIdle(session, inputs…)`,
+`runtime.drain()`, `runtime.release(session)`). The entry, Agent Controller
+and the gateway are the real processes.
+
+The two tests above that pin vectors write files under
+`services/agent-runtime/testdata`, which the Runtime's tests read
+([their README](../services/agent-runtime/testdata/README.md)). They compare
+their output with the file; `TETRAL_UPDATE_VECTORS=1` rewrites it, and the
+Runtime's readers are run after a rewrite:
+
+```bash
+cd services/agent-runtime
+cargo test --locked -p tetral-runtime-testkit --test thread_level --test session_level
+```
+
+`go test ./integration` with no `-run` ends with a check that every vector in
+`testdata/pinned-vectors.json` was written by the test it names.
 
 ## The fixture
 
