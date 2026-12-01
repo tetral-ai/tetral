@@ -334,6 +334,91 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainK11ACrossingOperationLeavesOrdinaryReadsInTheirWorkspace",
+      "dependencies": ["postgresql", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainK1AFailedChildFailsTheStartAndLeavesNoProcess",
+      "dependencies": ["postgresql", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainK1InitWorkspacesStartStopAndRepeat",
+      "dependencies": ["postgresql", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainK1InterruptedInitFinishesOnItsRetry",
+      "dependencies": ["postgresql", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainK1OnAGivenDatabaseThatDemandsTLSWithNoDockerForTheLauncher",
+      "dependencies": ["docker", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainK1OnTheComposeFilesDatabaseWithItsOwnAccount",
+      "dependencies": ["docker", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainK2EachCredentialOnItsOwnPathsThroughTheEntry",
+      "dependencies": ["postgresql", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainK3ARoleTokenAndAUserCredentialAreNeverTakenForEachOther",
+      "dependencies": ["postgresql", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainK4ASilentRuntimeIsRetiredAndItsSessionsAndInputsHandedBack",
+      "dependencies": ["postgresql", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainK5ANewIncarnationWhileTheOldLivesTakesTheRuntimeAtItsFirstAcceptingReport",
+      "dependencies": ["postgresql", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainK5ARuntimeStartedAgainTakesItsOwedInputsOnce",
+      "dependencies": ["postgresql", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainK6AMessageWithNoRuntimeIsKeptPastTheOldLimitAndReachesTheFirstRuntime",
+      "dependencies": ["postgresql", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainK7RuntimesOfDifferentCapacitiesOnOneHost",
+      "dependencies": ["postgresql", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainK8AnImageStoredThroughTheAPIIsReadBackThroughTheEventList",
+      "dependencies": ["postgresql", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainK9AProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAfterARestart",
+      "dependencies": ["postgresql", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestEngineChainSmoke",
+      "dependencies": ["postgresql", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
+      "name": "TestResidentCleanupCleansWorkSeededAfterItsFirstPassesOnItsOwnTicks",
+      "dependencies": ["postgresql", "engine-programs"]
+    },
+    {
+      "package": "github.com/tetral-ai/tetral/integration",
       "name": "TestPostgreSQLSeparatePoolsResourceLifecycle",
       "dependencies": ["postgresql"]
     }

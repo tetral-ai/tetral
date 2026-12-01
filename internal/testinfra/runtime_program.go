@@ -15,6 +15,8 @@ import (
 const (
 	runtimeProgramDependency = "runtime-program"
 	transportProbeDependency = "transport-probe"
+	engineProgramsDependency = "engine-programs"
+	EnvTestEngineBin         = "TETRAL_TEST_ENGINE_BIN"
 	EnvTestRuntimeProgram    = "TETRAL_TEST_RUNTIME_PROGRAM"
 	EnvTestTransportProbe    = "TETRAL_TEST_TRANSPORT_PROBE"
 	runtimeProgramName       = "tetral-agent-runtime"
@@ -140,5 +142,34 @@ func (m *dependencyManager) buildRuntimeProgram(ctx context.Context) error {
 	for _, name := range []string{runtimeProgramDependency, transportProbeDependency} {
 		m.evidence = append(m.evidence, DependencyEvidence{Name: name, Source: "runner-build", Identity: build.image, Version: build.toolchain})
 	}
+	return nil
+}
+
+func (m *dependencyManager) buildEnginePrograms(ctx context.Context) error {
+	if m.root == "" {
+		return errors.New("the engine programs build requires a repository root")
+	}
+	build, err := newRuntimeProgramBuild(m.root)
+	if err != nil {
+		return err
+	}
+	directory, err := os.MkdirTemp("", "tetral-test-engine-")
+	if err != nil {
+		return err
+	}
+	m.directories = append(m.directories, directory)
+	m.directoryDependencies = append(m.directoryDependencies, engineProgramsDependency)
+	if err := runQuietInDir(ctx, m.root, "make", "engine-programs", "BIN="+directory); err != nil {
+		return fmt.Errorf("build the engine programs: %w", err)
+	}
+	program, err := os.ReadFile(build.program())
+	if err != nil {
+		return fmt.Errorf("the engine programs need the Runtime program: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(directory, runtimeProgramName), program, 0o700); err != nil { //nolint:gosec
+		return err
+	}
+	m.environment = append(withoutEnvironmentVariable(m.environment, EnvTestEngineBin), EnvTestEngineBin+"="+directory)
+	m.evidence = append(m.evidence, DependencyEvidence{Name: engineProgramsDependency, Source: "runner-build", Identity: "make engine-programs", Version: build.toolchain})
 	return nil
 }

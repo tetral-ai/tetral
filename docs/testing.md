@@ -331,6 +331,15 @@ for both dependencies, and the tests get its path in
 standard input and writes one JSON line of what it observed for each step to
 its standard output.
 
+A Go test that starts `tetral-server` or one of its programs declares
+`engine-programs`. After the Runtime's build above, the runner runs
+`make engine-programs BIN=<a directory of its own>`, which builds every Go
+program of `make build` and the two Bun bundles. It then copies the Runtime's
+program into that directory beside them, gives the tests the directory in
+`TETRAL_TEST_ENGINE_BIN`, and removes the directory when the run ends. Run by
+hand, the same tests take the `bin` directory that `make build` fills. With
+the variable unset, they skip.
+
 ## The CLI's tests
 
 The CLI is one component of its own, so its tests have two layers and no

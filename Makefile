@@ -1,4 +1,4 @@
-.PHONY: build test-runner test test-affected test-full lint vulncheck integration-test run run-api run-bridge-api run-job-runner run-cleanup run-event-stream run-computer-hub
+.PHONY: build engine-programs test-runner test test-affected test-full lint vulncheck integration-test run run-api run-bridge-api run-job-runner run-cleanup run-event-stream run-computer-hub
 
 GO_PROGRAMS := \
 	tetral-server:./cmd/tetral-server \
@@ -13,14 +13,18 @@ GO_PROGRAMS := \
 	tetral-job-runner:./services/job-runner/cmd/job-runner \
 	tetral-cleanup:./services/cleanup/cmd/tetral-cleanup
 
-build:
-	@mkdir -p bin
-	@for program in $(GO_PROGRAMS); do go build -o bin/$${program%%:*} $${program#*:} || exit 1; done
+BIN ?= bin
+
+build: engine-programs
 	cd services/agent-runtime && cargo build --locked --release --bin tetral-agent-runtime
-	cp services/agent-runtime/target/release/tetral-agent-runtime bin/
+	cp services/agent-runtime/target/release/tetral-agent-runtime $(BIN)/
+
+engine-programs:
+	@mkdir -p $(BIN)
+	@for program in $(GO_PROGRAMS); do go build -o $(BIN)/$${program%%:*} $${program#*:} || exit 1; done
 	cd services/gateway && bun install --frozen-lockfile && \
-		bun build packages/provider-gateway/src/command.ts --target bun --outfile ../../bin/provider-gateway.js && \
-		bun build packages/mcp-connector/src/command.ts --target bun --outfile ../../bin/mcp-connector.js
+		bun build packages/provider-gateway/src/command.ts --target bun --outfile $(abspath $(BIN))/provider-gateway.js && \
+		bun build packages/mcp-connector/src/command.ts --target bun --outfile $(abspath $(BIN))/mcp-connector.js
 
 TEST_RUNNER := .test-results/bin/tetral-test
 

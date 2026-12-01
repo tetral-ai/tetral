@@ -45,6 +45,7 @@ type dependencyManager struct {
 	runID                 string
 	root                  string
 	programBuilt          bool
+	engineBuilt           bool
 }
 
 type dependencyStarters struct {
@@ -55,6 +56,7 @@ type dependencyStarters struct {
 	docker     func(context.Context) error
 	image      func(context.Context, *dependencyManager, string) error
 	program    func(context.Context, *dependencyManager) error
+	engine     func(context.Context, *dependencyManager) error
 }
 
 var productionDependencyStarters = dependencyStarters{
@@ -67,6 +69,7 @@ var productionDependencyStarters = dependencyStarters{
 		return manager.preparePinnedImage(ctx, name)
 	},
 	program: func(ctx context.Context, manager *dependencyManager) error { return manager.buildRuntimeProgram(ctx) },
+	engine:  func(ctx context.Context, manager *dependencyManager) error { return manager.buildEnginePrograms(ctx) },
 }
 
 func (m *dependencyManager) environmentForProcess() ([]string, string, error) {
@@ -220,17 +223,26 @@ func (m *dependencyManager) startSerialDependency(ctx context.Context, dependenc
 		if err := starters.image(ctx, m, dependency); err != nil {
 			return err
 		}
-	case runtimeProgramDependency, transportProbeDependency:
+	case runtimeProgramDependency, transportProbeDependency, engineProgramsDependency:
 		if starters.program == nil {
 			return fmt.Errorf("runtime program dependency starter is unavailable")
 		}
-		if m.programBuilt {
+		if dependency == engineProgramsDependency && starters.engine == nil {
+			return fmt.Errorf("engine programs dependency starter is unavailable")
+		}
+		if !m.programBuilt {
+			if err := starters.program(ctx, m); err != nil {
+				return err
+			}
+			m.programBuilt = true
+		}
+		if dependency != engineProgramsDependency || m.engineBuilt {
 			return nil
 		}
-		if err := starters.program(ctx, m); err != nil {
+		if err := starters.engine(ctx, m); err != nil {
 			return err
 		}
-		m.programBuilt = true
+		m.engineBuilt = true
 	case "bun-workspaces":
 		if m.root == "" {
 			return fmt.Errorf("bun workspace dependency requires a repository root")

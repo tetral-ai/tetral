@@ -212,3 +212,36 @@ func countOf(values []string, value string) int {
 	}
 	return count
 }
+
+func TestEngineProgramsAreBuiltOnceAfterTheRuntimeProgramForTheTestsThatDeclareThem(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		dependencies []string
+		want         []string
+	}{
+		{name: "the chain and the probe", dependencies: []string{engineProgramsDependency, transportProbeDependency, engineProgramsDependency}, want: []string{"program", "engine"}},
+		{name: "the probe alone", dependencies: []string{transportProbeDependency}, want: []string{"program"}},
+		{name: "nothing built", dependencies: []string{"docker"}, want: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var built []string
+			starters := dependencyStarters{
+				docker:  func(context.Context) error { return nil },
+				program: func(context.Context, *dependencyManager) error { built = append(built, "program"); return nil },
+				engine: func(_ context.Context, m *dependencyManager) error {
+					built = append(built, "engine")
+					m.environment = append(m.environment, EnvTestEngineBin+"=/built")
+					return nil
+				},
+			}
+			manager, err := startDependenciesWith(t.Context(), tc.dependencies, nil, starters)
+			if err != nil {
+				t.Fatal(err)
+			}
+			exported := slices.Contains(manager.environment, EnvTestEngineBin+"=/built")
+			if !slices.Equal(built, tc.want) || exported != slices.Contains(tc.want, "engine") {
+				t.Fatalf("builds %v, the programs' directory exported %t; want %v", built, exported, tc.want)
+			}
+		})
+	}
+}
