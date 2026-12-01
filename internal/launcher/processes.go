@@ -11,17 +11,12 @@ import (
 )
 
 const (
-	portEntry = iota
-	portAuthHTTP
-	portAuthGRPC
-	portAuthMetrics
-	portAPIHTTP
-	portAPIMetrics
-	portEventStreamHTTP
-	portEventStreamMetrics
-	portHubHTTP
-	portHubMetrics
-	portBridgeGRPC
+	portEntry        = 0
+	portEntryMetrics = 1
+)
+
+const (
+	portBridgeGRPC = iota + 10
 	portBridgeHTTP
 	portQueueGRPC
 	portQueueHTTP
@@ -64,33 +59,6 @@ func (p plan) script(name string) []string {
 func (p plan) programs(runtimes []RuntimeFile) []program {
 	s := p.secrets
 	programs := []program{
-		{name: "auth", role: roletoken.RoleAuth, command: p.binary("tetral-auth"), ready: p.url(portAuthMetrics) + "/ready", env: map[string]string{
-			"TETRAL_AUTH_HTTP_ADDR":                          p.addr(portAuthHTTP),
-			"TETRAL_AUTH_GRPC_ADDR":                          p.addr(portAuthGRPC),
-			"TETRAL_AUTH_METRICS_ADDR":                       p.addr(portAuthMetrics),
-			"TETRAL_AUTH_INTERNAL_PRINCIPAL_PRIVATE_KEY_B64": s.PrincipalPrivateKey,
-		}},
-		{name: "api", role: roletoken.RoleAPI, command: p.binary("tetral-api"), ready: p.url(portAPIMetrics) + "/ready", env: map[string]string{
-			"TETRAL_API_HTTP_ADDR":                          p.addr(portAPIHTTP),
-			"TETRAL_API_METRICS_ADDR":                       p.addr(portAPIMetrics),
-			"ENGINE_VAULT_KEY":                              s.VaultKey,
-			"TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64": s.PrincipalPublicKey,
-			"ENGINE_DATA_DIR":                               p.home.path("data"),
-		}},
-		{name: "event-stream", role: roletoken.RoleEventStream, command: p.binary("tetral-event-stream"), ready: p.url(portEventStreamMetrics) + "/ready", env: map[string]string{
-			"TETRAL_EVENT_STREAM_HTTP_ADDR":                 p.addr(portEventStreamHTTP),
-			"TETRAL_EVENT_STREAM_METRICS_ADDR":              p.addr(portEventStreamMetrics),
-			"TETRAL_EVENT_STREAM_DATABASE_URL":              p.settings.DatabaseURL,
-			"TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64": s.PrincipalPublicKey,
-		}},
-		{name: "computer-hub", role: roletoken.RoleComputerHub, command: p.binary("tetral-computer-hub"), ready: p.url(portHubMetrics) + "/ready", env: map[string]string{
-			"TETRAL_COMPUTER_HUB_HTTP_ADDR":                 p.addr(portHubHTTP),
-			"TETRAL_COMPUTER_HUB_METRICS_ADDR":              p.addr(portHubMetrics),
-			"TETRAL_COMPUTER_HUB_PAGE_TOKEN_KEY":            s.PageTokenKey,
-			"TETRAL_COMPUTER_HUB_REPLICA":                   "computer-hub-1",
-			"TETRAL_COMPUTER_HUB_SERVER_URL":                p.url(portEntry),
-			"TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64": s.PrincipalPublicKey,
-		}},
 		{name: "bridge", role: roletoken.RoleBridge, command: p.binary("tetral-bridge"), ready: p.url(portBridgeHTTP) + "/ready", env: map[string]string{
 			"TETRAL_BRIDGE_API_GRPC_ADDR":           p.addr(portBridgeGRPC),
 			"TETRAL_BRIDGE_API_HTTP_ADDR":           p.addr(portBridgeHTTP),
@@ -133,13 +101,14 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_GATEWAY_GRPC_ADDR":    p.addr(portGatewayGRPC),
 		}})
 	}
-	programs = append(programs, program{name: "entry", role: roletoken.RoleEntry, command: p.binary("tetral-entry"), ready: "", env: map[string]string{
-		"TETRAL_ENTRY_HTTP_ADDR":        p.addr(portEntry),
-		"TETRAL_ENTRY_AUTH_GRPC_ADDR":   p.addr(portAuthGRPC),
-		"TETRAL_ENTRY_AUTH_URL":         p.url(portAuthHTTP),
-		"TETRAL_ENTRY_API_URL":          p.url(portAPIHTTP),
-		"TETRAL_ENTRY_EVENT_STREAM_URL": p.url(portEventStreamHTTP),
-		"TETRAL_ENTRY_COMPUTER_HUB_URL": p.url(portHubHTTP),
+	programs = append(programs, program{name: "entry", role: roletoken.RoleEntry, command: p.binary("tetral-entry"), ready: p.url(portEntryMetrics) + "/ready", env: map[string]string{
+		"TETRAL_ENTRY_HTTP_ADDR":         p.addr(portEntry),
+		"TETRAL_ENTRY_METRICS_ADDR":      p.addr(portEntryMetrics),
+		"TETRAL_ENTRY_PAGE_TOKEN_KEY":    s.PageTokenKey,
+		"TETRAL_COMPUTER_HUB_REPLICA":    "entry-1",
+		"TETRAL_COMPUTER_HUB_SERVER_URL": p.url(portEntry),
+		"ENGINE_VAULT_KEY":               s.VaultKey,
+		"ENGINE_DATA_DIR":                p.home.path("data"),
 	}})
 	return programs
 }

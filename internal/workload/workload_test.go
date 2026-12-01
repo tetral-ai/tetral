@@ -112,7 +112,7 @@ type fakeDBStatsProvider struct {
 func (p fakeDBStatsProvider) Stats() sql.DBStats { return p.stats }
 
 func TestWorkloadHealthRouterObservesNoHealthOrMetricsRequest(t *testing.T) {
-	metrics := workload.NewHTTPMetrics("api")
+	metrics := workload.NewHTTPMetrics("entry")
 	handler := workload.HealthRouter(workload.NewReadiness(), workload.WithMetricsCollector("http", metrics.Collector()))
 	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health", nil))
 	recorder := httptest.NewRecorder()
@@ -154,7 +154,7 @@ func TestWorkloadServerEndsNoRequestByItsTotalTime(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- workload.Run(ctx, workload.Config{
-			ServiceName: "computer-hub",
+			ServiceName: "entry",
 			Listener:    listener,
 			Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 				server, _ := r.Context().Value(http.ServerContextKey).(*http.Server)
@@ -190,7 +190,7 @@ func TestWorkloadReadinessFlipsFalseDuringShutdown(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- workload.Run(ctx, workload.Config{
-			ServiceName:     "api",
+			ServiceName:     "entry",
 			Listener:        listener,
 			Handler:         workload.HealthRouter(readiness),
 			Readiness:       readiness,
@@ -242,7 +242,7 @@ func TestForbiddenImportPrefixesCoversContractScopedSet(t *testing.T) {
 	}
 	serviceSpecific := []string{
 		"github.com/tetral-ai/tetral/services/bridge",
-		"github.com/tetral-ai/tetral/services/event-stream",
+		"github.com/tetral-ai/tetral/services/entry/eventstream",
 	}
 
 	covered := make(map[string]bool)

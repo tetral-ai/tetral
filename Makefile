@@ -1,13 +1,9 @@
-.PHONY: build engine-programs test-runner test test-affected test-full lint vulncheck integration-test run run-api run-bridge-api run-job-runner run-cleanup run-event-stream run-computer-hub
+.PHONY: build engine-programs test-runner test test-affected test-full lint vulncheck integration-test run-bridge-api run-job-runner run-cleanup
 
 GO_PROGRAMS := \
 	tetral-server:./cmd/tetral-server \
 	tetral-entry:./services/entry/cmd/tetral-entry \
-	tetral-auth:./services/auth/cmd/tetral-auth \
-	tetral-auth-policy:./services/auth/cmd/tetral-auth-policy \
-	tetral-api:./services/api/cmd/tetral-api \
-	tetral-event-stream:./services/event-stream/cmd/event-stream \
-	tetral-computer-hub:./services/computer-hub/cmd/tetral-computer-hub \
+	tetral-auth-policy:./services/entry/cmd/tetral-auth-policy \
 	tetral-bridge:./services/bridge/cmd/bridge-api \
 	tetral-queue:./services/queue/cmd/tetral-queue \
 	tetral-job-runner:./services/job-runner/cmd/job-runner \
@@ -48,11 +44,6 @@ lint:
 vulncheck:
 	"$$(go tool -n govulncheck)" ./...
 
-run: run-api
-
-run-api:
-	go run ./services/api/cmd/tetral-api
-
 run-bridge-api:
 	go run ./services/bridge/cmd/bridge-api
 
@@ -61,15 +52,6 @@ run-job-runner:
 
 run-cleanup:
 	go run ./services/cleanup/cmd/tetral-cleanup
-
-run-event-stream:
-	go run ./services/event-stream/cmd/event-stream
-
-run-computer-hub:
-	go run ./services/computer-hub/cmd/tetral-computer-hub
-
-run-auth:
-	go run ./services/auth/cmd/tetral-auth
 
 run-queue:
 	go run ./services/queue/cmd/tetral-queue

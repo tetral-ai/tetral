@@ -10,7 +10,7 @@ is restated here.
 | Doc | What it holds |
 |-----|---------------|
 | `README.md` | The front page: what Tetral is, how to run it on one machine, where to go next. |
-| `services/<name>/README.md` | Per-service contract: responsibilities, lifecycle, seams, testing. `services/api` also holds the boot environment, the workspace isolation model, and `/v1` surface status. |
+| `services/<name>/README.md` | Per-service contract: responsibilities, lifecycle, seams, testing. `services/entry/api` also holds the boot environment, the workspace isolation model, and `/v1` surface status. |
 | `internal/protocol/doc.go` | The protocol package's responsibilities, lifecycle invariants, file map and update dependencies. |
 | `internal/<name>/README.md` | Shared-package contracts: process lifecycle and diagnostics (`internal/workload`), Runtime configuration and control, the computer-hub steps that span packages (`internal/hubflow`), the launcher (`internal/launcher`), TypeScript observability and database pools. |
 | `integration/<name>/README.md` | Cross-process test harnesses: the test clients (`integration/enginetest`). |
@@ -24,16 +24,16 @@ is restated here.
 | Service | Role |
 |---------|------|
 | `cmd/tetral-server` | The launcher: `init`, `start`, `stop`, `workspace create`, `provider-key add` (`internal/launcher`). |
-| `services/entry` | The public entry: the one address clients use; checks credentials through Auth and forwards by path. |
-| `services/auth` | API-key and federated bearer authentication; current workspace authority; signed principals; token exchange and `/v1/api_keys`. |
-| `services/api` | Public REST control plane (sessions and their computers, drives, agents, vaults). |
+| `services/entry` | The public entry: one process and the one address clients use. Its four parts are the packages `auth`, `api`, `eventstream` and `computerhub` below. |
+| `services/entry/auth` | API-key and federated bearer authentication; current workspace authority; the admission of every public request; token exchange and `/v1/api_keys`. |
+| `services/entry/api` | Public REST control plane (sessions and their computers, drives, agents, vaults). |
 | `services/queue` | Durable job queue: lease, transition, wake. |
 | `services/bridge` | Runtime RPC APIs, context loading, declaration and result settlement, attachment reads. |
 | `services/job-runner` | Queue consumption, Runtime placement/delivery, binding-loss recovery and Session cleanup. |
 | `services/agent-runtime` | The Runtime process (agent loop, tools): the Rust workspace (`Cargo.toml`, `crates/`) whose binary its image ships, and the files other services read beside it. |
 | `services/gateway` | Provider lowering and MCP connector packages, each its own process. |
-| `services/event-stream` | Read-only public event list and SSE. |
-| `services/computer-hub` | The machine side: CLI connections under `/v1/client/`, instances and their connection credentials, instance requests and Session preparation reports. |
+| `services/entry/eventstream` | Read-only public event list and SSE. |
+| `services/entry/computerhub` | The machine side: CLI connections under `/v1/client/`, instances and their connection credentials, instance requests and Session preparation reports. |
 | `services/cleanup` | Resident cleanup: idle Session scheduling, retention, the computer side's clock and daily drive cleanup. |
 
 ## Build and test
@@ -108,7 +108,7 @@ Claude Code); both point at the same text.
   `<type>(<scope>): <description>`, with the types `feat`, `fix`, `test`,
   `docs`, `refactor`, `perf`, `build`, `ci` and `chore`. The scope is the
   changed component's directory name: `computer-hub` for
-  `services/computer-hub/`, `instance` for `internal/instance/`, and `cli` for
+  `services/entry/computerhub/`, `instance` for `internal/instance/`, and `cli` for
   anything under `cli/`; a change across several components has no scope. A
   body only when the reason is not evident from the change. PR titles take
   the same form.

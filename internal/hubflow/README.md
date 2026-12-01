@@ -54,6 +54,6 @@ It owns no table; the rows belong to `internal/instance` and
 ## Update with
 
 `internal/instance` and `internal/computer` (the writers each step runs);
-`services/computer-hub` (the routes that call the steps and the notice
+`services/entry/computerhub` (the routes that call the steps and the notice
 handling of the stream's replica); `services/cleanup` (the computer phase);
 `internal/runtimecontrol` (the call and task writers `EndConnection` runs).

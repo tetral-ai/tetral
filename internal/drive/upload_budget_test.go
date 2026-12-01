@@ -49,12 +49,12 @@ func newBudgetFixture(t *testing.T) *budgetFixture {
 
 func installBudgetTelemetry(t *testing.T, records io.Writer) {
 	t.Helper()
-	table, err := os.ReadFile("../../services/computer-hub/observability.json")
+	table, err := os.ReadFile("../../services/entry/observability/observability.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	workload.RegisterDeclarations("computer-hub", table)
-	telemetry := workload.NewTelemetry(workload.TelemetryOptions{Service: "computer-hub", Logger: workload.NewLogger(records, "computer-hub", "test", "unit")})
+	workload.RegisterDeclarations("entry", table)
+	telemetry := workload.NewTelemetry(workload.TelemetryOptions{Service: "entry", Logger: workload.NewLogger(records, "entry", "test", "unit")})
 	t.Cleanup(workload.InstallTelemetry(telemetry))
 }
 

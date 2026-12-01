@@ -209,16 +209,6 @@ func NewBindings(contents map[string]Content) *Bindings {
 	return &Bindings{contents: contents, symbols: map[string]string{}, values: map[string]any{}}
 }
 
-// Bind gives symbol of kind (instance, credential, session, binding or
-// drive) its identity.
-func (b *Bindings) Bind(kind, symbol, identity string) { b.symbols[kind+":"+symbol] = identity }
-
-// Identity returns the identity of symbol of kind.
-func (b *Bindings) Identity(kind, symbol string) (string, bool) {
-	identity, bound := b.symbols[kind+":"+symbol]
-	return identity, bound
-}
-
 // Content returns content name.
 func (b *Bindings) Content(name string) ([]byte, error) {
 	content, found := b.contents[name]
@@ -493,14 +483,4 @@ func DecodeJSON(data []byte) (any, error) {
 		return nil, errors.New("data after the JSON value")
 	}
 	return value, nil
-}
-
-// WithString returns member name of a state's or stimulus's with, a
-// string, with its references replaced.
-func (b *Bindings) WithString(with map[string]any, name string) (string, error) {
-	text, ok := with[name].(string)
-	if !ok {
-		return "", fmt.Errorf("%q is not a string: %v", name, with[name])
-	}
-	return b.ExpandString(text)
 }

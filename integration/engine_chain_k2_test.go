@@ -110,24 +110,6 @@ func (c *engineChain) logHolds(name, text string) bool {
 	return strings.Contains(string(data), text)
 }
 
-func (c *engineChain) logField(name, key, value, field string) string {
-	c.t.Helper()
-	data, err := os.ReadFile(filepath.Join(c.home, "logs", name+".log"))
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		var record map[string]any
-		if json.Unmarshal([]byte(line), &record) != nil || record[key] != value {
-			continue
-		}
-		if found, ok := record[field].(string); ok {
-			return found
-		}
-	}
-	return ""
-}
-
 func rawRequest(t *testing.T, address, request string) string {
 	t.Helper()
 	conn, err := net.DialTimeout("tcp", address, 5*time.Second)
@@ -175,8 +157,8 @@ func TestEngineChainK2EachCredentialOnItsOwnPathsThroughTheEntry(t *testing.T) {
 		if status := statusOf(http.MethodGet, "/v1/agents", alone); status != 401 {
 			t.Fatalf("a client-sent principal alone = %d; want 401", status)
 		}
-		if c.logHolds("api", first) {
-			t.Fatal("the API's log holds the raw API key")
+		if c.logHolds("entry", first) {
+			t.Fatal("the entry's log holds the raw API key")
 		}
 	})
 
@@ -184,20 +166,17 @@ func TestEngineChainK2EachCredentialOnItsOwnPathsThroughTheEntry(t *testing.T) {
 		sent := apiKey(first)
 		sent.Set("X-Request-Id", "req_client_chosen")
 		answer := c.call(http.MethodGet, "/v1/agents", sent, nil)
-		apiID := answer.header.Get("Request-Id")
-		var edgeID string
-		c.eventually("the API's record of the request", 10*time.Second, func() (bool, string) {
-			edgeID = c.logField("api", "request.id", apiID, "edge.request.id")
-			return edgeID != "", apiID
-		})
-		if edgeID == "req_client_chosen" || apiID == "req_client_chosen" {
-			t.Fatalf("the client's request ID reached the API: request %q, edge %q", apiID, edgeID)
+		requestID := answer.header.Get("Request-Id")
+		if requestID == "" || requestID == "req_client_chosen" {
+			t.Fatalf("the answer carries request ID %q; want the entry's own", requestID)
 		}
+		c.eventually("the entry's record of the request", 10*time.Second, func() (bool, string) {
+			return c.logHolds("entry", requestID), requestID
+		})
 		refused := c.call(http.MethodGet, "/v1/agents", http.Header{"X-Api-Key": {"tk_not_a_key"}, "X-Request-Id": {"req_client_chosen"}}, nil)
 		if id := refused.header.Get("Request-Id"); id == "" || id == "req_client_chosen" {
-			t.Fatalf("Auth's refusal carries request ID %q; want the entry's", id)
+			t.Fatalf("a refusal carries request ID %q; want the entry's own", id)
 		}
-		t.Logf("API request %s carries the Auth-signed edge ID %s", apiID, edgeID)
 	})
 
 	t.Run("machine connection key", func(t *testing.T) {
@@ -288,29 +267,10 @@ func TestEngineChainK2EachCredentialOnItsOwnPathsThroughTheEntry(t *testing.T) {
 		}
 	})
 
-	t.Run("straight to the old API and a malformed target", func(t *testing.T) {
-		api := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+4))
-		request, _ := http.NewRequest(http.MethodGet, api+"/v1/agents?beta=true", nil)
-		request.Header = apiKey(first)
-		response, err := http.DefaultClient.Do(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_ = response.Body.Close()
-		if response.StatusCode == 200 {
-			t.Fatal("the API served an API key sent straight to it")
-		}
+	t.Run("a malformed target", func(t *testing.T) {
 		malformed := rawRequest(t, net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase)), "GET \x01bad HTTP/1.1\r\nHost: x\r\n\r\n")
 		if !strings.HasPrefix(malformed, "HTTP/1.1 400") {
 			t.Fatalf("a malformed request target answered %q", malformed)
-		}
-		t.Logf("straight to the API: %d; malformed target: %s", response.StatusCode, malformed)
-	})
-
-	t.Run("auth stopped", func(t *testing.T) {
-		c.kill("auth")
-		if status := statusOf(http.MethodGet, "/v1/agents", apiKey(first)); status != 503 {
-			t.Fatalf("with Auth stopped = %d; want 503", status)
 		}
 	})
 }

@@ -3,8 +3,6 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
@@ -12,9 +10,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/auth/authtest"
 	"github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/httpapi"
 )
@@ -41,19 +39,8 @@ func TestDriveUploadMultipartPreconditions(t *testing.T) {
 
 func TestDriveWriterFollowsVerifiedCredential(t *testing.T) {
 	api := newDriveAPI(t, drive.DefaultUploadBudgetBytesPerMinute)
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := auth.NewInternalPrincipalSigner(private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := auth.NewInternalPrincipalVerifier(public)
-	if err != nil {
-		t.Fatal(err)
-	}
-	router := newRouter(t, nil, httpapi.WithInternalPrincipalVerifier(verifier), httpapi.WithDriveHandler(httpapi.NewDriveHandler(api.drives, api.budget, nil, []byte("page-test-key"))))
+	admission := authtest.New()
+	router := newRouter(t, nil, httpapi.WithAdmission(admission), httpapi.WithDriveHandler(httpapi.NewDriveHandler(api.drives, api.budget, nil, []byte("page-test-key"))))
 	key, err := auth.NewAuthorityResolver(api.env.runtime, nil).AuthenticateKey(context.Background(), api.env.envKey)
 	if err != nil {
 		t.Fatal(err)
@@ -80,11 +67,8 @@ func TestDriveWriterFollowsVerifiedCredential(t *testing.T) {
 			_, _ = part.Write([]byte("contents"))
 			_ = multipartWriter.Close()
 			request := httptest.NewRequest(http.MethodPost, "/v1/drives/"+id+"/files", &body)
-			token, err := signer.Mint(tc.principal, request.Method, request.URL.Path, "req_drive_actor", time.Minute)
-			if err != nil {
-				t.Fatal(err)
-			}
-			request.Header.Set("X-Tetral-Internal-Principal", token)
+			token := admission.Token(tc.principal)
+			request.Header.Set("X-Api-Key", token)
 			request.Header.Set("X-Tetral-API-Key-ID", "forged")
 			request.Header.Set("Content-Type", multipartWriter.FormDataContentType())
 			response := httptest.NewRecorder()

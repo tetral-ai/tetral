@@ -2,8 +2,6 @@ package httpapi_test
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,11 +9,11 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/auth/authtest"
 	"github.com/tetral-ai/tetral/internal/eventstream"
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/httpapi/httpapitest"
@@ -59,14 +57,11 @@ func identityAdmissionFixture(kind string) auth.Principal {
 	return auth.Principal{Workspace: ws, Identity: &auth.Identity{ID: "identity_" + kind, Kind: kind}, Credential: auth.Credential{Kind: auth.CredentialAccessToken, ID: "token_fixture_" + kind}, Authority: auth.Authority{Kind: auth.AuthorityIdentityGrant, RuleID: "rule_fixture", IdentityID: "identity_" + kind, GrantID: "grant_fixture", RuleRevision: 1, IdentityRevision: 1, GrantRevision: 1, PolicyVersion: auth.PolicyVersion, Operations: auth.RegisteredOperations(), Scope: auth.ResourceReference{WorkspaceID: ws.ID, Type: "workspace"}}}
 }
 
-func signedPublicCall(t *testing.T, router http.Handler, signer *auth.InternalPrincipalSigner, principal auth.Principal, method, path, body string) *httptest.ResponseRecorder {
+func signedPublicCall(t *testing.T, router http.Handler, admission *authtest.Admission, principal auth.Principal, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
-	token, err := signer.Mint(principal, method, request.URL.Path, "req_actor_fixture", time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.Header.Set("X-Tetral-Internal-Principal", token)
+	token := admission.Token(principal)
+	request.Header.Set("X-Api-Key", token)
 
 	request.Header.Set("X-Tetral-Workspace-ID", "workspace_forged")
 	request.Header.Set("X-Tetral-API-Key-ID", "ak_forged")
@@ -76,23 +71,12 @@ func signedPublicCall(t *testing.T, router http.Handler, signer *auth.InternalPr
 }
 
 func TestPublicAuthorizationPreservesIngressValidationBeforeLookup(t *testing.T) {
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := auth.NewInternalPrincipalSigner(private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := auth.NewInternalPrincipalVerifier(public)
-	if err != nil {
-		t.Fatal(err)
-	}
+	admission := authtest.New()
 	facts := &sessionEventHTTPFacts{}
 	service := &recordingSessionEventHTTPService{}
 	router := httpapi.NewRouter(httpapi.NewSessionHandler(facts), "",
 		httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(service)),
-		httpapi.WithInternalPrincipalVerifier(verifier))
+		httpapi.WithAdmission(admission))
 	full := identityAdmissionFixture(auth.IdentityHuman)
 	restricted := identityAdmissionFixture(auth.IdentityHuman)
 	restricted.Authority.Operations = []auth.Operation{auth.OperationModelsList}
@@ -106,11 +90,8 @@ func TestPublicAuthorizationPreservesIngressValidationBeforeLookup(t *testing.T)
 				if test.idempotency != "" {
 					request.Header.Set("Idempotency-Key", test.idempotency)
 				}
-				token, err := signer.Mint(principal, request.Method, request.URL.Path, "req_validation_fixture", time.Minute)
-				if err != nil {
-					t.Fatal(err)
-				}
-				request.Header.Set("X-Tetral-Internal-Principal", token)
+				token := admission.Token(principal)
+				request.Header.Set("X-Api-Key", token)
 				response := httptest.NewRecorder()
 				router.ServeHTTP(response, request)
 				want := http.StatusBadRequest
@@ -127,8 +108,8 @@ func TestPublicAuthorizationPreservesIngressValidationBeforeLookup(t *testing.T)
 		}
 	}
 
-	misconfigured := newRouter(t, nil, httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(service)), httpapi.WithInternalPrincipalVerifier(verifier))
-	response := signedPublicCall(t, misconfigured, signer, full, http.MethodPost, "/v1/sessions/sesn_fixture/events?beta=true", `{"events":[{"type":"user.message","content":[{"type":"text","text":"hello"}]}]}`)
+	misconfigured := newRouter(t, nil, httpapi.WithSessionEventHandler(httpapi.NewSessionEventHandler(service)), httpapi.WithAdmission(admission))
+	response := signedPublicCall(t, misconfigured, admission, full, http.MethodPost, "/v1/sessions/sesn_fixture/events?beta=true", `{"events":[{"type":"user.message","content":[{"type":"text","text":"hello"}]}]}`)
 	if response.Code != http.StatusInternalServerError || len(service.calls) != 0 {
 		t.Fatalf("missing owner status=%d effects=%d", response.Code, len(service.calls))
 	}

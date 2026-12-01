@@ -1432,15 +1432,15 @@ func TestPostgreSQLCredentialStoreNormalizesAndRejectsProviderOAuthBeforePersist
 
 func captureVaultStoreLogs(t *testing.T, level slog.Level, run func() error) (string, error) {
 	t.Helper()
-	table, err := os.ReadFile("../../services/api/observability.json")
+	table, err := os.ReadFile("../../services/entry/observability/observability.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	workload.RegisterDeclarations("api", table)
+	workload.RegisterDeclarations("entry", table)
 	var logs bytes.Buffer
 	cfg := workload.DefaultDiagnosticConfig()
 	cfg.Level = level
-	defer workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: "api", Logger: workload.NewLoggerWithConfig(&logs, "api", "test", "unit", cfg)}))()
+	defer workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: "entry", Logger: workload.NewLoggerWithConfig(&logs, "entry", "test", "unit", cfg)}))()
 	err = run()
 	return logs.String(), err
 }

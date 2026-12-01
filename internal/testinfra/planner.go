@@ -359,7 +359,7 @@ func affectedSelections(ctx context.Context, root string, inventory Inventory, r
 				paths = append(paths, "services/bridge", "services/job-runner", "integration")
 			}
 			if authContract {
-				paths = append(paths, "internal/auth", "services/auth", "internal/httpapi", "internal/eventstream", "services/event-stream", "integration")
+				paths = append(paths, "internal/auth", "services/entry/auth", "internal/httpapi", "internal/eventstream", "services/entry/eventstream", "integration")
 			}
 			packages, err := affectedGoPackages(ctx, root, paths)
 			if err != nil || len(packages) == 0 {
@@ -381,7 +381,7 @@ func affectedSelections(ctx context.Context, root string, inventory Inventory, r
 
 func authenticationContractChange(paths []string) bool {
 	for _, path := range paths {
-		for _, owner := range []string{"internal/auth", "services/auth"} {
+		for _, owner := range []string{"internal/auth", "services/entry/auth"} {
 			if path == owner || strings.HasPrefix(path, owner+"/") {
 				return true
 			}
@@ -393,7 +393,7 @@ func authenticationContractChange(paths []string) bool {
 func separatedServiceContractChange(paths []string) bool {
 	for _, path := range paths {
 		for _, owner := range []string{
-			"services/event-stream", "internal/eventstream", "internal/eventwire",
+			"services/entry/eventstream", "internal/eventstream", "internal/eventwire",
 			"internal/runtimeconfig", "internal/runtimecontrol",
 			"internal/schemaidentity",
 			"internal/internalgrpc", "internal/transportsecurity", "internal/dbconnect", "internal/blob", "internal/ts-dbconnect",

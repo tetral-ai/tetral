@@ -3,40 +3,9 @@
 Test clients that stand in for Engine's remote peers in cross-process tests.
 
 `CLI` (`cli.go`) is an HTTP and SSE client in the CLI's place: it speaks the
-client connection protocol of `internal/protocol` to `computer-hub`, directly
-or through the public edge. It sends the connection key as a bearer token,
-as the CLI does through the edge, unless its `Authorize` hook sets the
-request's credentials instead, such as a signed internal principal in tests
-that reach `computer-hub` without the edge.
-
-`Runtime` (`runtime_client.go`) stands in for one Runtime process. It calls
-Bridge through the client its test gives it, whose connection authenticates
-it as the Runtime with the client's Runtime ID: it registers its process
-(`RegisterRuntimeProcess`, then an accepting `ReportRuntimeProcess`) and then
-reports for as long as its report is in time, as a live Runtime does, until
-`Close`. `Restart` registers a new process under the same Runtime ID, as a
-restarted Runtime does. It loads the binding that the delivery of an input
-placed (`Bind`, given the command Job Runner sent to this client's process)
-with `LoadContext`. Job Runner's delivery store behind it sees this client as
-its only Runtime. Before each
-machine-bound call it writes the model request start and the tool-use event
-with the permission its test names (`allow` when it names none) and route
-capability `machine_tool` (`machine_control` for `write_stdin`), as the Runtime
-does, then calls `AdmitToolCall`, `AdmitToolControl` or `CancelToolCall`.
-`AcceptToolConfirmation` takes a leased tool confirmation's delivery as the
-Runtime's acceptance: Job Runner's preparation, then its record of the
-acceptance, with no sender between them. It refuses any other prepared command,
-and a prepared command above the size that Job Runner's sender sends
-(`sessionrpc.MaxRuntimeCommandGRPCMessageBytes`), since no Runtime accepts what
-the sender refuses. `Deliverer` is Job Runner's direct deliverer over the
-same delivery store, with the sender its test gives it, for a test that runs
-Job Runner over the Queue as the delivery owner. Apart from its reports and
-the address it records, it runs no SQL of its own; the delivery store runs
-Job Runner's. `ServeCommandsOn` sets, and records for a registered process,
-the address at which the delivery store reaches the Runtime, for a test whose
-Runtime serves on a port of its own, such as the transport probe's.
-`ReportWhileInTime` gives the same reports to a process a test registered
-itself.
+client connection protocol of `internal/protocol` to the public entry's
+Computer Hub routes. It sends the connection key as a bearer token, as the CLI
+does, unless its `Authorize` hook sets the request's credentials instead.
 
 `Developer` (`developer.go`) is a client of the public API in a developer's
 or a Controller's place, held to Engine's OpenAPI file (`api/`); see "The
@@ -46,9 +15,8 @@ developer client" below.
 
 The clients send exactly what a test gives them and decode what Engine
 answers. They apply no retry and never repair a message, so a test controls
-every byte that reaches Engine. Beyond the Runtime process's registration
-receipt, the only protocol state they keep is what the stream rules below
-need.
+every byte that reaches Engine. The only protocol state they keep is what the
+stream rules below need.
 
 ## The contract check
 
@@ -105,11 +73,7 @@ checked and is not reported.
 `cases.go` reads `protocol/behaviour-v1.cases.json` (`protocol/README.md`,
 "Behaviour cases") and holds what every runner of the cases needs: the file's
 form check, the symbols and captured values of one run, and the matcher of an
-expected value. Engine's runner of the Engine-direction cases is
-`integration/behaviour_cases_test.go`: it brings each state about and runs
-each stimulus against `computer-hub` with real PostgreSQL, sends the case's
-requests through a `CLI`, and fails on a state or stimulus it does not
-implement.
+expected value.
 
 ## The scripted machine
 
@@ -155,15 +119,13 @@ states and nothing else:
   status `x-undeclared-paths` gives it: 401 `authentication_error` for any
   path, else 400 `invalid_request_error` for an `unsupported` surface, 405
   for a path declared with other methods, and 404 for any other;
-- for an answer `x-edge-answers` gives the edge, that it is an ErrorResponse
-  of the status's error type whose `request_id` is its `request-id`: the 400
-  to a path `x-path-handling` refuses, and a 503 to any request. A 503 that is
-  not the edge's is held to its operation.
+- for the answer `x-edge-answers` gives, that it is an ErrorResponse of the
+  status's error type whose `request_id` is its `request-id`: the 400 to a
+  path `x-path-handling` refuses.
 
-A path is matched to the file's routes as `x-path-handling` states the edge
-routes it: a percent-encoded unreserved character decoded, dot segments
-removed and repeated slashes merged. A path it refuses is answered only by
-the edge. A path parameter with `x-rest-of-path` takes the rest of the path,
+A path is matched to the file's routes as `x-path-handling` states: a
+percent-encoded unreserved character decoded, dot segments removed and
+repeated slashes merged. A path it refuses is answered as above. A path parameter with `x-rest-of-path` takes the rest of the path,
 one segment or more.
 
 A request made invalid on purpose, or sent to a `/v1` path the file does not

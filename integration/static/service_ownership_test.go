@@ -112,7 +112,7 @@ func TestSeparatedServiceDependencyDirectionRejectsForbiddenGraphs(t *testing.T)
 		{"protocol cannot hide business dependency", map[string][]string{"services/job-runner": {"services/bridge/gen/tetral/bridge/v1"}, "services/bridge/gen/tetral/bridge/v1": {"services/bridge"}}, true},
 		{"protocol cannot hide shared upward dependency", map[string][]string{"internal/runtimeconfig": {"services/gateway/gen/tetral/gateway/v1"}, "services/gateway/gen/tetral/gateway/v1": {"services/gateway"}}, true},
 		{"lower level shared rules", map[string][]string{"services/bridge": {"internal/runtimecontrol"}, "services/job-runner": {"internal/runtimecontrol"}, "internal/runtimecontrol": {"internal/storage"}}, false},
-		{"service to another service", map[string][]string{"services/api": {"services/event-stream"}}, true},
+		{"service to another service", map[string][]string{"services/entry/api": {"services/bridge"}}, true},
 		{"own packages", map[string][]string{"services/bridge": {"services/bridge/store"}, "services/bridge/cmd/bridge-api": {"services/bridge"}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

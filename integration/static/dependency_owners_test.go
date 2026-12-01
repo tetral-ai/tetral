@@ -112,9 +112,8 @@ var eventStreamBoundary = []dependencyOwner{
 }
 
 var packageBoundaries = map[string][]dependencyOwner{
-	"internal/eventstream":                   eventStreamBoundary,
-	"services/event-stream":                  eventStreamBoundary,
-	"services/event-stream/cmd/event-stream": eventStreamBoundary,
+	"internal/eventstream":       eventStreamBoundary,
+	"services/entry/eventstream": eventStreamBoundary,
 
 	"internal/sessionevent": {
 		{dependency: "github.com/tetral-ai/tetral/internal/internalgrpc"},

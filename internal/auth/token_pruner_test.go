@@ -516,7 +516,7 @@ func TestTokenPrunerFailureRecoveryAndMetrics(t *testing.T) {
 	entered := make(chan int)
 	release := make(chan struct{})
 	var logs bytes.Buffer
-	logger := workloadtest.Logger(t, &logs, "auth", "../../services/auth/observability.json")
+	logger := workloadtest.Logger(t, &logs, "entry", "../../services/entry/observability/observability.json")
 	p := &TokenPruner{}
 	pass := 0
 	done := make(chan struct{})

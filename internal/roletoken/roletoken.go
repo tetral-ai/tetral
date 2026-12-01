@@ -11,13 +11,9 @@ import (
 type Role string
 
 const (
-	RoleAPI             Role = "api"
-	RoleAuth            Role = "auth"
 	RoleBridge          Role = "bridge"
 	RoleCleanup         Role = "cleanup"
-	RoleComputerHub     Role = "computer-hub"
 	RoleEntry           Role = "entry"
-	RoleEventStream     Role = "event-stream"
 	RoleJobRunner       Role = "job-runner"
 	RoleQueue           Role = "queue"
 	RoleRuntime         Role = "runtime"
@@ -34,7 +30,7 @@ const (
 var ErrInvalid = errors.New("role token is invalid")
 
 func Roles() []Role {
-	return []Role{RoleAPI, RoleAuth, RoleBridge, RoleCleanup, RoleComputerHub, RoleEntry, RoleEventStream, RoleJobRunner, RoleQueue, RoleRuntime, RoleProviderGateway, RoleMCPConnector}
+	return []Role{RoleBridge, RoleCleanup, RoleEntry, RoleJobRunner, RoleQueue, RoleRuntime, RoleProviderGateway, RoleMCPConnector}
 }
 
 func (r Role) Known() bool {

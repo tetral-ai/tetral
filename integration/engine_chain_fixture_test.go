@@ -110,9 +110,34 @@ func (c *engineChain) run(args ...string) string {
 	defer cancel()
 	output, err := c.command(ctx, nil, []string{"TETRAL_DATABASE_URL=" + c.databaseURL}, args...)
 	if err != nil {
-		c.t.Fatalf("tetral-server %s: %v\n%s", strings.Join(args, " "), err, output)
+		c.t.Fatalf("tetral-server %s: %v\n%s%s", strings.Join(args, " "), err, output, c.namedLogTails(output))
 	}
 	return output
+}
+
+func (c *engineChain) namedLogTails(output string) string {
+	var tails strings.Builder
+	logs, _ := filepath.Glob(filepath.Join(c.home, "logs", "*.log"))
+	for _, path := range logs {
+		if !strings.Contains(output, path) {
+			continue
+		}
+		data, err := os.ReadFile(path) //nolint:gosec
+		if err != nil {
+			continue
+		}
+		tails.WriteString("\n" + filepath.Base(path) + ":\n")
+		if len(data) > 4000 {
+			for _, line := range strings.Split(string(data[:len(data)-4000]), "\n") {
+				if strings.Contains(line, `"level":"ERROR"`) || strings.Contains(line, `"level":"WARN"`) || !strings.HasPrefix(line, "{") {
+					tails.WriteString(line + "\n")
+				}
+			}
+			data = data[len(data)-4000:]
+		}
+		tails.Write(data)
+	}
+	return tails.String()
 }
 
 func (c *engineChain) init() {

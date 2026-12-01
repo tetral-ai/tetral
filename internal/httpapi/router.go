@@ -61,7 +61,7 @@ type routerOptions struct {
 	sessionEventHandler *SessionEventHandler
 	sessionEventList    SessionEventListHandler
 	authenticator       auth.Authenticator
-	internalVerifier    *auth.InternalPrincipalVerifier
+	admission           auth.Admitter
 	logger              *slog.Logger
 	requestMetrics      RequestMetricsRecorder
 }
@@ -95,8 +95,8 @@ func WithAuthenticator(a auth.Authenticator) RouterOption {
 	return func(o *routerOptions) { o.authenticator = a }
 }
 
-func WithInternalPrincipalVerifier(v *auth.InternalPrincipalVerifier) RouterOption {
-	return func(o *routerOptions) { o.internalVerifier = v }
+func WithAdmission(a auth.Admitter) RouterOption {
+	return func(o *routerOptions) { o.admission = a }
 }
 
 func WithLogger(logger *slog.Logger) RouterOption {
@@ -109,7 +109,7 @@ func WithRequestMetrics(metrics RequestMetricsRecorder) RouterOption {
 
 func applyRouterOptionDefaults(opts *routerOptions) {
 	if opts.logger == nil {
-		opts.logger = workload.ComponentLogger("api")
+		opts.logger = workload.ComponentLogger("entry")
 	}
 }
 
@@ -126,8 +126,8 @@ func registerRoutes(router chi.Router, sessionHandler *SessionHandler, authentic
 	router.Get("/health", healthHandler)
 
 	router.Route("/v1", func(r chi.Router) {
-		if opts.internalVerifier != nil {
-			r.Use(internalPrincipalMiddleware(opts.internalVerifier))
+		if opts.admission != nil {
+			r.Use(auth.AdmissionMiddleware(opts.admission, auth.RequestCredentials, WriteError))
 		} else {
 			r.Use(authMiddleware(authenticator, opts.logger))
 		}

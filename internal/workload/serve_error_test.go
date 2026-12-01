@@ -36,7 +36,7 @@ func TestWorkloadRunServeErrorFlipsReadinessFalseDuringDrain(t *testing.T) {
 	runDone := make(chan error, 1)
 	go func() {
 		runDone <- workload.Run(context.Background(), workload.Config{
-			ServiceName:     "api",
+			ServiceName:     "entry",
 			Listener:        listener,
 			Handler:         handler,
 			Readiness:       readiness,

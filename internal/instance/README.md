@@ -234,13 +234,13 @@ internal/storage/postgresql_instance_schema.go (tables, CHECK constraints,
 database/postgresql.json and database/roles.json (Workspace tables, the
   computer_hub role, Auth's and Computer Hub's execute grants);
 internal/httpapi/errors.go (the API error types of this package's errors);
-services/computer-hub/instance_routes.go and instance_stream.go (the
+services/entry/computerhub/instance_routes.go and instance_stream.go (the
   routes over these writers and the EventChannel listener);
-services/computer-hub/client_*.go, stream.go, dispatch.go and notice.go
+services/entry/computerhub/client_*.go, stream.go, dispatch.go and notice.go
   (the client routes, the streams, their instruction writes and the
   connection notice listener);
 internal/hubflow (the steps that accept a ready and end a connection);
-services/computer-hub/observability.json (AuditEvent);
+services/entry/observability/observability.json (AuditEvent);
 internal/auth/authority_resolver.go (AuthenticateConnectionKey);
-services/auth/ext_authz.go (the credential class rules at the edge).
+internal/auth/admission.go (the credential class rules at admission).
 ```

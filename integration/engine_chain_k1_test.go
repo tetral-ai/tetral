@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -99,7 +100,7 @@ func (c *engineChain) noLogOrOutputHolds(name, secret string) {
 func (c *engineChain) commandLinesHold(secret string) []string {
 	c.t.Helper()
 	var holding []string
-	for _, name := range []string{"auth", "api", "bridge", "queue", "job-runner", "entry", "event-stream", "computer-hub", "cleanup", "provider-gateway", "mcp-connector", "runtime-1"} {
+	for _, name := range []string{"entry", "bridge", "queue", "job-runner", "cleanup", "provider-gateway", "mcp-connector", "runtime-1"} {
 		data, err := os.ReadFile("/proc/" + strconv.Itoa(c.pid(name)) + "/cmdline") //nolint:gosec
 		if err != nil {
 			c.t.Fatalf("the command line of %s: %v", name, err)
@@ -170,13 +171,13 @@ func (c *engineChain) initWorkspacesStartStopAndRepeat() {
 		t.Fatalf("settings.json, which holds the database address, has mode %v, %v; want 0600", info.Mode().Perm(), err)
 	}
 
-	separate := startSeparateEntry(t, c.bin)
+	separate := c.startSeparateEntry()
 	c.init()
 	if c.secretsDigest() != secretsAtInit {
 		t.Fatal("a repeated init changed the keys")
 	}
 	c.stop()
-	for _, name := range []string{"auth", "api", "entry", "runtime-1"} {
+	for _, name := range []string{"entry", "runtime-1"} {
 		if _, err := os.Stat(filepath.Join(c.home, "run", name+".pid")); err == nil {
 			t.Fatalf("stop left the PID file of %s", name)
 		}
@@ -239,7 +240,8 @@ func (p separateProcess) answers() bool {
 	return true
 }
 
-func startSeparateEntry(t *testing.T, bin string) separateProcess {
+func (c *engineChain) startSeparateEntry() separateProcess {
+	t := c.t
 	t.Helper()
 	public, private, err := roletoken.GenerateKey()
 	if err != nil {
@@ -249,20 +251,34 @@ func startSeparateEntry(t *testing.T, bin string) separateProcess {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	var addresses [2]string
+	for i := range addresses {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addresses[i] = listener.Addr().String()
+		_ = listener.Close()
 	}
-	address := listener.Addr().String()
-	_ = listener.Close()
-	cmd := exec.Command(filepath.Join(bin, "tetral-entry")) //nolint:gosec
+	cmd := exec.Command(filepath.Join(c.bin, "tetral-entry")) //nolint:gosec
 	cmd.Env = []string{
-		"TETRAL_ENTRY_HTTP_ADDR=" + address, "TETRAL_ENTRY_AUTH_GRPC_ADDR=127.0.0.1:9",
-		"TETRAL_ENTRY_AUTH_URL=http://127.0.0.1:9", "TETRAL_ENTRY_API_URL=http://127.0.0.1:9",
-		"TETRAL_ENTRY_EVENT_STREAM_URL=http://127.0.0.1:9", "TETRAL_ENTRY_COMPUTER_HUB_URL=http://127.0.0.1:9",
+		"TETRAL_ENTRY_HTTP_ADDR=" + addresses[0], "TETRAL_ENTRY_METRICS_ADDR=" + addresses[1],
+		"TETRAL_DATABASE_URL=" + c.databaseURL,
+		"TETRAL_ENTRY_PAGE_TOKEN_KEY=" + strings.Repeat("ab", 32), "ENGINE_VAULT_KEY=" + strings.Repeat("cd", 32),
+		"ENGINE_DATA_DIR=" + filepath.Join(t.TempDir(), "data"), "TETRAL_BLOB_DIRECTORY=" + t.TempDir(),
+		"TETRAL_COMPUTER_HUB_REPLICA=separate", "TETRAL_COMPUTER_HUB_SERVER_URL=http://" + addresses[0],
 		roletoken.EnvToken + "=" + token, roletoken.EnvPublicKey + "=" + roletoken.EncodePublicKey(public),
 		"TETRAL_DEPLOYMENT_ENVIRONMENT=test", "TETRAL_SERVICE_VERSION=test",
 	}
+	if at := slices.Index(c.initArgs, "--database-ca"); at >= 0 {
+		address, err := url.Parse(c.databaseURL)
+		if err != nil {
+			t.Fatal("the database address does not parse")
+		}
+		cmd.Env = append(cmd.Env, "TETRAL_DATABASE_TLS_CA_PATH="+c.initArgs[at+1], "TETRAL_DATABASE_TLS_SERVER_NAME="+address.Hostname())
+	}
+	var output bytes.Buffer
+	cmd.Stderr = &output
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -270,10 +286,12 @@ func startSeparateEntry(t *testing.T, bin string) separateProcess {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		_ = cmd.Wait()
 	})
-	p := separateProcess{address: address}
+	p := separateProcess{address: addresses[0]}
 	for deadline := time.Now().Add(20 * time.Second); !p.answers(); time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("the separate entry did not listen")
+			_ = cmd.Process.Signal(syscall.SIGQUIT)
+			_ = cmd.Wait()
+			t.Fatalf("the separate entry did not listen:\n%s", strings.ReplaceAll(output.String(), c.databaseURL, "<database address>"))
 		}
 	}
 	return p

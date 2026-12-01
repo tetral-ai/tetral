@@ -3,8 +3,6 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -25,7 +23,7 @@ import (
 
 // newTestLogger captures the records the API service's writer writes.
 func newTestLogger(t *testing.T, buffer *bytes.Buffer) *slog.Logger {
-	return workloadtest.Logger(t, buffer, "api", "../../services/api/observability.json")
+	return workloadtest.Logger(t, buffer, "entry", "../../services/entry/observability/observability.json")
 }
 
 func testAuthenticator(apiKey string) auth.Authenticator {
@@ -69,10 +67,10 @@ func TestRequestIDMiddlewareInjectsUniquePrefixedIDs(t *testing.T) {
 func newRecordedRouter(t *testing.T, buffer *bytes.Buffer, metrics RequestMetricsRecorder, options ...RequestLogOption) (*chi.Mux, *tracetest.InMemoryExporter) {
 	t.Helper()
 	exporter := tracetest.NewInMemoryExporter()
-	t.Cleanup(workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: "api", SyncExporter: exporter, SampleRatio: 1})))
+	t.Cleanup(workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: "entry", SyncExporter: exporter, SampleRatio: 1})))
 	router := chi.NewRouter()
 	router.Use(RequestIDMiddleware)
-	router.Use(RequestLogMiddleware(workload.NewLogger(buffer, "api", "test", "unit"), append([]RequestLogOption{WithRequestLogMetrics(metrics)}, options...)...))
+	router.Use(RequestLogMiddleware(workload.NewLogger(buffer, "entry", "test", "unit"), append([]RequestLogOption{WithRequestLogMetrics(metrics)}, options...)...))
 	return router, exporter
 }
 
@@ -216,7 +214,7 @@ func TestRequestBoundarySpanCarriesTheRouteAndNeverThePathOrQuery(t *testing.T) 
 
 func TestRequestBoundaryObservesALongRouteInTheStreamHistogramOnly(t *testing.T) {
 	var buffer bytes.Buffer
-	metrics := workload.NewHTTPMetrics("api")
+	metrics := workload.NewHTTPMetrics("entry")
 	router, _ := newRecordedRouter(t, &buffer, metrics, WithLongRoutes("GET /v1/sessions/{session_id}/stream"))
 	router.Get("/v1/sessions/{session_id}/stream", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/sessions/sesn_1/stream", nil))
@@ -305,67 +303,6 @@ func TestRequestLoggingRedactsSensitiveHTTPBoundaryInputs(t *testing.T) {
 // Backend records keep the service's own req_ request.id and add the verified
 // principal's signed request_id as edge.request.id, so they join the Auth Check
 // record of the same edge request. A forged X-Request-Id header is never logged.
-func TestRequestRecordsCarryVerifiedEdgeRequestID(t *testing.T) {
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := auth.NewInternalPrincipalSigner(private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := auth.NewInternalPrincipalVerifier(public)
-	if err != nil {
-		t.Fatal(err)
-	}
-	principal := auth.IndependentKeyPrincipal(workspace.Workspace{ID: workspace.DefaultID}, "ak_edge")
-	token, err := signer.Mint(principal, http.MethodPost, "/v1/sessions", "edge-request-signed", time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var buffer bytes.Buffer
-	logger := newTestLogger(t, &buffer)
-	handler := RequestIDMiddleware(RequestLogMiddleware(logger)(internalPrincipalMiddleware(verifier)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		auth.RecordDecision(r.Context(), "operation", &auth.PermissionError{}, auth.AuditFacts(principal))
-		w.WriteHeader(http.StatusInternalServerError)
-	}))))
-	request := httptest.NewRequest(http.MethodPost, "/v1/sessions", nil)
-	request.Header.Set("X-Tetral-Internal-Principal", token)
-	request.Header.Set("X-Request-Id", "edge-request-forged")
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, request)
-
-	if strings.Contains(buffer.String(), "edge-request-forged") {
-		t.Fatalf("forged request ID header reached logs: %s", buffer.String())
-	}
-	lines := strings.Split(strings.TrimSpace(buffer.String()), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("log lines = %d; want decision, completed and failure records: %s", len(lines), buffer.String())
-	}
-	for index, want := range []struct{ message, cause string }{
-		{"auth.operation.denied", "permission denied"},
-		{"http.request.completed", ""},
-		{"http.request.failed", "the handler answered 500 without naming an error"},
-	} {
-		wantMessage := want.message
-		fields := decodeHTTPLogLine(t, lines[index])
-		if fields["msg"] != wantMessage {
-			t.Fatalf("record %d msg = %v; want %s", index, fields["msg"], wantMessage)
-		}
-		if cause, _ := fields["error.message"].(string); cause != want.cause {
-			t.Fatalf("%s error.message = %q; want %q", wantMessage, cause, want.cause)
-		}
-		if fields["request.id"] != recorder.Header().Get("request-id") || !strings.HasPrefix(recorder.Header().Get("request-id"), "req_") {
-			t.Fatalf("%s request.id = %v; want the response request-id %q", wantMessage, fields["request.id"], recorder.Header().Get("request-id"))
-		}
-		if fields["edge.request.id"] != "edge-request-signed" {
-			t.Fatalf("%s edge.request.id = %v; want the signed principal request_id", wantMessage, fields["edge.request.id"])
-		}
-		if index > 0 && fields["workspace.id"] != string(workspace.DefaultID) {
-			t.Fatalf("%s workspace.id = %v; want the verified principal's workspace", wantMessage, fields["workspace.id"])
-		}
-	}
-}
 
 func TestAuthMiddlewareLogsFailuresWithoutSecretMaterial(t *testing.T) {
 	rawToken := "tetral_sk_testrawtokenmaterial0000000000000000000000000" //nolint:gosec // G101: synthetic test key used to prove URL/header redaction.

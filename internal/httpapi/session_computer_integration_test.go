@@ -455,7 +455,7 @@ func TestSessionCreationPreparesAnOnlineUserComputer(t *testing.T) {
 	})
 
 	var logs bytes.Buffer
-	t.Cleanup(workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: "api", Logger: workload.NewLogger(&logs, "api", "test", "unit")})))
+	t.Cleanup(workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: "entry", Logger: workload.NewLogger(&logs, "entry", "test", "unit")})))
 	phaseStarts := func() []map[string]any {
 		var result []map[string]any
 		decoder := json.NewDecoder(strings.NewReader(logs.String()))

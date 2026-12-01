@@ -37,8 +37,8 @@ Engine does.
   `x-rest-of-path: true` is the path's last segment and takes the rest of
   the path, one segment or more, `/` included; the route table names that
   route with `*` in its place.
-- **The edge's own answers**: `x-edge-answers` states what a client reads for
-  a refused path and while a service behind the edge cannot be reached.
+- **A refused path**: `x-edge-answers` states what a client reads for a path
+  the path handling refuses.
 
 ## Keeping it true
 

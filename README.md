@@ -124,7 +124,7 @@ for one machine.
 
 Configure client API keys or explicit OIDC federation with the
 [authentication guide](docs/authentication.md); `./bin/tetral-auth-policy`
-imports a federation policy ([Auth](services/auth/README.md#administrative-policy-changes)).
+imports a federation policy ([Auth](services/entry/auth/README.md#administrative-policy-changes)).
 
 A client that shows a Session's conversation reads its events as the
 [Session events guide](docs/session-events.md) describes: the list after a

@@ -28,7 +28,7 @@ func TestAuthenticationChangesSelectTheirPublicConsumers(t *testing.T) {
 			owners = selection.Packages
 		}
 	}
-	for _, owner := range []string{"internal/auth", "internal/httpapi", "internal/eventstream", "services/auth", "services/event-stream", "integration"} {
+	for _, owner := range []string{"internal/auth", "internal/httpapi", "internal/eventstream", "services/entry/auth", "services/entry/eventstream", "integration"} {
 		if !slices.Contains(owners, "github.com/tetral-ai/tetral/"+owner) {
 			t.Errorf("Auth change omitted public consumer %s", owner)
 		}

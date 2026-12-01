@@ -226,7 +226,7 @@ with the cutoff, the last examined key of the previous transaction and limit
   `idx_session_event_stream_changes_age`, and from exactly the rows its DELETE
   returned raises each eligible feed's `session_event_feed_retention.pruned_through`
   with `GREATEST`, upserting in `(workspace_id, session_id, feed_key)` order
-  (feed eligibility is in `services/event-stream/README.md`).
+  (feed eligibility is in `services/entry/eventstream/README.md`).
 
 Both lock their page `FOR UPDATE SKIP LOCKED`, repeat the age condition in the
 DELETE under the lock, and return deleted count, examined count, the last

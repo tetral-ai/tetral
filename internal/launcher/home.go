@@ -3,7 +3,6 @@ package launcher
 import (
 	"crypto/ed25519"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,7 +22,7 @@ const (
 	firstRuntimeID     = "runtime-1"
 )
 
-var reservedNames = map[string]bool{"auth": true, "api": true, "event-stream": true, "computer-hub": true, "bridge": true, "queue": true, "job-runner": true, "provider-gateway": true, "mcp-connector": true, "cleanup": true, "entry": true}
+var reservedNames = map[string]bool{"bridge": true, "queue": true, "job-runner": true, "provider-gateway": true, "mcp-connector": true, "cleanup": true, "entry": true}
 
 type Home struct {
 	Dir string
@@ -43,13 +42,11 @@ type RuntimeFile struct {
 }
 
 type Secrets struct {
-	RolePrivateKey      ed25519.PrivateKey
-	RolePublicKey       string
-	PrincipalPrivateKey string
-	PrincipalPublicKey  string
-	BindingTokenKey     string
-	VaultKey            string
-	PageTokenKey        string
+	RolePrivateKey  ed25519.PrivateKey
+	RolePublicKey   string
+	BindingTokenKey string
+	VaultKey        string
+	PageTokenKey    string
 }
 
 func (h Home) path(parts ...string) string {
@@ -128,8 +125,6 @@ func (h Home) ReadSecrets() (Secrets, error) {
 	var err error
 	values := map[string]*string{
 		"role.pub":       &secrets.RolePublicKey,
-		"principal.key":  &secrets.PrincipalPrivateKey,
-		"principal.pub":  &secrets.PrincipalPublicKey,
 		"binding.key":    &secrets.BindingTokenKey,
 		"vault.key":      &secrets.VaultKey,
 		"page-token.key": &secrets.PageTokenKey,
@@ -159,15 +154,6 @@ func (h Home) writeSecrets() error {
 			return nil, err
 		}
 		return []string{roletoken.EncodePrivateKey(private), roletoken.EncodePublicKey(public)}, nil
-	}); err != nil {
-		return err
-	}
-	if err := writeOnceGenerated(h.secretsDir(), []string{"principal.key", "principal.pub"}, func() ([]string, error) {
-		public, private, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			return nil, err
-		}
-		return []string{base64.StdEncoding.EncodeToString(private.Seed()), base64.StdEncoding.EncodeToString(public)}, nil
 	}); err != nil {
 		return err
 	}

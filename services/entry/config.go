@@ -1,70 +1,59 @@
 package entry
 
 import (
-	"net/url"
-	"time"
-
 	"github.com/tetral-ai/tetral/internal/workload"
+	tetralapi "github.com/tetral-ai/tetral/services/entry/api"
+	tetralauth "github.com/tetral-ai/tetral/services/entry/auth"
+	"github.com/tetral-ai/tetral/services/entry/computerhub"
+	"github.com/tetral-ai/tetral/services/entry/eventstream"
+	"github.com/tetral-ai/tetral/services/entry/observability"
 )
 
 const (
-	ServiceName          = "entry"
-	EnvHTTPAddress       = "TETRAL_ENTRY_HTTP_ADDR"
-	EnvAuthGRPCAddress   = "TETRAL_ENTRY_AUTH_GRPC_ADDR"
-	EnvAuthURL           = "TETRAL_ENTRY_AUTH_URL"
-	EnvAPIURL            = "TETRAL_ENTRY_API_URL"
-	EnvEventStreamURL    = "TETRAL_ENTRY_EVENT_STREAM_URL"
-	EnvComputerHubURL    = "TETRAL_ENTRY_COMPUTER_HUB_URL"
-	CheckTimeout         = 5 * time.Second
-	StreamIdleTimeout    = 1800 * time.Second
-	maxRequestHeaderSize = 64 << 10
+	ServiceName       = observability.ServiceName
+	EnvHTTPAddress    = "TETRAL_ENTRY_HTTP_ADDR"
+	EnvMetricsAddress = "TETRAL_ENTRY_METRICS_ADDR"
 )
 
 type Env interface {
 	Getenv(string) string
 }
 
-type Upstreams struct {
-	Auth, API, EventStream, ComputerHub *url.URL
-}
-
 type Config struct {
 	HTTPAddress           string
-	AuthGRPCAddress       string
-	Upstreams             Upstreams
+	MetricsAddress        string
 	DeploymentEnvironment string
 	ServiceVersion        string
+	API                   tetralapi.Config
+	Auth                  tetralauth.Config
+	EventStream           eventstream.Config
+	ComputerHub           computerhub.Config
 }
 
 func ConfigFromEnv(env Env) (Config, error) {
-	cfg := Config{
-		HTTPAddress:     env.Getenv(EnvHTTPAddress),
-		AuthGRPCAddress: env.Getenv(EnvAuthGRPCAddress),
-	}
+	cfg := Config{HTTPAddress: env.Getenv(EnvHTTPAddress), MetricsAddress: env.Getenv(EnvMetricsAddress)}
 	if cfg.HTTPAddress == "" {
 		return Config{}, workload.NewConfigError(EnvHTTPAddress + " is required")
 	}
-	if cfg.AuthGRPCAddress == "" {
-		return Config{}, workload.NewConfigError(EnvAuthGRPCAddress + " is required")
+	if cfg.MetricsAddress == "" {
+		return Config{}, workload.NewConfigError(EnvMetricsAddress + " is required")
 	}
-	for _, upstream := range []struct {
-		key    string
-		target **url.URL
-	}{
-		{EnvAuthURL, &cfg.Upstreams.Auth},
-		{EnvAPIURL, &cfg.Upstreams.API},
-		{EnvEventStreamURL, &cfg.Upstreams.EventStream},
-		{EnvComputerHubURL, &cfg.Upstreams.ComputerHub},
-	} {
-		parsed, err := url.Parse(env.Getenv(upstream.key))
-		if err != nil || parsed.Scheme != "http" || parsed.Host == "" || (parsed.Path != "" && parsed.Path != "/") || parsed.RawQuery != "" || parsed.User != nil {
-			return Config{}, workload.NewConfigError(upstream.key + " must be an http URL of a host and port")
-		}
-		parsed.Path = ""
-		*upstream.target = parsed
+	if cfg.MetricsAddress == cfg.HTTPAddress {
+		return Config{}, workload.NewConfigError(EnvMetricsAddress + " must not equal " + EnvHTTPAddress)
 	}
 	resource := workload.ResourceConfigFromEnv(env.Getenv)
 	cfg.DeploymentEnvironment = resource.DeploymentEnvironment
 	cfg.ServiceVersion = resource.ServiceVersion
+	cfg.API = tetralapi.ConfigFromEnv(env)
+	var err error
+	if cfg.Auth, err = tetralauth.ConfigFromEnv(env); err != nil {
+		return Config{}, err
+	}
+	if cfg.EventStream, err = eventstream.ConfigFromEnv(env.Getenv); err != nil {
+		return Config{}, err
+	}
+	if cfg.ComputerHub, err = computerhub.ConfigFromEnv(env); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
 }

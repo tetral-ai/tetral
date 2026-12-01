@@ -315,7 +315,7 @@ func TestAPIKeyUsageWorkerAndAdmissionContention(t *testing.T) {
 		update := newSQLPause(usageUpdatePrefix, true, false)
 		pool := storagetest.OpenRuntimeRoleDBWithTracer(t, store.db, newSQLTrace(t, update))
 		var logs bytes.Buffer
-		r, _ := testUsageRecorder(pool, workloadtest.Logger(t, &logs, "auth", "../../services/auth/observability.json"))
+		r, _ := testUsageRecorder(pool, workloadtest.Logger(t, &logs, "entry", "../../services/entry/observability/observability.json"))
 		if _, err := NewAuthorityResolver(pool, r).AuthenticateKey(ctx, key.APIKey); err != nil {
 			t.Fatal(err)
 		}
@@ -416,7 +416,7 @@ func TestAPIKeyUsageWorkerAndAdmissionContention(t *testing.T) {
 			t.Fatal(err)
 		}
 		var logs bytes.Buffer
-		r, _ := testUsageRecorder(store.db, workloadtest.Logger(t, &logs, "auth", "../../services/auth/observability.json"))
+		r, _ := testUsageRecorder(store.db, workloadtest.Logger(t, &logs, "entry", "../../services/entry/observability/observability.json"))
 		ticks := make(chan time.Time)
 		r.ticks = ticks
 		var pauseBatch atomic.Bool
@@ -688,7 +688,7 @@ func TestAPIKeyUsageRecorderBounds(t *testing.T) {
 		}
 		trace := newSQLTrace(t)
 		var logs bytes.Buffer
-		r, clock := testUsageRecorder(storagetest.OpenRuntimeRoleDBWithTracer(t, store.db, trace), workloadtest.Logger(t, &logs, "auth", "../../services/auth/observability.json"))
+		r, clock := testUsageRecorder(storagetest.OpenRuntimeRoleDBWithTracer(t, store.db, trace), workloadtest.Logger(t, &logs, "entry", "../../services/entry/observability/observability.json"))
 		resolver := NewAuthorityResolver(store.db, r)
 		if _, err := resolver.AuthenticateKey(ctx, key.APIKey); err != nil {
 			t.Fatal(err)

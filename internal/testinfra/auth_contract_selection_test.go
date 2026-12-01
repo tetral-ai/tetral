@@ -9,7 +9,7 @@ import (
 
 func TestAuthContractSelectionIncludesPublicActorConsumersWithoutImportEdges(t *testing.T) {
 	root := serviceSelectionFixture(t)
-	owners := []string{"internal/auth", "services/auth", "internal/httpapi", "internal/eventstream", "services/event-stream", "integration"}
+	owners := []string{"internal/auth", "services/entry/auth", "internal/httpapi", "internal/eventstream", "services/entry/eventstream", "integration"}
 	for _, owner := range owners {
 		// Independent fake packages deliberately contain no Go import edges. The
 		// signed transport/actor contract must select its consumers explicitly.
@@ -22,7 +22,7 @@ func TestAuthContractSelectionIncludesPublicActorConsumersWithoutImportEdges(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, changed := range []string{"internal/auth/principal.go", "internal/auth/authority_resolver.go", "services/auth/routes.go"} {
+	for _, changed := range []string{"internal/auth/principal.go", "internal/auth/authority_resolver.go", "services/entry/auth/routes.go"} {
 		t.Run(changed, func(t *testing.T) {
 			revision := Revision{ChangedPaths: []string{changed}}
 			selections, err := affectedSelections(t.Context(), root, inventory, &revision)

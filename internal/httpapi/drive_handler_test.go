@@ -70,18 +70,18 @@ func newDriveAPI(t *testing.T, budgetBytesPerMinute int64, options ...httpapi.Dr
 
 func newDriveAPIWithStore(t *testing.T, budgetBytesPerMinute int64, store blob.BlobStore, dataDir string, options ...httpapi.DriveHandlerOption) *driveAPI {
 	t.Helper()
-	table, err := os.ReadFile("../../services/api/observability.json")
+	table, err := os.ReadFile("../../services/entry/observability/observability.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	workload.RegisterDeclarations("api", table)
+	workload.RegisterDeclarations("entry", table)
 	env := newAuthTestEnv(t)
 	client := dbconnect.NewClientForTesting(env.runtime)
 	drives, err := drive.NewService(client, store, dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	budget, err := drive.NewUploadBudget(client, budgetBytesPerMinute, workload.NewRegistry("api"))
+	budget, err := drive.NewUploadBudget(client, budgetBytesPerMinute, workload.NewRegistry("entry"))
 	if err != nil {
 		t.Fatal(err)
 	}

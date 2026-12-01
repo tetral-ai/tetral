@@ -170,7 +170,7 @@ func classifyError(err error) errorClassification {
 	case errors.As(err, &auth):
 		return classified(http.StatusUnauthorized, "authentication_error", auth.Message)
 	case errors.As(err, &authPkgUnavailableError):
-		return classified(http.StatusServiceUnavailable, "api_error", "authentication unavailable")
+		return classified(http.StatusInternalServerError, "api_error", "internal error")
 	case errors.As(err, &authPkgPermissionError):
 		return classified(http.StatusForbidden, "permission_error", "permission denied")
 	case errors.As(err, &authPkgAuthenticationError):

@@ -2,8 +2,6 @@ package httpapi_test
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -15,6 +13,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/auth"
+	"github.com/tetral-ai/tetral/internal/auth/authtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/session"
@@ -491,26 +490,15 @@ func (sessionIntegrationVaults) ValidateVaultReferences(context.Context, workspa
 func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
 	env := newSessionIntegrationEnv(t)
 	created := env.createSession(t, `{"agent":{"type":"agent","id":"agent_http_session","version":2},"vault_ids":[]}`)
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := auth.NewInternalPrincipalSigner(private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verifier, err := auth.NewInternalPrincipalVerifier(public)
-	if err != nil {
-		t.Fatal(err)
-	}
-	router := newRouter(t, httpapi.NewSessionHandler(env.service), httpapi.WithInternalPrincipalVerifier(verifier))
+	admission := authtest.New()
+	router := newRouter(t, httpapi.NewSessionHandler(env.service), httpapi.WithAdmission(admission))
 	full := identityAdmissionFixture(auth.IdentityHuman)
 	restricted := identityAdmissionFixture(auth.IdentityHuman)
 	restricted.Authority.Operations = []auth.Operation{auth.OperationModelsList}
 	sessionPath := "/v1/sessions/" + created.ID + "?beta=true"
 	eventsBefore := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM session_events WHERE workspace_id=$1`, workspace.DefaultID)
 	for _, path := range []string{sessionPath, "/v1/sessions/sesn_absent?beta=true"} {
-		response := signedPublicCall(t, router, signer, restricted, http.MethodDelete, path, "")
+		response := signedPublicCall(t, router, admission, restricted, http.MethodDelete, path, "")
 		assertHTTPStatus(t, response, http.StatusForbidden)
 	}
 	if eventsAfter := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM session_events WHERE workspace_id=$1`, workspace.DefaultID); eventsAfter != eventsBefore {
@@ -523,11 +511,11 @@ func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
 	if lifecycle != "active" {
 		t.Fatalf("denied delete lifecycle=%s", lifecycle)
 	}
-	assertHTTPStatus(t, signedPublicCall(t, router, signer, full, http.MethodDelete, sessionPath, ""), http.StatusOK)
+	assertHTTPStatus(t, signedPublicCall(t, router, admission, full, http.MethodDelete, sessionPath, ""), http.StatusOK)
 	eventsAfterDelete := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM session_events WHERE workspace_id=$1`, workspace.DefaultID)
 	jobsAfterDelete := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM queue_jobs WHERE workspace_id=$1`, workspace.DefaultID)
-	assertHTTPStatus(t, signedPublicCall(t, router, signer, full, http.MethodGet, sessionPath, ""), http.StatusNotFound)
-	assertHTTPStatus(t, signedPublicCall(t, router, signer, full, http.MethodDelete, sessionPath, ""), http.StatusOK)
+	assertHTTPStatus(t, signedPublicCall(t, router, admission, full, http.MethodGet, sessionPath, ""), http.StatusNotFound)
+	assertHTTPStatus(t, signedPublicCall(t, router, admission, full, http.MethodDelete, sessionPath, ""), http.StatusOK)
 	if events := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM session_events WHERE workspace_id=$1`, workspace.DefaultID); events != eventsAfterDelete {
 		t.Fatal("repeated deletion created another durable event")
 	}
@@ -538,7 +526,7 @@ func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	foreign := auth.IndependentKeyPrincipal(workspace.Workspace{ID: "workspace_other"}, "ak_other_fixture")
-	assertHTTPStatus(t, signedPublicCall(t, router, signer, foreign, http.MethodDelete, sessionPath, ""), http.StatusNotFound)
+	assertHTTPStatus(t, signedPublicCall(t, router, admission, foreign, http.MethodDelete, sessionPath, ""), http.StatusNotFound)
 }
 
 func TestPublicAuthorizationSessionLookupsPreserveMutationLifecycle(t *testing.T) {

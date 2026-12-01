@@ -32,7 +32,7 @@ func TestComponentLoggerUsesInstalledProcessLogger(t *testing.T) {
 	restore := InstallDefaultLogger(owner.Logger)
 	t.Cleanup(restore)
 
-	ComponentLogger("api").Info("component.probe")
+	ComponentLogger("entry").Info("component.probe")
 	owner.CloseWithBudget()
 
 	line := buffer.String()

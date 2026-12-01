@@ -12,7 +12,7 @@ func TestPublicStreamingChangesSelectActualProtocolConsumers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, changed := range []string{
-		"services/event-stream/preview_hub.go", "internal/eventstream/request_final_messages.go",
+		"services/entry/eventstream/preview_hub.go", "internal/eventstream/request_final_messages.go",
 		"internal/eventwire/preview_event.go", "services/gateway/packages/provider-gateway/src/providers/preview-publisher.ts",
 		"services/gateway/packages/protocol/src/preview-limits.json",
 		"integration/public_streaming_test_support_test.go", "integration/testdata/public-streaming.json",

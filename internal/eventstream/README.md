@@ -73,6 +73,6 @@ holds the signed `session_events` page token.
   after the scoped End and Start lookup. That lookup reads the kind from the
   request's `session_model_requests` row: only an `agent_provider_request`
   serves its final messages, and an `approval_reviewer` or
-  `compaction_summary` request serves none. `services/event-stream`'s
+  `compaction_summary` request serves none. `services/entry/eventstream`'s
   `preview_writer.go` consumes that contract, and its `idle_checks.go` reads
   `ReadSessionSignals`.

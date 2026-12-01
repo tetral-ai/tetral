@@ -42,7 +42,7 @@ func TestBridgeAPIMethodAuthorizerSeparatesConnectorPrivileges(t *testing.T) {
 		bridgev1.AgentRuntimeBridgeService_CommitMcpToolResult_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_RelinquishMcpToolResult_FullMethodName,
 	}
-	for _, role := range []roletoken.Role{roletoken.RoleProviderGateway, roletoken.RoleMCPConnector, roletoken.RoleBridge, roletoken.RoleJobRunner, roletoken.RoleAPI, ""} {
+	for _, role := range []roletoken.Role{roletoken.RoleProviderGateway, roletoken.RoleMCPConnector, roletoken.RoleBridge, roletoken.RoleJobRunner, roletoken.RoleEntry, ""} {
 		for _, method := range append(append(append([]string{}, provider...), mcp...), bridgev1.AgentRuntimeBridgeService_WriteEvent_FullMethodName, "/unknown") {
 			want := role == roletoken.RoleProviderGateway && containsAuthMethod(provider, method) || role == roletoken.RoleMCPConnector && containsAuthMethod(mcp, method)
 			err := BridgeAPIMethodAuthorizer(auth.Identity{Role: role}, method)

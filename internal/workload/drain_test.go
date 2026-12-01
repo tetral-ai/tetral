@@ -32,12 +32,12 @@ func TestWorkloadRunDrainsInFlightRequestBeforeReturning(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	metrics := workload.NewOperationMetrics("api")
+	metrics := workload.NewOperationMetrics("entry")
 	runDone := make(chan error, 1)
 	go func() {
 		runDone <- workload.Run(ctx, workload.Config{
 			Metrics:         metrics,
-			ServiceName:     "api",
+			ServiceName:     "entry",
 			Listener:        listener,
 			Handler:         handler,
 			ShutdownTimeout: 5 * time.Second,
@@ -106,7 +106,7 @@ func TestWorkloadRunDrainsInFlightRequestBeforeReturning(t *testing.T) {
 	}
 	response := httptest.NewRecorder()
 	workload.HealthRouter(workload.NewReadiness(), workload.WithMetricsCollector("operations", metrics.Collector())).ServeHTTP(response, httptest.NewRequest("GET", "/metrics", nil))
-	if !strings.Contains(response.Body.String(), `tetral_long_operation_duration_seconds_count{operation="shutdown_http_drain",outcome="ok",service="api"} 1`) {
+	if !strings.Contains(response.Body.String(), `tetral_long_operation_duration_seconds_count{operation="shutdown_http_drain",outcome="ok",service="entry"} 1`) {
 		t.Fatalf("missing actual drain outcome: %s", response.Body.String())
 	}
 }
@@ -132,12 +132,12 @@ func TestWorkloadRunSurfacesDrainTimeoutError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	metrics := workload.NewOperationMetrics("api")
+	metrics := workload.NewOperationMetrics("entry")
 	runDone := make(chan error, 1)
 	go func() {
 		runDone <- workload.Run(ctx, workload.Config{
 			Metrics:         metrics,
-			ServiceName:     "api",
+			ServiceName:     "entry",
 			Listener:        listener,
 			Handler:         handler,
 			ShutdownTimeout: 100 * time.Millisecond,
@@ -184,7 +184,7 @@ func TestWorkloadRunSurfacesDrainTimeoutError(t *testing.T) {
 	}
 	response := httptest.NewRecorder()
 	workload.HealthRouter(workload.NewReadiness(), workload.WithMetricsCollector("operations", metrics.Collector())).ServeHTTP(response, httptest.NewRequest("GET", "/metrics", nil))
-	if !strings.Contains(response.Body.String(), `tetral_long_operation_duration_seconds_count{operation="shutdown_http_drain",outcome="timeout",service="api"} 1`) {
+	if !strings.Contains(response.Body.String(), `tetral_long_operation_duration_seconds_count{operation="shutdown_http_drain",outcome="timeout",service="entry"} 1`) {
 		t.Fatalf("missing actual drain outcome: %s", response.Body.String())
 	}
 }

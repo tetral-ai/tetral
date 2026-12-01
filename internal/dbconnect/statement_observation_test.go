@@ -52,7 +52,7 @@ func installStatementTelemetry(t *testing.T, slowQueryMs string) (records func()
 		t.Fatal(err)
 	}
 	written := &bytes.Buffer{}
-	owner := workload.NewProcessLogger(written, "api", "test", "unit", cfg)
+	owner := workload.NewProcessLogger(written, "entry", "test", "unit", cfg)
 	t.Cleanup(workload.InstallDefaultLogger(owner.Logger))
 	t.Cleanup(owner.CloseWithBudget)
 	return func() string {
