@@ -404,10 +404,9 @@ Job Runner's replay tells a refusal from spent deliveries.
 ### workspaces and api_keys
 
 `workspaces` lists every isolation scope; no public API changes it, and its rows
-come from deployment data, never from schema initialization. `api_keys` stores
+come from `tetral-server workspace create`, never from schema initialization. `api_keys` stores
 a deterministic digest of each key, a non-secret prefix and metadata, never the
-key. `key_kind` separates the one bootstrap row per Workspace, refreshed at
-startup from `ENGINE_API_KEY`, from the keys created by `POST /v1/api_keys`.
+key. `key_kind` has one value, `standard`.
 `last_used_at` is Auth's asynchronous, approximate usage sample; a trigger
 (`postgresql_auth_schema.go`) advances `usage_generation` on every digest or
 revocation change, so a delayed sample of earlier key material cannot update a

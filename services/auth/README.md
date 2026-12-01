@@ -66,7 +66,7 @@ signed principal's path match first, with `401`). The exchange route is a direct
 the entry's routing is [its own contract](../entry/README.md).
 
 The API-key metadata DTO is `{ id, type: "api_key", workspace_id, name,
-key_prefix, key_kind: "bootstrap"|"standard", created_at, last_used_at?,
+key_prefix, key_kind: "standard", created_at, last_used_at?,
 revoked_at? }`. The SDK has no API-key management resource; use raw HTTP for this
 surface. Create returns raw key material exactly once. List returns no raw key,
 digest or authority lineage. Prefixes are non-authenticating identification

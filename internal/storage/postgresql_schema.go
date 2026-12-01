@@ -928,7 +928,7 @@ END $$`
 		name TEXT NOT NULL,
 		key_prefix TEXT NOT NULL,
 		key_digest BYTEA NOT NULL UNIQUE,
-		key_kind TEXT NOT NULL CHECK (key_kind IN ('bootstrap','standard')),
+		key_kind TEXT NOT NULL CHECK (key_kind IN ('standard')),
 		authority_kind TEXT NOT NULL CHECK(authority_kind IN ('independent_key','identity_grant')),
 		federation_rule_id TEXT REFERENCES auth_federation_rules(id),
 		identity_id TEXT REFERENCES auth_identities(id),
@@ -996,9 +996,6 @@ END $$`
 	createPostgreSQLCredentialsVaultSeqIndex                = `CREATE INDEX IF NOT EXISTS idx_credentials_vault_seq ON credentials(workspace_id, vault_id, storage_sequence)` //nolint:gosec
 	createPostgreSQLApiKeysWorkspaceSeqIndex                = `CREATE INDEX IF NOT EXISTS idx_api_keys_workspace_seq ON api_keys(workspace_id, storage_sequence)`             //nolint:gosec
 	createPostgreSQLCredentialsActiveMCPURLIndex            = `CREATE UNIQUE INDEX IF NOT EXISTS idx_credentials_active_mcp_url_unique ON credentials(workspace_id, vault_id, mcp_server_url) WHERE archived_at IS NULL AND mcp_server_url <> '' AND auth_type IN ('mcp_oauth', 'static_bearer')`
-
-	createPostgreSQLApiKeysBootstrapUniqueIndex = `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_bootstrap_unique ON api_keys(workspace_id) WHERE key_kind = 'bootstrap'` //nolint:gosec
-
 )
 
 const (
@@ -1146,7 +1143,6 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_credentials_vault_seq", createPostgreSQLCredentialsVaultSeqIndex},
 		{"index_credentials_active_mcp_url_unique", createPostgreSQLCredentialsActiveMCPURLIndex},
 		{"index_api_keys_workspace_seq", createPostgreSQLApiKeysWorkspaceSeqIndex},
-		{"index_api_keys_bootstrap_unique", createPostgreSQLApiKeysBootstrapUniqueIndex},
 	}...)
 	steps = append(steps, postgresqlRetentionIndexSteps()...)
 

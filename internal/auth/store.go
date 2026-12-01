@@ -13,8 +13,7 @@ import (
 )
 
 const (
-	KindBootstrap = "bootstrap"
-	KindStandard  = "standard"
+	KindStandard = "standard"
 )
 
 const keyMetadataNameMaxRunes = 256

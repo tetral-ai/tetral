@@ -13223,7 +13223,6 @@
           "key_kind": {
             "type": "string",
             "enum": [
-              "bootstrap",
               "standard"
             ]
           },
