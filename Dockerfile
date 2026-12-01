@@ -7,10 +7,8 @@ COPY . .
 
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/ \
       ./services/api/cmd/tetral-api \
-      ./cmd/tetral-db-prepare \
       ./services/auth/cmd/tetral-auth \
       ./services/auth/cmd/tetral-auth-policy \
-      ./cmd/tetral-bootstrap \
       ./services/bridge/cmd/bridge-api \
       ./services/job-runner/cmd/job-runner \
       ./services/cleanup/cmd/tetral-cleanup \

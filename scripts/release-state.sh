@@ -6,8 +6,6 @@ output="${2:?facts output is required}"
 : "${RELEASE_METADATA_REPOSITORY:?metadata repository is required}"
 : "${GITHUB_REPOSITORY:?GitHub repository is required}"
 
-# Promotion keeps these canonical files for Release attachments. Standalone
-# state queries own a temporary directory instead.
 work="${3:-}"
 if [[ -z "$work" ]]; then
   work="$(mktemp -d)"
@@ -32,9 +30,6 @@ if candidate_digest="$(read_record candidate "candidate-$version" candidate)"; t
   facts="$(jq -c --slurpfile value "$work/candidate.json" --arg digest "$candidate_digest" '. + {candidate:$value[0],candidate_digest:$digest}' <<<"$facts")"
 fi
 
-if rehearsal_digest="$(read_record rehearsal "rehearsal-$version" rehearsal)"; then
-  facts="$(jq -c --slurpfile value "$work/rehearsal.json" --arg digest "$rehearsal_digest" '. + {rehearsal:$value[0],rehearsal_digest:$digest}' <<<"$facts")"
-fi
 if authorization_digest="$(read_record authorization "authorization-$version" authorization)"; then
   facts="$(jq -c --slurpfile value "$work/authorization.json" --arg digest "$authorization_digest" '. + {authorization:$value[0],authorization_digest:$digest}' <<<"$facts")"
 fi

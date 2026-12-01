@@ -10,7 +10,6 @@ on:
         options:
           - state
           - candidate
-          - record-rehearsal
           - promote
           - retire-candidate
           - cleanup-candidates
@@ -24,14 +23,6 @@ on:
         type: string
       candidate_digest:
         description: Candidate Manifest digest for post-candidate transitions
-        required: false
-        type: string
-      evidence_digest:
-        description: Rehearsal Evidence digest for promotion
-        required: false
-        type: string
-      report_digest:
-        description: Verified Kit report OCI digest in the release metadata repository
         required: false
         type: string
       cleanup_apply:
@@ -89,16 +80,12 @@ jobs:
         env:
           MODE: ${{ inputs.mode }}
           CANDIDATE_DIGEST: ${{ inputs.candidate_digest }}
-          EVIDENCE_DIGEST: ${{ inputs.evidence_digest }}
-          REPORT_DIGEST: ${{ inputs.report_digest }}
         run: |
           set -euo pipefail
           digest='^sha256:[0-9a-f]{64}$'
           case "$MODE" in
             state|candidate) ;;
-            record-rehearsal) [[ "$CANDIDATE_DIGEST" =~ $digest && "$REPORT_DIGEST" =~ $digest ]] ;;
-            retire-candidate|cleanup-candidates) [[ "$CANDIDATE_DIGEST" =~ $digest ]] ;;
-            promote) [[ "$CANDIDATE_DIGEST" =~ $digest && "$EVIDENCE_DIGEST" =~ $digest ]] ;;
+            retire-candidate|cleanup-candidates|promote) [[ "$CANDIDATE_DIGEST" =~ $digest ]] ;;
             *) exit 1 ;;
           esac
 
@@ -187,9 +174,6 @@ jobs:
               actual="$(oras manifest fetch --format go-template --template '{{ .digest }}' "ghcr.io/tetral-ai/$image:candidate-$ARTIFACT_VERSION-$image")"
               test "$actual" = "$expected"
             done
-            expected_chart="$(jq -r .chart.candidate_manifest_digest candidate.json)"
-            actual_chart="$(oras manifest fetch --format go-template --template '{{ .digest }}' "$RELEASE_METADATA_REPOSITORY:helm-candidate-$ARTIFACT_VERSION")"
-            test "$actual_chart" = "$expected_chart"
             jq -n --slurpfile reservation reservation.json --slurpfile candidate candidate.json --arg digest "$candidate_digest" \
               '{reservation:$reservation[0],candidate:$candidate[0],candidate_digest:$digest,final:{images:{}}}' > candidate-facts.json
             test "$(go run ./internal/release/cmd/tetral-release state --facts candidate-facts.json --now "$(date -u +%FT%TZ)" | jq -r .state)" = candidate
@@ -337,7 +321,7 @@ jobs:
           if-no-files-found: error
 
   finalize-candidate:
-    name: Package chart and publish Candidate Manifest
+    name: Publish Candidate Manifest
     if: inputs.mode == 'candidate' && needs.reserve.outputs.candidate_exists != 'true'
     needs: [validate, reserve, candidate-images]
     environment: release
@@ -357,11 +341,6 @@ jobs:
         uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
         with:
           go-version: '1.26.11'
-      - name: Set up Helm
-        # azure/setup-helm@v5.0.1
-        uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310
-        with:
-          version: v4.2.0
       - name: Set up ORAS
         uses: oras-project/setup-oras@1d808f7d7f6995cc68b7bf507bfe5c5446e1dc9d
       - name: Download exact image identities
@@ -370,107 +349,26 @@ jobs:
           pattern: candidate-image-*
           path: image-identities
           merge-multiple: true
-      - name: Package and render the exact candidate chart once
-        env:
-          VERSION: ${{ needs.validate.outputs.artifact_version }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          echo "$GH_TOKEN" | oras login ghcr.io --username "${{ github.actor }}" --password-stdin
-          jq -s 'map({key:.image,value:.}) | from_entries' image-identities/image-*.json > images.json
-          jq --arg version "$VERSION" '{image:{digests:(to_entries|map({key:.key,value:.value.top_level_digest})|from_entries)},observability:{serviceVersion:$version}}' images.json > release-values.json
-          ./scripts/release-candidate-chart.sh "$VERSION" dist
-          helm template tetral "dist/tetral-$VERSION.tgz" -f release-values.json > rendered.yaml
-          sha256sum "dist/tetral-$VERSION.tgz" | awk '{print "sha256:"$1}' > chart.digest
-          sha256sum release-values.json | awk '{print "sha256:"$1}' > values.digest
-          sha256sum rendered.yaml | awk '{print "sha256:"$1}' > render.digest
+      - name: Collect the exact image identities
+        run: jq -s 'map({key:.image,value:.}) | from_entries' image-identities/image-*.json > images.json
       - name: Build canonical Candidate Manifest
         env:
           VERSION: ${{ inputs.version }}
           ARTIFACT_VERSION: ${{ needs.validate.outputs.artifact_version }}
           SOURCE_COMMIT: ${{ inputs.source_commit }}
         run: ./scripts/release-candidate-manifest.sh
-      - name: Publish exact chart bytes and manifest records
+      - name: Publish the Candidate Manifest
         env:
           VERSION: ${{ needs.validate.outputs.artifact_version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          chart_manifest="$(./scripts/release-oci-record.sh publish helm-candidate "dist/tetral-$VERSION.tgz" "$RELEASE_METADATA_REPOSITORY:helm-candidate-$VERSION")"
-          jq --arg digest "$chart_manifest" '.chart.candidate_manifest_digest=$digest' candidate.json > candidate.final.json
-          mv candidate.final.json candidate.json
           go run ./internal/release/cmd/tetral-release validate-candidate --input candidate.json >/dev/null
+          echo "$GH_TOKEN" | oras login ghcr.io --username "${{ github.actor }}" --password-stdin
           candidate_digest="$(./scripts/release-oci-record.sh publish candidate candidate.json "$RELEASE_METADATA_REPOSITORY:candidate-$VERSION")"
           oras logout ghcr.io
-          oras manifest fetch "$RELEASE_METADATA_REPOSITORY@$chart_manifest" >/dev/null
           oras manifest fetch "$RELEASE_METADATA_REPOSITORY@$candidate_digest" >/dev/null
           echo "Candidate Manifest: $RELEASE_METADATA_REPOSITORY@$candidate_digest" >> "$GITHUB_STEP_SUMMARY"
-          echo "Candidate Chart: $RELEASE_METADATA_REPOSITORY@$chart_manifest" >> "$GITHUB_STEP_SUMMARY"
-
-  record-rehearsal:
-    name: Record verified rehearsal report
-    if: inputs.mode == 'record-rehearsal'
-    needs: validate
-    environment: release
-    permissions:
-      actions: read
-      contents: read
-      deployments: read
-      packages: write
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Check out exact candidate source
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - name: Set up Go and ORAS
-        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
-        with:
-          go-version: '1.26.11'
-      - uses: oras-project/setup-oras@1d808f7d7f6995cc68b7bf507bfe5c5446e1dc9d
-      - name: Validate and publish bounded evidence
-        env:
-          VERSION: ${{ inputs.version }}
-          ARTIFACT_VERSION: ${{ needs.validate.outputs.artifact_version }}
-          SOURCE_COMMIT: ${{ inputs.source_commit }}
-          CANDIDATE_DIGEST: ${{ inputs.candidate_digest }}
-          REPORT_DIGEST: ${{ inputs.report_digest }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          digest='^sha256:[0-9a-f]{64}$'
-          [[ "$REPORT_DIGEST" =~ $digest ]]
-          fixed_candidate="$(oras manifest fetch --format go-template --template '{{ .digest }}' "$RELEASE_METADATA_REPOSITORY:candidate-$ARTIFACT_VERSION")"
-          test "$fixed_candidate" = "$CANDIDATE_DIGEST"
-          ./scripts/release-oci-record.sh fetch candidate "$RELEASE_METADATA_REPOSITORY@$CANDIDATE_DIGEST" candidate.json >/dev/null
-          go run ./internal/release/cmd/tetral-release validate-candidate --input candidate.json >/dev/null
-          test "$(jq -r .source_commit candidate.json)" = "$SOURCE_COMMIT"
-          test "$(jq -r .version.git candidate.json)" = "$VERSION"
-          deployment_id="$(./scripts/release-github-deployment.sh '${{ github.workflow_sha }}' '${{ github.run_id }}')"
-          test "$deployment_id" -ge 1
-          ./scripts/release-oci-record.sh fetch rehearsal-report "$RELEASE_METADATA_REPOSITORY@$REPORT_DIGEST" report.json >/dev/null
-          evidence_ref="$RELEASE_METADATA_REPOSITORY:rehearsal-$ARTIFACT_VERSION"
-          if existing="$(oras manifest fetch --format go-template --template '{{ .digest }}' "$evidence_ref" 2>/dev/null)"; then
-            ./scripts/release-oci-record.sh fetch rehearsal "$RELEASE_METADATA_REPOSITORY@$existing" existing-evidence.json >/dev/null
-            jq -S 'del(.workflow_run_id,.workflow_run_attempt,.deployment_id,.recorded_at)' existing-evidence.json > existing-semantic.json
-          fi
-          go run ./internal/release/cmd/tetral-release record-rehearsal \
-            --candidate candidate.json --candidate-digest "$CANDIDATE_DIGEST" \
-            --report report.json --report-digest "$REPORT_DIGEST" \
-            --workflow-run-id '${{ github.run_id }}' --workflow-run-attempt '${{ github.run_attempt }}' \
-            --deployment-id "$deployment_id" --now "$(date -u +%FT%TZ)" > evidence.json
-          go run ./internal/release/cmd/tetral-release validate-rehearsal --candidate candidate.json --candidate-digest "$CANDIDATE_DIGEST" --evidence evidence.json --now "$(date -u +%FT%TZ)"
-          echo "$GH_TOKEN" | oras login ghcr.io --username "${{ github.actor }}" --password-stdin
-          if test -n "${existing:-}"; then
-            jq -S 'del(.workflow_run_id,.workflow_run_attempt,.deployment_id,.recorded_at)' evidence.json > evidence-semantic.json
-            cmp existing-semantic.json evidence-semantic.json
-            evidence_digest="$existing"
-          else
-            evidence_digest="$(./scripts/release-oci-record.sh publish rehearsal evidence.json "$evidence_ref")"
-          fi
-          echo "Rehearsal Evidence: $RELEASE_METADATA_REPOSITORY@$evidence_digest" >> "$GITHUB_STEP_SUMMARY"
 
   promote:
     name: Promote authorized candidate without rebuilding
@@ -491,14 +389,11 @@ jobs:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Set up Go, Buildx, Helm, and ORAS
+      - name: Set up Go, Buildx and ORAS
         uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
         with:
           go-version: '1.26.11'
       - uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c
-      - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
-        with:
-          version: v4.2.0
       - uses: oras-project/setup-oras@1d808f7d7f6995cc68b7bf507bfe5c5446e1dc9d
       - name: Publish exact recorded identities
         env:
@@ -506,7 +401,6 @@ jobs:
           GIT_VERSION: ${{ inputs.version }}
           SOURCE_COMMIT: ${{ inputs.source_commit }}
           CANDIDATE_DIGEST: ${{ inputs.candidate_digest }}
-          EVIDENCE_DIGEST: ${{ inputs.evidence_digest }}
           GH_TOKEN: ${{ github.token }}
           ACTOR_ID: ${{ github.actor_id }}
           WORKFLOW_SHA: ${{ github.workflow_sha }}
@@ -515,7 +409,6 @@ jobs:
         run: |
           set -euo pipefail
           echo "$GH_TOKEN" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
-          echo "$GH_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
           echo "$GH_TOKEN" | oras login ghcr.io --username "${{ github.actor }}" --password-stdin
           ./scripts/release-promote.sh
 
@@ -554,7 +447,7 @@ jobs:
           test "$(jq -r .source_commit candidate.json)" = "$SOURCE_COMMIT"
           reservation_digest="$(oras manifest fetch --format go-template --template '{{ .digest }}' "$RELEASE_METADATA_REPOSITORY:reservation-$ARTIFACT_VERSION")"
           ./scripts/release-oci-record.sh fetch reservation "$RELEASE_METADATA_REPOSITORY@$reservation_digest" reservation.json >/dev/null
-          for later in rehearsal authorization; do
+          for later in authorization; do
             if oras manifest fetch "$RELEASE_METADATA_REPOSITORY:$later-$ARTIFACT_VERSION" >/dev/null 2>&1; then
               echo "a $later record makes this candidate ineligible for retirement" >&2
               exit 1
@@ -563,7 +456,6 @@ jobs:
           for image in tetral gateway agent-runtime; do
             ! oras manifest fetch "ghcr.io/tetral-ai/$image:$ARTIFACT_VERSION" >/dev/null 2>&1 || { echo "final image reference already exists" >&2; exit 1; }
           done
-          ! oras manifest fetch "ghcr.io/tetral-ai/charts/tetral:$ARTIFACT_VERSION" >/dev/null 2>&1 || { echo "final Chart reference already exists" >&2; exit 1; }
           ! gh api "repos/${{ github.repository }}/git/ref/tags/$VERSION" >/dev/null 2>&1 || { echo "final Git tag already exists" >&2; exit 1; }
           ! gh release view "$VERSION" >/dev/null 2>&1 || { echo "GitHub Release already exists" >&2; exit 1; }
           jq -n --slurpfile reservation reservation.json --slurpfile candidate candidate.json --arg digest "$CANDIDATE_DIGEST" '{reservation:$reservation[0],candidate:$candidate[0],candidate_digest:$digest,final:{images:{}}}' > facts.json
@@ -617,10 +509,8 @@ jobs:
           test "$(date -u -d "$created +30 days" +%s)" -le "$(date -u +%s)"
           test "$(jq -r .version.artifact candidate.json)" = "$VERSION"
 
-          # A rehearsed or authorized candidate is promotable and never cleanup
-          # eligible. Reconstruct that fact from every immutable metadata layer.
           disposition_found=false
-          for later in rehearsal authorization; do
+          for later in authorization; do
             if digest="$(oras manifest fetch --format go-template --template '{{ .digest }}' "$RELEASE_METADATA_REPOSITORY:$later-$VERSION" 2>/dev/null)"; then
               ./scripts/release-oci-record.sh fetch "$later" "$RELEASE_METADATA_REPOSITORY@$digest" "$later.json" >/dev/null
               echo "candidate has a validated $later record" >&2
@@ -643,9 +533,6 @@ jobs:
             ./scripts/release-require-exclusive-tag.sh "ghcr.io/tetral-ai/$image" "$digest" "candidate-$VERSION-$image"
             echo "ghcr.io/tetral-ai/$image@$digest" >> deletion-set.txt
           done
-          candidate_chart_digest="$(jq -r .chart.candidate_manifest_digest candidate.json)"
-          ./scripts/release-require-exclusive-tag.sh "$RELEASE_METADATA_REPOSITORY" "$candidate_chart_digest" "helm-candidate-$VERSION"
-          echo "$RELEASE_METADATA_REPOSITORY@$candidate_chart_digest" >> deletion-set.txt
           sort -o deletion-set.txt deletion-set.txt
           set_digest="sha256:$(sha256sum deletion-set.txt | awk '{print $1}')"
           {
@@ -662,12 +549,9 @@ jobs:
             echo "apply requires an immutable superseded or revoked disposition from retire-candidate" >&2
             exit 1
           }
-          # Re-read the candidate immediately before deletion. Audit records
-          # remain in the metadata repository; only heavy candidate manifests
-          # selected above are removed.
           ./scripts/release-oci-record.sh fetch candidate "$RELEASE_METADATA_REPOSITORY@$CANDIDATE_DIGEST" candidate.recheck.json >/dev/null
           cmp candidate.json candidate.recheck.json
-          for later in rehearsal authorization; do
+          for later in authorization; do
             ! oras manifest fetch "$RELEASE_METADATA_REPOSITORY:$later-$VERSION" >/dev/null 2>&1 || { echo "candidate state changed before cleanup" >&2; exit 1; }
           done
           for image in tetral gateway agent-runtime; do
@@ -675,8 +559,6 @@ jobs:
             digest="$(jq -r --arg image "$image" '.images[$image].top_level_digest' candidate.json)"
             ./scripts/release-require-exclusive-tag.sh "ghcr.io/tetral-ai/$image" "$digest" "candidate-$VERSION-$image"
           done
-          ! oras manifest fetch "ghcr.io/tetral-ai/charts/tetral:$VERSION" >/dev/null 2>&1 || { echo "final Chart appeared before cleanup" >&2; exit 1; }
-          ./scripts/release-require-exclusive-tag.sh "$RELEASE_METADATA_REPOSITORY" "$candidate_chart_digest" "helm-candidate-$VERSION"
           while IFS= read -r reference; do
             oras manifest delete --force "$reference"
           done < deletion-set.txt

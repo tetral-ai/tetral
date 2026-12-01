@@ -273,7 +273,7 @@
         }
       },
       "fields": {
-        "caller.service_account": "string",
+        "caller.role": "string",
         "component": "string",
         "duration.ms": "integer",
         "error.class": "string",
@@ -596,7 +596,7 @@
       "fields": {
         "binding.generation": "integer",
         "binding.id": "string",
-        "caller.service_account": "string",
+        "caller.role": "string",
         "component": "string",
         "duration.ms": "number",
         "event.kind": "string",
@@ -680,7 +680,7 @@
       "fields": {
         "binding.generation": "integer",
         "binding.id": "string",
-        "caller.service_account": "string",
+        "caller.role": "string",
         "component": "string",
         "duration.ms": "number",
         "error.class": "string",
@@ -1266,16 +1266,6 @@
       "type": "counter"
     },
     "runtimepod_commands_in_flight": {
-      "audience": "operators",
-      "labels": {},
-      "type": "gauge"
-    },
-    "runtimepod_container_memory_limit_bytes": {
-      "audience": "operators",
-      "labels": {},
-      "type": "gauge"
-    },
-    "runtimepod_container_memory_usage_bytes": {
       "audience": "operators",
       "labels": {},
       "type": "gauge"

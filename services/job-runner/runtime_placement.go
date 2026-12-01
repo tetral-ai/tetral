@@ -199,7 +199,15 @@ func (o *RuntimeObserver) Observe(ctx context.Context) int {
 		if done {
 			retired++
 			if o.Logger != nil {
-				o.Logger.InfoContext(ctx, "runtime_process_retired", "runtime.id", identity.RuntimeID, "runtime.process.id", identity.ID, "sessions", retirement.Sessions, "inputs", retirement.HandedOff)
+				o.Logger.InfoContext(ctx, "job_runner.runtime_process.retired",
+					slog.String("component", ServiceNameJobRunner),
+					slog.String("event.kind", "runtime_process_retired"),
+					slog.String("operation", "job_runner.runtime_observer"),
+					slog.String("runtime.id", identity.RuntimeID),
+					slog.String("runtime.process.id", identity.ID),
+					slog.Int("runtime.sessions", retirement.Sessions),
+					slog.Int("runtime.inputs", retirement.HandedOff),
+				)
 			}
 		}
 	}

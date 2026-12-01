@@ -14,6 +14,17 @@ A listen address is a host (empty, an IP or a DNS name) and a decimal port
 configuration error that quotes nothing of it, since the value may be a secret
 pasted into the wrong setting.
 
+A startup failure's `error.code` is `config_error` for a `ConfigError`, whose
+message also goes to `startup.config_problem`, and `startup_error` for any
+other failure; `AsConfigError` is the one place that decides. A
+`ConfigError`'s message may name settings, expected formats and safe
+derivations of a value (a count, a file mode), never the value itself: a path,
+an address, a key, a database address or a token may carry a secret. A value
+that must appear is dropped or masked by its shape first. A dependency's
+failure at startup (the database, the schema) is not a `ConfigError`; its
+record carries the dependency's error as its cause. A startup boundary marked
+inside the error, closer to the failure, wins over the caller's mark.
+
 `Readiness` starts false. A workload may register one live dependency, such
 as a cache sync; it is then ready only while its lifecycle state is ready and
 the dependency reports ready, and once shutdown begins it is unready whatever
@@ -74,9 +85,7 @@ First degradation and final failures remain visible at their owning severity.
 Repeated warnings, errors, and marked failures aggregate by stable event/reason,
 never by workspace, Session, Thread, request or operation identity;
 `pressure.rejecting_started` and `pressure.rejecting_ended` aggregate by
-pressure point and cause. Kubernetes
-watch diagnostics additionally distinguish the two fixed resource classes
-`pods` and `endpointslices`; a recovery for one resource clears only its windows. At most 256
+pressure point and cause. At most 256
 windows retain one bounded correlation sample each. Summaries contain suppressed
 count and first/last timestamps, the complete safe failure tuple when present,
 and approved distinguishing phase/component context. Partial failure tuples are
@@ -181,8 +190,8 @@ from the event's declaration of the code, never from the caller.
 
 - **Cause.** `error.message` is the failure's cause in the words of whatever
   failed: `CauseOf(err)`. Its text comes only from the component's own code,
-  the operating system, a linked library (its view of PostgreSQL, the
-  Kubernetes API, NATS or a Controller's HTTP endpoint included) or a helper
+  the operating system, a linked library (its view of PostgreSQL, NATS or a
+  Controller's HTTP endpoint included) or a helper
   process the component starts, before that helper starts Session work. An
   error that keeps the cause it wraps out of its own text, because that text
   is answered to a caller, hands it to the record through `RecordedCause`.
@@ -250,11 +259,7 @@ come from the table, the code gives the name, help text and label order, and a
 sample whose label value is outside a declared values list is dropped;
 `Histogram.Show` makes a series exist at zero before its first sample. An
 undeclared name, or one declared with another type or other labels, fails a
-test binary and in production gives a handle that records nothing. Collectors
-and metric text a service writes by hand are checked by the inventory test
-alone. `deploy/managed/logging-inventory.json`,
-`metrics-inventory.json` and `span-inventory.json` catalogue the same
-declarations; `TestObservationInventory` fails on any difference.
+test binary and in production gives a handle that records nothing. 
 
 ### Observations
 
@@ -389,3 +394,19 @@ This package owns process lifecycle only. Its production files import no
 public-API domain package (agent, session, drive, vault and the others
 `ForbiddenImportPrefixes` lists), no workload-specific or control-plane
 package, and not `internal/dbconnect`; `AssertNoForbiddenImports` checks it.
+
+## Files
+
+- Records: `diagnostics.go` (`ProcessLogger`, the JSON handler, limiter,
+  redaction, sink failures), `failure.go` (`WriteFailure` and its cause),
+  `config_error.go` (startup failures), `http_server_diagnostics.go` (net/http
+  server errors).
+- Declarations: `declarations.go` and `observability.json`;
+  `diagnostic_fields.go` holds the approved field names, kept equal to the
+  TypeScript library's `fields.json` by `TestDiagnosticFieldVocabularyProjection`.
+- Metrics: `metric_registry.go`, `operation_metrics.go`, `workload.go`
+  (`HealthRouter`, `HTTPMetrics`, `GRPCMetrics`, process metrics).
+- Observations and spans: `observe.go`, `tracing.go`.
+- Pressure points: `pressure.go`. Cold starts: `cold_start.go`.
+- Process lifetime: `process.go` (`RunProcess`, the shutdown budget) and
+  `workload.go` (`Run`, `Readiness`, shutdown phases).

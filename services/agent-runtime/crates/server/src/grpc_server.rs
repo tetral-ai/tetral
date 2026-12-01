@@ -403,7 +403,7 @@ impl CallObserver {
                 component = "internal-grpc",
                 grpc.method = self.path.as_str(),
                 grpc.code = code.metric_name(),
-                caller.service_account = self.caller.as_str(),
+                caller.role = self.caller.as_str(),
                 duration.ms = duration_ms,
                 "internal.grpc.request"
             ),
@@ -423,7 +423,7 @@ impl CallObserver {
                         ("grpc.method", FieldValue::Text(self.path.clone())),
                         ("grpc.code", FieldValue::Text(code.metric_name().to_owned())),
                         (
-                            "caller.service_account",
+                            "caller.role",
                             FieldValue::Text(self.caller.clone()),
                         ),
                         ("duration.ms", FieldValue::Integer(duration_ms)),

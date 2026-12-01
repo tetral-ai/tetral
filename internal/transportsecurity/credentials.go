@@ -1,5 +1,3 @@
-// Package transportsecurity owns native TLS credential generations. Captured
-// mesh traffic obtains its credentials from Istio and does not use this loader.
 package transportsecurity
 
 import (
@@ -23,8 +21,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// Config refers only to mounted material. Certificate and key are optional
-// together for server-authenticated store clients, and required for mutual TLS.
 type Config struct {
 	CAPath, CertPath, KeyPath string
 	Purpose                   string
@@ -37,7 +33,6 @@ type generation struct {
 	trustFingerprint [32]byte
 }
 
-// Owner atomically activates complete generations and joins its observer on Close.
 type Owner struct {
 	config          Config
 	current         atomic.Pointer[generation]
@@ -50,11 +45,9 @@ type Owner struct {
 	trustActivation atomic.Pointer[func()]
 	reloadFailures  atomic.Uint64
 	reloadFailed    atomic.Bool
-	reloadSummaryAt time.Time // guarded by reloadMutex
+	reloadSummaryAt time.Time
 }
 
-// Open validates initial material before it starts observing projected symlinks.
-// The caller owns Close; the context controls startup, not the owner's lifetime.
 func Open(ctx context.Context, cfg Config) (*Owner, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -69,7 +62,8 @@ func Open(ctx context.Context, cfg Config) (*Owner, error) {
 	if err != nil {
 		return nil, err
 	}
-	// #nosec G118 -- returned owner retains cancel; Close cancels and joins watcher plus serialized reload callbacks.
+
+	// #nosec G118
 	lifetime, cancel := context.WithCancel(context.Background())
 	o := &Owner{config: cfg, cancel: cancel, done: make(chan struct{})}
 	o.current.Store(g)
@@ -89,20 +83,6 @@ func Open(ctx context.Context, cfg Config) (*Owner, error) {
 	return o, nil
 }
 
-// OpenRuntimeDirectFromEnv opens the hardened direct Runtime client generation
-// from its mount references. Database and object-store owners read their own
-// trust settings, so no other purpose is opened from the environment here.
-func OpenRuntimeDirectFromEnv(ctx context.Context, getenv func(string) string) (*Owner, error) {
-	const prefix = "TETRAL_RUNTIME_DIRECT_TLS_"
-	return Open(ctx, Config{CAPath: getenv(prefix + "CA_PATH"), CertPath: getenv(prefix + "CERT_PATH"), KeyPath: getenv(prefix + "KEY_PATH"), Purpose: "runtime-direct"})
-}
-
-// Reload retains a previous valid generation on malformed updates. All handshake
-// constructors still enforce its expiry, so retention cannot extend validity.
-// Trust anchors past their validity are left out of a generation rather than
-// invalidating it; a not-yet-valid anchor keeps the update invalid, so the
-// last-known-good generation stays active and a later observation activates
-// the bundle once the anchor is valid.
 func (o *Owner) Reload() error {
 	o.reloadMutex.Lock()
 	defer o.reloadMutex.Unlock()
@@ -136,11 +116,8 @@ func (o *Owner) Reload() error {
 	return nil
 }
 
-// logReload writes a reload failure, with failed as its cause, or the
-// recovery after one when failed is nil.
 func (o *Owner) logReload(failed error, event, outcome string, count uint64) {
-	// Production installs the process's bounded logger. A throwing diagnostic
-	// handler cannot change credential activation or joined transport cleanup.
+
 	defer func() { _ = recover() }()
 	purpose := o.config.Purpose
 	if purpose == "" {
@@ -155,8 +132,6 @@ func (o *Owner) logReload(failed error, event, outcome string, count uint64) {
 	logger.Info(event, fields...)
 }
 
-// SetActivationObserver installs one owning transport's valid-generation hook.
-// Close withdraws it and joins any invocation on the credential observer.
 func (o *Owner) SetActivationObserver(observer func()) error {
 	o.reloadMutex.Lock()
 	defer o.reloadMutex.Unlock()
@@ -171,8 +146,6 @@ func (o *Owner) SetActivationObserver(observer func()) error {
 	return nil
 }
 
-// SetTrustActivationObserver owns CA-retirement drain separately from leaf
-// renewal, which preserves established RPCs under an unchanged issuer.
 func (o *Owner) SetTrustActivationObserver(observer func()) error {
 	o.reloadMutex.Lock()
 	defer o.reloadMutex.Unlock()
@@ -187,7 +160,6 @@ func (o *Owner) SetTrustActivationObserver(observer func()) error {
 	return nil
 }
 
-// IsCurrentTLSConfig compares immutable trust generations, including expiry.
 func (o *Owner) IsCurrentTLSConfig(config *tls.Config) bool {
 	g, err := o.snapshot()
 	return err == nil && config != nil && config.RootCAs == g.roots
@@ -201,7 +173,7 @@ func (o *Owner) Close() error {
 		o.cancel()
 		<-o.done
 		o.reloadMutex.Lock()
-		// Release retained material after any admitted reload/callback has joined.
+
 		o.current.Store(nil)
 		o.reloadMutex.Unlock()
 	})
@@ -263,9 +235,7 @@ func load(cfg Config) (*generation, error) {
 		if now.Before(cert.NotBefore) {
 			return nil, errors.New("TLS trust bundle contains a CA that is not yet valid")
 		}
-		// An expired anchor cannot validate any chain. Leaving it out keeps an
-		// old CA that expires during a planned overlap from disabling the
-		// generation that still holds the current CA.
+
 		if !now.Before(cert.NotAfter) {
 			continue
 		}
@@ -281,8 +251,7 @@ func load(cfg Config) (*generation, error) {
 	if retained == 0 {
 		return nil, errors.New("TLS trust bundle has no currently valid CA")
 	}
-	// Without a leaf the generation admits handshakes until its last retained
-	// anchor expires; a leaf further bounds it by its verified chain below.
+
 	g := &generation{roots: roots, trustFingerprint: sha256.Sum256(data[0]), expires: expiry}
 	copy(g.fingerprint[:], h.Sum(nil))
 	if len(data) == 3 {
@@ -306,8 +275,7 @@ func load(cfg Config) (*generation, error) {
 		if err != nil {
 			return nil, fmt.Errorf("TLS leaf generation cannot be verified: %w", err)
 		}
-		// The leaf is presentable while at least one verified chain, leaf
-		// included, is entirely within its validity period.
+
 		chainExpiry := time.Time{}
 		for _, chain := range chains {
 			end := chain[0].NotAfter
@@ -329,15 +297,11 @@ func load(cfg Config) (*generation, error) {
 	return g, nil
 }
 
-// ClientTLSConfig returns a new verified snapshot for one fresh connection.
 func (o *Owner) ClientTLSConfig(serverDNS, peerURI string) (*tls.Config, error) {
 	config, _, err := o.ClientTLSConfigSnapshot(serverDNS, peerURI)
 	return config, err
 }
 
-// ClientTLSConfigSnapshot returns one immutable configuration and its validity
-// bound together. Pools retaining admitted work must check that same generation
-// before admitting a later operation on an established connection.
 func (o *Owner) ClientTLSConfigSnapshot(serverDNS, peerURI string) (*tls.Config, time.Time, error) {
 	if serverDNS == "" || net.ParseIP(serverDNS) != nil {
 		return nil, time.Time{}, errors.New("TLS expected server DNS name is required")
@@ -369,9 +333,6 @@ func requireURI(s tls.ConnectionState, want string) error {
 	return errors.New("TLS peer role is not allowed")
 }
 
-// ServerTLSConfig selects the current complete generation for every mutual-TLS
-// handshake. Every native listener verifies its caller's certificate and exact
-// role identity, so the client role URI is mandatory.
 func (o *Owner) ServerTLSConfig(peerURI string) (*tls.Config, error) {
 	if peerURI == "" {
 		return nil, errors.New("TLS server requires the exact client role identity")
@@ -401,7 +362,6 @@ func (o *Owner) ServerTLSConfig(peerURI string) (*tls.Config, error) {
 	return c, nil
 }
 
-// GRPCServerCredentials applies ServerTLSConfig, including its mandatory client role URI.
 func (o *Owner) GRPCServerCredentials(peerURI string) (credentials.TransportCredentials, error) {
 	c, err := o.ServerTLSConfig(peerURI)
 	if err != nil {

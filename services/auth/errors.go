@@ -46,16 +46,10 @@ func writeAuthErrorResponse(w http.ResponseWriter, r *http.Request, status int, 
 	})
 }
 
-// authRequestID returns the ID that RequestIDMiddleware generated. Auth never
-// echoes a client-supplied X-Request-Id into its error envelope.
 func authRequestID(r *http.Request) string {
 	return httpapi.RequestIDFromContext(r.Context())
 }
 
-// writeAuthJSON encodes value before it writes anything, as
-// httpapi.WriteJSON does, but answers a failure with Auth's own envelope.
-// The encoder's error is not classified: a request error type inside it is
-// still Auth's own failure.
 func writeAuthJSON(w http.ResponseWriter, r *http.Request, status int, value any) {
 	body, err := json.Marshal(value)
 	if err != nil {
@@ -72,7 +66,6 @@ func classifyAuthError(err error) (int, string, string) {
 	var authErr *auth.AuthenticationError
 	var validationErr *auth.ValidationError
 	var notFoundErr *auth.NotFoundError
-	var weakBootstrapErr *auth.WeakBootstrapKeyError
 	var tooLarge requestTooLargeError
 	var unavailable *auth.UnavailableError
 	var permission *auth.PermissionError
@@ -94,8 +87,6 @@ func classifyAuthError(err error) (int, string, string) {
 		return http.StatusBadRequest, "invalid_request_error", validationErr.Message
 	case errors.As(err, &notFoundErr):
 		return http.StatusNotFound, "not_found_error", notFoundErr.Message
-	case errors.As(err, &weakBootstrapErr):
-		return http.StatusInternalServerError, "api_error", "internal error"
 	default:
 		return http.StatusInternalServerError, "api_error", "internal error"
 	}

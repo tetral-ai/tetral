@@ -30,7 +30,7 @@ CREATE EVENT TRIGGER reject_migration ON ddl_command_end WHEN TAG IN ('CREATE IN
 		t.Fatal(err)
 	}
 	var logs bytes.Buffer
-	ctx := storage.WithMigrationLogger(context.Background(), workloadtest.Logger(t, &logs, "db-prepare", "../../cmd/tetral-db-prepare/observability.json"))
+	ctx := storage.WithMigrationLogger(context.Background(), workloadtest.Logger(t, &logs, "tetral-server", "../launcher/observability.json"))
 	if err := storage.MigrateSchema(ctx, db); err == nil {
 		t.Fatal("expected rejected DDL")
 	}
@@ -74,8 +74,6 @@ CREATE EVENT TRIGGER reject_migration ON ddl_command_end WHEN TAG IN ('CREATE IN
 	}
 }
 
-// The database really commits; only the driver acknowledgement is replaced.
-// This distinguishes an unknown outcome from falsely reporting a rollback.
 func TestMigrationCommitAcknowledgementLossLogsUnknown(t *testing.T) {
 	admin := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	config, err := pgx.ParseConfig(storagetest.AdminDatabaseURL(t, admin))
@@ -85,7 +83,7 @@ func TestMigrationCommitAcknowledgementLossLogsUnknown(t *testing.T) {
 	db := sql.OpenDB(lostCommitConnector{stdlib.GetConnector(*config)})
 	defer func() { _ = db.Close() }()
 	var logs bytes.Buffer
-	ctx := storage.WithMigrationLogger(context.Background(), workloadtest.Logger(t, &logs, "db-prepare", "../../cmd/tetral-db-prepare/observability.json"))
+	ctx := storage.WithMigrationLogger(context.Background(), workloadtest.Logger(t, &logs, "tetral-server", "../launcher/observability.json"))
 	if err := storage.MigrateSchema(ctx, db); err == nil {
 		t.Fatal("expected lost acknowledgement")
 	}

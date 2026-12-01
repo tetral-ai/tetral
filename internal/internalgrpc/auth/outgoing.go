@@ -14,10 +14,6 @@ type RoleCredentials struct {
 	token string
 }
 
-func NewRoleCredentials(token string) RoleCredentials {
-	return RoleCredentials{token: token}
-}
-
 func (c RoleCredentials) GetRequestMetadata(context.Context, ...string) (map[string]string, error) {
 	if c.token == "" {
 		return nil, errors.New("role token unavailable")

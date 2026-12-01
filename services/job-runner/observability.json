@@ -151,70 +151,6 @@
         }
       }
     },
-    "kubernetes.watch.failed": {
-      "level": "WARN",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "event.kind": "string",
-        "kubernetes.name": "string",
-        "kubernetes.namespace": "string",
-        "kubernetes.resource": "string",
-        "kubernetes.status": "string",
-        "kubernetes.uid": "string",
-        "operation": "string"
-      },
-      "errors": {
-        "list_failed": {
-          "class": "kubernetes_error",
-          "message_safe": "kubernetes watch failed",
-          "cause": true
-        },
-        "malformed_event": {
-          "class": "kubernetes_error",
-          "message_safe": "kubernetes watch failed",
-          "cause": true
-        },
-        "unknown_event": {
-          "class": "kubernetes_watch_failure",
-          "message_safe": "kubernetes watch failed",
-          "cause": true
-        },
-        "watch_closed": {
-          "class": "kubernetes_watch_failure",
-          "message_safe": "kubernetes watch failed",
-          "cause": true
-        },
-        "watch_error": {
-          "class": "kubernetes_error",
-          "message_safe": "kubernetes watch failed",
-          "cause": true
-        },
-        "watch_failed": {
-          "class": "kubernetes_error",
-          "message_safe": "kubernetes watch failed",
-          "cause": true
-        }
-      }
-    },
-    "kubernetes.watch.recovered": {
-      "level": "INFO",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "component": "string",
-        "kubernetes.resource": "string",
-        "operation": "string",
-        "outcome": "string",
-        "recovery.event": "string",
-        "recovery.resource": "string"
-      }
-    },
     "queue.notification_listener.disconnected": {
       "level": "WARN",
       "log_type": "app",
@@ -297,48 +233,9 @@
         "error.message_safe": "string",
         "event.kind": "string",
         "job.id": "string",
-        "kubernetes.uid": "string",
         "outcome": "string",
-        "reason": "string",
         "retryable": "boolean",
-        "runtime.load.active_sessions": "integer",
-        "runtime.load.memory_ratio": "number",
-        "runtime.load.session_capacity": "integer",
-        "runtime.placement.candidate.1.kubernetes.uid": "string",
-        "runtime.placement.candidate.1.reason": "string",
-        "runtime.placement.candidate.1.runtime.load.active_sessions": "string",
-        "runtime.placement.candidate.1.runtime.load.memory_limit_bytes": "integer",
-        "runtime.placement.candidate.1.runtime.load.memory_ratio": "string",
-        "runtime.placement.candidate.1.runtime.load.memory_usage_bytes": "integer",
-        "runtime.placement.candidate.1.runtime.load.session_capacity": "string",
-        "runtime.placement.candidate.1.runtime.process.id": "string",
-        "runtime.placement.candidate.2.kubernetes.uid": "string",
-        "runtime.placement.candidate.2.reason": "string",
-        "runtime.placement.candidate.2.runtime.load.active_sessions": "string",
-        "runtime.placement.candidate.2.runtime.load.memory_limit_bytes": "integer",
-        "runtime.placement.candidate.2.runtime.load.memory_ratio": "string",
-        "runtime.placement.candidate.2.runtime.load.memory_usage_bytes": "integer",
-        "runtime.placement.candidate.2.runtime.load.session_capacity": "string",
-        "runtime.placement.candidate.2.runtime.process.id": "string",
-        "runtime.placement.candidate.3.kubernetes.uid": "string",
-        "runtime.placement.candidate.3.reason": "string",
-        "runtime.placement.candidate.3.runtime.load.active_sessions": "string",
-        "runtime.placement.candidate.3.runtime.load.memory_limit_bytes": "integer",
-        "runtime.placement.candidate.3.runtime.load.memory_ratio": "string",
-        "runtime.placement.candidate.3.runtime.load.memory_usage_bytes": "integer",
-        "runtime.placement.candidate.3.runtime.load.session_capacity": "string",
-        "runtime.placement.candidate.3.runtime.process.id": "string",
-        "runtime.placement.candidate.4.kubernetes.uid": "string",
-        "runtime.placement.candidate.4.reason": "string",
-        "runtime.placement.candidate.4.runtime.load.active_sessions": "string",
-        "runtime.placement.candidate.4.runtime.load.memory_limit_bytes": "integer",
-        "runtime.placement.candidate.4.runtime.load.memory_ratio": "string",
-        "runtime.placement.candidate.4.runtime.load.memory_usage_bytes": "integer",
-        "runtime.placement.candidate.4.runtime.load.session_capacity": "string",
-        "runtime.placement.candidate.4.runtime.process.id": "string",
-        "runtime.placement.probes": "integer",
-        "runtime.placement.rounds": "integer",
-        "runtime.placement.sampled_pod_uid": "string",
+        "runtime.id": "string",
         "runtime.process.id": "string",
         "session.id": "string",
         "workspace.id": "string"
@@ -384,11 +281,6 @@
           "message_safe": "operation failed",
           "cause": true
         },
-        "runtime_binding_candidate_unavailable": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
         "runtime_binding_invalid": {
           "class": "runtime_placement",
           "message_safe": "operation failed",
@@ -400,16 +292,6 @@
           "cause": true
         },
         "runtime_binding_unavailable": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_confirmation_failed": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_confirmation_unavailable": {
           "class": "runtime_placement",
           "message_safe": "operation failed",
           "cause": true
@@ -459,112 +341,12 @@
           "message_safe": "operation failed",
           "cause": true
         },
-        "runtime_placement_cancelled": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_capacity_excluded": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_eligible": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_exhausted": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_http_error": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_invalid_metrics": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_invalid_policy": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_more_active_sessions": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_no_candidates": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_not_accepting": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_random_unavailable": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_registry_unavailable": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_response_too_large": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_selected": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_tie_lost": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_timeout": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_placement_transport_error": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
         "runtime_placement_unavailable": {
           "class": "runtime_placement",
           "message_safe": "operation failed",
           "cause": true
         },
-        "runtime_placement_visibility_not_ready": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_pod_lost_claim_stale": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
         "runtime_queue_lease_stale": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_reconcile_invariant": {
           "class": "runtime_placement",
           "message_safe": "operation failed",
           "cause": true
@@ -580,16 +362,6 @@
           "cause": true
         },
         "runtime_thread_unavailable": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_visibility_not_ready": {
-          "class": "runtime_placement",
-          "message_safe": "operation failed",
-          "cause": true
-        },
-        "runtime_visibility_unavailable": {
           "class": "runtime_placement",
           "message_safe": "operation failed",
           "cause": true
@@ -614,123 +386,6 @@
           "message_safe": "operation failed",
           "cause": true
         }
-      }
-    },
-    "runtime_pod_loss_detected": {
-      "level": "INFO",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "binding.generation": "integer",
-        "binding.id": "string",
-        "component": "string",
-        "event": "string",
-        "event.kind": "string",
-        "session.id": "string",
-        "visibility.state": "string",
-        "workspace.id": "string"
-      }
-    },
-    "runtime_pod_loss_repair_failed": {
-      "level": "ERROR",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "binding.generation": "integer",
-        "binding.id": "string",
-        "component": "string",
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "event": "string",
-        "event.kind": "string",
-        "session.id": "string",
-        "stage": "string",
-        "workspace.id": "string"
-      },
-      "errors": {
-        "candidate_mutation_failed": {
-          "class": "runtime_pod_loss_repair",
-          "message_safe": "runtime pod-loss candidate repair failed",
-          "cause": true
-        }
-      }
-    },
-    "runtime_pod_loss_repair_run_completed": {
-      "level": "INFO",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "candidate.count": "integer",
-        "component": "string",
-        "duration.ms": "integer",
-        "event": "string",
-        "event.kind": "string",
-        "failed.count": "integer",
-        "outcome": "string",
-        "page.count": "integer",
-        "repaired.count": "integer",
-        "stale.count": "integer"
-      }
-    },
-    "runtime_pod_loss_repair_run_failed": {
-      "level": "ERROR",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "candidate.count": "integer",
-        "component": "string",
-        "duration.ms": "integer",
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "event": "string",
-        "event.kind": "string",
-        "failed.count": "integer",
-        "outcome": "string",
-        "page.count": "integer",
-        "repaired.count": "integer",
-        "stale.count": "integer"
-      },
-      "errors": {
-        "repair_run_failed": {
-          "class": "runtime_pod_loss_repair",
-          "message_safe": "runtime pod-loss repair run completed with failures",
-          "cause": true
-        }
-      }
-    },
-    "runtime_pod_loss_repaired": {
-      "level": "INFO",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "binding.generation": "integer",
-        "binding.id": "string",
-        "component": "string",
-        "duration.ms": "integer",
-        "event": "string",
-        "event.kind": "string",
-        "outcome": "string",
-        "session.id": "string",
-        "workspace.id": "string"
-      }
-    },
-    "runtime_pod_loss_stale": {
-      "level": "INFO",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "binding.generation": "integer",
-        "binding.id": "string",
-        "component": "string",
-        "event": "string",
-        "event.kind": "string",
-        "session.id": "string",
-        "stale.reason": "string",
-        "workspace.id": "string"
       }
     },
     "schema.migration.completed": {
@@ -873,26 +528,9 @@
         "cancelled",
         "timeout"
       ]
-    },
-    "runtime_placement_probe": {
-      "long": false,
-      "errors": [
-        "cancelled",
-        "timeout"
-      ]
     }
   },
   "metrics": {
-    "jobrunner_placement_rejected_total": {
-      "type": "counter",
-      "audience": "operators",
-      "labels": {
-        "cause": [
-          "no_candidates",
-          "exhausted"
-        ]
-      }
-    },
     "jobrunner_slots_in_progress": {
       "type": "gauge",
       "audience": "operators",
@@ -902,40 +540,6 @@
       "type": "gauge",
       "audience": "operators",
       "labels": {}
-    },
-    "runtime_placement_probe_total": {
-      "type": "counter",
-      "audience": "operators",
-      "labels": {
-        "outcome": [
-          "eligible",
-          "registry_unavailable",
-          "timeout",
-          "cancelled",
-          "transport_error",
-          "http_error",
-          "invalid_metrics",
-          "not_accepting",
-          "capacity_excluded",
-          "response_too_large"
-        ]
-      }
-    },
-    "runtime_placement_total": {
-      "type": "counter",
-      "audience": "operators",
-      "labels": {
-        "outcome": [
-          "selected",
-          "exhausted",
-          "no_candidates",
-          "visibility_not_ready",
-          "timeout",
-          "cancelled",
-          "invalid_policy",
-          "random_unavailable"
-        ]
-      }
     }
   },
   "spans": {

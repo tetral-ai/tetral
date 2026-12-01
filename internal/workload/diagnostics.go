@@ -303,7 +303,7 @@ func (s *diagnosticState) emit(writer diagnosticWriter, level slog.Level, fields
 	now := s.clock()
 	if recovered, ok := fields["recovery.event"].(string); ok {
 		for key, window := range s.windows {
-			if window.sample["event"] == recovered && (fields["recovery.resource"] == nil || window.sample["kubernetes.resource"] == fields["recovery.resource"]) {
+			if window.sample["event"] == recovered {
 				s.summary(writer, window)
 				delete(s.windows, key)
 			}
@@ -318,10 +318,7 @@ func (s *diagnosticState) emit(writer diagnosticWriter, level slog.Level, fields
 	if reason == "" {
 		reason, _ = fields["reason"].(string)
 	}
-	resource, _ := fields["kubernetes.resource"].(string)
-	if resource != "pods" && resource != "endpointslices" {
-		resource = ""
-	}
+	resource := ""
 	if event == "pressure.rejecting_started" || event == "pressure.rejecting_ended" {
 		point, _ := fields["pressure.point"].(string)
 		cause, _ := fields["pressure.cause"].(string)
@@ -346,7 +343,7 @@ func (s *diagnosticState) emit(writer diagnosticWriter, level slog.Level, fields
 			return
 		}
 		sample := map[string]any{}
-		for _, key := range []string{"event", "reason", "level", "service.name", "service.version", "deployment.environment", "service.instance.id", "process.pid", "workspace.id", "session.id", "thread.id", "request.id", "operation.id", "kubernetes.resource", "kubernetes.status", "error.class", "error.code", "error.message_safe", "error.message", "phase", "component", "auth.stage", "auth.operation", "auth.result", "auth.identity.kind", "auth.rule.revision", "auth.identity.revision", "auth.grant.revision"} {
+		for _, key := range []string{"event", "reason", "level", "service.name", "service.version", "deployment.environment", "service.instance.id", "process.pid", "workspace.id", "session.id", "thread.id", "request.id", "operation.id", "error.class", "error.code", "error.message_safe", "error.message", "phase", "component", "auth.stage", "auth.operation", "auth.result", "auth.identity.kind", "auth.rule.revision", "auth.identity.revision", "auth.grant.revision"} {
 			if v, ok := fields[key]; ok {
 				sample[key] = v
 			}

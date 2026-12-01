@@ -12,7 +12,6 @@ const (
 	StateAbsent            State = "absent"
 	StateReserved          State = "reserved"
 	StateCandidate         State = "candidate"
-	StateRehearsed         State = "rehearsed"
 	StateAuthorized        State = "authorized"
 	StatePartiallyPromoted State = "partially_promoted"
 	StateReleased          State = "released"
@@ -28,8 +27,6 @@ type GitHubRelease struct {
 type FinalReferences struct {
 	GitHubRelease       *GitHubRelease    `json:"github_release,omitempty"`
 	Images              map[string]string `json:"images,omitempty"`
-	ChartManifest       string            `json:"chart_manifest,omitempty"`
-	ChartPackageDigest  string            `json:"chart_package_digest,omitempty"`
 	GitTagCommit        string            `json:"git_tag_commit,omitempty"`
 	GitHubReleaseAssets map[string]string `json:"github_release_assets,omitempty"`
 }
@@ -38,8 +35,6 @@ type Facts struct {
 	Reservation         *Reservation       `json:"reservation,omitempty"`
 	Candidate           *CandidateManifest `json:"candidate,omitempty"`
 	CandidateDigest     string             `json:"candidate_digest,omitempty"`
-	Rehearsal           *RehearsalEvidence `json:"rehearsal,omitempty"`
-	RehearsalDigest     string             `json:"rehearsal_digest,omitempty"`
 	Authorization       *Authorization     `json:"authorization,omitempty"`
 	AuthorizationDigest string             `json:"authorization_digest,omitempty"`
 	Disposition         *Disposition       `json:"disposition,omitempty"`
@@ -51,7 +46,7 @@ func Reconstruct(facts Facts, now time.Time) (State, error) {
 		if facts.Disposition.Schema != DispositionSchema || facts.Disposition.RecordedAt.IsZero() || !digestPattern.MatchString(facts.Disposition.CandidateDigest) {
 			return "", fmt.Errorf("release disposition is invalid")
 		}
-		if facts.Rehearsal != nil || facts.Authorization != nil || hasFinalReferences(facts.Final) {
+		if facts.Authorization != nil || hasFinalReferences(facts.Final) {
 			return "", fmt.Errorf("release disposition conflicts with later release facts")
 		}
 		if facts.Candidate == nil || facts.CandidateDigest != facts.Disposition.CandidateDigest || facts.Candidate.Version != facts.Disposition.Version {
@@ -67,7 +62,7 @@ func Reconstruct(facts Facts, now time.Time) (State, error) {
 		}
 	}
 	if facts.Reservation == nil {
-		if facts.Candidate != nil || facts.Rehearsal != nil || facts.Authorization != nil || hasFinalReferences(facts.Final) {
+		if facts.Candidate != nil || facts.Authorization != nil || hasFinalReferences(facts.Final) {
 			return "", fmt.Errorf("release facts exist without a reservation")
 		}
 		return StateAbsent, nil
@@ -76,7 +71,7 @@ func Reconstruct(facts Facts, now time.Time) (State, error) {
 		return "", err
 	}
 	if facts.Candidate == nil {
-		if facts.Rehearsal != nil || facts.Authorization != nil || hasFinalReferences(facts.Final) {
+		if facts.Authorization != nil || hasFinalReferences(facts.Final) {
 			return "", fmt.Errorf("release facts exist without a candidate")
 		}
 		return StateReserved, nil
@@ -87,24 +82,11 @@ func Reconstruct(facts Facts, now time.Time) (State, error) {
 	if facts.Candidate.Version != facts.Reservation.Version || facts.Candidate.SourceCommit != facts.Reservation.SourceCommit || !digestPattern.MatchString(facts.CandidateDigest) {
 		return "", fmt.Errorf("candidate differs from its reservation")
 	}
-	if facts.Rehearsal == nil {
-		if facts.Authorization != nil || hasFinalReferences(facts.Final) {
-			return "", fmt.Errorf("release facts exist without rehearsal evidence")
-		}
-		return StateCandidate, nil
-	}
-	rehearsalDecisionTime := now
-	if facts.Authorization != nil {
-		rehearsalDecisionTime = facts.Authorization.AuthorizedAt
-	}
-	if err := ValidateRehearsal(*facts.Candidate, facts.CandidateDigest, *facts.Rehearsal, rehearsalDecisionTime); err != nil || !digestPattern.MatchString(facts.RehearsalDigest) {
-		return "", fmt.Errorf("rehearsal evidence is invalid")
-	}
 	if facts.Authorization == nil {
 		if hasFinalReferences(facts.Final) {
 			return "", fmt.Errorf("release references exist without authorization")
 		}
-		return StateRehearsed, nil
+		return StateCandidate, nil
 	}
 	if err := validateAuthorization(facts); err != nil {
 		return "", err
@@ -157,7 +139,7 @@ func validateReservation(reservation Reservation) error {
 
 func validateAuthorization(facts Facts) error {
 	authorization := facts.Authorization
-	if authorization.Schema != AuthorizationSchema || authorization.Version != facts.Candidate.Version || authorization.SourceCommit != facts.Candidate.SourceCommit || authorization.CandidateDigest != facts.CandidateDigest || authorization.EvidenceDigest != facts.RehearsalDigest || authorization.WorkflowRunID < 1 || authorization.WorkflowRunAttempt < 1 || authorization.DeploymentID < 1 || authorization.AuthorizedAt.IsZero() || !digestPattern.MatchString(facts.AuthorizationDigest) {
+	if authorization.Schema != AuthorizationSchema || authorization.Version != facts.Candidate.Version || authorization.SourceCommit != facts.Candidate.SourceCommit || authorization.CandidateDigest != facts.CandidateDigest || authorization.WorkflowRunID < 1 || authorization.WorkflowRunAttempt < 1 || authorization.DeploymentID < 1 || authorization.AuthorizedAt.IsZero() || !digestPattern.MatchString(facts.AuthorizationDigest) {
 		return fmt.Errorf("release authorization is invalid")
 	}
 	return nil
@@ -165,19 +147,10 @@ func validateAuthorization(facts Facts) error {
 
 func validateFinalReferences(facts Facts) (bool, int, error) {
 	count := 0
-	if facts.Final.ChartManifest == "" && facts.Final.ChartPackageDigest != "" {
-		return false, 0, fmt.Errorf("final Chart package exists without a Chart manifest")
-	}
 	for name, digest := range facts.Final.Images {
 		expected, ok := facts.Candidate.Images[name]
 		if !ok || digest != expected.TopLevelDigest {
 			return false, 0, fmt.Errorf("final image %q conflicts with the candidate", name)
-		}
-		count++
-	}
-	if facts.Final.ChartManifest != "" {
-		if !digestPattern.MatchString(facts.Final.ChartManifest) || facts.Final.ChartPackageDigest != facts.Candidate.Chart.PackageDigest {
-			return false, 0, fmt.Errorf("final Chart manifest digest is invalid")
 		}
 		count++
 	}
@@ -199,17 +172,12 @@ func validateFinalReferences(facts Facts) (bool, int, error) {
 		if err != nil {
 			return false, 0, err
 		}
-		evidencePayloadDigest, err := ContentDigest(facts.Rehearsal)
-		if err != nil {
-			return false, 0, err
-		}
 		authorizationPayloadDigest, err := ContentDigest(facts.Authorization)
 		if err != nil {
 			return false, 0, err
 		}
 		expectedAssets := map[string]string{
 			"candidate.json":     candidatePayloadDigest,
-			"evidence.json":      evidencePayloadDigest,
 			"authorization.json": authorizationPayloadDigest,
 		}
 		if len(facts.Final.GitHubReleaseAssets) > len(expectedAssets) {
@@ -222,10 +190,10 @@ func validateFinalReferences(facts Facts) (bool, int, error) {
 		}
 		releaseAssetsComplete = len(facts.Final.GitHubReleaseAssets) == len(expectedAssets)
 	}
-	want := len(facts.Candidate.Images) + 3
+	want := len(facts.Candidate.Images) + 2
 	return count == want && releaseAssetsComplete && facts.Final.GitHubRelease != nil && !facts.Final.GitHubRelease.Draft, count, nil
 }
 
 func hasFinalReferences(references FinalReferences) bool {
-	return references.GitHubRelease != nil || len(references.Images) > 0 || references.ChartManifest != "" || references.ChartPackageDigest != "" || references.GitTagCommit != "" || len(references.GitHubReleaseAssets) > 0
+	return references.GitHubRelease != nil || len(references.Images) > 0 || references.GitTagCommit != "" || len(references.GitHubReleaseAssets) > 0
 }

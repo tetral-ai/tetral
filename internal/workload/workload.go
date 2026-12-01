@@ -635,7 +635,6 @@ func ForbiddenImportPrefixes() []string {
 
 		"github.com/tetral-ai/tetral/services/event-stream",
 		"github.com/tetral-ai/tetral/internal/internalgrpc",
-		"github.com/tetral-ai/tetral/internal/kubernetes",
 		"github.com/tetral-ai/tetral/internal/tetralapi",
 		"github.com/tetral-ai/tetral/services/bridge",
 

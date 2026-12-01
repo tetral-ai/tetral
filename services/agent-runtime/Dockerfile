@@ -2,7 +2,7 @@ FROM docker.io/library/rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e25903
 
 WORKDIR /app/services/agent-runtime
 COPY services/agent-runtime/Cargo.toml services/agent-runtime/Cargo.lock ./
-COPY services/agent-runtime/bridge-method-policy.json services/agent-runtime/observability.json services/agent-runtime/routing-proxy.json ./
+COPY services/agent-runtime/bridge-method-policy.json services/agent-runtime/observability.json ./
 COPY services/agent-runtime/crates ./crates
 COPY internal/rs-observability /app/internal/rs-observability
 COPY internal/ts-observability/src/fields.json /app/internal/ts-observability/src/fields.json

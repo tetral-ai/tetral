@@ -42,7 +42,6 @@ lint:
 
 vulncheck:
 	"$$(go tool -n govulncheck)" ./...
-	python3 scripts/check-envoy-secret-helper.py
 
 run: run-api
 

@@ -146,9 +146,6 @@ func classifyError(err error) errorClassification {
 	var authPkgAuthenticationError *authErrors.AuthenticationError
 	var authPkgValidationError *authErrors.ValidationError
 	var authPkgNotFoundError *authErrors.NotFoundError
-	var authPkgWeakBootstrapError *authErrors.WeakBootstrapKeyError
-
-	var workspaceNotFound *workspaceErrors.NotFoundError
 
 	var instanceIdempotencyConflict *instanceErrors.IdempotencyConflictError
 	var instanceCredentialLimit *instanceErrors.CredentialLimitError
@@ -192,8 +189,6 @@ func classifyError(err error) errorClassification {
 		return classified(http.StatusNotFound, "not_found_error", sessionEventNotFound.Message)
 	case errors.As(err, &authPkgNotFoundError):
 		return classified(http.StatusNotFound, "not_found_error", authPkgNotFoundError.Message)
-	case errors.As(err, &workspaceNotFound):
-		return classified(http.StatusNotFound, "not_found_error", workspaceNotFound.Message)
 	case errors.As(err, &sessionPermission):
 		return classified(http.StatusForbidden, "permission_error", sessionPermission.Message)
 	case errors.As(err, &validation):
@@ -204,8 +199,6 @@ func classifyError(err error) errorClassification {
 		return classified(http.StatusBadRequest, "invalid_request_error", sessionEventValidation.Message)
 	case errors.As(err, &authPkgValidationError):
 		return classified(http.StatusBadRequest, "invalid_request_error", authPkgValidationError.Message)
-	case errors.As(err, &authPkgWeakBootstrapError):
-		return classified(http.StatusInternalServerError, "api_error", "internal error")
 	case errors.As(err, &conflict):
 		return classified(http.StatusConflict, "conflict_error", conflict.Message)
 	case errors.As(err, &sessionConflict):

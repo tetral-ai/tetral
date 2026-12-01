@@ -27,10 +27,6 @@ func main() {
 		}
 	case "validate-candidate":
 		err = validateCandidate(os.Args[2:])
-	case "record-rehearsal":
-		err = recordRehearsal(os.Args[2:])
-	case "validate-rehearsal":
-		err = validateRehearsal(os.Args[2:])
 	case "validate-authorization":
 		err = validateAuthorization(os.Args[2:])
 	case "artifact":
@@ -82,72 +78,10 @@ func validateCandidate(arguments []string) error {
 	return writeJSON(os.Stdout, candidate)
 }
 
-func validateRehearsal(arguments []string) error {
-	flags := flag.NewFlagSet("validate-rehearsal", flag.ContinueOnError)
-	candidatePath := flags.String("candidate", "", "candidate JSON")
-	candidateDigest := flags.String("candidate-digest", "", "Candidate Manifest digest")
-	evidencePath := flags.String("evidence", "", "rehearsal evidence JSON")
-	nowValue := flags.String("now", "", "RFC3339 decision time")
-	if err := flags.Parse(arguments); err != nil {
-		return err
-	}
-	var candidate releasecontract.CandidateManifest
-	var evidence releasecontract.RehearsalEvidence
-	if err := readJSON(*candidatePath, &candidate); err != nil {
-		return err
-	}
-	if err := readJSON(*evidencePath, &evidence); err != nil {
-		return err
-	}
-	now, err := parseTime(*nowValue)
-	if err != nil {
-		return err
-	}
-	return releasecontract.ValidateRehearsal(candidate, *candidateDigest, evidence, now)
-}
-
-func recordRehearsal(arguments []string) error {
-	flags := flag.NewFlagSet("record-rehearsal", flag.ContinueOnError)
-	candidatePath := flags.String("candidate", "", "candidate JSON")
-	candidateDigest := flags.String("candidate-digest", "", "Candidate Manifest digest")
-	reportPath := flags.String("report", "", "sanitized rehearsal report JSON")
-	reportDigest := flags.String("report-digest", "", "Rehearsal Report OCI manifest digest")
-	runID := flags.Int64("workflow-run-id", 0, "protected workflow run ID")
-	attempt := flags.Int("workflow-run-attempt", 0, "protected workflow attempt")
-	deploymentID := flags.Int64("deployment-id", 0, "protected deployment ID")
-	nowValue := flags.String("now", "", "RFC3339 recording time")
-	if err := flags.Parse(arguments); err != nil {
-		return err
-	}
-	var candidate releasecontract.CandidateManifest
-	if err := readJSON(*candidatePath, &candidate); err != nil {
-		return err
-	}
-	body, err := os.ReadFile(*reportPath)
-	if err != nil {
-		return fmt.Errorf("cannot read rehearsal report")
-	}
-	report, err := releasecontract.DecodeRehearsalReport(body)
-	if err != nil {
-		return err
-	}
-	now, err := parseTime(*nowValue)
-	if err != nil {
-		return err
-	}
-	evidence, err := releasecontract.RecordRehearsal(candidate, *candidateDigest, report, *reportDigest,
-		releasecontract.RehearsalRecording{WorkflowRunID: *runID, WorkflowRunAttempt: *attempt, DeploymentID: *deploymentID, RecordedAt: now})
-	if err != nil {
-		return err
-	}
-	return writeJSON(os.Stdout, evidence)
-}
-
 func validateAuthorization(arguments []string) error {
 	flags := flag.NewFlagSet("validate-authorization", flag.ContinueOnError)
 	candidatePath := flags.String("candidate", "", "candidate JSON")
 	candidateDigest := flags.String("candidate-digest", "", "Candidate Manifest digest")
-	evidenceDigest := flags.String("evidence-digest", "", "Rehearsal Evidence digest")
 	authorizationPath := flags.String("authorization", "", "authorization JSON")
 	if err := flags.Parse(arguments); err != nil {
 		return err
@@ -160,12 +94,12 @@ func validateAuthorization(arguments []string) error {
 	if err := readJSON(*authorizationPath, &authorization); err != nil {
 		return err
 	}
-	return releasecontract.ValidateAuthorization(candidate, *candidateDigest, *evidenceDigest, authorization)
+	return releasecontract.ValidateAuthorization(candidate, *candidateDigest, authorization)
 }
 
 func buildArtifact(arguments []string) error {
 	flags := flag.NewFlagSet("artifact", flag.ContinueOnError)
-	kind := flags.String("kind", "", "reservation, candidate, rehearsal, rehearsal-report, authorization, disposition, or helm-candidate")
+	kind := flags.String("kind", "", "reservation, candidate, authorization or disposition")
 	input := flags.String("input", "", "canonical layer bytes")
 	output := flags.String("output", "", "output directory")
 	if err := flags.Parse(arguments); err != nil {
@@ -179,29 +113,13 @@ func buildArtifact(arguments []string) error {
 	if err != nil {
 		return err
 	}
-	if *kind == "rehearsal-report" {
-		report, err := releasecontract.DecodeRehearsalReport(body)
-		if err != nil {
-			return err
-		}
-		// Validate the report before accepting it as a publishable artifact.
-		if err := releasecontract.ValidateRehearsalReport(report, report.FinishedAt); err != nil {
-			return err
-		}
-		body, err = releasecontract.CanonicalJSON(report)
-		if err != nil {
-			return err
-		}
+	var value any
+	if err := json.Unmarshal(body, &value); err != nil {
+		return fmt.Errorf("decode JSON artifact layer: %w", err)
 	}
-	if *kind != "helm-candidate" {
-		var value any
-		if err := json.Unmarshal(body, &value); err != nil {
-			return fmt.Errorf("decode JSON artifact layer: %w", err)
-		}
-		body, err = releasecontract.CanonicalJSON(value)
-		if err != nil {
-			return err
-		}
+	body, err = releasecontract.CanonicalJSON(value)
+	if err != nil {
+		return err
 	}
 	artifact, err := releasecontract.BuildOCIArtifact(artifactType, layerType, body)
 	if err != nil {
@@ -224,7 +142,7 @@ func buildArtifact(arguments []string) error {
 
 func validateLayout(arguments []string) error {
 	flags := flag.NewFlagSet("validate-layout", flag.ContinueOnError)
-	kind := flags.String("kind", "", "reservation, candidate, rehearsal, rehearsal-report, authorization, disposition, or helm-candidate")
+	kind := flags.String("kind", "", "reservation, candidate, authorization or disposition")
 	root := flags.String("root", "", "OCI layout root")
 	output := flags.String("output-layer", "", "validated layer output")
 	if err := flags.Parse(arguments); err != nil {
@@ -241,10 +159,8 @@ func validateLayout(arguments []string) error {
 	if err := releasecontract.ValidateOCIArtifact(artifact, artifactType, layerType); err != nil {
 		return err
 	}
-	if *kind != "helm-candidate" {
-		if err := releasecontract.ValidateCanonicalJSONLayer(artifact); err != nil {
-			return err
-		}
+	if err := releasecontract.ValidateCanonicalJSONLayer(artifact); err != nil {
+		return err
 	}
 	if *output == "" {
 		return fmt.Errorf("validated layer output is required")
@@ -364,16 +280,10 @@ func artifactMedia(kind string) (string, string, error) {
 		return releasecontract.ReservationType, releasecontract.ReservationType, nil
 	case "candidate":
 		return releasecontract.CandidateType, releasecontract.CandidateType, nil
-	case "rehearsal-report":
-		return releasecontract.RehearsalReportType, releasecontract.RehearsalReportType, nil
-	case "rehearsal":
-		return releasecontract.RehearsalType, releasecontract.RehearsalType, nil
 	case "authorization":
 		return releasecontract.AuthorizationType, releasecontract.AuthorizationType, nil
 	case "disposition":
 		return releasecontract.DispositionType, releasecontract.DispositionType, nil
-	case "helm-candidate":
-		return releasecontract.HelmCandidateType, releasecontract.HelmChartLayerType, nil
 	default:
 		return "", "", fmt.Errorf("unknown OCI artifact kind %q", kind)
 	}
@@ -383,7 +293,7 @@ func readJSON(path string, destination any) error {
 	if path == "" {
 		return fmt.Errorf("input path is required")
 	}
-	body, err := os.ReadFile(path) //nolint:gosec // Operator-selected CLI input is the command's explicit contract.
+	body, err := os.ReadFile(path) //nolint:gosec
 	if err != nil {
 		return err
 	}

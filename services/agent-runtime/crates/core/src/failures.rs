@@ -1,5 +1,3 @@
-use tetral_observability::Cause;
-
 use crate::grpc_code::GrpcCode;
 use crate::session_config::ConfigParseFailure;
 
@@ -33,12 +31,6 @@ pub enum RuntimeFailure {
     BridgeCall(GrpcCode),
     #[error("Bridge answered with a message that has no outcome")]
     MalformedBridgeAnswer,
-    #[error("the routing proxy did not report ready")]
-    RoutingProxyNotReady(Cause),
-    #[error("the outbound service-account token cannot be read")]
-    OutboundTokenUnreadable(Cause),
-    #[error("the token review could not be made")]
-    TokenReviewUnavailable(Cause),
     #[error("Bridge no longer holds the thread's binding for this process")]
     CustodyLost,
     #[error("the session config does not parse")]
@@ -167,12 +159,6 @@ impl SessionEventWriterError {
                 SessionEventWriterError::of_malformed_answer()
             }
             RuntimeFailure::CustodyLost => SessionEventWriterError::of_superseded_write(),
-            RuntimeFailure::RoutingProxyNotReady(_)
-            | RuntimeFailure::OutboundTokenUnreadable(_)
-            | RuntimeFailure::TokenReviewUnavailable(_) => SessionEventWriterError {
-                code: WriterErrorCode::Unavailable,
-                retryable: false,
-            },
         }
     }
 
@@ -189,9 +175,6 @@ impl RuntimeFailure {
         match self {
             RuntimeFailure::BridgeCall(code) => code.error_code(),
             RuntimeFailure::MalformedBridgeAnswer => "schema_mismatch",
-            RuntimeFailure::RoutingProxyNotReady(_) => "routing_proxy_not_ready",
-            RuntimeFailure::OutboundTokenUnreadable(_) => "outbound_token_unreadable",
-            RuntimeFailure::TokenReviewUnavailable(_) => "token_review_unavailable",
             RuntimeFailure::CustodyLost => "custody_lost",
             RuntimeFailure::ConfigInvalid(_) => "config_invalid",
         }

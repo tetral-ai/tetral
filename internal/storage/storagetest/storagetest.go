@@ -1,14 +1,3 @@
-// Package storagetest provisions isolated PostgreSQL databases for Engine
-// tests. Ordinary tests clone one immutable, schema-checksum-bound template;
-// migration tests receive an empty database. Every clone has a unique login,
-// private CONNECT capability, bounded cleanup, and runtime/admin pools derived
-// from the same in-memory clone handle.
-//
-// Clones share one server: pg_locks and pg_stat_activity list every clone's
-// backends, and clones reuse the same relation OIDs and advisory lock keys. A
-// test that polls for a lock wait must therefore match its own database
-// (datname = current_database() or that database's oid) or start from a known
-// PID (pid = $1, or pg_blocking_pids from it).
 package storagetest
 
 import (
@@ -56,15 +45,14 @@ const (
 	cloneRoleFlags    = "LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION NOINHERIT"
 	testSeedStatement = "INSERT INTO workspaces (id, type, name, created_at) VALUES ($1, 'workspace', $2, $3) ON CONFLICT (id) DO NOTHING"
 
-	templateAdvisoryLockKey int64 = 0x7465_7472_616c_5450 // "tetralTP"
-	registryAdvisoryLockKey int64 = 0x7465_7472_616c_5247 // "tetralRG"
+	templateAdvisoryLockKey int64 = 0x7465_7472_616c_5450
+	registryAdvisoryLockKey int64 = 0x7465_7472_616c_5247
 )
 
 type baselineInputs struct {
 	helperFormat       string
 	schemaChecksum     string
 	postgresqlContract string
-	roleContract       string
 	seed               string
 	cloneRole          string
 	cloneGrants        string
@@ -136,32 +124,23 @@ type provisionedDatabase struct {
 	cleanup func() error
 }
 
-// NewPostgreSQLDB returns a runtime-role pool for one private database cloned
-// from the immutable Engine test template. The role is LOGIN, NOSUPERUSER, and
-// NOBYPASSRLS, so FORCE-RLS tests exercise the production security posture.
 func NewPostgreSQLDB(t testing.TB) *sql.DB {
 	t.Helper()
 	runtime, _ := newPostgreSQLDBPair(t, false)
 	return runtime
 }
 
-// NewPostgreSQLDBWithAdmin returns runtime and migration-owner pools for the
-// same private clone. The admin pool exists only for setup that must cross RLS.
 func NewPostgreSQLDBWithAdmin(t testing.TB) (runtime, admin *sql.DB) {
 	t.Helper()
 	return newPostgreSQLDBPair(t, true)
 }
 
-// NewPostgreSQLAdminDB returns the admin pool for one initialized clone.
 func NewPostgreSQLAdminDB(t testing.TB) *sql.DB {
 	t.Helper()
 	_, admin := newPostgreSQLDBPair(t, true)
 	return admin
 }
 
-// PrepareTemplate initializes the same immutable template used by ordinary
-// tests and returns its content digest. Repository test infrastructure calls it
-// once before package execution so template setup has its own measured phase.
 func PrepareTemplate(ctx context.Context, controlDSN string) (string, error) {
 	config, err := pgx.ParseConfig(controlDSN)
 	if err != nil {
@@ -176,18 +155,12 @@ func PrepareTemplate(ctx context.Context, controlDSN string) (string, error) {
 	return digest, err
 }
 
-// NewEmptyPostgreSQLAdminDB creates an independent empty database. Migration
-// tests intentionally bypass template reuse so they exercise the production
-// migrator from the exact pre-migration state they declare.
 func NewEmptyPostgreSQLAdminDB(t testing.TB) *sql.DB {
 	t.Helper()
 	_, admin := newPostgreSQLDBPairWithInitialization(t, true, false)
 	return admin
 }
 
-// OpenRuntimeRoleDBWithTracer derives a secondary runtime pool from source's
-// clone handle. It never reparses the cluster-control DSN, so database, role,
-// credential, and connection identity cannot drift from the owning clone.
 func OpenRuntimeRoleDBWithTracer(t testing.TB, source *sql.DB, tracer pgx.QueryTracer) *sql.DB {
 	t.Helper()
 	handleMu.RLock()
@@ -208,9 +181,6 @@ func OpenRuntimeRoleDBWithTracer(t testing.TB, source *sql.DB, tracer pgx.QueryT
 	return db
 }
 
-// RuntimeDatabaseURL returns the runtime credential derived from source's
-// clone handle for a test-owned child process. Callers must pass it only through
-// the child environment; it is never a diagnostic or result-artifact value.
 func RuntimeDatabaseURL(t testing.TB, source *sql.DB) string {
 	t.Helper()
 	handleMu.RLock()
@@ -223,10 +193,6 @@ func RuntimeDatabaseURL(t testing.TB, source *sql.DB) string {
 	return handle.runtimeURL
 }
 
-// AdminDatabaseURL returns the migration-capable credential from source's
-// clone handle for a test-owned child process. It is intentionally separate
-// from RuntimeDatabaseURL so compositions cannot accidentally promote a
-// serving-role connection into a schema-owner connection.
 func AdminDatabaseURL(t testing.TB, source *sql.DB) string {
 	t.Helper()
 	handleMu.RLock()
@@ -270,8 +236,6 @@ func newPostgreSQLDBPairWithInitialization(t testing.TB, withAdmin, initialize b
 	return provisioned.runtime, provisioned.admin
 }
 
-// openIsolatedPostgreSQLDB remains a narrow error-returning entry point for
-// helper contract tests. Ordinary production tests use NewPostgreSQLDB.
 func openIsolatedPostgreSQLDB(ctx context.Context) (*sql.DB, func() error, error) {
 	provisioned, err := provisionDatabase(ctx, true)
 	if err != nil {
@@ -501,10 +465,6 @@ func ensureProcessTemplate(ctx context.Context, controlDB *sql.DB, controlConfig
 	return templateName, templateDigest, templateErr
 }
 
-// CloseRun revokes every database capability registered to one runner-owned
-// run. It is the normal runner teardown owner after package processes have
-// exited or been killed. Direct go test processes continue to use per-test
-// cleanup and expiry-based bootstrap recovery.
 func CloseRun(ctx context.Context, controlDSN, runID string) error {
 	if !safeHexIdentity(runID, 32) {
 		return &DatabaseCleanupError{Stage: "validate_run_identity"}
@@ -666,7 +626,6 @@ func testBaselineDigest(ctx context.Context, db *sql.DB) (string, error) {
 		helperFormat:       helperFormat,
 		schemaChecksum:     storage.PostgreSQLSchemaVersionOneChecksum,
 		postgresqlContract: database.PostgreSQLContractDigest(),
-		roleContract:       database.RoleContractDigest(),
 		seed:               strings.Join([]string{testSeedStatement, string(workspace.DefaultID), testSeedName, testSeedCreatedAt}, "\x00"),
 		cloneRole:          cloneRoleFlags,
 		cloneGrants:        strings.Join(append(cloneDatabaseGrantStatements("$database", "$role", "$comment"), cloneSchemaGrantStatements("$role")...), "\n"),
@@ -679,7 +638,7 @@ func testBaselineDigest(ctx context.Context, db *sql.DB) (string, error) {
 func digestBaselineInputs(inputs baselineInputs) string {
 	seed := strings.Join([]string{
 		inputs.helperFormat, inputs.schemaChecksum, inputs.postgresqlContract,
-		inputs.roleContract, inputs.seed, inputs.cloneRole, inputs.cloneGrants,
+		inputs.seed, inputs.cloneRole, inputs.cloneGrants,
 		inputs.owner, inputs.serverVersion, inputs.provenance,
 	}, "\n")
 	digest := sha256.Sum256([]byte(seed))
@@ -887,7 +846,7 @@ func createCloneRole(ctx context.Context, db *sql.DB, registration cloneRegistra
 }
 
 func createDatabaseClone(ctx context.Context, db *sql.DB, databaseName, templateName string) error {
-	// PostgreSQL does not parameterize identifiers; pgx.Identifier quotes both generated names.
+
 	//nolint:gosec
 	statement := "CREATE DATABASE " + pgx.Identifier{databaseName}.Sanitize()
 	if templateName != "" {
@@ -1013,16 +972,7 @@ func cleanupRegisteredClone(ctx context.Context, db cleanupExecutor, registratio
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1), EXISTS(SELECT 1 FROM pg_roles WHERE rolname=$2)", databaseName, roleName).Scan(&databaseExists, &roleExists); err != nil {
 		return &DatabaseCleanupError{Database: databaseName, Stage: "inspect_resources"}
 	}
-	workloadRoles, err := registeredWorkloadRoles(ctx, db, registration)
-	if err != nil {
-		return &DatabaseCleanupError{Database: databaseName, Stage: "verify_workload_roles"}
-	}
 	var statements []struct{ stage, sql string }
-	for _, role := range workloadRoles {
-		if role.exists {
-			statements = append(statements, struct{ stage, sql string }{"revoke_workload_login", "ALTER ROLE " + pgx.Identifier{role.Name}.Sanitize() + " NOLOGIN"})
-		}
-	}
 	if roleExists {
 		statements = append(statements, struct{ stage, sql string }{"revoke_login", "ALTER ROLE " + roleName + " NOLOGIN"})
 	}
@@ -1038,9 +988,6 @@ func cleanupRegisteredClone(ctx context.Context, db cleanupExecutor, registratio
 	}
 	if roleExists {
 		statements = append(statements, struct{ stage, sql string }{"drop_role", "DROP ROLE " + roleName})
-	}
-	for _, role := range workloadRoles {
-		statements = append(statements, struct{ stage, sql string }{"drop_workload_role", "DROP ROLE IF EXISTS " + pgx.Identifier{role.Name}.Sanitize()})
 	}
 	var cleanupErr error
 	for _, item := range statements {
@@ -1078,14 +1025,7 @@ func cloneCleanupAuthorized(ctx context.Context, db cleanupExecutor, registratio
 		return false, err
 	}
 
-	workloadRoles, err := registeredWorkloadRoles(ctx, db, registration)
-	if err != nil {
-		return false, err
-	}
 	allowedRoles := []string{registration.role}
-	for _, role := range workloadRoles {
-		allowedRoles = append(allowedRoles, role.Name)
-	}
 	originalPhase := strings.TrimPrefix(registration.phase, cloneCleanupPrefix)
 	cleanupStarted := originalPhase != registration.phase
 	if originalPhase != clonePhaseReserved && originalPhase != clonePhaseRole && originalPhase != clonePhaseDatabase && originalPhase != clonePhaseReady {
@@ -1258,10 +1198,6 @@ func (e *MalformedTestDSNError) Error() string {
 	return fmt.Sprintf("storagetest: %s is malformed; raw error suppressed", e.EnvVarName)
 }
 
-// Stage identifies the failed owning operation; diagnostic scalars describe
-// the observed caller context and native failure independently. Native errors,
-// SQL text and connection details are never retained. Classification does not
-// change the fail-closed heartbeat or cleanup policy and its existing budgets.
 type DatabaseSetupError struct {
 	Stage      string
 	Database   string
@@ -1365,8 +1301,7 @@ func validDatabaseSQLState(value string) bool {
 }
 
 func (d databaseFailure) suffix() string {
-	// A literal error with no diagnostic retains its existing public formatting.
-	// Recheck every projected scalar so a future caller cannot emit arbitrary data.
+
 	if !databaseFailureOperationAllowed(d.operation) {
 		return ""
 	}

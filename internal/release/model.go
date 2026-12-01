@@ -1,6 +1,3 @@
-// Package release owns immutable release identities and transitions. It does
-// not publish artifacts; workflows adapt validated records to Git, GitHub, and
-// OCI registries after the protected release boundary authorizes a transition.
 package release
 
 import (
@@ -18,7 +15,6 @@ import (
 const (
 	ReservationSchema   = "tetral.release-reservation/v1"
 	CandidateSchema     = "tetral.release-candidate/v1"
-	RehearsalSchema     = "tetral.rehearsal-evidence/v1"
 	AuthorizationSchema = "tetral.release-authorization/v1"
 	DispositionSchema   = "tetral.release-disposition/v1"
 	PlatformLinuxAMD64  = "linux/amd64"
@@ -62,14 +58,6 @@ type ImageIdentity struct {
 	Platform       Platform `json:"platform"`
 }
 
-type ChartIdentity struct {
-	CandidateManifestDigest string `json:"candidate_manifest_digest"`
-	PackageDigest           string `json:"package_sha256"`
-	RenderDigest            string `json:"render_sha256"`
-	ValuesDigest            string `json:"values_sha256"`
-	RenderCommand           string `json:"render_command"`
-}
-
 type BaseIdentity struct {
 	Reference      string   `json:"reference"`
 	TopLevelDigest string   `json:"top_level_digest"`
@@ -90,14 +78,12 @@ type CandidateManifest struct {
 	SourceCommit   string                   `json:"source_commit"`
 	Platform       string                   `json:"platform"`
 	Images         map[string]ImageIdentity `json:"images"`
-	Chart          ChartIdentity            `json:"chart"`
 	SchemaVersion  int                      `json:"database_schema_version"`
 	SchemaChecksum string                   `json:"database_schema_checksum"`
 	Bases          []BaseIdentity           `json:"base_images"`
 	CreatedAt      time.Time                `json:"created_at"`
 }
 
-// DatabaseIdentity is derived from the migration owner at the candidate source.
 type DatabaseIdentity struct {
 	Version  int64  `json:"version"`
 	Checksum string `json:"checksum"`
@@ -118,33 +104,11 @@ func registeredDatabaseIdentity(version int, checksum string) bool {
 	return false
 }
 
-type RehearsalEvidence struct {
-	ReportDigest        string           `json:"report_digest"`
-	Report              *RehearsalReport `json:"report"`
-	Schema              string           `json:"schema"`
-	Version             Version          `json:"version"`
-	SourceCommit        string           `json:"source_commit"`
-	CandidateDigest     string           `json:"candidate_digest"`
-	CaseManifestDigest  string           `json:"case_manifest_digest"`
-	CaseCount           int              `json:"case_count"`
-	LocalEvidenceDigest string           `json:"local_evidence_digest"`
-	ValuesDigest        string           `json:"values_digest"`
-	RenderDigest        string           `json:"render_digest"`
-	Result              string           `json:"result"`
-	WorkflowRunID       int64            `json:"workflow_run_id"`
-	WorkflowRunAttempt  int              `json:"workflow_run_attempt"`
-	DeploymentID        int64            `json:"deployment_id"`
-	StartedAt           time.Time        `json:"started_at"`
-	FinishedAt          time.Time        `json:"finished_at"`
-	RecordedAt          time.Time        `json:"recorded_at"`
-}
-
 type Authorization struct {
 	Schema             string    `json:"schema"`
 	Version            Version   `json:"version"`
 	SourceCommit       string    `json:"source_commit"`
 	CandidateDigest    string    `json:"candidate_digest"`
-	EvidenceDigest     string    `json:"evidence_digest"`
 	WorkflowRunID      int64     `json:"workflow_run_id"`
 	WorkflowRunAttempt int       `json:"workflow_run_attempt"`
 	DeploymentID       int64     `json:"deployment_id"`
@@ -182,9 +146,8 @@ func ValidateCandidate(candidate CandidateManifest) error {
 			return fmt.Errorf("candidate image %q has repository %q", name, image.Repository)
 		}
 	}
-	expectedRenderCommand := "helm template tetral dist/tetral-" + candidate.Version.Artifact + ".tgz -f release-values.json"
-	if len(candidate.Images) != 3 || !digestPattern.MatchString(candidate.Chart.CandidateManifestDigest) || !digestPattern.MatchString(candidate.Chart.PackageDigest) || !digestPattern.MatchString(candidate.Chart.RenderDigest) || !digestPattern.MatchString(candidate.Chart.ValuesDigest) || candidate.Chart.RenderCommand != expectedRenderCommand {
-		return fmt.Errorf("candidate Chart identity is invalid")
+	if len(candidate.Images) != 3 {
+		return fmt.Errorf("candidate has unexpected images")
 	}
 	if len(candidate.Bases) == 0 {
 		return fmt.Errorf("candidate has no base-image identity")
@@ -215,56 +178,14 @@ func isManifestMediaType(value string) bool {
 	return value == OCIManifestMediaType || value == DockerManifestMediaType
 }
 
-func ValidateRehearsal(candidate CandidateManifest, candidateDigest string, evidence RehearsalEvidence, now time.Time) error {
+func ValidateAuthorization(candidate CandidateManifest, candidateDigest string, authorization Authorization) error {
 	if err := ValidateCandidate(candidate); err != nil {
 		return err
 	}
-	if evidence.Schema != RehearsalSchema || evidence.Version != candidate.Version || evidence.SourceCommit != candidate.SourceCommit || evidence.CandidateDigest != candidateDigest {
-		return fmt.Errorf("rehearsal does not identify the candidate")
+	if authorization.Schema != AuthorizationSchema || authorization.Version != candidate.Version || authorization.SourceCommit != candidate.SourceCommit || authorization.CandidateDigest != candidateDigest {
+		return fmt.Errorf("authorization does not identify the candidate")
 	}
-	for _, digest := range []string{candidateDigest, evidence.CaseManifestDigest, evidence.LocalEvidenceDigest, evidence.ValuesDigest, evidence.RenderDigest} {
-		if !digestPattern.MatchString(digest) {
-			return fmt.Errorf("rehearsal contains an invalid digest")
-		}
-	}
-	if evidence.Report == nil {
-		return fmt.Errorf("rehearsal evidence report is missing")
-	}
-	report := *evidence.Report
-	if err := ValidateRehearsalReport(report, now); err != nil {
-		return err
-	}
-	cases := map[string]bool{}
-	for _, step := range report.Plan.Steps {
-		cases[step.CaseID] = true
-	}
-	reportDigest, err := RehearsalReportArtifactDigest(report)
-	if err != nil || reportDigest != evidence.ReportDigest {
-		return fmt.Errorf("rehearsal evidence report identity is invalid")
-	}
-	localDigest, err := ContentDigest(report)
-	if err != nil || localDigest != evidence.LocalEvidenceDigest ||
-		report.PlanDigest != evidence.CaseManifestDigest || len(cases) != evidence.CaseCount ||
-		report.Plan.CandidateDigest != candidateDigest || report.Plan.SourceCommit != candidate.SourceCommit ||
-		report.Plan.Version != candidate.Version.Git || report.Plan.ValuesDigest != evidence.ValuesDigest ||
-		report.Plan.RenderDigest != evidence.RenderDigest || !report.StartedAt.Equal(evidence.StartedAt) ||
-		!report.FinishedAt.Equal(evidence.FinishedAt) {
-		return fmt.Errorf("rehearsal evidence does not match its report")
-	}
-	if evidence.CaseCount < 1 || evidence.Result != "pass" || evidence.WorkflowRunID < 1 || evidence.WorkflowRunAttempt < 1 || evidence.DeploymentID < 1 || evidence.StartedAt.IsZero() || !evidence.FinishedAt.After(evidence.StartedAt) || evidence.RecordedAt.Before(evidence.FinishedAt) || evidence.RecordedAt.After(now) || evidence.FinishedAt.After(now) {
-		return fmt.Errorf("rehearsal result or time window is invalid")
-	}
-	return nil
-}
-
-func ValidateAuthorization(candidate CandidateManifest, candidateDigest, evidenceDigest string, authorization Authorization) error {
-	if err := ValidateCandidate(candidate); err != nil {
-		return err
-	}
-	if authorization.Schema != AuthorizationSchema || authorization.Version != candidate.Version || authorization.SourceCommit != candidate.SourceCommit || authorization.CandidateDigest != candidateDigest || authorization.EvidenceDigest != evidenceDigest {
-		return fmt.Errorf("authorization does not identify the rehearsed candidate")
-	}
-	if !digestPattern.MatchString(candidateDigest) || !digestPattern.MatchString(evidenceDigest) || authorization.WorkflowRunID < 1 || authorization.WorkflowRunAttempt < 1 || authorization.DeploymentID < 1 || authorization.AuthorizedAt.IsZero() {
+	if !digestPattern.MatchString(candidateDigest) || authorization.WorkflowRunID < 1 || authorization.WorkflowRunAttempt < 1 || authorization.DeploymentID < 1 || authorization.AuthorizedAt.IsZero() {
 		return fmt.Errorf("authorization identity is incomplete")
 	}
 	return nil

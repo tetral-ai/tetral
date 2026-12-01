@@ -11,9 +11,9 @@ PostgreSQL row-level security enforces the same boundary.
 - Without an attached workspace, callers fail closed
   (`ErrNoWorkspaceInContext`): no row is read or written, and nothing defaults
   to a seeded workspace.
-- `MaxWorkspaceIDBytes` bounds a workspace ID at queue accept boundaries. Rows
-  are deployment-owned, so it is a transport fuse, not an ID format or a
-  workspace policy.
-- `DefaultID` is a test fixture. Production schema initialization never
-  creates it, and bootstrap must name an existing workspace row.
+- `MaxWorkspaceIDBytes` bounds a workspace ID at queue accept boundaries. A
+  workspace row is made only by `tetral-server workspace create`
+  (`auth.CreateWorkspaceWithKey`), so it is a transport fuse, not an ID format
+  or a workspace policy.
+- `DefaultID` is a test fixture. Schema initialization never creates it.
 - `CreatedAt` is UTC RFC 3339 text, as on every other Engine timestamp.
