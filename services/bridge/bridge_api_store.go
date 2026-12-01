@@ -459,8 +459,8 @@ func lockRuntimeBindingProcessTx(ctx context.Context, tx *dbconnect.Tx, scope *b
 	if err != nil {
 		return runtimecontrol.Process{}, err
 	}
-	if standing == runtimecontrol.ProcessRetiredNow {
-		return runtimecontrol.Process{}, dbconnect.CommitThenRefuse(runtimecontrol.ScopeSupersededError(runtimecontrol.LifecycleError(codes.FailedPrecondition, "RUNTIME_PROCESS_STALE", "runtime process is stale")))
+	if standing == runtimecontrol.ProcessOverdue {
+		return runtimecontrol.Process{}, runtimecontrol.RetireThenRefuse(identity, runtimecontrol.AuthorityFrom(ctx), runtimecontrol.ScopeSupersededError(runtimecontrol.LifecycleError(codes.FailedPrecondition, "RUNTIME_PROCESS_STALE", "runtime process is stale")))
 	}
 	return process, nil
 }

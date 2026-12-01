@@ -30,7 +30,11 @@ Opens Engine's PostgreSQL connections and wraps them in `Client`, `Tx` and
 - `WithTx` and the workspace transaction helpers roll back on an error, except
   one wrapped by `CommitThenRefuse`: the transaction commits and the caller
   still gets the wrapped error. An authority check uses it to keep the
-  retirement it wrote while refusing the request that found it.
+  retirement it wrote while refusing the request that found it. One wrapped
+  by `RollbackThenRefuse` rolls back, then runs its function on the client
+  outside any transaction and returns the wrapped error whether the function
+  succeeded or not; the function's failure is left for whoever owns that work
+  next.
 
 ## Connections held outside a transaction
 

@@ -103,11 +103,14 @@ previous current incarnation is retired in that transaction. Every report
 moves `runtime_process_liveness.reported_at`. `runtimecontrol.ProcessStandingTx`
 decides, under the process row's lock and by the database clock read after it,
 whether an incarnation may still act: one whose last report is older than the
-freshness limit (10 s by default, equal still in time) is retired by that same
-transaction. A report, a write by the Runtime, a placement and the observer
-all decide this way; a report or write that finds its own incarnation overdue
-is refused and commits the retirement (`dbconnect.CommitThenRefuse`). A late
-report never renews an incarnation, and a retired one stays retired.
+freshness limit (10 s by default, equal still in time) is overdue. A report, a
+write by the Runtime, a placement and the observer all decide this way. A
+report that finds its incarnation overdue retires it and is refused in one
+transaction (`dbconnect.CommitThenRefuse`); a write, a delivery or a placement
+that finds one overdue rolls back, retires it in a transaction of its own and
+is refused only after that commits (`runtimecontrol.RetireThenRefuse`), so a
+placement leaves its input owed for the next attempt. A late report never
+renews an incarnation, and a retired one stays retired.
 
 `runtimecontrol.RetireProcessTx` hands back in the retiring transaction, for
 every Session bound to the incarnation at once: under each Session's

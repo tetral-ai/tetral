@@ -21,11 +21,13 @@ promotion must never run under, or be composed into, a Session transaction.
 Registration creates the incarnation's row, with its address and capacity, and
 its `runtime_process_liveness` row (no report yet) together. `Process` carries
 lifecycle facts only; report time lives in the liveness row. `ReportProcess`
-locks the identity row, the incarnation row and its liveness row, reads the
-database clock after those locks, and decides there: a current incarnation
-whose last report is older than the freshness limit is retired
-(`RetireProcessTx`) and the report is refused stale with that retirement
-committed (`dbconnect.CommitThenRefuse`); otherwise it records the report,
+locks the identity row and reads the database clock; when the incarnation is
+current and its last report is older than the freshness limit at that time, it
+then locks every bound Session's arbitration, and only then the incarnation
+row and its liveness row. It decides with that one clock reading: an overdue
+current incarnation is retired (`RetireProcessTx`) and the report is refused
+stale with that retirement committed (`dbconnect.CommitThenRefuse`); otherwise
+it records the report,
 promotes a candidate whose registration order is above the identity's last
 promoted order and retires the previous current one, committing all of it
 together. A late report therefore never renews an incarnation. A missing
@@ -36,11 +38,19 @@ takes custody, a draining incarnation never returns to accepting, and a
 superseded registration order never promotes.
 
 `ProcessStandingTx` is the one decision of whether an incarnation may still
-act: under the incarnation row's lock and its liveness row's, by the database
-clock, it answers in time, not writing (retired, not current or starting), or
-retired now, having retired an overdue incarnation in the caller's transaction.
-`RequireCurrentProcessTx` refuses a write for anything but in time, committing
-a retirement it made. `RetireProcessTx` hands back, in the retiring
+act: under the incarnation row's lock, by the database clock, it answers in
+time, not writing (retired, not current or starting), or overdue. It retires
+nothing, because its caller may already hold a Session: retiring there would
+take the other bound Sessions after the incarnation row, and two writes on two
+Sessions of one overdue incarnation deadlock
+(`TestPostgreSQLRuntimeTwoWritesOnTwoSessionsOfAnOverdueRuntimeAreBothRefusedWithNoDeadlock`).
+The caller refuses with `RetireThenRefuse`: its transaction rolls back,
+`RetireOverdueProcess` retires the incarnation in a transaction of its own,
+and the refusal returns only after that commits, so whoever sees the refusal
+sees the retirement and the whole hand-back. If that retirement fails, the
+refusal still returns, with no effect of the refused work, and the
+incarnation is left to Job Runner's observer. `RequireCurrentProcessTx` refuses
+anything but in time. `RetireProcessTx` hands back, in the retiring
 transaction, every Session bound to the incarnation, read across Workspaces
 through `public.tetral_runtime_process_bindings`; `OverdueProcesses` and
 `RetireOverdueProcess` serve Job Runner's observer.
@@ -48,13 +58,15 @@ through `public.tetral_runtime_process_bindings`; `OverdueProcesses` and
 The lock graph is:
 
 - Session mutation, placement, release and repair: Session, binding, process
-  row `FOR SHARE` through `LockProcessTx`, then the liveness row `FOR SHARE`,
-  so a promotion or a report waits for those writers instead of interleaving
-  with them.
-- Report: identity row, incarnation row and liveness row `FOR UPDATE`; never a
-  Session.
-- Retirement: the incarnation row, then each bound Session's arbitration and
-  binding, in the transaction that decided it.
+  row `FOR SHARE` through `LockProcessTx`, then a read of the liveness row, so
+  a promotion or a report waits for those writers instead of interleaving with
+  them.
+- Report: identity row; when it will retire, every bound Session's
+  arbitration in (`workspace_id`, `session_id`) order; then the incarnation
+  row and liveness row `FOR UPDATE`.
+- Retirement by the observer, by a promotion and by `RetireThenRefuse`:
+  identity row, every bound Session's arbitration in (`workspace_id`,
+  `session_id`) order, then the incarnation row.
 
 Machine-bound tool calls (`tool_dispatch.go`, `tool_settlement.go`) keep two
 records per call: the `session_runtime_tool_results` row (`machine_tool` or

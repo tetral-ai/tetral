@@ -305,7 +305,14 @@ func (c *Client) WithTx(ctx context.Context, operation string, opts *sql.TxOptio
 		}
 	}()
 	wrapped := &Tx{tx: tx, client: c, operation: operation}
-	refusal, err := committedRefusalOf(fn(wrapped))
+	outcome := fn(wrapped)
+	if rolledBack, ok := rolledBackRefusalOf(outcome); ok {
+		_ = tx.Rollback()
+		committed = true
+		_ = rolledBack.then(ctx, c)
+		return rolledBack.err
+	}
+	refusal, err := committedRefusalOf(outcome)
 	if err != nil {
 		return err
 	}
@@ -481,7 +488,14 @@ func (c *Client) withWorkspaceTx(ctx context.Context, workspaceID string, operat
 		return c.classifyRuntimeError(operation, err)
 	}
 	wrapped := &Tx{tx: tx, client: c, operation: operation}
-	refusal, err := committedRefusalOf(fn(wrapped))
+	outcome := fn(wrapped)
+	if rolledBack, ok := rolledBackRefusalOf(outcome); ok {
+		_ = tx.Rollback()
+		committed = true
+		_ = rolledBack.then(ctx, c)
+		return rolledBack.err
+	}
+	refusal, err := committedRefusalOf(outcome)
 	if err != nil {
 		return err
 	}
@@ -502,6 +516,26 @@ func (r committedRefusal) Unwrap() error { return r.err }
 
 func CommitThenRefuse(err error) error {
 	return committedRefusal{err: err}
+}
+
+type rolledBackRefusal struct {
+	then func(context.Context, *Client) error
+	err  error
+}
+
+func (r rolledBackRefusal) Error() string { return r.err.Error() }
+func (r rolledBackRefusal) Unwrap() error { return r.err }
+
+func RollbackThenRefuse(then func(context.Context, *Client) error, err error) error {
+	return rolledBackRefusal{then: then, err: err}
+}
+
+func rolledBackRefusalOf(err error) (rolledBackRefusal, bool) {
+	var refusal rolledBackRefusal
+	if err != nil && errors.As(err, &refusal) {
+		return refusal, true
+	}
+	return rolledBackRefusal{}, false
 }
 
 func committedRefusalOf(err error) (error, error) {

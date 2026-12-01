@@ -123,6 +123,18 @@ func databaseNowTx(ctx context.Context, tx *dbconnect.Tx) (time.Time, error) {
 	return now, err
 }
 
+func processOverdueTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity, authority Authority, now time.Time) (bool, error) {
+	var current bool
+	var reportedAt sql.NullTime
+	err := tx.QueryRow(ctx, `SELECT process.is_current AND process.retired_at IS NULL, live.reported_at
+	  FROM runtime_processes process JOIN runtime_process_liveness live USING (runtime_id, runtime_process_id)
+	 WHERE process.runtime_id=$1 AND process.runtime_process_id=$2`, identity.RuntimeID, identity.ID).Scan(&current, &reportedAt)
+	if dbconnect.IsNoRows(err) {
+		return false, nil
+	}
+	return current && authority.overdue(reportedAt, now), err
+}
+
 func lockLivenessTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity, lock string) (sql.NullTime, error) {
 	var reportedAt sql.NullTime
 	err := tx.QueryRow(ctx, `SELECT reported_at FROM runtime_process_liveness WHERE runtime_id=$1 AND runtime_process_id=$2 `+lock, identity.RuntimeID, identity.ID).Scan(&reportedAt)
@@ -137,7 +149,7 @@ type ProcessStanding int
 const (
 	ProcessInTime ProcessStanding = iota
 	ProcessNotWriting
-	ProcessRetiredNow
+	ProcessOverdue
 )
 
 func ProcessStandingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity, authority Authority) (Process, ProcessStanding, error) {
@@ -159,12 +171,14 @@ func ProcessStandingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessId
 	if !authority.overdue(reportedAt, now) {
 		return process, ProcessInTime, nil
 	}
-	if _, err := RetireProcessTx(ctx, tx, identity, authority, now); err != nil {
-		return Process{}, ProcessNotWriting, err
-	}
-	process.Current = false
-	process.RetiredAt = sql.NullTime{Time: now, Valid: true}
-	return process, ProcessRetiredNow, nil
+	return process, ProcessOverdue, nil
+}
+
+func RetireThenRefuse(identity ProcessIdentity, authority Authority, refusal error) error {
+	return dbconnect.RollbackThenRefuse(func(ctx context.Context, client *dbconnect.Client) error {
+		_, _, err := RetireOverdueProcess(ctx, client, identity, authority)
+		return err
+	}, refusal)
 }
 
 func RequireCurrentProcessTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity, authority Authority) (Process, error) {
@@ -174,8 +188,8 @@ func RequireCurrentProcessTx(ctx context.Context, tx *dbconnect.Tx, identity Pro
 		return Process{}, err
 	case standing == ProcessInTime:
 		return process, nil
-	case standing == ProcessRetiredNow:
-		return Process{}, dbconnect.CommitThenRefuse(ScopeSupersededError(processStale()))
+	case standing == ProcessOverdue:
+		return Process{}, RetireThenRefuse(identity, authority, ScopeSupersededError(processStale()))
 	default:
 		return Process{}, ScopeSupersededError(processStale())
 	}
@@ -252,6 +266,19 @@ func ReportProcess(ctx context.Context, client *dbconnect.Client, identity Proce
 		if err != nil {
 			return err
 		}
+		now, err := databaseNowTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		retiring, err := processOverdueTx(ctx, tx, identity, authority, now)
+		if err != nil {
+			return err
+		}
+		if retiring {
+			if err := lockBoundSessionsTx(ctx, tx, identity); err != nil {
+				return err
+			}
+		}
 		process, found, err := readProcessTx(ctx, tx, identity, "FOR UPDATE")
 		if err != nil {
 			return err
@@ -263,10 +290,6 @@ func ReportProcess(ctx context.Context, client *dbconnect.Client, identity Proce
 			return status.Error(codes.PermissionDenied, "runtime registration receipt does not match")
 		}
 		reportedAt, err := lockLivenessTx(ctx, tx, identity, "FOR UPDATE")
-		if err != nil {
-			return err
-		}
-		now, err := databaseNowTx(ctx, tx)
 		if err != nil {
 			return err
 		}

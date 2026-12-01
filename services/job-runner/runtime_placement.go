@@ -27,41 +27,41 @@ func (r ProcessTargetResolver) ResolveRuntimeTarget(ctx context.Context, tx *dbc
 		switch {
 		case err != nil:
 			return runtimecontrol.Binding{}, err
-		case standing == runtimecontrol.ProcessRetiredNow:
-			return runtimecontrol.Binding{}, dbconnect.CommitThenRefuse(runtimeUnavailable("runtime_binding_retired"))
+		case standing == runtimecontrol.ProcessOverdue:
+			return runtimecontrol.Binding{}, runtimecontrol.RetireThenRefuse(current.Process(), runtimecontrol.AuthorityFrom(ctx), runtimeUnavailable("runtime_binding_retired"))
 		case standing == runtimecontrol.ProcessInTime && process.Phase == runtimecontrol.ProcessAccepting:
 			return current, nil
 		default:
 			return runtimecontrol.Binding{}, runtimeUnavailable("runtime_binding_not_available")
 		}
 	}
-	binding, placed, retired, err := r.placeTx(ctx, tx, job)
+	binding, placed, overdue, err := r.placeTx(ctx, tx, job)
 	switch {
 	case err != nil:
 		return runtimecontrol.Binding{}, err
 	case placed:
 		return binding, nil
-	case retired:
-		return runtimecontrol.Binding{}, dbconnect.CommitThenRefuse(runtimeUnavailable("runtime_placement_unavailable"))
+	case overdue != nil:
+		return runtimecontrol.Binding{}, runtimecontrol.RetireThenRefuse(*overdue, runtimecontrol.AuthorityFrom(ctx), runtimeUnavailable("runtime_placement_unavailable"))
 	default:
 		return runtimecontrol.Binding{}, runtimeUnavailable("runtime_placement_unavailable")
 	}
 }
 
-func (r ProcessTargetResolver) placeTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (runtimecontrol.Binding, bool, bool, error) {
+func (r ProcessTargetResolver) placeTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (runtimecontrol.Binding, bool, *runtimecontrol.ProcessIdentity, error) {
 	rows, err := tx.Query(ctx, `SELECT process.runtime_id, process.runtime_process_id
 	  FROM runtime_processes process
 	 WHERE process.is_current AND process.retired_at IS NULL AND process.phase = 'accepting'
 	 ORDER BY process.runtime_id, process.runtime_process_id`)
 	if err != nil {
-		return runtimecontrol.Binding{}, false, false, err
+		return runtimecontrol.Binding{}, false, nil, err
 	}
 	var candidates []runtimecontrol.ProcessIdentity
 	for rows.Next() {
 		var identity runtimecontrol.ProcessIdentity
 		if err := rows.Scan(&identity.RuntimeID, &identity.ID); err != nil {
 			_ = rows.Close()
-			return runtimecontrol.Binding{}, false, false, err
+			return runtimecontrol.Binding{}, false, nil, err
 		}
 		candidates = append(candidates, identity)
 	}
@@ -70,22 +70,23 @@ func (r ProcessTargetResolver) placeTx(ctx context.Context, tx *dbconnect.Tx, jo
 		err = closeErr
 	}
 	if err != nil {
-		return runtimecontrol.Binding{}, false, false, err
+		return runtimecontrol.Binding{}, false, nil, err
 	}
-	retired := false
 	for _, candidate := range candidates {
 		process, standing, admitted, err := r.admitTx(ctx, tx, candidate)
 		if err != nil {
-			return runtimecontrol.Binding{}, false, false, err
+			return runtimecontrol.Binding{}, false, nil, err
 		}
-		retired = retired || standing == runtimecontrol.ProcessRetiredNow
+		if standing == runtimecontrol.ProcessOverdue {
+			return runtimecontrol.Binding{}, false, &candidate, nil
+		}
 		if !admitted {
 			continue
 		}
 		binding, err := bindSessionTx(ctx, tx, job, process)
-		return binding, err == nil, retired, err
+		return binding, err == nil, nil, err
 	}
-	return runtimecontrol.Binding{}, false, retired, nil
+	return runtimecontrol.Binding{}, false, nil, nil
 }
 
 func (r ProcessTargetResolver) admitTx(ctx context.Context, tx *dbconnect.Tx, candidate runtimecontrol.ProcessIdentity) (runtimecontrol.Process, runtimecontrol.ProcessStanding, bool, error) {
@@ -156,8 +157,8 @@ func (r ProcessTargetResolver) CleanupTargetProvenGone(ctx context.Context, tx *
 		return false, err
 	case standing == runtimecontrol.ProcessInTime:
 		return false, nil
-	case standing == runtimecontrol.ProcessRetiredNow:
-		return false, dbconnect.CommitThenRefuse(runtimeUnavailable("runtime_binding_retired"))
+	case standing == runtimecontrol.ProcessOverdue:
+		return false, runtimecontrol.RetireThenRefuse(binding.Process(), runtimecontrol.AuthorityFrom(ctx), runtimeUnavailable("runtime_binding_retired"))
 	default:
 		return true, nil
 	}
