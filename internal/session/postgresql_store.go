@@ -17,7 +17,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
-	"github.com/tetral-ai/tetral/internal/runtimeinput"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -541,7 +540,7 @@ func (t *postgresqlTransaction) LockSessionForDelete(ctx context.Context, sessio
 		return nil, &ConflictError{Message: "session lifecycle transition is already in progress", InvalidRequest: true}
 	}
 	if sess.Status == StatusRunning || sess.Status == StatusRescheduling {
-		return nil, &ConflictError{Message: "running or rescheduling sessions cannot be deleted", InvalidRequest: true}
+		return nil, &ConflictError{Message: sessionNotIdleForDelete, InvalidRequest: true}
 	}
 	return sess, nil
 }
@@ -911,6 +910,11 @@ func (t *postgresqlTransaction) GetProviderCredentialForAdmission(ctx context.Co
 	return &matches[0], nil
 }
 
+const (
+	sessionNotIdleForArchive = "session must be idle or terminated to be archived"
+	sessionNotIdleForDelete  = "session must be idle or terminated to be deleted"
+)
+
 func (t *postgresqlTransaction) ArchiveSession(ctx context.Context, sessionID string, archivedAt time.Time) (*Session, error) {
 	if archivedAt.IsZero() {
 		archivedAt = storage.Now()
@@ -928,23 +932,19 @@ func (t *postgresqlTransaction) ArchiveSession(ctx context.Context, sessionID st
 	if err := t.requireIdleRuntimeStatusForResourceMutation(ctx, sessionID); err != nil {
 		var running *ConflictError
 		if errors.As(err, &running) {
-			return nil, &ConflictError{Message: "running sessions cannot be archived", InvalidRequest: true}
+			return nil, &ConflictError{Message: sessionNotIdleForArchive, InvalidRequest: true}
 		}
 		return nil, err
 	}
-	if current.Status == StatusRescheduling {
-		return nil, &ConflictError{Message: "running sessions cannot be archived", InvalidRequest: true}
+	if current.Status != StatusIdle && current.Status != StatusTerminated {
+		return nil, &ConflictError{Message: sessionNotIdleForArchive, InvalidRequest: true}
 	}
 	rawTx, err := t.rawDBTx()
 	if err != nil {
 		return nil, err
 	}
-	owes, err := runtimecontrol.SessionOwesInputTx(ctx, rawTx, string(t.workspaceID), sessionID)
-	if err != nil {
+	if err := runtimecontrol.VoidSessionInputsTx(ctx, rawTx, string(t.workspaceID), sessionID, archivedAt); err != nil {
 		return nil, err
-	}
-	if owes {
-		return nil, &ConflictError{Message: "sessions with unprocessed input cannot be archived", InvalidRequest: true}
 	}
 	if current.LifecycleState == LifecycleStateActive {
 		result, err := t.tx.Exec(ctx,
@@ -1002,7 +1002,7 @@ func (t *postgresqlTransaction) DeleteSession(ctx context.Context, sessionID str
 		return nil
 	}
 	if current.Status == StatusRunning || current.Status == StatusRescheduling {
-		return &ConflictError{Message: "running or rescheduling sessions cannot be deleted", InvalidRequest: true}
+		return &ConflictError{Message: sessionNotIdleForDelete, InvalidRequest: true}
 	}
 	deleteCleanupID := id.New("delcln_")
 	timestamp := storage.Now()
@@ -1010,7 +1010,7 @@ func (t *postgresqlTransaction) DeleteSession(ctx context.Context, sessionID str
 	if err != nil {
 		return err
 	}
-	if err := cancelSessionRuntimeCustodyForDelete(ctx, rawTx, t.workspaceID, sessionID, timestamp); err != nil {
+	if err := runtimecontrol.VoidSessionInputsTx(ctx, rawTx, string(t.workspaceID), sessionID, timestamp); err != nil {
 		return err
 	}
 	if err := t.appendSessionDeletedEvent(ctx, sessionID, timestamp); err != nil {
@@ -1032,13 +1032,6 @@ func (t *postgresqlTransaction) DeleteSession(ctx context.Context, sessionID str
 		return &NotFoundError{Message: "session not found"}
 	}
 	return t.notifyDelivery(ctx)
-}
-
-func cancelSessionRuntimeCustodyForDelete(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, now time.Time) error {
-	if err := runtimecontrol.ClearSessionOwedRecoveriesTx(ctx, tx, string(workspaceID), sessionID, now); err != nil {
-		return err
-	}
-	return runtimecontrol.CancelDeletedSessionInputsTx(ctx, tx, string(workspaceID), sessionID, now)
 }
 
 func (t *postgresqlTransaction) appendSessionDeletedEvent(ctx context.Context, sessionID string, timestamp time.Time) error {
@@ -1212,57 +1205,22 @@ func (t *postgresqlTransaction) ArchiveThread(ctx context.Context, sessionID str
 		return nil, err
 	}
 	if thread.Status == ThreadStatusRunning || thread.Status == ThreadStatusRescheduling {
-		return nil, &ConflictError{Message: "running or rescheduling session threads cannot be archived", InvalidRequest: true}
-	}
-	if err := t.rejectUnprocessedThreadInput(ctx, sessionID, threadID); err != nil {
-		return nil, err
-	}
-	if err := t.rejectUnresolvedThreadWait(ctx, sessionID, threadID); err != nil {
-		return nil, err
+		return nil, &ConflictError{Message: "session thread must be idle to be archived", InvalidRequest: true}
 	}
 	rawTx, err := t.rawDBTx()
 	if err != nil {
+		return nil, err
+	}
+	if err := runtimecontrol.CloseOutArchivedThreadApprovalsTx(ctx, rawTx, string(t.workspaceID), sessionID, threadID, archivedAt); err != nil {
+		return nil, err
+	}
+	if err := runtimecontrol.VoidThreadInputsTx(ctx, rawTx, string(t.workspaceID), sessionID, threadID, archivedAt); err != nil {
 		return nil, err
 	}
 	if _, err := runtimecontrol.ArchiveThreadTx(ctx, rawTx, string(t.workspaceID), sessionID, threadID, archivedAt); err != nil {
 		return nil, err
 	}
 	return t.GetThread(ctx, sessionID, threadID)
-}
-
-func (t *postgresqlTransaction) rejectUnprocessedThreadInput(ctx context.Context, sessionID string, threadID string) error {
-	var exists bool
-	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT EXISTS (
-			SELECT 1
-			  FROM session_runtime_inbox input
-			 WHERE input.workspace_id = $1
-			   AND input.session_id = $2
-			   AND input.session_thread_id = $3
-			   AND input.status IN ('queued', 'delivering', 'accepted')
-			   AND input.input_kind <> ALL($4)
-			   AND (input.status <> 'queued' OR input.input_kind IN ('messages', 'interrupt_control', 'tool_confirmation'))
-			   AND (
-			     input.input_kind <> 'messages'
-			     OR NOT EXISTS (
-			       SELECT 1
-			         FROM session_runtime_inbox interrupt
-			        WHERE interrupt.workspace_id = input.workspace_id
-			          AND interrupt.session_id = input.session_id
-			          AND interrupt.session_thread_id = input.session_thread_id
-			          AND interrupt.input_kind = 'interrupt_control'
-			          AND interrupt.accept_order > input.accept_order
-			     )
-			   )
-		)`,
-		string(t.workspaceID), sessionID, threadID, runtimeinput.NonStartingKinds(),
-	).Scan(&exists); err != nil {
-		return err
-	}
-	if exists {
-		return &ConflictError{Message: "session threads with unprocessed input cannot be archived", InvalidRequest: true}
-	}
-	return nil
 }
 
 func (t *postgresqlTransaction) rejectActivePrimaryThreadArchive(ctx context.Context, sessionID string, threadID string) error {
@@ -1282,7 +1240,7 @@ func (t *postgresqlTransaction) rejectActivePrimaryThreadArchive(ctx context.Con
 		return err
 	}
 	if threadID == mainThreadID && runtimeStatus != "idle" {
-		return &ConflictError{Message: "the primary session thread cannot be archived while the session is running", InvalidRequest: true}
+		return &ConflictError{Message: "the primary session thread can be archived only while the session is idle", InvalidRequest: true}
 	}
 	return nil
 }
@@ -1299,27 +1257,6 @@ func (t *postgresqlTransaction) lockPublicThreadForArchive(ctx context.Context, 
 		string(t.workspaceID), sessionID, threadID,
 	)
 	return scanThreadRow(row, t.workspaceID)
-}
-
-func (t *postgresqlTransaction) rejectUnresolvedThreadWait(ctx context.Context, sessionID string, threadID string) error {
-	var exists bool
-	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT EXISTS (
-			SELECT 1
-			  FROM session_tool_calls
-			 WHERE workspace_id = $1
-			   AND session_id = $2
-			   AND session_thread_id = $3
-			   AND status IN ('pending', 'resolving')
-		)`,
-		string(t.workspaceID), sessionID, threadID,
-	).Scan(&exists); err != nil {
-		return err
-	}
-	if exists {
-		return &ConflictError{Message: "session thread has unresolved pending external wait", InvalidRequest: true}
-	}
-	return nil
 }
 
 func (t *postgresqlTransaction) loadThreadCursorSequence(ctx context.Context, sessionID string, threadID string) (int64, error) {

@@ -157,13 +157,13 @@ func TestSessionIntegrationArchiveDeleteRunningSessionUsesPublicConflictEnvelope
 			name:    "archive",
 			method:  http.MethodPost,
 			pathFor: func(sessionID string) string { return "/v1/sessions/" + sessionID + "/archive?beta=true" },
-			message: "running sessions cannot be archived",
+			message: "session must be idle or terminated to be archived",
 		},
 		{
 			name:    "delete",
 			method:  http.MethodDelete,
 			pathFor: func(sessionID string) string { return "/v1/sessions/" + sessionID + "?beta=true" },
-			message: "running or rescheduling sessions cannot be deleted",
+			message: "session must be idle or terminated to be deleted",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {

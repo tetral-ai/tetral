@@ -254,7 +254,10 @@ func DeferInputDeliveryTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, se
 	return deferred, err
 }
 
-func CancelDeletedSessionInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) error {
+func VoidSessionInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) error {
+	if err := ClearSessionOwedRecoveriesTx(ctx, tx, workspaceID, sessionID, now); err != nil {
+		return err
+	}
 	_, err := tx.Exec(ctx,
 		`UPDATE session_runtime_inbox
 		    SET status='cancelled', updated_at=$3
@@ -262,6 +265,28 @@ func CancelDeletedSessionInputsTx(ctx context.Context, tx *dbconnect.Tx, workspa
 		    AND session_id=$2
 		    AND status IN ('queued', 'delivering', 'accepted', 'parked')`,
 		workspaceID, sessionID, now,
+	)
+	return err
+}
+
+func VoidThreadInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID string, now time.Time) error {
+	if _, err := tx.Exec(ctx,
+		`UPDATE session_threads
+		    SET recovery_id = NULL, recovery_source_event_id = NULL, recovery_handoff_id = NULL,
+		        recovery_tries = 0, recovery_call_id = NULL, updated_at = $4
+		  WHERE workspace_id = $1 AND session_id = $2 AND id = $3 AND recovery_id IS NOT NULL`,
+		workspaceID, sessionID, threadID, now,
+	); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx,
+		`UPDATE session_runtime_inbox
+		    SET status='cancelled', updated_at=$4
+		  WHERE workspace_id=$1
+		    AND session_id=$2
+		    AND session_thread_id=$3
+		    AND status IN ('queued', 'delivering', 'accepted', 'parked')`,
+		workspaceID, sessionID, threadID, now,
 	)
 	return err
 }

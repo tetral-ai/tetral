@@ -77,6 +77,14 @@ func CloseOutArchivedApprovalsTx(ctx context.Context, tx *dbconnect.Tx, workspac
 	return writeFurtherSessionIdleTx(ctx, tx, workspaceID, sessionID, now, archivedSessionIdleStopReasonTx)
 }
 
+func CloseOutArchivedThreadApprovalsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID string, now time.Time) error {
+	closed, err := closeOutThreadApprovalsTx(ctx, tx, &agentcontrollerv1.RuntimeScope{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID}, now)
+	if err != nil || !closed {
+		return err
+	}
+	return writeFurtherSessionIdleTx(ctx, tx, workspaceID, sessionID, now, archivedSessionIdleStopReasonTx)
+}
+
 func archivedSessionIdleStopReasonTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string) (string, error) {
 	rows, err := tx.Query(ctx,
 		`SELECT thread.role, thread.status, COALESCE(thread.stop_reason, ''),

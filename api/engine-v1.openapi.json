@@ -7706,7 +7706,7 @@
             }
           },
           "409": {
-            "description": "A lifecycle transition is in progress, or the Session is running or rescheduling.",
+            "description": "The Session is neither idle nor terminated.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8216,7 +8216,7 @@
             }
           },
           "409": {
-            "description": "A lifecycle transition is in progress, the Session is running or rescheduling, or it holds an input that it has not processed.",
+            "description": "The Session is neither idle nor terminated.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10492,7 +10492,7 @@
             }
           },
           "409": {
-            "description": "The thread is running, rescheduling or holds an input that is not processed yet.",
+            "description": "The thread is not idle, or it is the primary thread of a Session that is not idle.",
             "content": {
               "application/json": {
                 "schema": {

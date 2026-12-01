@@ -235,7 +235,7 @@ by `internal/sessioneventwrite`.
 | `session_runtime_inbox` | `queued`/`delivering` → `queued` with no binding, the try given back, when the Runtime answers that an interrupt of the thread came first | `DeferInputDeliveryTx` | Agent Controller (`delivery`) |
 | `session_runtime_inbox` | marked refused for good under the present binding | `MarkInputRefusedForGoodTx` | Agent Controller (`delivery`) |
 | `session_runtime_inbox` | the `queued` and `delivering` messages below an interrupt → `cancelled`, their source events stamped processed, when the interrupt is decided | `CancelInterruptFencedMessagesTx` | Agent Controller (`delivery`) |
-| `session_runtime_inbox` | `queued`/`delivering`/`accepted`/`parked` → `cancelled` at the Session's deletion | `CancelDeletedSessionInputsTx` | API (`internal/session`) |
+| `session_runtime_inbox` | `queued`/`delivering`/`accepted`/`parked` → `cancelled` at the Session's deletion or archive, and a thread's at that thread's archive; a recovery set on those threads is cleared | `VoidSessionInputsTx`, `VoidThreadInputsTx` | API (`internal/session`) |
 | `session_runtime_inbox` | at a termination, the thread's (or, Session-wide, every thread's) `delivering`/`accepted` rows, its `queued`/`parked` task notifications and, when the termination includes them, its other `queued`/`parked` rows → `cancelled`, keeping `run_id` and writing no entry or event, so a task notification that a run took goes `accepted` → `cancelled` | `cancelRuntimeTerminationInputsTx`, in `SettleRuntimeTerminationTx` | Agent Controller |
 | `session_runtime_tool_results` | tool admitted | `AdmitToolCallTx`, `AdmitToolControlTx` | Agent Controller |
 | `session_runtime_tool_results` | tool settled or consumed | `SettleToolCallTx`, `ConsumeToolCallTx` | runtimecontrol |
@@ -342,11 +342,18 @@ the API's archive, which never makes a running Session idle, passes none.
 
 ## Archive (`archive.go`)
 
-The API's archive calls three functions in its transaction.
+The API's archive refuses for nothing here: a Session that shows `idle` is
+archived whatever it holds inside. It calls three functions in its
+transaction. `VoidSessionInputsTx` (`input_delivery.go`) voids what has not
+started: every mailbox row `queued`, `delivering`, `accepted` or `parked`
+becomes `cancelled`, and each thread's recovery is cleared. A thread's archive
+calls `VoidThreadInputsTx` for that thread and
+`CloseOutArchivedThreadApprovalsTx` for its waiting approvals.
 `SessionOwesInputTx` is the one reading of whether a Session owes an input:
 a mailbox row `queued`, `delivering` or `accepted` of a kind that starts a run,
 but for delivered agent mail whose `committed_at` records that a run consumed
-it, or a thread with a recovery set (`session_threads.recovery_id`).
+it, or a thread with a recovery set (`session_threads.recovery_id`); the idle
+release reads it.
 `MakeSessionCleanupDueTx` sets `cleanup_after` to the archive time for a
 Session with a binding and sets nothing for one without.
 `CloseOutArchivedApprovalsTx` closes out, with the cause `archive`, each direct

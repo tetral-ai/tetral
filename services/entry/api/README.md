@@ -269,14 +269,14 @@ mutations also read the projected Session status, which combines stored
 `session_runtime_status.status` row (`running` while any thread of any role is
 `running` or `rescheduling`, `idle` when none is; written only by
 `runtimecontrol.RefreshSessionStatusTx`). A session mutation — `update`,
-computer addition, archive — requires the
+computer addition — requires the
 projected status to equal `idle` exactly, read under the Session's runtime
 mutation lock: any non-`idle` status (`running`,
-`rescheduling`, or `terminated`) is rejected, and so is a `lifecycle_state` of
-`archiving`. A non-idle or archiving target returns
-`409 invalid_request_error`. Session
-delete is likewise refused while the Session is `running` or
-`rescheduling`.
+`rescheduling`, or `terminated`) is rejected with
+`409 invalid_request_error`. Archive and delete need the status `idle` or
+`terminated` and nothing else: no work inside the Engine refuses them. An
+archive voids the inputs the Session has not started
+([session](../../../internal/session/README.md#archive)).
 
 ### Session field mutability
 
@@ -331,8 +331,9 @@ approval-reviewer threads are never returned. Thread status is one of `running`,
 
 | Archive target | Result |
 | --- | --- |
-| `running` / `rescheduling`, or an input not yet processed, or an unresolved external wait | `409 invalid_request_error` |
-| primary thread (`sessions.main_thread_id`) while the Session is not `idle` | `409 invalid_request_error` |
+| a thread that is not `idle` (`running` or `rescheduling`) | `409 invalid_request_error` `session thread must be idle to be archived` |
+| primary thread (`sessions.main_thread_id`) while the Session is not `idle` | `409 invalid_request_error` `the primary session thread can be archived only while the session is idle` |
+| an idle thread with inputs it has not started, or with calls that wait for the client's approval | archived: its mailbox rows `queued`, `delivering`, `accepted` and `parked` become `cancelled` (`runtimecontrol.VoidThreadInputsTx`), and the waiting approvals are closed out as at a Session's archive (`runtimecontrol.CloseOutArchivedThreadApprovalsTx`) |
 | already archived | idempotent — returns the current archived thread DTO |
 | missing or invisible | `404 not_found_error` |
 

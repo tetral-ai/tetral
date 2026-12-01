@@ -16,20 +16,30 @@ learn of advances `config_generation`; nothing else is written for it.
 | `active` → `archiving` → `archived` | `ArchiveSession`; the `archived` step sets `archived_at` once |
 | not deleted and not archiving → `deleted` | `DeleteSession`, which sets `delete_cleanup_id` |
 
-An archiving Session cannot be deleted (409, a transition is already in
-progress), and neither can a running or rescheduling one (`409
-invalid_request_error` `running or rescheduling sessions cannot be deleted`).
-`admitted` is also a defined value.
+A Session whose status is neither `idle` nor `terminated` cannot be deleted
+(`409 invalid_request_error` `session must be idle or terminated to be
+deleted`). `admitted` and `archiving` are defined values that no committed row
+holds.
 
 ## Archive
 
-`Archive` answers a running or rescheduling Session `409
-invalid_request_error` `running sessions cannot be archived`, and a Session
-that owes an input `409 invalid_request_error` `sessions with unprocessed input
-cannot be archived`: a mailbox row `queued`, `delivering` or `accepted` of a
-kind that starts a run (a message, an interrupt, a client's answer, a
-rejection, mail between threads or a task notification), or a thread with a
-recovery set (`runtimecontrol.SessionOwesInputTx`). An archived
+**A Session that shows `idle` can be archived.** `Archive` refuses only by the
+status the API itself shows: a Session whose status is neither `idle` nor
+`terminated` is answered `409 invalid_request_error` `session must be idle or
+terminated to be archived`. Nothing inside the Engine refuses it: an input the
+Session has not processed, whether no Runtime has taken it yet or a Runtime
+holds it, does not hold the archive back.
+
+The archive voids what has not started, in its transaction
+(`runtimecontrol.VoidSessionInputsTx`, the same write a deletion makes): every
+mailbox row `queued`, `delivering`, `accepted` or `parked` becomes
+`cancelled`, and a recovery set on a thread is cleared. A Runtime that held
+such an input finds its row cancelled when it commits it and is refused; the
+Session's binding is released by `upkeep`'s idle release, which the archive
+makes due at once. The event of a voided `user.message` stays in the Session's
+history with `processed_at` null.
+
+An archived
 Session answers as it is and nothing is written again. The route resolves the
 Session first, so a deleted one is answered `404 not_found_error`; the store's
 own `409` for a deleted Session is met only when the deletion commits between

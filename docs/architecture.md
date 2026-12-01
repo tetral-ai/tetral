@@ -166,6 +166,9 @@ timing.
   thread is deleted, archived, terminated or running. The system orders its
   own work: a request that meets work in progress inside is taken and applied
   when the inside allows.
+- What the API shows as `idle` can be archived. An archive of a Session or a
+  thread is never refused for inputs the Engine still holds for it; the
+  archive voids the ones that have not started.
 - The measure is the reference API (Claude Managed Agents). Where it documents
   what a request answers in a state, Engine answers the same.
 

@@ -3,14 +3,11 @@ package runtimecontrol
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/storage"
 )
-
-var ErrIdleReleaseStateInvalid = errors.New("a Session due for idle release has no idle event")
 
 type IdleRelease struct {
 	Released  bool
@@ -43,16 +40,16 @@ func ReleaseIdleSessionTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, se
 		return IdleRelease{}, nil
 	}
 	var runtimeStatus string
-	var statusEventID, statusBindingID sql.NullString
+	var statusBindingID sql.NullString
 	var cleanupAfter sql.NullTime
 	var statusBindingGeneration sql.NullInt64
 	if err := tx.QueryRow(ctx,
-		`SELECT status, status_event_id, cleanup_after, binding_id, binding_generation
+		`SELECT status, cleanup_after, binding_id, binding_generation
 		   FROM session_runtime_status
 		  WHERE workspace_id = $1 AND session_id = $2
 		  FOR UPDATE`,
 		workspaceID, sessionID,
-	).Scan(&runtimeStatus, &statusEventID, &cleanupAfter, &statusBindingID, &statusBindingGeneration); dbconnect.IsNoRows(err) {
+	).Scan(&runtimeStatus, &cleanupAfter, &statusBindingID, &statusBindingGeneration); dbconnect.IsNoRows(err) {
 		return IdleRelease{}, nil
 	} else if err != nil {
 		return IdleRelease{}, err
@@ -82,9 +79,6 @@ func ReleaseIdleSessionTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, se
 			workspaceID, sessionID, now.Add(sessionIdle), now,
 		)
 		return IdleRelease{Postponed: true}, err
-	}
-	if !statusEventID.Valid || statusEventID.String == "" {
-		return IdleRelease{}, ErrIdleReleaseStateInvalid
 	}
 	binding, found, err := ReadOptionalRuntimeBindingForDeliveryTx(ctx, tx, workspaceID, sessionID)
 	if err != nil {

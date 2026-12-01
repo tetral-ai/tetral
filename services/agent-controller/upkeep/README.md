@@ -46,7 +46,9 @@ idle; `session_runtime_status.cleanup_after` holds the time. The pass
    under the Session's lock:
    - the controller's incarnation is still the current one;
    - the Session is active or archived and not terminated; its status row is
-     idle, bound and due by the database clock read inside the transaction;
+     idle, bound and due by the database clock read inside the transaction. A
+     Session that never ran is released as well: an archive can leave one
+     bound, when a Runtime held its first message;
    - no thread is `running` or `rescheduling`, and the Session owes no input
      (`runtimecontrol.SessionOwesInputTx`). `requires_action` is quiescent: an
      approval may wait for days. A busy or owed Session is not released; its
