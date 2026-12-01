@@ -1,0 +1,368 @@
+package integration
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/tetral-ai/tetral/internal/storage/storagetest"
+)
+
+const engineBinEnvironment = "TETRAL_TEST_ENGINE_BIN"
+
+const enginePortSpan = 50
+
+type engineChain struct {
+	t           *testing.T
+	bin         string
+	home        string
+	databaseURL string
+	admin       *sql.DB
+	portBase    int
+	entry       string
+	outputs     []string
+	initArgs    []string
+	env         []string
+}
+
+func engineBin(t *testing.T) string {
+	t.Helper()
+	bin := os.Getenv(engineBinEnvironment)
+	if bin == "" {
+		if os.Getenv("TETRAL_TEST_EVIDENCE_DIR") != "" || os.Getenv("CI") != "" {
+			t.Fatal("the test runner gave no built programs in " + engineBinEnvironment + "; declare engine-programs for this test")
+		}
+		t.Skip("requires the built programs of make build in " + engineBinEnvironment)
+	}
+	if _, err := os.Stat(filepath.Join(bin, "tetral-server")); err != nil { //nolint:gosec
+		t.Fatalf("%s holds no tetral-server: %v", engineBinEnvironment, err)
+	}
+	return bin
+}
+
+func newEngineChain(t *testing.T) *engineChain {
+	t.Helper()
+	bin := engineBin(t)
+	admin := storagetest.NewEmptyPostgreSQLAdminDB(t)
+	return newEngineChainOn(t, bin, storagetest.RuntimeDatabaseURL(t, admin), admin)
+}
+
+func newEngineChainOn(t *testing.T, bin, databaseURL string, admin *sql.DB, initArgs ...string) *engineChain {
+	t.Helper()
+	c := &engineChain{t: t, bin: bin, home: filepath.Join(t.TempDir(), "home"), databaseURL: databaseURL, admin: admin, portBase: freePortBlock(t), initArgs: initArgs}
+	c.entry = "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase))
+	t.Cleanup(c.stopAll)
+	return c
+}
+
+func freePortBlock(t *testing.T) int {
+	t.Helper()
+	for attempt := 0; attempt < 200; attempt++ {
+		base := 20000 + rand.IntN(40000) //nolint:gosec
+		free := true
+		for offset := 0; offset < enginePortSpan && free; offset++ {
+			listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(base+offset)))
+			if err != nil {
+				free = false
+				continue
+			}
+			_ = listener.Close()
+		}
+		if free {
+			return base
+		}
+	}
+	t.Fatal("no free block of ports")
+	return 0
+}
+
+func (c *engineChain) command(ctx context.Context, stdin io.Reader, env []string, args ...string) (string, error) {
+	c.t.Helper()
+	cmd := exec.CommandContext(ctx, filepath.Join(c.bin, "tetral-server"), append([]string{"--home", c.home}, args...)...) //nolint:gosec
+	cmd.Env = append(append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}, c.env...), env...)
+	cmd.Stdin = stdin
+	var output bytes.Buffer
+	cmd.Stdout = &output
+	cmd.Stderr = &output
+	err := cmd.Run()
+	c.outputs = append(c.outputs, output.String())
+	return output.String(), err
+}
+
+func (c *engineChain) run(args ...string) string {
+	c.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	output, err := c.command(ctx, nil, []string{"TETRAL_DATABASE_URL=" + c.databaseURL}, args...)
+	if err != nil {
+		c.t.Fatalf("tetral-server %s: %v\n%s", strings.Join(args, " "), err, output)
+	}
+	return output
+}
+
+func (c *engineChain) init() {
+	c.t.Helper()
+	c.run(append([]string{"init", "--port-base", strconv.Itoa(c.portBase)}, c.initArgs...)...)
+}
+
+func (c *engineChain) start() {
+	c.t.Helper()
+	c.run("start")
+}
+
+func (c *engineChain) stop() {
+	c.t.Helper()
+	c.run("stop")
+}
+
+func (c *engineChain) stopAll() {
+	if _, err := os.Stat(filepath.Join(c.home, "run")); err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	_, _ = c.command(ctx, nil, nil, "stop")
+}
+
+func (c *engineChain) createWorkspace(name string) string {
+	c.t.Helper()
+	output := c.run("workspace", "create", name)
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+	key := strings.TrimSpace(lines[len(lines)-1])
+	if key == "" || strings.Contains(key, " ") {
+		c.t.Fatalf("workspace create printed no key: %q", output)
+	}
+	return key
+}
+
+func (c *engineChain) pid(name string) int {
+	c.t.Helper()
+	data, err := os.ReadFile(filepath.Join(c.home, "run", name+".pid")) //nolint:gosec
+	if err != nil {
+		c.t.Fatalf("the PID of %s: %v", name, err)
+	}
+	pid, err := strconv.Atoi(strings.Fields(string(data))[0])
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return pid
+}
+
+func (c *engineChain) kill(name string) {
+	c.t.Helper()
+	pid := c.pid(name)
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		c.t.Fatalf("kill %s: %v", name, err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); processAlive(pid); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			c.t.Fatalf("%s did not end", name)
+		}
+	}
+}
+
+func processAlive(pid int) bool {
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return false
+	}
+	fields := strings.Fields(string(data))
+	return len(fields) > 2 && fields[2] != "Z"
+}
+
+func (c *engineChain) writeRuntime(id string, grpcOffset, httpOffset, capacity int) {
+	c.t.Helper()
+	body, err := json.Marshal(map[string]any{
+		"id":           id,
+		"grpc_address": net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+grpcOffset)),
+		"http_address": net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+httpOffset)),
+		"capacity":     capacity,
+	})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.home, "runtimes", id+".json"), body, 0o600); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+func (c *engineChain) removeRuntime(id string) {
+	c.t.Helper()
+	if err := os.Remove(filepath.Join(c.home, "runtimes", id+".json")); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+type publicAnswer struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+func (a publicAnswer) json(t *testing.T) map[string]any {
+	t.Helper()
+	var value map[string]any
+	if err := json.Unmarshal(a.body, &value); err != nil {
+		t.Fatalf("answer %d is not JSON: %s", a.status, a.body)
+	}
+	return value
+}
+
+func (c *engineChain) call(method, path string, header http.Header, body any) publicAnswer {
+	c.t.Helper()
+	var reader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		reader = bytes.NewReader(data)
+	}
+	if strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/v1/client") && !strings.Contains(path, "beta=") {
+		if strings.Contains(path, "?") {
+			path += "&beta=true"
+		} else {
+			path += "?beta=true"
+		}
+	}
+	request, err := http.NewRequest(method, c.entry+path, reader)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	for name, values := range header {
+		request.Header[name] = values
+	}
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	response, err := (&http.Client{Timeout: 30 * time.Second}).Do(request)
+	if err != nil {
+		c.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	data, err := io.ReadAll(response.Body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return publicAnswer{status: response.StatusCode, header: response.Header, body: data}
+}
+
+func apiKey(key string) http.Header { return http.Header{"X-Api-Key": {key}} }
+
+func (c *engineChain) firstModel(key string) string {
+	c.t.Helper()
+	answer := c.call(http.MethodGet, "/v1/models", apiKey(key), nil)
+	if answer.status != http.StatusOK {
+		c.t.Fatalf("models: %d %s", answer.status, answer.body)
+	}
+	data, _ := answer.json(c.t)["data"].([]any)
+	if len(data) == 0 {
+		c.t.Fatal("no model listed")
+	}
+	id, _ := data[0].(map[string]any)["id"].(string)
+	return id
+}
+
+func (c *engineChain) createAgent(key, name string) string {
+	c.t.Helper()
+	answer := c.call(http.MethodPost, "/v1/agents", apiKey(key), map[string]any{"name": name, "model": c.firstModel(key)})
+	if answer.status != http.StatusOK && answer.status != http.StatusCreated {
+		c.t.Fatalf("create agent: %d %s", answer.status, answer.body)
+	}
+	id, _ := answer.json(c.t)["id"].(string)
+	return id
+}
+
+func (c *engineChain) listAgents(key string) []string {
+	c.t.Helper()
+	answer := c.call(http.MethodGet, "/v1/agents", apiKey(key), nil)
+	if answer.status != http.StatusOK {
+		c.t.Fatalf("list agents: %d %s", answer.status, answer.body)
+	}
+	data, _ := answer.json(c.t)["data"].([]any)
+	ids := []string{}
+	for _, item := range data {
+		if id, ok := item.(map[string]any)["id"].(string); ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func (c *engineChain) createSession(key, agent string) string {
+	c.t.Helper()
+	answer := c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{"agent": agent, "vault_ids": []string{}})
+	if answer.status != http.StatusOK && answer.status != http.StatusCreated {
+		c.t.Fatalf("create session: %d %s", answer.status, answer.body)
+	}
+	id, _ := answer.json(c.t)["id"].(string)
+	return id
+}
+
+func (c *engineChain) sendMessage(key, session, text string) string {
+	c.t.Helper()
+	answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(key), map[string]any{"events": []any{map[string]any{
+		"type": "user.message", "content": []any{map[string]any{"type": "text", "text": text}},
+	}}})
+	if answer.status != http.StatusOK && answer.status != http.StatusCreated && answer.status != http.StatusAccepted {
+		c.t.Fatalf("send message: %d %s", answer.status, answer.body)
+	}
+	data, _ := answer.json(c.t)["data"].([]any)
+	if len(data) == 0 {
+		return ""
+	}
+	id, _ := data[0].(map[string]any)["id"].(string)
+	return id
+}
+
+func (c *engineChain) eventually(what string, limit time.Duration, check func() (bool, string)) {
+	c.t.Helper()
+	deadline := time.Now().Add(limit)
+	for {
+		ok, state := check()
+		if ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			c.t.Fatalf("%s within %s; last state: %s", what, limit, state)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func (c *engineChain) homeFilesHolding(secret string) []string {
+	c.t.Helper()
+	var holding []string
+	err := filepath.WalkDir(c.home, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if bytes.Contains(data, []byte(secret)) {
+			holding = append(holding, strings.TrimPrefix(path, c.home+"/"))
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		c.t.Fatal(err)
+	}
+	return holding
+}
