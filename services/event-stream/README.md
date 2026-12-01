@@ -23,7 +23,7 @@ as the request scope. Every query is keyed on that `workspace_id`, and
 workspace never reads another's rows.
 
 This service owns no durable tables. It reads six tables, writes nothing, and
-never calls Runtime Pod, Bridge, or Gateway. PostgreSQL is its authoritative dependency.
+never calls a Runtime, Bridge, or Gateway. PostgreSQL is its authoritative dependency.
 The object store is its second: the bytes of a live image or document
 attachment that an event references are read from it through
 `imagestore.Resolve`, as the API does
@@ -42,10 +42,11 @@ projects, and which are session-observable versus produced-but-not-emitted, is
 stated by the `x-events` of the stream operations in
 `api/engine-v1.openapi.json`. This README does not restate that matrix.
 
-The production database connection requires `TETRAL_DATABASE_TLS_CA_PATH` and
-`TETRAL_DATABASE_TLS_SERVER_NAME`. It verifies trust and hostname with no
-plaintext fallback. New connections load the current validated trust generation;
-shutdown joins requests/work before closing the database and trust observer.
+The database connection follows
+[dbconnect](../../internal/dbconnect/README.md): `TETRAL_DATABASE_TLS_CA_PATH`
+(with `TETRAL_DATABASE_TLS_SERVER_NAME`) forces verified TLS with no plaintext
+fallback, and without it the address's `sslmode` decides. New connections load
+the current validated trust generation; shutdown joins requests/work before closing the database and trust observer.
 
 ## States & lifecycle
 
@@ -150,14 +151,13 @@ change rows, and without a periodic byte an intermediary can cut a healthy but
 silent stream. The heartbeat and shared-check intervals are deployment tuning;
 the heartbeat's existence is not.
 
-The heartbeat only survives an intermediary that does not buffer. The SSE
-Envoy Gateway routes both SDK stream URLs to Event Stream with no total request
-or stream-duration timeout and no response buffering filter. Its 30-minute idle
-window permits the service's configured heartbeats. The exact Session route is
+The heartbeat only survives an intermediary that does not buffer. The public
+entry routes both SDK stream URLs to Event Stream, streaming each response as
+it arrives with no total request or stream-duration timeout. The exact Session
+route is
 `/v1/sessions/{session_id}/events/stream`; Thread streams use
 `/v1/sessions/{session_id}/threads/{thread_id}/stream`. Near-matching child paths
-remain API-owned. The [public edge contract](../../deploy/envoy-gateway/README.md)
-owns translation and actual proxy protocol checks.
+remain API-owned. The [entry's contract](../entry/README.md) owns the routes.
 
 Generated text remains immediately readable in history lists after commit. Its
 SSE publication waits for the corresponding durable End on both preview and
@@ -290,9 +290,7 @@ preview hub and transport, then closes the shared idle checks (joining their
 scheduler and workers) and only then the database pool.
 
 The main port also answers `/health` and `/ready`; `/metrics` is `404` there
-and served on a separate metrics port (`buildHTTPHandler`). The pod mounts no
-Kubernetes service-account token (`automountServiceAccountToken: false`) and
-runs `readOnlyRootFilesystem` as a non-root user.
+and served on a separate metrics port (`buildHTTPHandler`).
 
 ## Seams
 
@@ -453,9 +451,10 @@ the page's rows are scanned, in one read-only transaction of their own
 | a live row whose bytes cannot be read: the store unreachable, or its object missing while the row is still live | a read failure, never an expiry note: a list page answers the events before it with `next_page`, the request that starts at it fails, and the stream ends before the event |
 
 The lifetime is `TETRAL_EVENT_STREAM_ATTACHMENT_LIFETIME_SECONDS` here and
-`TETRAL_API_ATTACHMENT_LIFETIME_SECONDS` in the API, both projected from the one
-Helm value `imageStore.lifetimeSeconds`, which also sets Bridge's collection, so
-a block turns into its expiry note when Bridge stops resolving it. The stream
+`TETRAL_API_ATTACHMENT_LIFETIME_SECONDS` in the API, with Bridge's
+`TETRAL_BRIDGE_ATTACHMENT_LIFETIME_SECONDS` for its collection; all three
+default to 3600, so a block turns into its expiry note when Bridge stops
+resolving it. The stream
 emits only change rows written after it opened; an event's blocks are rendered
 when it is read, so a list read after the lifetime shows the note in place of
 bytes that a stream emitted earlier.
@@ -465,10 +464,7 @@ integrators in [the Session events guide](../../docs/session-events.md).
 
 - **Conformance**: `TestListedAndStreamedMessagesCarryLiveBytesAndExpiryNotes`
   and `TestAStoredMessageHoldsAttachmentReferencesAndNoBytes` in
-  `integration/message_attachments_test.go`;
-  `TestTheEventStreamReachesTheImageStoreAsTheAPIDoes` and
-  `TestEveryAttachmentReaderTakesItsLifetimeFromOneValue` in
-  `deploy/helm/blob_deadline_test.go`.
+  `integration/message_attachments_test.go`.
 
 ### Signed list page token (`pagination.go`)
 

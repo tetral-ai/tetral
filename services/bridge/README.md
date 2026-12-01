@@ -11,17 +11,17 @@ short transactions around that commit: an interrupt
 and `WriteRequestEnd` reads its request start in a read-only transaction before
 writing. Only the MCP `Claim`/`Commit` pair
 uses a connector-side leased reservation before its refs-only result commit.
-The Runtime Pod
-holds hot state only and mutates it after the Bridge ACK; nothing the pod
-holds is ever the source of truth, so a lost pod loses no durable fact.
+The Runtime
+holds hot state only and mutates it after the Bridge ACK; nothing a Runtime
+holds is ever the source of truth, so a lost Runtime loses no durable fact.
 Tenant isolation is structural: durable rows carry `workspace_id`, reads and
 mutations enforce workspace scope, and every caller presents a signed principal binding that Bridge
-verifies before any read or mutation. Bridge runs as an independent Deployment and ServiceAccount, with one
-`bridge-api` process (`cmd/bridge-api`). It serves Runtime and executor-facing
+verifies before any read or mutation. Bridge runs as its own process,
+`tetral-bridge` (`cmd/bridge-api`). It serves Runtime and executor-facing
 RPCs and owns its database pool, execution-result listener and attachment GC.
 [Job Runner](../job-runner/README.md) independently consumes runtime-facing Queue
 jobs and owns binding declaration, delivery, loss repair and Session cleanup.
-Each process has its own credentials and shutdown lifecycle. Bridge
+Each process has its own role token and shutdown lifecycle. Bridge
 owns no provider lowering, no model calls, and no public HTTP; it never deletes durable history.
 
 ## States & lifecycle
@@ -30,11 +30,9 @@ owns no provider lowering, no model calls, and no public HTTP; it never deletes 
 
 Bridge exposes authenticated gRPC plus health and metrics HTTP. Startup validates
 process diagnostic controls and database schema/runtime role before constructing
-business listeners and clients. Protected PostgreSQL and Blob clients require
-`TETRAL_DATABASE_TLS_CA_PATH` / `TETRAL_DATABASE_TLS_SERVER_NAME` and
-`TETRAL_BLOB_TLS_CA_PATH` / `TETRAL_BLOB_TLS_SERVER_NAME`. When
-`TETRAL_ROUTING_PROXY_REQUIRED=true`, startup also waits for the local routing
-proxy before admitting business calls. Shutdown withdraws HTTP readiness and
+business listeners and clients. The database connection follows
+[dbconnect](../../internal/dbconnect/README.md): `TETRAL_DATABASE_TLS_CA_PATH`
+forces verified TLS, and without it the URL's `sslmode` decides. Shutdown withdraws HTTP readiness and
 gRPC health, closes admission, and gives admitted RPCs their configured drain
 budget. Execution-result LISTEN and attachment GC stay available while those
 RPCs settle. After graceful completion or forced cancellation, handlers,
@@ -42,8 +40,7 @@ listeners and maintenance owners join before retained MCP connections, Blob
 resources or the database pool close. The process diagnostic
 owner closes last with a bounded shutdown budget. The executable enforces one
 absolute drain-plus-join deadline; an uncooperative producer causes exit status 1
-without premature resource closure. Drain plus join may not exceed 50000 ms
-inside the 60-second Pod grace. A healthy idle listener emits
+without premature resource closure. Drain plus join may not exceed 50000 ms. A healthy idle listener emits
 no periodic successful diagnostic records.
 The shared `internal/workload` diagnostic owner defaults to `info` and validates
 `TETRAL_LOG_LEVEL` values `debug`, `info`, `warn` or `error` plus bounded record,
@@ -66,7 +63,7 @@ commit landing during the read or between the read and blocking forces an
 immediate re-read instead of a missed wake. A hint is never a result: every
 wake leads through the durable verification read. There is no periodic result
 query within a wait, and `AwaitToolCall` sets no deadline of its own: when its
-RPC breaks, the Runtime calls again, on any Bridge pod, and the new wait begins
+RPC breaks, the Runtime calls again and the new wait begins
 with a durable read. A result missed during a listener outage is therefore
 observed on reconnect catch-up or on that new call. Detecting a half-open
 listener connection depends on TCP keepalive and network settings; reconnect
@@ -76,41 +73,38 @@ is logged as `bridge.execution_result_listener.stopped`. Normal shutdown is quie
 
 ### Runtime process custody
 
-`RegisterRuntimeProcess` authenticates the Pod and registers one stable boot ID
-as a non-current starting candidate. Bridge allocates its registration order and
+A Runtime's calls carry its role token (role `runtime`) and its Runtime ID in
+the metadata `tetral-runtime-id`; that ID is the Runtime identity every
+process call and scope check names. `RegisterRuntimeProcess` registers one
+incarnation ID per boot, with its gRPC address and its capacity, as a
+non-current starting candidate. Bridge allocates its registration order and
 opaque receipt with the database clock; caller timestamps are not trusted. The
-same transaction creates the process's liveness row with no report yet.
+same transaction creates the incarnation's liveness row with no report yet.
 Exact registration retry returns the same order and receipt; a retry whose
 liveness row is missing fails as an internal invariant error instead of
 creating one. Only the matching receipt-bearing accepting report promotes a
-candidate. Promotion compares the last promoted order, retires the previous
-process atomically, and schedules old binding reconciliation after commit. An
+candidate, and only if its registration order is above the identity's last
+promoted order. Promotion retires the previous current incarnation in the same
+transaction, handing back its Sessions (`runtimecontrol.RetireProcessTx`). An
 unseen or abandoned candidate cannot write, receive placement, or displace the
-current process.
+current incarnation.
 
-`ReportRuntimeProcess` keeps lifecycle and liveness apart. Every report first
-reads the process row without locking it in one READ COMMITTED transaction: a
-missing or retired process is stale and a different receipt is denied. An
-unchanged report of the current process (same phase) then updates only its
-`runtime_process_liveness` row, conditioned on the process still being current,
-unretired, in that phase and with that receipt, and commits. It never takes the
-Pod or process locks, so it neither waits for Session mutations holding the
-process `FOR SHARE` nor delays promotion. Its acknowledgment reflects the
-process row as that UPDATE statement saw it: a promotion or drain committing
-meanwhile can supersede the reply, which is only an observation acknowledgment
-and grants no mutation authority, placement or custody. Everything else
-(promotion, phase change, abandonment, a draining process asking to accept,
-or an unchanged report whose UPDATE matched no row) rolls back and runs in a
-new transaction that locks the Pod row, then the old current and candidate
-process rows in registration order, applies the existing promotion rules and
-records the report on the candidate's liveness row; all of it commits together.
-A missing liveness row fails that transaction as an invariant error. Neither
-path locks a Session.
+`ReportRuntimeProcess` locks the identity row, then the incarnation row, then
+its liveness row, and reads the database clock after those locks. A missing or
+retired incarnation is stale and a different receipt is denied. A current
+incarnation whose last report is older than the freshness limit is retired in
+that transaction, which commits, and the report is answered stale: a late
+report never renews it. Otherwise the report records the time on the liveness
+row and applies the promotion and drain rules; all of it commits together. A
+missing liveness row fails the transaction as an invariant error. No report
+locks a Session.
 
 Every Runtime scope carries `runtime_process_id` alongside binding ID,
-generation and target Pod UID. New mutations hold Session arbitration, the exact
-binding row, then the matching current process shared lock until commit or
-rollback; they never read liveness. One receipt-scope verification takes those
+generation and target Runtime ID. New mutations hold Session arbitration, the
+exact binding row, then the matching current process shared lock until commit
+or rollback, and decide by `runtimecontrol.ProcessStandingTx` whether the
+incarnation is still in time; one found overdue is retired, that retirement
+commits, and the write is refused. One receipt-scope verification takes those
 locks once per transaction and returns a transaction-local proof of the locked
 binding and process facts. Receipt replay may use the proof even after the
 process retired; every new mutation first checks on that same proof that the
@@ -120,8 +114,7 @@ process SQL. The proof is passed down the RPC's own transaction closure only.
 process a second time before new work; `CommitRuntimeTermination`, whose terminal
 receipt replays without a binding, locks them once through the standalone
 current-process check. The lock order is Session, binding, process `FOR SHARE`
-for mutations; Pod, process rows `FOR UPDATE`, liveness for lifecycle reports;
-liveness alone for unchanged reports. Ordinary receipt replay may bypass
+for mutations; identity, process row `FOR UPDATE`, liveness for reports. Ordinary receipt replay may bypass
 process-current after retirement only while its authenticated workspace,
 Session, Thread and exact binding remain unchanged. It returns the stored identity/result without touching timestamps,
 claims or projections.
@@ -182,14 +175,13 @@ report budgets share the Runtime contract:
 | `TETRAL_BRIDGE_ADMISSION_TIMEOUT_MS` | 3000 |
 | `TETRAL_BRIDGE_RELEASE_RUNTIME_BINDING_TIMEOUT_MS` | 5000 |
 
-`TETRAL_BRIDGE_SESSION_IDLE_CLEANUP_MS` (milliseconds, default 1800000, the
-chart's `runtime.sessionIdleCleanupMs`) is the Session idle time: the due time
-that Bridge sets when a Session goes idle, and when an input settles and starts
-no run, is that transaction's time plus it. Job Runner reads the same Helm
-value.
+`TETRAL_BRIDGE_SESSION_IDLE_CLEANUP_MS` (milliseconds, default 1800000) is
+the Session idle time: the due time that Bridge sets when a Session goes idle,
+and when an input settles and starts no run, is that transaction's time plus
+it. Job Runner's `TETRAL_BRIDGE_JOB_RUNNER_SESSION_IDLE_CLEANUP_MS` has the same
+default.
 
-`TETRAL_BRIDGE_ATTACHMENT_LIFETIME_SECONDS` (whole seconds, default 3600, the
-chart's `imageStore.lifetimeSeconds`) is how long an image store attachment
+`TETRAL_BRIDGE_ATTACHMENT_LIFETIME_SECONDS` (whole seconds, default 3600) is how long an image store attachment
 stays live after it is stored. Every 60 seconds the image store collection
 deletes at most 100 rows past that lifetime, across Workspaces, and the bytes
 no row and no upload entry names any more; it then releases at most 100
@@ -230,7 +222,7 @@ SessionEvent producer
 ```
 
 `queue_jobs.causal_session_id` orders work against shared configuration,
-cleanup, delete, binding loss, and Pod loss. `delivery_scope` and
+cleanup, delete, binding loss, and Runtime retirement. `delivery_scope` and
 `delivery_thread_id` separately define lease exclusion: one live lease per
 Thread, concurrent sibling Thread lanes, and Session-exclusive shared work.
 The short PostgreSQL arbitration owner is acquired before an exact existing
@@ -259,8 +251,8 @@ separate 32 MiB transport fuse and existing per-attachment semantic limits.
 
 | Group | RPCs | Settles |
 | --- | --- | --- |
-| Context | `LoadContext`, `ReadInputContent` | Cold-start one thread from its rows: the thread's turn state, a forked child's fork copy (`fork_copy`, the parent's entries it inherited, each with the sequence, kind, `source`, key, parts and `model_request_id` that the parent's load returns for it; a fork copy stored before it kept `model_request_id` returns its entries without one), its own entries with their parts, its request and call rows, its unresolved waits, its accepted mailbox rows and pending media. Every answer, measured as the message the client receives (for `ReadInputContent` the whole response, not only its page), is at most one message of the method; an answer that cannot fit even with one part is refused (`ResourceExhausted`); a row that does not fit one answer travels in ranges, below. Every part is stored in the form its bound measures, so each fits one answer, and a load and a continuation's digest return and compare it at its stored bytes; a fork copy holds each inherited part at the bytes of the parent's stored part. Every fork copy entry and every selected own entry stands in the answer in history order with its `content_bytes`; a load whose whole answer, with every part and row and no `continuation`, is at most one message is returned so; otherwise the answer holds the parts of the first entries, fork copy entries before own entries, and, once every entry's parts are in, the content of the first mailbox rows, as many as fit when the answer is measured with its real `continuation`: both pagers start from a lower bound of each part's and row's bytes and leave out the last one until the message fits. An entry with no parts and `content_bytes` above zero, or a row with no `content_json`, has its content left out, and `continuation` names the rest: `ReadInputContent` answers it in the same order, fork copy entries, then own entries (`entries`, each with its `fork_copy` flag, so a fork copy entry and an own entry of the same sequence stay apart), then rows (`contents`), within the same size, each answer holding as many of the owed parts and rows, in order, as fit, with the next continuation while content remains. An entry whose parts do not fit one answer travels in its stored parts, in their order, over consecutive answers, each part whole: each item of `entries` names the index of its first part (`first_part_index`), the continuation names the first part still owed, and the entry is complete when its parts hold the `content_bytes` that `LoadContext` stated for it. Until then it still owes content: each of its later items keeps the sequence, `fork_copy` flag and place in the order of its first, and the check for a change below applies to it. A mailbox row whose content does not fit one answer travels in consecutive ranges of its stored `content_json`, in order, over consecutive answers of `ReadInputContent`. Each range is the first item of its answer's `contents`; every range but the last is the answer's only item, and the last may be followed by the next rows. `content_offset` is present for a range, at zero too, and absent for a whole row; it is the zero-based offset of the range in the stored content, in stored UTF-8 bytes, the measure of `content_bytes`. Each range ends on a UTF-8 character boundary, so it is a valid string but need not be valid JSON: a reader parses the row once it holds, in offset order, the `content_bytes` that `LoadContext` stated for it. The continuation names the row and its first byte still owed. A row's content does not change once it is stored (a rejection changes only its kind and reason), so a range carries no digest. Every answer holds the content that the load's transaction selected: a continuation that names an entry whose parts changed since the load, as when a tool's settlement appends a part to the assistant entry of its request, or rows that are gone is refused (`FailedPrecondition`); a continuation whose earlier answers already held all of that entry's parts goes on, since it names only the content it still owes; the refusal comes at the latest in place of the answer that would carry the changed entry, for an entry sent in part the answer that would carry its changed content, so answers of unchanged entries can come before it, and the Runtime drops a refused load whole and starts again with `LoadContext`; and a pod that no longer holds the binding is answered `stale`. Every load also carries the Session's `runtime_config_json`, the text `internal/runtimeconfig` builds, its machine table `machine_table_json`, a JSON array of its attached computers in the row shape of a machine message (`computer.ReadRuntimeTable`), and `retry_budgets`. It carries the thread's stored prompt (`thread_prompt`) when the thread has one, and each entry of a notice its `notice_key`. A sub-agent's load also holds, among its rows, each `replaced` machine message of its Session written after the sub-agent was created whose notice the sub-agent's history does not hold. A machine message's or drive sync report's row stores no content: its content, at the load and in every continuation, with `content_bytes` of the same bytes, is the payload Job Runner delivers for it, the machine message's stored `payload_json` or the report's drive sync payload (`runtimecontrol.DriveSyncPayloadTx`), read by the row's input ID, so a report moved to another thread keeps its original report. Bridge does not project Message mutation history. |
-| Input | `CommitInputs`, `CommitTaskNotificationResult` | User / inter-agent / internal-reviewer inputs stamp and project in one transaction. Tool confirmation settles the named pending-tool state. Interrupt intent makes Bridge census every unfinished durable Tool Use, write and consume one honest terminal conversation result per target, cancel the target's accepted messages and rejections before its fence, which the Runtime drops at that interrupt, and stamp their source events processed with one feed revision in the same transaction so that no hand-back delivers them again, commit every input that the stopped run took (a task notification with its `runtime_notification` event and entry, as `CommitTaskNotificationResult` writes them; a repeat of the commit adds nothing), and return only minimal hot-state projections; background-task settlement stays with the computer's tool reports and never creates a second public Tool Result. `CommitTaskNotificationResult`, to the holder of the Session's binding, answers `committed` with the entry's sequence when it writes the entry, to a repeat, and for a notification already `committed`, by its own commit or by an interrupt's, under this or an earlier binding, whose answer it stores. A notification that the thread's open run took is committed once from `queued`, `delivering` or `accepted`, whichever binding delivered it, so after a pod loss the replacement pod commits what the lost run took. For a notification that no run took it answers `parked` while the thread or an ancestor closes; `rejected` for an invalid stored result; and `FailedPrecondition`, with nothing written, when it was not delivered under that binding (a `queued` row) or is not deliverable. It answers `FailedPrecondition`, with nothing written, also for a notification that a run other than the thread's open run holds, or with an invalid stored result while a run holds it; `barrier_stale` while an interrupt of the thread is accepted and not committed; and `stale` only to a scope without the Session's binding or of a deleted Session, with nothing written (`TestAfterAPodLossTheReplacementBindingCommitsTheTaskNotificationTheLostRunTookOnceAndRefusesOneNoRunTook`, `TestATaskNotificationsCommitIsRefusedBeforeItsDeliveryAnsweredItsEntryAfterAnInterruptAndStaleOnlyWithoutTheBinding`, `integration`; `TestPostgreSQLBridgeAPIStoreCommitTaskNotificationRequiresSettlementFences`, `services/bridge`). An answer of `CommitInputs` that is larger than one message of the method, measured as the whole encoded `CommitInputsResponse`, is answered `committed` with `receipt_continuation` in place of its application, on the commit and on its repeat: `ReadInputContent` with that continuation answers the operation's stored receipt (`session_bridge_operations.receipt_json`, the same `CommitInputsCommitted` the repeat is answered from) encoded in protobuf with deterministic marshalling, in consecutive `receipt` ranges each with its offset, the encoding's whole size and its SHA-256 digest, each answer within one message, until no continuation remains. The continuation is signed and bound to the asking pod's binding like every continuation of `ReadInputContent`: a pod that lost the Session is answered `stale`, another pod's continuation is refused, and that pod's repeat of the commit is answered from the same receipt with a continuation of its own. An answer that fits, at exactly the limit too, travels whole as before. |
+| Context | `LoadContext`, `ReadInputContent` | Cold-start one thread from its rows: the thread's turn state, a forked child's fork copy (`fork_copy`, the parent's entries it inherited, each with the sequence, kind, `source`, key, parts and `model_request_id` that the parent's load returns for it; a fork copy stored before it kept `model_request_id` returns its entries without one), its own entries with their parts, its request and call rows, its unresolved waits, its accepted mailbox rows and pending media. Every answer, measured as the message the client receives (for `ReadInputContent` the whole response, not only its page), is at most one message of the method; an answer that cannot fit even with one part is refused (`ResourceExhausted`); a row that does not fit one answer travels in ranges, below. Every part is stored in the form its bound measures, so each fits one answer, and a load and a continuation's digest return and compare it at its stored bytes; a fork copy holds each inherited part at the bytes of the parent's stored part. Every fork copy entry and every selected own entry stands in the answer in history order with its `content_bytes`; a load whose whole answer, with every part and row and no `continuation`, is at most one message is returned so; otherwise the answer holds the parts of the first entries, fork copy entries before own entries, and, once every entry's parts are in, the content of the first mailbox rows, as many as fit when the answer is measured with its real `continuation`: both pagers start from a lower bound of each part's and row's bytes and leave out the last one until the message fits. An entry with no parts and `content_bytes` above zero, or a row with no `content_json`, has its content left out, and `continuation` names the rest: `ReadInputContent` answers it in the same order, fork copy entries, then own entries (`entries`, each with its `fork_copy` flag, so a fork copy entry and an own entry of the same sequence stay apart), then rows (`contents`), within the same size, each answer holding as many of the owed parts and rows, in order, as fit, with the next continuation while content remains. An entry whose parts do not fit one answer travels in its stored parts, in their order, over consecutive answers, each part whole: each item of `entries` names the index of its first part (`first_part_index`), the continuation names the first part still owed, and the entry is complete when its parts hold the `content_bytes` that `LoadContext` stated for it. Until then it still owes content: each of its later items keeps the sequence, `fork_copy` flag and place in the order of its first, and the check for a change below applies to it. A mailbox row whose content does not fit one answer travels in consecutive ranges of its stored `content_json`, in order, over consecutive answers of `ReadInputContent`. Each range is the first item of its answer's `contents`; every range but the last is the answer's only item, and the last may be followed by the next rows. `content_offset` is present for a range, at zero too, and absent for a whole row; it is the zero-based offset of the range in the stored content, in stored UTF-8 bytes, the measure of `content_bytes`. Each range ends on a UTF-8 character boundary, so it is a valid string but need not be valid JSON: a reader parses the row once it holds, in offset order, the `content_bytes` that `LoadContext` stated for it. The continuation names the row and its first byte still owed. A row's content does not change once it is stored (a rejection changes only its kind and reason), so a range carries no digest. Every answer holds the content that the load's transaction selected: a continuation that names an entry whose parts changed since the load, as when a tool's settlement appends a part to the assistant entry of its request, or rows that are gone is refused (`FailedPrecondition`); a continuation whose earlier answers already held all of that entry's parts goes on, since it names only the content it still owes; the refusal comes at the latest in place of the answer that would carry the changed entry, for an entry sent in part the answer that would carry its changed content, so answers of unchanged entries can come before it, and the Runtime drops a refused load whole and starts again with `LoadContext`; and a Runtime that no longer holds the binding is answered `stale`. Every load also carries the Session's `runtime_config_json`, the text `internal/runtimeconfig` builds, its machine table `machine_table_json`, a JSON array of its attached computers in the row shape of a machine message (`computer.ReadRuntimeTable`), and `retry_budgets`. It carries the thread's stored prompt (`thread_prompt`) when the thread has one, and each entry of a notice its `notice_key`. A sub-agent's load also holds, among its rows, each `replaced` machine message of its Session written after the sub-agent was created whose notice the sub-agent's history does not hold. A machine message's or drive sync report's row stores no content: its content, at the load and in every continuation, with `content_bytes` of the same bytes, is the payload Job Runner delivers for it, the machine message's stored `payload_json` or the report's drive sync payload (`runtimecontrol.DriveSyncPayloadTx`), read by the row's input ID, so a report moved to another thread keeps its original report. Bridge does not project Message mutation history. |
+| Input | `CommitInputs`, `CommitTaskNotificationResult` | User / inter-agent / internal-reviewer inputs stamp and project in one transaction. Tool confirmation settles the named pending-tool state. Interrupt intent makes Bridge census every unfinished durable Tool Use, write and consume one honest terminal conversation result per target, cancel the target's accepted messages and rejections before its fence, which the Runtime drops at that interrupt, and stamp their source events processed with one feed revision in the same transaction so that no hand-back delivers them again, commit every input that the stopped run took (a task notification with its `runtime_notification` event and entry, as `CommitTaskNotificationResult` writes them; a repeat of the commit adds nothing), and return only minimal hot-state projections; background-task settlement stays with the computer's tool reports and never creates a second public Tool Result. `CommitTaskNotificationResult`, to the holder of the Session's binding, answers `committed` with the entry's sequence when it writes the entry, to a repeat, and for a notification already `committed`, by its own commit or by an interrupt's, under this or an earlier binding, whose answer it stores. A notification that the thread's open run took is committed once from `queued`, `delivering` or `accepted`, whichever binding delivered it, so after a retirement the replacement Runtime commits what the lost run took. For a notification that no run took it answers `parked` while the thread or an ancestor closes; `rejected` for an invalid stored result; and `FailedPrecondition`, with nothing written, when it was not delivered under that binding (a `queued` row) or is not deliverable. It answers `FailedPrecondition`, with nothing written, also for a notification that a run other than the thread's open run holds, or with an invalid stored result while a run holds it; `barrier_stale` while an interrupt of the thread is accepted and not committed; and `stale` only to a scope without the Session's binding or of a deleted Session, with nothing written (`TestAfterAPodLossTheReplacementBindingCommitsTheTaskNotificationTheLostRunTookOnceAndRefusesOneNoRunTook`, `TestATaskNotificationsCommitIsRefusedBeforeItsDeliveryAnsweredItsEntryAfterAnInterruptAndStaleOnlyWithoutTheBinding`, `integration`; `TestPostgreSQLBridgeAPIStoreCommitTaskNotificationRequiresSettlementFences`, `services/bridge`). An answer of `CommitInputs` that is larger than one message of the method, measured as the whole encoded `CommitInputsResponse`, is answered `committed` with `receipt_continuation` in place of its application, on the commit and on its repeat: `ReadInputContent` with that continuation answers the operation's stored receipt (`session_bridge_operations.receipt_json`, the same `CommitInputsCommitted` the repeat is answered from) encoded in protobuf with deterministic marshalling, in consecutive `receipt` ranges each with its offset, the encoding's whole size and its SHA-256 digest, each answer within one message, until no continuation remains. The continuation is signed and bound to the asking Runtime's binding like every continuation of `ReadInputContent`: a Runtime that lost the Session is answered `stale`, another Runtime's continuation is refused, and that Runtime's repeat of the commit is answered from the same receipt with a continuation of its own. An answer that fits, at exactly the limit too, travels whole as before. |
 | Events | `WriteEvent` | One non-result semantic event plus its projection in one transaction; a public Tool Use may carry the anchored prefix of completed reasoning parts. An event whose payload holds a key its served event drops is refused. |
 | Settlement | `SettleToolResult`, `WriteRequestEnd`, `FinishIdle`, `CommitRuntimeTermination` | `SettleToolResult` derives one public result Event and terminal Tool projection from the named durable Tool Use; its closed result is only committed, duplicate, or stale. Request End writes usage and cumulative projection in one transaction. An ordinary successful end may append only its final not-yet-durable Assistant members before sealing the existing model-request projection; retryable failure seals only content already durable and carries the reschedule leg. An interrupt during an open provider request joins its separately owned `CommitInputs` envelope. The reschedule leg increments the durable per-thread retry budget and writes rescheduled status only when the ceiling admits — at most one terminal end per model request, a losing close yields. `FinishIdle` writes the thread's idle event, a sub-agent's completion mail and the idle status in one transaction. `CommitRuntimeTermination` validates the open durable turn and stores only deterministic terminal declarations. A child failure remains local and, when the child is a sub-agent, commits its completion mail; a Main failure atomically closes every non-terminal sibling request and Tool obligation, cancels remaining Session input custody, closes the live residency row to `idle` without arming ordinary TTL cleanup, and terminates the Session while retaining the binding identity only for closeout replay, without mailing the terminal Main Thread. |
 | Children | `CreateSubagentThread`, `EnsureApprovalReviewerTrunk`, `EnsureApprovalReviewerSidecar`, `AdmitApprovalReviewInput`, `ResolveChildThread`, `ListChildThreads`, `DeliverInterAgentMail`, `ReadAgentMail`, `AdmitChildInterrupt`, `AwaitChildInterrupt`, `CloseChildControl`, `CloseApprovalReviewer`, `MarkChildThreadActive` | Bridge-owned child identity and exact snapshot of Runtime-selected parent Message references; accepted reviewer Inbox custody; durable sender-time mail delivery plus target-owned text reads; durable subtree interrupt admission and completion; operation-specific child control and reviewer lifecycle marks |
@@ -268,11 +260,11 @@ separate 32 MiB transport fuse and existing per-attachment semantic limits.
 | Attachment resolution (Gateway, read-only, scope-validated) | `ResolveTransientAttachment`, `ResolveAttachment` | Stored attachment bytes for provider-request lowering; an image store attachment's bytes while it is live and belongs to the scope's Session; one `unavailable` outcome for an unknown attachment, another Session's or one past its lifetime; an error when the row is live and its bytes cannot be read (`internal/imagestore/README.md`) |
 | MCP | `ClaimMcpToolResult`, `CommitMcpToolResult`, `RelinquishMcpToolResult` | Leased pre-execution reservation, refs-only durable result commit, and exact-claim deterministic relinquish |
 | Prompt and notices | `StoreThreadPrompt`, `AppendRuntimeNotification`, `HandBackThreadInputs` | `StoreThreadPrompt` keeps one `session_thread_prompts` row per thread: its system segments, tool definitions and announced state at `prompt_version`. A store with no `expected_prompt_version` writes the row at version 1 and answers `exists` when the thread has one; a store that names the row's version replaces it whole at the next version; any other version answers `conflict` and writes nothing. Both writes answer `stale` for a binding that is not current before they judge the request, and then refuse an incomplete one (`InvalidArgument`). `AppendRuntimeNotification` answers, in this order: `stale` for a binding that is not current; `duplicate` with the message's sequence when the thread's history holds the `notice_key`; `duplicate` with sequence 0 for an empty `text` under `input:<runtime_input_id>` whose mailbox row is `committed`; `conflict` when the row's version is not `expected_prompt_version`. Otherwise it writes, in one transaction, for a nonempty `text` one internal `runtime_notification` event and one `session_messages` row with the text and the key; for a key `input:<runtime_input_id>` whose mailbox row is the appending thread's own (the main thread for a machine message, the addressed thread for a drive sync report) the commit of that row with `committed_at`, cancelling its pending job when the row is `queued`; the announced state; and the version plus one. An append by another thread leaves the row unchanged. The key of a drive sync report is refused (`FailedPrecondition`): its entry is rendered from the stored report, which Bridge does not do yet. `HandBackThreadInputs` moves each listed row of the scope's thread that starts no run and is `accepted` under the scope's binding back to `queued` with no binding and gives it a `runtime_input` job under the row's job identity, through `runtimecontrol.HandBackAcceptedNoticeTx`, the one writer of that move; it answers the rows it moved. |
-| Binding | `RefreshRuntimeBindingToken` | Re-mints a thread's gateway token from live binding state under the locking binding fence, so a superseded pod never gets a fresh token |
+| Binding | `RefreshRuntimeBindingToken` | Re-mints a thread's gateway token from live binding state under the locking binding fence, so a superseded Runtime never gets a fresh token |
 
-Callers are checked twice before any durable mutation: workload identity
-first (ServiceAccount, namespace, audience, expiry), then the binding fence —
-the request's workspace, session, binding id and generation, and pod UID must
+Callers are checked twice before any durable mutation: the role token first
+(its signature and role), then the binding fence —
+the request's workspace, session, binding id and generation, and Runtime ID must
 match the live binding row (bindings are session-scoped; the thread scope
 rides the request and the per-thread gateway token), or the call is rejected
 as a retryable stale-binding error.
@@ -283,7 +275,7 @@ as a retryable stale-binding error.
 | --- | --- | --- |
 | `end_turn` | Runtime `FinishIdle` | Clean turn end |
 | `requires_action` | Runtime `FinishIdle` | Blocking approval / external wait; carries the blocking public event ids |
-| `retries_exhausted` | Runtime `FinishIdle`, or pod-loss repair | The reschedule budget is spent or a reschedule was Bridge-denied; the turn is dead but the session stays resumable |
+| `retries_exhausted` | Runtime `FinishIdle`, or retirement repair | The reschedule budget is spent or a reschedule was Bridge-denied; the turn is dead but the session stays resumable |
 
 ### Closeout failure dispositions
 
@@ -298,9 +290,9 @@ default:
 
 | Disposition | Trigger | Bridge behavior |
 | --- | --- | --- |
-| Retryable (default) | Any closeout-write failure with no release sentinel | The pod retries the same immutable operation (1 s doubling to 60 s cap) until it commits, replays as duplicate, reaches a typed terminal condition, or shutdown supersedes it |
-| Superseded (`scope_superseded`) | Custody has demonstrably ended: binding row absent or replaced, process retired, session deleted, caller pod-UID mismatch, or a terminated Session, whose termination deleted its binding | Bridge reads the condition inside the write's transaction, under the binding row's lock, maps it to that RPC's closed `stale` result and writes nothing; the pod releases. No other condition is answered `stale`, and a write that committed is answered by what it stored even when the binding moves after the commit |
-| Unrepairable (`closeout_unrepairable`) | A durable validation or target failure means the same operation cannot succeed | Bridge preserves the typed gRPC failure; the pod terminates retry and emits a bounded redacted record |
+| Retryable (default) | Any closeout-write failure with no release sentinel | The Runtime retries the same immutable operation (1 s doubling to 60 s cap) until it commits, replays as duplicate, reaches a typed terminal condition, or shutdown supersedes it |
+| Superseded (`scope_superseded`) | Custody has demonstrably ended: binding row absent or replaced, process retired, session deleted, caller Runtime ID mismatch, or a terminated Session, whose termination deleted its binding | Bridge reads the condition inside the write's transaction, under the binding row's lock, maps it to that RPC's closed `stale` result and writes nothing; the Runtime releases. No other condition is answered `stale`, and a write that committed is answered by what it stored even when the binding moves after the commit |
+| Unrepairable (`closeout_unrepairable`) | A durable validation or target failure means the same operation cannot succeed | Bridge preserves the typed gRPC failure; the Runtime terminates retry and emits a bounded redacted record |
 
 Each closeout RPC returns its own closed result union. A committed or duplicate
 variant contains only Bridge-created facts that its caller immediately uses;
@@ -365,7 +357,7 @@ decoder and part validator without any database cast. Child creation stores
 the entries it read in the immutable prefix envelope, each part at the bytes of
 its stored part row and the envelope in the stored form
 (`runtimecontrol.StoredJSON`); later parent appends,
-settlements, compaction or Pod-loss repair never change that stored prefix.
+settlements, compaction or retirement repair never change that stored prefix.
 
 Request End retention references must belong to that request. Completed and
 compacted outcomes name every declared Tool; failed, interrupted and rescheduled
@@ -554,7 +546,7 @@ changes provider-context eligibility while retaining the original audit events.
   `thread_interrupt_completed` or `thread_interrupt_stale` log of a committed
   interrupt (`logCommittedThreadInterrupt`) reads its identity from the mailbox
   rows after the commit transaction, so it cannot change the result or a retry.
-- **Lifecycle.** At most one terminal end per `model_request_id` (pod close and
+- **Lifecycle.** At most one terminal end per `model_request_id` (Runtime close and
   repair close both check inside the transaction, serialized on the start-row
   lock; a divergent loser is rejected and cold-recovers the durable winner). `FinishIdle` and
   `CommitRuntimeTermination` are idempotent on the database-named durable turn:
@@ -562,7 +554,7 @@ changes provider-context eligibility while retaining the original audit events.
   completion-return envelope in that transaction. A Main terminal declaration
   derives sibling closeout only from already durable requests and Tool Uses;
   it never invents sibling model content or completion mail. Once a custodian
-  is mechanically gone, the pod-loss and cleanup repair paths own the
+  is mechanically gone, the retirement and cleanup repair paths own the
   postmortem closeout.
 - **Invariants a replacement must preserve.** The request-end transaction is
   the sole provider/model-usage writer; cumulative usage never double-counts; current-thread live closeout is
@@ -620,7 +612,7 @@ changes provider-context eligibility while retaining the original audit events.
   plus Request/Tool facts; Runtime alone decides provider eligibility, excluding
   failed text while retaining exact terminal Tool Call/Result pairs and holding
   nonterminal Tool ownership privately. Request-local fragments still buffered
-  in pod memory are discarded. Pod loss remains stricter: an abandoned open
+  in Runtime memory are discarded. Retirement remains stricter: an abandoned open
   draft is excluded unless reconciliation completes the exact Tool Call/Result
   repair pair.
 - **Conformance.** `bridge_api_events_test.go` drives PostgreSQL `WriteEvent`
@@ -631,8 +623,8 @@ changes provider-context eligibility while retaining the original audit events.
   every context and prefix reader, rollback reuse and replay, cumulative
   reasoning charges, contiguity failures, and raw U+0000 and numeric tokens
   through settlement, both prefix readers and a frozen child prefix.
-  Context-load and Pod-loss tests distinguish ordinary failed/rescheduled
-  preservation from incomplete Pod-loss repair exclusion.
+  Context-load and retirement tests distinguish ordinary failed/rescheduled
+  preservation from incomplete retirement repair exclusion.
 
 ### Tool result wait
 
@@ -641,7 +633,7 @@ changes provider-context eligibility while retaining the original audit events.
   machine-bound call or `write_stdin`, with reconnect catch-up instead of
   periodic queries, and sets no deadline: it returns the settlement record of a
   `terminal_unconsumed` row and `FailedPrecondition` for a `consumed` one,
-  and when its RPC breaks the Runtime calls again, on any Bridge pod.
+  and when its RPC breaks the Runtime calls again.
   The stored row — its identity match, terminal state,
   and result JSON validity — remains the only acceptance authority.
 - **Conformance.** `execution_result_notification_test.go` (listener
@@ -761,10 +753,10 @@ missing-liveness cases in `runtime_process_test.go` pin the separate liveness
 path, and `TestPostgreSQLRuntimeScopeTransactionsLockBindingAndProcessOnce`
 counts one binding and process lock per verified transaction.
 `TestPostgreSQLRuntimeExecutorReceiptRetirement`
-uses authenticated TCP Bridge instances, a same-Pod promotion and complete tenant
+uses authenticated TCP Bridge instances, a promotion under the same Runtime ID and complete tenant
 table snapshots to prove stored executor replay has no durable effects, then
 checks ordinary denial after unbind. `TestPostgreSQLRetiredProcessIsRefusedNewWork`
-sends, after a same-Pod promotion, new work to every mutation and current RPC
+sends, after a promotion under the same Runtime ID, new work to every mutation and current RPC
 of the service; each answers stale and no tenant row changes. Integration replica placement, Runtime
 handoff, Bridge recovery and worker drain compose the actual owning services.
 
@@ -779,7 +771,7 @@ handoff, Bridge recovery and worker drain compose the actual owning services.
 | `drive_sync_close_test.go` | A drive sync report of a child that is closed or terminated moves to the main thread with a new job and keeps its report row; the main thread's termination cancels every report |
 | `bridge_api_settlement_test.go` | `WriteRequestEnd` / `FinishIdle` / `CommitRuntimeTermination`, single-terminal-end serialization, reschedule ceiling |
 | `bridge_api_children_test.go` | Child create/resolve/mark lifecycle and thread-context-prefix checkpoint |
-| `bridge_api_tools_test.go` | `apply_patch` input split round trip, canonical tool input against the shared JavaScript vectors, Runtime scope checks of the Pod UID and of a deleted Session |
+| `bridge_api_tools_test.go` | `apply_patch` input split round trip, canonical tool input against the shared JavaScript vectors, Runtime scope checks of the Runtime ID and of a deleted Session |
 | `bridge_api_tasks_test.go` | Background-task creation, follow-up projection, and idempotent result commit |
 | `bridge_api_mcp_test.go` | MCP claim/commit idempotency, reservation fencing |
 | `bridge_api_attachments_test.go`, `attachment_transport_test.go`, `scoped_transport_capacity_test.go` | Read-only Gateway resolvers, scope validation, helper-transport capacity scoping |

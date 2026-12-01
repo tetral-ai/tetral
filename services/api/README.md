@@ -51,10 +51,11 @@ the rest are optional or test-only as noted.
 
 | Variable | Purpose |
 |----------|---------|
-| `TETRAL_DATABASE_URL` | PostgreSQL DSN for the restricted API serving role. Production connections require verified TLS with the explicit CA and server name; a DSN cannot enable plaintext fallback. PostgreSQL 18 is the tested target. |
-| `TETRAL_DATABASE_TLS_CA_PATH` / `TETRAL_DATABASE_TLS_SERVER_NAME` | Required public CA bundle path and expected database DNS name. New connections use validated mounted trust. |
+| `TETRAL_DATABASE_URL` | PostgreSQL address of the one account. Without a CA path its `sslmode` decides the transport. PostgreSQL 18 is the tested target. |
+| `TETRAL_DATABASE_TLS_CA_PATH` / `TETRAL_DATABASE_TLS_SERVER_NAME` | Optional CA bundle path and expected database DNS name; a CA path forces verified TLS with no plaintext fallback. |
 | `TETRAL_BLOB_REGION` / `TETRAL_BLOB_BUCKET` / `TETRAL_BLOB_ACCESS_KEY` / `TETRAL_BLOB_SECRET_KEY` / `TETRAL_BLOB_ENDPOINT` | The object store of attachments and drives, checked at start by `internal/blob` `LoadConfig` and `AssertProductionReady` with no request to the store (`internal/blob/README.md`). A missing or invalid setting fails the start with a `startup.failed` record of class `config_error` that names the setting and holds none of its values. |
-| `TETRAL_BLOB_TLS_CA_PATH` / `TETRAL_BLOB_TLS_SERVER_NAME` | Required public CA bundle and expected endpoint name of the object store. |
+| `TETRAL_BLOB_DIRECTORY` | The folder object store; `tetral-server start` sets it, and then no S3 variable may be set. |
+| `TETRAL_BLOB_TLS_CA_PATH` / `TETRAL_BLOB_TLS_SERVER_NAME` | CA bundle and expected endpoint name of an S3 object store. |
 | `TETRAL_TEST_DATABASE_URL` | Test-only administrative DSN for focused `go test`; not read by the running server. The helper clones one immutable schema template into a private database and unique NOBYPASSRLS login per test. |
 | `ENGINE_DATA_DIR` | Optional; defaults to `/var/tetral`. Local filesystem state root — control-plane records never live here, so moving it migrates no SQL data. |
 | `ENGINE_VAULT_KEY` | 32-byte hex AES key encrypting vault credential secrets at rest; never carries request authentication. |
@@ -71,8 +72,7 @@ receives no administrative or migration-owner credential. An unprepared,
 outdated, or incompatible database stops startup with a safe `startup.failed`
 log; it does not trigger a repair.
 
-Run the release's standalone `tetral-db-prepare` command before starting updated
-services. See [database preparation](../../database/README.md) for ordering,
+`tetral-server init` prepares the database before the services start. See [database preparation](../../database/README.md) for ordering,
 failure handling and migration diagnostics.
 
 ### Workspace isolation
@@ -226,7 +226,7 @@ for an API key, `user_actor` or `service_account_actor` for a direct token.
   `all_or_nothing` commit. `drives.skills.list` and `drives.skills.retrieve`
   check each Skill's `SKILL.md` when they read it and report a failed rule in
   `error`.
-- `drives.changes.stream` is SSE: each pod holds one LISTEN connection on
+- `drives.changes.stream` is SSE: each API process holds one LISTEN connection on
   `tetral_drive_changed`, opened when the router is built and closed with it;
   it reconnects after a failure, which writes
   `drive_changes.listener_disconnected`. Every event is `event: drive.changed`
@@ -390,7 +390,7 @@ names its limit:
 | PDF | decoded bytes at most 10,485,760, opened by `pdfcount.Count` without encryption or password; a larger, encrypted or unreadable PDF → `400`. |
 | Event text | the text blocks and the `data` of the `text/plain` documents of one event sum to at most 1,000,000 UTF-8 bytes → else `400`. |
 | Batch size | ≤ `TETRAL_SESSION_EVENT_MAX_EVENTS_PER_REQUEST` (default 32) events → `400` "events exceeds the per-request limit". |
-| Body bytes | ≤ `TETRAL_SESSION_EVENT_BODY_BYTE_CAP` (default 32,000,000, Helm `api.sessionEventBodyByteCap`) → `413 request_too_large` "request body exceeds the limit of N bytes", the answer of every route to a body over its limit. |
+| Body bytes | ≤ `TETRAL_SESSION_EVENT_BODY_BYTE_CAP` (default 32,000,000) → `413 request_too_large` "request body exceeds the limit of N bytes", the answer of every route to a body over its limit. |
 
 Both admission caps are startup env config validated positive
 (`services/api/cmd/tetral-api`; zero or negative fails closed before the
@@ -411,8 +411,7 @@ bounds each list page by the rendered bytes of its events at
 `TETRAL_SESSION_EVENT_BODY_BYTE_CAP` (`services/event-stream/README.md`, list
 reader), so a page can hold fewer events than its `limit` and names the rest
 with `next_page`: the bytes while the row is younger than
-`TETRAL_API_ATTACHMENT_LIFETIME_SECONDS` (default 3600, Helm
-`imageStore.lifetimeSeconds`), else `[image expired]` or `[document expired]`;
+`TETRAL_API_ATTACHMENT_LIFETIME_SECONDS` (default 3600), else `[image expired]` or `[document expired]`;
 a live row whose bytes cannot be read answers a read failure, never an expiry
 note (`services/event-stream/README.md`).
 The client's view of the list, the stream and the attachment lifetime is in
@@ -622,7 +621,7 @@ the close fence rejects admission without persisting an event or Queue job.
 
 ### Outbound boundary
 
-- This service never calls Runtime Pod, Bridge or Gateway — it holds no gRPC
+- This service never calls a Runtime, Bridge or Gateway — it holds no gRPC
   clients to any of them. The queue and the database are its only outbound
   facts. It returns after durable admission, never after execution.
 

@@ -50,7 +50,7 @@ The sample ratio is honoured exactly: `0` samples no root trace. The
 slow-statement threshold has the same meaning and default in Go and TypeScript;
 it is a warning threshold, not a query timeout. TypeScript accepts positive
 safe integers, while Go's millisecond-to-duration conversion supports at most
-`9223372036854`. Helm uses that narrower shared range. Values within the common
+`9223372036854`. Values within the common
 range retain the same meaning; acceptance above it differs by runtime.
 
 ## Records

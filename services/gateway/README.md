@@ -1,17 +1,11 @@
 # gateway
 
 This workspace owns the Provider Gateway and MCP Connector Bun processes in
-`packages/provider-gateway` and `packages/mcp-connector`. Each runs in its own
-Deployment with its own ServiceAccount, credentials, probes, metrics Service and
-replica setting. Package-owned manifests live under `k8s/provider-gateway/` and
-`k8s/mcp-connector/`. Shared protocol, lowering and schema packages remain in
+`packages/provider-gateway` and `packages/mcp-connector`. Each runs as its own process, started by
+`tetral-server start` under Bun, with its own role token, readiness and
+metrics address. Shared protocol, lowering and schema packages remain in
 this workspace; dependencies run one way, `provider-gateway` → `lowering` →
 `protocol`, and nothing in `lowering` or `protocol` imports the process package.
-
-Provider Gateway and MCP each use an ordinary ClusterIP Service. Routed
-mesh upstreams select replicas for each new request while preserving an admitted
-stream on its original upstream. Provider autoscaling targets only `provider-gateway`, with
-its existing minimum of two, maximum of ten and CPU target of 70 percent.
 
 ## Responsibilities
 
@@ -68,7 +62,7 @@ runs only after the prior succeeds.
 
 | Stage | Action | Failure |
 | --- | --- | --- |
-| Authenticate | Verify the runtime workload token and the per-thread `runtime_binding_token` (scope triple, binding id/generation, pod UID, Runtime process ID, expiry) | gRPC `UNAUTHENTICATED`/`PERMISSION_DENIED` before any credential is resolved; a failed TokenReview answers `UNAUTHENTICATED` and its own error reaches only the operator record |
+| Authenticate | Verify the caller's role token (role `runtime`, Runtime ID in `tetral-runtime-id`) and the per-thread `runtime_binding_token` (scope triple, binding id/generation, Runtime ID, Runtime process ID, expiry) | gRPC `UNAUTHENTICATED`/`PERMISSION_DENIED` before any credential is resolved; a token that does not verify answers `UNAUTHENTICATED` and its own error reaches only the operator record |
 | Readiness | Reject if the process is not ready | gRPC `UNAVAILABLE` ("gateway service not ready") — transient, runtime retries |
 | Admission | Bounded concurrent in-flight turns (`TurnAdmissionGate`, default 8, `TETRAL_GATEWAY_MAX_CONCURRENT_TURNS`) | fast retryable `provider-error` rather than event-loop queueing |
 | Validate | `validateProviderRequest` (pure, in `packages/protocol`) | deterministic `INVALID_ARGUMENT` — **non-retryable** for that turn |
@@ -268,8 +262,7 @@ Ops plane is bare `Bun.serve` on a separate port (`/healthz`, `/readyz`,
 readiness and admission immediately. Provider and MCP allow a configured 30-second business drain
 (`TETRAL_DRAIN_TIMEOUT_MS`), followed by a configured five-second
 cancellation and join phase (`TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS`).
-Both phases and the five-second proxy cleanup allocation must fit the
-60-second Pod grace. Admitted requests may finish during drain; cancellation
+Admitted requests may finish during drain; cancellation
 then aborts provider and attachment work and joins remaining stream, SDK, and
 unary workers, so an aborted provider request can still write its terminal
 error. When that cancellation and join window expires, Provider Gateway
@@ -326,7 +319,7 @@ it preserves the stated invariants and passes the named suites.
 - **Lifecycle.** `ProviderRequest` is a complete snapshot for one turn; there is
   no cross-turn protocol state.
 - **Server.** `createGatewayGrpcServer` binds without transport security; the
-  service's TokenReview of the workload token and its binding-token check
+  service's role-token check and its binding-token check
   authenticate a caller and secure no transport. A service failure that carries
   a gRPC status keeps its code and message; an unknown failure or a listener
   error answers a generic one, and its cause stays in the process, where the
@@ -372,9 +365,7 @@ it preserves the stated invariants and passes the named suites.
   Bun 1.3.14 in the bounded primitive control. This budget is not a JavaScript heap/RSS cap; a change of
   message size or concurrency recalibrates it. The server retires a connection
   after five minutes with a thirty-minute grace for its admitted streams, so a
-  Runtime client re-resolves the Service without severing a turn; replica
-  selection stays with the mesh route of
-  `deploy/helm/tetral/templates/internal-routing.yaml`. Keepalive pings go every
+  Runtime client reconnects without severing a turn. Keepalive pings go every
   thirty seconds and close the connection after ten without an answer. Complete text
   retains the 16 MiB canonical JSON limit, tool input 4 MiB, metadata 16 KiB, and
   reasoning 16 parts / 2 MiB per request. These shared contracts are defined once in
@@ -724,14 +715,13 @@ the same `RunMcpTool` pipeline as any other MCP tool.
 
 `McpConnectorServiceShell` drives one tool call as an ordered pipeline, with a
 Bridge-backed durable reservation bracketing the external side effect. The
-`RunMcpTool` caller is the Runtime pod; `ListMcpTools` admits no caller. All caller
-identities are TokenReview-authenticated (`KubernetesTokenReviewClient`,
-`packages/mcp-connector/src/auth.ts`); `RunMcpTool` additionally verifies the
-per-thread runtime binding token.
+`RunMcpTool` caller is a Runtime; `ListMcpTools` admits no caller. A caller is
+identified by its role token (`packages/protocol/src/role-token.ts`);
+`RunMcpTool` additionally verifies the per-thread runtime binding token.
 
 | Stage | Action | Failure |
 | --- | --- | --- |
-| Authenticate | TokenReview the Runtime workload token, then verify the binding token | gRPC `Unauthenticated` / `PermissionDenied` before any side effect |
+| Authenticate | Verify the Runtime's role token, then the binding token | gRPC `Unauthenticated` / `PermissionDenied` before any side effect |
 | Validate | `validateRunMcpToolRequest` (`bounds.ts`) | gRPC `INVALID_ARGUMENT` |
 | Claim | Create one execution-attempt `claimId`, then call `ClaimMcpToolResult` with `(scope, tool_use_event_id, claimId)`; Bridge loads the durable server, tool, and canonical input and compares its normalized hash internally | same-claim replay renews the lease; an unexpired different claim remains in flight; an expired lease admits a new claim; a terminal result replays directly |
 | Resolve Server + credential | Match one session-vault credential (table below) | fail closed, no MCP call is made |
@@ -832,8 +822,7 @@ index performs the eviction; without it the dead client would stay cached.
 
 The connector owns no replay store; records live in the Bridge-owned
 `session_runtime_tool_results` table (`tool_kind = mcp`) reached through three
-TokenReview-authenticated Bridge RPCs the `tetral-system/mcp-connector`
-ServiceAccount may call
+Bridge RPCs the `mcp-connector` role may call
 (`BridgeAPIMcpToolResultIdempotencyStore`, `packages/mcp-connector/src/bridge-client.ts`).
 `CommitMcpToolResult` persists the refs-only result and, in the same Bridge
 transaction, creates the transient-attachment rows from a bounded inline-media
@@ -1001,7 +990,7 @@ it preserves the stated invariants and passes the named suites.
 - **Lifecycle.** Each call is a complete snapshot for one tool use; there is no
   cross-call protocol state. Ops plane is a bare Bun HTTP server on a separate
   port (`http-server.ts`).
-- **Invariants.** `RunMcpTool` is caller-authenticated as the Runtime pod plus a
+- **Invariants.** `RunMcpTool` is caller-authenticated as a Runtime by its role token plus a
   binding-token check; `ListMcpTools` admits no caller; identity
   failures are gRPC status errors, never tool results. Exactly one terminal
   `run_mcp_tool` record per call, carrying the configured `mcp.server.name`,
@@ -1107,7 +1096,7 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
 | Suite | Proves |
 | --- | --- |
 | `service.test.ts` | End-to-end `RunMcpTool`/`ListMcpTools`: caller auth and binding rejected before side effects, post-drain admission rejected with one `rejected` operation sample and no client work, claim/commit reservation flow, terminal-record uniqueness, manifest production |
-| `auth.test.ts` | TokenReview admission of the Runtime tool execution identity; wrong methods and every other caller rejected |
+| `auth.test.ts` | Role-token admission of the Runtime; wrong methods and every other caller rejected |
 | `bounds.test.ts` | Request/response envelope validation |
 | `catalog.test.ts` | Registered adapters, exact endpoint normalization and rejection of unregistered endpoints |
 | `client.test.ts` | Connection cache keying, idle close, reconnect backoff, auth-retry, terminal-exhaustion settlement and cache eviction |
@@ -1116,7 +1105,7 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
 | `formatter.test.ts` | Closed content mapping goldens, attachment bounds, omission lines, `structuredContent` guard |
 | `http-server.test.ts` | Ops-route responses and readiness-first shutdown |
 | `schema-startup.test.ts`, `static-boundaries.test.ts` | Migration-registry verification and the no-`lowering`/no-`provider-gateway` import guard |
-| `config.test.ts`, `logger.test.ts` | Env config parsing (including allowed service accounts) and the leak-free structured log envelope |
+| `config.test.ts`, `logger.test.ts` | Env config parsing and the leak-free structured log envelope |
 
 If a PR changes the adapter registry, the installed Server resolver, the credential match or refresh path, the connection
 policy, the idempotency RPCs, the formatter table, or the error
@@ -1278,19 +1267,15 @@ If a PR changes the credential resolution table, a lowering rule family, the
 stream event set, the error taxonomy, the key pool, the model catalog, or the
 attachment resolution in this folder, it updates the matching section here.
 
-## Workload identity configuration
+## Caller identity
 
-`ListMcpTools` admits no caller. `RunMcpTool` admits only the configured Runtime identity
-and verifies its signed Session binding and reviewed Pod UID. Provider model
-execution likewise admits only Runtime. Provider Gateway has only the Bridge
-attachment methods; MCP has only the Bridge result methods.
-Configuration changes require a process restart.
-
-Provider Gateway and MCP Connector always run beside the mandatory routing
-sidecar, injected as a Kubernetes native sidecar. Kubernetes starts the
-application container only after that proxy has started, which supplies the
-start-after-proxy ordering; neither command has its own proxy wait or reads a
-transport-profile setting.
+`ListMcpTools` admits no caller. `RunMcpTool` admits only the `runtime` role
+and verifies its signed Session binding against the Runtime ID the call names.
+Provider model execution likewise admits only a Runtime. Provider Gateway has
+only the Bridge attachment methods; MCP has only the Bridge result methods.
+Each process verifies callers with `TETRAL_ROLE_PUBLIC_KEY` and calls Bridge
+with its own `TETRAL_ROLE_TOKEN`. Configuration changes require a process
+restart.
 
 ## Process diagnostics and database pools
 
@@ -1306,11 +1291,11 @@ metric families it records in its `observability.json`
 `packages/mcp-connector/observability.json`); its logger refuses any other
 event.
 
-Each process records one `service_pod` cold start. Provider Gateway ends
+Each process records one `service` cold start. Provider Gateway ends
 `dependencies` once its dependency graph is built (SQL owner, schema
 verification, credential and provider clients) and its preview publisher has
 started, and `ready` when both listeners are bound and readiness opens. MCP Connector ends `dependencies` after its SQL
-owner, schema verification and TokenReview reviewer material are ready, and
+owner and schema verification are ready, and
 `ready` when both listeners are bound. Both gRPC servers continue the caller's
 trace from `traceparent` metadata, and both write it on their Bridge calls;
 calls to model providers and remote MCP servers carry no trace context. Safe builders retain fixed classifications and bounded
@@ -1341,9 +1326,10 @@ empty values as defaults, while MCP Connector rejects explicit empties.
 `TETRAL_DRAIN_TIMEOUT_MS` and `TETRAL_SERVICE_CANCEL_JOIN_TIMEOUT_MS`
 follow the same per-process rule: Provider Gateway treats an empty value as
 omitted, and MCP Connector rejects it. The pool values configure each owned SQL
-generation. Explicit database TLS requires both
-`TETRAL_DATABASE_TLS_CA_PATH` and `TETRAL_DATABASE_TLS_SERVER_NAME`, hostname
-verification, and a complete verified initial generation before readiness.
+generation. Without a CA path the database address's `sslmode` decides; a CA
+path (`TETRAL_DATABASE_TLS_CA_PATH` with `TETRAL_DATABASE_TLS_SERVER_NAME`)
+forces verified TLS with hostname verification and a complete verified initial
+generation before readiness.
 Every actual awaited store operation, including transaction commit, stays inside
 the generation owner's `withSQL` callback. CA rotation follows the owner's
 [trust replacement policy](../../internal/ts-dbconnect/README.md#pool-generation-owner):

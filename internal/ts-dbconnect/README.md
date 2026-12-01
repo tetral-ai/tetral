@@ -71,8 +71,6 @@ bounded observer.
   most two pools: the candidate and the generation that is draining. An update
   observed during a replacement is re-read after the old pool closes; a trust
   removal observed then takes effect at that point, within the drain bound.
-  The aggregate connection budget (`deploy/helm/connection_budget_test.go`)
-  counts both generations for each Bun process.
 - **Drain.** A replaced or retired generation waits for its admitted work up to
   the drain bound, then closes.
 - **Expiry.** `withSQL` refuses new work once the latest retained anchor of

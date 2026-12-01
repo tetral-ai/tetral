@@ -294,7 +294,7 @@ the Session idle time.
 |-------------------|--------------------------------------|---------|
 | Claim time | `prepareCleanupSessionCommandTx` → `claimCleanupSessionTx` | reschedule in the claim tx; ACK stale |
 | Finalize time | `FinalizeRuntimeCleanup` → `claimCleanupSessionTx` | **must** reschedule inside the finalize tx — a bare duplicate/stale ACK would strand `cleanup_job_id` on a past-due idle row forever |
-| Runtime side | Runtime eviction refusal (`session_busy`) | final authority when the durable thread status lags hot truth: the pod refuses while any run slot is active **or** any thread's accepted-input queue is non-empty (so cleanup never wipes a queue still holding unreceipted mail) |
+| Runtime side | Runtime eviction refusal (`session_busy`) | final authority when the durable thread status lags hot truth: the Runtime refuses while any run slot is active **or** any thread's accepted-input queue is non-empty (so cleanup never wipes a queue still holding unreceipted mail) |
 
 New input admission also clears stale cleanup markers when no claim is
 active, so a woken session sheds its pending cleanup naturally, and the

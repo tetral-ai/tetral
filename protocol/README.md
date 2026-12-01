@@ -3,7 +3,7 @@
 This folder defines the protocol between `tetral`, the Rust CLI that runs on a
 user's own computer or on a cloud machine, and Engine, the Tetral server. In
 Engine, the service `computer-hub` serves every route the CLI calls; its
-replicas are hub pods, and any hub pod may serve a request or hold a stream.
+replicas are hub replicas, and any hub replica may serve a request or hold a stream.
 
 The CLI opens every connection. It opens an HTTPS server-sent-events (SSE)
 stream to Engine, on which Engine sends instructions, and it sends HTTPS
@@ -132,12 +132,12 @@ Messages: the definitions of `connection-v1.schema.json` named below. Fixtures:
 ```text
 Engine:      instance registration ────────────────────────── deregistration
 Connection:     connection A ────────────── ends      connection B ──
-Streams:        pod 1 ──┤ pod 2 ─────┤ pod 1 ┤         pod 3 ──
+Streams:        hub 1 ──┤ hub 2 ─────┤ hub 1 ┤         hub 3 ──
 Session S1:        binding A1 ───────────── ends         binding B1 ──
 Session S2:        binding A2 ───────────── ends         binding B2 ──
 ```
 
-A stream moves between hub pods without affecting its connection. Every new
+A stream moves between hub replicas without affecting its connection. Every new
 connection needs new bindings. Task controls stay with the original task,
 instance, connection and binding. A lost result never authorizes retrying a
 possibly completed effect.
@@ -383,7 +383,7 @@ atomically:
 | The instance's active connection | Result |
 |---|---|
 | None, or its lease has expired | Engine retires the old identity and allocates a new `connection_id`; `connected` carries `resumed: false` |
-| Matches `previous_connection_id`, still valid, `resume=true` | Engine moves the lease to this stream's hub pod without renewing it. The stream's first `heartbeat` follows `connected` at once, so the CLI's answer renews the lease. A pending credential of the same instance completes a [renewal](#credentials) here. `connected` carries the same `connection_id` and `resumed: true`. Engine resends every Session and tool instruction issued on this connection that has no persisted report. The previous hub pod closes its stream |
+| Matches `previous_connection_id`, still valid, `resume=true` | Engine moves the lease to this stream's hub replica without renewing it. The stream's first `heartbeat` follows `connected` at once, so the CLI's answer renews the lease. A pending credential of the same instance completes a [renewal](#credentials) here. `connected` carries the same `connection_id` and `resumed: true`. Engine resends every Session and tool instruction issued on this connection that has no persisted report. The previous hub replica closes its stream |
 | Matches `previous_connection_id`, still valid, `resume=false` | `409 previous_connection_active` with `retry_after_ms` equal to its remaining lease (0 to 45,000); nothing is renewed or replaced |
 | Does not match the supplied predecessor, or no predecessor is supplied | `409 connection_conflict`; the active connection is not replaced |
 
@@ -392,9 +392,9 @@ atomically:
 - A new connection repeats ready and needs fresh preparations; old bindings stay
   invalid.
 - Engine may end any stream at any time with a stream-only `disconnect`, to
-  rebalance streams, roll out or scale in, and a hub pod can fail. In both cases
+  rebalance streams, roll out or scale in, and a hub replica can fail. In both cases
   the CLI resumes the same connection within the lease, usually on another hub
-  pod; bindings and running tasks are unaffected, and the new pod resends the
+  replica; bindings and running tasks are unaffected, and the new replica resends the
   instructions that have no persisted report.
 - Engine writes each instruction at most once on one stream. It writes an
   instruction again only on a later stream of the same connection, and never
@@ -1928,7 +1928,7 @@ Engine stores local MCP tool lists; it never stores remote ones.
   listing fails instead, and its failure goes with the `seq` the list would
   have had. Engine answers a larger body with `413 request_too_large`, and more
   values with `400 invalid_message`, and changes nothing.
-- Engine accepts a report on any hub pod, only from the instance's current
+- Engine accepts a report on any hub replica, only from the instance's current
   connection: a report from another connection gets `409 stale_connection`.
   Engine keeps one row per instance and server, with the report's connection,
   `seq` and body. A report replaces the row when the row is absent or came from
@@ -2130,13 +2130,13 @@ writes and commits is in [Session drives on a
 machine](#session-drives-on-a-machine).
 
 ```text
-CLI (one drive sync per Session and machine)          computer-hub (any hub pod)
+CLI (one drive sync per Session and machine)          computer-hub (any hub replica)
  first mount   ─ GET files (pages) ──────────────────►  current files + start_seq
                ─ GET changes after start_seq ────────►  change records (seq, index)
  command runs  ─ PUT content/{sha256} (new only) ────►  hash while streaming, keep if equal
  sync point    ─ POST commits {changes} ─────────────►  one transaction: decide each file, one seq, usage, notify
  mount read    ─ GET content/{sha256} [+Range] ──────►  stream the content
- stream        ◄─ drive.changed {drive_id, seq} ─────  hub pod holding the stream, after every commit
+ stream        ◄─ drive.changed {drive_id, seq} ─────  hub replica holding the stream, after every commit
 ```
 
 ### Common rules
@@ -2267,18 +2267,18 @@ A `429` comes with
 `drive-transfer-v1.schema.json#/$defs/DriveChanged`), where `seq` is the
 commit's seq.
 
-- After every commit, from the developer API or from `computer-hub`, the hub pod
+- After every commit, from the developer API or from `computer-hub`, the hub replica
   that holds the stream sends it to every connection that meets both conditions:
   - its ready declared drive mounting (`capabilities.drives.mount: true`);
   - it has a prepared or closing binding whose drive set includes `drive_id`.
-- The pod may merge several pending notices for one drive and stream into one
+- The replica may merge several pending notices for one drive and stream into one
   notice with the highest seq.
 - There is no ACK, and a notice missed while no stream was open is never
   resent; instead, at every stream start and resume, before any instruction,
-  the pod sends one notice with the current seq of each drive that meets the
+  the replica sends one notice with the current seq of each drive that meets the
   conditions above, has a commit and is not deleted.
-- The pod subscribes a stream to drive notices before it sends `connected`.
-- On one stream, the pod writes `drive.changed` notices and instructions in the
+- The replica subscribes a stream to drive notices before it sends `connected`.
+- On one stream, the replica writes `drive.changed` notices and instructions in the
   commit order of the transactions that caused them.
 - The notice fits the 64 KiB (65,536 bytes) SSE default.
 
@@ -2360,7 +2360,7 @@ commit's seq.
     5. Otherwise: accepted, with a new version.
   - c. **Visibility.** All new versions share one new seq and become visible
     together. Usage is updated in the same transaction, which also notifies the
-    hub pods.
+    hub replicas.
 - **Response.** `200` with `drive-transfer-v1.schema.json#/$defs/CommitResponse`:
   `seq` and `results` (`drive-transfer-v1.schema.json#/$defs/CommitResult`), in
   request order, one per change:

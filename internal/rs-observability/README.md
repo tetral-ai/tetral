@@ -99,4 +99,4 @@ observation reads the monotonic clock for its duration. `flush_records`,
 | `telemetry.rs` | Options, start, install, flush and shutdown |
 | `time.rs` | Record time |
 | `observability.json` | This library's own events, metric families and span template |
-| `tests/` | The rules shared with the Go and TypeScript libraries, read from the shared tables in `internal/ts-observability/test-support`; the two rows of a gRPC call, a repeated `traceparent` and an undefined status number, are held at a server that receives the call, the Runtime pod's, in `services/agent-runtime/crates/testkit/tests/pod_grpc_server.rs` |
+| `tests/` | The rules shared with the Go and TypeScript libraries, read from the shared tables in `internal/ts-observability/test-support`; the two rows of a gRPC call, a repeated `traceparent` and an undefined status number, are held at a server that receives the call, the Runtime's, in `services/agent-runtime/crates/testkit/tests/pod_grpc_server.rs` |

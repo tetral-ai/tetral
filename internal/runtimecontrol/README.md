@@ -18,41 +18,43 @@ opens an independent transaction to hide a partial commit.
 The process registry is the one exception. `RegisterProcess` and
 `ReportProcess` take a client and own their short registry transactions;
 promotion must never run under, or be composed into, a Session transaction.
-Registration creates the process row and its `runtime_process_liveness` row
-(no report yet) together. `Process` carries lifecycle facts only; report time
-lives in the liveness row. `ReportProcess` first reads the process row without
-locking it in a READ COMMITTED transaction. An unchanged report of the current
-process then updates only the liveness row, conditioned on the process still
-being current with that phase and receipt, and returns a `ReportedProcess`
-with the recorded database time. Its acknowledgment reflects that UPDATE
-statement's view of the process row, so a concurrent promotion or drain can
-supersede it; it confers no mutation authority. Any other report rolls back
-and runs in a new transaction that locks the Pod row, then the process rows in
-registration order, promotes candidates by registration order and records the
-report on the liveness row, committing all of it together. A missing liveness
-row is an invariant error on registration retry and on that path; no row is
-created to repair it.
-Database registration order, never a caller's clock, arbitrates processes:
-a shutdown candidate is abandoned and never takes custody, a draining process
-never returns to accepting, and a superseded registration order never
-promotes. `LockProcessLivenessTx` answers a missing liveness row and a row
-with no report alike as unavailable, which is never proof of process loss.
-`ProcessMayWriteTx` locks the process as `LockProcessTx` does and answers
-whether it may still write for a Session: current, not retired and past
-`starting`, the predicate behind Bridge's `stale`.
+Registration creates the incarnation's row, with its address and capacity, and
+its `runtime_process_liveness` row (no report yet) together. `Process` carries
+lifecycle facts only; report time lives in the liveness row. `ReportProcess`
+locks the identity row, the incarnation row and its liveness row, reads the
+database clock after those locks, and decides there: a current incarnation
+whose last report is older than the freshness limit is retired
+(`RetireProcessTx`) and the report is refused stale with that retirement
+committed (`dbconnect.CommitThenRefuse`); otherwise it records the report,
+promotes a candidate whose registration order is above the identity's last
+promoted order and retires the previous current one, committing all of it
+together. A late report therefore never renews an incarnation. A missing
+liveness row is an invariant error on registration retry and on report; no
+row is created to repair it. Database registration order, never a caller's
+clock, arbitrates incarnations: a shutdown candidate is abandoned and never
+takes custody, a draining incarnation never returns to accepting, and a
+superseded registration order never promotes.
+
+`ProcessStandingTx` is the one decision of whether an incarnation may still
+act: under the incarnation row's lock and its liveness row's, by the database
+clock, it answers in time, not writing (retired, not current or starting), or
+retired now, having retired an overdue incarnation in the caller's transaction.
+`RequireCurrentProcessTx` refuses a write for anything but in time, committing
+a retirement it made. `RetireProcessTx` hands back, in the retiring
+transaction, every Session bound to the incarnation, read across Workspaces
+through `public.tetral_runtime_process_bindings`; `OverdueProcesses` and
+`RetireOverdueProcess` serve Job Runner's observer.
 
 The lock graph is:
 
 - Session mutation, placement, release and repair: Session, binding, process
-  row `FOR SHARE` through `LockProcessTx`, so a promotion waits for those
-  writers instead of interleaving with them. Generic process locks never read
-  liveness.
-- Job Runner's final loss classification: the same fences, then the liveness
-  row `FOR SHARE` through `LockProcessLivenessTx`.
-- Lifecycle report: Pod row, process rows `FOR UPDATE` in registration order,
-  then the liveness row; never a Session.
-- Unchanged report: the liveness row only; the process row is read without a
-  lock and no later Pod or process lock is taken in that transaction.
+  row `FOR SHARE` through `LockProcessTx`, then the liveness row `FOR SHARE`,
+  so a promotion or a report waits for those writers instead of interleaving
+  with them.
+- Report: identity row, incarnation row and liveness row `FOR UPDATE`; never a
+  Session.
+- Retirement: the incarnation row, then each bound Session's arbitration and
+  binding, in the transaction that decided it.
 
 Machine-bound tool calls (`tool_dispatch.go`, `tool_settlement.go`) keep two
 records per call: the `session_runtime_tool_results` row (`machine_tool` or
@@ -126,7 +128,7 @@ Assistant context of a model request is a parts-mode message: a small header
 in `session_messages` and immutable `session_message_parts` rows.
 `LockAssistantMessageHeaderTx` locks the header without reading content, and
 `AppendAssistantMessagePartsTx` is the one append primitive for Bridge
-declarations, ordinary and terminal Tool settlement and Job Runner Pod-loss
+declarations, ordinary and terminal Tool settlement and Job Runner retirement
 repair. Its caller has already validated the new delta by its own rules and
 supplies each reasoning part's admitted charge; the primitive derives each
 row's kind and call identity from the same part, rejects a repeated Tool
@@ -154,7 +156,7 @@ one client request with it: it starts a new row at every multiple of the given
 item count from the first message, and inside each such window before a
 message that would bring the row's command, measured by
 `WidestUnboundMessageCommand` with the binding's fields and the runtime input
-ID at the widest the pod accepts, above `RuntimeCommandDeliveryBytes`. A message
+ID at the widest the Runtime accepts, above `RuntimeCommandDeliveryBytes`. A message
 whose own command cannot fit stands alone. `CountRowEnds` is the cut by count
 alone, and each of its boundaries is a boundary of `MessageRowEnds`.
 Settlement and termination write feed events through
@@ -212,7 +214,7 @@ by `internal/sessioneventwrite`, and `queue_jobs` rows by `internal/queue`.
 | `session_runtime_inbox` | review inputs → `cancelled` | `CancelAcceptedApprovalReviewInputsTx` | Bridge |
 | `session_runtime_inbox` | review text stored | `StoreApprovalReviewContentTx` | Bridge |
 | `session_runtime_inbox` | drive sync moved to the main thread | `MoveDriveSyncToMainThreadTx` | Bridge |
-| `session_runtime_inbox` | `delivering`/`accepted` under a lost or released binding → `queued` with no binding, keeping `run_id`; an `accepted` row, or a `delivering` row that a run took, with no `pending` or `leased` job gets a new job; a `delivering` row that no run took with no such job is refused as an invariant error | `handBackRuntimeInputsTx`, through `HandBackRuntimeInputsTx` (pod loss), `HandBackQuiescedRuntimeInputsTx` (release) and `HandBackCleanedRuntimeInputsTx` (idle cleanup) | Job Runner, Bridge |
+| `session_runtime_inbox` | `delivering`/`accepted` under a lost or released binding → `queued` with no binding, keeping `run_id`; an `accepted` row, or a `delivering` row that a run took, with no `pending` or `leased` job gets a new job; a `delivering` row that no run took with no such job is refused as an invariant error | `handBackRuntimeInputsTx`, through `HandBackRuntimeInputsTx` (retirement), `HandBackQuiescedRuntimeInputsTx` (release) and `HandBackCleanedRuntimeInputsTx` (idle cleanup) | Job Runner, Bridge |
 | `session_runtime_inbox` | `queued` → `delivering` under a binding; `delivering` under the same binding stays | `ClaimInputDeliveryTx` | Job Runner |
 | `session_runtime_inbox` | `delivering` → `queued` with no binding when the Session has none | `ReturnUnboundInputToQueueTx` | Job Runner |
 | `session_runtime_inbox` | computer change `queued`/`delivering` → `accepted` with no binding when the Session has none | `AcceptUnboundComputerChangeTx` | Job Runner |
@@ -274,7 +276,7 @@ as idle. A terminated Session's status never changes.
 `RefreshSessionStatusTx` runs after its caller changed a thread's status, under
 the Session's runtime mutation lock. Its callers are Bridge (`WriteEvent` of a
 running event, `FinishIdle`, a request's reschedule in `WriteRequestEnd`, a
-child's close), Job Runner (the pod-loss settlement, a failed delivery, the
+child's close), Job Runner (the retirement settlement, a failed delivery, the
 recovery that sets a thread running again, an MCP discovery input) and this
 package (a child's termination). A change here also changes
 `internal/session`'s idle check of the operations allowed only while the
@@ -378,12 +380,12 @@ stored rows of a thread whose continuation is due are left to the release.
 `WriteReleaseThreadStepsTx` is the thread's own step of a release, written in
 the transaction that clears the binding. A thread idle with `requires_action`
 whose named calls all ended can no longer go on once its Session leaves the
-pod. With a stored turn error, it gets that `session.error` and its idle with
+Runtime. With a stored turn error, it gets that `session.error` and its idle with
 the stored stop reason (`closing_due`). Without one (`continuation_due`), it
 gets the `session.error` `unknown_error` with the message `The session was
 released before the turn continued.` and its idle with `retries_exhausted`. A
 thread that still waits for the client keeps waiting. Job Runner's cleanup
-calls it for an idle or archived Session, and the pod-loss repair calls it for
+calls it for an idle or archived Session, and the retirement repair calls it for
 an archived one. The deletion's cleanup does not, since nothing follows
 `session.deleted`.
 
@@ -405,7 +407,7 @@ unbound, without events, with its `runtime_input` job. Its callers are
 `HandBackQuiescedRuntimeInputsTx` (a Runtime's release) and
 `HandBackCleanedRuntimeInputsTx` (an idle cleanup the Runtime accepted) leave an
 accepted row as it is and return a delivering one to queued with its job;
-`HandBackRuntimeInputsTx` (pod loss) hands an accepted one back with a new job
+`HandBackRuntimeInputsTx` (retirement) hands an accepted one back with a new job
 built by `RuntimeInputEnqueueRequest` and a delivering one with its own job.
 
 ## Drive sync reports (`drive_sync_reports.go`)

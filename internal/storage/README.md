@@ -179,17 +179,17 @@ row; that is a rule of the code, listed here.
 | `session_event_feed_retention` | Cleanup change retention, in the deleting transaction, through its function only | Event Stream feed head, gap check and shared idle signal |
 | `session_event_idempotency_keys` | api event admission with a supplied key; Cleanup deletes receipts older than 24 h through its function | api replay and conflict lookup |
 | `session_messages` | Runtime declarations stored by Bridge; Assistant header counters advanced by Bridge and Job Runner appends | Bridge LoadContext and prefix readers, Runtime cold repair |
-| `session_message_parts` | the `internal/runtimecontrol` append primitive (Bridge declaration and settlement, Job Runner settlement and Pod-loss repair); insert-only | Bridge LoadContext and prefix readers; Pod-loss repair reads identities only |
+| `session_message_parts` | the `internal/runtimecontrol` append primitive (Bridge declaration and settlement, Job Runner settlement and retirement repair); insert-only | Bridge LoadContext and prefix readers; retirement repair reads identities only |
 | `session_model_requests` | Bridge request start and end; Job Runner closeout, both through `internal/runtimecontrol` | Bridge LoadContext and child forks, Event Stream final messages, api Session usage |
 | `session_tool_calls` | Bridge declaration, settlement and interrupt; Job Runner settlement through `internal/runtimecontrol`; api approval decision (`pending` to `resolving`) | Bridge LoadContext, api approval lookup, `internal/childcontrol` |
 | `session_bridge_operations` | Bridge and Job Runner, one receipt per operation and idempotency key | Bridge replay of the same operation |
-| `session_runtime_status` | status: `runtimecontrol.RefreshSessionStatusTx` (Bridge, Job Runner), Session creation, Session termination; binding and cleanup columns: Bridge, Job Runner (delivery, Pod-loss repair, Session cleanup), the Cleanup scheduler | Cleanup scheduler, Job Runner, repair, api idle check |
+| `session_runtime_status` | status: `runtimecontrol.RefreshSessionStatusTx` (Bridge, Job Runner), Session creation, Session termination; binding and cleanup columns: Bridge, Job Runner (delivery, retirement repair, Session cleanup), the Cleanup scheduler | Cleanup scheduler, Job Runner, repair, api idle check |
 | `cleanup_schedule_cursor` | Cleanup scheduler (generation acquisition, fenced cycle start, checkpoint, reset); initialization inserts the row | Cleanup scheduler |
-| `session_runtime_bindings` | Job Runner (placement, delivery, Pod-loss repair, Session cleanup); Bridge and Job Runner termination closeout and Bridge handoff release through `internal/runtimecontrol` | Job Runner delivery, reconcile and repair; Bridge receipt fences |
+| `session_runtime_bindings` | Job Runner (placement, delivery, retirement repair, Session cleanup); Bridge and Job Runner termination closeout and Bridge handoff release through `internal/runtimecontrol` | Job Runner delivery, reconcile and repair; Bridge receipt fences |
 | `runtime_process_pods`, `runtime_processes` | Bridge process registration, report and promotion | Bridge receipt fences; Job Runner placement and delivery fences |
 | `runtime_process_liveness` | Bridge registration (a `NULL` row) and every successful report | Job Runner final loss classification, through its lock-only function |
 | `session_runtime_handoffs`, `session_runtime_handoff_threads` | Bridge handoff release | Bridge replay; Bridge and Job Runner recovery source checks |
-| `session_runtime_inbox` | api input admission; Bridge settlement and child control admission; Job Runner delivery and repair; task notifications | Bridge lifecycle and child control, Pod-loss custody, `internal/childcontrol`, api thread archive, Job Runner Session cleanup |
+| `session_runtime_inbox` | api input admission; Bridge settlement and child control admission; Job Runner delivery and repair; task notifications | Bridge lifecycle and child control, retirement custody, `internal/childcontrol`, api thread archive, Job Runner Session cleanup |
 | `session_background_tasks` | computer-hub (a machine call's running and terminal reports); Bridge conversation commit | Runtime task notifications, Cleanup |
 | `session_runtime_tool_results` | Bridge accept and consume; computer-hub reports through `internal/runtimecontrol` | Runtime result wait, Bridge replay, MCP life cycle |
 | `session_transient_attachments` | Bridge stage, activate, consume and collection | Gateway `ResolveTransientAttachment`, Bridge LoadContext |
@@ -275,7 +275,7 @@ The Thread's turn state is in its row, never derived from events:
   delivery of an interrupt, for the queued messages that the interrupt's fence
   cancels (`queue.CancelInterruptFencedMessagesTx`); or Job Runner's end of a
   message row whose command cannot fit one delivery. It does not show that a
-  pod acknowledged the input: the mailbox row's status records the pod's
+  Runtime acknowledged the input: the mailbox row's status records the Runtime's
   acceptance.
 - `delivery_status` is `undelivered` on the `user.message` whose row Job Runner
   ended because its command cannot fit one delivery, and null on every other
@@ -375,15 +375,15 @@ Job Runner's replay tells a refusal from spent deliveries.
 ### Other Session tables
 
 - `session_background_tasks`: a background command on a computer whose running
-  result the model already saw and which may finish after the Runtime Pod's hot
+  result the model already saw and which may finish after the Runtime's hot
   state is gone, with the computer, connection and `tool.execute` message that
   run it.
 - `session_event_idempotency_keys`: one receipt per Idempotency-Key, holding the
   key's digest, the canonical request hash and the admitted events a replay
   returns; never the raw key, an authentication header, a token, a provider
   credential or a request body.
-- `session_runtime_bindings`: the current routing identity of a Runtime Pod
-  target. `binding_generation` comes from a database sequence; the Runtime Pod
+- `session_runtime_bindings`: the current routing identity of a Runtime
+  target. `binding_generation` comes from a database sequence; the Runtime
   owns no durable idle or expiry state.
 - `session_machine_messages`: one change to one of the Session's computers,
   delivered as the `machine_message` input of the same `runtime_input_id`;

@@ -2,7 +2,7 @@
 
 The read side of the Session event ledger: the public event lists and the
 Server-Sent Events change feed. It never writes an event, consumes a queue job,
-executes a tool or calls a Runtime Pod. Every writer of the rows it reads is
+executes a tool or calls a Runtime. Every writer of the rows it reads is
 `internal/sessioneventwrite`, called by the event append paths of
 `internal/sessionevent`, `internal/session`, `internal/runtimecontrol`,
 `services/bridge` and `services/job-runner`.

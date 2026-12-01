@@ -4,8 +4,9 @@
 
 Auth authenticates selected public API keys and exchanged access tokens, resolves
 current Engine workspace authority, and mints request-bound Ed25519 internal
-principals. It owns `POST /v1/oauth/token`, `/v1/api_keys`, the Envoy v3
-`Authorization/Check` gRPC adapter, and bootstrap key refresh. Public API and
+principals. It owns `POST /v1/oauth/token`, `/v1/api_keys` and the
+`envoy.service.auth.v3.Authorization/Check` gRPC service, the external
+authorization protocol that the public entry (`services/entry`) calls. Public API and
 Event Stream services receive signed principals rather than raw credentials.
 Reusable verification, authority, policy and credential logic lives in
 `internal/auth`; this service owns configuration, PostgreSQL, HTTP, gRPC and process
@@ -28,11 +29,12 @@ until grants are re-imported; the import records the new version and advances
 each grant's revision. Independent keys are unaffected. Maintainers bump it when
 a role's meaning changes; nothing derives it from the registry.
 
-The production database connection requires `TETRAL_DATABASE_TLS_CA_PATH` and
-`TETRAL_DATABASE_TLS_SERVER_NAME`. It verifies trust and hostname with no
-plaintext fallback. New connections load the current validated trust generation.
-Administrative policy provisioning uses a separate protected administrative
-connection; serving Auth cannot administer policy.
+The database connection follows
+[dbconnect](../../internal/dbconnect/README.md): `TETRAL_DATABASE_TLS_CA_PATH`
+(with `TETRAL_DATABASE_TLS_SERVER_NAME`) forces verified TLS with no plaintext
+fallback, and without it the address's `sslmode` decides. New connections load
+the current validated trust generation. Policy is changed only by `tetral-auth-policy`
+(below); serving Auth has no route that administers it.
 
 For the exact SDK configuration, Engine workspace selectors and actor wire
 format, see [authentication](../../docs/authentication.md).
@@ -61,7 +63,7 @@ store U+0000; the registered-operation wrapper likewise rejects a path or query
 that contains U+0000 or is not valid UTF-8. Both return `400
 invalid_request_error` (a path that is not valid UTF-8 normally fails the
 signed principal's path match first, with `401`). The exchange route is a direct Auth HTTP surface;
-deployment-owned edge routing is a separate contract.
+the entry's routing is [its own contract](../entry/README.md).
 
 The API-key metadata DTO is `{ id, type: "api_key", workspace_id, name,
 key_prefix, key_kind: "bootstrap"|"standard", created_at, last_used_at?,
@@ -101,14 +103,13 @@ connection on every request. The shared operation gate (`auth.Authorize`)
 answers a `connection_key` principal `401 authentication_error` on every public
 operation.
 
-Check requires Envoy `encode_raw_headers: true`; its raw repeated entries preserve
-header order and mixed-case duplicate semantics. The first API-key value remains
+Check reads headers from their raw values, as the entry sends them; repeated
+entries keep their order and mixed-case duplicates their meaning. The first API-key value remains
 the selected value, including an empty first value admitting Bearer instead of a
 later key. Auth never calls its own HTTP surface or duplicates authority SQL.
 
 Auth validates the actual HTTP method and request URI attributes, optional raw
 `:method`/`:path` consistency, and exactly one bounded request ID and forwarded-for.
-Envoy's `HttpRequest.Id` is a stream identifier, independent of `x-request-id`.
 The generated header supplies the signed principal's request ID, which Check
 diagnostics record as `request.id`. API, Auth API-key and Event Stream handlers
 keep their own `req_` request ID for the `request-id` response header, error
@@ -116,7 +117,7 @@ envelopes and `request.id`; after verifying the principal they record its signed
 request ID as `edge.request.id`, so Check and backend records of one request
 join. That claim is diagnostic correlation only and authorizes nothing. The
 signed forwarded-for value is audit metadata that no service reads today. The
-edge owns fresh request-ID generation and trusted source forwarding. `X-Original-*` and
+entry owns fresh request-ID generation and trusted source forwarding. `X-Original-*` and
 `X-Tetral-*` values never supply authority. `url.ParseRequestURI` produces the
 same decoded `URL.Path` used by Go HTTP handlers, excluding the query from the
 signature. A Check uses at most five seconds and preserves a shorter caller
@@ -126,7 +127,7 @@ An allow response contains exactly one overwrite mutation for the newly minted
 principal. Auth enumerates all presented case-insensitive `X-Tetral-*` (except
 that overwritten principal), `X-Original-*`, `X-Api-Key`, and `Authorization`
 headers for removal. Denials contain no principal, carry the SDK JSON error
-envelope and an explicit HTTP status, and do not use Envoy's default `403`. Check reads the
+envelope and an explicit HTTP status, which the entry answers as it is. Check reads the
 request's one `X-Request-Id` before its method and path, so a denial of any
 request whose ID can be read, a malformed path included, carries the
 `request-id` header with its body's `request_id`; one whose ID cannot be read
@@ -202,9 +203,8 @@ Human identities cannot supply a service-account selector. A service selector
 must match the bound Engine service account.
 
 Workspace IDs select Engine grants. An omitted selector succeeds only for one
-eligible grant; multiple eligible grants are ambiguous. The exact selector
-`default` resolves the configured `ENGINE_BOOTSTRAP_WORKSPACE_ID`, then requires
-a matching grant. There is no per-identity default-grant fallback. Ordinary
+eligible grant; multiple eligible grants are ambiguous. There is no default
+workspace and no per-identity default-grant fallback. Ordinary
 selectors are bounded opaque Engine IDs and must resolve an eligible grant.
 
 Issuance locks and rechecks rule, identity and grant against the proof and
@@ -245,7 +245,7 @@ identity proof rather than workspace permission.
 
 ### Derived and independent keys
 
-Bootstrap and explicitly created independent keys retain full workspace access.
+A workspace's first key and explicitly created independent keys retain full workspace access.
 Missing provenance never defaults to independent authority. An identity-derived
 key records immutable rule/identity/grant IDs and revisions, policy version,
 workspace ceiling and explicit operations. Key issuance rechecks the admitted
@@ -259,14 +259,6 @@ revoked or being physically pruned does not revoke the key; an individual parent
 key revoke also does not recursively revoke issued keys. Current root
 revocation, disabling or revision mismatch invalidates every affected derived
 credential. SQL guards prevent editing a key's provenance, workspace or ceiling.
-
-Bootstrap refresh takes its workspace advisory lock and upserts one
-`key_kind = 'bootstrap'` row. Matching active configuration is a no-op; matching
-revoked configuration reactivates it; changed material replaces digest/prefix in
-place and resets usage. Replacement and reactivation advance the usage
-generation; a no-op refresh does not. Standard keys are untouched. The locked
-digest recheck prevents old bootstrap material from authenticating across an
-in-place rotation.
 
 ### Administrative policy changes
 
@@ -384,9 +376,8 @@ serves plain gRPC and admits only a caller whose role token carries the
 - **Edge adapter:** `NewExternalAuthorization(ExternalAuthorizationConfig)` borrows
   the real request authenticator and signer; `Register(grpc.ServiceRegistrar)`
   installs the v3 Check service. `OpenExternalAuthorizationServer` owns its
-  separately bound listener, native credential observer, gRPC health, and drain.
-  Deployment routing and its real Envoy proof live with the public edge. The
-  former nginx HTTP authorization endpoint has been removed.
+  separately bound listener, its role-token check of the caller, gRPC health,
+  and drain.
 - **Principal signer:** only Auth owns the private signing key. Public services
   receive the verify key. Claims bind audience, exact method/path, request audit
   metadata, issuance/expiry and a mandatory discriminated credential/identity/
@@ -451,8 +442,8 @@ administrative `TETRAL_TEST_DATABASE_URL` and create isolated clones/roles.
   credential, failure recovery, metrics and joined cancellation.
 - Actual OIDC integration roots: unchanged SDK/real HTTPS Keycloak exchange and
   reactive 401 recovery, real Keycloak/Auth rotation, two actual Auth processes
-  sharing PostgreSQL with frozen Bearers and zero issuer calls, and exact test
-  edge forwarding. Native inventory owns their dependency lifecycle.
+  sharing PostgreSQL with frozen Bearers and zero issuer calls, and the
+  entry's forwarding. Native inventory owns their dependency lifecycle.
 
 ## Process diagnostics
 

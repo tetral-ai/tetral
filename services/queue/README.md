@@ -19,7 +19,7 @@ goroutine that rescues leases their owners abandoned and bounds Job Runner
 terminal-row retention. The store reads and writes
 only `queue_jobs` and
 `queue_partition_counters`; it never touches the business tables (`session_events`,
-`session_runtime_inbox`, and the rest), never calls Runtime Pod,
+`session_runtime_inbox`, and the rest), never calls a Runtime,
 Bridge, or any provider, and never infers that referenced work
 completed — a consumer's `Ack` is the only signal that it did. Queue also owns
 `queue_partition_counters`, whose locked rows allocate causal admission order.
@@ -289,13 +289,14 @@ malformed value is a startup failure (`ConfigFromEnv`).
 | `TETRAL_QUEUE_RETRY_MAX_ATTEMPTS` | `10` | service-default attempt budget; the "unset" per-job `0` resolves to this at the lease projection and the dead-letter comparison |
 | `TETRAL_QUEUE_LEASE_RECLAIM_INTERVAL_SECONDS` | `30` | reclaim cadence; required positive |
 | `TETRAL_QUEUE_LEASE_RECLAIM_LIMIT` | `100` | per-scan batch size; required positive |
-| `TETRAL_CANCEL_JOIN_TIMEOUT_MS` | `5000` | positive cancellation/join allocation; drain plus join fits within 25000 ms in both profiles, reserving five seconds of the 30-second Pod grace for signal delivery and proxy shutdown |
+| `TETRAL_CANCEL_JOIN_TIMEOUT_MS` | `5000` | positive cancellation/join allocation; drain plus join fits within 25000 ms |
 | `TETRAL_DRAIN_TIMEOUT_MS` | `10000` | concurrent RPC/HTTP/maintenance completion window; 1–25000 ms, and together with the join it fits the 25-second application allocation |
 
-Production database startup requires `TETRAL_DATABASE_TLS_CA_PATH` and
-`TETRAL_DATABASE_TLS_SERVER_NAME` alongside `TETRAL_DATABASE_URL`. The shared
-database owner verifies the server identity, refreshes trust for new
-connections, and joins its credential watcher when the command closes the
+The database connection follows
+[dbconnect](../../internal/dbconnect/README.md): `TETRAL_DATABASE_TLS_CA_PATH`
+forces verified TLS, and without it the address's `sslmode` decides. With a CA,
+the shared database owner verifies the server identity, refreshes trust for
+new connections, and joins its credential watcher when the command closes the
 pool after service shutdown. The executable uses one absolute drain-plus-join
 deadline across RPC, HTTP, maintenance and cleanup. If any producer refuses
 cancellation, it exits with status 1 while dependencies remain retained; reusable
@@ -332,9 +333,7 @@ under Session/Thread ordering. Per-kind groups absent from the database have no
 series; a failed collector emits its error counter rather than invented zeros.
 The shared [gRPC request histogram](../../internal/workload/README.md#metrics)
 records every registered RPC, and the [shutdown phases](../../internal/workload/README.md#shutdown-phases)
-record the actual Queue drain/join boundaries. The service account
-mounts no Kubernetes API token; the network policy restricts egress to PostgreSQL
-and DNS, and ingress on both ports to `api` and `job-runner`.
+record the actual Queue drain/join boundaries.
 
 Each successful lease logs `duration.ms` for the database lease call and
 `queue.ready_wait.ms`, the job's `leased_at` minus its `ready_at`; retry

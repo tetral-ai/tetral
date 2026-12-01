@@ -12,7 +12,7 @@ start of the segment, and every window's end stays a boundary. Inside a window
 a row ends before a message that would bring the row's command above one
 delivery of a runtime command (`runtimecontrol.RuntimeCommandDeliveryBytes`,
 4 MiB). The writer knows no binding, so it measures the command with every
-field of the binding and the runtime input ID at the widest that the pod
+field of the binding and the runtime input ID at the widest that the Runtime
 accepts; a row it cuts fits under every binding. A message whose own command
 cannot fit stands alone in its row, which Job Runner then ends. So the cut by
 size never moves a boundary of the cut by 512 alone. Each row has its own runtime input ID, sequence range and
@@ -32,7 +32,7 @@ ledger, idempotency or Queue row is written.
 ## Runtime input custody
 
 A Queue row of an admitted event keeps the Session's causal order but is leased
-on the target Thread's lane. Delivery may bind that custody to a Runtime Pod; it
+on the target Thread's lane. Delivery may bind that custody to a Runtime; it
 never reconstructs an input from the event and never turns admission into
 execution.
 

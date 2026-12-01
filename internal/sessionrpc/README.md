@@ -18,13 +18,13 @@ A bound is a fuse above the largest message that is legal on its channel,
 never a limit below legal traffic.
 
 - The Runtime command channel, which Job Runner dials to deliver a command to
-  a Runtime pod, carries 4 MiB. The command's payload is held to 2 MiB, which is
+  a Runtime, carries 4 MiB. The command's payload is held to 2 MiB, which is
   a 1 MiB admission-legal text block with room for its JSON envelope, and the
   4 MiB leaves room for the protobuf envelope above that. `ApplyRuntimeConfig`
   is the one command outside that class: it carries the Session config that the
   one builder writes, the same text that Bridge's cold load serves, so it
   travels under the Bridge API's 64 MiB, measured on the whole request, at Job
-  Runner's sender and at the pod's server alike.
+  Runner's sender and at the Runtime's server alike.
 - A helper task result carries 4 MiB: two process streams of 1 MiB each, bounded
   apart, and the result's JSON envelope.
 - The Bridge API carries 64 MiB, which holds a complete durable declaration and

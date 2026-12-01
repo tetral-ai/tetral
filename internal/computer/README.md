@@ -51,7 +51,7 @@ this package owns computer association and execution state.
   request pressure is read through the security-definer function
   tetral_computer_hub_request_pressure, the only cross-Workspace read of
   computer_requests, which measures ages by the database clock. Each
-  transition notifies RequestEventChannel, which every hub pod turns into
+  transition notifies RequestEventChannel, which every hub replica turns into
   request stream events.
 - Table computer_lost_changes: one row per (session.close or
   session.drives message, drive) whose lost changes a closed or applied

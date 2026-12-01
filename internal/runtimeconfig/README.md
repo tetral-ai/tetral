@@ -47,8 +47,8 @@ at a later cold `LoadContext`:
 | State | Meaning | Writer | Next |
 | --- | --- | --- | --- |
 | `delivered` | `ApplyRuntimeConfig` sent | Job Runner | `installed` |
-| `installed` | the generation is in idle hot state; Runtime acknowledges | Runtime Pod | `effective` |
-| `effective` | the configuration governs later work | Runtime Pod | none for this generation |
+| `installed` | the generation is in idle hot state; Runtime acknowledges | Runtime | `effective` |
+| `effective` | the configuration governs later work | Runtime | none for this generation |
 
 The new configuration never reinterprets the request turn in
 flight, emitted `agent.tool_use` events, pending approvals, pending waits or

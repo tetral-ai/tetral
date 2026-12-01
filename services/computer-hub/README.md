@@ -677,17 +677,17 @@ names a workspace.
 | `TETRAL_COMPUTER_HUB_HTTP_ADDR` | `:8080` | public listener, behind the edge; `/health` and `/ready` also answer here, `/metrics` does not |
 | `TETRAL_COMPUTER_HUB_METRICS_ADDR` | `:8081` | metrics, health and readiness; must differ from the public address |
 | `TETRAL_DATABASE_URL` | required | the `computer_hub` serving DSN |
-| `TETRAL_DATABASE_TLS_CA_PATH`, `TETRAL_DATABASE_TLS_SERVER_NAME` | | database TLS, as every serving workload |
+| `TETRAL_DATABASE_TLS_CA_PATH`, `TETRAL_DATABASE_TLS_SERVER_NAME` | | the database transport, as every service (`internal/dbconnect`) |
 | `TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64` | required | Auth's Ed25519 public key for the signed internal principal |
-| `TETRAL_COMPUTER_HUB_MAX_CREDENTIAL_LIFETIME` | `720h` | how far after issuance an issued credential's `expires_at` may lie, and the lifetime of one issued without it; a positive Go duration, Helm `computerHub.maxCredentialLifetime` |
-| `TETRAL_COMPUTER_HUB_PAGE_TOKEN_KEY` | required | 32 bytes as 64 hexadecimal characters that sign list page tokens; every replica reads the same key from the Secret Helm `secrets.computerHubPageToken` names, key `page-token-key` |
-| `TETRAL_COMPUTER_HUB_SERVER_URL` | required | the Engine base URL a claim's bootstrap names as `server_url`: an absolute `http` or `https` URL with a host; Helm sets `https://` and `edge.apiHost` |
-| `TETRAL_COMPUTER_HUB_MIN_CLI_VERSION` | `0.0.0` | a ready from a CLI older than this semantic version is refused with `cli_upgrade_required`; Helm `computerHub.minCLIVersion` |
-| `TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION` | `0.0.0` | an instance whose CLI is older than this semantic version reads `cli_update_available: true`; never lower than the minimum; Helm `computerHub.recommendedCLIVersion` |
+| `TETRAL_COMPUTER_HUB_MAX_CREDENTIAL_LIFETIME` | `720h` | how far after issuance an issued credential's `expires_at` may lie, and the lifetime of one issued without it; a positive Go duration |
+| `TETRAL_COMPUTER_HUB_PAGE_TOKEN_KEY` | required | 32 bytes as 64 hexadecimal characters that sign list page tokens; every replica reads the same key; `tetral-server init` writes it to `secrets/page-token.key` |
+| `TETRAL_COMPUTER_HUB_SERVER_URL` | required | the Engine base URL a claim's bootstrap names as `server_url`: an absolute `http` or `https` URL with a host; `tetral-server start` sets the public entry's address |
+| `TETRAL_COMPUTER_HUB_MIN_CLI_VERSION` | `0.0.0` | a ready from a CLI older than this semantic version is refused with `cli_upgrade_required` |
+| `TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION` | `0.0.0` | an instance whose CLI is older than this semantic version reads `cli_update_available: true`; never lower than the minimum |
 | `TETRAL_COMPUTER_HUB_REPLICA` | required | this replica's name, from the downward API: the `hub_replica` of the connections whose streams it holds and the source of its connection notice channel |
-| `TETRAL_COMPUTER_HUB_STREAM_MAX_AGE` | `30m` | a stream's age limit before its stream-only `disconnect`, plus a random extra of up to a tenth of it drawn per stream; a positive Go duration, Helm `computerHub.streamMaxAge` |
-| `TETRAL_COMPUTER_HUB_STREAM_DRAIN_WINDOW` | `10s` | the time over which a stopping replica spreads the stream-only `disconnect`s of its streams; a positive Go duration of at most `15s`, so the drain fits the 30-second termination grace period; Helm `computerHub.streamDrainWindow` |
-| `TETRAL_COMPUTER_HUB_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE` | `500000000` | the per-minute amount of each Workspace's drive upload budget, shared with `api` through `drive_upload_budgets` (`internal/drive`); an integer of at least `65536`, the least a request counts; Helm `drives.uploadBudgetBytesPerMinute` |
+| `TETRAL_COMPUTER_HUB_STREAM_MAX_AGE` | `30m` | a stream's age limit before its stream-only `disconnect`, plus a random extra of up to a tenth of it drawn per stream; a positive Go duration |
+| `TETRAL_COMPUTER_HUB_STREAM_DRAIN_WINDOW` | `10s` | the time over which a stopping replica spreads the stream-only `disconnect`s of its streams; a positive Go duration of at most `15s`, so the drain ends within the 30 seconds `tetral-server stop` waits before it kills the process |
+| `TETRAL_COMPUTER_HUB_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE` | `500000000` | the per-minute amount of each Workspace's drive upload budget, shared with `api` through `drive_upload_budgets` (`internal/drive`); an integer of at least `65536`, the least a request counts |
 | `TETRAL_BLOB_*` | | the blob store settings `api` and Bridge use (`internal/blob`) |
 
 Startup reads the configuration, opens the database, verifies the schema and
@@ -695,15 +695,9 @@ the serving role, opens the blob store, and then serves; each failure is one
 startup record with the error as its cause. Shutdown drains the streams over the drain window
 and both listeners within the window plus 10 seconds.
 
-Replicas (`k8s/hpa.yaml`, `k8s/deployment.yaml`): any replica serves any request,
-and a replica holds only the streams it serves, so a CLI resumes on another replica
-when its replica drains or dies. A HorizontalPodAutoscaler keeps 2 to 10 replicas (Helm
-`computerHub.autoscaling.minReplicas`, `maxReplicas`) at an average of 1,000
-`computerhub_open_streams` per replica (`targetOpenStreamsPerPod`) through
-prometheus-adapter, and the Deployment sets no replica count, so an upgrade
-keeps the count it chose; the replica's readiness probe and its 30-second
-termination grace period carry the drain, which is why Helm refuses a
-`computerHub.streamDrainWindow` over 15 seconds.
+Replicas: any replica serves any request, and a replica holds only the
+streams it serves, so a CLI resumes on another replica when its replica drains
+or dies. `tetral-server start` runs one, `computer-hub-1`.
 
 ## Seams
 
