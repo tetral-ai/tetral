@@ -18,7 +18,7 @@ const (
 	EnvRegion            = "TETRAL_BLOB_REGION"
 	EnvBucket            = "TETRAL_BLOB_BUCKET"
 	EnvAccessKey         = "TETRAL_BLOB_ACCESS_KEY"
-	EnvSecretKey         = "TETRAL_BLOB_SECRET_KEY" //nolint:gosec // G101: env-var name, not a credential value
+	EnvSecretKey         = "TETRAL_BLOB_SECRET_KEY" //nolint:gosec
 	EnvAllowInsecure     = "TETRAL_BLOB_ALLOW_INSECURE"
 	EnvLocalTestMode     = "TETRAL_BLOB_LOCAL_TEST_MODE"
 	EnvTLSCAPath         = "TETRAL_BLOB_TLS_CA_PATH"
@@ -27,6 +27,7 @@ const (
 )
 
 type Config struct {
+	Directory     string
 	DeleteTimeout time.Duration
 	Endpoint      string
 	Region        string
@@ -46,6 +47,7 @@ func LoadConfig() (*Config, error) {
 		return nil, err
 	}
 	cfg := &Config{
+		Directory:     os.Getenv(EnvDirectory),
 		DeleteTimeout: deleteTimeout,
 		Endpoint:      os.Getenv(EnvEndpoint),
 		Region:        os.Getenv(EnvRegion),
@@ -69,6 +71,12 @@ func (c *Config) Validate() error {
 	}
 	if c.DeleteTimeout < 0 {
 		return &ConfigError{Message: "blob: " + EnvDeleteTimeoutMS + " must be a positive integer"}
+	}
+	if c.Directory != "" {
+		if c.Endpoint != "" || c.Bucket != "" || c.AccessKey != "" || c.SecretKey != "" {
+			return &ConfigError{Message: "blob: " + EnvDirectory + " excludes the S3 settings"}
+		}
+		return nil
 	}
 	if strings.TrimSpace(c.Region) == "" {
 		return &ConfigError{Message: "blob: " + EnvRegion + " is required"}
