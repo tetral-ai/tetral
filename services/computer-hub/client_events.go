@@ -32,7 +32,7 @@ const (
 	routeClientReady         = "/v1/client/ready"
 	routeClientHeartbeat     = "/v1/client/heartbeat"
 	routeClientProtocolError = "/v1/client/protocol-error"
-	routeClientCredential    = "/v1/client/credential" //nolint:gosec // G101: a route path, not credential material.
+	routeClientCredential    = "/v1/client/credential" //nolint:gosec
 	routeClientSessionStatus = "/v1/client/session-status"
 	routeClientToolStatus    = "/v1/client/tool-status"
 	routeClientDriveSync     = "/v1/client/drive-sync"
@@ -143,7 +143,7 @@ func (h *clientHandler) events(w http.ResponseWriter, r *http.Request) {
 			if activating {
 				credentialID = granted.credential.ID
 			}
-			started, err = instance.ResumeConnection(ctx, tx, id.workspace, previous, h.Streams.podName, credentialID)
+			started, err = instance.ResumeConnection(ctx, tx, id.workspace, previous, h.Streams.replica, credentialID)
 			resumed = true
 			return err
 		}
@@ -160,7 +160,7 @@ func (h *clientHandler) events(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		started, err = instance.CreateConnection(ctx, tx, id.workspace, instance.NewConnection{
-			ID: instance.NewConnectionID(), InstanceID: id.instanceID, CredentialID: id.credentialID, HubPod: h.Streams.podName,
+			ID: instance.NewConnectionID(), InstanceID: id.instanceID, CredentialID: id.credentialID, HubReplica: h.Streams.replica,
 			ConnectedAt: granted.now, LeaseExpiresAt: leaseExpiresAt,
 		})
 		return err

@@ -445,7 +445,7 @@ func TestSessionCreationPreparesAnOnlineUserComputer(t *testing.T) {
 			return err
 		}
 		connection, err := instance.CreateConnection(ctx, tx, workspace.DefaultID, instance.NewConnection{ID: instance.NewConnectionID(), InstanceID: "inst_mac",
-			CredentialID: credential.ID, HubPod: "computer-hub-0", ConnectedAt: now, LeaseExpiresAt: now.Add(45 * time.Second)})
+			CredentialID: credential.ID, HubReplica: "computer-hub-0", ConnectedAt: now, LeaseExpiresAt: now.Add(45 * time.Second)})
 		if err != nil {
 			return err
 		}

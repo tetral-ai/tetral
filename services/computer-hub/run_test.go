@@ -14,15 +14,10 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// Run assembles the whole service from its Config and hands the public and
-// the metrics listener to the workload runner, each answering readiness; the
-// public one refuses a credential beyond the configured maximum lifetime and
-// a ready below the configured minimum CLI version. Run returns once ctx
-// ends.
 func TestRunHandsBothListenersToTheWorkloadRunner(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	cfg := Config{HTTPAddress: "127.0.0.1:18080", MetricsAddress: "127.0.0.1:18081", PrincipalVerifier: f.verifier, MaxCredentialLifetime: time.Hour, PageTokenKey: make([]byte, 32),
-		MinCLIVersion: "1.0.0", RecommendedCLIVersion: "1.0.0", PodName: "computer-hub-run", StreamMaxAge: 30 * time.Minute,
+		MinCLIVersion: "1.0.0", RecommendedCLIVersion: "1.0.0", Replica: "computer-hub-run", StreamMaxAge: 30 * time.Minute,
 		DriveUploadBudgetBytesPerMinute: drive.DefaultUploadBudgetBytesPerMinute}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

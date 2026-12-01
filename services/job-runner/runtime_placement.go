@@ -208,6 +208,12 @@ func (o *RuntimeObserver) Observe(ctx context.Context) int {
 
 func (o *RuntimeObserver) failed(ctx context.Context, err error) {
 	if o.Logger != nil && ctx.Err() == nil {
-		workload.WriteFailure(ctx, o.Logger, "runtime_observer_failed", "runtime_observer_failed", workload.CauseOf(err))
+		workload.WriteFailure(ctx, o.Logger, "job_runner.runtime_observer.failed", "runtime_observer_failed", workload.CauseOf(err),
+			slog.String("operation", "job_runner.runtime_observer"),
+			slog.String("event.kind", "runtime_observer_failed"),
+			slog.String("component", ServiceNameJobRunner),
+			slog.Bool("retryable", true),
+			slog.Bool("terminal", false),
+		)
 	}
 }

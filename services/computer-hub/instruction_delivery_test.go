@@ -27,8 +27,6 @@ import (
 
 const secondPod = "computer-hub-test-1"
 
-// issueInstruction stores a session.close for sessionID on connectionID,
-// under ctx's trace when it has one, and returns its message_id.
 func (f *hubFixture) issueInstruction(ctx context.Context, connectionID, sessionID string) string {
 	f.t.Helper()
 	var messageID string
@@ -45,8 +43,6 @@ func (f *hubFixture) issueInstruction(ctx context.Context, connectionID, session
 	return messageID
 }
 
-// storeWithoutNotice stores the next instruction of connectionID as
-// IssueInstruction would, but sends no notice: a lost hint.
 func (f *hubFixture) storeWithoutNotice(connectionID, sessionID string) string {
 	f.t.Helper()
 	var issueSeq int64
@@ -71,7 +67,6 @@ func (f *hubFixture) markReported(connectionID, messageID string) {
 	}
 }
 
-// envelopeOf reads the stored envelope of messageID.
 func (f *hubFixture) envelopeOf(messageID string) []byte {
 	f.t.Helper()
 	var envelope []byte
@@ -81,8 +76,6 @@ func (f *hubFixture) envelopeOf(messageID string) []byte {
 	return envelope
 }
 
-// requireInstructions reads the stream's next events, which must be the
-// stored envelopes of messageIDs, byte for byte and in order.
 func (f *hubFixture) requireInstructions(stream *testStream, messageIDs ...string) {
 	f.t.Helper()
 	for _, messageID := range messageIDs {
@@ -93,7 +86,6 @@ func (f *hubFixture) requireInstructions(stream *testStream, messageIDs ...strin
 	}
 }
 
-// dbNow is the database clock.
 func (f *hubFixture) dbNow() time.Time {
 	f.t.Helper()
 	var now time.Time
@@ -103,8 +95,6 @@ func (f *hubFixture) dbNow() time.Time {
 	return now
 }
 
-// openOnline opens a new connection for a new user instance on pod A and
-// accepts its ready.
 func (f *hubFixture) openOnline() (*enginetest.CLI, *testStream) {
 	f.t.Helper()
 	cli := f.userInstance(time.Time{})
@@ -135,13 +125,10 @@ func TestResumeOnAnotherPodResendsEachUnreportedInstructionOnce(t *testing.T) {
 		t.Fatalf("pod A's stream wrote %s after the resume; want it closed without a disconnect", events[0].Data)
 	}
 	after := f.connectionRow(stream.connectionID)
-	if after["lease_expires_at"] != before["lease_expires_at"] || after["hub_pod"] != secondPod || after["stream_count"] != float64(2) {
-		t.Fatalf("connection after the resume = %v; want the same lease, hub_pod %s and stream_count 2", after, secondPod)
+	if after["lease_expires_at"] != before["lease_expires_at"] || after["hub_replica"] != secondPod || after["stream_count"] != float64(2) {
+		t.Fatalf("connection after the resume = %v; want the same lease, hub_replica %s and stream_count 2", after, secondPod)
 	}
 
-	// 4,031 unreported instructions, the most a CLI holds at once, are all
-	// written again, in the order issued, and the stream stays open. The
-	// connection's first Session report has lifted the cap of 64.
 	if _, err := f.admin.ExecContext(f.ctx, `UPDATE instance_connections SET first_session_report_at=clock_timestamp() WHERE id=$1`, stream.connectionID); err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +179,7 @@ func TestLateResumeHeartbeatRenewsBeyondTheEarlierGrant(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	b := f.addPod(secondPod)
 	cli, stream := f.openOnline()
-	// The lease as a grant 40 seconds ago left it: 5 seconds remain.
+
 	if _, err := f.admin.ExecContext(f.ctx, `UPDATE instance_connections SET lease_expires_at=clock_timestamp()+interval '5 seconds' WHERE id=$1`, stream.connectionID); err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +187,7 @@ func TestLateResumeHeartbeatRenewsBeyondTheEarlierGrant(t *testing.T) {
 	resumed := f.resume(b.url, cli, stream.connectionID)
 	report := resumed.heartbeat("heartbeat_after_resume")
 	sent := f.dbNow()
-	// Reports reach any pod: the answer goes to pod A.
+
 	response, err := cli.Heartbeat(f.ctx, report)
 	if err != nil || response.Status != http.StatusOK {
 		t.Fatalf("heartbeat = %d %s, %v", response.Status, response.Body, err)
@@ -212,10 +199,6 @@ func TestLateResumeHeartbeatRenewsBeyondTheEarlierGrant(t *testing.T) {
 	}
 }
 
-// While an instance's connection lives, a start that does not resume it is
-// refused and replaces nothing. Once the connection has ended, at the CLI's
-// disconnect or at its lease's end, a start with no previous connection
-// opens a new one.
 func TestStartsWithoutTheLiveConnectionReplaceNothing(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	cli, stream := f.openOnline()
@@ -278,7 +261,6 @@ func TestResumeFalseWaitsForTheRemainingLease(t *testing.T) {
 	}
 	requireRowUnchanged(t, before, f.connectionRow(stream.connectionID))
 
-	// Once the lease has passed, the same request starts a new connection.
 	if _, err := f.admin.ExecContext(f.ctx, `UPDATE instance_connections SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1`, stream.connectionID); err != nil {
 		t.Fatal(err)
 	}
@@ -305,9 +287,6 @@ func TestRetryAfterIsTheLeaseLeftInMillisecondsRoundedUp(t *testing.T) {
 	}
 }
 
-// A stream ends at its maximum age with a stream-only disconnect. Its
-// connection reads online without a stream and after the resume, and the
-// resumed stream's heartbeat is accepted.
 func TestStreamEndsAtItsMaximumAgeAndTheConnectionResumes(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour, withStreamMaxAge(10*time.Minute))
 	cli, stream := f.openOnline()
@@ -334,11 +313,6 @@ func TestStreamEndsAtItsMaximumAgeAndTheConnectionResumes(t *testing.T) {
 	online("after the resumed stream's heartbeat")
 }
 
-// TestEveryStreamOfAStoppingPodGetsItsDisconnect drains a pod with a window
-// of 0 and stops its streams at once, as Run does once the drain is due,
-// while each stream waits in a pass for a row another transaction holds, so
-// that it sees its drain and its close together once the row is free: each
-// stream still writes its stream-only disconnect before it closes.
 func TestEveryStreamOfAStoppingPodGetsItsDisconnect(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	const count = 12
@@ -405,16 +379,11 @@ func TestNoticesReachOnlyThePodHoldingTheStream(t *testing.T) {
 	f.requireInstructions(resumed, first, lost)
 }
 
-// TestStreamsHeldBeforeTheFirstListenAreWokenOnceItIsInPlace holds a stream
-// on a pod whose listener has not yet listened, as a request served between
-// readiness and the first LISTEN does: once the LISTEN is in place the
-// stream is woken, and its watch signalled, and one take asks both to resend
-// its drives' last commits and to write everything its connection holds.
 func TestStreamsHeldBeforeTheFirstListenAreWokenOnceItIsInPlace(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	streams := NewStreams(f.client, "computer-hub-test-early", DefaultStreamMaxAge, newManualClock(), f.logger, newHubMetrics())
 	held := streams.hold(f.ws, "conn_early", 1)
-	// The stream's first pass takes the release its start gives.
+
 	held.take()
 	go func() { _ = streams.Run(f.ctx) }()
 	select {
@@ -434,10 +403,6 @@ func TestStreamsHeldBeforeTheFirstListenAreWokenOnceItIsInPlace(t *testing.T) {
 	}
 }
 
-// A ready on an instance with 70 attached computers is answered within the
-// CLI's 10-second request total and issues one session.prepare per computer;
-// the first 64 go out before the connection's first session report and the
-// rest after it.
 func TestSixtyFourInstructionsGoOutBeforeTheFirstSessionReport(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.userInstance(time.Time{})
@@ -491,8 +456,7 @@ func TestRevocationAndInstructionWritesNeverInterleave(t *testing.T) {
 
 	t.Run("a pass holding the row chooses before the revocation commits", func(t *testing.T) {
 		cli, stream := f.openOnline()
-		// A first instruction, written and committed, shows that no earlier
-		// pass is still running when the pause is set.
+
 		warmup := f.issueInstruction(f.ctx, stream.connectionID, "sess_warmup")
 		f.requireInstructions(stream, warmup)
 		waitUntil(t, func() bool {
@@ -508,9 +472,7 @@ func TestRevocationAndInstructionWritesNeverInterleave(t *testing.T) {
 		case <-time.After(300 * time.Millisecond):
 		}
 		close(pause.release)
-		// The pass writes its choice after it commits, and the revocation's
-		// notice may cut that write: the stream ends with at most the
-		// instruction, then the disconnect.
+
 		events := stream.ended()
 		if len(events) > 2 || len(events) > 0 && !bytes.Equal(events[0].Data, f.envelopeOf(instruction)) {
 			t.Fatalf("events = %d; want at most the instruction, then the disconnect", len(events))
@@ -544,9 +506,6 @@ func TestRevocationAndInstructionWritesNeverInterleave(t *testing.T) {
 	})
 }
 
-// TestWritersCommitWhileAPassTakesItsLocks holds a write pass at its first
-// lock and shows that a revocation, a deregistration and an activation each
-// commit meanwhile, so none of them waits on the pass in a cycle.
 func TestWritersCommitWhileAPassTakesItsLocks(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	b := f.addPod(secondPod)
@@ -565,9 +524,9 @@ func TestWritersCommitWhileAPassTakesItsLocks(t *testing.T) {
 	}
 	for _, row := range []struct {
 		name string
-		// prepare readies the writer and returns what starts it.
+
 		prepare func(cli *enginetest.CLI, stream *testStream) func() <-chan int
-		// events is what the held pass's stream writes before it ends.
+
 		events []protocol.DownstreamPayload
 	}{
 		{"revocation", func(cli *enginetest.CLI, _ *testStream) func() <-chan int {
@@ -601,11 +560,7 @@ func TestWritersCommitWhileAPassTakesItsLocks(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			cli, stream := f.openOnline()
-			// The stream's first pass reads every instruction the connection
-			// counts when it locks the connection, so one still in flight
-			// would write the instruction issued below and leave the next
-			// pass to be held. A pass after a written instruction reads only
-			// up to the bound it started with.
+
 			f.requireInstructions(stream, f.issueInstruction(f.ctx, stream.connectionID, "sess_before_"+row.name))
 			start := row.prepare(cli, stream)
 			pause := f.pauseOn("FROM instances WHERE workspace_id=$1 AND id=$2 FOR SHARE")
@@ -636,17 +591,12 @@ func TestWritersCommitWhileAPassTakesItsLocks(t *testing.T) {
 	}
 }
 
-// TestFailedPassesWaitLongerUntilAPassCommits fails a stream's passes one
-// after another: the first retry waits passRetryFirst, each later one twice
-// the previous wait, at most passRetryMax, times 1+r with r in 0 to 0.2, and
-// after a pass commits the next failure waits passRetryFirst again.
 func TestFailedPassesWaitLongerUntilAPassCommits(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
-	// A pass's instance lock, which only passes take in this test.
+
 	const passLock = "FROM instances WHERE workspace_id=$1 AND id=$2 FOR SHARE"
 	_, stream := f.openOnline()
-	// retries returns the waits the stream asked its clock for after failed
-	// passes: every request but the age limit and the heartbeats.
+
 	seen, jittered := 2, false
 	nextRetry := func(base time.Duration) time.Duration {
 		t.Helper()
@@ -688,10 +638,6 @@ func TestFailedPassesWaitLongerUntilAPassCommits(t *testing.T) {
 	nextRetry(passRetryFirst)
 }
 
-// TestAPassHeldPastItsDeadlineFailsAndRetries holds an online instance's row
-// in another transaction while an instruction is issued: the pass gives up
-// passDeadline after it began, while the row is still held, asks to retry
-// after the first wait, and delivers the instruction once the row is free.
 func TestAPassHeldPastItsDeadlineFailsAndRetries(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	cli, stream := f.openOnline()
@@ -701,15 +647,13 @@ func TestAPassHeldPastItsDeadlineFailsAndRetries(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = holder.Rollback() }()
-	// FOR NO KEY UPDATE holds back the pass's FOR SHARE, not the issuing
-	// transaction's foreign key checks.
+
 	if _, err := holder.ExecContext(f.ctx, `SELECT 1 FROM instances WHERE id=$1 FOR NO KEY UPDATE`, cli.InstanceID); err != nil {
 		t.Fatal(err)
 	}
 	started := time.Now()
 	instruction := f.issueInstruction(f.ctx, stream.connectionID, "sess_held")
-	// The first wait the stream asks for after the age limit and the
-	// heartbeat.
+
 	retry := func() (time.Duration, bool) {
 		f.clock.mu.Lock()
 		defer f.clock.mu.Unlock()
@@ -737,10 +681,6 @@ func TestAPassHeldPastItsDeadlineFailsAndRetries(t *testing.T) {
 	f.requireInstructions(stream, instruction)
 }
 
-// TestFirstWriteIsRecordedWithoutAResendWhenItsRecordingPassFails fails the
-// pass that records an earlier pass's first write of an instruction, at its
-// update and at its commit: the stream's next pass records that write and
-// does not write the instruction again.
 func TestFirstWriteIsRecordedWithoutAResendWhenItsRecordingPassFails(t *testing.T) {
 	for _, row := range []struct {
 		name   string
@@ -753,9 +693,7 @@ func TestFirstWriteIsRecordedWithoutAResendWhenItsRecordingPassFails(t *testing.
 			f := newHubFixture(t, 720*time.Hour)
 			_, stream := f.openOnline()
 			f.clock.waitTimers(t, 2)
-			// Stored and announced outside the hub's pool, so that only the
-			// passes run the failing statement: the one that writes the
-			// instruction after its commit, then the one that records it.
+
 			instruction := f.storeWithoutNotice(stream.connectionID, "sess_failed_pass")
 			var record *statementPause
 			if row.commit {
@@ -786,17 +724,12 @@ func TestFirstWriteIsRecordedWithoutAResendWhenItsRecordingPassFails(t *testing.
 	}
 }
 
-// TestReportedInstructionStillRecordsItsSuccessfulWrite stores an
-// instruction's report after a pass wrote it and before the next pass, which
-// records that write, selects what to write: the write is still recorded,
-// with one delivery span in the issuing trace, and is not repeated.
 func TestReportedInstructionStillRecordsItsSuccessfulWrite(t *testing.T) {
 	spans := tracetest.NewInMemoryExporter()
 	t.Cleanup(workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: ServiceName, SyncExporter: spans, SampleRatio: 1})))
 	f := newHubFixture(t, 720*time.Hour)
 	_, stream := f.openOnline()
-	// A first instruction, written and recorded, shows that no earlier
-	// pass is still running when the pause is set.
+
 	warmup := f.issueInstruction(f.ctx, stream.connectionID, "sess_warmup")
 	f.requireInstructions(stream, warmup)
 	waitUntil(t, func() bool {
@@ -809,8 +742,7 @@ func TestReportedInstructionStillRecordsItsSuccessfulWrite(t *testing.T) {
 	writing := f.pauseOn(selection)
 	instruction := f.issueInstruction(traced, stream.connectionID, "sess_reported")
 	<-writing.reached
-	// The next selection is that of the pass after the one that writes the
-	// instruction, which records its write.
+
 	recording := f.pauseOn(selection)
 	close(writing.release)
 	f.requireInstructions(stream, instruction)
@@ -832,15 +764,13 @@ func TestReportedInstructionStillRecordsItsSuccessfulWrite(t *testing.T) {
 			t.Fatalf("delivery %s: %v; want exactly one in the issuing trace", messageID, delivered)
 		}
 	}
-	// The three first writes, the warmup's included, are the histogram's
-	// only samples.
+
 	if count := metricValue(t, f.pods[hubTestPod].metrics, "computerhub_instructions_queue_wait_seconds_count", ""); count != 3 {
 		t.Fatalf("queue-wait count = %v; want 3", count)
 	}
 	requireNoEvent(t, stream)
 }
 
-// deliverySpans selects only the original message, excluding progress sentinels.
 func deliverySpans(spans *tracetest.InMemoryExporter, messageID string) []tracetest.SpanStub {
 	var found []tracetest.SpanStub
 	for _, stub := range spans.GetSpans() {
@@ -888,8 +818,7 @@ func TestResentInstructionKeepsItsTraceAndMakesOneDeliverSpan(t *testing.T) {
 	if event := resumed.next(); event.Envelope.Traceparent != protocol.Some(traceparent) || !bytes.Equal(event.Data, f.envelopeOf(instruction)) {
 		t.Fatalf("resend %s; want the stored envelope with traceparent %s", event.Data, traceparent)
 	}
-	// Complete the resumed original's recording pass before counting its
-	// observations. The later sentinel is sampled and processed serially.
+
 	sentinel := f.issueInstruction(traced, resumed.connectionID, "sess_trace_barrier")
 	f.requireInstructions(resumed, sentinel)
 	awaitDeliverySpan(t, spans, sentinel)
@@ -913,10 +842,6 @@ func TestResentInstructionKeepsItsTraceAndMakesOneDeliverSpan(t *testing.T) {
 	}
 }
 
-// TestInstructionWithoutAStreamCountsAsQueued writes two instructions and
-// stores a third once the stream is gone: two are in progress and one is
-// queued, and the oldest queued age is the queued one's 30 seconds, though a
-// written one is older.
 func TestInstructionWithoutAStreamCountsAsQueued(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	_, stream := f.openOnline()
@@ -948,8 +873,6 @@ func TestInstructionWithoutAStreamCountsAsQueued(t *testing.T) {
 	}
 }
 
-// metricValue is the value of family's series whose only label is value,
-// or of its unlabelled series when value is empty.
 func metricValue(t *testing.T, metrics *hubMetrics, family, value string) float64 {
 	t.Helper()
 	samples, err := metrics.registry.Collector()(context.Background())
@@ -964,8 +887,6 @@ func metricValue(t *testing.T, metrics *hubMetrics, family, value string) float6
 	return 0
 }
 
-// streamEnds is computerhub_streams_ended_total of metrics, by cause, less
-// since, an earlier reading.
 func streamEnds(t *testing.T, metrics *hubMetrics, since map[string]float64) map[string]float64 {
 	t.Helper()
 	samples, err := metrics.registry.Collector()(context.Background())
@@ -994,15 +915,11 @@ func waitUntil(t *testing.T, condition func() bool) {
 	}
 }
 
-// restartListener ends the LISTEN connection of pod's notice channel, which
-// the pod then opens again.
 func (f *hubFixture) restartListener(pod string) {
 	f.t.Helper()
 	f.restartChannelListener(instance.ConnectionNoticeChannel(pod))
 }
 
-// restartChannelListener ends the one LISTEN connection on channel, which its
-// listener then opens again.
 func (f *hubFixture) restartChannelListener(channel string) {
 	f.t.Helper()
 	listen := `LISTEN ` + channel
@@ -1019,8 +936,6 @@ type receivedNotice struct {
 	notice  instance.ConnectionNotice
 }
 
-// noticeListener receives the notices of some channels on a connection of
-// its own.
 type noticeListener struct {
 	t    *testing.T
 	conn *sql.Conn
@@ -1041,7 +956,6 @@ func (f *hubFixture) listen(channels ...string) *noticeListener {
 	return &noticeListener{t: f.t, conn: conn}
 }
 
-// within returns every notice that arrives within wait.
 func (l *noticeListener) within(wait time.Duration) []receivedNotice {
 	l.t.Helper()
 	var received []receivedNotice

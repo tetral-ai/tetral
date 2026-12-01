@@ -42,7 +42,7 @@ func Run(ctx context.Context, cfg Config, runtime Runtime) error {
 	hub := newHubMetrics()
 	instances := InstanceRoutes{Database: runtime.Database, MaxCredentialLifetime: cfg.MaxCredentialLifetime, PageTokenKey: cfg.PageTokenKey, RecommendedCLIVersion: cfg.RecommendedCLIVersion,
 		ServerURL: cfg.ServerURL, Events: events, Requests: requests, Metrics: hub}
-	streams := NewStreams(runtime.Database, cfg.PodName, cfg.StreamMaxAge, nil, logger, hub)
+	streams := NewStreams(runtime.Database, cfg.Replica, cfg.StreamMaxAge, nil, logger, hub)
 
 	drives, err := drive.NewService(runtime.Database, runtime.Blobs, "")
 	if err != nil {

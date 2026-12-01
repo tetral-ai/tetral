@@ -34,7 +34,7 @@ const SETTINGS: &[(&str, Option<&str>)] = &[
     (RUNTIME_ID, None),
     (GRPC_ADDR, None),
     (HTTP_ADDR, None),
-    (CAPACITY, Some("8")),
+    (CAPACITY, Some("256")),
     (ROLE_TOKEN, None),
     (ROLE_PUBLIC_KEY, None),
     (DEPLOYMENT_ENVIRONMENT, None),

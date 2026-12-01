@@ -18,7 +18,7 @@ func TestDriveSyncReportsWaitForTheNextRuntime(t *testing.T) {
 		`INSERT INTO instances (workspace_id,id,kind,name,registration_state) VALUES ('default','inst_dsync_wait','user','dsync','active')`,
 		`INSERT INTO instance_credentials (workspace_id,instance_id,id,state,key_digest,expires_at,delivery)
 			VALUES ('default','inst_dsync_wait','ccred_dsync_wait','active',sha256('ccred_dsync_wait'::bytea),clock_timestamp()+interval '1 day','response')`,
-		`INSERT INTO instance_connections (workspace_id,instance_id,id,credential_id,hub_pod,connected_at,lease_expires_at,stream_count)
+		`INSERT INTO instance_connections (workspace_id,instance_id,id,credential_id,hub_replica,connected_at,lease_expires_at,stream_count)
 			VALUES ('default','inst_dsync_wait','conn_0000000000000000000000000000d5a1','ccred_dsync_wait','pod',clock_timestamp(),clock_timestamp()+interval '45 seconds',1)`,
 	} {
 		f.exec(statement)
@@ -86,7 +86,7 @@ func (f *machineMessageFixture) storeDriveSyncReport(messageID string) {
 		`INSERT INTO instances (workspace_id,id,kind,name,registration_state) VALUES ('default',$1,'user','dsync','active') ON CONFLICT DO NOTHING`,
 		`INSERT INTO instance_credentials (workspace_id,instance_id,id,state,key_digest,expires_at,delivery)
 			VALUES ('default',$1,'ccred_'||$1,'active',sha256(('ccred_'||$1)::bytea),clock_timestamp()+interval '1 day','response') ON CONFLICT DO NOTHING`,
-		`INSERT INTO instance_connections (workspace_id,instance_id,id,credential_id,hub_pod,connected_at,lease_expires_at,stream_count)
+		`INSERT INTO instance_connections (workspace_id,instance_id,id,credential_id,hub_replica,connected_at,lease_expires_at,stream_count)
 			VALUES ('default',$1,'conn_0000000000000000000000000000d5b1','ccred_'||$1,'pod',clock_timestamp(),clock_timestamp()+interval '45 seconds',1) ON CONFLICT DO NOTHING`,
 	} {
 		f.exec(statement, instance)

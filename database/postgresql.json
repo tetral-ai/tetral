@@ -68,7 +68,7 @@
     "platform_provider_keys",
     "tetral_schema_migrations",
     "workspaces",
-    "runtime_process_pods",
+    "runtime_identities",
     "runtime_processes",
     "runtime_process_liveness",
     "auth_federation_rules",
@@ -211,9 +211,9 @@
     },
     {
       "table": "session_runtime_bindings",
-      "name": "runner_discovery",
+      "name": "runtime_retirement",
       "command": "SELECT",
-      "using": "((current_setting('tetral.runner_discovery'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_runtime_bindings'::regclass)::oid))))",
+      "using": "(current_setting('tetral.runtime_retirement'::text, true) = 'true'::text)",
       "check": ""
     },
     {

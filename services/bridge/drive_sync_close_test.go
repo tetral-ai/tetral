@@ -89,7 +89,7 @@ func newDriveSyncChild(t *testing.T) driveSyncChild {
 		`INSERT INTO instances (workspace_id,id,kind,name,registration_state) VALUES ('default','inst_dsync_close','user','dsync','active')`,
 		`INSERT INTO instance_credentials (workspace_id,instance_id,id,state,key_digest,expires_at,delivery)
 			VALUES ('default','inst_dsync_close','ccred_dsync_close','active',sha256('ccred_dsync_close'::bytea),clock_timestamp()+interval '1 day','response')`,
-		`INSERT INTO instance_connections (workspace_id,instance_id,id,credential_id,hub_pod,connected_at,lease_expires_at,stream_count)
+		`INSERT INTO instance_connections (workspace_id,instance_id,id,credential_id,hub_replica,connected_at,lease_expires_at,stream_count)
 			VALUES ('default','inst_dsync_close','conn_0000000000000000000000000000d5c1','ccred_dsync_close','pod',clock_timestamp(),clock_timestamp()+interval '45 seconds',1)`,
 	} {
 		if _, err := admin.ExecContext(f.ctx, statement); err != nil {

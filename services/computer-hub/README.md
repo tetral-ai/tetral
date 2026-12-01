@@ -33,10 +33,10 @@ serving role `computer_hub` and holds the blob store open through
   it; the stream reads its connection and instructions itself, in write passes
   that each choose in one transaction and write after it commits
   (`stream.go`, `dispatch.go`, `notice.go`).
-- Any pod serves any request and holds only the streams it serves, so a CLI
-  resumes on another pod when its pod drains or dies (`Streams.Drain`).
+- Any replica serves any request and holds only the streams it serves, so a CLI
+  resumes on another replica when its replica drains or dies (`Streams.Drain`).
 - Every time a request or pass compares is the database clock
-  (`instance.Now`), never the pod's.
+  (`instance.Now`), never the replica's.
 
 ## Files
 
@@ -125,7 +125,7 @@ operations `instances.*` and `instance_credentials.*`.
   renewal: when the instance's connection is `online` (not ended, a live
   lease, an accepted ready, held `FOR SHARE`), the transaction creates a
   `pending` credential without a digest that renews that connection and
-  replaces its credential, notifies the stream's pod, which writes
+  replaces its credential, notifies the stream's replica, which writes
   `credential.renew`, and answers `202` with `connection_key: null`; with no
   online connection, after the credential limit, `409
   instance_offline_error` and nothing written. A renewal whose connection
@@ -170,13 +170,13 @@ operations `instances.*` and `instance_credentials.*`.
 - `GET /v1/instances/stream` answers SSE: `event: credential_reused` or
   `event: unused`, `data:` the instance object. A writer that produces an
   event calls `instance.NotifyInstanceEvent` in its transaction
-  (`pg_notify` on `tetral_hub_instance_events`); every pod listens on that
+  (`pg_notify` on `tetral_hub_instance_events`); every replica listens on that
   channel (`InstanceEvents.Run`, reconnecting after a failure, which writes
   `instance_events.listener_disconnected`), reads the instance object of each
   notice and queues the event for its own subscribers in that workspace.
   Delivery is best effort: a subscriber more than 64 events behind is closed,
   a reconnecting subscriber gets no backlog, every stream ends at shutdown,
-  and every open stream ends when the pod listens again after a failure,
+  and every open stream ends when the replica listens again after a failure,
   since the notices sent meanwhile are lost, so that its Controller reads
   the instances again.
 - `last_credential_reuse` is the latest use of a credential that an
@@ -240,11 +240,11 @@ answers `503`; callers retry the unchanged request.
 - `instances.unused` changes only through `instance.SetUnused`, which
   `computer.RefreshUnused` calls after each claim, return, fail and fulfilment.
 - Each transition calls `pg_notify` on `tetral_hub_instance_requests` in its
-  transaction; every pod listens (`RequestEvents.Run`, which writes
+  transaction; every replica listens (`RequestEvents.Run`, which writes
   `request_events.listener_disconnected` after a failure) and writes
   `created`, `claimed`, `pending` or `expired` with the request object to its
   subscribers of that workspace, best effort as the instance
-  stream is: a pod that listens again after a failure ends every open request
+  stream is: a replica that listens again after a failure ends every open request
   stream, and its Controller lists the requests again.
 
 ## Client connection routes
@@ -309,11 +309,11 @@ the ready's record and the latest heartbeat's; other messages are rows of
   `FOR UPDATE` and applies the predecessor rules in one transaction. With no
   live connection it ends one whose lease passed (`hubflow.EndConnection`,
   cause `lease_expired`) and creates a connection: `conn_` and 32 hexadecimal
-  characters, the principal's credential, this pod as `hub_pod`, a lease of the
+  characters, the principal's credential, this replica as `hub_replica`, a lease of the
   earlier of 45 seconds and the credential's expiry; `connected` carries
   `resumed: false`. A live connection that `previous_connection_id` names with
-  `resume=true` resumes (`instance.ResumeConnection`): `hub_pod` becomes this
-  pod and `stream_count` increases, the lease stays, the previous pod is
+  `resume=true` resumes (`instance.ResumeConnection`): `hub_replica` becomes this
+  replica and `stream_count` increases, the lease stays, the previous replica is
   notified and closes its stream without a `disconnect`, and `connected`
   carries the same connection and `resumed: true`. With `resume=false` it
   answers `409 previous_connection_active` with `retry_after_ms`, the
@@ -327,7 +327,7 @@ the ready's record and the latest heartbeat's; other messages are rows of
   answers `401 credential_expired` and records no reuse; a refused request
   activates nothing. A `200` has
   `Content-Type: text/event-stream` and `Cache-Control: no-store`. A
-  draining pod answers `503`.
+  draining replica answers `503`.
 - `POST /v1/client/ready` on a connection whose ready is unanswered: a CLI
   older than `TETRAL_COMPUTER_HUB_MIN_CLI_VERSION` by semantic version
   precedence is refused with `403 cli_upgrade_required`, recorded on the
@@ -335,7 +335,7 @@ the ready's record and the latest heartbeat's; other messages are rows of
   45 seconds and the connection credential's expiry, refused with `401
   credential_expired` below one millisecond, and `hubflow.AcceptReady` stores
   it with the ready's `os`, `arch`, `cli_version` and `capabilities` and
-  notices the stream's pod. The ACK's `valid_for_ms` is the grant in whole
+  notices the stream's replica. The ACK's `valid_for_ms` is the grant in whole
   milliseconds. A second ready under a new `message_id` answers `400
   invalid_message`.
 - `POST /v1/client/heartbeat` is accepted after the ready, when
@@ -349,7 +349,7 @@ the ready's record and the latest heartbeat's; other messages are rows of
   `error.code` and `request.message.id`, never the report's message.
 - `POST /v1/client/disconnect` ends the live connection with cause
   `disconnected` (`hubflow.EndConnection`), with every effect of a lease
-  expiry, and answers the ACK; the stream's pod closes the stream without a
+  expiry, and answers the ACK; the stream's replica closes the stream without a
   `disconnect`. The end deletes the ledger, so a copy of the request answers
   `409 stale_connection`, and a `message_id` of another message on the
   connection answers `409 message_conflict`.
@@ -462,7 +462,7 @@ the ready's record and the latest heartbeat's; other messages are rows of
   replaces the instance's row of the server in `instance_mcp_tool_lists`
   when it is absent, came from another connection or holds a lower `seq`
   (`instance.ReportMCPToolList`), and saves the ACK, which answers an older
-  report too. Any pod accepts the report, whichever holds the stream. Rows
+  report too. Any replica accepts the report, whichever holds the stream. Rows
   outlive their connection; a deregistration deletes the instance's rows.
   Engine sends no `initialize` or `tools/list` to a local server.
 
@@ -523,9 +523,9 @@ transactions.
 
 Drive change notices (`drive_notices.go`): every drive commit notifies
 `tetral_drive_changed` with `{"workspace_id", "drive_id", "seq"}` in its
-transaction (`internal/drive`). Each pod listens on it on the connection of
+transaction (`internal/drive`). Each replica listens on it on the connection of
 its connection notices, so it receives both in the commit order of their
-transactions, and handles them one at a time. For a drive notice the pod
+transactions, and handles them one at a time. For a drive notice the replica
 selects, among the streams it holds in that Workspace, those whose ready
 declared `drives.mount` and whose connection has a `prepared` or `closing`
 binding with the drive in its drive set (`computer.DriveListeners`), and
@@ -555,7 +555,7 @@ accepted connection; the n-th heartbeat of the stream counted s carries
 connection commits, and its first pass reads what changed meanwhile. At
 `TETRAL_COMPUTER_HUB_STREAM_MAX_AGE` plus a uniform extra of 0 to a tenth of
 it, drawn per stream and counted from `connected`, the stream writes
-`disconnect` with `scope: "stream"` and closes. On shutdown the pod turns
+`disconnect` with `scope: "stream"` and closes. On shutdown the replica turns
 unready, refuses new streams, writes that `disconnect` to each of its n
 streams, the i-th at i/n of `TETRAL_COMPUTER_HUB_STREAM_DRAIN_WINDOW`, and
 only then stops; a stream whose pass is writing when its drain is due is
@@ -571,7 +571,7 @@ after that transaction commits. An
 ended connection writes `disconnect` with `scope: "connection"`, `retryable:
 false` and `code` `credential_revoked` (revoked) or `instance_unavailable`
 (deregistered), none for `lease_expired` or `disconnected`, and closes the
-stream; a connection whose `hub_pod` or `stream_count` names another stream
+stream; a connection whose `hub_replica` or `stream_count` names another stream
 closes it without one. While the lease has passed, the credential is revoked or
 expired, the instance is deregistered or the ready is unaccepted, the pass
 chooses nothing. Otherwise it chooses `credential.renew` once per stream for
@@ -606,26 +606,26 @@ during the writing pass does not discard its successful write. Entries are
 removed only after recording commits, and an already recorded write emits no
 second observation.
 
-Connection notices (`notice.go`): each pod listens on `tetral_hub_` and the
+Connection notices (`notice.go`): each replica listens on `tetral_hub_` and the
 first 16 hexadecimal characters of the SHA-256 of
-`TETRAL_COMPUTER_HUB_POD_NAME`, after `tetral_drive_changed` on the same
+`TETRAL_COMPUTER_HUB_REPLICA`, after `tetral_drive_changed` on the same
 connection. Every writer that changes what a stream must
 write (`instance.IssueInstruction`, `instance.MarkFirstSessionReport`,
 `instance.EndConnection`, `hubflow.AcceptReady`) notifies the channel of the
-connection's `hub_pod` with `{"workspace_id", "connection_id", "issue_seq"}`
-in its transaction, and `instance.ResumeConnection` the previous pod's. A
-notice for a stream the pod holds raises the stream's bound to its
+connection's `hub_replica` with `{"workspace_id", "connection_id", "issue_seq"}`
+in its transaction, and `instance.ResumeConnection` the previous replica's. A
+notice for a stream the replica holds raises the stream's bound to its
 `issue_seq` and wakes it; each time the listening connection is in place,
 the first time included, every held stream is woken to write all its
 unreported instructions, since notices sent while none was in place are lost.
 A listener disconnect writes `connection_notices.listener_disconnected`.
 Delivery of a `disconnect` is best effort.
 
-Metrics: `computerhub_open_streams`, the streams this pod holds, which the
+Metrics: `computerhub_open_streams`, the streams this replica holds, which the
 autoscaler averages; `computerhub_connections_started_total{kind}`, each
 `connected` written, `new` or `resumed`;
-`computerhub_streams_ended_total{cause}`, each stream the pod held, once when
-it ends, by the first cause that ended it: `drain` (the pod's drain or
+`computerhub_streams_ended_total{cause}`, each stream the replica held, once when
+it ends, by the first cause that ended it: `drain` (the replica's drain or
 shutdown closed it, with or without its `disconnect`), `age_limit`,
 `stalled` (the socket accepted no byte of a write for 10 seconds),
 `connection_ended` (lease expiry, revocation, deregistration or the CLI's
@@ -636,14 +636,14 @@ read or write failed otherwise); the pressure point
 stored), `_queued` (stored, never written) and `_oldest_queued_seconds` (by
 the database clock), read at scrape over the unreported instructions of every
 live connection in every Workspace through
-`tetral_computer_hub_instruction_pressure`, so every pod reports the same
+`tetral_computer_hub_instruction_pressure`, so every replica reports the same
 totals and dashboards and alerts aggregate them with `max`, never `sum`; and
 `_queue_wait_seconds`. The hub refuses no instruction, so the
 point has no rejection counter. The pressure point
 `computerhub_controller_requests` reads `_queued` (pending), `_in_progress`
 (claimed, not yet fulfilled) and `_oldest_queued_seconds` the same way through
 `tetral_computer_hub_request_pressure`; `_queue_wait_seconds` is observed from
-creation to claim by the pod that handles the claim, and
+creation to claim by the replica that handles the claim, and
 `_rejected_total{cause}` counts each Controller `fail` as `failed`, with the
 episode records `pressure.rejecting_started` and `pressure.rejecting_ended`.
 
@@ -680,13 +680,13 @@ names a workspace.
 | `TETRAL_DATABASE_TLS_CA_PATH`, `TETRAL_DATABASE_TLS_SERVER_NAME` | | database TLS, as every serving workload |
 | `TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64` | required | Auth's Ed25519 public key for the signed internal principal |
 | `TETRAL_COMPUTER_HUB_MAX_CREDENTIAL_LIFETIME` | `720h` | how far after issuance an issued credential's `expires_at` may lie, and the lifetime of one issued without it; a positive Go duration, Helm `computerHub.maxCredentialLifetime` |
-| `TETRAL_COMPUTER_HUB_PAGE_TOKEN_KEY` | required | 32 bytes as 64 hexadecimal characters that sign list page tokens; every pod reads the same key from the Secret Helm `secrets.computerHubPageToken` names, key `page-token-key` |
+| `TETRAL_COMPUTER_HUB_PAGE_TOKEN_KEY` | required | 32 bytes as 64 hexadecimal characters that sign list page tokens; every replica reads the same key from the Secret Helm `secrets.computerHubPageToken` names, key `page-token-key` |
 | `TETRAL_COMPUTER_HUB_SERVER_URL` | required | the Engine base URL a claim's bootstrap names as `server_url`: an absolute `http` or `https` URL with a host; Helm sets `https://` and `edge.apiHost` |
 | `TETRAL_COMPUTER_HUB_MIN_CLI_VERSION` | `0.0.0` | a ready from a CLI older than this semantic version is refused with `cli_upgrade_required`; Helm `computerHub.minCLIVersion` |
 | `TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION` | `0.0.0` | an instance whose CLI is older than this semantic version reads `cli_update_available: true`; never lower than the minimum; Helm `computerHub.recommendedCLIVersion` |
-| `TETRAL_COMPUTER_HUB_POD_NAME` | required | this pod's name, from the downward API: the `hub_pod` of the connections whose streams it holds and the source of its connection notice channel |
+| `TETRAL_COMPUTER_HUB_REPLICA` | required | this replica's name, from the downward API: the `hub_replica` of the connections whose streams it holds and the source of its connection notice channel |
 | `TETRAL_COMPUTER_HUB_STREAM_MAX_AGE` | `30m` | a stream's age limit before its stream-only `disconnect`, plus a random extra of up to a tenth of it drawn per stream; a positive Go duration, Helm `computerHub.streamMaxAge` |
-| `TETRAL_COMPUTER_HUB_STREAM_DRAIN_WINDOW` | `10s` | the time over which a stopping pod spreads the stream-only `disconnect`s of its streams; a positive Go duration of at most `15s`, so the drain fits the 30-second termination grace period; Helm `computerHub.streamDrainWindow` |
+| `TETRAL_COMPUTER_HUB_STREAM_DRAIN_WINDOW` | `10s` | the time over which a stopping replica spreads the stream-only `disconnect`s of its streams; a positive Go duration of at most `15s`, so the drain fits the 30-second termination grace period; Helm `computerHub.streamDrainWindow` |
 | `TETRAL_COMPUTER_HUB_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE` | `500000000` | the per-minute amount of each Workspace's drive upload budget, shared with `api` through `drive_upload_budgets` (`internal/drive`); an integer of at least `65536`, the least a request counts; Helm `drives.uploadBudgetBytesPerMinute` |
 | `TETRAL_BLOB_*` | | the blob store settings `api` and Bridge use (`internal/blob`) |
 | `TETRAL_HTTP_TRANSPORT`, `TETRAL_HTTP_TLS_*` | | the public listener's native TLS from the edge (`internal/transportsecurity`) |
@@ -696,13 +696,13 @@ the serving role, opens the blob store, and then serves; each failure is one
 startup record with the error as its cause. Shutdown drains the streams over the drain window
 and both listeners within the window plus 10 seconds.
 
-Replicas (`k8s/hpa.yaml`, `k8s/deployment.yaml`): any pod serves any request,
-and a pod holds only the streams it serves, so a CLI resumes on another pod
-when its pod drains or dies. A HorizontalPodAutoscaler keeps 2 to 10 pods (Helm
+Replicas (`k8s/hpa.yaml`, `k8s/deployment.yaml`): any replica serves any request,
+and a replica holds only the streams it serves, so a CLI resumes on another replica
+when its replica drains or dies. A HorizontalPodAutoscaler keeps 2 to 10 replicas (Helm
 `computerHub.autoscaling.minReplicas`, `maxReplicas`) at an average of 1,000
-`computerhub_open_streams` per pod (`targetOpenStreamsPerPod`) through
+`computerhub_open_streams` per replica (`targetOpenStreamsPerPod`) through
 prometheus-adapter, and the Deployment sets no replica count, so an upgrade
-keeps the count it chose; the pod's readiness probe and its 30-second
+keeps the count it chose; the replica's readiness probe and its 30-second
 termination grace period carry the drain, which is why Helm refuses a
 `computerHub.streamDrainWindow` over 15 seconds.
 
@@ -714,7 +714,7 @@ termination grace period carry the drain, which is why Helm refuses a
   `WithInstanceRoutes` serves the instance and request routes over a database
   client and the `InstanceEvents` and `RequestEvents` fan-outs, which `Run`
   starts; `WithClientRoutes` serves
-  the client routes over a database client and the pod's `Streams`, whose
+  the client routes over a database client and the replica's `Streams`, whose
   `Run` listens for connection and drive notices and whose `StreamClock`
   tests drive, and the transfer routes over a `drive.Service` and the
   Workspaces' `drive.UploadBudget`;
@@ -749,7 +749,7 @@ termination grace period carry the drain, which is why Helm refuses a
   malformed queries; paging one workspace's pending requests, its cursor
   refused under another workspace; a claim of another workspace's request
   answered as an unknown one; one workspace's stream events through another
-  pod, none of another workspace's; the queue wait, the
+  replica, none of another workspace's; the queue wait, the
   pressure gauges read through two pools, and a fail counted once.
 - `client_routes_test.go`, over HTTP and SSE with the test CLI of
   `integration/enginetest` and a hand-driven `StreamClock`: each credential
@@ -769,17 +769,17 @@ termination grace period carry the drain, which is why Helm refuses a
   return typed 409 before response reconstruction. Authority and replay-ledger
   query failures return 503 without accepting a message or changing the lease
   or replay ledger.
-- `instruction_delivery_test.go`, with two hub servers of different pod names
-  on one database: a resume on the other pod writing each unreported
-  instruction once more as stored, the previous pod's stream closed without a
+- `instruction_delivery_test.go`, with two hub servers of different replica names
+  on one database: a resume on the other replica writing each unreported
+  instruction once more as stored, the previous replica's stream closed without a
   disconnect and the lease kept; a resume with 5 seconds of lease left whose
   first heartbeat's answer renews 45 seconds past it; a resume of another
   connection and a fresh start refused with nothing replaced;
   `previous_connection_active` with the remaining lease, then a new connection
   once it passed; the stream-only disconnect between 10 and 11 minutes of a
-  10-minute age; each stream of a stopping pod held in a pass getting its
+  10-minute age; each stream of a stopping replica held in a pass getting its
   stream-only disconnect and counted once as `drain`; a notice on the
-  holding pod's channel only, and an
+  holding replica's channel only, and an
   instruction whose notice was lost written after a listener restart and a
   resume; 64 of 70 instructions before the first Session report; a
   revocation waiting for a pass that holds the row and ending the stream,
@@ -829,7 +829,7 @@ termination grace period carry the drain, which is why Helm refuses a
 ## Process diagnostics
 
 The service records through `internal/workload` with the shared HTTP request
-records and metrics, the cold start of a service pod, and the `auth.*`
+records and metrics, the cold start of a service replica, and the `auth.*`
 decision records of the signed principal and the operation gate, and the
 `instance_credential_audit` record, the three notice listeners' disconnect
 records, `client.protocol_error`, `client.lost_changes_ignored` and

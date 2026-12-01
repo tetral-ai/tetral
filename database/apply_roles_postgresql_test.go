@@ -716,7 +716,7 @@ func assertProcessRegistryPrivileges(t *testing.T, databaseName string, admin *s
 		assertWorkloadDenied(t, databaseName, declarations.Roles[workload], `CREATE OR REPLACE FUNCTION public.tetral_lock_runtime_process_liveness(text,text,text) RETURNS SETOF public.runtime_process_liveness LANGUAGE sql AS 'SELECT * FROM public.runtime_process_liveness'`)
 	}
 
-	//nolint:gosec // G202: the identifier is quoted, not an executable SQL fragment.
+	//nolint:gosec
 	if _, err := admin.Exec(`CREATE SCHEMA process_shadow;
  CREATE VIEW process_shadow.runtime_processes AS SELECT namespace,pod_uid,runtime_process_id,registration_order,registration_receipt,'draining'::text phase,is_current,registered_at,retired_at FROM public.runtime_processes;
  CREATE FUNCTION process_shadow.tetral_lock_runtime_process(text,text,text) RETURNS SETOF public.runtime_processes LANGUAGE sql AS 'SELECT * FROM process_shadow.runtime_processes';
@@ -815,7 +815,7 @@ func assertInstructionPressureBoundary(t *testing.T, databaseName string, admin 
 		}{
 			{`INSERT INTO instances (workspace_id,id,kind,name,registration_state) VALUES ($1,$2,'user','pressure','active')`, []any{ws, instanceID}},
 			{`INSERT INTO instance_credentials (workspace_id,instance_id,id,state,key_digest,expires_at,delivery) VALUES ($1,$2,$3,'active',sha256(convert_to($3,'UTF8')),clock_timestamp()+interval '1 day','response')`, []any{ws, instanceID, credentialID}},
-			{`INSERT INTO instance_connections (workspace_id,instance_id,id,credential_id,hub_pod,connected_at,lease_expires_at,stream_count) VALUES ($1,$2,$3,$4,'pod',clock_timestamp(),clock_timestamp()+interval '45 seconds',1)`, []any{ws, instanceID, connection, credentialID}},
+			{`INSERT INTO instance_connections (workspace_id,instance_id,id,credential_id,hub_replica,connected_at,lease_expires_at,stream_count) VALUES ($1,$2,$3,$4,'pod',clock_timestamp(),clock_timestamp()+interval '45 seconds',1)`, []any{ws, instanceID, connection, credentialID}},
 			{`INSERT INTO connection_instructions (workspace_id,connection_id,message_id,issue_seq,type,envelope) VALUES ($1,$2,$3,1,'session.close','{}')`, []any{ws, connection, messageID}},
 		} {
 			if _, err := admin.Exec(row.statement, row.args...); err != nil {

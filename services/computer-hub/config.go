@@ -26,11 +26,11 @@ const (
 	EnvDatabaseTLSCAPath          = "TETRAL_DATABASE_TLS_CA_PATH"
 	EnvDatabaseTLSServerName      = "TETRAL_DATABASE_TLS_SERVER_NAME"
 	EnvInternalPrincipalPublicKey = "TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64"
-	EnvMaxCredentialLifetime      = "TETRAL_COMPUTER_HUB_MAX_CREDENTIAL_LIFETIME" //nolint:gosec // G101: environment variable name, not credential material.
-	EnvPageTokenKey               = "TETRAL_COMPUTER_HUB_PAGE_TOKEN_KEY"          //nolint:gosec // G101: environment variable name, not credential material.
+	EnvMaxCredentialLifetime      = "TETRAL_COMPUTER_HUB_MAX_CREDENTIAL_LIFETIME" //nolint:gosec
+	EnvPageTokenKey               = "TETRAL_COMPUTER_HUB_PAGE_TOKEN_KEY"          //nolint:gosec
 	EnvMinCLIVersion              = "TETRAL_COMPUTER_HUB_MIN_CLI_VERSION"
 	EnvRecommendedCLIVersion      = "TETRAL_COMPUTER_HUB_RECOMMENDED_CLI_VERSION"
-	EnvPodName                    = "TETRAL_COMPUTER_HUB_POD_NAME"
+	EnvReplica                    = "TETRAL_COMPUTER_HUB_REPLICA"
 	EnvStreamMaxAge               = "TETRAL_COMPUTER_HUB_STREAM_MAX_AGE"
 	EnvStreamDrainWindow          = "TETRAL_COMPUTER_HUB_STREAM_DRAIN_WINDOW"
 	EnvDriveUploadBudget          = "TETRAL_COMPUTER_HUB_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE"
@@ -45,7 +45,7 @@ const (
 
 	MaxStreamDrainWindow = 15 * time.Second
 
-	maxPodNameLength = 253
+	maxReplicaLength = 253
 
 	ShutdownTimeout = 10 * time.Second
 )
@@ -72,7 +72,7 @@ type Config struct {
 	MinCLIVersion         string
 	RecommendedCLIVersion string
 
-	PodName string
+	Replica string
 
 	StreamMaxAge time.Duration
 
@@ -137,9 +137,9 @@ func ConfigFromEnv(env Env) (Config, error) {
 	if semver.Compare("v"+cfg.RecommendedCLIVersion, "v"+cfg.MinCLIVersion) < 0 {
 		return Config{}, workload.NewConfigError(EnvRecommendedCLIVersion + " must not be lower than " + EnvMinCLIVersion)
 	}
-	cfg.PodName = strings.TrimSpace(env.Getenv(EnvPodName))
-	if cfg.PodName == "" || len(cfg.PodName) > maxPodNameLength {
-		return Config{}, workload.NewConfigError(EnvPodName + " must be the pod name, 1 to 253 characters")
+	cfg.Replica = strings.TrimSpace(env.Getenv(EnvReplica))
+	if cfg.Replica == "" || len(cfg.Replica) > maxReplicaLength {
+		return Config{}, workload.NewConfigError(EnvReplica + " must name this replica in 1 to 253 characters")
 	}
 	if cfg.StreamMaxAge, err = durationOrDefault(env.Getenv(EnvStreamMaxAge), DefaultStreamMaxAge); err != nil {
 		return Config{}, workload.NewConfigError(EnvStreamMaxAge + " must be a positive duration")

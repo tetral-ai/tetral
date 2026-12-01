@@ -30,7 +30,7 @@ func hubCommandEnvironment(addresses []string, principalPublicKey, pod string) m
 		"TETRAL_HTTP_TRANSPORT":                         "plaintext",
 		"TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64": principalPublicKey,
 		"TETRAL_COMPUTER_HUB_PAGE_TOKEN_KEY":            hex.EncodeToString(make([]byte, 32)),
-		"TETRAL_COMPUTER_HUB_POD_NAME":                  pod,
+		"TETRAL_COMPUTER_HUB_REPLICA":                   pod,
 		"TETRAL_COMPUTER_HUB_SERVER_URL":                "https://api.tetral.test",
 		"TETRAL_COMPUTER_HUB_STREAM_DRAIN_WINDOW":       "1s",
 	}
@@ -90,7 +90,7 @@ func TestComputerHubProcessesKeepAConnectionThroughAKilledPod(t *testing.T) {
 		s.running()
 		across, _ := s.admitted(moved.computerID, "sleep 60")
 		first := moved.stream.executeOf(across)
-		before := f.row(`SELECT lease_expires_at::text AS lease, hub_pod FROM instance_connections WHERE id=$1`, moved.stream.connectionID)
+		before := f.row(`SELECT lease_expires_at::text AS lease, hub_replica FROM instance_connections WHERE id=$1`, moved.stream.connectionID)
 		lost := f.session()
 		lostComputer, lostStream := lost.preparedUserComputer("removed")
 		lost.idle()
@@ -118,8 +118,8 @@ func TestComputerHubProcessesKeepAConnectionThroughAKilledPod(t *testing.T) {
 		if connected := resumed.connected.Envelope.Payload.(protocol.ConnectedPayload); !connected.Resumed {
 			t.Fatalf("connected = %s; want resumed", resumed.connected.Data)
 		}
-		after := f.row(`SELECT lease_expires_at::text AS lease, hub_pod FROM instance_connections WHERE id=$1`, moved.stream.connectionID)
-		if after["lease"] != before["lease"] || before["hub_pod"] != "computer-hub-0" || after["hub_pod"] != "computer-hub-1" {
+		after := f.row(`SELECT lease_expires_at::text AS lease, hub_replica FROM instance_connections WHERE id=$1`, moved.stream.connectionID)
+		if after["lease"] != before["lease"] || before["hub_replica"] != "computer-hub-0" || after["hub_replica"] != "computer-hub-1" {
 			t.Fatalf("connection %v after %v; want the same lease, moved from computer-hub-0 to computer-hub-1", after, before)
 		}
 		online("after the resume", cli, moved.stream.connectionID)

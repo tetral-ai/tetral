@@ -95,6 +95,43 @@
         }
       }
     },
+    "job_runner.runtime_observer.failed": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "retryable": "boolean",
+        "terminal": "boolean"
+      },
+      "errors": {
+        "runtime_observer_failed": {
+          "class": "job_runner_error",
+          "message_safe": "runtime observer pass failed",
+          "cause": true
+        }
+      }
+    },
+    "job_runner.runtime_process.retired": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "runtime.id": "string",
+        "runtime.process.id": "string",
+        "runtime.sessions": "integer",
+        "runtime.inputs": "integer"
+      }
+    },
     "job_runner.shutdown.join_timeout": {
       "level": "ERROR",
       "log_type": "app",

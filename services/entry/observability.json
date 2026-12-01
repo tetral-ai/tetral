@@ -1,0 +1,54 @@
+{
+  "service": "entry",
+  "events": {
+    "entry.check_failed": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "retryable": "boolean",
+        "terminal": "boolean"
+      },
+      "errors": {
+        "check_unavailable": {
+          "class": "entry_error",
+          "message_safe": "the authentication check could not be made",
+          "cause": true
+        }
+      }
+    },
+    "entry.upstream_failed": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "retryable": "boolean",
+        "terminal": "boolean"
+      },
+      "errors": {
+        "upstream_unreachable": {
+          "class": "entry_error",
+          "message_safe": "a service behind the entry could not be reached",
+          "cause": true
+        }
+      }
+    }
+  },
+  "operations": {},
+  "metrics": {},
+  "spans": {}
+}
