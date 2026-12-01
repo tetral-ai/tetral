@@ -122,32 +122,6 @@ func TestWorkloadHealthRouterObservesNoHealthOrMetricsRequest(t *testing.T) {
 	}
 }
 
-func TestWorkloadReadinessDependencyComposesWithLifecycleState(t *testing.T) {
-	dependencyReady := false
-	readiness := workload.NewReadiness().WithReadinessDependency(func() bool { return dependencyReady })
-	handler := workload.HealthRouter(readiness)
-
-	assertWorkloadResponse(t, handler, "/ready", http.StatusServiceUnavailable, "not ready")
-
-	readiness.MarkReady()
-	if readiness.Ready() {
-		t.Fatal("readiness reported ready while dependency was not ready")
-	}
-	assertWorkloadResponse(t, handler, "/ready", http.StatusServiceUnavailable, "not ready")
-
-	dependencyReady = true
-	if !readiness.Ready() {
-		t.Fatal("readiness not ready while lifecycle and dependency were both ready")
-	}
-	assertWorkloadResponse(t, handler, "/ready", http.StatusOK, "ready")
-
-	readiness.BeginShutdown()
-	if readiness.Ready() {
-		t.Fatal("readiness reported ready during shutdown")
-	}
-	assertWorkloadResponse(t, handler, "/ready", http.StatusServiceUnavailable, "shutting down")
-}
-
 func TestWorkloadInvalidConfigPreventsServing(t *testing.T) {
 	listener := newWorkloadTestListener(t)
 	closed := make(chan struct{})

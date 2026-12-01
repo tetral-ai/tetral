@@ -36,8 +36,7 @@ func NewLoggerWithConfig(writer io.Writer, serviceName, deploymentEnvironment, s
 }
 
 type Readiness struct {
-	state      atomic.Int32
-	dependency func() bool
+	state atomic.Int32
 }
 
 const (
@@ -50,15 +49,8 @@ func NewReadiness() *Readiness {
 	return &Readiness{}
 }
 
-func (r *Readiness) WithReadinessDependency(dependency func() bool) *Readiness {
-	if r != nil {
-		r.dependency = dependency
-	}
-	return r
-}
-
 func (r *Readiness) MarkReady() {
-	if r != nil && r.state.CompareAndSwap(readinessNotReady, readinessReady) && r.dependency == nil {
+	if r != nil && r.state.CompareAndSwap(readinessNotReady, readinessReady) {
 		completeProcessColdStart()
 	}
 }
@@ -70,14 +62,7 @@ func (r *Readiness) BeginShutdown() {
 }
 
 func (r *Readiness) Ready() bool {
-	if r == nil || r.state.Load() != readinessReady {
-		return false
-	}
-	if r.dependency == nil || r.dependency() {
-		completeProcessColdStart()
-		return true
-	}
-	return false
+	return r != nil && r.state.Load() == readinessReady
 }
 
 func (r *Readiness) message() string {
@@ -86,9 +71,6 @@ func (r *Readiness) message() string {
 	}
 	switch r.state.Load() {
 	case readinessReady:
-		if r.dependency != nil && !r.dependency() {
-			return "not ready"
-		}
 		return "ready"
 	case readinessShuttingDown:
 		return "shutting down"

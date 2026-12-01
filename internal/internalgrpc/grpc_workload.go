@@ -15,19 +15,18 @@ import (
 )
 
 type GRPCWorkloadParams struct {
-	ServiceName         string
-	HTTPListenEnvKey    string
-	HTTPListenDefault   string
-	GRPCListenEnvKey    string
-	GRPCListenDefault   string
-	Register            func(*grpc.Server)
-	MethodAuthorizer    MethodAuthorizer
-	ReadinessDependency func() bool
-	ShutdownTimeout     time.Duration
-	CancelJoinTimeout   time.Duration
-	DBStatsProvider     workload.DBStatsProvider
-	ServerOptions       []grpc.ServerOption
-	Logger              *slog.Logger
+	ServiceName       string
+	HTTPListenEnvKey  string
+	HTTPListenDefault string
+	GRPCListenEnvKey  string
+	GRPCListenDefault string
+	Register          func(*grpc.Server)
+	MethodAuthorizer  MethodAuthorizer
+	ShutdownTimeout   time.Duration
+	CancelJoinTimeout time.Duration
+	DBStatsProvider   workload.DBStatsProvider
+	ServerOptions     []grpc.ServerOption
+	Logger            *slog.Logger
 
 	RunWorkload     func(context.Context, workload.Config) error
 	RunInternalGRPC func(context.Context, Config) error
@@ -82,9 +81,6 @@ func RunGRPCWorkload(ctx context.Context, env EnvReader, params GRPCWorkloadPara
 	defer func() { _ = httpListener.Close() }()
 
 	readiness := workload.NewReadiness()
-	if params.ReadinessDependency != nil {
-		readiness = readiness.WithReadinessDependency(params.ReadinessDependency)
-	}
 	serverCtx, cancelServers := context.WithCancel(ctx)
 	defer cancelServers()
 	grpcCtx, cancelGRPC := context.WithCancel(serverCtx)
