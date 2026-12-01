@@ -14,11 +14,11 @@ use tokio::net::TcpListener;
 
 use crate::SERVICE;
 use crate::config::{ConfigError, RuntimeConfig};
-use crate::grpc_server::{pod_grpc, pod_handlers, serve_pod_grpc};
-use crate::handlers::PodCommands;
-use crate::http_server::{PodHttp, serve_pod_http};
+use crate::grpc_server::{runtime_grpc, runtime_handlers, serve_runtime_grpc};
+use crate::handlers::RuntimeCommands;
+use crate::http_server::{RuntimeHttp, serve_runtime_http};
 use crate::lifecycle::{Lifecycle, LifecycleFailure};
-use crate::state::{PodState, PodStateOwner, Readiness, pod_state};
+use crate::state::{Readiness, RuntimeState, RuntimeStateOwner, runtime_state};
 
 const COMPONENT: &str = "agent-runtime";
 const STARTUP_MESSAGE: &str = "runtime startup failed";
@@ -34,7 +34,7 @@ pub struct ServerLevel<B, T> {
     pub ports: ServerPorts<B, T>,
     pub grpc_listen: SocketAddr,
     pub http_listen: SocketAddr,
-    state: (PodState, PodStateOwner),
+    state: (RuntimeState, RuntimeStateOwner),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,13 +75,13 @@ impl<B, T> ServerLevel<B, T> {
         ServerLevel {
             grpc_listen: config.grpc_listen,
             http_listen: config.http_listen,
-            state: pod_state(metrics, config.capacity),
+            state: runtime_state(metrics, config.capacity),
             config,
             ports,
         }
     }
 
-    pub fn state(&self) -> PodState {
+    pub fn state(&self) -> RuntimeState {
         self.state.0.clone()
     }
 }
@@ -150,20 +150,20 @@ where
             ));
         }
     };
-    let pod = scope.spawner();
+    let root = scope.spawner();
     let settings = RegistrySettings {
         capacity: SessionCapacity(config.capacity.0),
         delivery: EncodedBytes(runtime_command_message_bytes() as u64),
         thread_sweep_interval: config.thread_sweep_interval,
         thread_idle: config.thread_idle,
     };
-    let registry = SessionRegistry::start(&pod, ports.calls.clone(), &start.metrics, settings);
-    let handlers = PodCommands::new(registry, config.runtime_id.clone(), process.clone());
-    let grpc = pod_grpc(
-        pod_handlers(handlers),
+    let registry = SessionRegistry::start(&root, ports.calls.clone(), &start.metrics, settings);
+    let handlers = RuntimeCommands::new(registry, config.runtime_id.clone(), process.clone());
+    let grpc = runtime_grpc(
+        runtime_handlers(handlers),
         ports.tokens,
         state.clone(),
-        pod.clone(),
+        root.clone(),
         SERVICE,
         &start.metrics,
     );
@@ -172,14 +172,14 @@ where
         let stopped = async move {
             let _ = race(&signal, std::future::pending::<()>()).await;
         };
-        drop(serve_pod_grpc(grpc_listener, grpc, stopped).await);
+        drop(serve_runtime_grpc(grpc_listener, grpc, stopped).await);
     }));
-    let http = PodHttp::new(state, start.metrics.clone());
-    drop(scope.spawn(serve_pod_http(http_listener, http, pod.clone())));
+    let http = RuntimeHttp::new(state, start.metrics.clone());
+    drop(scope.spawn(serve_runtime_http(http_listener, http, root.clone())));
     record_started();
     let lifecycle = Lifecycle {
         calls: ports.calls,
-        pod,
+        root,
         process,
         report_interval: config.report_interval,
         freshness: config.process_freshness,

@@ -16,7 +16,7 @@ use tetral_runtime_kernel::{
 };
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 
-use crate::state::{PodStateOwner, Readiness};
+use crate::state::{Readiness, RuntimeStateOwner};
 
 const LIFECYCLE_SPACING: Duration = Duration::from_millis(100);
 const LIFECYCLE_COMPONENT: &str = "runtime-lifecycle";
@@ -58,7 +58,7 @@ pub struct Registration {
 
 pub struct Lifecycle<B> {
     pub calls: B,
-    pub pod: Spawner,
+    pub root: Spawner,
     pub process: RuntimeProcessId,
     pub report_interval: Duration,
     pub freshness: Duration,
@@ -75,11 +75,11 @@ fn operation_deadline<B: BridgeCalls, M: BridgeMethod>(calls: &B, request: &M::R
 
 async fn durable<B: BridgeCalls, M: BridgeMethod>(
     calls: &B,
-    pod: &Spawner,
+    root: &Spawner,
     request: M::Request,
     deadline: Instant,
 ) -> Result<M::Response, RuntimeFailure> {
-    match pod
+    match root
         .spawn_durable(
             LIFECYCLE_COMPONENT,
             deadline,
@@ -115,8 +115,8 @@ impl<B: BridgeCalls> Lifecycle<B> {
             },
             retries: retries_after_a_transient_failure,
         };
-        retry(&self.pod.signal(), &policy, |_| {
-            durable::<B, M>(&self.calls, &self.pod, request.clone(), deadline)
+        retry(&self.root.signal(), &policy, |_| {
+            durable::<B, M>(&self.calls, &self.root, request.clone(), deadline)
         })
         .await
     }
@@ -184,9 +184,9 @@ impl<B: BridgeCalls> Lifecycle<B> {
     pub async fn keep_reporting(
         &self,
         registration: &Registration,
-        state: &PodStateOwner,
+        state: &RuntimeStateOwner,
     ) -> Result<(), LifecycleFailure> {
-        let signal = self.pod.signal();
+        let signal = self.root.signal();
         let mut fresh_until = now() + self.freshness;
         let mut next = now() + self.report_interval;
         let mut failed: u64 = 0;
@@ -224,7 +224,7 @@ impl<B: BridgeCalls> Lifecycle<B> {
 
     async fn while_fresh<F: Future>(
         &self,
-        state: &PodStateOwner,
+        state: &RuntimeStateOwner,
         fresh_until: Instant,
         future: F,
     ) -> F::Output {

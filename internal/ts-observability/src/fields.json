@@ -194,7 +194,6 @@
   "runtime.input.id",
   "runtime.input.kind",
   "runtime.inputs",
-  "runtime.placement.sampled_pod_uid",
   "runtime.process.freshness_ms",
   "runtime.process.id",
   "runtime.process.phase",

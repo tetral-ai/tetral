@@ -204,7 +204,7 @@ impl Drop for PanicsWhenDropped {
 }
 
 fn task_defects<T>(run_with: impl FnOnce() -> T) -> (T, Vec<serde_json::Value>) {
-    let recorded = tetral_runtime_testkit::pod_harness::recorded_telemetry();
+    let recorded = tetral_runtime_testkit::runtime_harness::recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     let outcome = run_with();
     let records = recorded
@@ -212,7 +212,7 @@ fn task_defects<T>(run_with: impl FnOnce() -> T) -> (T, Vec<serde_json::Value>) 
         .records()
         .into_iter()
         .filter(|record| record["msg"] == "task.defect")
-        .map(tetral_runtime_testkit::pod_harness::shaped)
+        .map(tetral_runtime_testkit::runtime_harness::shaped)
         .collect();
     (outcome, records)
 }
@@ -343,7 +343,7 @@ fn the_attempts_own_task_writes_its_one_task_defect_when_the_asker_was_dropped_a
 }
 
 fn task_defect_records(component: &'static str, defect: &Defect) -> Vec<serde_json::Value> {
-    let recorded = tetral_runtime_testkit::pod_harness::recorded_telemetry();
+    let recorded = tetral_runtime_testkit::runtime_harness::recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
         tetral_runtime_kernel::write_task_defect(component, defect);
@@ -353,7 +353,7 @@ fn task_defect_records(component: &'static str, defect: &Defect) -> Vec<serde_js
         .records()
         .into_iter()
         .filter(|record| record["msg"] == "task.defect")
-        .map(tetral_runtime_testkit::pod_harness::shaped)
+        .map(tetral_runtime_testkit::runtime_harness::shaped)
         .collect()
 }
 

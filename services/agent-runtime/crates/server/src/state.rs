@@ -10,58 +10,61 @@ pub enum Readiness {
 }
 
 #[derive(Clone)]
-pub struct PodState {
+pub struct RuntimeState {
     readiness: watch::Receiver<Readiness>,
 }
 
-pub struct PodStateOwner {
+pub struct RuntimeStateOwner {
     readiness: watch::Sender<Readiness>,
     ready_gauge: Gauge,
     accepting_gauge: Gauge,
 }
 
-pub fn pod_state(metrics: &Metrics, capacity: SessionCount) -> (PodState, PodStateOwner) {
+pub fn runtime_state(
+    metrics: &Metrics,
+    capacity: SessionCount,
+) -> (RuntimeState, RuntimeStateOwner) {
     let registry = metrics.registry();
     let (sender, receiver) = watch::channel(Readiness::NotReady);
-    let owner = PodStateOwner {
+    let owner = RuntimeStateOwner {
         readiness: sender,
-        ready_gauge: registry.gauge("runtimepod_ready", "Runtime Pod readiness state.", &[]),
+        ready_gauge: registry.gauge("runtime_ready", "Runtime readiness state.", &[]),
         accepting_gauge: registry.gauge(
-            "runtimepod_accepting_commands",
-            "Runtime Pod command admission state.",
+            "runtime_accepting_commands",
+            "Runtime command admission state.",
             &[],
         ),
     };
     registry
         .gauge(
-            "runtimepod_session_capacity",
+            "runtime_session_capacity",
             "Configured local Session capacity.",
             &[],
         )
         .set(f64::from(capacity.0), &[]);
     registry
         .gauge(
-            "runtimepod_active_sessions",
-            "Runtime Pod hot-state sessions currently resident.",
+            "runtime_active_sessions",
+            "Runtime hot-state sessions currently resident.",
             &[],
         )
         .set(0.0, &[]);
     owner.set(Readiness::NotReady);
     (
-        PodState {
+        RuntimeState {
             readiness: receiver,
         },
         owner,
     )
 }
 
-impl PodState {
+impl RuntimeState {
     pub fn readiness(&self) -> Readiness {
         *self.readiness.borrow()
     }
 }
 
-impl PodStateOwner {
+impl RuntimeStateOwner {
     pub fn readiness(&self) -> Readiness {
         *self.readiness.borrow()
     }

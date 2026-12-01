@@ -20,7 +20,7 @@ use tetral_runtime_core::thread::inputs::{
 use tetral_runtime_core::thread::task::ThreadGone;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Instant, StopSignal, Stopped, now, within};
-use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
+use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tonic::{Request, Response, Status};
 
@@ -29,7 +29,7 @@ use tetral_runtime_ports::transport::runtime_config_message_bytes;
 use crate::grpc_server::{DEFECT_MESSAGE, RequestScope};
 
 const ID_LIMIT_BYTES: usize = 128;
-const POD_UID_LIMIT_BYTES: usize = 253;
+const RUNTIME_ID_LIMIT_BYTES: usize = 128;
 const BINDING_GENERATION_LIMIT: i64 = 0xffff_ffff;
 const CONTENT_LIMIT_BYTES: usize = 2 * 1024 * 1024;
 const INPUT_ORDER_LIMIT: i64 = (1 << 53) - 1;
@@ -44,12 +44,12 @@ const LOAD_OUTLASTED_DEADLINE: &str = "session load outlasted the request deadli
 const INVALID_REQUEST: &str = "invalid internal request";
 const STALE_PROCESS: &str = "runtime process is stale";
 const UNIMPLEMENTED: &str = "unimplemented";
-const SELECTED_POD_MISMATCH: i32 = 1;
+const SELECTED_RUNTIME_MISMATCH: i32 = 1;
 const BINDING_MISMATCH: i32 = 2;
 
-pub struct PodCommands {
+pub struct RuntimeCommands {
     registry: SessionRegistry,
-    pod_uid: String,
+    runtime_id: String,
     process: RuntimeProcessId,
 }
 
@@ -65,7 +65,7 @@ struct ControlScope<'a> {
 
 enum Checked {
     Passed(SessionKey, BindingFence),
-    SelectedPodMismatch,
+    SelectedRuntimeMismatch,
 }
 
 trait ControlRequest: Message + Sized {
@@ -75,7 +75,7 @@ trait ControlRequest: Message + Sized {
 macro_rules! thread_control {
     ($($request:ident),* $(,)?) => {
         $(
-            impl ControlRequest for pod::$request {
+            impl ControlRequest for agent_runtime::$request {
                 fn scope(&self) -> ControlScope<'_> {
                     ControlScope {
                         workspace_id: &self.workspace_id,
@@ -95,7 +95,7 @@ macro_rules! thread_control {
 macro_rules! session_control {
     ($($request:ident),* $(,)?) => {
         $(
-            impl ControlRequest for pod::$request {
+            impl ControlRequest for agent_runtime::$request {
                 fn scope(&self) -> ControlScope<'_> {
                     ControlScope {
                         workspace_id: &self.workspace_id,
@@ -123,15 +123,15 @@ thread_control!(
 );
 session_control!(ApplyRuntimeConfigRequest, CleanupSessionRequest);
 
-impl PodCommands {
+impl RuntimeCommands {
     pub fn new(
         registry: SessionRegistry,
-        pod_uid: String,
+        runtime_id: String,
         process: RuntimeProcessId,
-    ) -> PodCommands {
-        PodCommands {
+    ) -> RuntimeCommands {
+        RuntimeCommands {
             registry,
-            pod_uid,
+            runtime_id,
             process,
         }
     }
@@ -141,8 +141,8 @@ impl PodCommands {
         if !valid || !valid_scope(&scope) {
             return Err(Status::invalid_argument(INVALID_REQUEST));
         }
-        if scope.target_runtime_id != self.pod_uid {
-            return Ok(Checked::SelectedPodMismatch);
+        if scope.target_runtime_id != self.runtime_id {
+            return Ok(Checked::SelectedRuntimeMismatch);
         }
         if scope.runtime_process_id != self.process.0 {
             return Err(Status::failed_precondition(STALE_PROCESS));
@@ -168,8 +168,8 @@ impl PodCommands {
         let signal = request_signal(&request)?;
         let message = request.get_ref();
         let (key, fence) = match self.check(message, valid(message))? {
-            Checked::SelectedPodMismatch => {
-                return Ok(Response::new(rejected(SELECTED_POD_MISMATCH)));
+            Checked::SelectedRuntimeMismatch => {
+                return Ok(Response::new(rejected(SELECTED_RUNTIME_MISMATCH)));
             }
             Checked::Passed(key, fence) => (key, fence),
         };
@@ -189,7 +189,7 @@ fn valid_scope(scope: &ControlScope<'_>) -> bool {
     valid_id(scope.workspace_id)
         && valid_id(scope.session_id)
         && valid_id(scope.binding_id)
-        && valid_bytes(scope.target_runtime_id, POD_UID_LIMIT_BYTES)
+        && valid_bytes(scope.target_runtime_id, RUNTIME_ID_LIMIT_BYTES)
         && valid_id(scope.runtime_process_id)
         && scope.binding_generation > 0
         && scope.binding_generation <= BINDING_GENERATION_LIMIT
@@ -215,7 +215,7 @@ fn valid_lease(job_id: &str, lease_token: &str, partition_key: &str, dedupe_key:
         && valid_bytes(dedupe_key, DEDUPE_KEY_LIMIT_BYTES)
 }
 
-fn valid_recover_thread(request: &pod::RecoverThreadRequest) -> bool {
+fn valid_recover_thread(request: &agent_runtime::RecoverThreadRequest) -> bool {
     valid_id(&request.source_event_id) != valid_id(&request.handoff_id)
         && request.recovery_lease_ref.as_ref().is_some_and(|lease| {
             valid_lease(
@@ -227,9 +227,9 @@ fn valid_recover_thread(request: &pod::RecoverThreadRequest) -> bool {
         })
 }
 
-fn valid_accept_input(request: &pod::AcceptInputRequest) -> bool {
-    use pod::AcceptInputRejectionReason as Reason;
-    use pod::accept_input_request::Content;
+fn valid_accept_input(request: &agent_runtime::AcceptInputRequest) -> bool {
+    use agent_runtime::AcceptInputRejectionReason as Reason;
+    use agent_runtime::accept_input_request::Content;
     valid_id(&request.runtime_input_id)
         && valid_input_order(request.input_order)
         && match &request.content {
@@ -242,27 +242,27 @@ fn valid_accept_input(request: &pod::AcceptInputRequest) -> bool {
         }
 }
 
-fn valid_accept_agent_mail(request: &pod::AcceptAgentMailRequest) -> bool {
+fn valid_accept_agent_mail(request: &agent_runtime::AcceptAgentMailRequest) -> bool {
     valid_id(&request.runtime_input_id)
         && valid_id(&request.delivery_id)
         && valid_content(&request.content)
 }
 
-fn valid_accept_task_notification(request: &pod::AcceptTaskNotificationRequest) -> bool {
+fn valid_accept_task_notification(request: &agent_runtime::AcceptTaskNotificationRequest) -> bool {
     valid_id(&request.runtime_input_id)
         && valid_input_order(request.input_order)
         && valid_content(&request.notification_json)
 }
 
-fn valid_accept_non_starting_input(request: &pod::AcceptNonStartingInputRequest) -> bool {
+fn valid_accept_non_starting_input(request: &agent_runtime::AcceptNonStartingInputRequest) -> bool {
     valid_id(&request.runtime_input_id)
         && valid_input_order(request.input_order)
         && valid_content(&request.payload_json)
         && non_starting_input(request).is_some()
 }
 
-fn accepted_input(request: &pod::AcceptInputRequest) -> AcceptedInput {
-    use pod::accept_input_request::Content;
+fn accepted_input(request: &agent_runtime::AcceptInputRequest) -> AcceptedInput {
+    use agent_runtime::accept_input_request::Content;
     let content = match &request.content {
         Some(Content::MessagesJson(messages)) => InputContent::Messages(
             delivered_messages(messages)
@@ -278,7 +278,9 @@ fn accepted_input(request: &pod::AcceptInputRequest) -> AcceptedInput {
     }
 }
 
-fn non_starting_input(request: &pod::AcceptNonStartingInputRequest) -> Option<NonStartingInput> {
+fn non_starting_input(
+    request: &agent_runtime::AcceptNonStartingInputRequest,
+) -> Option<NonStartingInput> {
     let id = RuntimeInputId(request.runtime_input_id.clone());
     let payload = request.payload_json.clone();
     match request.input_kind.as_str() {
@@ -310,8 +312,8 @@ fn load_scope(scope: &ControlScope<'_>) -> bridge::RuntimeScope {
     }
 }
 
-fn deleted_while_waiting() -> pod::AcceptInputResponse {
-    input_rejected(pod::AcceptInputFailure::ContextLoadFailed, true)
+fn deleted_while_waiting() -> agent_runtime::AcceptInputResponse {
+    input_rejected(agent_runtime::AcceptInputFailure::ContextLoadFailed, true)
 }
 
 fn retryable_load(failure: &RuntimeFailure) -> bool {
@@ -338,24 +340,27 @@ fn request_deadline<R>(request: &Request<R>) -> Option<Instant> {
     now().checked_add(timeout)
 }
 
-fn input_answer(acceptance: Acceptance) -> pod::AcceptInputResponse {
-    use pod::accept_input_response::Outcome;
+fn input_answer(acceptance: Acceptance) -> agent_runtime::AcceptInputResponse {
+    use agent_runtime::accept_input_response::Outcome;
     let outcome = match acceptance {
-        Acceptance::Accepted => Outcome::Accepted(pod::AcceptInputAccepted {}),
-        Acceptance::Duplicate => Outcome::Duplicate(pod::AcceptInputDuplicate {}),
+        Acceptance::Accepted => Outcome::Accepted(agent_runtime::AcceptInputAccepted {}),
+        Acceptance::Duplicate => Outcome::Duplicate(agent_runtime::AcceptInputDuplicate {}),
         Acceptance::IdentityConflict => {
-            return input_rejected(pod::AcceptInputFailure::IdentityConflict, false);
+            return input_rejected(agent_runtime::AcceptInputFailure::IdentityConflict, false);
         }
     };
-    pod::AcceptInputResponse {
+    agent_runtime::AcceptInputResponse {
         outcome: Some(outcome),
     }
 }
 
-fn input_rejected(reason: pod::AcceptInputFailure, retryable: bool) -> pod::AcceptInputResponse {
-    pod::AcceptInputResponse {
-        outcome: Some(pod::accept_input_response::Outcome::Rejected(
-            pod::AcceptInputRejected {
+fn input_rejected(
+    reason: agent_runtime::AcceptInputFailure,
+    retryable: bool,
+) -> agent_runtime::AcceptInputResponse {
+    agent_runtime::AcceptInputResponse {
+        outcome: Some(agent_runtime::accept_input_response::Outcome::Rejected(
+            agent_runtime::AcceptInputRejected {
                 reason: reason as i32,
                 retryable,
             },
@@ -363,38 +368,42 @@ fn input_rejected(reason: pod::AcceptInputFailure, retryable: bool) -> pod::Acce
     }
 }
 
-fn non_starting_answer(acceptance: Acceptance) -> pod::AcceptNonStartingInputResponse {
-    use pod::accept_non_starting_input_response::Outcome;
+fn non_starting_answer(acceptance: Acceptance) -> agent_runtime::AcceptNonStartingInputResponse {
+    use agent_runtime::accept_non_starting_input_response::Outcome;
     let outcome = match acceptance {
-        Acceptance::Accepted => Outcome::Accepted(pod::AcceptNonStartingInputAccepted {}),
-        Acceptance::Duplicate => Outcome::Duplicate(pod::AcceptNonStartingInputDuplicate {}),
+        Acceptance::Accepted => Outcome::Accepted(agent_runtime::AcceptNonStartingInputAccepted {}),
+        Acceptance::Duplicate => {
+            Outcome::Duplicate(agent_runtime::AcceptNonStartingInputDuplicate {})
+        }
         Acceptance::IdentityConflict => {
             return non_starting_rejected(
-                pod::AcceptNonStartingInputFailure::IdentityConflict,
+                agent_runtime::AcceptNonStartingInputFailure::IdentityConflict,
                 false,
             );
         }
     };
-    pod::AcceptNonStartingInputResponse {
+    agent_runtime::AcceptNonStartingInputResponse {
         outcome: Some(outcome),
     }
 }
 
 fn non_starting_rejected(
-    reason: pod::AcceptNonStartingInputFailure,
+    reason: agent_runtime::AcceptNonStartingInputFailure,
     retryable: bool,
-) -> pod::AcceptNonStartingInputResponse {
-    pod::AcceptNonStartingInputResponse {
-        outcome: Some(pod::accept_non_starting_input_response::Outcome::Rejected(
-            pod::AcceptNonStartingInputRejected {
-                reason: reason as i32,
-                retryable,
-            },
-        )),
+) -> agent_runtime::AcceptNonStartingInputResponse {
+    agent_runtime::AcceptNonStartingInputResponse {
+        outcome: Some(
+            agent_runtime::accept_non_starting_input_response::Outcome::Rejected(
+                agent_runtime::AcceptNonStartingInputRejected {
+                    reason: reason as i32,
+                    retryable,
+                },
+            ),
+        ),
     }
 }
 
-fn valid_interrupt(request: &pod::InterruptRequest) -> bool {
+fn valid_interrupt(request: &agent_runtime::InterruptRequest) -> bool {
     valid_id(&request.runtime_input_id)
         && request.interrupt_lease_ref.as_ref().is_some_and(|lease| {
             valid_lease(
@@ -405,17 +414,20 @@ fn valid_interrupt(request: &pod::InterruptRequest) -> bool {
             )
         })
         && matches!(
-            pod::InterruptOrigin::try_from(request.origin),
-            Ok(pod::InterruptOrigin::User | pod::InterruptOrigin::Agent)
+            agent_runtime::InterruptOrigin::try_from(request.origin),
+            Ok(agent_runtime::InterruptOrigin::User | agent_runtime::InterruptOrigin::Agent)
         )
 }
 
-fn valid_resolve_tool_confirmation(request: &pod::ResolveToolConfirmationRequest) -> bool {
+fn valid_resolve_tool_confirmation(
+    request: &agent_runtime::ResolveToolConfirmationRequest,
+) -> bool {
     valid_id(&request.runtime_input_id)
         && valid_id(&request.tool_use_event_id)
         && matches!(
-            pod::ToolConfirmationDecision::try_from(request.decision),
-            Ok(pod::ToolConfirmationDecision::Allow | pod::ToolConfirmationDecision::Deny)
+            agent_runtime::ToolConfirmationDecision::try_from(request.decision),
+            Ok(agent_runtime::ToolConfirmationDecision::Allow
+                | agent_runtime::ToolConfirmationDecision::Deny)
         )
         && request
             .deny_message
@@ -427,9 +439,13 @@ fn valid_bytes(value: &str, limit: usize) -> bool {
     !value.is_empty() && value.len() <= limit
 }
 
-fn session_config(request: &pod::ApplyRuntimeConfigRequest) -> Option<&pod::RuntimeSessionConfig> {
+fn session_config(
+    request: &agent_runtime::ApplyRuntimeConfigRequest,
+) -> Option<&agent_runtime::RuntimeSessionConfig> {
     match &request.config {
-        Some(pod::apply_runtime_config_request::Config::SessionConfig(config)) => Some(config),
+        Some(agent_runtime::apply_runtime_config_request::Config::SessionConfig(config)) => {
+            Some(config)
+        }
         None => None,
     }
 }
@@ -447,7 +463,7 @@ fn identity<R: Message>(request: &R) -> RequestIdentity {
 fn request_signal<R>(request: &Request<R>) -> Result<StopSignal, Status> {
     match request.extensions().get::<RequestScope>() {
         Some(scope) => Ok(scope.spawner.signal()),
-        None => panic!("the pod's server gives every request the scope it runs in"),
+        None => panic!("the Runtime's server gives every request the scope it runs in"),
     }
 }
 
@@ -456,26 +472,32 @@ fn stopped(_: Stopped) -> Status {
 }
 
 fn config_rejected(
-    reason: pod::ApplyRuntimeConfigFailure,
+    reason: agent_runtime::ApplyRuntimeConfigFailure,
     retryable: bool,
-) -> pod::ApplyRuntimeConfigResponse {
-    pod::ApplyRuntimeConfigResponse {
-        outcome: Some(pod::apply_runtime_config_response::Outcome::Rejected(
-            pod::ApplyRuntimeConfigRejected {
-                reason: reason as i32,
-                retryable,
-            },
-        )),
+) -> agent_runtime::ApplyRuntimeConfigResponse {
+    agent_runtime::ApplyRuntimeConfigResponse {
+        outcome: Some(
+            agent_runtime::apply_runtime_config_response::Outcome::Rejected(
+                agent_runtime::ApplyRuntimeConfigRejected {
+                    reason: reason as i32,
+                    retryable,
+                },
+            ),
+        ),
     }
 }
 
-fn config_response(answer: ConfigAnswer) -> pod::ApplyRuntimeConfigResponse {
-    use pod::ApplyRuntimeConfigFailure as Failure;
-    use pod::apply_runtime_config_response::Outcome;
+fn config_response(answer: ConfigAnswer) -> agent_runtime::ApplyRuntimeConfigResponse {
+    use agent_runtime::ApplyRuntimeConfigFailure as Failure;
+    use agent_runtime::apply_runtime_config_response::Outcome;
     let outcome = match answer {
-        ConfigAnswer::Applied => Outcome::Applied(pod::ApplyRuntimeConfigApplied {}),
-        ConfigAnswer::Duplicate => Outcome::Duplicate(pod::ApplyRuntimeConfigDuplicate {}),
-        ConfigAnswer::NoResidency => Outcome::NoResidency(pod::ApplyRuntimeConfigNoResidency {}),
+        ConfigAnswer::Applied => Outcome::Applied(agent_runtime::ApplyRuntimeConfigApplied {}),
+        ConfigAnswer::Duplicate => {
+            Outcome::Duplicate(agent_runtime::ApplyRuntimeConfigDuplicate {})
+        }
+        ConfigAnswer::NoResidency => {
+            Outcome::NoResidency(agent_runtime::ApplyRuntimeConfigNoResidency {})
+        }
         ConfigAnswer::Rejected(ConfigRejection::BindingMismatch) => {
             return config_rejected(Failure::BindingMismatch, true);
         }
@@ -486,18 +508,18 @@ fn config_response(answer: ConfigAnswer) -> pod::ApplyRuntimeConfigResponse {
             return config_rejected(Failure::ConfigInvalid, false);
         }
     };
-    pod::ApplyRuntimeConfigResponse {
+    agent_runtime::ApplyRuntimeConfigResponse {
         outcome: Some(outcome),
     }
 }
 
 fn cleanup_rejected(
-    reason: pod::CleanupSessionFailure,
+    reason: agent_runtime::CleanupSessionFailure,
     retryable: bool,
-) -> pod::CleanupSessionResponse {
-    pod::CleanupSessionResponse {
-        outcome: Some(pod::cleanup_session_response::Outcome::Rejected(
-            pod::CleanupSessionRejected {
+) -> agent_runtime::CleanupSessionResponse {
+    agent_runtime::CleanupSessionResponse {
+        outcome: Some(agent_runtime::cleanup_session_response::Outcome::Rejected(
+            agent_runtime::CleanupSessionRejected {
                 reason: reason as i32,
                 retryable,
             },
@@ -505,12 +527,12 @@ fn cleanup_rejected(
     }
 }
 
-fn cleanup_response(answer: CleanupAnswer) -> pod::CleanupSessionResponse {
-    use pod::CleanupSessionFailure as Failure;
-    use pod::cleanup_session_response::Outcome;
+fn cleanup_response(answer: CleanupAnswer) -> agent_runtime::CleanupSessionResponse {
+    use agent_runtime::CleanupSessionFailure as Failure;
+    use agent_runtime::cleanup_session_response::Outcome;
     let outcome = match answer {
-        CleanupAnswer::Completed => Outcome::Completed(pod::CleanupSessionCompleted {}),
-        CleanupAnswer::Duplicate => Outcome::Duplicate(pod::CleanupSessionDuplicate {}),
+        CleanupAnswer::Completed => Outcome::Completed(agent_runtime::CleanupSessionCompleted {}),
+        CleanupAnswer::Duplicate => Outcome::Duplicate(agent_runtime::CleanupSessionDuplicate {}),
         CleanupAnswer::Rejected(CleanupRejection::BindingMismatch) => {
             return cleanup_rejected(Failure::BindingMismatch, true);
         }
@@ -524,28 +546,30 @@ fn cleanup_response(answer: CleanupAnswer) -> pod::CleanupSessionResponse {
             return cleanup_rejected(Failure::CleanupFailed, true);
         }
     };
-    pod::CleanupSessionResponse {
+    agent_runtime::CleanupSessionResponse {
         outcome: Some(outcome),
     }
 }
 
 macro_rules! rejected_with {
     ($response:ident, $outcome:ident, $rejected:ident) => {
-        |reason| pod::$response {
-            outcome: Some(pod::$outcome::Outcome::Rejected(pod::$rejected {
-                reason,
-                retryable: true,
-            })),
+        |reason| agent_runtime::$response {
+            outcome: Some(agent_runtime::$outcome::Outcome::Rejected(
+                agent_runtime::$rejected {
+                    reason,
+                    retryable: true,
+                },
+            )),
         }
     };
 }
 
 #[tonic::async_trait]
-impl AgentRuntimeService for PodCommands {
+impl AgentRuntimeService for RuntimeCommands {
     async fn recover_thread(
         &self,
-        request: Request<pod::RecoverThreadRequest>,
-    ) -> Result<Response<pod::RecoverThreadResponse>, Status> {
+        request: Request<agent_runtime::RecoverThreadRequest>,
+    ) -> Result<Response<agent_runtime::RecoverThreadResponse>, Status> {
         self.unserved(
             request,
             valid_recover_thread,
@@ -560,16 +584,16 @@ impl AgentRuntimeService for PodCommands {
 
     async fn accept_input(
         &self,
-        request: Request<pod::AcceptInputRequest>,
-    ) -> Result<Response<pod::AcceptInputResponse>, Status> {
-        use pod::AcceptInputFailure as Failure;
+        request: Request<agent_runtime::AcceptInputRequest>,
+    ) -> Result<Response<agent_runtime::AcceptInputResponse>, Status> {
+        use agent_runtime::AcceptInputFailure as Failure;
         let signal = request_signal(&request)?;
         let deadline = request_deadline(&request);
         let message = request.get_ref();
         let (key, fence) = match self.check(message, valid_accept_input(message))? {
-            Checked::SelectedPodMismatch => {
+            Checked::SelectedRuntimeMismatch => {
                 return Ok(Response::new(input_rejected(
-                    Failure::SelectedPodMismatch,
+                    Failure::SelectedRuntimeMismatch,
                     true,
                 )));
             }
@@ -640,8 +664,8 @@ impl AgentRuntimeService for PodCommands {
 
     async fn accept_agent_mail(
         &self,
-        request: Request<pod::AcceptAgentMailRequest>,
-    ) -> Result<Response<pod::AcceptAgentMailResponse>, Status> {
+        request: Request<agent_runtime::AcceptAgentMailRequest>,
+    ) -> Result<Response<agent_runtime::AcceptAgentMailResponse>, Status> {
         self.unserved(
             request,
             valid_accept_agent_mail,
@@ -656,8 +680,8 @@ impl AgentRuntimeService for PodCommands {
 
     async fn accept_task_notification(
         &self,
-        request: Request<pod::AcceptTaskNotificationRequest>,
-    ) -> Result<Response<pod::AcceptTaskNotificationResponse>, Status> {
+        request: Request<agent_runtime::AcceptTaskNotificationRequest>,
+    ) -> Result<Response<agent_runtime::AcceptTaskNotificationResponse>, Status> {
         self.unserved(
             request,
             valid_accept_task_notification,
@@ -672,16 +696,16 @@ impl AgentRuntimeService for PodCommands {
 
     async fn accept_non_starting_input(
         &self,
-        request: Request<pod::AcceptNonStartingInputRequest>,
-    ) -> Result<Response<pod::AcceptNonStartingInputResponse>, Status> {
-        use pod::AcceptNonStartingInputFailure as Failure;
+        request: Request<agent_runtime::AcceptNonStartingInputRequest>,
+    ) -> Result<Response<agent_runtime::AcceptNonStartingInputResponse>, Status> {
+        use agent_runtime::AcceptNonStartingInputFailure as Failure;
         let signal = request_signal(&request)?;
         let deadline = request_deadline(&request);
         let message = request.get_ref();
         let (key, fence) = match self.check(message, valid_accept_non_starting_input(message))? {
-            Checked::SelectedPodMismatch => {
+            Checked::SelectedRuntimeMismatch => {
                 return Ok(Response::new(non_starting_rejected(
-                    Failure::SelectedPodMismatch,
+                    Failure::SelectedRuntimeMismatch,
                     true,
                 )));
             }
@@ -728,8 +752,8 @@ impl AgentRuntimeService for PodCommands {
 
     async fn interrupt(
         &self,
-        request: Request<pod::InterruptRequest>,
-    ) -> Result<Response<pod::InterruptResponse>, Status> {
+        request: Request<agent_runtime::InterruptRequest>,
+    ) -> Result<Response<agent_runtime::InterruptResponse>, Status> {
         self.unserved(
             request,
             valid_interrupt,
@@ -740,8 +764,8 @@ impl AgentRuntimeService for PodCommands {
 
     async fn resolve_tool_confirmation(
         &self,
-        request: Request<pod::ResolveToolConfirmationRequest>,
-    ) -> Result<Response<pod::ResolveToolConfirmationResponse>, Status> {
+        request: Request<agent_runtime::ResolveToolConfirmationRequest>,
+    ) -> Result<Response<agent_runtime::ResolveToolConfirmationResponse>, Status> {
         self.unserved(
             request,
             valid_resolve_tool_confirmation,
@@ -756,8 +780,8 @@ impl AgentRuntimeService for PodCommands {
 
     async fn apply_runtime_config(
         &self,
-        request: Request<pod::ApplyRuntimeConfigRequest>,
-    ) -> Result<Response<pod::ApplyRuntimeConfigResponse>, Status> {
+        request: Request<agent_runtime::ApplyRuntimeConfigRequest>,
+    ) -> Result<Response<agent_runtime::ApplyRuntimeConfigResponse>, Status> {
         let signal = request_signal(&request)?;
         let message = request.get_ref();
         let valid = session_config(message).is_some_and(|config| {
@@ -765,16 +789,16 @@ impl AgentRuntimeService for PodCommands {
                 && valid_bytes(&config.content_json, runtime_config_message_bytes())
         });
         let (key, fence) = match self.check(message, valid)? {
-            Checked::SelectedPodMismatch => {
+            Checked::SelectedRuntimeMismatch => {
                 return Ok(Response::new(config_rejected(
-                    pod::ApplyRuntimeConfigFailure::SelectedPodMismatch,
+                    agent_runtime::ApplyRuntimeConfigFailure::SelectedRuntimeMismatch,
                     true,
                 )));
             }
             Checked::Passed(key, fence) => (key, fence),
         };
         let identity = identity(message);
-        let Some(pod::apply_runtime_config_request::Config::SessionConfig(config)) =
+        let Some(agent_runtime::apply_runtime_config_request::Config::SessionConfig(config)) =
             request.into_inner().config
         else {
             panic!("a validated config request holds its session config");
@@ -799,22 +823,22 @@ impl AgentRuntimeService for PodCommands {
 
     async fn cleanup_session(
         &self,
-        request: Request<pod::CleanupSessionRequest>,
-    ) -> Result<Response<pod::CleanupSessionResponse>, Status> {
+        request: Request<agent_runtime::CleanupSessionRequest>,
+    ) -> Result<Response<agent_runtime::CleanupSessionResponse>, Status> {
         let signal = request_signal(&request)?;
         let message = request.get_ref();
-        let reason = match pod::CleanupSessionReason::try_from(message.reason) {
-            Ok(pod::CleanupSessionReason::Expired) => Some(CleanupReason::Expired),
-            Ok(pod::CleanupSessionReason::OperatorRequested) => {
+        let reason = match agent_runtime::CleanupSessionReason::try_from(message.reason) {
+            Ok(agent_runtime::CleanupSessionReason::Expired) => Some(CleanupReason::Expired),
+            Ok(agent_runtime::CleanupSessionReason::OperatorRequested) => {
                 Some(CleanupReason::OperatorRequested)
             }
-            Ok(pod::CleanupSessionReason::Unspecified) | Err(_) => None,
+            Ok(agent_runtime::CleanupSessionReason::Unspecified) | Err(_) => None,
         };
         let valid = valid_id(&message.cleanup_operation_id) && reason.is_some();
         let (key, fence) = match self.check(message, valid)? {
-            Checked::SelectedPodMismatch => {
+            Checked::SelectedRuntimeMismatch => {
                 return Ok(Response::new(cleanup_rejected(
-                    pod::CleanupSessionFailure::SelectedPodMismatch,
+                    agent_runtime::CleanupSessionFailure::SelectedRuntimeMismatch,
                     true,
                 )));
             }

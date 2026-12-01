@@ -5,13 +5,14 @@ use serde_json::Value;
 use tetral_runtime_core::bridge_policy::EncodedBytes;
 use tetral_runtime_core::ids::RuntimeInputId;
 use tetral_runtime_core::ids::{
-    BindingGeneration, BindingId, PodUid, RuntimeProcessId, SessionId, SessionThreadId, WorkspaceId,
+    BindingGeneration, BindingId, RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId,
+    WorkspaceId,
 };
 use tetral_runtime_core::thread::StoredThread;
 use tetral_runtime_core::thread::load::LoadAssembly;
 use tetral_runtime_core::thread::measure::LoadScope;
 use tetral_runtime_core::thread::measure::{message_drafts, widest_message_command_bytes};
-use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
+use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_testkit::vectors::{
     accept_input_request, input_content_page, load_context_response, read_vector, vector_files,
@@ -30,7 +31,7 @@ fn decoded(response: bridge::LoadContextResponse) -> StoredThread {
     let session = SessionId("sesn_vector".to_owned());
     let binding = BindingId("bind_vector".to_owned());
     let generation = BindingGeneration(1);
-    let pod = PodUid(POD_UID.to_owned());
+    let pod = TargetRuntimeId(POD_UID.to_owned());
     let process = RuntimeProcessId(PROCESS.to_owned());
     let scope = LoadScope {
         workspace: &workspace,
@@ -335,7 +336,8 @@ fn the_draft_of_each_loaded_message_row_is_job_runners_command_and_its_widest_me
             .collect();
         for step in steps.iter().filter(|step| !step["command"].is_null()) {
             let command = accept_input_request(&step["command"]);
-            let Some(pod::accept_input_request::Content::MessagesJson(messages)) = &command.content
+            let Some(agent_runtime::accept_input_request::Content::MessagesJson(messages)) =
+                &command.content
             else {
                 continue;
             };
@@ -355,7 +357,7 @@ fn the_draft_of_each_loaded_message_row_is_job_runners_command_and_its_widest_me
                 SessionThreadId(command.session_thread_id.clone()),
                 BindingId(command.binding_id.clone()),
                 BindingGeneration(command.binding_generation),
-                PodUid(command.target_runtime_id.clone()),
+                TargetRuntimeId(command.target_runtime_id.clone()),
                 RuntimeProcessId(command.runtime_process_id.clone()),
             );
             let scope = LoadScope {
@@ -406,32 +408,32 @@ use tetral_runtime_core::session::{
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
 use tetral_runtime_core::thread::task::ThreadHandle;
 use tetral_runtime_testkit::fake_bridge::{CallEnd, HeldCall};
-use tetral_runtime_testkit::pod_harness::recorded_telemetry;
+use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::{TestClock, registry_settings, run};
 
-fn accepted() -> Answer<pod::AcceptInputResponse> {
-    Ok(pod::AcceptInputResponse {
-        outcome: Some(pod::accept_input_response::Outcome::Accepted(
-            pod::AcceptInputAccepted {},
+fn accepted() -> Answer<agent_runtime::AcceptInputResponse> {
+    Ok(agent_runtime::AcceptInputResponse {
+        outcome: Some(agent_runtime::accept_input_response::Outcome::Accepted(
+            agent_runtime::AcceptInputAccepted {},
         )),
     })
 }
 
-fn duplicate() -> Answer<pod::AcceptInputResponse> {
-    Ok(pod::AcceptInputResponse {
-        outcome: Some(pod::accept_input_response::Outcome::Duplicate(
-            pod::AcceptInputDuplicate {},
+fn duplicate() -> Answer<agent_runtime::AcceptInputResponse> {
+    Ok(agent_runtime::AcceptInputResponse {
+        outcome: Some(agent_runtime::accept_input_response::Outcome::Duplicate(
+            agent_runtime::AcceptInputDuplicate {},
         )),
     })
 }
 
 fn input_rejected(
-    reason: pod::AcceptInputFailure,
+    reason: agent_runtime::AcceptInputFailure,
     retryable: bool,
-) -> Answer<pod::AcceptInputResponse> {
-    Ok(pod::AcceptInputResponse {
-        outcome: Some(pod::accept_input_response::Outcome::Rejected(
-            pod::AcceptInputRejected {
+) -> Answer<agent_runtime::AcceptInputResponse> {
+    Ok(agent_runtime::AcceptInputResponse {
+        outcome: Some(agent_runtime::accept_input_response::Outcome::Rejected(
+            agent_runtime::AcceptInputRejected {
                 reason: reason as i32,
                 retryable,
             },
@@ -621,14 +623,14 @@ fn a_delivery_loads_its_thread_once_and_is_answered_by_what_the_thread_holds() {
                     accepted(),
                     vec![],
                     duplicate(),
-                    input_rejected(pod::AcceptInputFailure::IdentityConflict, false),
+                    input_rejected(agent_runtime::AcceptInputFailure::IdentityConflict, false),
                     accepted(),
                     vec![],
                     vec!["rin_1".to_owned(), "rin_2".to_owned()],
                 ),
                 (
-                    input_rejected(pod::AcceptInputFailure::ContextLoadFailed, true),
-                    input_rejected(pod::AcceptInputFailure::ContextLoadFailed, false),
+                    input_rejected(agent_runtime::AcceptInputFailure::ContextLoadFailed, true),
+                    input_rejected(agent_runtime::AcceptInputFailure::ContextLoadFailed, false),
                     (Ok(false), Ok(false)),
                 ),
                 ((invalid(), invalid(), invalid()), vec![]),
@@ -726,10 +728,10 @@ struct LoadCall {
 
 async fn deliver_through(
     pod: &mut Pod,
-    request: pod::AcceptInputRequest,
+    request: agent_runtime::AcceptInputRequest,
     load: Option<bridge::LoadContextResponse>,
     pages: Vec<Answered>,
-) -> (Answer<pod::AcceptInputResponse>, Vec<LoadCall>) {
+) -> (Answer<agent_runtime::AcceptInputResponse>, Vec<LoadCall>) {
     let call = pod.accept_input(request);
     let mut calls = Vec::new();
     let mut load = load;
@@ -994,18 +996,18 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
                     duplicate(),
                 ),
                 (
-                    input_rejected(pod::AcceptInputFailure::ContextLoadFailed, true),
+                    input_rejected(agent_runtime::AcceptInputFailure::ContextLoadFailed, true),
                     read_calls(&["c1", "c2"]),
                     accepted(),
                     read_calls(&[]),
                 ),
                 vec![
                     (
-                        input_rejected(pod::AcceptInputFailure::ContextLoadFailed, false),
+                        input_rejected(agent_runtime::AcceptInputFailure::ContextLoadFailed, false),
                         8
                     ),
                     (
-                        input_rejected(pod::AcceptInputFailure::ContextLoadFailed, false),
+                        input_rejected(agent_runtime::AcceptInputFailure::ContextLoadFailed, false),
                         8
                     ),
                 ],
@@ -1022,9 +1024,9 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
 
 async fn deliver_loaded(
     pod: &mut Pod,
-    request: pod::AcceptInputRequest,
+    request: agent_runtime::AcceptInputRequest,
     load: bridge::LoadContextResponse,
-) -> Answer<pod::AcceptInputResponse> {
+) -> Answer<agent_runtime::AcceptInputResponse> {
     let call = pod.accept_input(request);
     let held = pod.bridge.next().await;
     assert_eq!(
@@ -1053,7 +1055,7 @@ async fn idle_thread_in_memory(
     session: &str,
     thread: &str,
     role: &str,
-) -> Answer<pod::AcceptInputResponse> {
+) -> Answer<agent_runtime::AcceptInputResponse> {
     let request = input_request(session, thread, "rin_done", &messages_command(&["done"]));
     deliver_loaded(pod, request, committed_load(thread, role, "rin_done")).await
 }
@@ -1064,8 +1066,8 @@ fn non_starting_request(
     input: &str,
     kind: &str,
     payload: &str,
-) -> pod::AcceptNonStartingInputRequest {
-    pod::AcceptNonStartingInputRequest {
+) -> agent_runtime::AcceptNonStartingInputRequest {
+    agent_runtime::AcceptNonStartingInputRequest {
         workspace_id: WORKSPACE.to_owned(),
         session_id: session.to_owned(),
         session_thread_id: thread.to_owned(),
@@ -1095,32 +1097,38 @@ fn machine_message(change: &str, computer: &str) -> String {
 }
 
 fn non_starting(
-    outcome: pod::accept_non_starting_input_response::Outcome,
-) -> Answer<pod::AcceptNonStartingInputResponse> {
-    Ok(pod::AcceptNonStartingInputResponse {
+    outcome: agent_runtime::accept_non_starting_input_response::Outcome,
+) -> Answer<agent_runtime::AcceptNonStartingInputResponse> {
+    Ok(agent_runtime::AcceptNonStartingInputResponse {
         outcome: Some(outcome),
     })
 }
 
-fn non_starting_accepted() -> Answer<pod::AcceptNonStartingInputResponse> {
-    non_starting(pod::accept_non_starting_input_response::Outcome::Accepted(
-        pod::AcceptNonStartingInputAccepted {},
-    ))
+fn non_starting_accepted() -> Answer<agent_runtime::AcceptNonStartingInputResponse> {
+    non_starting(
+        agent_runtime::accept_non_starting_input_response::Outcome::Accepted(
+            agent_runtime::AcceptNonStartingInputAccepted {},
+        ),
+    )
 }
 
-fn non_starting_duplicate() -> Answer<pod::AcceptNonStartingInputResponse> {
-    non_starting(pod::accept_non_starting_input_response::Outcome::Duplicate(
-        pod::AcceptNonStartingInputDuplicate {},
-    ))
+fn non_starting_duplicate() -> Answer<agent_runtime::AcceptNonStartingInputResponse> {
+    non_starting(
+        agent_runtime::accept_non_starting_input_response::Outcome::Duplicate(
+            agent_runtime::AcceptNonStartingInputDuplicate {},
+        ),
+    )
 }
 
-fn non_starting_conflict() -> Answer<pod::AcceptNonStartingInputResponse> {
-    non_starting(pod::accept_non_starting_input_response::Outcome::Rejected(
-        pod::AcceptNonStartingInputRejected {
-            reason: pod::AcceptNonStartingInputFailure::IdentityConflict as i32,
-            retryable: false,
-        },
-    ))
+fn non_starting_conflict() -> Answer<agent_runtime::AcceptNonStartingInputResponse> {
+    non_starting(
+        agent_runtime::accept_non_starting_input_response::Outcome::Rejected(
+            agent_runtime::AcceptNonStartingInputRejected {
+                reason: agent_runtime::AcceptNonStartingInputFailure::IdentityConflict as i32,
+                retryable: false,
+            },
+        ),
+    )
 }
 
 async fn computers(pod: &Pod, session: &str) -> Option<Vec<String>> {
@@ -1588,15 +1596,15 @@ fn a_cleanup_is_busy_while_a_thread_loads_or_holds_an_input_and_otherwise_each_t
             (
                 (
                     accepted(),
-                    cleanup_rejected(pod::CleanupSessionFailure::SessionBusy, true),
+                    cleanup_rejected(agent_runtime::CleanupSessionFailure::SessionBusy, true),
                     (
-                        "runtimepod_active_sessions 1".to_owned(),
+                        "runtime_active_sessions 1".to_owned(),
                         vec!["rin_1".to_owned()]
                     ),
                 ),
                 (
                     duplicate(),
-                    cleanup_rejected(pod::CleanupSessionFailure::SessionBusy, true),
+                    cleanup_rejected(agent_runtime::CleanupSessionFailure::SessionBusy, true),
                     duplicate(),
                 ),
                 (
@@ -1607,7 +1615,7 @@ fn a_cleanup_is_busy_while_a_thread_loads_or_holds_an_input_and_otherwise_each_t
                         non_starting_accepted(),
                         non_starting_accepted(),
                     ),
-                    "runtimepod_active_sessions 3".to_owned(),
+                    "runtime_active_sessions 3".to_owned(),
                     vec![
                         (
                             "sthr_h_child".to_owned(),
@@ -1622,7 +1630,7 @@ fn a_cleanup_is_busy_while_a_thread_loads_or_holds_an_input_and_otherwise_each_t
                         ),
                     ],
                     completed(),
-                    ("runtimepod_active_sessions 2".to_owned(), Ok(false), vec![]),
+                    ("runtime_active_sessions 2".to_owned(), Ok(false), vec![]),
                 ),
             )
         );
@@ -1770,7 +1778,7 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
                     accepted(),
                     accepted(),
                     vec!["rin_x".to_owned(), "rin_y".to_owned()],
-                    ("runtimepod_active_sessions 2".to_owned(), vec![]),
+                    ("runtime_active_sessions 2".to_owned(), vec![]),
                 ),
             )
         );
@@ -1881,7 +1889,7 @@ macro_rules! fenced {
             clippy::needless_update,
             reason = "some requests hold no field beyond the scope and the fields given"
         )]
-        let request = pod::$request {
+        let request = agent_runtime::$request {
             workspace_id: WORKSPACE.to_owned(),
             session_id: "sesn_f".to_owned(),
             session_thread_id: "sthr_f".to_owned(),
@@ -1890,7 +1898,7 @@ macro_rules! fenced {
             target_runtime_id: POD_UID.to_owned(),
             runtime_process_id: PROCESS.to_owned(),
             $($field: $value,)*
-            ..pod::$request::default()
+            ..agent_runtime::$request::default()
         };
         request
     }};
@@ -1900,7 +1908,7 @@ macro_rules! rejection {
     ($answer:expr, $outcome:ident) => {
         match $answer {
             Ok(response) => match response.outcome {
-                Some(pod::$outcome::Outcome::Rejected(rejected)) => {
+                Some(agent_runtime::$outcome::Outcome::Rejected(rejected)) => {
                     Ok((rejected.reason, rejected.retryable))
                 }
                 other => Err(format!("{other:?}")),
@@ -1921,13 +1929,13 @@ fn job_lease() -> (String, String, String, String) {
 
 async fn each_control_method(pod: &Pod, generation: i64) -> Vec<Result<(i32, bool), String>> {
     let (job_id, lease_token, partition_key, dedupe_key) = job_lease();
-    let recovery = Some(pod::RecoveryLeaseRef {
+    let recovery = Some(agent_runtime::RecoveryLeaseRef {
         job_id: job_id.clone(),
         lease_token: lease_token.clone(),
         partition_key: partition_key.clone(),
         dedupe_key: dedupe_key.clone(),
     });
-    let interrupt = Some(pod::InterruptLeaseRef {
+    let interrupt = Some(agent_runtime::InterruptLeaseRef {
         job_id,
         lease_token,
         partition_key,
@@ -1979,7 +1987,7 @@ async fn each_control_method(pod: &Pod, generation: i64) -> Vec<Result<(i32, boo
             pod.served(
                 fenced!(InterruptRequest, generation, {
                     runtime_input_id: "rin_interrupt".to_owned(),
-                    origin: pod::InterruptOrigin::User as i32,
+                    origin: agent_runtime::InterruptOrigin::User as i32,
                     interrupt_lease_ref: interrupt,
                 }),
                 |commands, request| async move { commands.interrupt(request).await },
@@ -1993,7 +2001,7 @@ async fn each_control_method(pod: &Pod, generation: i64) -> Vec<Result<(i32, boo
                 fenced!(ResolveToolConfirmationRequest, generation, {
                     runtime_input_id: "rin_confirmation".to_owned(),
                     tool_use_event_id: "evt_tool".to_owned(),
-                    decision: pod::ToolConfirmationDecision::Allow as i32,
+                    decision: agent_runtime::ToolConfirmationDecision::Allow as i32,
                 }),
                 |commands, request| async move { commands.resolve_tool_confirmation(request).await },
             )
@@ -2014,8 +2022,8 @@ async fn each_control_method(pod: &Pod, generation: i64) -> Vec<Result<(i32, boo
 
 #[derive(Clone, Debug, PartialEq)]
 enum LateAnswer {
-    Input(Answer<pod::AcceptInputResponse>),
-    NonStarting(Answer<pod::AcceptNonStartingInputResponse>),
+    Input(Answer<agent_runtime::AcceptInputResponse>),
+    NonStarting(Answer<agent_runtime::AcceptNonStartingInputResponse>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2243,14 +2251,14 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
             pod.root.close().await;
         }
         let mismatch = LateAnswer::Input(input_rejected(
-            pod::AcceptInputFailure::BindingMismatch,
+            agent_runtime::AcceptInputFailure::BindingMismatch,
             true,
         ));
         let accepted = LateAnswer::NonStarting(non_starting_accepted());
         let notice_mismatch = LateAnswer::NonStarting(non_starting(
-            pod::accept_non_starting_input_response::Outcome::Rejected(
-                pod::AcceptNonStartingInputRejected {
-                    reason: pod::AcceptNonStartingInputFailure::BindingMismatch as i32,
+            agent_runtime::accept_non_starting_input_response::Outcome::Rejected(
+                agent_runtime::AcceptNonStartingInputRejected {
+                    reason: agent_runtime::AcceptNonStartingInputFailure::BindingMismatch as i32,
                     retryable: true,
                 },
             ),
@@ -2401,18 +2409,21 @@ fn a_control_request_of_another_binding_reaches_no_session_and_the_checks_keep_t
             (
                 duplicate(),
                 vec![
-                    mismatch(pod::RecoverThreadFailure::BindingMismatch as i32),
-                    mismatch(pod::AcceptInputFailure::BindingMismatch as i32),
-                    mismatch(pod::AcceptAgentMailFailure::BindingMismatch as i32),
-                    mismatch(pod::AcceptTaskNotificationFailure::BindingMismatch as i32),
-                    mismatch(pod::AcceptNonStartingInputFailure::BindingMismatch as i32),
-                    mismatch(pod::InterruptFailure::BindingMismatch as i32),
-                    mismatch(pod::ResolveToolConfirmationFailure::BindingMismatch as i32),
-                    mismatch(pod::ApplyRuntimeConfigFailure::BindingMismatch as i32),
-                    mismatch(pod::CleanupSessionFailure::BindingMismatch as i32),
+                    mismatch(agent_runtime::RecoverThreadFailure::BindingMismatch as i32),
+                    mismatch(agent_runtime::AcceptInputFailure::BindingMismatch as i32),
+                    mismatch(agent_runtime::AcceptAgentMailFailure::BindingMismatch as i32),
+                    mismatch(agent_runtime::AcceptTaskNotificationFailure::BindingMismatch as i32),
+                    mismatch(agent_runtime::AcceptNonStartingInputFailure::BindingMismatch as i32),
+                    mismatch(agent_runtime::InterruptFailure::BindingMismatch as i32),
+                    mismatch(agent_runtime::ResolveToolConfirmationFailure::BindingMismatch as i32),
+                    mismatch(agent_runtime::ApplyRuntimeConfigFailure::BindingMismatch as i32),
+                    mismatch(agent_runtime::CleanupSessionFailure::BindingMismatch as i32),
                 ],
                 (
-                    Ok((pod::AcceptInputFailure::SelectedPodMismatch as i32, true)),
+                    Ok((
+                        agent_runtime::AcceptInputFailure::SelectedRuntimeMismatch as i32,
+                        true
+                    )),
                     Err((
                         tonic::Code::FailedPrecondition,
                         "runtime process is stale".to_owned()
@@ -2433,13 +2444,13 @@ enum Replayed {
     Undelivered(String),
 }
 
-fn answer_name(answer: &Answer<pod::AcceptInputResponse>) -> &'static str {
+fn answer_name(answer: &Answer<agent_runtime::AcceptInputResponse>) -> &'static str {
     match answer {
-        Ok(pod::AcceptInputResponse {
-            outcome: Some(pod::accept_input_response::Outcome::Accepted(_)),
+        Ok(agent_runtime::AcceptInputResponse {
+            outcome: Some(agent_runtime::accept_input_response::Outcome::Accepted(_)),
         }) => "accepted",
-        Ok(pod::AcceptInputResponse {
-            outcome: Some(pod::accept_input_response::Outcome::Duplicate(_)),
+        Ok(agent_runtime::AcceptInputResponse {
+            outcome: Some(agent_runtime::accept_input_response::Outcome::Duplicate(_)),
         }) => "duplicate",
         Ok(_) => "rejected",
         Err(_) => "refused",
@@ -2447,7 +2458,7 @@ fn answer_name(answer: &Answer<pod::AcceptInputResponse>) -> &'static str {
 }
 
 async fn replay(
-    recorded: &tetral_runtime_testkit::pod_harness::Recorded,
+    recorded: &tetral_runtime_testkit::runtime_harness::Recorded,
     name: &str,
 ) -> Vec<Replayed> {
     let vector = read_vector("queued-input", name);
@@ -2614,7 +2625,7 @@ fn parse_failed_record(session: &str, generation: Option<i64>) -> Value {
 }
 
 type ColdLoadOutcome = (
-    Answer<pod::AcceptInputResponse>,
+    Answer<agent_runtime::AcceptInputResponse>,
     Result<bool, tetral_runtime_kernel::Stopped>,
     Vec<Value>,
 );
@@ -2668,7 +2679,7 @@ fn a_session_a_delivery_brought_into_memory_takes_its_next_generation() {
 
 #[test]
 fn a_cold_load_whose_config_does_not_parse_leaves_its_session_out_and_writes_one_record() {
-    let refused = input_rejected(pod::AcceptInputFailure::ContextLoadFailed, false);
+    let refused = input_rejected(agent_runtime::AcceptInputFailure::ContextLoadFailed, false);
     assert_eq!(
         [
             cold_load_with_config("sesn_text", "not json"),
@@ -2693,8 +2704,8 @@ async fn owing_a_hand_back(
     pod: &mut Pod,
     session: &str,
 ) -> (
-    Answer<pod::AcceptInputResponse>,
-    Answer<pod::AcceptNonStartingInputResponse>,
+    Answer<agent_runtime::AcceptInputResponse>,
+    Answer<agent_runtime::AcceptNonStartingInputResponse>,
 ) {
     let thread = format!("sthr_{session}");
     let loaded = idle_thread_in_memory(pod, session, &thread, "main").await;
@@ -2807,7 +2818,7 @@ fn a_cleanup_whose_owed_hand_back_fails_keeps_everything_for_its_repeat_and_one_
             (
                 (
                     (duplicate(), non_starting_accepted()),
-                    cleanup_rejected(pod::CleanupSessionFailure::CleanupFailed, true),
+                    cleanup_rejected(agent_runtime::CleanupSessionFailure::CleanupFailed, true),
                     ("sthr_sesn_f".to_owned(), rows.clone()),
                     (Ok(true), rows.clone()),
                 ),
@@ -2822,7 +2833,7 @@ fn a_cleanup_whose_owed_hand_back_fails_keeps_everything_for_its_repeat_and_one_
                         duplicate(),
                         non_starting_accepted()
                     ),
-                    cleanup_rejected(pod::CleanupSessionFailure::CleanupFailed, true),
+                    cleanup_rejected(agent_runtime::CleanupSessionFailure::CleanupFailed, true),
                     (
                         "sthr_s_child".to_owned(),
                         vec!["drive_sync:msg_child".to_owned()]
@@ -2848,7 +2859,7 @@ fn the_cleanup_of_a_deleted_session_drops_it_and_hands_nothing_back() {
         let mut pod = start(&recorded);
         let owing = owing_a_hand_back(&mut pod, "sesn_x").await;
         let mut deletion = cleanup_request("sesn_x", BINDING_GENERATION, "cleanup_x");
-        deletion.reason = pod::CleanupSessionReason::OperatorRequested as i32;
+        deletion.reason = agent_runtime::CleanupSessionReason::OperatorRequested as i32;
         let answered = tokio::time::timeout(Duration::from_secs(5), pod.cleanup(deletion).answer())
             .await
             .expect("the cleanup of a deleted Session waits for no hand-back");
@@ -3078,7 +3089,7 @@ fn a_thread_holding_an_input_makes_an_expired_cleanup_busy_and_the_cleanup_of_a_
             .answer()
             .await;
         let mut deletion = cleanup_request("sesn_d", BINDING_GENERATION, "cleanup_deleted");
-        deletion.reason = pod::CleanupSessionReason::OperatorRequested as i32;
+        deletion.reason = agent_runtime::CleanupSessionReason::OperatorRequested as i32;
         let deleted = tokio::time::timeout(Duration::from_secs(5), pod.cleanup(deletion).answer())
             .await
             .expect("the cleanup of a deleted Session waits for none of its work");
@@ -3096,12 +3107,12 @@ fn a_thread_holding_an_input_makes_an_expired_cleanup_busy_and_the_cleanup_of_a_
             (
                 duplicate(),
                 accepted(),
-                cleanup_rejected(pod::CleanupSessionFailure::SessionBusy, true),
+                cleanup_rejected(agent_runtime::CleanupSessionFailure::SessionBusy, true),
                 completed(),
                 (
                     Ok(false),
                     vec![],
-                    "runtimepod_active_sessions 1".to_owned(),
+                    "runtime_active_sessions 1".to_owned(),
                     vec![]
                 ),
             )
@@ -3125,7 +3136,7 @@ fn a_deletion_admitted_during_an_expired_release_ends_its_residency_at_once_and_
         let session = "sesn_x";
         let deletion = || {
             let mut deletion = cleanup_request(session, BINDING_GENERATION, "cleanup_deleted");
-            deletion.reason = pod::CleanupSessionReason::OperatorRequested as i32;
+            deletion.reason = agent_runtime::CleanupSessionReason::OperatorRequested as i32;
             deletion
         };
         let report = r#"{"task_id":null,"computer_id":"comp_laptop","drive_sync":{"committed":0,"deleted":0,"rejected":[],"not_synced":[]}}"#;
@@ -3233,7 +3244,7 @@ fn a_deletion_admitted_during_an_expired_release_ends_its_residency_at_once_and_
         let finished_answer = finished.answer().await;
         pod.root.close().await;
 
-        let failed = cleanup_rejected(pod::CleanupSessionFailure::CleanupFailed, true);
+        let failed = cleanup_rejected(agent_runtime::CleanupSessionFailure::CleanupFailed, true);
         assert_eq!(
             (
                 (owing, child, child_report, waiting, first_thread),
@@ -3264,11 +3275,11 @@ fn a_deletion_admitted_during_an_expired_release_ends_its_residency_at_once_and_
                 ),
                 (
                     Some(input_rejected(
-                        pod::AcceptInputFailure::ContextLoadFailed,
+                        agent_runtime::AcceptInputFailure::ContextLoadFailed,
                         true
                     )),
                     Vec::<&str>::new(),
-                    (Ok(false), "runtimepod_active_sessions 0".to_owned()),
+                    (Ok(false), "runtime_active_sessions 0".to_owned()),
                 ),
                 (
                     (duplicate(), non_starting_accepted()),
@@ -3290,7 +3301,7 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
     run(TestClock::RealOnOneThread, async {
         let deleting = |session: &str| {
             let mut deletion = cleanup_request(session, BINDING_GENERATION, "cleanup_deleted");
-            deletion.reason = pod::CleanupSessionReason::OperatorRequested as i32;
+            deletion.reason = agent_runtime::CleanupSessionReason::OperatorRequested as i32;
             deletion
         };
         let mut pod = start_with(
@@ -3436,7 +3447,8 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
             .into_iter()
             .filter(|record| record["event"] == "task.defect")
             .count();
-        let failed_load = input_rejected(pod::AcceptInputFailure::ContextLoadFailed, true);
+        let failed_load =
+            input_rejected(agent_runtime::AcceptInputFailure::ContextLoadFailed, true);
         assert_eq!(
             (
                 (
@@ -3457,7 +3469,7 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                 (
                     duplicate(),
                     "LoadContext",
-                    cleanup_rejected(pod::CleanupSessionFailure::SessionBusy, true),
+                    cleanup_rejected(agent_runtime::CleanupSessionFailure::SessionBusy, true),
                     completed(),
                     CallEnd::Dropped,
                     Some(failed_load.clone()),
@@ -3539,7 +3551,7 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
                 .answer()
                 .await;
             let mut deletion = cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_deleted");
-            deletion.reason = pod::CleanupSessionReason::OperatorRequested as i32;
+            deletion.reason = agent_runtime::CleanupSessionReason::OperatorRequested as i32;
             let deleted =
                 tokio::time::timeout(Duration::from_secs(5), pod.cleanup(deletion).answer()).await;
             if let Some(call) = held.take() {
@@ -3567,7 +3579,7 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
             let (load_end_wanted, answered_wanted) = match order {
                 FirstLoad::HeldThroughTheDrain => (
                     CallEnd::Dropped,
-                    input_rejected(pod::AcceptInputFailure::ContextLoadFailed, true),
+                    input_rejected(agent_runtime::AcceptInputFailure::ContextLoadFailed, true),
                 ),
                 FirstLoad::PublishedFirst => (CallEnd::RanToItsAnswer, accepted()),
             };
@@ -3585,7 +3597,7 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
                 (
                     order,
                     duplicate(),
-                    cleanup_rejected(pod::CleanupSessionFailure::SessionBusy, true),
+                    cleanup_rejected(agent_runtime::CleanupSessionFailure::SessionBusy, true),
                     applied(),
                     Some(completed()),
                     Some(answered_wanted),
@@ -3593,7 +3605,7 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
                     (
                         Ok(false),
                         Ok(true),
-                        "runtimepod_active_sessions 1".to_owned(),
+                        "runtime_active_sessions 1".to_owned(),
                         vec![]
                     ),
                 )
@@ -3735,11 +3747,13 @@ fn a_non_starting_input_that_its_session_has_not_taken_by_its_deadline_is_refuse
                 });
             request
         };
-        let answered =
-            |end: Result<tonic::Response<pod::AcceptNonStartingInputResponse>, tonic::Status>| {
-                end.map(|answer| answer.into_inner())
-                    .map_err(|status| (status.code(), status.message().to_owned()))
-            };
+        let answered = |end: Result<
+            tonic::Response<agent_runtime::AcceptNonStartingInputResponse>,
+            tonic::Status,
+        >| {
+            end.map(|answer| answer.into_inner())
+                .map_err(|status| (status.code(), status.message().to_owned()))
+        };
         let mut resumed = Vec::new();
         for (after, name) in [(100, "in_time"), (260, "late")] {
             let scope = pod.root.child();
@@ -3831,7 +3845,7 @@ fn a_non_starting_input_that_its_session_has_not_taken_by_its_deadline_is_refuse
                 ],
                 true,
                 Some(late_answer),
-                cleanup_rejected(pod::CleanupSessionFailure::CleanupFailed, true),
+                cleanup_rejected(agent_runtime::CleanupSessionFailure::CleanupFailed, true),
                 vec![non_starting_accepted(); 64],
                 expected_held,
             )
@@ -4152,7 +4166,7 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
         })
     };
     let (file, line) = tetral_runtime_testkit::fake_bridge::panic_site();
-    let failed = cleanup_rejected(pod::CleanupSessionFailure::CleanupFailed, true);
+    let failed = cleanup_rejected(agent_runtime::CleanupSessionFailure::CleanupFailed, true);
     assert_eq!(
         (outcomes, queued_at_the_fault),
         (
@@ -4190,7 +4204,7 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
                 Some(Err(tetral_runtime_core::thread::task::ThreadGone::Ended)),
                 Some(Err((
                     tonic::Code::Internal,
-                    "runtime pod command failed".to_owned()
+                    "runtime command failed".to_owned()
                 ))),
                 Vec::<&str>::new(),
                 Some(accepted()),

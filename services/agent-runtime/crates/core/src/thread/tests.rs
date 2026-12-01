@@ -1,13 +1,13 @@
 use prost::Message;
 use serde_json::{Value, json};
-use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
+use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 
 use crate::bridge_policy::EncodedBytes;
 use crate::failures::RuntimeFailure;
 use crate::ids::{
-    BindingGeneration, BindingId, EventId, PodUid, RuntimeInputId, RuntimeProcessId, SessionId,
-    SessionThreadId, WorkspaceId,
+    BindingGeneration, BindingId, EventId, RuntimeInputId, RuntimeProcessId, SessionId,
+    SessionThreadId, TargetRuntimeId, WorkspaceId,
 };
 use crate::thread::StoredThread;
 use crate::thread::inputs::{
@@ -25,7 +25,7 @@ struct Ids {
     thread: SessionThreadId,
     binding: BindingId,
     generation: BindingGeneration,
-    pod: PodUid,
+    runtime: TargetRuntimeId,
     process: RuntimeProcessId,
 }
 
@@ -36,7 +36,7 @@ fn ids() -> Ids {
         thread: SessionThreadId("sthr_01".to_owned()),
         binding: BindingId("bind_01".to_owned()),
         generation: BindingGeneration(7),
-        pod: PodUid("pod-uid-1".to_owned()),
+        runtime: TargetRuntimeId("runtime-1".to_owned()),
         process: RuntimeProcessId("process-1".to_owned()),
     }
 }
@@ -48,7 +48,7 @@ fn scope(ids: &Ids) -> LoadScope<'_> {
         thread: &ids.thread,
         binding: &ids.binding,
         generation: &ids.generation,
-        pod: &ids.pod,
+        runtime: &ids.runtime,
         process: &ids.process,
     }
 }
@@ -79,16 +79,16 @@ fn the_widest_measure_is_the_encoded_size_of_the_command_with_its_input_order_at
         r#"{"attachmentRef":"file_01","mimeType":"image/png","type":"media"}]},"#,
         r#"{"parts":[{"attachmentRef":"file_02","mimeType":"application/pdf","type":"media"}]}]}"#
     );
-    let command = pod::AcceptInputRequest {
+    let command = agent_runtime::AcceptInputRequest {
         workspace_id: ids.workspace.0.clone(),
         session_id: ids.session.0.clone(),
         session_thread_id: ids.thread.0.clone(),
         binding_id: ids.binding.0.clone(),
         binding_generation: ids.generation.0,
-        target_runtime_id: ids.pod.0.clone(),
+        target_runtime_id: ids.runtime.0.clone(),
         runtime_input_id: "rin_01".to_owned(),
         input_order: (1 << 53) - 1,
-        content: Some(pod::accept_input_request::Content::MessagesJson(
+        content: Some(agent_runtime::accept_input_request::Content::MessagesJson(
             go_encoded.to_owned(),
         )),
         runtime_process_id: ids.process.0.clone(),
@@ -116,16 +116,16 @@ fn a_command_fits_up_to_the_size_of_a_delivery_and_is_held_where_only_its_input_
     let input = RuntimeInputId("rin_01".to_owned());
     let drafts = vec![text_draft(&"x".repeat(1000))];
     let measured = widest_message_command_bytes(&scope(&ids), &input, &drafts);
-    let sent = pod::AcceptInputRequest {
+    let sent = agent_runtime::AcceptInputRequest {
         workspace_id: ids.workspace.0.clone(),
         session_id: ids.session.0.clone(),
         session_thread_id: ids.thread.0.clone(),
         binding_id: ids.binding.0.clone(),
         binding_generation: ids.generation.0,
-        target_runtime_id: ids.pod.0.clone(),
+        target_runtime_id: ids.runtime.0.clone(),
         runtime_input_id: input.0.clone(),
         input_order: 1,
-        content: Some(pod::accept_input_request::Content::MessagesJson(
+        content: Some(agent_runtime::accept_input_request::Content::MessagesJson(
             json!({ "messages": drafts }).to_string(),
         )),
         runtime_process_id: ids.process.0.clone(),

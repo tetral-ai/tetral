@@ -2,10 +2,10 @@ use std::path::{Path, PathBuf};
 
 use http_body_util::BodyExt;
 use tetral_runtime_server::config::SessionCount;
-use tetral_runtime_server::http_server::PodHttp;
+use tetral_runtime_server::http_server::RuntimeHttp;
 use tetral_runtime_server::placement::{ContainerMemory, Placement, container_memory};
-use tetral_runtime_server::state::{Readiness, pod_state};
-use tetral_runtime_testkit::pod_harness::recorded_telemetry;
+use tetral_runtime_server::state::{Readiness, runtime_state};
+use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::{TestClock, run};
 
 struct CgroupDirectory {
@@ -38,7 +38,7 @@ impl Drop for CgroupDirectory {
     }
 }
 
-async fn answers(http: &PodHttp) -> Vec<(&'static str, u16, String)> {
+async fn answers(http: &RuntimeHttp) -> Vec<(&'static str, u16, String)> {
     let mut answers = Vec::new();
     for path in ["/health", "/ready", "/metrics/placement", "/other"] {
         let response = http.route(path).await;
@@ -56,27 +56,27 @@ async fn answers(http: &PodHttp) -> Vec<(&'static str, u16, String)> {
 
 fn placement(ready: u8, memory: &str) -> String {
     format!(
-        "# HELP runtimepod_ready Runtime Pod readiness state.\n\
-         # TYPE runtimepod_ready gauge\n\
-         runtimepod_ready {ready}\n\
-         # HELP runtimepod_accepting_commands Runtime Pod command admission state.\n\
-         # TYPE runtimepod_accepting_commands gauge\n\
-         runtimepod_accepting_commands {ready}\n\
-         # HELP runtimepod_session_capacity Configured local Session capacity.\n\
-         # TYPE runtimepod_session_capacity gauge\n\
-         runtimepod_session_capacity 256\n\
-         # HELP runtimepod_active_sessions Runtime Pod hot-state sessions currently resident.\n\
-         # TYPE runtimepod_active_sessions gauge\n\
-         runtimepod_active_sessions 0\n{memory}"
+        "# HELP runtime_ready Runtime readiness state.\n\
+         # TYPE runtime_ready gauge\n\
+         runtime_ready {ready}\n\
+         # HELP runtime_accepting_commands Runtime command admission state.\n\
+         # TYPE runtime_accepting_commands gauge\n\
+         runtime_accepting_commands {ready}\n\
+         # HELP runtime_session_capacity Configured local Session capacity.\n\
+         # TYPE runtime_session_capacity gauge\n\
+         runtime_session_capacity 256\n\
+         # HELP runtime_active_sessions Runtime hot-state sessions currently resident.\n\
+         # TYPE runtime_active_sessions gauge\n\
+         runtime_active_sessions 0\n{memory}"
     )
 }
 
-const MEMORY: &str = "# HELP runtimepod_container_memory_usage_bytes Current container cgroup memory usage.\n\
-                      # TYPE runtimepod_container_memory_usage_bytes gauge\n\
-                      runtimepod_container_memory_usage_bytes 1048576\n\
-                      # HELP runtimepod_container_memory_limit_bytes Finite container cgroup memory limit.\n\
-                      # TYPE runtimepod_container_memory_limit_bytes gauge\n\
-                      runtimepod_container_memory_limit_bytes 8589934592\n";
+const MEMORY: &str = "# HELP runtime_container_memory_usage_bytes Current container cgroup memory usage.\n\
+                      # TYPE runtime_container_memory_usage_bytes gauge\n\
+                      runtime_container_memory_usage_bytes 1048576\n\
+                      # HELP runtime_container_memory_limit_bytes Finite container cgroup memory limit.\n\
+                      # TYPE runtime_container_memory_limit_bytes gauge\n\
+                      runtime_container_memory_limit_bytes 8589934592\n";
 
 #[test]
 fn the_http_server_answers_the_probes_and_the_placement_page_before_and_after_the_pod_is_ready() {
@@ -96,8 +96,9 @@ fn the_http_server_answers_the_probes_and_the_placement_page_before_and_after_th
         for directory in [&bounded, &unbounded] {
             let recorded = recorded_telemetry();
             let metrics = recorded.telemetry.metrics();
-            let (state, owner) = pod_state(&metrics, SessionCount(256));
-            let http = PodHttp::new(state, Placement::new(directory.path().to_owned(), metrics));
+            let (state, owner) = runtime_state(&metrics, SessionCount(256));
+            let http =
+                RuntimeHttp::new(state, Placement::new(directory.path().to_owned(), metrics));
             let before = answers(&http).await;
             owner.set(Readiness::Ready);
             got.push((before, answers(&http).await));

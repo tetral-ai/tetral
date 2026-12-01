@@ -28,14 +28,14 @@ use tower::Service;
 use tracing::Instrument;
 
 use crate::authorize::{JOB_RUNNER_METHODS, Refusal, authorize, bearer_token};
-use crate::state::{PodState, Readiness};
+use crate::state::{Readiness, RuntimeState};
 
-const POD_SERVICE: &str = "tetral.agent_runtime.v1.AgentRuntimeService";
+const COMMAND_SERVICE: &str = "tetral.agent_runtime.v1.AgentRuntimeService";
 const APPLY_RUNTIME_CONFIG_PATH: &str =
     "/tetral.agent_runtime.v1.AgentRuntimeService/ApplyRuntimeConfig";
 const UNKNOWN_METHOD: &str = "unknown_method";
-pub(crate) const DEFECT_MESSAGE: &str = "runtime pod command failed";
-const NOT_READY_MESSAGE: &str = "runtime pod not ready";
+pub(crate) const DEFECT_MESSAGE: &str = "runtime command failed";
+const NOT_READY_MESSAGE: &str = "runtime not ready";
 const RPC_DEFECT: &str = "rpc.defect";
 const STATUS_HEADER: &str = "grpc-status";
 
@@ -44,71 +44,71 @@ pub struct RequestScope {
     pub spawner: Spawner,
 }
 
-pub struct PodGrpc<S, T> {
+pub struct RuntimeGrpc<S, T> {
     inner: S,
     shared: Arc<Shared<T>>,
 }
 
 struct Shared<T> {
     tokens: T,
-    state: PodState,
-    pod: Spawner,
+    state: RuntimeState,
+    root: Spawner,
     service: &'static str,
     requests: Histogram,
 }
 
-impl<S: Clone, T> Clone for PodGrpc<S, T> {
+impl<S: Clone, T> Clone for RuntimeGrpc<S, T> {
     fn clone(&self) -> Self {
-        PodGrpc {
+        RuntimeGrpc {
             inner: self.inner.clone(),
             shared: Arc::clone(&self.shared),
         }
     }
 }
 
-pub fn pod_grpc<S, T>(
+pub fn runtime_grpc<S, T>(
     inner: S,
     tokens: T,
-    state: PodState,
-    pod: Spawner,
+    state: RuntimeState,
+    root: Spawner,
     service: &'static str,
     metrics: &Metrics,
-) -> PodGrpc<S, T> {
+) -> RuntimeGrpc<S, T> {
     let requests = metrics.registry().histogram(
         "grpc_server_request_duration_seconds",
         "Duration of internal gRPC requests in seconds.",
         &["service", "method", "code"],
     );
-    PodGrpc {
+    RuntimeGrpc {
         inner,
         shared: Arc::new(Shared {
             tokens,
             state,
-            pod,
+            root,
             service,
             requests,
         }),
     }
 }
 
-pub struct PodHandlers<H> {
+pub struct RuntimeHandlers<H> {
     commands: AgentRuntimeServiceServer<H>,
     config: AgentRuntimeServiceServer<H>,
 }
 
-impl<H> Clone for PodHandlers<H> {
+impl<H> Clone for RuntimeHandlers<H> {
     fn clone(&self) -> Self {
-        PodHandlers {
+        RuntimeHandlers {
             commands: self.commands.clone(),
             config: self.config.clone(),
         }
     }
 }
 
-pub fn pod_handlers<H: AgentRuntimeService>(handlers: H) -> PodHandlers<H> {
+pub fn runtime_handlers<H: AgentRuntimeService>(handlers: H) -> RuntimeHandlers<H> {
     let handlers = Arc::new(handlers);
     let bytes = runtime_command_message_bytes();
-    PodHandlers {
+    RuntimeHandlers {
         commands: AgentRuntimeServiceServer::from_arc(Arc::clone(&handlers))
             .max_decoding_message_size(bytes)
             .max_encoding_message_size(bytes),
@@ -118,7 +118,7 @@ pub fn pod_handlers<H: AgentRuntimeService>(handlers: H) -> PodHandlers<H> {
     }
 }
 
-impl<H: AgentRuntimeService> Service<Request<GrpcBody>> for PodHandlers<H> {
+impl<H: AgentRuntimeService> Service<Request<GrpcBody>> for RuntimeHandlers<H> {
     type Response = Response<GrpcBody>;
     type Error = Infallible;
     type Future = <AgentRuntimeServiceServer<H> as Service<Request<GrpcBody>>>::Future;
@@ -136,9 +136,9 @@ impl<H: AgentRuntimeService> Service<Request<GrpcBody>> for PodHandlers<H> {
     }
 }
 
-pub async fn serve_pod_grpc<S, T, F>(
+pub async fn serve_runtime_grpc<S, T, F>(
     listener: TcpListener,
-    service: PodGrpc<S, T>,
+    service: RuntimeGrpc<S, T>,
     stop: F,
 ) -> Result<(), tonic::transport::Error>
 where
@@ -158,7 +158,7 @@ where
         .await
 }
 
-impl<S, T> Service<Request<GrpcBody>> for PodGrpc<S, T>
+impl<S, T> Service<Request<GrpcBody>> for RuntimeGrpc<S, T>
 where
     S: Service<Request<GrpcBody>, Response = Response<GrpcBody>, Error = Infallible>
         + Clone
@@ -204,14 +204,14 @@ where
                     }
                     Ok(account) => {
                         call.caller = account;
-                        let scope = shared.pod.child();
+                        let scope = shared.root.child();
                         request.extensions_mut().insert(RequestScope {
                             spawner: scope.spawner(),
                         });
                         let task = scope.spawn(inner.call(request).in_current_span());
                         let _close = CloseOnDrop {
                             scope: Some(scope),
-                            pod: shared.pod.clone(),
+                            root: shared.root.clone(),
                         };
                         let joined = task.join().await;
                         Ok(match joined {
@@ -242,13 +242,13 @@ fn header_values<'a>(headers: &'a HeaderMap, name: &str) -> impl Iterator<Item =
 
 struct CloseOnDrop {
     scope: Option<Scope>,
-    pod: Spawner,
+    root: Spawner,
 }
 
 impl Drop for CloseOnDrop {
     fn drop(&mut self) {
         if let Some(scope) = self.scope.take() {
-            drop(self.pod.spawn(scope.close()));
+            drop(self.root.spawn(scope.close()));
         }
     }
 }
@@ -380,7 +380,7 @@ impl CallObserver {
         }
         self.finished = true;
         let elapsed = now().saturating_duration_since(self.started);
-        let method = if is_pod_method(&self.path) {
+        let method = if is_runtime_method(&self.path) {
             self.path.as_str()
         } else {
             UNKNOWN_METHOD
@@ -422,10 +422,7 @@ impl CallObserver {
                         ("component", FieldValue::Text("internal-grpc".to_owned())),
                         ("grpc.method", FieldValue::Text(self.path.clone())),
                         ("grpc.code", FieldValue::Text(code.metric_name().to_owned())),
-                        (
-                            "caller.role",
-                            FieldValue::Text(self.caller.clone()),
-                        ),
+                        ("caller.role", FieldValue::Text(self.caller.clone())),
                         ("duration.ms", FieldValue::Integer(duration_ms)),
                         ("retryable", FieldValue::Boolean(retryable)),
                         ("terminal", FieldValue::Boolean(!retryable)),
@@ -453,9 +450,9 @@ fn status_number(headers: &HeaderMap) -> i32 {
         .unwrap_or(GrpcCode::Unknown.number())
 }
 
-fn is_pod_method(path: &str) -> bool {
+fn is_runtime_method(path: &str) -> bool {
     path.strip_prefix('/')
-        .and_then(|rest| rest.strip_prefix(POD_SERVICE))
+        .and_then(|rest| rest.strip_prefix(COMMAND_SERVICE))
         .and_then(|rest| rest.strip_prefix('/'))
         .is_some_and(|method| JOB_RUNNER_METHODS.contains(&method))
 }

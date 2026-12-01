@@ -196,7 +196,6 @@ var approvedDiagnosticFields = map[string]bool{
 	"runtime.input.id":                    true,
 	"runtime.input.kind":                  true,
 	"runtime.inputs":                      true,
-	"runtime.placement.sampled_pod_uid":   true,
 	"runtime.process.freshness_ms":        true,
 	"runtime.process.id":                  true,
 	"runtime.process.phase":               true,

@@ -12,23 +12,23 @@ use tetral_runtime_kernel::{
     CommandFailure, Instant, ProcessPhase, Scope, TaskFailure, now, sleep,
 };
 use tetral_runtime_ports::token::KubernetesTokenPort;
-use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
+use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_server::agent_runtime::{PodLevel, PodPorts, StartFailure, start_pod};
 use tetral_runtime_server::config::{
     ConfigError, ConfigProblem, RuntimeConfig, bridge_method_policies,
 };
-use tetral_runtime_server::http_server::PodHttp;
+use tetral_runtime_server::http_server::RuntimeHttp;
 use tetral_runtime_server::lifecycle::LifecycleFailure;
 use tetral_runtime_server::placement::Placement;
-use tetral_runtime_server::pod::{PodLevel, PodPorts, StartFailure, start_pod};
-use tetral_runtime_server::state::{PodState, Readiness};
+use tetral_runtime_server::state::{Readiness, RuntimeState};
 use tetral_runtime_testkit::fake_bridge::{
     FakeBridge, FakeBridgeCalls, HeldCall, fake_bridge, panic_site,
 };
 use tetral_runtime_testkit::fake_proxy::FakeRoutingProxy;
 use tetral_runtime_testkit::fake_tokens::FixedTokens;
-use tetral_runtime_testkit::pod_harness::{
-    Recorded, pod_config, process_start, recorded_telemetry, shaped,
+use tetral_runtime_testkit::runtime_harness::{
+    Recorded, process_start, recorded_telemetry, runtime_harness_config, shaped,
 };
 use tetral_runtime_testkit::{TestClock, run};
 use tokio::sync::oneshot;
@@ -55,7 +55,7 @@ struct Pod {
     root: Scope,
     started: Started,
     bridge: FakeBridge,
-    state: oneshot::Receiver<(PodState, Metrics)>,
+    state: oneshot::Receiver<(RuntimeState, Metrics)>,
 }
 
 fn start(
@@ -166,7 +166,11 @@ fn a_registration_answered_unavailable_is_sent_every_100_ms_until_4900_ms_and_on
         let recorded = recorded_telemetry();
         let _installed = recorded.telemetry.install_scoped();
         let (times, end) = run(TestClock::Paused, async {
-            let mut pod = start(&recorded, Ok(pod_config(&[])), FakeRoutingProxy::ready());
+            let mut pod = start(
+                &recorded,
+                Ok(runtime_harness_config(&[])),
+                FakeRoutingProxy::ready(),
+            );
             let ended = registration_attempts(&mut pod.bridge, pod.started, code).await;
             pod.root.close().await;
             ended
@@ -201,7 +205,11 @@ fn a_held_registration_attempt_ends_the_start_at_the_one_deadline_of_the_operati
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
-        let mut pod = start(&recorded, Ok(pod_config(&[])), FakeRoutingProxy::ready());
+        let mut pod = start(
+            &recorded,
+            Ok(runtime_harness_config(&[])),
+            FakeRoutingProxy::ready(),
+        );
         let mut first = None;
         let mut held = None;
         while held.is_none() {
@@ -260,7 +268,7 @@ fn a_routing_proxy_that_never_reports_ready_ends_the_start_at_30000_ms_with_no_r
         let _installed = recorded.telemetry.install_scoped();
         run(TestClock::Paused, async {
             let began = now();
-            let config = pod_config(&[
+            let config = runtime_harness_config(&[
                 ("TETRAL_TRANSPORT_PROFILE", profile),
                 ("TETRAL_RUNTIME_POD_GRPC_PORT", port),
             ]);
@@ -285,12 +293,12 @@ fn a_routing_proxy_that_never_reports_ready_ends_the_start_at_30000_ms_with_no_r
             "component": "agent-runtime",
             "event.kind": "startup_failed",
             "kind": "startup_error",
-            "message": "runtime pod startup failed",
+            "message": "runtime startup failed",
             "startup.cause_category": "dependency_readiness",
             "startup.cause_class": "routing_proxy_not_ready",
             "error.class": "startup_error",
             "error.code": "startup_error",
-            "error.message_safe": "runtime pod startup failed",
+            "error.message_safe": "runtime startup failed",
             "error.message": "the routing proxy did not become ready before its deadline",
         }),
     ];
@@ -329,7 +337,7 @@ fn each_routing_proxy_read_has_its_own_limit_so_two_600_ms_reads_register_at_120
         let _installed = recorded.telemetry.install_scoped();
         run(TestClock::Paused, async {
             let began = now();
-            let config = pod_config(&[
+            let config = runtime_harness_config(&[
                 ("TETRAL_TRANSPORT_PROFILE", profile),
                 ("TETRAL_RUNTIME_POD_GRPC_PORT", port),
             ]);
@@ -528,7 +536,7 @@ fn a_grpc_address_in_use_ends_the_start_in_the_listener_phase_with_the_listener_
         let address = taken.local_addr().expect("the bound port has an address");
         let pod = start_on(
             &recorded,
-            Ok(pod_config(&[])),
+            Ok(runtime_harness_config(&[])),
             FakeRoutingProxy::ready(),
             address,
         );
@@ -550,7 +558,11 @@ fn a_first_report_that_bridge_rejects_as_stale_ends_the_start_with_the_code_of_t
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
-        let mut pod = start(&recorded, Ok(pod_config(&[])), FakeRoutingProxy::ready());
+        let mut pod = start(
+            &recorded,
+            Ok(runtime_harness_config(&[])),
+            FakeRoutingProxy::ready(),
+        );
         committed_registration(pod.bridge.next().await);
         let report = pod.bridge.next().await;
         assert_eq!(report.method, REPORT);
@@ -571,7 +583,7 @@ fn a_first_report_that_bridge_rejects_as_stale_ends_the_start_with_the_code_of_t
     });
 }
 
-async fn ready(http: &PodHttp) -> u16 {
+async fn ready(http: &RuntimeHttp) -> u16 {
     http.route("/ready").await.status().as_u16()
 }
 
@@ -580,11 +592,15 @@ fn reports_keep_the_pod_ready_a_10000_ms_gap_takes_it_out_and_a_stale_answer_end
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
-        let mut pod = start(&recorded, Ok(pod_config(&[])), FakeRoutingProxy::ready());
+        let mut pod = start(
+            &recorded,
+            Ok(runtime_harness_config(&[])),
+            FakeRoutingProxy::ready(),
+        );
         let (state, metrics) = (&mut pod.state)
             .await
             .expect("the level hands out the pod's state");
-        let http = PodHttp::new(
+        let http = RuntimeHttp::new(
             state,
             Placement::new(
                 std::env::temp_dir().join("tetral-pod-start-no-cgroup"),
@@ -739,11 +755,15 @@ fn a_report_answered_unavailable_is_sent_again_100_ms_later_with_the_same_reques
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
-        let mut pod = start(&recorded, Ok(pod_config(&[])), FakeRoutingProxy::ready());
+        let mut pod = start(
+            &recorded,
+            Ok(runtime_harness_config(&[])),
+            FakeRoutingProxy::ready(),
+        );
         let (state, metrics) = (&mut pod.state)
             .await
             .expect("the level hands out the pod's state");
-        let http = PodHttp::new(
+        let http = RuntimeHttp::new(
             state,
             Placement::new(
                 std::env::temp_dir().join("tetral-pod-start-no-cgroup"),
@@ -823,7 +843,7 @@ async fn cleanup_call(address: SocketAddr, token: Option<&str>) -> (Code, String
     let mut client = AgentRuntimeServiceClient::connect(format!("http://{address}"))
         .await
         .expect("the test client connects");
-    let mut request = tonic::Request::new(pod::CleanupSessionRequest::default());
+    let mut request = tonic::Request::new(agent_runtime::CleanupSessionRequest::default());
     if let Some(token) = token {
         let value: MetadataValue<_> = format!("Bearer {token}")
             .parse()
@@ -838,7 +858,7 @@ async fn cleanup_call(address: SocketAddr, token: Option<&str>) -> (Code, String
 
 async fn accept_call(
     address: SocketAddr,
-    request: pod::AcceptInputRequest,
+    request: agent_runtime::AcceptInputRequest,
 ) -> Result<&'static str, (Code, String)> {
     let mut client = AgentRuntimeServiceClient::connect(format!("http://{address}"))
         .await
@@ -848,15 +868,19 @@ async fn accept_call(
     request.metadata_mut().append("authorization", value);
     match client.accept_input(request).await {
         Ok(response) => Ok(match response.into_inner().outcome {
-            Some(pod::accept_input_response::Outcome::Accepted(_)) => "accepted",
-            Some(pod::accept_input_response::Outcome::Duplicate(_)) => "duplicate",
-            Some(pod::accept_input_response::Outcome::Rejected(_)) | None => "rejected",
+            Some(agent_runtime::accept_input_response::Outcome::Accepted(_)) => "accepted",
+            Some(agent_runtime::accept_input_response::Outcome::Duplicate(_)) => "duplicate",
+            Some(agent_runtime::accept_input_response::Outcome::Rejected(_)) | None => "rejected",
         }),
         Err(status) => Err((status.code(), status.message().to_owned())),
     }
 }
 
-fn delivery(config: &RuntimeConfig, process: &str, session: &str) -> pod::AcceptInputRequest {
+fn delivery(
+    config: &RuntimeConfig,
+    process: &str,
+    session: &str,
+) -> agent_runtime::AcceptInputRequest {
     let mut request = command_pod::input_request(
         session,
         "sthr_1",
@@ -893,7 +917,7 @@ fn calls_beside_reports(bridge: &mut FakeBridge) -> Vec<&'static str> {
 async fn delivered_with_its_load(
     pod: &mut Pod,
     address: SocketAddr,
-    request: pod::AcceptInputRequest,
+    request: agent_runtime::AcceptInputRequest,
 ) -> (&'static str, Result<&'static str, (Code, String)>) {
     let call = pod.root.spawn(accept_call(address, request));
     let load = next_command_call(&mut pod.bridge).await;
@@ -903,7 +927,7 @@ async fn delivered_with_its_load(
     (method, answer)
 }
 
-async fn readiness_becomes(state: &PodState, readiness: Readiness) {
+async fn readiness_becomes(state: &RuntimeState, readiness: Readiness) {
     tokio::time::timeout(Duration::from_secs(5), async {
         while state.readiness() != readiness {
             sleep(Duration::from_millis(5)).await;
@@ -926,7 +950,7 @@ fn an_authorized_call_is_refused_while_the_pod_is_not_fresh_and_reaches_the_hand
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
         let address = free_address();
-        let config = pod_config(&[
+        let config = runtime_harness_config(&[
             ("TETRAL_RUNTIME_REPORT_INTERVAL_MS", "1100"),
             ("TETRAL_RUNTIME_PROCESS_FRESHNESS_MS", "2000"),
         ]);
@@ -986,7 +1010,7 @@ fn an_authorized_call_is_refused_while_the_pod_is_not_fresh_and_reaches_the_hand
         let after_the_next_commit =
             delivered_with_its_load(&mut pod, address, delivery(&config, &process, "sesn_1")).await;
         pod.root.close().await;
-        let not_ready = (Code::FailedPrecondition, "runtime pod not ready".to_owned());
+        let not_ready = (Code::FailedPrecondition, "runtime not ready".to_owned());
         let invalid = (Code::InvalidArgument, "invalid internal request".to_owned());
         let first_records: Vec<(Value, Value)> = recorded
             .lines
@@ -1004,8 +1028,8 @@ fn an_authorized_call_is_refused_while_the_pod_is_not_fresh_and_reaches_the_hand
         assert_eq!(
             (before_any_commit, while_not_fresh, after_the_next_commit),
             (
-                Err((Code::FailedPrecondition, "runtime pod not ready".to_owned())),
-                Err((Code::FailedPrecondition, "runtime pod not ready".to_owned())),
+                Err((Code::FailedPrecondition, "runtime not ready".to_owned())),
+                Err((Code::FailedPrecondition, "runtime not ready".to_owned())),
                 ("LoadContext", Ok("accepted")),
             )
         );
@@ -1040,7 +1064,11 @@ fn a_registration_attempt_that_panics_writes_one_task_defect_and_the_next_attemp
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
-        let mut pod = start(&recorded, Ok(pod_config(&[])), FakeRoutingProxy::ready());
+        let mut pod = start(
+            &recorded,
+            Ok(runtime_harness_config(&[])),
+            FakeRoutingProxy::ready(),
+        );
         let first = next_call(&mut pod.bridge).await;
         let first_at = first.at;
         let _ = first.panic();
@@ -1125,7 +1153,7 @@ fn started_with_material(name: &str, reviewer: Option<&str>, certificate: &str) 
     run(TestClock::RealOnOneThread, async {
         let mut pod = start_with(
             &recorded,
-            Ok(pod_config(&[])),
+            Ok(runtime_harness_config(&[])),
             FakeRoutingProxy::ready(),
             LOCAL,
             files.tokens(),
@@ -1188,7 +1216,7 @@ fn a_pod_set_to_two_sessions_reads_its_capacity_as_two_and_refuses_a_delivery_fo
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
         let address = free_address();
-        let config = pod_config(&[("TETRAL_RUNTIME_MAX_LOCAL_SESSIONS", "2")]);
+        let config = runtime_harness_config(&[("TETRAL_RUNTIME_MAX_LOCAL_SESSIONS", "2")]);
         let mut pod = start_with(
             &recorded,
             Ok(config.clone()),
@@ -1228,8 +1256,8 @@ fn a_pod_set_to_two_sessions_reads_its_capacity_as_two_and_refuses_a_delivery_fo
         let series: Vec<&str> = page
             .lines()
             .filter(|line| {
-                line.starts_with("runtimepod_session_capacity ")
-                    || line.starts_with("runtimepod_active_sessions ")
+                line.starts_with("runtime_session_capacity ")
+                    || line.starts_with("runtime_active_sessions ")
             })
             .collect();
         assert_eq!(
@@ -1244,10 +1272,7 @@ fn a_pod_set_to_two_sessions_reads_its_capacity_as_two_and_refuses_a_delivery_fo
                     "local runtime capacity exceeded".to_owned()
                 ))),
                 vec![],
-                vec![
-                    "runtimepod_session_capacity 2",
-                    "runtimepod_active_sessions 2"
-                ],
+                vec!["runtime_session_capacity 2", "runtime_active_sessions 2"],
             )
         );
         pod.root.close().await;

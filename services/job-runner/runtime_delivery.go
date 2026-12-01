@@ -727,14 +727,14 @@ func runtimeDeliveryResultFromSendError(err error) (RuntimeDeliveryResult, error
 			Status:       RuntimeDeliveryRejected,
 			Retryable:    false,
 			ErrorKind:    "runtime_command_invalid_argument",
-			ErrorMessage: "runtime pod rejected an invalid command request",
+			ErrorMessage: "the Runtime rejected an invalid command request",
 		}, nil
 	case codes.Internal:
 		return RuntimeDeliveryResult{
 			Status:       RuntimeDeliveryRejected,
 			Retryable:    false,
 			ErrorKind:    "runtime_command_internal_invariant",
-			ErrorMessage: "runtime pod reported a terminal command invariant failure",
+			ErrorMessage: "the Runtime reported a terminal command invariant failure",
 		}, nil
 	default:
 		return RuntimeDeliveryResult{}, err

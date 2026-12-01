@@ -15,9 +15,9 @@ use crate::bridge_policy::EncodedBytes;
 use crate::failures::RuntimeFailure;
 use crate::grpc_code::GrpcCode;
 use crate::ids::{
-    BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest, PodUid,
+    BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest,
     RequestIdentity, RescheduleBudget, RuntimeInputId, RuntimeProcessId, SessionId,
-    SessionThreadId, WorkspaceId,
+    SessionThreadId, TargetRuntimeId, WorkspaceId,
 };
 use crate::machine_table::{
     MachineMessage, MachineRow, apply_machine_message, parse_machine_table,
@@ -36,8 +36,8 @@ const COMPONENT: &str = "agent-runtime";
 const MAIN_ROLE: &str = "main";
 const TASK_DEFECT: &str = "task.defect";
 const ACTIVE_SESSIONS: (&str, &str) = (
-    "runtimepod_active_sessions",
-    "Runtime Pod hot-state sessions currently resident.",
+    "runtime_active_sessions",
+    "Runtime hot-state sessions currently resident.",
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -474,18 +474,18 @@ impl SessionHandle {
 
 impl SessionRegistry {
     pub fn start<B: BridgeCalls>(
-        pod: &Spawner,
+        root: &Spawner,
         calls: B,
         metrics: &tetral_observability::Metrics,
         settings: RegistrySettings,
     ) -> SessionRegistry {
         let (messages, receiver) = bounded_queue(DEFAULT_QUEUE_BOUND);
-        let registry = Registry::new(pod, calls, metrics, messages.clone(), settings);
-        drop(pod.spawn(registry.run(receiver)));
-        drop(pod.spawn(sweep_threads(
+        let registry = Registry::new(root, calls, metrics, messages.clone(), settings);
+        drop(root.spawn(registry.run(receiver)));
+        drop(root.spawn(sweep_threads(
             messages.clone(),
             settings.thread_sweep_interval,
-            pod.signal(),
+            root.signal(),
         )));
         SessionRegistry { messages }
     }
@@ -578,7 +578,7 @@ impl SessionRegistry {
 
 struct Registry<B> {
     calls: B,
-    pod: Spawner,
+    root: Spawner,
     messages: QueueSender<RegistryMessage>,
     settings: RegistrySettings,
     active: Gauge,
@@ -592,7 +592,7 @@ struct Registry<B> {
 
 impl<B: BridgeCalls> Registry<B> {
     fn new(
-        pod: &Spawner,
+        root: &Spawner,
         calls: B,
         metrics: &tetral_observability::Metrics,
         messages: QueueSender<RegistryMessage>,
@@ -600,7 +600,7 @@ impl<B: BridgeCalls> Registry<B> {
     ) -> Registry<B> {
         Registry {
             calls,
-            pod: pod.clone(),
+            root: root.clone(),
             messages,
             settings,
             active: metrics
@@ -616,7 +616,7 @@ impl<B: BridgeCalls> Registry<B> {
     }
 
     async fn run(mut self, mut messages: QueueReceiver<RegistryMessage>) {
-        let signal = self.pod.signal();
+        let signal = self.root.signal();
         while let Ok(Some(message)) = messages.receive(&signal).await {
             self.handle(message, &signal).await;
         }
@@ -727,10 +727,10 @@ impl<B: BridgeCalls> Registry<B> {
                 for entry in self.sessions.values() {
                     if let EntryState::Resident(handle) = &entry.state {
                         let handle = handle.clone();
-                        let pod_signal = self.pod.signal();
+                        let root_signal = self.root.signal();
                         drop(
-                            self.pod
-                                .spawn(async move { handle.sweep(&pod_signal).await }),
+                            self.root
+                                .spawn(async move { handle.sweep(&root_signal).await }),
                         );
                     }
                 }
@@ -765,11 +765,11 @@ impl<B: BridgeCalls> Registry<B> {
             .or_default()
             .insert(residency);
         let registry = self.messages.clone();
-        let pod_signal = self.pod.signal();
-        drop(self.pod.spawn(async move {
+        let root_signal = self.root.signal();
+        drop(self.root.spawn(async move {
             scope.close().await;
             let drained = RegistryMessage::Drained { key, residency };
-            drop(registry.send(drained, &pod_signal, None).await);
+            drop(registry.send(drained, &root_signal, None).await);
         }));
     }
 
@@ -839,7 +839,7 @@ impl<B: BridgeCalls> Registry<B> {
     ) {
         self.next_residency += 1;
         let residency = Residency(self.next_residency);
-        let scope = self.pod.child();
+        let scope = self.root.child();
         let task = scope.spawn(load_session(
             self.calls.clone(),
             key.clone(),
@@ -847,12 +847,12 @@ impl<B: BridgeCalls> Registry<B> {
             scope.spawner(),
             self.settings,
         ));
-        drop(self.pod.spawn(watch_session(
+        drop(self.root.spawn(watch_session(
             key.clone(),
             residency,
             task,
             self.messages.clone(),
-            self.pod.signal(),
+            self.root.signal(),
         )));
         self.sessions.insert(
             key,
@@ -997,15 +997,15 @@ impl<B: BridgeCalls> Registry<B> {
 
     fn start_config(&self, handle: SessionHandle, residency: Residency, request: ConfigRequest) {
         let registry = self.messages.clone();
-        let pod_signal = self.pod.signal();
-        drop(self.pod.spawn(async move {
-            let outcome = apply_config(&handle, &request, &pod_signal).await;
+        let root_signal = self.root.signal();
+        drop(self.root.spawn(async move {
+            let outcome = apply_config(&handle, &request, &root_signal).await;
             let settled = RegistryMessage::ConfigSettled {
                 request,
                 residency,
                 outcome,
             };
-            drop(registry.send(settled, &pod_signal, None).await);
+            drop(registry.send(settled, &root_signal, None).await);
         }));
     }
 
@@ -1080,11 +1080,11 @@ impl<B: BridgeCalls> Registry<B> {
             },
         );
         let registry = self.messages.clone();
-        let pod_signal = self.pod.signal();
-        drop(self.pod.spawn(async move {
-            let answer = leave_session(handle, &request, residency, &registry, &pod_signal).await;
+        let root_signal = self.root.signal();
+        drop(self.root.spawn(async move {
+            let answer = leave_session(handle, &request, residency, &registry, &root_signal).await;
             let settled = RegistryMessage::CleanupSettled { flight, answer };
-            drop(registry.send(settled, &pod_signal, None).await);
+            drop(registry.send(settled, &root_signal, None).await);
         }));
     }
 
@@ -1734,7 +1734,7 @@ struct ScopeIds {
     thread: SessionThreadId,
     binding: BindingId,
     generation: BindingGeneration,
-    pod: PodUid,
+    runtime: TargetRuntimeId,
     process: RuntimeProcessId,
 }
 
@@ -1747,7 +1747,7 @@ impl ScopeIds {
             thread: SessionThreadId(scope.session_thread_id.clone()),
             binding: BindingId(binding.binding_id),
             generation: BindingGeneration(binding.binding_generation),
-            pod: PodUid(binding.target_runtime_id),
+            runtime: TargetRuntimeId(binding.target_runtime_id),
             process: RuntimeProcessId(binding.runtime_process_id),
         }
     }
@@ -1759,7 +1759,7 @@ impl ScopeIds {
             thread: &self.thread,
             binding: &self.binding,
             generation: &self.generation,
-            pod: &self.pod,
+            runtime: &self.runtime,
             process: &self.process,
         }
     }

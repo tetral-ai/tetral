@@ -17,15 +17,17 @@ use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server
 use tetral_runtime_kernel::{Scope, now, race, within};
 use tetral_runtime_ports::bridge_calls::GrpcBridgeCalls;
 use tetral_runtime_ports::transport::internal_channel;
-use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
+use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_server::SERVICE;
 use tetral_runtime_server::config::{ServiceAccount, bridge_method_policies};
-use tetral_runtime_server::grpc_server::{RequestScope, pod_grpc, pod_handlers, serve_pod_grpc};
+use tetral_runtime_server::grpc_server::{
+    RequestScope, runtime_grpc, runtime_handlers, serve_runtime_grpc,
+};
 use tetral_runtime_testkit::fake_tokens::FixedTokens;
 use tetral_runtime_testkit::held_server::HeldGrpcServer;
-use tetral_runtime_testkit::pod_harness::{
-    FLUSH_BUDGET, Recorded, ready_pod_state, recorded_telemetry, shaped,
+use tetral_runtime_testkit::runtime_harness::{
+    FLUSH_BUDGET, Recorded, ready_runtime_state, recorded_telemetry, shaped,
 };
 use tetral_runtime_testkit::{TestClock, run};
 use tokio::net::TcpListener;
@@ -36,7 +38,7 @@ use tonic::{Code, Status};
 
 const JOB_RUNNER: &str = "system:serviceaccount:tetral-system:job-runner";
 const AUDIENCE: &str = "tetral-internal-grpc";
-const POD_SERVICE: &str = "/tetral.agent_runtime.v1.AgentRuntimeService/";
+const COMMAND_SERVICE: &str = "/tetral.agent_runtime.v1.AgentRuntimeService/";
 const SENT_TRACE: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
 const SENT_TRACEPARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
 const PANIC_MARKER: &str = "the test's handler panics";
@@ -74,19 +76,21 @@ where
     let address = listener
         .local_addr()
         .expect("the test server's port is known");
-    let service = pod_grpc(
+    let service = runtime_grpc(
         inner,
         tokens,
         job_runner(),
-        ready_pod_state(&recorded.telemetry.metrics()),
+        ready_runtime_state(&recorded.telemetry.metrics()),
         scope.spawner(),
         SERVICE,
         &recorded.telemetry.metrics(),
     );
     let signal = scope.signal();
-    drop(scope.spawn(serve_pod_grpc(listener, service, async move {
-        let _ = race(&signal, pending::<()>()).await;
-    })));
+    drop(
+        scope.spawn(serve_runtime_grpc(listener, service, async move {
+            let _ = race(&signal, pending::<()>()).await;
+        })),
+    );
     address
 }
 
@@ -142,11 +146,11 @@ macro_rules! recording_handlers {
             $(
                 async fn $method(
                     &self,
-                    request: tonic::Request<pod::$request>,
-                ) -> Result<tonic::Response<pod::$response>, Status> {
+                    request: tonic::Request<agent_runtime::$request>,
+                ) -> Result<tonic::Response<agent_runtime::$response>, Status> {
                     self.handle(stringify!($method), request.extensions().get::<RequestScope>().cloned())
                         .await?;
-                    Ok(tonic::Response::new(pod::$response::default()))
+                    Ok(tonic::Response::new(agent_runtime::$response::default()))
                 }
             )*
         }
@@ -195,20 +199,23 @@ async fn each_method(
         (
             "RecoverThread",
             end(client
-                .recover_thread(bearer(pod::RecoverThreadRequest::default(), tokens))
+                .recover_thread(bearer(
+                    agent_runtime::RecoverThreadRequest::default(),
+                    tokens,
+                ))
                 .await),
         ),
         (
             "AcceptInput",
             end(client
-                .accept_input(bearer(pod::AcceptInputRequest::default(), tokens))
+                .accept_input(bearer(agent_runtime::AcceptInputRequest::default(), tokens))
                 .await),
         ),
         (
             "AcceptNonStartingInput",
             end(client
                 .accept_non_starting_input(bearer(
-                    pod::AcceptNonStartingInputRequest::default(),
+                    agent_runtime::AcceptNonStartingInputRequest::default(),
                     tokens,
                 ))
                 .await),
@@ -216,14 +223,17 @@ async fn each_method(
         (
             "AcceptAgentMail",
             end(client
-                .accept_agent_mail(bearer(pod::AcceptAgentMailRequest::default(), tokens))
+                .accept_agent_mail(bearer(
+                    agent_runtime::AcceptAgentMailRequest::default(),
+                    tokens,
+                ))
                 .await),
         ),
         (
             "AcceptTaskNotification",
             end(client
                 .accept_task_notification(bearer(
-                    pod::AcceptTaskNotificationRequest::default(),
+                    agent_runtime::AcceptTaskNotificationRequest::default(),
                     tokens,
                 ))
                 .await),
@@ -231,14 +241,14 @@ async fn each_method(
         (
             "Interrupt",
             end(client
-                .interrupt(bearer(pod::InterruptRequest::default(), tokens))
+                .interrupt(bearer(agent_runtime::InterruptRequest::default(), tokens))
                 .await),
         ),
         (
             "ResolveToolConfirmation",
             end(client
                 .resolve_tool_confirmation(bearer(
-                    pod::ResolveToolConfirmationRequest::default(),
+                    agent_runtime::ResolveToolConfirmationRequest::default(),
                     tokens,
                 ))
                 .await),
@@ -246,13 +256,19 @@ async fn each_method(
         (
             "ApplyRuntimeConfig",
             end(client
-                .apply_runtime_config(bearer(pod::ApplyRuntimeConfigRequest::default(), tokens))
+                .apply_runtime_config(bearer(
+                    agent_runtime::ApplyRuntimeConfigRequest::default(),
+                    tokens,
+                ))
                 .await),
         ),
         (
             "CleanupSession",
             end(client
-                .cleanup_session(bearer(pod::CleanupSessionRequest::default(), tokens))
+                .cleanup_session(bearer(
+                    agent_runtime::CleanupSessionRequest::default(),
+                    tokens,
+                ))
                 .await),
         ),
     ]
@@ -269,8 +285,8 @@ async fn unlisted_method(address: SocketAddr, token: &str) -> Result<(), (Code, 
     let path = http::uri::PathAndQuery::from_static(
         "/tetral.agent_runtime.v1.AgentRuntimeService/ResolveCustomToolResult",
     );
-    grpc.unary::<pod::CleanupSessionRequest, pod::CleanupSessionResponse, _>(
-        bearer(pod::CleanupSessionRequest::default(), &[token]),
+    grpc.unary::<agent_runtime::CleanupSessionRequest, agent_runtime::CleanupSessionResponse, _>(
+        bearer(agent_runtime::CleanupSessionRequest::default(), &[token]),
         path,
         tonic_prost::ProstCodec::default(),
     )
@@ -322,10 +338,13 @@ fn only_job_runners_service_account_reaches_a_handler_and_a_failed_review_keeps_
         for (row, tokens, sent) in rows {
             let handlers = Recording::default();
             let ran = handlers.ran.clone();
-            let address = serve(pod_handlers(handlers), tokens, &recorded, &scope).await;
+            let address = serve(runtime_handlers(handlers), tokens, &recorded, &scope).await;
             let mut client = client(address).await;
             let answer = client
-                .cleanup_session(bearer(pod::CleanupSessionRequest::default(), &sent))
+                .cleanup_session(bearer(
+                    agent_runtime::CleanupSessionRequest::default(),
+                    &sent,
+                ))
                 .await
                 .map(|_| ())
                 .map_err(|status| (status.code(), status.message().to_owned()));
@@ -334,7 +353,7 @@ fn only_job_runners_service_account_reaches_a_handler_and_a_failed_review_keeps_
         let handlers = Recording::default();
         let ran = handlers.ran.clone();
         let address = serve(
-            pod_handlers(handlers),
+            runtime_handlers(handlers),
             reviewed(JOB_RUNNER, AUDIENCE),
             &recorded,
             &scope,
@@ -495,7 +514,7 @@ fn failure_record(method: &str, code: &str, error_code: &str, message: &str) -> 
         "operation": "internal.grpc.request",
         "event.kind": "grpc_request",
         "component": "internal-grpc",
-        "grpc.method": format!("{POD_SERVICE}{method}"),
+        "grpc.method": format!("{COMMAND_SERVICE}{method}"),
         "grpc.code": code,
         "caller.service_account": "tetral-system/job-runner",
         "duration.ms": true,
@@ -524,7 +543,7 @@ fn defect_record(method: &str) -> Value {
         "operation": "internal.grpc.request",
         "event.kind": "rpc.defect",
         "component": "internal-grpc",
-        "grpc.method": format!("{POD_SERVICE}{method}"),
+        "grpc.method": format!("{COMMAND_SERVICE}{method}"),
         "trace_id": true,
         "span_id": true,
         "error.class": "defect",
@@ -539,7 +558,7 @@ fn records_of(recorded: &Recorded, method: &str) -> Vec<Value> {
     recorded.telemetry.flush_records(FLUSH_BUDGET);
     grpc_records(recorded)
         .into_iter()
-        .filter(|record| record["grpc.method"] == format!("{POD_SERVICE}{method}"))
+        .filter(|record| record["grpc.method"] == format!("{COMMAND_SERVICE}{method}"))
         .collect()
 }
 
@@ -552,7 +571,7 @@ fn a_panicking_handler_answers_internal_and_writes_one_defect_record_while_a_sec
         let scope = Scope::root();
         let (handlers, mut started, release) = scripted(None);
         let address = serve(
-            pod_handlers(handlers),
+            runtime_handlers(handlers),
             reviewed(JOB_RUNNER, AUDIENCE),
             &recorded,
             &scope,
@@ -562,7 +581,10 @@ fn a_panicking_handler_answers_internal_and_writes_one_defect_record_while_a_sec
         let mut first = client.clone();
         let in_flight = tokio::spawn(async move {
             first
-                .accept_input(bearer(pod::AcceptInputRequest::default(), &["token"]))
+                .accept_input(bearer(
+                    agent_runtime::AcceptInputRequest::default(),
+                    &["token"],
+                ))
                 .await
                 .map(|_| ())
                 .map_err(|status| status.code())
@@ -570,7 +592,10 @@ fn a_panicking_handler_answers_internal_and_writes_one_defect_record_while_a_sec
         let begun = started.recv().await;
         let panicked = client
             .clone()
-            .recover_thread(bearer(pod::RecoverThreadRequest::default(), &["token"]))
+            .recover_thread(bearer(
+                agent_runtime::RecoverThreadRequest::default(),
+                &["token"],
+            ))
             .await
             .map(|_| ())
             .map_err(|status| (status.code(), status.message().to_owned()));
@@ -587,7 +612,7 @@ fn a_panicking_handler_answers_internal_and_writes_one_defect_record_while_a_sec
             (begun, panicked, completed, records, marker_written),
             (
                 Some("accept_input"),
-                Err((Code::Internal, "runtime pod command failed".to_owned())),
+                Err((Code::Internal, "runtime command failed".to_owned())),
                 Ok(()),
                 vec![
                     defect_record("RecoverThread"),
@@ -595,7 +620,7 @@ fn a_panicking_handler_answers_internal_and_writes_one_defect_record_while_a_sec
                         "RecoverThread",
                         "Internal",
                         "internal",
-                        "runtime pod command failed"
+                        "runtime command failed"
                     )
                 ],
                 false,
@@ -612,7 +637,7 @@ fn a_call_that_its_client_cancels_ends_the_handlers_wait_as_stopped() {
         let scope = Scope::root();
         let (handlers, mut started, _release) = scripted(None);
         let address = serve(
-            pod_handlers(handlers),
+            runtime_handlers(handlers),
             reviewed(JOB_RUNNER, AUDIENCE),
             &recorded,
             &scope,
@@ -621,7 +646,10 @@ fn a_call_that_its_client_cancels_ends_the_handlers_wait_as_stopped() {
         let mut client = client(address).await;
         let call = tokio::spawn(async move {
             let _ = client
-                .interrupt(bearer(pod::InterruptRequest::default(), &["token"]))
+                .interrupt(bearer(
+                    agent_runtime::InterruptRequest::default(),
+                    &["token"],
+                ))
                 .await;
         });
         let begun = started.recv().await;
@@ -660,14 +688,14 @@ fn an_rpc_under_a_callers_traceparent_records_that_trace_and_sends_it_on_its_bri
         );
         let (handlers, _started, _release) = scripted(Some(bridge));
         let address = serve(
-            pod_handlers(handlers),
+            runtime_handlers(handlers),
             reviewed(JOB_RUNNER, AUDIENCE),
             &recorded,
             &scope,
         )
         .await;
         let mut client = client(address).await;
-        let mut request = bearer(pod::CleanupSessionRequest::default(), &["token"]);
+        let mut request = bearer(agent_runtime::CleanupSessionRequest::default(), &["token"]);
         request.metadata_mut().insert(
             "traceparent",
             SENT_TRACEPARENT.parse().expect("a traceparent is ASCII"),
@@ -687,7 +715,7 @@ fn an_rpc_under_a_callers_traceparent_records_that_trace_and_sends_it_on_its_bri
             .lines
             .records()
             .into_iter()
-            .find(|record| record["grpc.method"] == format!("{POD_SERVICE}CleanupSession"))
+            .find(|record| record["grpc.method"] == format!("{COMMAND_SERVICE}CleanupSession"))
             .expect("the call has its record");
         let sent: Vec<Vec<String>> = bridge_call
             .traceparent
@@ -734,14 +762,14 @@ fn the_pods_server_starts_a_trace_for_a_call_with_two_traceparents() {
     run(TestClock::RealOnOneThread, async {
         let scope = Scope::root();
         let address = serve(
-            pod_handlers(Recording::default()),
+            runtime_handlers(Recording::default()),
             reviewed(JOB_RUNNER, AUDIENCE),
             &recorded,
             &scope,
         )
         .await;
         let mut client = client(address).await;
-        let mut request = bearer(pod::CleanupSessionRequest::default(), &["token"]);
+        let mut request = bearer(agent_runtime::CleanupSessionRequest::default(), &["token"]);
         let sent: Vec<String> = row["traceparents"]
             .as_array()
             .map(|values| {
@@ -769,7 +797,7 @@ fn the_pods_server_starts_a_trace_for_a_call_with_two_traceparents() {
             .spans
             .spans()
             .into_iter()
-            .filter(|span| span.name == format!("{POD_SERVICE}CleanupSession"))
+            .filter(|span| span.name == format!("{COMMAND_SERVICE}CleanupSession"))
             .map(|span| {
                 let parent = span.parent_span_id.to_string();
                 json!({
@@ -822,7 +850,10 @@ fn a_status_number_that_grpc_does_not_define_is_unknown_in_the_record_the_span_a
         .await;
         let mut client = client(address).await;
         let answer = client
-            .cleanup_session(bearer(pod::CleanupSessionRequest::default(), &["token"]))
+            .cleanup_session(bearer(
+                agent_runtime::CleanupSessionRequest::default(),
+                &["token"],
+            ))
             .await
             .map(|_| ())
             .map_err(|status| status.code());
@@ -871,14 +902,14 @@ fn an_authorized_call_that_names_another_caller_in_its_metadata_is_recorded_unde
         let handlers = Recording::default();
         let ran = handlers.ran.clone();
         let address = serve(
-            pod_handlers(handlers),
+            runtime_handlers(handlers),
             reviewed(JOB_RUNNER, AUDIENCE),
             &recorded,
             &scope,
         )
         .await;
         let mut client = client(address).await;
-        let mut request = bearer(pod::CleanupSessionRequest::default(), &["token"]);
+        let mut request = bearer(agent_runtime::CleanupSessionRequest::default(), &["token"]);
         request.metadata_mut().insert(
             "caller.service_account",
             MetadataValue::from_static("tetral-system/bridge"),

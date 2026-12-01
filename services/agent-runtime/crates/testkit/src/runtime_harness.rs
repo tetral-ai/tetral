@@ -12,11 +12,11 @@ use tetral_observability::{
 use tetral_runtime_kernel::ProcessStart;
 use tetral_runtime_server::SERVICE;
 use tetral_runtime_server::config::{RuntimeConfig, SessionCount, parse_config};
-use tetral_runtime_server::state::{PodState, Readiness, pod_state};
+use tetral_runtime_server::state::{Readiness, RuntimeState, runtime_state};
 
 pub const RUNTIME_TABLE: &str = include_str!("../../../observability.json");
-pub const TEST_ENVIRONMENT: &str = "pod-test";
-pub const TEST_VERSION: &str = "pod-test-version";
+pub const TEST_ENVIRONMENT: &str = "runtime-test";
+pub const TEST_VERSION: &str = "runtime-test-version";
 pub const FLUSH_BUDGET: Duration = Duration::from_secs(5);
 
 const IDENTITY_FIELDS: [&str; 9] = [
@@ -116,7 +116,7 @@ pub fn shaped(mut record: Value) -> Value {
     record
 }
 
-pub fn pod_settings(overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
+pub fn runtime_settings(overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
     let mut values: BTreeMap<String, String> = [
         ("TETRAL_RUNTIME_POD_NAMESPACE", "tetral-system"),
         ("TETRAL_RUNTIME_POD_NAME", "agent-runtime-0"),
@@ -168,12 +168,12 @@ pub fn pod_settings(overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
     values
 }
 
-pub fn pod_config(overrides: &[(&str, &str)]) -> RuntimeConfig {
-    parse_config(&pod_settings(overrides)).expect("the test settings parse")
+pub fn runtime_harness_config(overrides: &[(&str, &str)]) -> RuntimeConfig {
+    parse_config(&runtime_settings(overrides)).expect("the test settings parse")
 }
 
-pub fn ready_pod_state(metrics: &Metrics) -> PodState {
-    let (state, owner) = pod_state(metrics, SessionCount(1));
+pub fn ready_runtime_state(metrics: &Metrics) -> RuntimeState {
+    let (state, owner) = runtime_state(metrics, SessionCount(1));
     owner.set(Readiness::Ready);
     state
 }

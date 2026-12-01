@@ -537,7 +537,7 @@ pub struct CleanupSessionRejected {
 #[repr(i32)]
 pub enum RecoverThreadFailure {
     Unspecified = 0,
-    SelectedPodMismatch = 1,
+    SelectedRuntimeMismatch = 1,
     BindingMismatch = 2,
     IdentityConflict = 3,
     ContextLoadFailed = 4,
@@ -550,7 +550,7 @@ impl RecoverThreadFailure {
     pub fn as_str_name(&self) -> &'static str {
         match self {
             Self::Unspecified => "RECOVER_THREAD_FAILURE_UNSPECIFIED",
-            Self::SelectedPodMismatch => "RECOVER_THREAD_FAILURE_SELECTED_POD_MISMATCH",
+            Self::SelectedRuntimeMismatch => "RECOVER_THREAD_FAILURE_SELECTED_RUNTIME_MISMATCH",
             Self::BindingMismatch => "RECOVER_THREAD_FAILURE_BINDING_MISMATCH",
             Self::IdentityConflict => "RECOVER_THREAD_FAILURE_IDENTITY_CONFLICT",
             Self::ContextLoadFailed => "RECOVER_THREAD_FAILURE_CONTEXT_LOAD_FAILED",
@@ -560,7 +560,7 @@ impl RecoverThreadFailure {
     pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
         match value {
             "RECOVER_THREAD_FAILURE_UNSPECIFIED" => Some(Self::Unspecified),
-            "RECOVER_THREAD_FAILURE_SELECTED_POD_MISMATCH" => Some(Self::SelectedPodMismatch),
+            "RECOVER_THREAD_FAILURE_SELECTED_RUNTIME_MISMATCH" => Some(Self::SelectedRuntimeMismatch),
             "RECOVER_THREAD_FAILURE_BINDING_MISMATCH" => Some(Self::BindingMismatch),
             "RECOVER_THREAD_FAILURE_IDENTITY_CONFLICT" => Some(Self::IdentityConflict),
             "RECOVER_THREAD_FAILURE_CONTEXT_LOAD_FAILED" => Some(Self::ContextLoadFailed),
@@ -601,7 +601,7 @@ impl AcceptInputRejectionReason {
 #[repr(i32)]
 pub enum AcceptInputFailure {
     Unspecified = 0,
-    SelectedPodMismatch = 1,
+    SelectedRuntimeMismatch = 1,
     BindingMismatch = 2,
     IdentityConflict = 3,
     ContextLoadFailed = 4,
@@ -616,7 +616,7 @@ impl AcceptInputFailure {
     pub fn as_str_name(&self) -> &'static str {
         match self {
             Self::Unspecified => "ACCEPT_INPUT_FAILURE_UNSPECIFIED",
-            Self::SelectedPodMismatch => "ACCEPT_INPUT_FAILURE_SELECTED_POD_MISMATCH",
+            Self::SelectedRuntimeMismatch => "ACCEPT_INPUT_FAILURE_SELECTED_RUNTIME_MISMATCH",
             Self::BindingMismatch => "ACCEPT_INPUT_FAILURE_BINDING_MISMATCH",
             Self::IdentityConflict => "ACCEPT_INPUT_FAILURE_IDENTITY_CONFLICT",
             Self::ContextLoadFailed => "ACCEPT_INPUT_FAILURE_CONTEXT_LOAD_FAILED",
@@ -628,7 +628,7 @@ impl AcceptInputFailure {
     pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
         match value {
             "ACCEPT_INPUT_FAILURE_UNSPECIFIED" => Some(Self::Unspecified),
-            "ACCEPT_INPUT_FAILURE_SELECTED_POD_MISMATCH" => Some(Self::SelectedPodMismatch),
+            "ACCEPT_INPUT_FAILURE_SELECTED_RUNTIME_MISMATCH" => Some(Self::SelectedRuntimeMismatch),
             "ACCEPT_INPUT_FAILURE_BINDING_MISMATCH" => Some(Self::BindingMismatch),
             "ACCEPT_INPUT_FAILURE_IDENTITY_CONFLICT" => Some(Self::IdentityConflict),
             "ACCEPT_INPUT_FAILURE_CONTEXT_LOAD_FAILED" => Some(Self::ContextLoadFailed),
@@ -642,7 +642,7 @@ impl AcceptInputFailure {
 #[repr(i32)]
 pub enum AcceptAgentMailFailure {
     Unspecified = 0,
-    SelectedPodMismatch = 1,
+    SelectedRuntimeMismatch = 1,
     BindingMismatch = 2,
     IdentityConflict = 3,
     TargetNotReceivable = 4,
@@ -657,7 +657,7 @@ impl AcceptAgentMailFailure {
     pub fn as_str_name(&self) -> &'static str {
         match self {
             Self::Unspecified => "ACCEPT_AGENT_MAIL_FAILURE_UNSPECIFIED",
-            Self::SelectedPodMismatch => "ACCEPT_AGENT_MAIL_FAILURE_SELECTED_POD_MISMATCH",
+            Self::SelectedRuntimeMismatch => "ACCEPT_AGENT_MAIL_FAILURE_SELECTED_RUNTIME_MISMATCH",
             Self::BindingMismatch => "ACCEPT_AGENT_MAIL_FAILURE_BINDING_MISMATCH",
             Self::IdentityConflict => "ACCEPT_AGENT_MAIL_FAILURE_IDENTITY_CONFLICT",
             Self::TargetNotReceivable => "ACCEPT_AGENT_MAIL_FAILURE_TARGET_NOT_RECEIVABLE",
@@ -669,7 +669,7 @@ impl AcceptAgentMailFailure {
     pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
         match value {
             "ACCEPT_AGENT_MAIL_FAILURE_UNSPECIFIED" => Some(Self::Unspecified),
-            "ACCEPT_AGENT_MAIL_FAILURE_SELECTED_POD_MISMATCH" => Some(Self::SelectedPodMismatch),
+            "ACCEPT_AGENT_MAIL_FAILURE_SELECTED_RUNTIME_MISMATCH" => Some(Self::SelectedRuntimeMismatch),
             "ACCEPT_AGENT_MAIL_FAILURE_BINDING_MISMATCH" => Some(Self::BindingMismatch),
             "ACCEPT_AGENT_MAIL_FAILURE_IDENTITY_CONFLICT" => Some(Self::IdentityConflict),
             "ACCEPT_AGENT_MAIL_FAILURE_TARGET_NOT_RECEIVABLE" => Some(Self::TargetNotReceivable),
@@ -683,7 +683,7 @@ impl AcceptAgentMailFailure {
 #[repr(i32)]
 pub enum AcceptTaskNotificationFailure {
     Unspecified = 0,
-    SelectedPodMismatch = 1,
+    SelectedRuntimeMismatch = 1,
     BindingMismatch = 2,
     IdentityConflict = 3,
     ControlBusy = 4,
@@ -699,7 +699,7 @@ impl AcceptTaskNotificationFailure {
     pub fn as_str_name(&self) -> &'static str {
         match self {
             Self::Unspecified => "ACCEPT_TASK_NOTIFICATION_FAILURE_UNSPECIFIED",
-            Self::SelectedPodMismatch => "ACCEPT_TASK_NOTIFICATION_FAILURE_SELECTED_POD_MISMATCH",
+            Self::SelectedRuntimeMismatch => "ACCEPT_TASK_NOTIFICATION_FAILURE_SELECTED_RUNTIME_MISMATCH",
             Self::BindingMismatch => "ACCEPT_TASK_NOTIFICATION_FAILURE_BINDING_MISMATCH",
             Self::IdentityConflict => "ACCEPT_TASK_NOTIFICATION_FAILURE_IDENTITY_CONFLICT",
             Self::ControlBusy => "ACCEPT_TASK_NOTIFICATION_FAILURE_CONTROL_BUSY",
@@ -712,7 +712,7 @@ impl AcceptTaskNotificationFailure {
     pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
         match value {
             "ACCEPT_TASK_NOTIFICATION_FAILURE_UNSPECIFIED" => Some(Self::Unspecified),
-            "ACCEPT_TASK_NOTIFICATION_FAILURE_SELECTED_POD_MISMATCH" => Some(Self::SelectedPodMismatch),
+            "ACCEPT_TASK_NOTIFICATION_FAILURE_SELECTED_RUNTIME_MISMATCH" => Some(Self::SelectedRuntimeMismatch),
             "ACCEPT_TASK_NOTIFICATION_FAILURE_BINDING_MISMATCH" => Some(Self::BindingMismatch),
             "ACCEPT_TASK_NOTIFICATION_FAILURE_IDENTITY_CONFLICT" => Some(Self::IdentityConflict),
             "ACCEPT_TASK_NOTIFICATION_FAILURE_CONTROL_BUSY" => Some(Self::ControlBusy),
@@ -727,7 +727,7 @@ impl AcceptTaskNotificationFailure {
 #[repr(i32)]
 pub enum AcceptNonStartingInputFailure {
     Unspecified = 0,
-    SelectedPodMismatch = 1,
+    SelectedRuntimeMismatch = 1,
     BindingMismatch = 2,
     IdentityConflict = 3,
     ControlBusy = 4,
@@ -742,7 +742,7 @@ impl AcceptNonStartingInputFailure {
     pub fn as_str_name(&self) -> &'static str {
         match self {
             Self::Unspecified => "ACCEPT_NON_STARTING_INPUT_FAILURE_UNSPECIFIED",
-            Self::SelectedPodMismatch => "ACCEPT_NON_STARTING_INPUT_FAILURE_SELECTED_POD_MISMATCH",
+            Self::SelectedRuntimeMismatch => "ACCEPT_NON_STARTING_INPUT_FAILURE_SELECTED_RUNTIME_MISMATCH",
             Self::BindingMismatch => "ACCEPT_NON_STARTING_INPUT_FAILURE_BINDING_MISMATCH",
             Self::IdentityConflict => "ACCEPT_NON_STARTING_INPUT_FAILURE_IDENTITY_CONFLICT",
             Self::ControlBusy => "ACCEPT_NON_STARTING_INPUT_FAILURE_CONTROL_BUSY",
@@ -754,7 +754,7 @@ impl AcceptNonStartingInputFailure {
     pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
         match value {
             "ACCEPT_NON_STARTING_INPUT_FAILURE_UNSPECIFIED" => Some(Self::Unspecified),
-            "ACCEPT_NON_STARTING_INPUT_FAILURE_SELECTED_POD_MISMATCH" => Some(Self::SelectedPodMismatch),
+            "ACCEPT_NON_STARTING_INPUT_FAILURE_SELECTED_RUNTIME_MISMATCH" => Some(Self::SelectedRuntimeMismatch),
             "ACCEPT_NON_STARTING_INPUT_FAILURE_BINDING_MISMATCH" => Some(Self::BindingMismatch),
             "ACCEPT_NON_STARTING_INPUT_FAILURE_IDENTITY_CONFLICT" => Some(Self::IdentityConflict),
             "ACCEPT_NON_STARTING_INPUT_FAILURE_CONTROL_BUSY" => Some(Self::ControlBusy),
@@ -797,7 +797,7 @@ impl InterruptOrigin {
 #[repr(i32)]
 pub enum InterruptFailure {
     Unspecified = 0,
-    SelectedPodMismatch = 1,
+    SelectedRuntimeMismatch = 1,
     BindingMismatch = 2,
     IdentityConflict = 3,
     ControlBusy = 4,
@@ -813,7 +813,7 @@ impl InterruptFailure {
     pub fn as_str_name(&self) -> &'static str {
         match self {
             Self::Unspecified => "INTERRUPT_FAILURE_UNSPECIFIED",
-            Self::SelectedPodMismatch => "INTERRUPT_FAILURE_SELECTED_POD_MISMATCH",
+            Self::SelectedRuntimeMismatch => "INTERRUPT_FAILURE_SELECTED_RUNTIME_MISMATCH",
             Self::BindingMismatch => "INTERRUPT_FAILURE_BINDING_MISMATCH",
             Self::IdentityConflict => "INTERRUPT_FAILURE_IDENTITY_CONFLICT",
             Self::ControlBusy => "INTERRUPT_FAILURE_CONTROL_BUSY",
@@ -826,7 +826,7 @@ impl InterruptFailure {
     pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
         match value {
             "INTERRUPT_FAILURE_UNSPECIFIED" => Some(Self::Unspecified),
-            "INTERRUPT_FAILURE_SELECTED_POD_MISMATCH" => Some(Self::SelectedPodMismatch),
+            "INTERRUPT_FAILURE_SELECTED_RUNTIME_MISMATCH" => Some(Self::SelectedRuntimeMismatch),
             "INTERRUPT_FAILURE_BINDING_MISMATCH" => Some(Self::BindingMismatch),
             "INTERRUPT_FAILURE_IDENTITY_CONFLICT" => Some(Self::IdentityConflict),
             "INTERRUPT_FAILURE_CONTROL_BUSY" => Some(Self::ControlBusy),
@@ -870,7 +870,7 @@ impl ToolConfirmationDecision {
 #[repr(i32)]
 pub enum ResolveToolConfirmationFailure {
     Unspecified = 0,
-    SelectedPodMismatch = 1,
+    SelectedRuntimeMismatch = 1,
     BindingMismatch = 2,
     IdentityConflict = 3,
     ControlConflict = 4,
@@ -887,7 +887,7 @@ impl ResolveToolConfirmationFailure {
     pub fn as_str_name(&self) -> &'static str {
         match self {
             Self::Unspecified => "RESOLVE_TOOL_CONFIRMATION_FAILURE_UNSPECIFIED",
-            Self::SelectedPodMismatch => "RESOLVE_TOOL_CONFIRMATION_FAILURE_SELECTED_POD_MISMATCH",
+            Self::SelectedRuntimeMismatch => "RESOLVE_TOOL_CONFIRMATION_FAILURE_SELECTED_RUNTIME_MISMATCH",
             Self::BindingMismatch => "RESOLVE_TOOL_CONFIRMATION_FAILURE_BINDING_MISMATCH",
             Self::IdentityConflict => "RESOLVE_TOOL_CONFIRMATION_FAILURE_IDENTITY_CONFLICT",
             Self::ControlConflict => "RESOLVE_TOOL_CONFIRMATION_FAILURE_CONTROL_CONFLICT",
@@ -901,7 +901,7 @@ impl ResolveToolConfirmationFailure {
     pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
         match value {
             "RESOLVE_TOOL_CONFIRMATION_FAILURE_UNSPECIFIED" => Some(Self::Unspecified),
-            "RESOLVE_TOOL_CONFIRMATION_FAILURE_SELECTED_POD_MISMATCH" => Some(Self::SelectedPodMismatch),
+            "RESOLVE_TOOL_CONFIRMATION_FAILURE_SELECTED_RUNTIME_MISMATCH" => Some(Self::SelectedRuntimeMismatch),
             "RESOLVE_TOOL_CONFIRMATION_FAILURE_BINDING_MISMATCH" => Some(Self::BindingMismatch),
             "RESOLVE_TOOL_CONFIRMATION_FAILURE_IDENTITY_CONFLICT" => Some(Self::IdentityConflict),
             "RESOLVE_TOOL_CONFIRMATION_FAILURE_CONTROL_CONFLICT" => Some(Self::ControlConflict),
@@ -917,7 +917,7 @@ impl ResolveToolConfirmationFailure {
 #[repr(i32)]
 pub enum ApplyRuntimeConfigFailure {
     Unspecified = 0,
-    SelectedPodMismatch = 1,
+    SelectedRuntimeMismatch = 1,
     BindingMismatch = 2,
     IdentityConflict = 3,
     ControlBusy = 4,
@@ -933,7 +933,7 @@ impl ApplyRuntimeConfigFailure {
     pub fn as_str_name(&self) -> &'static str {
         match self {
             Self::Unspecified => "APPLY_RUNTIME_CONFIG_FAILURE_UNSPECIFIED",
-            Self::SelectedPodMismatch => "APPLY_RUNTIME_CONFIG_FAILURE_SELECTED_POD_MISMATCH",
+            Self::SelectedRuntimeMismatch => "APPLY_RUNTIME_CONFIG_FAILURE_SELECTED_RUNTIME_MISMATCH",
             Self::BindingMismatch => "APPLY_RUNTIME_CONFIG_FAILURE_BINDING_MISMATCH",
             Self::IdentityConflict => "APPLY_RUNTIME_CONFIG_FAILURE_IDENTITY_CONFLICT",
             Self::ControlBusy => "APPLY_RUNTIME_CONFIG_FAILURE_CONTROL_BUSY",
@@ -946,7 +946,7 @@ impl ApplyRuntimeConfigFailure {
     pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
         match value {
             "APPLY_RUNTIME_CONFIG_FAILURE_UNSPECIFIED" => Some(Self::Unspecified),
-            "APPLY_RUNTIME_CONFIG_FAILURE_SELECTED_POD_MISMATCH" => Some(Self::SelectedPodMismatch),
+            "APPLY_RUNTIME_CONFIG_FAILURE_SELECTED_RUNTIME_MISMATCH" => Some(Self::SelectedRuntimeMismatch),
             "APPLY_RUNTIME_CONFIG_FAILURE_BINDING_MISMATCH" => Some(Self::BindingMismatch),
             "APPLY_RUNTIME_CONFIG_FAILURE_IDENTITY_CONFLICT" => Some(Self::IdentityConflict),
             "APPLY_RUNTIME_CONFIG_FAILURE_CONTROL_BUSY" => Some(Self::ControlBusy),
@@ -990,7 +990,7 @@ impl CleanupSessionReason {
 #[repr(i32)]
 pub enum CleanupSessionFailure {
     Unspecified = 0,
-    SelectedPodMismatch = 1,
+    SelectedRuntimeMismatch = 1,
     BindingMismatch = 2,
     SessionBusy = 3,
     CleanupFailed = 4,
@@ -1003,7 +1003,7 @@ impl CleanupSessionFailure {
     pub fn as_str_name(&self) -> &'static str {
         match self {
             Self::Unspecified => "CLEANUP_SESSION_FAILURE_UNSPECIFIED",
-            Self::SelectedPodMismatch => "CLEANUP_SESSION_FAILURE_SELECTED_POD_MISMATCH",
+            Self::SelectedRuntimeMismatch => "CLEANUP_SESSION_FAILURE_SELECTED_RUNTIME_MISMATCH",
             Self::BindingMismatch => "CLEANUP_SESSION_FAILURE_BINDING_MISMATCH",
             Self::SessionBusy => "CLEANUP_SESSION_FAILURE_SESSION_BUSY",
             Self::CleanupFailed => "CLEANUP_SESSION_FAILURE_CLEANUP_FAILED",
@@ -1013,7 +1013,7 @@ impl CleanupSessionFailure {
     pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
         match value {
             "CLEANUP_SESSION_FAILURE_UNSPECIFIED" => Some(Self::Unspecified),
-            "CLEANUP_SESSION_FAILURE_SELECTED_POD_MISMATCH" => Some(Self::SelectedPodMismatch),
+            "CLEANUP_SESSION_FAILURE_SELECTED_RUNTIME_MISMATCH" => Some(Self::SelectedRuntimeMismatch),
             "CLEANUP_SESSION_FAILURE_BINDING_MISMATCH" => Some(Self::BindingMismatch),
             "CLEANUP_SESSION_FAILURE_SESSION_BUSY" => Some(Self::SessionBusy),
             "CLEANUP_SESSION_FAILURE_CLEANUP_FAILED" => Some(Self::CleanupFailed),

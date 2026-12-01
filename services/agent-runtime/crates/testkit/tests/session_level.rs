@@ -9,9 +9,9 @@ use tetral_runtime_core::machine_table::{
 use tetral_runtime_core::session::{RetryBudgets, SessionGone, SessionHandle};
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
-use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
+use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_testkit::fake_bridge::panic_site;
-use tetral_runtime_testkit::pod_harness::recorded_telemetry;
+use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::vectors::{read_vector, vector_files};
 use tetral_runtime_testkit::{TestClock, run};
 
@@ -120,7 +120,7 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
                 Ok(false),
                 true,
                 None,
-                "runtimepod_active_sessions 3".to_owned()
+                "runtime_active_sessions 3".to_owned()
             ),
         );
 
@@ -166,7 +166,7 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
                 t_update,
             ),
             (
-                cleanup_rejected(pod::CleanupSessionFailure::BindingMismatch, true),
+                cleanup_rejected(agent_runtime::CleanupSessionFailure::BindingMismatch, true),
                 completed(),
                 cleanup_duplicate(),
                 no_residency(),
@@ -185,9 +185,9 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
                 t_after_update,
             ),
             (
-                "runtimepod_active_sessions 3".to_owned(),
+                "runtime_active_sessions 3".to_owned(),
                 REGISTRY_TASKS + 3 * TASKS_OF_A_RESIDENT_SESSION,
-                "runtimepod_active_sessions 2".to_owned(),
+                "runtime_active_sessions 2".to_owned(),
                 REGISTRY_TASKS + 2 * TASKS_OF_A_RESIDENT_SESSION,
                 (
                     Err(SessionGone),
@@ -250,7 +250,10 @@ fn each_delivery_of_a_config_is_answered_by_the_cell_of_its_session() {
             answers,
             (
                 config_duplicate(),
-                config_rejected(pod::ApplyRuntimeConfigFailure::IdentityConflict, false),
+                config_rejected(
+                    agent_runtime::ApplyRuntimeConfigFailure::IdentityConflict,
+                    false
+                ),
                 config_duplicate(),
                 config_duplicate(),
                 applied(),
@@ -302,7 +305,10 @@ fn a_hot_update_that_does_not_parse_is_refused_for_good_and_leaves_the_installed
                 config_records(&recorded)
             ),
             (
-                config_rejected(pod::ApplyRuntimeConfigFailure::ConfigInvalid, false),
+                config_rejected(
+                    agent_runtime::ApplyRuntimeConfigFailure::ConfigInvalid,
+                    false
+                ),
                 Ok(resident_values(&installed, &table, budgets(3, 2))),
                 vec![json!({
                     "event": "config.parse_failed",
@@ -354,7 +360,10 @@ fn a_hot_update_of_a_generation_not_above_the_installed_one_is_a_duplicate_witho
             (
                 config_duplicate(),
                 Vec::new(),
-                config_rejected(pod::ApplyRuntimeConfigFailure::ConfigInvalid, false),
+                config_rejected(
+                    agent_runtime::ApplyRuntimeConfigFailure::ConfigInvalid,
+                    false
+                ),
                 Ok(resident_values(&installed, &table, budgets(3, 2))),
                 vec![json!({
                     "event": "config.parse_failed",
@@ -406,7 +415,10 @@ fn a_stale_generation_is_held_in_the_memo_so_that_other_content_of_it_is_an_iden
                 (
                     config_duplicate(),
                     config_duplicate(),
-                    config_rejected(pod::ApplyRuntimeConfigFailure::IdentityConflict, false),
+                    config_rejected(
+                        agent_runtime::ApplyRuntimeConfigFailure::IdentityConflict,
+                        false
+                    ),
                     Ok(resident_values(&installed, &table, budgets(3, 2))),
                 ),
                 vec![json!({
@@ -491,7 +503,7 @@ fn a_panic_in_the_load_of_a_session_is_recorded_once_and_the_session_loads_again
         assert_eq!(
             (resident_count, config_records(&recorded)),
             (
-                "runtimepod_active_sessions 3".to_owned(),
+                "runtime_active_sessions 3".to_owned(),
                 vec![
                     json!({
                         "event": "task.defect",
@@ -568,7 +580,7 @@ macro_rules! thread_scoped {
             clippy::needless_update,
             reason = "some requests hold no field beyond the scope and the fields given"
         )]
-        let request = pod::$request {
+        let request = agent_runtime::$request {
             workspace_id: WORKSPACE.to_owned(),
             session_id: "sesn_unserved".to_owned(),
             session_thread_id: "sthr_unserved".to_owned(),
@@ -577,7 +589,7 @@ macro_rules! thread_scoped {
             target_runtime_id: POD_UID.to_owned(),
             runtime_process_id: PROCESS.to_owned(),
             $($field: $value,)*
-            ..pod::$request::default()
+            ..agent_runtime::$request::default()
         };
         request
     }};
@@ -596,9 +608,9 @@ fn lease() -> (String, String, String, String) {
     )
 }
 
-fn recovery_lease() -> Option<pod::RecoveryLeaseRef> {
+fn recovery_lease() -> Option<agent_runtime::RecoveryLeaseRef> {
     let (job_id, lease_token, partition_key, dedupe_key) = lease();
-    Some(pod::RecoveryLeaseRef {
+    Some(agent_runtime::RecoveryLeaseRef {
         job_id,
         lease_token,
         partition_key,
@@ -606,9 +618,9 @@ fn recovery_lease() -> Option<pod::RecoveryLeaseRef> {
     })
 }
 
-fn interrupt_lease() -> Option<pod::InterruptLeaseRef> {
+fn interrupt_lease() -> Option<agent_runtime::InterruptLeaseRef> {
     let (job_id, lease_token, partition_key, dedupe_key) = lease();
-    Some(pod::InterruptLeaseRef {
+    Some(agent_runtime::InterruptLeaseRef {
         job_id,
         lease_token,
         partition_key,
@@ -652,7 +664,7 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
                 |commands, request| async move { commands.accept_task_notification(request).await },
             )
         };
-        let interrupt = |origin: pod::InterruptOrigin| {
+        let interrupt = |origin: agent_runtime::InterruptOrigin| {
             pod.served(
                 thread_scoped!(InterruptRequest {
                     runtime_input_id: "rin_1".to_owned(),
@@ -667,7 +679,7 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
                 thread_scoped!(ResolveToolConfirmationRequest {
                     runtime_input_id: "rin_1".to_owned(),
                     tool_use_event_id: tool_use.to_owned(),
-                    decision: pod::ToolConfirmationDecision::Deny as i32,
+                    decision: agent_runtime::ToolConfirmationDecision::Deny as i32,
                     deny_message: Some(String::new()),
                 }),
                 |commands, request| async move { commands.resolve_tool_confirmation(request).await },
@@ -685,8 +697,16 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
             status_of(mail("").answer().await),
             status_of(notification("{}").answer().await),
             status_of(notification("").answer().await),
-            status_of(interrupt(pod::InterruptOrigin::User).answer().await),
-            status_of(interrupt(pod::InterruptOrigin::Unspecified).answer().await),
+            status_of(
+                interrupt(agent_runtime::InterruptOrigin::User)
+                    .answer()
+                    .await,
+            ),
+            status_of(
+                interrupt(agent_runtime::InterruptOrigin::Unspecified)
+                    .answer()
+                    .await,
+            ),
             status_of(confirmation("evt_tool").answer().await),
             status_of(confirmation("").answer().await),
         ];

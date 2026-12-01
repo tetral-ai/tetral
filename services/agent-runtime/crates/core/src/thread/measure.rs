@@ -3,8 +3,8 @@ use serde_json::{Map, Value};
 
 use crate::bridge_policy::EncodedBytes;
 use crate::ids::{
-    BindingGeneration, BindingId, PodUid, RuntimeInputId, RuntimeProcessId, SessionId,
-    SessionThreadId, WorkspaceId,
+    BindingGeneration, BindingId, RuntimeInputId, RuntimeProcessId, SessionId, SessionThreadId,
+    TargetRuntimeId, WorkspaceId,
 };
 
 const WIDEST_INPUT_ORDER: u64 = (1 << 53) - 1;
@@ -17,7 +17,7 @@ pub struct LoadScope<'a> {
     pub thread: &'a SessionThreadId,
     pub binding: &'a BindingId,
     pub generation: &'a BindingGeneration,
-    pub pod: &'a PodUid,
+    pub runtime: &'a TargetRuntimeId,
     pub process: &'a RuntimeProcessId,
 }
 
@@ -38,7 +38,7 @@ pub fn widest_message_command_bytes(
         + string_field(scope.thread.0.len())
         + string_field(scope.binding.0.len())
         + varint_field(u64::try_from(scope.generation.0).unwrap_or(u64::MAX))
-        + string_field(scope.pod.0.len())
+        + string_field(scope.runtime.0.len())
         + string_field(input.0.len())
         + varint_field(WIDEST_INPUT_ORDER)
         + 1

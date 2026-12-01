@@ -24,7 +24,7 @@ use tetral_runtime_server::config::bridge_method_policies;
 use tetral_runtime_testkit::fake_bridge::{
     CallEnd, FakeBridge, FakeBridgeCalls, HeldCall, fake_bridge, panic_site,
 };
-use tetral_runtime_testkit::pod_harness::{recorded_telemetry, shaped};
+use tetral_runtime_testkit::runtime_harness::{recorded_telemetry, shaped};
 use tetral_runtime_testkit::{TestClock, run};
 
 const WRITE_ID: &str = "write-0001";

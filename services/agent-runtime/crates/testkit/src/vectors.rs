@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use ring::digest::{SHA256, digest};
 use serde_json::{Map, Value};
-use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
+use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 
 pub fn testdata() -> PathBuf {
@@ -402,19 +402,19 @@ pub fn input_content_page(value: &Value) -> bridge::InputContentPage {
     page
 }
 
-pub fn accept_input_request(value: &Value) -> pod::AcceptInputRequest {
+pub fn accept_input_request(value: &Value) -> agent_runtime::AcceptInputRequest {
     let mut fields = Fields::of(object(value));
     let messages = fields.optional_string("messages_json");
     let rejection = fields.message("rejection", |value| {
         let mut fields = Fields::of(object(value));
         let reason = fields
             .optional_string("reason")
-            .and_then(|name| pod::AcceptInputRejectionReason::from_str_name(&name))
+            .and_then(|name| agent_runtime::AcceptInputRejectionReason::from_str_name(&name))
             .map_or(0, |reason| reason as i32);
         fields.done();
-        pod::AcceptInputRejection { reason }
+        agent_runtime::AcceptInputRejection { reason }
     });
-    let request = pod::AcceptInputRequest {
+    let request = agent_runtime::AcceptInputRequest {
         workspace_id: fields.string("workspace_id"),
         session_id: fields.string("session_id"),
         session_thread_id: fields.string("session_thread_id"),
@@ -424,12 +424,12 @@ pub fn accept_input_request(value: &Value) -> pod::AcceptInputRequest {
         runtime_input_id: fields.string("runtime_input_id"),
         input_order: fields.integer("input_order"),
         content: match (messages, rejection) {
-            (Some(messages), None) => {
-                Some(pod::accept_input_request::Content::MessagesJson(messages))
-            }
-            (None, Some(rejection)) => {
-                Some(pod::accept_input_request::Content::Rejection(rejection))
-            }
+            (Some(messages), None) => Some(
+                agent_runtime::accept_input_request::Content::MessagesJson(messages),
+            ),
+            (None, Some(rejection)) => Some(
+                agent_runtime::accept_input_request::Content::Rejection(rejection),
+            ),
             (None, None) => None,
             (Some(_), Some(_)) => panic!("a command holds messages or a rejection, not both"),
         },

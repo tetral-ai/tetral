@@ -671,7 +671,7 @@
           "message_safe": "runtime command rejected",
           "cause": true
         },
-        "selected_pod_mismatch": {
+        "selected_runtime_mismatch": {
           "class": "runtime_command_rejected",
           "message_safe": "runtime command rejected",
           "cause": true
@@ -1024,7 +1024,7 @@
       "errors": {
         "shutdown_active_run_settlement_failed": {
           "class": "shutdown_error",
-          "message_safe": "runtime pod shutdown active-run settlement failed",
+          "message_safe": "runtime shutdown active-run settlement failed",
           "cause": true
         }
       },
@@ -1047,7 +1047,7 @@
       "errors": {
         "shutdown_drain_timeout": {
           "class": "shutdown_error",
-          "message_safe": "runtime pod shutdown drain timed out",
+          "message_safe": "runtime shutdown drain timed out",
           "cause": true
         }
       },
@@ -1075,7 +1075,7 @@
         },
         "startup_error": {
           "class": "startup_error",
-          "message_safe": "runtime pod startup failed",
+          "message_safe": "runtime startup failed",
           "cause": true
         }
       },
@@ -1172,32 +1172,32 @@
       "labels": {},
       "type": "gauge"
     },
-    "runtimepod_accepting_commands": {
+    "runtime_accepting_commands": {
       "audience": "operators",
       "labels": {},
       "type": "gauge"
     },
-    "runtimepod_active_fibers": {
+    "runtime_active_fibers": {
       "audience": "operators",
       "labels": {},
       "type": "gauge"
     },
-    "runtimepod_active_sessions": {
+    "runtime_active_sessions": {
       "audience": "operators",
       "labels": {},
       "type": "gauge"
     },
-    "runtimepod_active_threads": {
+    "runtime_active_threads": {
       "audience": "operators",
       "labels": {},
       "type": "gauge"
     },
-    "runtimepod_active_tool_fibers": {
+    "runtime_active_tool_fibers": {
       "audience": "operators",
       "labels": {},
       "type": "gauge"
     },
-    "runtimepod_approval_wait_outstanding": {
+    "runtime_approval_wait_outstanding": {
       "audience": "operators",
       "labels": {
         "approval_source": [
@@ -1212,22 +1212,7 @@
       },
       "type": "gauge"
     },
-    "runtimepod_approval_wait_started_total": {
-      "audience": "operators",
-      "labels": {
-        "approval_source": [
-          "auto_reviewer",
-          "user"
-        ],
-        "request_kind": [
-          "agent_provider_request",
-          "approval_reviewer",
-          "compaction_summary"
-        ]
-      },
-      "type": "counter"
-    },
-    "runtimepod_approval_wait_unavailable_total": {
+    "runtime_approval_wait_started_total": {
       "audience": "operators",
       "labels": {
         "approval_source": [
@@ -1242,7 +1227,22 @@
       },
       "type": "counter"
     },
-    "runtimepod_cleanup_command_outcomes_total": {
+    "runtime_approval_wait_unavailable_total": {
+      "audience": "operators",
+      "labels": {
+        "approval_source": [
+          "auto_reviewer",
+          "user"
+        ],
+        "request_kind": [
+          "agent_provider_request",
+          "approval_reviewer",
+          "compaction_summary"
+        ]
+      },
+      "type": "counter"
+    },
+    "runtime_cleanup_command_outcomes_total": {
       "audience": "operators",
       "labels": {
         "outcome": [
@@ -1254,7 +1254,7 @@
       },
       "type": "counter"
     },
-    "runtimepod_closeout_events_total": {
+    "runtime_closeout_events_total": {
       "audience": "operators",
       "labels": {
         "event": [
@@ -1265,12 +1265,12 @@
       },
       "type": "counter"
     },
-    "runtimepod_commands_in_flight": {
+    "runtime_commands_in_flight": {
       "audience": "operators",
       "labels": {},
       "type": "gauge"
     },
-    "runtimepod_content_commit_latency_ms": {
+    "runtime_content_commit_latency_ms": {
       "audience": "operators",
       "labels": {
         "kind": [
@@ -1301,7 +1301,7 @@
       },
       "type": "summary"
     },
-    "runtimepod_context_load_latency_ms": {
+    "runtime_context_load_latency_ms": {
       "audience": "operators",
       "labels": {
         "operation": [
@@ -1319,7 +1319,7 @@
       },
       "type": "summary"
     },
-    "runtimepod_continuation_latency_ms": {
+    "runtime_continuation_latency_ms": {
       "audience": "operators",
       "labels": {
         "approval_source": [
@@ -1350,7 +1350,7 @@
       },
       "type": "summary"
     },
-    "runtimepod_event_write_latency_ms": {
+    "runtime_event_write_latency_ms": {
       "audience": "operators",
       "labels": {
         "operation": [
@@ -1368,22 +1368,22 @@
       },
       "type": "summary"
     },
-    "runtimepod_pending_approvals": {
+    "runtime_pending_approvals": {
       "audience": "operators",
       "labels": {},
       "type": "gauge"
     },
-    "runtimepod_pending_content_bytes": {
+    "runtime_pending_content_bytes": {
       "audience": "operators",
       "labels": {},
       "type": "gauge"
     },
-    "runtimepod_pending_content_entries": {
+    "runtime_pending_content_entries": {
       "audience": "operators",
       "labels": {},
       "type": "gauge"
     },
-    "runtimepod_provider_stream_duration_ms": {
+    "runtime_provider_stream_duration_ms": {
       "audience": "operators",
       "labels": {
         "kind": [
@@ -1400,33 +1400,33 @@
       },
       "type": "summary"
     },
-    "runtimepod_ready": {
+    "runtime_ready": {
       "audience": "operators",
       "labels": {},
       "type": "gauge"
     },
-    "runtimepod_session_capacity": {
+    "runtime_session_capacity": {
       "audience": "operators",
       "labels": {},
       "type": "gauge"
     },
-    "runtimepod_tools_in_progress": {
+    "runtime_tools_in_progress": {
       "audience": "operators",
       "labels": {},
       "type": "gauge"
     },
-    "runtimepod_tools_oldest_queued_seconds": {
+    "runtime_tools_oldest_queued_seconds": {
       "audience": "operators",
       "labels": {},
       "type": "gauge"
     },
-    "runtimepod_tools_queue_wait_seconds": {
+    "runtime_tools_queue_wait_seconds": {
       "audience": "operators",
       "buckets": "long",
       "labels": {},
       "type": "histogram"
     },
-    "runtimepod_tools_queued": {
+    "runtime_tools_queued": {
       "audience": "operators",
       "labels": {},
       "type": "gauge"

@@ -29,17 +29,17 @@ use tetral_runtime_ports::bridge_calls::GrpcBridgeCalls;
 use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
 use tetral_runtime_ports::session_event_writer::BridgeSessionEventWriter;
 use tetral_runtime_ports::transport::internal_channel;
-use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
+use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_server::SERVICE;
 use tetral_runtime_server::config::{ServiceAccount, bridge_method_policies, settings};
 use tetral_runtime_server::grpc_server::{
-    PodHandlers, RequestScope, pod_grpc, pod_handlers, serve_pod_grpc,
+    RequestScope, RuntimeHandlers, runtime_grpc, runtime_handlers, serve_runtime_grpc,
 };
-use tetral_runtime_server::handlers::PodCommands;
+use tetral_runtime_server::handlers::RuntimeCommands;
 use tetral_runtime_testkit::fake_tokens::FixedTokens;
-use tetral_runtime_testkit::pod_harness::ready_pod_state;
+use tetral_runtime_testkit::runtime_harness::ready_runtime_state;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, watch};
@@ -96,7 +96,7 @@ impl BridgeCalls for LoadAnswers {
 }
 
 struct RecordingCommands {
-    commands: PodCommands,
+    commands: RuntimeCommands,
     applied: watch::Sender<String>,
 }
 
@@ -105,16 +105,16 @@ macro_rules! delegating {
         #[tonic::async_trait]
         impl AgentRuntimeService for RecordingCommands {
             $(
-                async fn $method(&self, request: Request<pod::$request>) -> Result<Response<pod::$response>, Status> {
+                async fn $method(&self, request: Request<agent_runtime::$request>) -> Result<Response<agent_runtime::$response>, Status> {
                     self.commands.$method(request).await
                 }
             )*
 
             async fn apply_runtime_config(
                 &self,
-                request: Request<pod::ApplyRuntimeConfigRequest>,
-            ) -> Result<Response<pod::ApplyRuntimeConfigResponse>, Status> {
-                if let Some(pod::apply_runtime_config_request::Config::SessionConfig(config)) =
+                request: Request<agent_runtime::ApplyRuntimeConfigRequest>,
+            ) -> Result<Response<agent_runtime::ApplyRuntimeConfigResponse>, Status> {
+                if let Some(agent_runtime::apply_runtime_config_request::Config::SessionConfig(config)) =
                     &request.get_ref().config
                 {
                     self.applied.send_replace(config.content_json.clone());
@@ -258,7 +258,7 @@ const PANICKING_EVENT: &str = "panic";
 impl Answering {
     async fn wait_until_stopped(&self, input: &str, scope: Option<RequestScope>) {
         let Some(scope) = scope else {
-            panic!("the pod's server gives each request its scope");
+            panic!("the Runtime's server gives each request its scope");
         };
         reply(&self.output, &format!("{input}:started"), json!({}));
         let _ = race(&scope.spawner.signal(), std::future::pending::<()>()).await;
@@ -275,32 +275,32 @@ macro_rules! answering {
         #[tonic::async_trait]
         impl AgentRuntimeService for Answering {
             $(
-                async fn $method(&self, request: Request<pod::$request>) -> Result<Response<pod::$response>, Status> {
+                async fn $method(&self, request: Request<agent_runtime::$request>) -> Result<Response<agent_runtime::$response>, Status> {
                     drop(request);
-                    Ok(Response::new(pod::$response::default()))
+                    Ok(Response::new(agent_runtime::$response::default()))
                 }
             )*
 
             async fn accept_input(
                 &self,
-                request: Request<pod::AcceptInputRequest>,
-            ) -> Result<Response<pod::AcceptInputResponse>, Status> {
+                request: Request<agent_runtime::AcceptInputRequest>,
+            ) -> Result<Response<agent_runtime::AcceptInputResponse>, Status> {
                 let input = request.get_ref().runtime_input_id.clone();
                 if input.starts_with(WAITING_INPUT) {
                     self.wait_until_stopped(&input, request.extensions().get::<RequestScope>().cloned())
                         .await;
                 }
-                Ok(Response::new(pod::AcceptInputResponse::default()))
+                Ok(Response::new(agent_runtime::AcceptInputResponse::default()))
             }
 
             async fn recover_thread(
                 &self,
-                request: Request<pod::RecoverThreadRequest>,
-            ) -> Result<Response<pod::RecoverThreadResponse>, Status> {
+                request: Request<agent_runtime::RecoverThreadRequest>,
+            ) -> Result<Response<agent_runtime::RecoverThreadResponse>, Status> {
                 if request.get_ref().source_event_id == PANICKING_EVENT {
                     panic!("the probe's handler panics when its request asks it to");
                 }
-                Ok(Response::new(pod::RecoverThreadResponse::default()))
+                Ok(Response::new(agent_runtime::RecoverThreadResponse::default()))
             }
         }
     };
@@ -422,14 +422,14 @@ impl Probe {
                     tetral_runtime_testkit::registry_settings(),
                 );
                 let commands = RecordingCommands {
-                    commands: PodCommands::new(
+                    commands: RuntimeCommands::new(
                         registry.clone(),
                         text(&step, "pod_uid"),
                         RuntimeProcessId(text(&step, "process_id")),
                     ),
                     applied: recorded,
                 };
-                let address = self.serve(pod_handlers(commands)).await;
+                let address = self.serve(runtime_handlers(commands)).await;
                 self.commands = Some(ServedCommands {
                     registry,
                     loads,
@@ -494,7 +494,7 @@ impl Probe {
             }
             "serve_pod" => {
                 let address = self
-                    .serve(pod_handlers(Answering {
+                    .serve(runtime_handlers(Answering {
                         output: self.output.clone(),
                     }))
                     .await;
@@ -513,7 +513,7 @@ impl Probe {
         }
     }
 
-    async fn serve<H: AgentRuntimeService>(&self, handlers: PodHandlers<H>) -> Option<String> {
+    async fn serve<H: AgentRuntimeService>(&self, handlers: RuntimeHandlers<H>) -> Option<String> {
         let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await {
             Ok(listener) => listener,
             Err(error) => panic!("the probe binds no local port: {error}"),
@@ -527,11 +527,11 @@ impl Probe {
             namespace: "tetral-system".to_owned(),
             name: "job-runner".to_owned(),
         };
-        let service = pod_grpc(
+        let service = runtime_grpc(
             handlers,
             tokens,
             job_runner,
-            ready_pod_state(&self.metrics),
+            ready_runtime_state(&self.metrics),
             self.root.spawner(),
             SERVICE,
             &self.metrics,
@@ -539,7 +539,7 @@ impl Probe {
         let signal = self.root.signal();
         drop(
             self.root
-                .spawn(serve_pod_grpc(listener, service, async move {
+                .spawn(serve_runtime_grpc(listener, service, async move {
                     let _ = race(&signal, std::future::pending::<()>()).await;
                 })),
         );

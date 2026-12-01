@@ -10,20 +10,20 @@ use tetral_observability::Metrics;
 use tetral_runtime_kernel::{Spawner, race};
 use tokio::net::TcpListener;
 
-use crate::state::{PodState, Readiness};
+use crate::state::{Readiness, RuntimeState};
 
 const METRICS_CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 const JSON_CONTENT_TYPE: &str = "application/json";
 
 #[derive(Clone)]
-pub struct PodHttp {
-    state: PodState,
+pub struct RuntimeHttp {
+    state: RuntimeState,
     metrics: Metrics,
 }
 
-impl PodHttp {
-    pub fn new(state: PodState, metrics: Metrics) -> PodHttp {
-        PodHttp { state, metrics }
+impl RuntimeHttp {
+    pub fn new(state: RuntimeState, metrics: Metrics) -> RuntimeHttp {
+        RuntimeHttp { state, metrics }
     }
 
     pub fn route(&self, path: &str) -> Response<Full<Bytes>> {
@@ -69,7 +69,7 @@ fn answer(status: StatusCode, content_type: &'static str, body: String) -> Respo
     response
 }
 
-pub async fn serve_pod_http(listener: TcpListener, http: PodHttp, connections: Spawner) {
+pub async fn serve_runtime_http(listener: TcpListener, http: RuntimeHttp, connections: Spawner) {
     let http = Arc::new(http);
     let signal = connections.signal();
     while let Ok(Ok((stream, _peer))) = race(&signal, listener.accept()).await {

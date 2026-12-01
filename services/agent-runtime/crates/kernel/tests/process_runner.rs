@@ -85,14 +85,14 @@ fn a_main_task_that_completes_ends_the_process_with_status_zero_after_its_scope_
     let end = in_its_own_process(
         "a_main_task_that_completes_ends_the_process_with_status_zero_after_its_scope_closed",
         || {
-            run_process(identity(), |pod, _start| async move {
-                let signal = pod.signal();
-                drop(pod.spawn(async move {
+            run_process(identity(), |root, _start| async move {
+                let signal = root.signal();
+                drop(root.spawn(async move {
                     let _ = tetral_runtime_kernel::race(&signal, sleep(Duration::from_secs(3600)))
                         .await;
                 }));
                 let started = now();
-                pod.close().await;
+                root.close().await;
                 assert!(now() - started < Duration::from_secs(60));
                 Ok(())
             })
@@ -313,7 +313,7 @@ fn a_process_whose_tracing_subscriber_is_already_installed_ends_with_one_command
     let end = in_its_own_process(
         "a_process_whose_tracing_subscriber_is_already_installed_ends_with_one_command_failure_in_the_runtime_core_phase",
         || {
-            let other = tetral_runtime_testkit::pod_harness::recorded_telemetry();
+            let other = tetral_runtime_testkit::runtime_harness::recorded_telemetry();
             other
                 .telemetry
                 .install_global()

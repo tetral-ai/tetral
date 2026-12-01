@@ -13,8 +13,7 @@ primitives come from `crates/kernel`, and the messages of the protocols from
 | `SessionEventWriter` | `append`, `settle_tool_result`, `write_request_end`, `finish_idle`, `commit_runtime_termination` | `SessionEventWriterError` |
 | `ContextLoader` | `refresh_runtime_binding_token`, `commit_accepted_input`, `commit_control_input`, `read_agent_mail` | `RuntimeFailure` |
 | `GatewayClient` | `stream_provider_request` | `GatewayClientError` |
-| `TokenPort` | `outbound_token`, `review` | `RuntimeFailure` |
-| `RoutingProxyPort` | `readiness`, `sds_state` | `RuntimeFailure` |
+| `TokenPort` | `outbound_token`, `runtime_id`, `role_of` | none: `role_of` answers the role a token verifies with, or none |
 
 A call of `BridgeCalls` is a future that owns everything it needs. Its caller
 races it against the stop signal of its Scope, or runs it as an attempt of a
@@ -71,7 +70,7 @@ one. `parse_machine_table` parses the cold load's `machineTable` into one
 
 ## Session level
 
-`SessionRegistry` is the pod's registry task. It owns the Session registry and
+`SessionRegistry` is the Runtime's registry task. It owns the Session registry and
 the table of the control requests in flight, and it is reached only by
 messages to its queue. Each load of a Session starts a residency with a number
 of its own. The entry of a Session holds that number, the Session Scope, the
@@ -82,7 +81,7 @@ it only while the entry of that number is there.
 
 | Operation | What the registry does |
 | --- | --- |
-| `ready` | A Session in memory is answered at once. The first request for a Session that is not in memory opens the Session Scope, a child of the pod Scope, starts the cold load there and adds the request to the entry's waiters; a later request while it loads joins them. A request that is cancelled loses nothing for the others. The load parses the config, the machine table and the two retry budgets once and starts the Session's task. A watch, a task of the registry's Scope, joins the load and then the Session's task and reports both to the registry. When the load ends, the registry answers every waiter. A load that fails or panics removes the entry and closes the Scope; a config that does not parse writes `config.parse_failed`, and a panic writes one `task.defect` with the Session's fields. The next request loads the Session anew. |
+| `ready` | A Session in memory is answered at once. The first request for a Session that is not in memory opens the Session Scope, a child of the process Scope, starts the cold load there and adds the request to the entry's waiters; a later request while it loads joins them. A request that is cancelled loses nothing for the others. The load parses the config, the machine table and the two retry budgets once and starts the Session's task. A watch, a task of the registry's Scope, joins the load and then the Session's task and reports both to the registry. When the load ends, the registry answers every waiter. A load that fails or panics removes the entry and closes the Scope; a config that does not parse writes `config.parse_failed`, and a panic writes one `task.defect` with the Session's fields. The next request loads the Session anew. |
 | `apply_config` | It checks the fence and then the table in flight: the same identity waits for the request in flight, another identity is refused `IDENTITY_CONFLICT`. A Session that is not in memory is `no_residency`. Then the memo: the same generation with the same digest is `duplicate`, with another digest `IDENTITY_CONFLICT` and one `config.identity_conflict` record. A Session that is loading takes the request when its load ends, and a load that fails answers it `no_residency`. A generation equal to or below the installed one is `duplicate` and its text is not parsed. Otherwise the text is parsed; a text that does not parse, or names another generation, is refused `CONFIG_INVALID` with one `config.parse_failed` record. A newer generation replaces the installed config whole and is `applied`. `applied` and `duplicate`, of the installed generation or of an older one, set the memo and the fence of the residency that took the request. A `no_residency` ends that residency's memo and fence at once: from then on, until the cleanup's release takes its Scope, a request that matches no operation in flight is `no_residency` under any binding, and no later settlement of that residency sets them again. The table in flight is checked first, so a request that joins an operation in flight still waits for its answer, and one that brings another identity is refused `IDENTITY_CONFLICT`. A request that waited in flight gets `duplicate` when the first was `applied` or `duplicate`, and the first's answer otherwise: `no_residency` or its rejection. |
 | `cleanup` | It checks the fence and the table in flight in the same order. A Session that is not in memory is `completed`. A Session that is still loading is `SESSION_BUSY`. Otherwise the Session's task ends, the registry removes the entry of that residency, the Session Scope is closed, and the answer is `completed`. A release of a residency that is no longer in the registry changes nothing. A request that waited in flight gets `duplicate` when the first was `completed`, and the first's rejection otherwise. |
 
@@ -99,4 +98,4 @@ the machine table and the retry budgets that a thread loads with.
 Every message that waits for an answer, to the registry or to a Session's
 task, is sent with the kernel's `ask`, so an operation whose Session's task has
 ended, by its end or by a panic, settles `no_residency` and does not hold its
-flight. `runtimepod_active_sessions` counts the Sessions in memory.
+flight. `runtime_active_sessions` counts the Sessions in memory.

@@ -2,31 +2,29 @@
 
 The runtime's hot half: the process that runs ThreadLoop.
 Everything it holds lives in memory and is disposable by construction —
-durable truth stays in the database behind Bridge, and the pod mutates hot
+durable truth stays in the database behind Bridge, and the Runtime mutates hot
 state only after the matching Bridge ACK (one named exception: the interrupt
 closeout is hot-first by design and commits its snapshot last). Its wires are
 Bridge RPCs for persistence, the Provider Gateway service's provider rail (the streaming
 provider request) and its tool rail (`RunMcpTool` on the MCP Connector
-service), its own gRPC command server
-for Job Runner commands, and the Kubernetes TokenReview call that
-authenticates them. It holds no SQL connection and no provider API key; its only mounted credentials are the Kubernetes
-service-account tokens used for internal gRPC authentication. Because nothing
-here is the source of truth, anything lost with the pod is either rebuilt from
-durable state on the next cold load or settled by Job Runner repair.
+service), and its own gRPC command server for Job Runner commands. It holds no
+SQL connection and no provider API key; its only credential is its role token,
+which `tetral-server start` signs and passes in its environment. Because
+nothing here is the source of truth, anything lost with the process is either
+rebuilt from durable state on the next cold load or settled when Job Runner
+retires the lost incarnation.
 
-The image `ghcr.io/tetral-ai/agent-runtime`, built from `Dockerfile`, ships
-the binary `tetral-agent-runtime` of the Rust workspace (`Cargo.toml`,
-`crates/`). The binary starts the pod: it reads its settings, serves the pod's
-gRPC and HTTP servers, waits for the routing proxy, registers its process with
-Bridge and reports it; each command method of the pod answers
-`FAILED_PRECONDITION` while the pod is not ready. `ApplyRuntimeConfig`,
-`CleanupSession`, `AcceptInput` and `AcceptNonStartingInput` are served; every
-other command method passes the checks of its request and then answers
-`UNIMPLEMENTED`, until the unit that builds its handler. Kubernetes manifests live under
-`k8s/`. The files other services read stand beside the workspace: the
+The binary `tetral-agent-runtime` of the Rust workspace (`Cargo.toml`,
+`crates/`) is one Runtime: it reads its settings, serves its gRPC and HTTP
+servers, registers its incarnation with Bridge and reports it; each command
+method answers `FAILED_PRECONDITION` while the Runtime is not ready.
+`ApplyRuntimeConfig`, `CleanupSession`, `AcceptInput` and
+`AcceptNonStartingInput` are served; every other command method passes the
+checks of its request and then answers `UNIMPLEMENTED`, until the unit that
+builds its handler. The image `ghcr.io/tetral-ai/agent-runtime` is built from
+`Dockerfile`. The files other services read stand beside the workspace: the
 observability table `observability.json`, the Bridge method policy
-`bridge-method-policy.json`, the names of the routing proxy's SDS resources
-`routing-proxy.json`, the shared test vectors under `testdata/` and the
+`bridge-method-policy.json`, the shared test vectors under `testdata/` and the
 reviewer's prompt assets under `assets/`.
 
 What a crate of the Rust workspace may reach is what it depends on, so the
@@ -141,7 +139,7 @@ an active or replaced slot is never displaced by the wake.
 
 The proactive trigger runs at the request boundary, before assembly: compact
 when `usage_total + estimate(delta) >= usable`, where the held usage and
-route-effective limits come from the last successful finish (the pod holds no
+route-effective limits come from the last successful finish (the Runtime holds no
 model catalog and no tokenizer). A model change invalidates the held numbers,
 so cold starts, wakes, and switches run unarmed and are covered by the reactive
 backstop — a provider context-overflow is intercepted once per episode (a
@@ -218,11 +216,11 @@ Invariants a replacement must preserve:
   from history while any retained tool is pending. Successful End makes the same
   message eligible without relocating content. Tool settlement appends to its
   exact registered message and applies the terminal fact before releasing work.
-- The pod is the only retry driver. The accepted Request End reschedule receipt
+- The Runtime is the only retry driver. The accepted Request End reschedule receipt
   carries the attempt and Bridge-effective deadline through hot or cold recovery;
   Runtime waits only the remaining deadline and re-issues exactly one request
   rebuilt from eligible committed context. The durable attempt seeds the next
-  proposal, so pod loss cannot reset the budget.
+  proposal, so a lost Runtime cannot reset the budget.
 - The reviewer model and provider credentials are platform-owned; Gateway injects
   credentials but never chooses or replaces the model.
 - Media attachments obey `MaxProviderRequestAttachments` = 32. Runtime admits at most that many
@@ -331,11 +329,13 @@ Invariants a replacement must preserve:
 
 ### Command boundary
 
-The deployed control caller is `tetral-system/job-runner`; Bridge and the tool
-connectors have no control authority. Every inbound method-specific request must select this exact Pod UID and boot-scoped Runtime process ID, carry a
-non-empty current binding id and a non-zero binding generation, and authenticate
-through TokenReview to the closed RPC set; a mismatch is a retryable rejection,
-never a processed command. Each Session in memory is one residency of the
+The control caller is Job Runner; Bridge and the tool connectors have no
+control authority. Every call carries a role token, and only the `job-runner`
+role reaches a command method. Every method-specific request must select this
+Runtime (`target_runtime_id` equal to its `TETRAL_RUNTIME_ID`) and its current
+incarnation (`runtime_process_id`), carry a non-empty current binding id and a
+non-zero binding generation; a mismatch is a retryable rejection, never a
+processed command. Each Session in memory is one residency of the
 Session. A residency holds the binding of the request that started its load
 from the moment the load starts, and every request that meets it, loading or
 resident, is checked against that binding in the same step that finds it: a
@@ -346,8 +346,7 @@ for that residency, but it changes nothing of a residency that replaced it; a
 request that finds its residency gone asks again and is checked against the
 residency it then finds. Once a config update is answered no residency, the
 residency's Session takes no further command and a later request meets the
-Session as one that is not in memory. The Runtime Pod does not accept or echo Pod
-namespace, name, or IP as command payload. The pod queries no
+Session as one that is not in memory. The Runtime queries no
 database, terminates no public HTTP, and holds no
 secret material.
 
@@ -360,7 +359,7 @@ AcceptInput hands a thread its input. A thread that is not in memory is cold
 loaded first, once for every delivery that waits for it: `LoadContext`, then
 `ReadInputContent` until no continuation remains, with every entry part and
 row range joined before the thread takes anything. The thread takes from the
-load each row a pod accepted, and each other row whose widest command fits one
+load each row a Runtime accepted, and each other row whose widest command fits one
 delivery, up to the first that does not. A sub-agent also queues each
 `replaced` machine message the load gives it whose key its history does not
 hold, whatever the row's state, a dead-lettered or cancelled row included; it
@@ -369,9 +368,9 @@ leaves a row in an end state out, as every thread does for every other
 input. The answer is `accepted` once the
 thread holds the input, `duplicate` for an input it holds or has committed,
 and `IDENTITY_CONFLICT` for other content under the key. A failed load answers
-`CONTEXT_LOAD_FAILED`: not retryable when the pod finds the answers cannot be
+`CONTEXT_LOAD_FAILED`: not retryable when the Runtime finds the answers cannot be
 a load or the config does not parse, retryable for every failure a call of
-the load returns. A Session the pod cannot hold is refused with
+the load returns. A Session the Runtime cannot hold is refused with
 `RESOURCE_EXHAUSTED` (`local runtime capacity exceeded`) before any load; a
 thread whose 64 places for deliveries stay taken until the request's
 `grpc-timeout` answers `DEADLINE_EXCEEDED` (`thread command queue is full`),
@@ -421,10 +420,10 @@ every thread hands back, through Bridge's `HandBackThreadInputs`, the rows it
 owes (the main thread its `replaced` machine messages, each thread its drive
 sync reports), and then leaves. A hand-back that fails keeps every thread and
 row for the repeat and answers `CLEANUP_FAILED`, retryable; one answered
-`stale` ends the pod's hold: no further thread hands back, the Session's Scope
+`stale` ends the Runtime's hold: no further thread hands back, the Session's Scope
 drains and the cleanup, with each request that joined it, answers
 `CLEANUP_FAILED`, retryable. A cleanup whose reason is `OPERATOR_REQUESTED`
-belongs to a deleted Session: it ends the residency when the pod admits it,
+belongs to a deleted Session: it ends the residency when the Runtime admits it,
 asks no thread anything, hands nothing back, stops the Session's work without
 waiting for any Bridge reply, and answers `completed` once the Scope has
 drained. An expired cleanup of that residency still in progress then starts no
@@ -444,34 +443,26 @@ into memory.
 
 ### Process registration and shutdown
 
-Each boot generates one stable process ID and registers it after its owned
-clients, Runtime Core, listeners, and routing proxy are ready. An authenticated
-Bridge registration returns a receipt and server-assigned order; an ACCEPTING
-report must commit before `/ready` becomes ready. Reports repeat every two
-seconds with a one-second timeout. Ten seconds without a committed report
-withdraws admission and readiness. A later validated current ACCEPTING ACK from
-this boot restores both after a temporary Bridge outage. An explicit stale-process
-rejection permanently fences this boot and notifies the command to shut down and
-exit nonzero, without registering another identity. Startup rejection has the same
-disposition. Reusable lifecycle code reports the failure to its owner; the
-executable supplies the bounded exit policy. A late ACK cannot reopen shutdown admission.
-A newer boot in the same Pod supersedes the old boot; old-process commands, tokens,
-writes, and promotion are stale.
+Each boot generates one incarnation ID and registers it with its gRPC address
+(`TETRAL_RUNTIME_GRPC_ADDR`, where Job Runner dials it) and its capacity
+(`TETRAL_RUNTIME_CAPACITY`, the number of Sessions it may hold) after its owned
+clients, Runtime Core and listeners are ready. A Bridge registration returns a
+receipt and server-assigned order; an ACCEPTING report must commit before
+`/ready` becomes ready. Reports repeat every report interval (two seconds) with
+a one-second timeout. Bridge refuses a report from an incarnation whose last
+report is older than the freshness limit (ten seconds) and retires it in that
+transaction; that refusal, or any explicit stale-process rejection,
+permanently fences this boot and makes the command shut down and exit nonzero,
+without registering another identity. Startup rejection has the same
+disposition. A late ACK cannot reopen shutdown admission. A newer boot with the
+same `TETRAL_RUNTIME_ID` supersedes the old boot at its first accepting report;
+old-incarnation commands, writes and reports are stale.
 
-`TETRAL_TRANSPORT_PROFILE=standard-routed` binds `0.0.0.0:19090`.
-`hardened` binds the application to `127.0.0.1:9090`, with the routing proxy's
-external TLS listener on 19443. `TETRAL_RUNTIME_POD_GRPC_PORT` must equal the
-selected profile's application port (19090 or 9090), and
-`TETRAL_ROUTING_PROXY_REQUIRED` accepts only `true`. Startup waits at most 30
-seconds for the fixed local proxy readiness endpoint
-(`127.0.0.1:15021/healthz/ready`). Hardened startup also requires successful
-initial updates for both named direct-listener SDS resources through the fixed
-local Envoy admin endpoint (`127.0.0.1:15000`); a listening socket alone is not
-sufficient. `routing-proxy.json` names the two resources once: the start reads
-their updates by those names, and the chart's template test holds the rendered
-`EnvoyFilter` `tetral-runtime-direct-tls`, its SDS files and the sidecar's
-statistics matcher to them. Runtime does not read the proxy's private key. A failed cross-field
-check reports the keys involved, never their values.
+The gRPC server listens on `TETRAL_RUNTIME_GRPC_ADDR` and the HTTP server
+(`/ready`, `/metrics`) on `TETRAL_RUNTIME_HTTP_ADDR`, both without encryption.
+Bridge is at `TETRAL_BRIDGE_API_GRPC_ADDR` and Provider Gateway at
+`TETRAL_GATEWAY_GRPC_ADDR`. A failed cross-field check reports the keys
+involved, never their values.
 
 Shutdown withdraws admission immediately and joins command ingress while each
 Session independently reaches its next current-step checkpoint. A committed
@@ -480,8 +471,7 @@ Session's binding in place for Job Runner's fenced loss repair and is recorded a
 an incomplete handoff; it never stops another Session's release. Owned clients
 close only after every Session has released, failed, or reached the settlement
 deadline. Defaults allocate 60 seconds for current
-steps, 15 seconds for settlement and release, five seconds for local joins, and
-five seconds for proxy joins, within the 90-second Pod grace period. An idle
+steps, 15 seconds for settlement and release, five seconds for local joins. An idle
 Session releases immediately; one slow Session does not delay another Session's
 handoff. No successor provider request starts in the draining process. Owned
 unary calls cancel real handles and join callbacks before channels close.
@@ -490,19 +480,18 @@ executable command arms one absolute application deadline from the configured
 current-step, settlement, and local-join phases (80 seconds by default). If a
 producer or cleanup still cannot join, the executable reports incomplete shutdown
 and exits nonzero at that deadline, without claiming a handoff or closing required
-dependencies early. Diagnostic sink failures cannot defer this exit. The proxy
-allocation remains a separate deployment and listener cleanup bound.
+dependencies early. Diagnostic sink failures cannot defer this exit.
 
 Lifecycle controls are `TETRAL_RUNTIME_REPORT_INTERVAL_MS`,
 `TETRAL_RUNTIME_PROCESS_FRESHNESS_MS`, `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS`,
 `TETRAL_RUNTIME_SETTLEMENT_TIMEOUT_MS`,
-`TETRAL_RUNTIME_SETTLEMENT_ATTEMPT_TIMEOUT_MS`, `TETRAL_RUNTIME_LOCAL_JOIN_TIMEOUT_MS`,
-and `TETRAL_RUNTIME_PROXY_JOIN_TIMEOUT_MS`. The register/report RPC controls are
+`TETRAL_RUNTIME_SETTLEMENT_ATTEMPT_TIMEOUT_MS` and
+`TETRAL_RUNTIME_LOCAL_JOIN_TIMEOUT_MS`. The register/report RPC controls are
 `TETRAL_RUNTIME_REGISTER_TIMEOUT_MS` and `TETRAL_RUNTIME_REPORT_TIMEOUT_MS`;
 report timeout must be shorter than interval, which must be shorter than
 freshness. Session capacity defaults to 256 and concurrent tools to eight.
 `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS` (default 60,000) is how often the
-pod sweeps its threads from memory, and `TETRAL_RUNTIME_THREAD_IDLE_MS`
+Runtime sweeps its threads from memory, and `TETRAL_RUNTIME_THREAD_IDLE_MS`
 (default 1,800,000) how long a thread with nothing pending stays after its
 last activity; a swept thread is loaded again by its next input.
 
@@ -568,11 +557,11 @@ The real Runtime handoff composition exercises independent held provider request
 fresh placement after admission closes, exact original turn/tool/result context,
 all-thread checkpoints, reviewer Read continuation and expiry, and authenticated
 old-owner fences. Fault controls distinguish precommit rejection, committed lost
-responses, selected process death, same-Pod container restart, and simultaneous
-legal input/recovery binding owners. The same-Pod restart kills and joins the old
-container after its original Read has reached its external executor. A
-fresh boot under the unchanged ready Pod causes production loss repair, Queue
-recovery and rebinding; the new Core rejoins that same external execution and
+responses, selected process death, a restart under the same Runtime ID, and
+simultaneous legal input/recovery binding owners. The restart kills and joins
+the old process after its original Read has reached its external executor. A
+fresh boot under the same Runtime ID retires the old incarnation, hands its
+Sessions back, and Queue recovery rebinds them; the new Core rejoins that same external execution and
 consumes its exact result before dispatching the successor provider request.
 The final census retains one original user input and one external dispatch
 keyed to the original turn, with no further user trigger.
@@ -588,13 +577,12 @@ The Runtime command records by the shared
 [Rust diagnostic library](../../internal/rs-observability/README.md).
 Diagnostic level, record byte ceiling, summary interval, burst, trace sample
 ratio, slow-statement threshold and OTLP endpoint controls are read once at
-startup. The default level is Info. The Runtime pod declares the events,
+startup. The default level is Info. The Runtime declares the events,
 operations and metric families it records in `observability.json`; its logger
 refuses any other event.
 
-The process records one `service_pod` cold start: `config` ends once the
-settings parse, `dependencies` once the gRPC and HTTP listeners are bound and
-the routing proxy reports ready, and `ready` at the first committed
+The process records one `service` cold start: `config` ends once the
+settings parse, `dependencies` once the gRPC and HTTP listeners are bound, and `ready` at the first committed
 `ACCEPTING` report to Bridge; a config error ends it as `config_error` and any
 other failed start as `startup_error`. The command server continues the caller's trace
 from `traceparent` metadata, and every client to Bridge, Provider Gateway,
@@ -661,30 +649,22 @@ operation; use the existing class-specific summaries and scoped raw observations
 when defining a homogeneous cohort.
 
 Cold approvals with no local start timestamp increment
-`runtimepod_approval_wait_unavailable_total` and enter neither zero nor successful
-latency buckets. `runtimepod_approval_wait_started_total` and
-`runtimepod_approval_wait_outstanding` retain incomplete hot observations.
-`runtimepod_active_sessions`, `runtimepod_session_capacity`, active Thread/fiber/
+`runtime_approval_wait_unavailable_total` and enter neither zero nor successful
+latency buckets. `runtime_approval_wait_started_total` and
+`runtime_approval_wait_outstanding` retain incomplete hot observations.
+`runtime_active_sessions`, `runtime_session_capacity`, active Thread/fiber/
 tool gauges and command-in-flight gauges retain their existing ownership.
 
 Tool calls that wait for one of their Session's permits are the pressure point
-`runtimepod_tools`: `runtimepod_tools_in_progress` counts the calls holding a
-permit and `runtimepod_tools_queued` those waiting for one,
-`runtimepod_tools_oldest_queued_seconds` is the longest current wait (0 when
-none waits) and `runtimepod_tools_queue_wait_seconds`, with the long-operation
+`runtime_tools`: `runtime_tools_in_progress` counts the calls holding a
+permit and `runtime_tools_queued` those waiting for one,
+`runtime_tools_oldest_queued_seconds` is the longest current wait (0 when
+none waits) and `runtime_tools_queue_wait_seconds`, with the long-operation
 buckets, observes each call's wait from queued to holding a permit. The limit
 is per Session, so the point has no limit gauge, and it refuses nothing, so it
 has no rejection counter. Waits are timed on the metrics registry's own
 monotonic clock; each call's queue time, or that it runs, lives in one value
 that only these series read and that controls no tool call.
-
-The metrics port also serves `GET /metrics/placement`, in the same text format,
-with only the six series Job Runner reads to place a Session:
-`runtimepod_active_sessions`, `runtimepod_session_capacity`,
-`runtimepod_container_memory_usage_bytes`, `runtimepod_container_memory_limit_bytes`,
-`runtimepod_ready` and `runtimepod_accepting_commands`. An unknown capacity or
-container memory leaves its series out, so the pod is not placed. The page stays
-small however large `/metrics` grows.
 
 Shutdown operations are actual `shutdown_quiesce`, `shutdown_report`,
 `shutdown_release`, `shutdown_local_join`, `shutdown_clients` and

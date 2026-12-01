@@ -101,13 +101,13 @@ impl ThreadInputs {
                 }
                 continue;
             }
-            let accepted_by_a_pod =
+            let accepted_by_a_runtime =
                 matches!(row.status.as_str(), "accepted" | "committed") || row.run_id.is_some();
-            if selection == Selection::HeldBack && !accepted_by_a_pod {
+            if selection == Selection::HeldBack && !accepted_by_a_runtime {
                 continue;
             }
             let content = row.content_json.clone().unwrap_or_default();
-            if !accepted_by_a_pod {
+            if !accepted_by_a_runtime {
                 inputs.undelivered.insert(id.clone());
             }
             if let Some(kind) = notice {
@@ -121,13 +121,13 @@ impl ThreadInputs {
             let content = match row.input_kind.as_str() {
                 "messages" => match message_drafts(&content) {
                     Ok(drafts)
-                        if accepted_by_a_pod
+                        if accepted_by_a_runtime
                             || fit_under_load(scope, &id, &drafts, delivery)
                                 == CommandFit::Fits =>
                     {
                         InputContent::Messages(drafts)
                     }
-                    Ok(_) | Err(_) if accepted_by_a_pod => InputContent::Stored {
+                    Ok(_) | Err(_) if accepted_by_a_runtime => InputContent::Stored {
                         kind: row.input_kind.clone(),
                         content,
                     },
