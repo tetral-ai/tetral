@@ -69,7 +69,7 @@ const createPostgreSQLSessionRuntimeHandoffThreadsTable = `CREATE TABLE session_
 
 const createPostgreSQLRuntimeProcessBindingsFunction = `CREATE FUNCTION public.tetral_runtime_process_bindings(text, text)
 RETURNS TABLE(workspace_id text, session_id text)
-LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
 AS $$ BEGIN
  PERFORM pg_catalog.set_config('tetral.runtime_retirement','true',true);
  RETURN QUERY SELECT b.workspace_id, b.session_id FROM public.session_runtime_bindings b

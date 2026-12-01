@@ -5,12 +5,6 @@ import (
 	"strings"
 )
 
-// Feed retention metadata records, per Session feed, the highest stream
-// position whose change row retention pruning has deleted. feed_key is
-// 'session' for the Session feed and 'thread:<id>' for one Thread feed, so the
-// key never depends on a NULL column. Rows live until a future parent purge;
-// change-row expiry never removes them. Event Stream reads them; only the
-// Cleanup change-retention function writes them.
 const createPostgreSQLSessionEventFeedRetentionTable = `CREATE TABLE session_event_feed_retention (
  workspace_id TEXT NOT NULL,
  session_id TEXT NOT NULL,
@@ -26,11 +20,6 @@ const createPostgreSQLSessionEventFeedRetentionTable = `CREATE TABLE session_eve
  )
 )`
 
-// The age indexes serve retention pruning in (age, primary key) order. The
-// head indexes bound each feed's newest-first seek to public changes; Session
-// feed reads additionally require session_visible. The pruned index serves
-// Event Stream's shared idle check, one top-one seek for a Session's highest
-// watermark across all of its feeds. None replaces a uniqueness constraint.
 const (
 	createPostgreSQLSessionEventIdempotencyAgeIndex   = `CREATE INDEX idx_session_event_idempotency_keys_age ON session_event_idempotency_keys(created_at, workspace_id, session_id, idempotency_key_digest)`
 	createPostgreSQLSessionEventStreamChangesAgeIndex = `CREATE INDEX idx_session_event_stream_changes_age ON session_event_stream_changes(changed_at, workspace_id, session_id, stream_position)`
@@ -39,26 +28,16 @@ const (
 	createPostgreSQLSessionEventFeedRetentionPruned   = `CREATE INDEX idx_session_event_feed_retention_pruned ON session_event_feed_retention(workspace_id, session_id, pruned_through DESC)`
 )
 
-// jobRunnerKindSQLList is the exact five-kind Job Runner allowlist. Runner
-// terminal retention repeats it in its indexes, candidate selection and DELETE.
 const jobRunnerKindSQLList = `'runtime_input', 'runtime_recovery', 'runtime_config_update', 'cleanup_session', 'session_delete_cleanup'`
 
 func jobRunnerTerminalRetentionIndex(status, column string) string {
 	return fmt.Sprintf(`CREATE INDEX idx_queue_jobs_job_runner_%s_retention ON queue_jobs(%s, id) WHERE status = '%s' AND kind IN (%s)`, status, column, status, jobRunnerKindSQLList)
 }
 
-// retentionMaintenancePredicate admits a row only inside a retention function:
-// the transaction-local purpose flag must be set AND current_user must be the
-// table's actual owner. A serving role that sets the flag itself gains nothing.
 func retentionMaintenancePredicate(table string) string {
 	return fmt.Sprintf("current_setting('tetral.retention_maintenance', true) = 'true' AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.%s'::regclass)", table)
 }
 
-// retentionMaintenanceCommands lists, per table, exactly the commands the
-// owner-only retention path needs under FORCE ROW LEVEL SECURITY: receipts,
-// changes and Runner terminal jobs are locked (UPDATE) and deleted; feed
-// metadata is read by GREATEST, inserted and updated; permanent event and
-// Thread headers are only read for eligibility.
 var retentionMaintenanceCommands = []struct {
 	table    string
 	commands []string
@@ -71,13 +50,6 @@ var retentionMaintenanceCommands = []struct {
 	{"queue_jobs", []string{"SELECT", "UPDATE", "DELETE"}},
 }
 
-// Receipt pruning: $1 cutoff, $2..$5 the exclusive (created_at, workspace_id,
-// session_id, idempotency_key_digest) continuation, $6 the page limit. The
-// candidate page is locked in age/key order, skipping rows another transaction
-// holds; the DELETE repeats the age condition on the locked current tuple.
-// more_remaining is one indexed LIMIT 1 probe, with the page's own eligibility
-// predicate, for another eligible row after the last examined key (after the
-// caller's continuation when the page examined nothing).
 const pruneEventIdempotencyPage = `WITH candidates AS MATERIALIZED (
    SELECT k.created_at, k.workspace_id, k.session_id, k.idempotency_key_digest
      FROM public.session_event_idempotency_keys k
@@ -105,6 +77,7 @@ RETURNS TABLE(deleted_count integer, examined_count integer, last_created_at tim
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
 AS $$ DECLARE cutoff timestamptz; page_limit integer;
  from_at timestamptz; from_workspace text; from_session text; from_digest bytea; BEGIN
+ PERFORM pg_catalog.set_config('tetral.retention_maintenance','true',true);
  IF $1 IS NULL THEN
   RAISE EXCEPTION 'invalid retention cutoff' USING ERRCODE='22023';
  END IF;
@@ -117,7 +90,6 @@ AS $$ DECLARE cutoff timestamptz; page_limit integer;
  END IF;
  cutoff := LEAST($1, pg_catalog.clock_timestamp() - interval '24 hours');
  page_limit := LEAST(GREATEST($6, 0), 256);
- PERFORM pg_catalog.set_config('tetral.retention_maintenance','true',true);
  IF $2 IS NULL THEN
   ` + pruneEventIdempotencyFirstPage + `;
  ELSE
@@ -142,6 +114,7 @@ AS $$ DECLARE cutoff timestamptz; page_limit integer;
  END IF;
  more_remaining := FOUND;
  RETURN NEXT;
+ PERFORM pg_catalog.set_config('tetral.retention_maintenance','',true);
 END $$`
 
 var (
@@ -150,16 +123,6 @@ var (
       AND (k.created_at, k.workspace_id, k.session_id, k.idempotency_key_digest) > ($2, $3, $4, $5)`)
 )
 
-// Change pruning: $1 cutoff, $2..$5 the exclusive (changed_at, workspace_id,
-// session_id, stream_position) continuation, $6 the page limit. Only rows this
-// statement actually deleted advance a feed watermark, and only for a scope
-// whose reader would have returned them: both the change and its permanent
-// event public; the Session feed additionally requires session_visible and no
-// Thread or a public non-reviewer Thread; a Thread feed requires that exact
-// public non-reviewer Thread. One row can advance both scopes. Watermarks are
-// upserted in a fixed key order and never move backward. Deletion and every
-// watermark change commit or roll back together. more_remaining is the same
-// indexed LIMIT 1 probe as for receipts.
 const pruneEventChangesPage = `WITH candidates AS MATERIALIZED (
    SELECT c.changed_at, c.workspace_id, c.session_id, c.stream_position
      FROM public.session_event_stream_changes c
@@ -212,6 +175,7 @@ RETURNS TABLE(deleted_count integer, examined_count integer, last_changed_at tim
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
 AS $$ DECLARE cutoff timestamptz; page_limit integer;
  from_at timestamptz; from_workspace text; from_session text; from_position bigint; BEGIN
+ PERFORM pg_catalog.set_config('tetral.retention_maintenance','true',true);
  IF $1 IS NULL THEN
   RAISE EXCEPTION 'invalid retention cutoff' USING ERRCODE='22023';
  END IF;
@@ -224,7 +188,6 @@ AS $$ DECLARE cutoff timestamptz; page_limit integer;
  END IF;
  cutoff := LEAST($1, pg_catalog.clock_timestamp() - interval '24 hours');
  page_limit := LEAST(GREATEST($6, 0), 256);
- PERFORM pg_catalog.set_config('tetral.retention_maintenance','true',true);
  IF $2 IS NULL THEN
   ` + pruneEventChangesFirstPage + `;
  ELSE
@@ -249,6 +212,7 @@ AS $$ DECLARE cutoff timestamptz; page_limit integer;
  END IF;
  more_remaining := FOUND;
  RETURN NEXT;
+ PERFORM pg_catalog.set_config('tetral.retention_maintenance','',true);
 END $$`
 
 var (
@@ -257,15 +221,6 @@ var (
       AND (c.changed_at, c.workspace_id, c.session_id, c.stream_position) > ($2, $3, $4, $5)`)
 )
 
-// Runner terminal retention for one terminal state: $1 the state, $2 the
-// cutoff, $3 the page limit. Acknowledged and cancelled rows expire 24 hours
-// after their terminal timestamp; dead-lettered rows after 168 hours (7 days,
-// spelled in hours so the session time zone cannot change it). Selection and
-// DELETE repeat the status, the five-kind allowlist and the age under the row
-// lock. A NULL terminal timestamp is never replaced by another column: such
-// rows are kept and reported as a count bounded at 256. more_remaining is one
-// indexed LIMIT 1 probe, with the page's eligibility predicate, for another
-// eligible row of the state after the page.
 func pruneJobRunnerTerminalState(status, column, retention string) string {
 	return fmt.Sprintf(`IF $1 = '%[1]s' THEN
   cutoff := LEAST($2, pg_catalog.clock_timestamp() - interval '%[3]s');
@@ -297,6 +252,7 @@ var createPostgreSQLPruneJobRunnerJobsFunction = `CREATE FUNCTION public.tetral_
 RETURNS TABLE(deleted_count integer, malformed_count integer, more_remaining boolean)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
 AS $$ DECLARE cutoff timestamptz; page_limit integer; BEGIN
+ PERFORM pg_catalog.set_config('tetral.retention_maintenance','true',true);
  IF $1 IS NULL OR $1 NOT IN ('acknowledged', 'cancelled', 'dead_lettered') THEN
   RAISE EXCEPTION 'unknown terminal state' USING ERRCODE='22023';
  END IF;
@@ -307,11 +263,11 @@ AS $$ DECLARE cutoff timestamptz; page_limit integer; BEGIN
   RAISE EXCEPTION 'invalid retention limit' USING ERRCODE='22023';
  END IF;
  page_limit := LEAST(GREATEST($3, 0), 256);
- PERFORM pg_catalog.set_config('tetral.retention_maintenance','true',true);
  ` + pruneJobRunnerTerminalState("acknowledged", "acknowledged_at", "24 hours") + `
  ` + pruneJobRunnerTerminalState("cancelled", "cancelled_at", "24 hours") + `
  ` + pruneJobRunnerTerminalState("dead_lettered", "dead_lettered_at", "168 hours") + `
  RETURN NEXT;
+ PERFORM pg_catalog.set_config('tetral.retention_maintenance','',true);
 END $$`
 
 func postgresqlRetentionIndexSteps() []postgresqlSchemaStep {

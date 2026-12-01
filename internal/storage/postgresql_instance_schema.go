@@ -180,6 +180,7 @@ LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
 AS $$ BEGIN
  PERFORM pg_catalog.set_config('tetral.auth_lookup','true',true);
  RETURN QUERY SELECT c.workspace_id,c.instance_id,c.id FROM public.instance_credentials c WHERE c.key_digest=$1;
+ PERFORM pg_catalog.set_config('tetral.auth_lookup','',true);
 END $$`
 
 const createPostgreSQLComputerHubInstructionPressure = `CREATE FUNCTION public.tetral_computer_hub_instruction_pressure()
@@ -192,6 +193,7 @@ AS $$ BEGIN
    COALESCE(GREATEST(0,EXTRACT(EPOCH FROM pg_catalog.clock_timestamp()-min(i.created_at) FILTER (WHERE i.first_written_at IS NULL)))::double precision,0)
   FROM public.instance_connections c JOIN public.connection_instructions i ON i.workspace_id=c.workspace_id AND i.connection_id=c.id
   WHERE c.ended_at IS NULL AND i.reported_at IS NULL;
+ PERFORM pg_catalog.set_config('tetral.instruction_pressure','',true);
 END $$`
 
 func instructionPressurePolicy(table string) string {

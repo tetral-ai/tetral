@@ -105,6 +105,7 @@ AS $$ BEGIN
    count(*) FILTER (WHERE r.state='claimed'),
    COALESCE(GREATEST(0,EXTRACT(EPOCH FROM pg_catalog.clock_timestamp()-min(r.created_at) FILTER (WHERE r.state='pending')))::double precision,0)
   FROM public.computer_requests r WHERE r.state IN ('pending','claimed');
+ PERFORM pg_catalog.set_config('tetral.request_pressure','',true);
 END $$`
 
 const createPostgreSQLComputerIdempotencyRecordsTable = `CREATE TABLE computer_idempotency_records (

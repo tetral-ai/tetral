@@ -7,7 +7,7 @@ advisory-lock helpers that other packages build their stores on. This file
 states what the DDL cannot: what the columns mean, who writes and reads each
 row family, and the rules the isolation, transaction and lock helpers enforce.
 
-Durable rows are the source of truth. Runtime Pod hot state is residency and
+Durable rows are the source of truth. A Runtime's hot state is residency and
 execution state only; Bridge loads it again from the rows, so losing it loses no
 committed fact.
 
@@ -16,30 +16,84 @@ committed fact.
 | File | Holds |
 | --- | --- |
 | `postgresql_schema.go` | the version-one table, index, policy and trigger DDL |
-| `postgresql_runtime_schema.go` | runtime process, liveness and handoff tables; the lock-only functions |
-| `postgresql_runner_discovery_schema.go` | Job Runner cross-Workspace binding-discovery policies and functions |
-| `postgresql_auth_schema.go` | Auth policy and token tables; lookup, lock and prune functions; key and grant triggers |
+| `postgresql_runtime_schema.go` | Runtime identity, incarnation, liveness and handoff tables; the process bindings function and the `runtime_retirement` policy |
+| `postgresql_auth_schema.go` | Auth policy and token tables; lookup, lock and prune functions; key and grant triggers (see Auth rows below) |
 | `postgresql_instance_schema.go` | instance, credential, idempotency, connection, replay, protocol-error, instruction and MCP tool list tables; the connection key lookup and instruction pressure functions |
 | `postgresql_computer_schema.go` | computer, request, binding, lost-change and computer idempotency tables; the machine message and drive sync report tables; the request pressure function and the `request_pressure` policy |
 | `postgresql_drive_schema.go` | drive, file, version, change, content, blob cleanup, usage, upload budget, Session drive binding and binding drive set tables |
-| `postgresql_cleanup_schema.go` | the Cleanup scheduling cursor and due index; the due-Session, drive page and due-blob Workspace discovery policies and functions |
+| `postgresql_cleanup_schema.go` | the Cleanup scheduling cursor and due index; the due-Session, drive page, due-blob Workspace, expired connection and due request discovery policies and functions |
 | `postgresql_retention_schema.go` | feed retention metadata, age and head indexes, owner-checked retention policies and functions |
 | `postgresql_migrator.go` | version checksums, baseline steps, `MigrateSchema` and `VerifySchema` |
 | `postgresql_migration_logging.go` | safe transaction diagnostics |
 | `postgresql_database.go` | `OpenPostgreSQLDatabase` and `OpenPostgreSQLDatabaseFromEnv` |
+| `postgresql_readiness.go` | `VerifyRuntimeRole` and the schema readiness checks |
+| `durable_time.go` | durable timestamps |
+
+## Auth rows
+
+- Lookup functions take an exact credential digest or identity ID, never SQL or
+  a predicate, and take no credential lock: admission locks the policy roots
+  first (rule, identity, grant), then rechecks and locks the credential in its
+  resolved Workspace. The lock function holds the root row locks for its
+  caller.
+- Token pruning enforces its cutoff and maximum by the database clock.
+- An API key's parent token ID is audit data without a foreign key; token expiry
+  never severs the identity and grant lineage.
+- A revoked grant ID is terminal: a trigger refuses clearing its tombstone.
+- An issued key's lineage, ceiling and scope cannot change after insertion.
+- A key's usage generation advances whenever its digest or revocation changes
+  and cannot be set by an UPDATE. A usage sample carries the generation it was
+  admitted under, so an earlier sample cannot update the key after a rotation
+  away and back or a revocation and reactivation. The increment fails past
+  bigint instead of wrapping.
+
+## Cleanup and retention rows
+
+- The Cleanup cursor is one global row (no Workspace data, no policy): the
+  elected scheduler's owner generation and its position in the current cycle.
+  Either every progress field is NULL, or a cycle cutoff exists with no
+  position yet, or the cutoff has a complete `(cleanup_after, session_id)`
+  position. Initialization inserts the row; a missing row is an invariant
+  failure.
+- The global due index serves discovery in `(cleanup_after, session_id)` order;
+  its predicate repeats the due predicate, and Session IDs are globally unique,
+  so the pair is a total order. Each paged discovery has a separate first and
+  next statement so the position stays an index condition under a generic plan.
+- The discovery functions refuse a cutoff later than the database clock, a
+  partly NULL or empty position and a limit outside 1..100 with
+  `invalid_parameter_value`; the connection and request discoveries clamp their
+  limit to 1..256 and cap each cutoff at the database clock.
+- `session_event_feed_retention.feed_key` is `session` or `thread:<id>`, so the
+  key never depends on a NULL column. Rows live until a parent purge; change
+  expiry never removes them.
+- The retention age indexes serve pruning in (age, primary key) order; the head
+  indexes bound each feed's newest-first seek to public changes; the pruned
+  index serves Event Stream's idle check. None replaces a uniqueness
+  constraint. `jobRunnerKindSQLList` is the five-kind Job Runner allowlist that
+  terminal retention repeats in its indexes, selection and DELETE.
+- Receipt and change pruning lock their candidate page in age and key order,
+  skipping rows another transaction holds, and repeat the age condition on the
+  locked row. Only rows a statement actually deleted advance a feed watermark,
+  and only for a scope whose reader would have returned them; watermarks are
+  upserted in key order, never move back, and commit with the deletion.
+- Runner terminal retention expires acknowledged and cancelled rows 24 hours
+  and dead-lettered rows 168 hours after their terminal time (hours, so the
+  session time zone cannot change it). A NULL terminal time is never replaced
+  by another column: such rows stay and are counted up to 256.
 
 Besides tables, indexes and row-level security, the baseline holds the
 `sessions` agent-version trigger, the Auth key-lineage, key usage-generation and
 terminal-grant triggers, and `SECURITY DEFINER` functions with a fixed
-`search_path` owned by the migration role: the lock-only runtime process
-functions, the Job Runner binding-discovery functions, the Auth credential
-lookup, authority lock and token prune functions, the Auth connection key
-lookup, the Computer Hub instruction and request pressure functions, the
-Cleanup discovery functions, and the Cleanup receipt, change and Queue Job
-Runner terminal retention functions. It also inserts the Cleanup scheduling
-cursor's one row. It runs on self-managed PostgreSQL and on managed providers;
-the complete preparation command (`cmd/tetral-db-prepare`) also needs a
-PostgreSQL superuser for its role installer.
+`search_path`, each setting its purpose flag at its start and clearing it before
+every return: the
+Runtime process bindings read, the Auth credential lookup, authority lock and
+token prune functions, the Auth connection key lookup, the Computer Hub
+instruction and request pressure functions, the Cleanup discovery functions,
+and the Cleanup receipt, change and Queue Job Runner terminal retention
+functions ([database/README.md](../../database/README.md) states their
+contracts). It also inserts the Cleanup scheduling cursor's one row. It runs on
+self-managed PostgreSQL and on managed providers, with an ordinary account that
+owns the database.
 
 ## Schema readiness (`postgresql_migrator.go`)
 
@@ -47,7 +101,7 @@ There is one version, the version-one baseline, and no upgrade path.
 `MigrateSchema` initializes an empty namespace, committing the whole baseline
 with its history entry in one transaction, or verifies the exact current
 identity and applies no DDL; it rejects every other state. Only
-`cmd/tetral-db-prepare` calls it. Serving processes call `VerifySchema` and
+`tetral-server init` (`internal/launcher`) calls it. Serving processes call `VerifySchema` and
 repair nothing. Every migrator holds `PostgreSQLSchemaAdvisoryLockID` while it
 inspects and applies history, so one connection migrates at a time.
 
@@ -81,9 +135,11 @@ The pinned identity is in `internal/schemaidentity`; a DDL change changes it.
 - Append-only Workspace tables (attachment consumption accounting and Assistant
   message parts) admit `SELECT` and `INSERT` in the caller's Workspace and no
   update or delete.
-- The `auth_lookup` policies admit only a fixed `SECURITY DEFINER` function that
-  runs as the table owner; a serving role that sets the same setting gains no
-  read or write.
+- The purpose-flag policies (`auth_lookup`, the Cleanup discovery and retention
+  policies, the pressure policies, `runtime_retirement`) admit rows only while
+  one of the `SECURITY DEFINER` functions runs, since each function clears its
+  flag before it returns. All processes share the owning account, so a program
+  that set a flag itself would pass; no code does.
 - The transient attachment sweep reclaims rows of every Workspace, so its policy
   has no Workspace predicate, holds only inside the sweep transaction, and
   admits only `SELECT` and `UPDATE`. The attachment collection reads expired
@@ -94,22 +150,6 @@ The pinned identity is in `internal/schemaidentity`; a DDL change changes it.
   `-priority`: unary minus is not leakproof, so under row-level security a range
   bound on the expression runs as a filter after the policy instead of an index
   condition.
-- Job Runner repair discovery reads raw Runtime binding membership across
-  Workspaces in binding primary-key order. Its one `runner_discovery` policy
-  admits only `SELECT` on `session_runtime_bindings`, and only while the purpose
-  setting `tetral.runner_discovery` is set by one of the two `SECURITY DEFINER`
-  functions, which run as the table owner; a serving role that sets the flag
-  itself still sees only its own Workspace. `runtime_processes` is global and has
-  no Workspace policy. `tetral_job_runner_binding_upper()` is one reverse
-  primary-key seek. `tetral_job_runner_binding_page(...)` selects at most the
-  given limit of raw bindings in the key range (after, upper] in a
-  `MATERIALIZED` common table expression, so the limit holds before the process
-  join; separate first and later statements keep the position an index
-  condition. A page returns identifiers, the binding target and process facts,
-  never Session state, a receipt, payload or conversation content; a missing
-  process is `process_registered = false`, never an omitted row. A partly
-  `NULL` or empty position, a missing upper bound and a limit outside 1..128 are
-  refused with `invalid_parameter_value`.
 
 ## Locks
 
@@ -125,11 +165,10 @@ Inbox, Thread or operation row, and locks Queue rows before Inbox rows.
 SQL or connection details; it keeps the driver's error unexported for the
 migration failure record.
 
-## Row-family ownership (`database/roles.json`)
+## Row-family ownership
 
 The DDL defines columns and constraints, not which service writes or reads a
-row. The grants in `database/roles.json` are the enforced upper bound; a grant
-may exist only for a row lock or a Session-delete cascade.
+row; that is a rule of the code, listed here.
 
 | Row family | Writers | Readers |
 | --- | --- | --- |
@@ -176,8 +215,7 @@ may exist only for a row lock or a Session-delete cascade.
 | `session_drive_bindings` | api through `internal/session`; a deleted drive's row takes its deleted Sessions' bindings with it (`ON DELETE CASCADE`) | api Session reads and drive deletion; api, computer-hub and Bridge preparations |
 | `drive_binding_sets` | api, computer-hub and Bridge through `internal/drive` (`RecordBindingDrives`, `ApplyBindingDrivesReport`) | api, computer-hub and Bridge (a preparation's drives, drive transfer access) |
 
-A change to a table's DDL, its writers or readers, or its grant changes this
-table and `database/roles.json` together.
+A change to a table's DDL, its writers or readers changes this table.
 
 ## Tables
 

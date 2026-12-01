@@ -15,6 +15,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/storage"
+	"github.com/tetral-ai/tetral/internal/workload"
 )
 
 type InitOptions struct {
@@ -42,11 +43,11 @@ func Init(ctx context.Context, home Home, options InitOptions) error {
 	if err := home.writeFirstRuntime(settings); err != nil {
 		return err
 	}
-	return migrate(ctx, settings)
+	return migrate(ctx, home, settings)
 }
 
 func (h Home) settle(options InitOptions) (Settings, error) {
-	wanted := Settings{DatabaseURL: options.DatabaseURL, DatabaseCAPath: options.DatabaseCAPath, PortBase: options.PortBase}
+	wanted := Settings(options)
 	existing, err := h.ReadSettings()
 	if err == nil {
 		if (options.DatabaseURL != "" && options.DatabaseURL != existing.DatabaseURL) ||
@@ -127,14 +128,22 @@ func openDatabase(ctx context.Context, settings Settings) (dbconnect.OpenResult,
 	return dbconnect.OpenDSN(ctx, settings.DatabaseURL, settings.DatabaseCAPath, serverName)
 }
 
-func migrate(ctx context.Context, settings Settings) error {
+func migrate(ctx context.Context, home Home, settings Settings) error {
 	opened, err := openDatabase(ctx, settings)
 	if err != nil {
 		return fmt.Errorf("the database cannot be reached: %w", err)
 	}
 	defer func() { _ = opened.Client.Close() }()
-	if err := storage.MigrateSchema(ctx, opened.RawDatabaseForExcludedStores); err != nil {
-		return fmt.Errorf("the database schema cannot be applied: %w", err)
+	logPath := home.LogFile("init")
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec
+	if err != nil {
+		return err
+	}
+	defer func() { _ = logFile.Close() }()
+	logger := workload.NewProcessLogger(logFile, "tetral-server", "local", "", workload.DefaultDiagnosticConfig())
+	defer logger.CloseWithBudget()
+	if err := storage.MigrateSchema(storage.WithMigrationLogger(ctx, logger.Logger), opened.RawDatabaseForExcludedStores); err != nil {
+		return fmt.Errorf("the database schema cannot be applied (%s has the cause): %w", logPath, err)
 	}
 	return nil
 }
