@@ -1304,7 +1304,7 @@ func (s *PostgreSQLQueueStore) Defer(ctx context.Context, request DeferRequest) 
 		} else if err != nil {
 			return err
 		}
-		if kind != KindRuntimeConfigUpdate {
+		if kind != KindRuntimeConfigUpdate && kind != KindRuntimeInput && kind != KindRuntimeRecovery {
 			return &ValidationError{Message: "queue job kind cannot be deferred"}
 		}
 		if attemptCount < 1 {

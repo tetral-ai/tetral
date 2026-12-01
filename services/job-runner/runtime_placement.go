@@ -35,30 +35,33 @@ func (r ProcessTargetResolver) ResolveRuntimeTarget(ctx context.Context, tx *dbc
 			return runtimecontrol.Binding{}, runtimeUnavailable("runtime_binding_not_available")
 		}
 	}
-	binding, placed, err := r.placeTx(ctx, tx, job)
-	if err != nil {
+	binding, placed, retired, err := r.placeTx(ctx, tx, job)
+	switch {
+	case err != nil:
 		return runtimecontrol.Binding{}, err
-	}
-	if !placed {
+	case placed:
+		return binding, nil
+	case retired:
+		return runtimecontrol.Binding{}, dbconnect.CommitThenRefuse(runtimeUnavailable("runtime_placement_unavailable"))
+	default:
 		return runtimecontrol.Binding{}, runtimeUnavailable("runtime_placement_unavailable")
 	}
-	return binding, nil
 }
 
-func (r ProcessTargetResolver) placeTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (runtimecontrol.Binding, bool, error) {
+func (r ProcessTargetResolver) placeTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (runtimecontrol.Binding, bool, bool, error) {
 	rows, err := tx.Query(ctx, `SELECT process.runtime_id, process.runtime_process_id
 	  FROM runtime_processes process
 	 WHERE process.is_current AND process.retired_at IS NULL AND process.phase = 'accepting'
 	 ORDER BY process.runtime_id, process.runtime_process_id`)
 	if err != nil {
-		return runtimecontrol.Binding{}, false, err
+		return runtimecontrol.Binding{}, false, false, err
 	}
 	var candidates []runtimecontrol.ProcessIdentity
 	for rows.Next() {
 		var identity runtimecontrol.ProcessIdentity
 		if err := rows.Scan(&identity.RuntimeID, &identity.ID); err != nil {
 			_ = rows.Close()
-			return runtimecontrol.Binding{}, false, err
+			return runtimecontrol.Binding{}, false, false, err
 		}
 		candidates = append(candidates, identity)
 	}
@@ -67,39 +70,41 @@ func (r ProcessTargetResolver) placeTx(ctx context.Context, tx *dbconnect.Tx, jo
 		err = closeErr
 	}
 	if err != nil {
-		return runtimecontrol.Binding{}, false, err
+		return runtimecontrol.Binding{}, false, false, err
 	}
+	retired := false
 	for _, candidate := range candidates {
-		process, admitted, err := r.admitTx(ctx, tx, candidate)
+		process, standing, admitted, err := r.admitTx(ctx, tx, candidate)
 		if err != nil {
-			return runtimecontrol.Binding{}, false, err
+			return runtimecontrol.Binding{}, false, false, err
 		}
+		retired = retired || standing == runtimecontrol.ProcessRetiredNow
 		if !admitted {
 			continue
 		}
 		binding, err := bindSessionTx(ctx, tx, job, process)
-		return binding, err == nil, err
+		return binding, err == nil, retired, err
 	}
-	return runtimecontrol.Binding{}, false, nil
+	return runtimecontrol.Binding{}, false, retired, nil
 }
 
-func (r ProcessTargetResolver) admitTx(ctx context.Context, tx *dbconnect.Tx, candidate runtimecontrol.ProcessIdentity) (runtimecontrol.Process, bool, error) {
+func (r ProcessTargetResolver) admitTx(ctx context.Context, tx *dbconnect.Tx, candidate runtimecontrol.ProcessIdentity) (runtimecontrol.Process, runtimecontrol.ProcessStanding, bool, error) {
 	var locked bool
 	if err := tx.QueryRow(ctx, `SELECT TRUE FROM runtime_processes WHERE runtime_id=$1 AND runtime_process_id=$2 FOR UPDATE`, candidate.RuntimeID, candidate.ID).Scan(&locked); err != nil {
 		if dbconnect.IsNoRows(err) {
-			return runtimecontrol.Process{}, false, nil
+			return runtimecontrol.Process{}, runtimecontrol.ProcessNotWriting, false, nil
 		}
-		return runtimecontrol.Process{}, false, err
+		return runtimecontrol.Process{}, runtimecontrol.ProcessNotWriting, false, err
 	}
 	process, standing, err := runtimecontrol.ProcessStandingTx(ctx, tx, candidate, runtimecontrol.AuthorityFrom(ctx))
 	if err != nil || standing != runtimecontrol.ProcessInTime || process.Phase != runtimecontrol.ProcessAccepting {
-		return runtimecontrol.Process{}, false, err
+		return runtimecontrol.Process{}, standing, false, err
 	}
 	var bound int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM public.tetral_runtime_process_bindings($1, $2)`, candidate.RuntimeID, candidate.ID).Scan(&bound); err != nil {
-		return runtimecontrol.Process{}, false, err
+		return runtimecontrol.Process{}, standing, false, err
 	}
-	return process, bound < process.Capacity, nil
+	return process, standing, bound < process.Capacity, nil
 }
 
 func bindSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, process runtimecontrol.Process) (runtimecontrol.Binding, error) {

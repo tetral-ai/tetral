@@ -300,9 +300,9 @@ func (r *JobRunner) processRuntimeJob(ctx context.Context, queueJob *queuev1.Que
 				return nil
 			}
 		}
-		if job.Kind == queue.KindRuntimeConfigUpdate {
+		if job.Kind == queue.KindRuntimeConfigUpdate || waitsForRuntime(job, preparationKind) {
 			r.logRuntimeJobAttempt(ctx, job, preparationKind, "deferred")
-			return r.deferRuntimeConfig(ctx, job)
+			return r.deferRuntimeJob(ctx, job)
 		}
 		if job.Kind == queue.KindCleanupSession {
 			r.logRuntimeJobAttempt(ctx, job, preparationKind, "outcome_reconciliation")
@@ -336,7 +336,11 @@ func (r *JobRunner) processRuntimeJob(ctx context.Context, queueJob *queuev1.Que
 	}
 	if shouldDeferRuntimeConfigResult(job, result) {
 		r.logRuntimeJobAttempt(ctx, job, "none", "deferred")
-		return r.deferRuntimeConfig(ctx, job)
+		return r.deferRuntimeJob(ctx, job)
+	}
+	if result.Status == RuntimeDeliveryRejected && waitsForRuntime(job, result.ErrorKind) {
+		r.logRuntimeJobAttempt(ctx, job, result.ErrorKind, "deferred")
+		return r.deferRuntimeJob(ctx, job)
 	}
 	if job.Kind == queue.KindRuntimeInput && job.InputKind == "interrupt_control" && result.Status == RuntimeDeliveryRejected {
 		result.Retryable = true
@@ -494,7 +498,18 @@ func shouldDeferRuntimeConfigResult(job RuntimeJob, result RuntimeDeliveryResult
 		(result.Retryable || result.ErrorKind == invalidRuntimeResponse().ErrorKind)
 }
 
-func (r *JobRunner) deferRuntimeConfig(ctx context.Context, job RuntimeJob) error {
+func waitsForRuntime(job RuntimeJob, preparationKind string) bool {
+	if job.Kind != queue.KindRuntimeInput && job.Kind != queue.KindRuntimeRecovery || job.InputKind == "interrupt_control" {
+		return false
+	}
+	switch preparationKind {
+	case "runtime_placement_unavailable", "runtime_binding_not_available", "runtime_binding_retired":
+		return true
+	}
+	return false
+}
+
+func (r *JobRunner) deferRuntimeJob(ctx context.Context, job RuntimeJob) error {
 	return transitionUpdated(r.Queue.Defer(ctx, &queuev1.DeferRequest{
 		WorkspaceId: job.WorkspaceID,
 		JobId:       job.JobID,

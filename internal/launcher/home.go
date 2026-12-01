@@ -113,9 +113,6 @@ func (h Home) ReadRuntimes() ([]RuntimeFile, error) {
 		seen[runtime.ID] = true
 		runtimes = append(runtimes, runtime)
 	}
-	if len(runtimes) == 0 {
-		return nil, fmt.Errorf("%s holds no Runtime file", h.RuntimesDir())
-	}
 	return runtimes, nil
 }
 
