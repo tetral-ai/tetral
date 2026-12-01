@@ -31,7 +31,7 @@ fn decoded(response: bridge::LoadContextResponse) -> StoredThread {
     let session = SessionId("sesn_vector".to_owned());
     let binding = BindingId("bind_vector".to_owned());
     let generation = BindingGeneration(1);
-    let pod = TargetRuntimeId(POD_UID.to_owned());
+    let runtime = TargetRuntimeId(RUNTIME_ID.to_owned());
     let process = RuntimeProcessId(PROCESS.to_owned());
     let scope = LoadScope {
         workspace: &workspace,
@@ -39,7 +39,7 @@ fn decoded(response: bridge::LoadContextResponse) -> StoredThread {
         thread: &thread,
         binding: &binding,
         generation: &generation,
-        pod: &pod,
+        runtime: &runtime,
         process: &process,
     };
     let whole = LoadAssembly::start(response)
@@ -366,7 +366,7 @@ fn the_draft_of_each_loaded_message_row_is_job_runners_command_and_its_widest_me
                 thread: &scope_ids.2,
                 binding: &scope_ids.3,
                 generation: &scope_ids.4,
-                pod: &scope_ids.5,
+                runtime: &scope_ids.5,
                 process: &scope_ids.6,
             };
             let widest = widest_message_command_bytes(
@@ -395,9 +395,9 @@ fn the_draft_of_each_loaded_message_row_is_job_runners_command_and_its_widest_me
     assert_eq!(compared, expected);
 }
 
-mod command_pod;
+mod runtime_commands;
 
-use command_pod::*;
+use runtime_commands::*;
 use std::time::Duration;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
@@ -452,8 +452,8 @@ fn methods_of(calls: &[HeldCall]) -> Vec<&'static str> {
     calls.iter().map(|call| call.method).collect()
 }
 
-fn pending_calls(pod: &mut Pod) -> Vec<HeldCall> {
-    std::iter::from_fn(|| pod.bridge.try_next()).collect()
+fn pending_calls(harness: &mut Harness) -> Vec<HeldCall> {
+    std::iter::from_fn(|| harness.bridge.try_next()).collect()
 }
 
 fn session_config() -> std::sync::Arc<SessionConfig> {
@@ -462,29 +462,33 @@ fn session_config() -> std::sync::Arc<SessionConfig> {
     )
 }
 
-async fn thread_state(pod: &Pod, session: &str, thread: &str) -> Option<StoredThread> {
-    thread_handle(pod, session, thread)
+async fn thread_state(harness: &Harness, session: &str, thread: &str) -> Option<StoredThread> {
+    thread_handle(harness, session, thread)
         .await?
-        .state(&pod.root.signal())
+        .state(&harness.root.signal())
         .await
         .ok()
 }
 
 async fn thread_config(
-    pod: &Pod,
+    harness: &Harness,
     session: &str,
     thread: &str,
 ) -> Option<std::sync::Arc<SessionConfig>> {
-    thread_handle(pod, session, thread)
+    thread_handle(harness, session, thread)
         .await?
-        .config(&pod.root.signal())
+        .config(&harness.root.signal())
         .await
         .ok()
 }
 
-async fn thread_handle(pod: &Pod, session: &str, thread: &str) -> Option<ThreadHandle> {
-    let signal = pod.root.signal();
-    let handle = pod.registry.resident(key(session), &signal).await.ok()??;
+async fn thread_handle(harness: &Harness, session: &str, thread: &str) -> Option<ThreadHandle> {
+    let signal = harness.root.signal();
+    let handle = harness
+        .registry
+        .resident(key(session), &signal)
+        .await
+        .ok()??;
     let scope = bridge::RuntimeScope {
         workspace_id: WORKSPACE.to_owned(),
         session_id: session.to_owned(),
@@ -492,7 +496,7 @@ async fn thread_handle(pod: &Pod, session: &str, thread: &str) -> Option<ThreadH
         binding: Some(bridge::RuntimeBindingRef {
             binding_id: binding(session),
             binding_generation: BINDING_GENERATION,
-            target_runtime_id: POD_UID.to_owned(),
+            target_runtime_id: RUNTIME_ID.to_owned(),
             runtime_process_id: PROCESS.to_owned(),
         }),
     };
@@ -521,19 +525,19 @@ fn a_delivery_loads_its_thread_once_and_is_answered_by_what_the_thread_holds() {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
-        let first = pod.accept_input(input_request(
+        let mut harness = start(&recorded);
+        let first = harness.accept_input(input_request(
             "sesn_q",
             "sthr_q",
             "rin_1",
             &messages_command(&["hello"]),
         ));
-        let held = pod.bridge.next().await;
+        let held = harness.bridge.next().await;
         let load_method = held.method;
         held.answer(&thread_load("sthr_q", "main"));
         let first = first.answer().await;
-        let after_first = pending_calls(&mut pod);
-        let repeat = pod
+        let after_first = pending_calls(&mut harness);
+        let repeat = harness
             .accept_input(input_request(
                 "sesn_q",
                 "sthr_q",
@@ -542,7 +546,7 @@ fn a_delivery_loads_its_thread_once_and_is_answered_by_what_the_thread_holds() {
             ))
             .answer()
             .await;
-        let conflict = pod
+        let conflict = harness
             .accept_input(input_request(
                 "sesn_q",
                 "sthr_q",
@@ -551,7 +555,7 @@ fn a_delivery_loads_its_thread_once_and_is_answered_by_what_the_thread_holds() {
             ))
             .answer()
             .await;
-        let second = pod
+        let second = harness
             .accept_input(input_request(
                 "sesn_q",
                 "sthr_q",
@@ -560,18 +564,18 @@ fn a_delivery_loads_its_thread_once_and_is_answered_by_what_the_thread_holds() {
             ))
             .answer()
             .await;
-        let after_all = pending_calls(&mut pod);
-        let held_inputs = accepted_ids(&thread_state(&pod, "sesn_q", "sthr_q").await);
+        let after_all = pending_calls(&mut harness);
+        let held_inputs = accepted_ids(&thread_state(&harness, "sesn_q", "sthr_q").await);
 
-        let retryable = pod.accept_input(input_request(
+        let retryable = harness.accept_input(input_request(
             "sesn_r",
             "sthr_r",
             "rin_1",
             &messages_command(&["hello"]),
         ));
-        pod.bridge.next().await.fail(GrpcCode::Unavailable);
+        harness.bridge.next().await.fail(GrpcCode::Unavailable);
         let retryable = retryable.answer().await;
-        let lasting = pod.accept_input(input_request(
+        let lasting = harness.accept_input(input_request(
             "sesn_c",
             "sthr_c",
             "rin_1",
@@ -579,15 +583,17 @@ fn a_delivery_loads_its_thread_once_and_is_answered_by_what_the_thread_holds() {
         ));
         let mut broken = thread_load("sthr_c", "main");
         broken.runtime_config_json = "not json".to_owned();
-        pod.bridge.next().await.answer(&broken);
+        harness.bridge.next().await.answer(&broken);
         let lasting = lasting.answer().await;
         let not_in_memory = (
-            pod.registry
-                .resident(key("sesn_r"), &pod.root.signal())
+            harness
+                .registry
+                .resident(key("sesn_r"), &harness.root.signal())
                 .await
                 .map(|handle| handle.is_some()),
-            pod.registry
-                .resident(key("sesn_c"), &pod.root.signal())
+            harness
+                .registry
+                .resident(key("sesn_c"), &harness.root.signal())
                 .await
                 .map(|handle| handle.is_some()),
         );
@@ -597,11 +603,11 @@ fn a_delivery_loads_its_thread_once_and_is_answered_by_what_the_thread_holds() {
         no_content.content = None;
         let no_thread = input_request("sesn_v", "", "rin_1", &messages_command(&["hello"]));
         let validation = (
-            pod.accept_input(no_messages).answer().await,
-            pod.accept_input(no_content).answer().await,
-            pod.accept_input(no_thread).answer().await,
+            harness.accept_input(no_messages).answer().await,
+            harness.accept_input(no_content).answer().await,
+            harness.accept_input(no_thread).answer().await,
         );
-        let unvalidated_calls = pending_calls(&mut pod);
+        let unvalidated_calls = pending_calls(&mut harness);
         assert_eq!(
             (
                 (
@@ -636,7 +642,7 @@ fn a_delivery_loads_its_thread_once_and_is_answered_by_what_the_thread_holds() {
                 ((invalid(), invalid(), invalid()), vec![]),
             )
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -727,12 +733,12 @@ struct LoadCall {
 }
 
 async fn deliver_through(
-    pod: &mut Pod,
+    harness: &mut Harness,
     request: agent_runtime::AcceptInputRequest,
     load: Option<bridge::LoadContextResponse>,
     pages: Vec<Answered>,
 ) -> (Answer<agent_runtime::AcceptInputResponse>, Vec<LoadCall>) {
-    let call = pod.accept_input(request);
+    let call = harness.accept_input(request);
     let mut calls = Vec::new();
     let mut load = load;
     let mut pages = pages.into_iter();
@@ -741,7 +747,7 @@ async fn deliver_through(
         if expected == 0 {
             break;
         }
-        let held = pod.bridge.next().await;
+        let held = harness.bridge.next().await;
         match held.method {
             "LoadContext" => {
                 calls.push(LoadCall {
@@ -888,14 +894,14 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
             || input_request("sesn_k", "sthr_k", "rin_1", &messages_command(&["row one"]));
         let all = ["c1", "c2", "c3", "c4", "c5", "c6", "c7"];
 
-        let mut pod = start(&recorded);
+        let mut harness = start(&recorded);
         let whole = paged_load(whole_tail);
         let expected_history = whole.entries.clone();
         let (answer, calls) =
-            deliver_through(&mut pod, delivery(), Some(whole.load), whole.pages).await;
-        let state = thread_state(&pod, "sesn_k", "sthr_k").await;
+            deliver_through(&mut harness, delivery(), Some(whole.load), whole.pages).await;
+        let state = thread_state(&harness, "sesn_k", "sthr_k").await;
         let history = state.as_ref().map(|state| state.history.clone());
-        let committed_again = pod
+        let committed_again = harness
             .accept_input(input_request(
                 "sesn_k",
                 "sthr_k",
@@ -911,15 +917,15 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
             accepted_ids(&state),
             committed_again,
         );
-        pod.root.close().await;
+        harness.root.close().await;
 
-        let mut pod = start(&recorded);
+        let mut harness = start(&recorded);
         let cut = paged_load(whole_tail);
         let mut cut_pages = cut.pages;
         cut_pages.truncate(1);
         cut_pages.push(Answered::Fails(GrpcCode::FailedPrecondition));
         let (cut_answer, cut_calls) =
-            deliver_through(&mut pod, delivery(), Some(cut.load), cut_pages).await;
+            deliver_through(&mut harness, delivery(), Some(cut.load), cut_pages).await;
         let again = paged_load(whole_tail);
         let mut reload = again.load;
         reload.inputs.truncate(3);
@@ -933,21 +939,21 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
         reload.entries = expected_history.clone();
         reload.continuation.clear();
         let (again_answer, again_calls) =
-            deliver_through(&mut pod, delivery(), Some(reload), vec![]).await;
+            deliver_through(&mut harness, delivery(), Some(reload), vec![]).await;
         let cut_case = (cut_answer, cut_calls, again_answer, again_calls);
-        pod.root.close().await;
+        harness.root.close().await;
 
         let mut ranges = Vec::new();
         for last in [tail_at_another_offset, tail_of_another_size] {
-            let mut pod = start(&recorded);
+            let mut harness = start(&recorded);
             let twin = paged_load(last);
             let (answer, calls) =
-                deliver_through(&mut pod, delivery(), Some(twin.load), twin.pages).await;
+                deliver_through(&mut harness, delivery(), Some(twin.load), twin.pages).await;
             ranges.push((answer, calls.len()));
-            pod.root.close().await;
+            harness.root.close().await;
         }
 
-        let mut pod = start(&recorded);
+        let mut harness = start(&recorded);
         let mut single = thread_load("sthr_k", "main");
         single.entries = vec![loaded_entry(
             1,
@@ -975,15 +981,15 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
             ),
         ];
         let (single_answer, single_calls) =
-            deliver_through(&mut pod, delivery(), Some(single), vec![]).await;
-        let single_state = thread_state(&pod, "sesn_k", "sthr_k").await;
+            deliver_through(&mut harness, delivery(), Some(single), vec![]).await;
+        let single_state = thread_state(&harness, "sesn_k", "sthr_k").await;
         let single_case = (
             single_answer,
             single_calls,
             single_state.as_ref().map(|state| state.history.len()),
             accepted_ids(&single_state),
         );
-        pod.root.close().await;
+        harness.root.close().await;
 
         assert_eq!(
             (in_order, cut_case, ranges, single_case),
@@ -1023,12 +1029,12 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
 }
 
 async fn deliver_loaded(
-    pod: &mut Pod,
+    harness: &mut Harness,
     request: agent_runtime::AcceptInputRequest,
     load: bridge::LoadContextResponse,
 ) -> Answer<agent_runtime::AcceptInputResponse> {
-    let call = pod.accept_input(request);
-    let held = pod.bridge.next().await;
+    let call = harness.accept_input(request);
+    let held = harness.bridge.next().await;
     assert_eq!(
         held.method, "LoadContext",
         "a delivery for a thread that is not in memory loads it"
@@ -1051,13 +1057,13 @@ fn committed_load(thread: &str, role: &str, committed: &str) -> bridge::LoadCont
 }
 
 async fn idle_thread_in_memory(
-    pod: &mut Pod,
+    harness: &mut Harness,
     session: &str,
     thread: &str,
     role: &str,
 ) -> Answer<agent_runtime::AcceptInputResponse> {
     let request = input_request(session, thread, "rin_done", &messages_command(&["done"]));
-    deliver_loaded(pod, request, committed_load(thread, role, "rin_done")).await
+    deliver_loaded(harness, request, committed_load(thread, role, "rin_done")).await
 }
 
 fn non_starting_request(
@@ -1073,7 +1079,7 @@ fn non_starting_request(
         session_thread_id: thread.to_owned(),
         binding_id: binding(session),
         binding_generation: BINDING_GENERATION,
-        target_runtime_id: POD_UID.to_owned(),
+        target_runtime_id: RUNTIME_ID.to_owned(),
         runtime_input_id: input.to_owned(),
         input_order: 1,
         runtime_process_id: PROCESS.to_owned(),
@@ -1131,9 +1137,13 @@ fn non_starting_conflict() -> Answer<agent_runtime::AcceptNonStartingInputRespon
     )
 }
 
-async fn computers(pod: &Pod, session: &str) -> Option<Vec<String>> {
-    let signal = pod.root.signal();
-    let handle = pod.registry.resident(key(session), &signal).await.ok()??;
+async fn computers(harness: &Harness, session: &str) -> Option<Vec<String>> {
+    let signal = harness.root.signal();
+    let handle = harness
+        .registry
+        .resident(key(session), &signal)
+        .await
+        .ok()??;
     let context = handle.thread_context(&signal).await.ok()?;
     Some(
         context
@@ -1144,8 +1154,8 @@ async fn computers(pod: &Pod, session: &str) -> Option<Vec<String>> {
     )
 }
 
-async fn notices(pod: &Pod, session: &str, thread: &str) -> Vec<String> {
-    thread_state(pod, session, thread)
+async fn notices(harness: &Harness, session: &str, thread: &str) -> Vec<String> {
+    thread_state(harness, session, thread)
         .await
         .map(|state| {
             state
@@ -1177,18 +1187,18 @@ fn a_machine_removal_accepted_while_its_session_loads_is_in_effect_once_the_sess
             NoticeMeets::ResidentSession,
             NoticeMeets::HeldLoadPastItsDeadline,
         ] {
-            let mut pod = start(&recorded);
-            let signal = pod.root.signal();
-            let input = pod.accept_input(input_request(
+            let mut harness = start(&recorded);
+            let signal = harness.root.signal();
+            let input = harness.accept_input(input_request(
                 session,
                 thread,
                 "rin_done",
                 &messages_command(&["done"]),
             ));
-            let held = pod.bridge.next().await;
+            let held = harness.bridge.next().await;
             let load = held.method;
-            let scope = pod.root.child();
-            let commands = std::sync::Arc::clone(&pod.commands);
+            let scope = harness.root.child();
+            let commands = std::sync::Arc::clone(&harness.commands);
             let spawner = scope.spawner();
             let mut notice = Box::pin(async move {
                 let mut request = tonic::Request::new(non_starting_request(
@@ -1233,7 +1243,7 @@ fn a_machine_removal_accepted_while_its_session_loads_is_in_effect_once_the_sess
                     }
                     std::task::Poll::Pending => pending.push(true),
                 }
-                let _ = pod.registry.resident(key(session), &signal).await;
+                let _ = harness.registry.resident(key(session), &signal).await;
             }
             held.answer(&committed_load(thread, "subagent", "rin_done"));
             let loaded = input.answer().await;
@@ -1241,11 +1251,11 @@ fn a_machine_removal_accepted_while_its_session_loads_is_in_effect_once_the_sess
                 Some(answer) => answer,
                 None => notice.await,
             };
-            let table = computers(&pod, session).await;
-            let calls = methods_of(&pending_calls(&mut pod));
+            let table = computers(&harness, session).await;
+            let calls = methods_of(&pending_calls(&mut harness));
             cells.push((meets, load, pending, loaded, answered, table, calls));
             scope.close().await;
-            pod.root.close().await;
+            harness.root.close().await;
         }
         let late = Err((
             tonic::Code::DeadlineExceeded,
@@ -1292,15 +1302,15 @@ fn a_machine_message_changes_the_table_of_its_session_in_memory_and_reaches_each
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
+        let mut harness = start(&recorded);
         let resident = (
-            idle_thread_in_memory(&mut pod, "sesn_m", "sthr_main", "main").await,
-            idle_thread_in_memory(&mut pod, "sesn_m", "sthr_child", "subagent").await,
-            idle_thread_in_memory(&mut pod, "sesn_m", "sthr_reviewer", "reviewer").await,
-            idle_thread_in_memory(&mut pod, "sesn_n", "sthr_n_child", "subagent").await,
+            idle_thread_in_memory(&mut harness, "sesn_m", "sthr_main", "main").await,
+            idle_thread_in_memory(&mut harness, "sesn_m", "sthr_child", "subagent").await,
+            idle_thread_in_memory(&mut harness, "sesn_m", "sthr_reviewer", "reviewer").await,
+            idle_thread_in_memory(&mut harness, "sesn_n", "sthr_n_child", "subagent").await,
         );
         let send = |session: &str, thread: &str, input: &str, kind: &str, payload: &str| {
-            pod.accept_non_starting(non_starting_request(session, thread, input, kind, payload))
+            harness.accept_non_starting(non_starting_request(session, thread, input, kind, payload))
         };
         let added = send(
             "sesn_m",
@@ -1311,11 +1321,11 @@ fn a_machine_message_changes_the_table_of_its_session_in_memory_and_reaches_each
         )
         .answer()
         .await;
-        let table_after_added = computers(&pod, "sesn_m").await;
+        let table_after_added = computers(&harness, "sesn_m").await;
         let reached = (
-            notices(&pod, "sesn_m", "sthr_main").await,
-            notices(&pod, "sesn_m", "sthr_child").await,
-            notices(&pod, "sesn_m", "sthr_reviewer").await,
+            notices(&harness, "sesn_m", "sthr_main").await,
+            notices(&harness, "sesn_m", "sthr_child").await,
+            notices(&harness, "sesn_m", "sthr_reviewer").await,
         );
         let again = send(
             "sesn_m",
@@ -1344,7 +1354,7 @@ fn a_machine_message_changes_the_table_of_its_session_in_memory_and_reaches_each
         )
         .answer()
         .await;
-        let table_after_removed = computers(&pod, "sesn_m").await;
+        let table_after_removed = computers(&harness, "sesn_m").await;
         let without_main = send(
             "sesn_n",
             "sthr_n_main",
@@ -1355,8 +1365,8 @@ fn a_machine_message_changes_the_table_of_its_session_in_memory_and_reaches_each
         .answer()
         .await;
         let table_without_main = (
-            computers(&pod, "sesn_n").await,
-            notices(&pod, "sesn_n", "sthr_n_child").await,
+            computers(&harness, "sesn_n").await,
+            notices(&harness, "sesn_n", "sthr_n_child").await,
         );
         let not_in_memory = send(
             "sesn_gone",
@@ -1386,7 +1396,7 @@ fn a_machine_message_changes_the_table_of_its_session_in_memory_and_reaches_each
         )
         .answer()
         .await;
-        let child_notices = notices(&pod, "sesn_m", "sthr_child").await;
+        let child_notices = notices(&harness, "sesn_m", "sthr_child").await;
         let unparsed = send(
             "sesn_m",
             "sthr_main",
@@ -1396,7 +1406,7 @@ fn a_machine_message_changes_the_table_of_its_session_in_memory_and_reaches_each
         )
         .answer()
         .await;
-        let loads = pending_calls(&mut pod);
+        let loads = pending_calls(&mut harness);
         assert_eq!(
             (
                 resident,
@@ -1444,7 +1454,7 @@ fn a_machine_message_changes_the_table_of_its_session_in_memory_and_reaches_each
                 vec![],
             )
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -1460,8 +1470,8 @@ fn handed_back(ids: Vec<String>) -> bridge::HandBackThreadInputsResponse {
     }
 }
 
-async fn hand_back_held(pod: &mut Pod) -> (HeldCall, (String, Vec<String>)) {
-    let held = tokio::time::timeout(Duration::from_secs(5), pod.bridge.next())
+async fn hand_back_held(harness: &mut Harness) -> (HeldCall, (String, Vec<String>)) {
+    let held = tokio::time::timeout(Duration::from_secs(5), harness.bridge.next())
         .await
         .expect("a leaving thread that owes rows hands them back");
     assert_eq!(
@@ -1482,8 +1492,8 @@ fn a_cleanup_is_busy_while_a_thread_loads_or_holds_an_input_and_otherwise_each_t
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
-        let holding = pod
+        let mut harness = start(&recorded);
+        let holding = harness
             .accept_input(input_request(
                 "sesn_b",
                 "sthr_b",
@@ -1491,29 +1501,31 @@ fn a_cleanup_is_busy_while_a_thread_loads_or_holds_an_input_and_otherwise_each_t
                 &messages_command(&["hello"]),
             ))
             .answer();
-        pod.bridge
+        harness
+            .bridge
             .next()
             .await
             .answer(&thread_load("sthr_b", "main"));
         let holding = holding.await;
-        let busy = pod
+        let busy = harness
             .cleanup(cleanup_request("sesn_b", BINDING_GENERATION, "cleanup_b"))
             .answer()
             .await;
         let kept = (
-            pod.active_sessions().await,
-            accepted_ids(&thread_state(&pod, "sesn_b", "sthr_b").await),
+            harness.active_sessions().await,
+            accepted_ids(&thread_state(&harness, "sesn_b", "sthr_b").await),
         );
 
-        let first_thread = idle_thread_in_memory(&mut pod, "sesn_l", "sthr_l_main", "main").await;
-        let loading = pod.accept_input(input_request(
+        let first_thread =
+            idle_thread_in_memory(&mut harness, "sesn_l", "sthr_l_main", "main").await;
+        let loading = harness.accept_input(input_request(
             "sesn_l",
             "sthr_l_child",
             "rin_done",
             &messages_command(&["done"]),
         ));
-        let held_load = pod.bridge.next().await;
-        let while_loading = pod
+        let held_load = harness.bridge.next().await;
+        let while_loading = harness
             .cleanup(cleanup_request("sesn_l", BINDING_GENERATION, "cleanup_l"))
             .answer()
             .await;
@@ -1521,64 +1533,69 @@ fn a_cleanup_is_busy_while_a_thread_loads_or_holds_an_input_and_otherwise_each_t
         let loaded = loading.answer().await;
 
         let threads = (
-            idle_thread_in_memory(&mut pod, "sesn_h", "sthr_h_main", "main").await,
-            idle_thread_in_memory(&mut pod, "sesn_h", "sthr_h_child", "subagent").await,
+            idle_thread_in_memory(&mut harness, "sesn_h", "sthr_h_main", "main").await,
+            idle_thread_in_memory(&mut harness, "sesn_h", "sthr_h_child", "subagent").await,
         );
         let report = r#"{"committed":0,"deleted":0,"rejected":[],"not_synced":[]}"#;
         let delivered = (
-            pod.accept_non_starting(non_starting_request(
-                "sesn_h",
-                "sthr_h_main",
-                "machine_message:mmsg_r",
-                "machine_message",
-                &machine_message("replaced", "comp_laptop"),
-            ))
-            .answer()
-            .await,
-            pod.accept_non_starting(non_starting_request(
-                "sesn_h",
-                "sthr_h_main",
-                "machine_message:mmsg_a",
-                "machine_message",
-                &machine_message("added", "comp_desk"),
-            ))
-            .answer()
-            .await,
-            pod.accept_non_starting(non_starting_request(
-                "sesn_h",
-                "sthr_h_main",
-                "drive_sync:msg_main",
-                "drive_sync",
-                report,
-            ))
-            .answer()
-            .await,
-            pod.accept_non_starting(non_starting_request(
-                "sesn_h",
-                "sthr_h_child",
-                "drive_sync:msg_child",
-                "drive_sync",
-                report,
-            ))
-            .answer()
-            .await,
+            harness
+                .accept_non_starting(non_starting_request(
+                    "sesn_h",
+                    "sthr_h_main",
+                    "machine_message:mmsg_r",
+                    "machine_message",
+                    &machine_message("replaced", "comp_laptop"),
+                ))
+                .answer()
+                .await,
+            harness
+                .accept_non_starting(non_starting_request(
+                    "sesn_h",
+                    "sthr_h_main",
+                    "machine_message:mmsg_a",
+                    "machine_message",
+                    &machine_message("added", "comp_desk"),
+                ))
+                .answer()
+                .await,
+            harness
+                .accept_non_starting(non_starting_request(
+                    "sesn_h",
+                    "sthr_h_main",
+                    "drive_sync:msg_main",
+                    "drive_sync",
+                    report,
+                ))
+                .answer()
+                .await,
+            harness
+                .accept_non_starting(non_starting_request(
+                    "sesn_h",
+                    "sthr_h_child",
+                    "drive_sync:msg_child",
+                    "drive_sync",
+                    report,
+                ))
+                .answer()
+                .await,
         );
-        let before = pod.active_sessions().await;
-        let cleanup = pod.cleanup(cleanup_request("sesn_h", BINDING_GENERATION, "cleanup_h"));
+        let before = harness.active_sessions().await;
+        let cleanup = harness.cleanup(cleanup_request("sesn_h", BINDING_GENERATION, "cleanup_h"));
         let mut hand_backs = Vec::new();
         for _ in 0..2 {
-            let (held, request) = hand_back_held(&mut pod).await;
+            let (held, request) = hand_back_held(&mut harness).await;
             held.answer(&handed_back(request.1.clone()));
             hand_backs.push(request);
         }
         let completed_cleanup = cleanup.answer().await;
         let after = (
-            pod.active_sessions().await,
-            pod.registry
-                .resident(key("sesn_h"), &pod.root.signal())
+            harness.active_sessions().await,
+            harness
+                .registry
+                .resident(key("sesn_h"), &harness.root.signal())
                 .await
                 .map(|handle| handle.is_some()),
-            methods_of(&pending_calls(&mut pod)),
+            methods_of(&pending_calls(&mut harness)),
         );
         assert_eq!(
             (
@@ -1634,7 +1651,7 @@ fn a_cleanup_is_busy_while_a_thread_loads_or_holds_an_input_and_otherwise_each_t
                 ),
             )
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -1644,11 +1661,11 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
-        let t_thread = idle_thread_in_memory(&mut pod, "sesn_t", "sthr_t", "main").await;
-        let tasks_with_t = pod.root.running_tasks();
-        let s_thread = idle_thread_in_memory(&mut pod, "sesn_s", "sthr_s", "main").await;
-        let replaced = pod
+        let mut harness = start(&recorded);
+        let t_thread = idle_thread_in_memory(&mut harness, "sesn_t", "sthr_t", "main").await;
+        let tasks_with_t = harness.root.running_tasks();
+        let s_thread = idle_thread_in_memory(&mut harness, "sesn_s", "sthr_s", "main").await;
+        let replaced = harness
             .accept_non_starting(non_starting_request(
                 "sesn_s",
                 "sthr_s",
@@ -1658,9 +1675,9 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
             ))
             .answer()
             .await;
-        let first = pod.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"));
-        let (held, _) = hand_back_held(&mut pod).await;
-        let t_update = pod
+        let first = harness.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"));
+        let (held, _) = hand_back_held(&mut harness).await;
+        let t_update = harness
             .apply(apply_request(
                 "sesn_t",
                 BINDING_GENERATION,
@@ -1669,15 +1686,15 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
             ))
             .answer()
             .await;
-        let second = pod.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"));
+        let second = harness.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"));
         held.answer(&handed_back(vec!["machine_message:mmsg_s".to_owned()]));
         let (first, second) = (first.answer().await, second.answer().await);
-        let third = pod
+        let third = harness
             .cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"))
             .answer()
             .await;
-        let tasks_after = pod.root.running_tasks();
-        let t_input = pod
+        let tasks_after = harness.root.running_tasks();
+        let t_input = harness
             .accept_input(input_request(
                 "sesn_t",
                 "sthr_t",
@@ -1686,11 +1703,11 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
             ))
             .answer()
             .await;
-        let left_calls = methods_of(&pending_calls(&mut pod));
+        let left_calls = methods_of(&pending_calls(&mut harness));
 
         let replaced_again = {
-            let again = idle_thread_in_memory(&mut pod, "sesn_s", "sthr_s", "main").await;
-            let notice = pod
+            let again = idle_thread_in_memory(&mut harness, "sesn_s", "sthr_s", "main").await;
+            let notice = harness
                 .accept_non_starting(non_starting_request(
                     "sesn_s",
                     "sthr_s",
@@ -1702,9 +1719,9 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
                 .await;
             (again, notice)
         };
-        let cleanup = pod.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s2"));
-        let (held, _) = hand_back_held(&mut pod).await;
-        let ended_residency = pod.accept_input(input_request(
+        let cleanup = harness.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s2"));
+        let (held, _) = hand_back_held(&mut harness).await;
+        let ended_residency = harness.accept_input(input_request(
             "sesn_s",
             "sthr_s",
             "rin_x",
@@ -1713,16 +1730,16 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
         for _ in 0..HANDLER_TURNS {
             tokio::task::yield_now().await;
         }
-        let waiting_on_the_leaving_session = methods_of(&pending_calls(&mut pod));
+        let waiting_on_the_leaving_session = methods_of(&pending_calls(&mut harness));
         held.answer(&handed_back(vec!["machine_message:mmsg_s2".to_owned()]));
         let cleaned = cleanup.answer().await;
-        let reload = tokio::time::timeout(Duration::from_secs(5), pod.bridge.next())
+        let reload = tokio::time::timeout(Duration::from_secs(5), harness.bridge.next())
             .await
             .expect("the delivery that held the ended residency asks readiness again");
         let reload_method = reload.method;
         reload.answer(&committed_load("sthr_s", "main", "rin_done"));
         let held_request = ended_residency.answer().await;
-        let other = pod
+        let other = harness
             .accept_input(input_request(
                 "sesn_s",
                 "sthr_s",
@@ -1731,10 +1748,10 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
             ))
             .answer()
             .await;
-        let s_inputs = accepted_ids(&thread_state(&pod, "sesn_s", "sthr_s").await);
+        let s_inputs = accepted_ids(&thread_state(&harness, "sesn_s", "sthr_s").await);
         let after_reload = (
-            pod.active_sessions().await,
-            methods_of(&pending_calls(&mut pod)),
+            harness.active_sessions().await,
+            methods_of(&pending_calls(&mut harness)),
         );
         assert_eq!(
             (
@@ -1782,7 +1799,7 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
                 ),
             )
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -1791,16 +1808,16 @@ fn a_thread_load_that_two_deliveries_wait_for_runs_once_and_outlives_the_first_o
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
-        let main = idle_thread_in_memory(&mut pod, "sesn_w", "sthr_w_main", "main").await;
-        let first = pod.accept_input(input_request(
+        let mut harness = start(&recorded);
+        let main = idle_thread_in_memory(&mut harness, "sesn_w", "sthr_w_main", "main").await;
+        let first = harness.accept_input(input_request(
             "sesn_w",
             "sthr_w_child",
             "rin_1",
             &messages_command(&["one"]),
         ));
-        let held = pod.bridge.next().await;
-        let second = pod.accept_input(input_request(
+        let held = harness.bridge.next().await;
+        let second = harness.accept_input(input_request(
             "sesn_w",
             "sthr_w_child",
             "rin_2",
@@ -1814,8 +1831,8 @@ fn a_thread_load_that_two_deliveries_wait_for_runs_once_and_outlives_the_first_o
         };
         held.answer(&thread_load("sthr_w_child", "subagent"));
         let second = second.answer().await;
-        let loads = methods_of(&pending_calls(&mut pod));
-        let held_inputs = accepted_ids(&thread_state(&pod, "sesn_w", "sthr_w_child").await);
+        let loads = methods_of(&pending_calls(&mut harness));
+        let held_inputs = accepted_ids(&thread_state(&harness, "sesn_w", "sthr_w_child").await);
         assert_eq!(
             (main, first_ended, second, loads, held_inputs),
             (
@@ -1826,7 +1843,7 @@ fn a_thread_load_that_two_deliveries_wait_for_runs_once_and_outlives_the_first_o
                 vec!["rin_2".to_owned()]
             )
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -1841,9 +1858,9 @@ fn a_thread_with_nothing_pending_leaves_memory_after_its_idle_time_and_its_next_
             thread_idle: Duration::from_millis(5000),
             ..registry_settings()
         };
-        let mut pod = start_with(&recorded, settings);
-        let idle = idle_thread_in_memory(&mut pod, "sesn_i", "sthr_i_idle", "main").await;
-        let holding = pod
+        let mut harness = start_with(&recorded, settings);
+        let idle = idle_thread_in_memory(&mut harness, "sesn_i", "sthr_i_idle", "main").await;
+        let holding = harness
             .accept_input(input_request(
                 "sesn_i",
                 "sthr_i_busy",
@@ -1851,24 +1868,25 @@ fn a_thread_with_nothing_pending_leaves_memory_after_its_idle_time_and_its_next_
                 &messages_command(&["hello"]),
             ))
             .answer();
-        pod.bridge
+        harness
+            .bridge
             .next()
             .await
             .answer(&thread_load("sthr_i_busy", "subagent"));
         let holding = holding.await;
         tokio::time::sleep(Duration::from_millis(4000)).await;
         let before_idle_time = (
-            accepted_ids(&thread_state(&pod, "sesn_i", "sthr_i_idle").await),
-            methods_of(&pending_calls(&mut pod)),
+            accepted_ids(&thread_state(&harness, "sesn_i", "sthr_i_idle").await),
+            methods_of(&pending_calls(&mut harness)),
         );
         tokio::time::sleep(Duration::from_millis(7000)).await;
         let busy_kept = tokio::time::timeout(
             Duration::from_millis(500),
-            thread_state(&pod, "sesn_i", "sthr_i_busy"),
+            thread_state(&harness, "sesn_i", "sthr_i_busy"),
         )
         .await
         .map(|state| accepted_ids(&state));
-        let reloaded = idle_thread_in_memory(&mut pod, "sesn_i", "sthr_i_idle", "main").await;
+        let reloaded = idle_thread_in_memory(&mut harness, "sesn_i", "sthr_i_idle", "main").await;
         assert_eq!(
             (idle, holding, before_idle_time, busy_kept, reloaded),
             (
@@ -1879,7 +1897,7 @@ fn a_thread_with_nothing_pending_leaves_memory_after_its_idle_time_and_its_next_
                 duplicate(),
             )
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -1895,7 +1913,7 @@ macro_rules! fenced {
             session_thread_id: "sthr_f".to_owned(),
             binding_id: binding("sesn_f"),
             binding_generation: $generation,
-            target_runtime_id: POD_UID.to_owned(),
+            target_runtime_id: RUNTIME_ID.to_owned(),
             runtime_process_id: PROCESS.to_owned(),
             $($field: $value,)*
             ..agent_runtime::$request::default()
@@ -1927,7 +1945,10 @@ fn job_lease() -> (String, String, String, String) {
     )
 }
 
-async fn each_control_method(pod: &Pod, generation: i64) -> Vec<Result<(i32, bool), String>> {
+async fn each_control_method(
+    harness: &Harness,
+    generation: i64,
+) -> Vec<Result<(i32, bool), String>> {
     let (job_id, lease_token, partition_key, dedupe_key) = job_lease();
     let recovery = Some(agent_runtime::RecoveryLeaseRef {
         job_id: job_id.clone(),
@@ -1948,7 +1969,7 @@ async fn each_control_method(pod: &Pod, generation: i64) -> Vec<Result<(i32, boo
     non_starting.binding_generation = generation;
     vec![
         rejection!(
-            pod.served(
+            harness.served(
                 fenced!(RecoverThreadRequest, generation, { source_event_id: "evt_1".to_owned(), recovery_lease_ref: recovery }),
                 |commands, request| async move { commands.recover_thread(request).await },
             )
@@ -1956,9 +1977,9 @@ async fn each_control_method(pod: &Pod, generation: i64) -> Vec<Result<(i32, boo
             .await,
             recover_thread_response
         ),
-        rejection!(pod.accept_input(input).answer().await, accept_input_response),
+        rejection!(harness.accept_input(input).answer().await, accept_input_response),
         rejection!(
-            pod.served(
+            harness.served(
                 fenced!(AcceptAgentMailRequest, generation, {
                     runtime_input_id: "rin_mail".to_owned(),
                     delivery_id: "delivery_1".to_owned(),
@@ -1971,7 +1992,7 @@ async fn each_control_method(pod: &Pod, generation: i64) -> Vec<Result<(i32, boo
             accept_agent_mail_response
         ),
         rejection!(
-            pod.served(
+            harness.served(
                 fenced!(AcceptTaskNotificationRequest, generation, {
                     runtime_input_id: "rin_task".to_owned(),
                     notification_json: "{}".to_owned(),
@@ -1982,9 +2003,9 @@ async fn each_control_method(pod: &Pod, generation: i64) -> Vec<Result<(i32, boo
             .await,
             accept_task_notification_response
         ),
-        rejection!(pod.accept_non_starting(non_starting).answer().await, accept_non_starting_input_response),
+        rejection!(harness.accept_non_starting(non_starting).answer().await, accept_non_starting_input_response),
         rejection!(
-            pod.served(
+            harness.served(
                 fenced!(InterruptRequest, generation, {
                     runtime_input_id: "rin_interrupt".to_owned(),
                     origin: agent_runtime::InterruptOrigin::User as i32,
@@ -1997,7 +2018,7 @@ async fn each_control_method(pod: &Pod, generation: i64) -> Vec<Result<(i32, boo
             interrupt_response
         ),
         rejection!(
-            pod.served(
+            harness.served(
                 fenced!(ResolveToolConfirmationRequest, generation, {
                     runtime_input_id: "rin_confirmation".to_owned(),
                     tool_use_event_id: "evt_tool".to_owned(),
@@ -2010,11 +2031,11 @@ async fn each_control_method(pod: &Pod, generation: i64) -> Vec<Result<(i32, boo
             resolve_tool_confirmation_response
         ),
         rejection!(
-            pod.apply(apply_request("sesn_f", generation, 2, &config(2, "Operate.", true))).answer().await,
+            harness.apply(apply_request("sesn_f", generation, 2, &config(2, "Operate.", true))).answer().await,
             apply_runtime_config_response
         ),
         rejection!(
-            pod.cleanup(cleanup_request("sesn_f", generation, "cleanup_f")).answer().await,
+            harness.cleanup(cleanup_request("sesn_f", generation, "cleanup_f")).answer().await,
             cleanup_session_response
         ),
     ]
@@ -2095,19 +2116,19 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
                 LateMeets::TheReplacementsLoad,
             ),
         ] {
-            let mut pod = start(&recorded);
-            let signal = pod.root.signal();
+            let mut harness = start(&recorded);
+            let signal = harness.root.signal();
             let mut old = None;
             let mut old_thread = None;
             if resident_before {
-                let _ = idle_thread_in_memory(&mut pod, session, thread, "main").await;
-                old = pod
+                let _ = idle_thread_in_memory(&mut harness, session, thread, "main").await;
+                old = harness
                     .registry
                     .resident(key(session), &signal)
                     .await
                     .ok()
                     .flatten();
-                old_thread = thread_handle(&pod, session, thread).await;
+                old_thread = thread_handle(&harness, session, thread).await;
             }
             let late_input = match late {
                 LateRequest::Ordinary => "rin_late",
@@ -2115,8 +2136,8 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
                 LateRequest::MachineMessage => "mmsg_late",
                 LateRequest::DriveSync => "drive_sync:dsr_late",
             };
-            let scope = pod.root.child();
-            let commands = std::sync::Arc::clone(&pod.commands);
+            let scope = harness.root.child();
+            let commands = std::sync::Arc::clone(&harness.commands);
             let spawner = scope.spawner();
             let mut handler = Box::pin(async move {
                 let scoped = tetral_runtime_server::grpc_server::RequestScope { spawner };
@@ -2163,7 +2184,7 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
             let mut pending = Vec::new();
             for _ in 0..steps {
                 pending.push(polled_once(handler.as_mut()).await);
-                let _ = pod.registry.resident(key(session), &signal).await;
+                let _ = harness.registry.resident(key(session), &signal).await;
                 if let Some(old) = &old {
                     let _ = old.thread_context(&signal).await;
                 }
@@ -2173,7 +2194,8 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
             }
             let released = match resident_before {
                 true => Some(
-                    pod.cleanup(cleanup_request(session, BINDING_GENERATION, "cleanup_old"))
+                    harness
+                        .cleanup(cleanup_request(session, BINDING_GENERATION, "cleanup_old"))
                         .answer()
                         .await,
                 ),
@@ -2187,13 +2209,13 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
                 input_request(session, thread, committed, &messages_command(&["new"]));
             current.binding_id = "bind_replacement".to_owned();
             current.binding_generation = BINDING_GENERATION + 1;
-            let call = pod.accept_input(current.clone());
-            let held = pod.bridge.next().await;
+            let call = harness.accept_input(current.clone());
+            let held = harness.bridge.next().await;
             assert_eq!(held.method, "LoadContext");
             let mut early = None;
             if meets == LateMeets::TheReplacementsLoad {
                 pending.push(polled_once(handler.as_mut()).await);
-                let _ = pod.registry.resident(key(session), &signal).await;
+                let _ = harness.registry.resident(key(session), &signal).await;
                 if let std::task::Poll::Ready(answer) = std::future::poll_fn(|context| {
                     std::task::Poll::Ready(handler.as_mut().poll(context))
                 })
@@ -2205,9 +2227,9 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
             let answered_while_the_load_is_held = early.is_some();
             held.answer(&committed_load(thread, "main", committed));
             let loaded = call.answer().await;
-            let replayed = pod.accept_input(current.clone()).answer().await;
+            let replayed = harness.accept_input(current.clone()).answer().await;
             let before = (
-                thread_state(&pod, session, thread).await.map(|state| {
+                thread_state(&harness, session, thread).await.map(|state| {
                     state
                         .inputs
                         .accepted()
@@ -2215,14 +2237,14 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
                         .map(|row| row.id.0.clone())
                         .collect::<Vec<_>>()
                 }),
-                notices(&pod, session, thread).await,
+                notices(&harness, session, thread).await,
             );
             let old_answer = match early {
                 Some(answer) => answer,
                 None => handler.await,
             };
             let after = (
-                thread_state(&pod, session, thread).await.map(|state| {
+                thread_state(&harness, session, thread).await.map(|state| {
                     state
                         .inputs
                         .accepted()
@@ -2230,9 +2252,9 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
                         .map(|row| row.id.0.clone())
                         .collect::<Vec<_>>()
                 }),
-                notices(&pod, session, thread).await,
+                notices(&harness, session, thread).await,
             );
-            let replay_after = pod.accept_input(current).answer().await;
+            let replay_after = harness.accept_input(current).answer().await;
             cells.push((
                 late,
                 resident_before,
@@ -2248,7 +2270,7 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
                 replay_after,
             ));
             scope.close().await;
-            pod.root.close().await;
+            harness.root.close().await;
         }
         let mismatch = LateAnswer::Input(input_rejected(
             agent_runtime::AcceptInputFailure::BindingMismatch,
@@ -2371,31 +2393,32 @@ fn a_control_request_of_another_binding_reaches_no_session_and_the_checks_keep_t
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
-        let held = idle_thread_in_memory(&mut pod, "sesn_f", "sthr_f", "main").await;
-        let other_binding = each_control_method(&pod, BINDING_GENERATION + 1).await;
-        let mut other_pod =
+        let mut harness = start(&recorded);
+        let held = idle_thread_in_memory(&mut harness, "sesn_f", "sthr_f", "main").await;
+        let other_binding = each_control_method(&harness, BINDING_GENERATION + 1).await;
+        let mut other_runtime =
             input_request("sesn_f", "sthr_f", "rin_f2", &messages_command(&["hello"]));
-        other_pod.binding_generation = BINDING_GENERATION + 1;
-        other_pod.target_runtime_id = "pod-uid-other".to_owned();
-        let mut other_process = other_pod.clone();
-        other_process.target_runtime_id = POD_UID.to_owned();
+        other_runtime.binding_generation = BINDING_GENERATION + 1;
+        other_runtime.target_runtime_id = "runtime-other".to_owned();
+        let mut other_process = other_runtime.clone();
+        other_process.target_runtime_id = RUNTIME_ID.to_owned();
         other_process.runtime_process_id = "process-other".to_owned();
         let earlier_checks = (
             rejection!(
-                pod.accept_input(other_pod).answer().await,
+                harness.accept_input(other_runtime).answer().await,
                 accept_input_response
             ),
-            pod.accept_input(other_process).answer().await,
+            harness.accept_input(other_process).answer().await,
         );
-        let loads = methods_of(&pending_calls(&mut pod));
-        let cleanup = pod
+        let loads = methods_of(&pending_calls(&mut harness));
+        let cleanup = harness
             .cleanup(cleanup_request("sesn_f", BINDING_GENERATION, "cleanup_f"))
             .answer()
             .await;
         let mut later = input_request("sesn_f", "sthr_f", "rin_f2", &messages_command(&["hello"]));
         later.binding_generation = BINDING_GENERATION + 1;
-        let after_cleanup = deliver_loaded(&mut pod, later, thread_load("sthr_f", "main")).await;
+        let after_cleanup =
+            deliver_loaded(&mut harness, later, thread_load("sthr_f", "main")).await;
         let mismatch = |reason: i32| Ok((reason, true));
         assert_eq!(
             (
@@ -2434,7 +2457,7 @@ fn a_control_request_of_another_binding_reaches_no_session_and_the_checks_keep_t
                 accepted(),
             )
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -2477,7 +2500,7 @@ async fn replay(
         })
         .collect();
     let role = |id: &str| roles.get(id).cloned().unwrap_or_else(|| id.to_owned());
-    let mut pod: Option<(Pod, (String, i64))> = None;
+    let mut harness: Option<(Harness, (String, i64))> = None;
     let mut replayed = Vec::new();
     for step in vector["steps"]
         .as_array()
@@ -2489,8 +2512,8 @@ async fn replay(
         }
         let command = accept_input_request(&step["command"]);
         let binding = (command.binding_id.clone(), command.binding_generation);
-        if pod.as_ref().is_none_or(|(_, held)| *held != binding) {
-            if let Some((old, _)) = pod.take() {
+        if harness.as_ref().is_none_or(|(_, held)| *held != binding) {
+            if let Some((old, _)) = harness.take() {
                 old.root.close().await;
             }
             let serving = start_as(
@@ -2499,25 +2522,25 @@ async fn replay(
                 &command.target_runtime_id,
                 &command.runtime_process_id,
             );
-            pod = Some((serving, binding));
+            harness = Some((serving, binding));
         }
-        let Some((pod, _)) = pod.as_mut() else {
-            panic!("a pod serves each command");
+        let Some((harness, _)) = harness.as_mut() else {
+            panic!("a harness serves each command");
         };
         let (session, thread) = (
             command.session_id.clone(),
             command.session_thread_id.clone(),
         );
-        let call = pod.accept_input(command);
+        let call = harness.accept_input(command);
         for load in step["loads"].as_array().cloned().unwrap_or_default() {
-            let held = pod.bridge.next().await;
+            let held = harness.bridge.next().await;
             assert_eq!(
                 held.method, "LoadContext",
                 "a recorded load starts with LoadContext"
             );
             held.answer(&load_context_response(&load["context"]));
             for page in load["pages"].as_array().cloned().unwrap_or_default() {
-                let held = pod.bridge.next().await;
+                let held = harness.bridge.next().await;
                 assert_eq!(
                     held.method, "ReadInputContent",
                     "a recorded page answers ReadInputContent"
@@ -2530,9 +2553,9 @@ async fn replay(
             }
         }
         let answer = call.answer().await;
-        let held = accepted_ids(&thread_state(pod, &session, &thread).await);
+        let held = accepted_ids(&thread_state(harness, &session, &thread).await);
         assert!(
-            pending_calls(pod).is_empty(),
+            pending_calls(harness).is_empty(),
             "a step makes only its recorded calls"
         );
         replayed.push(Replayed::Answered(
@@ -2540,8 +2563,8 @@ async fn replay(
             held.iter().map(|id| role(id)).collect(),
         ));
     }
-    if let Some((pod, _)) = pod {
-        pod.root.close().await;
+    if let Some((harness, _)) = harness {
+        harness.root.close().await;
     }
     replayed
 }
@@ -2634,8 +2657,8 @@ fn cold_load_with_config(session: &str, runtime_config: &str) -> ColdLoadOutcome
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
-        let call = pod.accept_input(input_request(
+        let mut harness = start(&recorded);
+        let call = harness.accept_input(input_request(
             session,
             "sthr_x",
             "rin_1",
@@ -2643,15 +2666,15 @@ fn cold_load_with_config(session: &str, runtime_config: &str) -> ColdLoadOutcome
         ));
         let mut broken = thread_load("sthr_x", "main");
         broken.runtime_config_json = runtime_config.to_owned();
-        pod.bridge.next().await.answer(&broken);
+        harness.bridge.next().await.answer(&broken);
         let answer = call.answer().await;
-        let resident = pod
+        let resident = harness
             .registry
-            .resident(key(session), &pod.root.signal())
+            .resident(key(session), &harness.root.signal())
             .await
             .map(|handle| handle.is_some());
         let records = config_records(&recorded);
-        pod.root.close().await;
+        harness.root.close().await;
         (answer, resident, records)
     })
 }
@@ -2661,9 +2684,9 @@ fn a_session_a_delivery_brought_into_memory_takes_its_next_generation() {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
-        let brought = idle_thread_in_memory(&mut pod, "sesn_g", "sthr_g", "main").await;
-        let next = pod
+        let mut harness = start(&recorded);
+        let brought = idle_thread_in_memory(&mut harness, "sesn_g", "sthr_g", "main").await;
+        let next = harness
             .apply(apply_request(
                 "sesn_g",
                 BINDING_GENERATION,
@@ -2673,7 +2696,7 @@ fn a_session_a_delivery_brought_into_memory_takes_its_next_generation() {
             .answer()
             .await;
         assert_eq!((brought, next), (duplicate(), applied()));
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -2701,15 +2724,15 @@ fn a_cold_load_whose_config_does_not_parse_leaves_its_session_out_and_writes_one
 }
 
 async fn owing_a_hand_back(
-    pod: &mut Pod,
+    harness: &mut Harness,
     session: &str,
 ) -> (
     Answer<agent_runtime::AcceptInputResponse>,
     Answer<agent_runtime::AcceptNonStartingInputResponse>,
 ) {
     let thread = format!("sthr_{session}");
-    let loaded = idle_thread_in_memory(pod, session, &thread, "main").await;
-    let replaced = pod
+    let loaded = idle_thread_in_memory(harness, session, &thread, "main").await;
+    let replaced = harness
         .accept_non_starting(non_starting_request(
             session,
             &thread,
@@ -2736,64 +2759,66 @@ fn a_cleanup_whose_owed_hand_back_fails_keeps_everything_for_its_repeat_and_one_
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
-        let owing = owing_a_hand_back(&mut pod, "sesn_f").await;
-        let first = pod.cleanup(cleanup_request("sesn_f", BINDING_GENERATION, "cleanup_f"));
-        let (held, first_rows) = hand_back_held(&mut pod).await;
+        let mut harness = start(&recorded);
+        let owing = owing_a_hand_back(&mut harness, "sesn_f").await;
+        let first = harness.cleanup(cleanup_request("sesn_f", BINDING_GENERATION, "cleanup_f"));
+        let (held, first_rows) = hand_back_held(&mut harness).await;
         held.fail(GrpcCode::Unavailable);
         let first = first.answer().await;
         let kept = (
-            pod.registry
-                .resident(key("sesn_f"), &pod.root.signal())
+            harness
+                .registry
+                .resident(key("sesn_f"), &harness.root.signal())
                 .await
                 .map(|handle| handle.is_some()),
-            notices(&pod, "sesn_f", "sthr_sesn_f").await,
+            notices(&harness, "sesn_f", "sthr_sesn_f").await,
         );
-        let repeat = pod.cleanup(cleanup_request("sesn_f", BINDING_GENERATION, "cleanup_f"));
-        let (held, repeat_rows) = hand_back_held(&mut pod).await;
+        let repeat = harness.cleanup(cleanup_request("sesn_f", BINDING_GENERATION, "cleanup_f"));
+        let (held, repeat_rows) = hand_back_held(&mut harness).await;
         held.answer(&handed_back(repeat_rows.1.clone()));
         let repeat = repeat.answer().await;
-        let gone = pod
+        let gone = harness
             .registry
-            .resident(key("sesn_f"), &pod.root.signal())
+            .resident(key("sesn_f"), &harness.root.signal())
             .await
             .map(|handle| handle.is_some());
 
         let stale_owing = (
-            owing_a_hand_back(&mut pod, "sesn_s").await,
-            idle_thread_in_memory(&mut pod, "sesn_s", "sthr_s_child", "subagent").await,
-            pod.accept_non_starting(non_starting_request(
-                "sesn_s",
-                "sthr_s_child",
-                "drive_sync:msg_child",
-                "drive_sync",
-                r#"{"committed":0,"deleted":0,"rejected":[],"not_synced":[]}"#,
-            ))
-            .answer()
-            .await,
+            owing_a_hand_back(&mut harness, "sesn_s").await,
+            idle_thread_in_memory(&mut harness, "sesn_s", "sthr_s_child", "subagent").await,
+            harness
+                .accept_non_starting(non_starting_request(
+                    "sesn_s",
+                    "sthr_s_child",
+                    "drive_sync:msg_child",
+                    "drive_sync",
+                    r#"{"committed":0,"deleted":0,"rejected":[],"not_synced":[]}"#,
+                ))
+                .answer()
+                .await,
         );
-        let stale = pod.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"));
-        let (held, stale_rows) = hand_back_held(&mut pod).await;
+        let stale = harness.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"));
+        let (held, stale_rows) = hand_back_held(&mut harness).await;
         held.answer(&hand_back_stale());
         let stale = tokio::time::timeout(Duration::from_secs(5), stale.answer())
             .await
             .expect("no thread writes after a stale hand-back, so the cleanup answers");
-        let stale_gone = pod
+        let stale_gone = harness
             .registry
-            .resident(key("sesn_s"), &pod.root.signal())
+            .resident(key("sesn_s"), &harness.root.signal())
             .await
             .map(|handle| handle.is_some());
-        let after_stale = methods_of(&pending_calls(&mut pod));
-        let stale_repeat = pod
+        let after_stale = methods_of(&pending_calls(&mut harness));
+        let stale_repeat = harness
             .cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"))
             .answer()
             .await;
-        let calls = (after_stale, methods_of(&pending_calls(&mut pod)));
+        let calls = (after_stale, methods_of(&pending_calls(&mut harness)));
 
-        let drain_owing = owing_a_hand_back(&mut pod, "sesn_d").await;
-        let drained = pod.cleanup(cleanup_request("sesn_d", BINDING_GENERATION, "cleanup_d"));
-        let (held, _) = hand_back_held(&mut pod).await;
-        pod.root.close().await;
+        let drain_owing = owing_a_hand_back(&mut harness, "sesn_d").await;
+        let drained = harness.cleanup(cleanup_request("sesn_d", BINDING_GENERATION, "cleanup_d"));
+        let (held, _) = hand_back_held(&mut harness).await;
+        harness.root.close().await;
         drop(held);
         let drained = drained.task.join().await.ok().map(|answer| {
             answer
@@ -2856,19 +2881,20 @@ fn the_cleanup_of_a_deleted_session_drops_it_and_hands_nothing_back() {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
-        let owing = owing_a_hand_back(&mut pod, "sesn_x").await;
+        let mut harness = start(&recorded);
+        let owing = owing_a_hand_back(&mut harness, "sesn_x").await;
         let mut deletion = cleanup_request("sesn_x", BINDING_GENERATION, "cleanup_x");
         deletion.reason = agent_runtime::CleanupSessionReason::OperatorRequested as i32;
-        let answered = tokio::time::timeout(Duration::from_secs(5), pod.cleanup(deletion).answer())
-            .await
-            .expect("the cleanup of a deleted Session waits for no hand-back");
-        let resident = pod
+        let answered =
+            tokio::time::timeout(Duration::from_secs(5), harness.cleanup(deletion).answer())
+                .await
+                .expect("the cleanup of a deleted Session waits for no hand-back");
+        let resident = harness
             .registry
-            .resident(key("sesn_x"), &pod.root.signal())
+            .resident(key("sesn_x"), &harness.root.signal())
             .await
             .map(|handle| handle.is_some());
-        let calls = methods_of(&pending_calls(&mut pod));
+        let calls = methods_of(&pending_calls(&mut harness));
         assert_eq!(
             (owing, answered, resident, calls),
             (
@@ -2878,7 +2904,7 @@ fn the_cleanup_of_a_deleted_session_drops_it_and_hands_nothing_back() {
                 vec![]
             )
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -3065,9 +3091,9 @@ fn a_thread_holding_an_input_makes_an_expired_cleanup_busy_and_the_cleanup_of_a_
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
-        let neighbour = idle_thread_in_memory(&mut pod, "sesn_n", "sthr_n", "main").await;
-        let holding = pod
+        let mut harness = start(&recorded);
+        let neighbour = idle_thread_in_memory(&mut harness, "sesn_n", "sthr_n", "main").await;
+        let holding = harness
             .accept_input(input_request(
                 "sesn_d",
                 "sthr_d",
@@ -3075,12 +3101,13 @@ fn a_thread_holding_an_input_makes_an_expired_cleanup_busy_and_the_cleanup_of_a_
                 &messages_command(&["hello"]),
             ))
             .answer();
-        pod.bridge
+        harness
+            .bridge
             .next()
             .await
             .answer(&thread_load("sthr_d", "main"));
         let holding = holding.await;
-        let expired = pod
+        let expired = harness
             .cleanup(cleanup_request(
                 "sesn_d",
                 BINDING_GENERATION,
@@ -3090,17 +3117,19 @@ fn a_thread_holding_an_input_makes_an_expired_cleanup_busy_and_the_cleanup_of_a_
             .await;
         let mut deletion = cleanup_request("sesn_d", BINDING_GENERATION, "cleanup_deleted");
         deletion.reason = agent_runtime::CleanupSessionReason::OperatorRequested as i32;
-        let deleted = tokio::time::timeout(Duration::from_secs(5), pod.cleanup(deletion).answer())
-            .await
-            .expect("the cleanup of a deleted Session waits for none of its work");
+        let deleted =
+            tokio::time::timeout(Duration::from_secs(5), harness.cleanup(deletion).answer())
+                .await
+                .expect("the cleanup of a deleted Session waits for none of its work");
         let after = (
-            pod.registry
-                .resident(key("sesn_d"), &pod.root.signal())
+            harness
+                .registry
+                .resident(key("sesn_d"), &harness.root.signal())
                 .await
                 .map(|handle| handle.is_some()),
-            accepted_ids(&thread_state(&pod, "sesn_n", "sthr_n").await),
-            pod.active_sessions().await,
-            methods_of(&pending_calls(&mut pod)),
+            accepted_ids(&thread_state(&harness, "sesn_n", "sthr_n").await),
+            harness.active_sessions().await,
+            methods_of(&pending_calls(&mut harness)),
         );
         assert_eq!(
             (neighbour, holding, expired, deleted, after),
@@ -3117,7 +3146,7 @@ fn a_thread_holding_an_input_makes_an_expired_cleanup_busy_and_the_cleanup_of_a_
                 ),
             )
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -3141,11 +3170,11 @@ fn a_deletion_admitted_during_an_expired_release_ends_its_residency_at_once_and_
         };
         let report = r#"{"task_id":null,"computer_id":"comp_laptop","drive_sync":{"committed":0,"deleted":0,"rejected":[],"not_synced":[]}}"#;
 
-        let mut pod = start(&recorded);
-        let signal = pod.root.signal();
-        let owing = owing_a_hand_back(&mut pod, session).await;
-        let child = idle_thread_in_memory(&mut pod, session, "sthr_x_child", "subagent").await;
-        let child_report = pod
+        let mut harness = start(&recorded);
+        let signal = harness.root.signal();
+        let owing = owing_a_hand_back(&mut harness, session).await;
+        let child = idle_thread_in_memory(&mut harness, session, "sthr_x_child", "subagent").await;
+        let child_report = harness
             .accept_non_starting(non_starting_request(
                 session,
                 "sthr_x_child",
@@ -3155,13 +3184,13 @@ fn a_deletion_admitted_during_an_expired_release_ends_its_residency_at_once_and_
             ))
             .answer()
             .await;
-        let old = pod
+        let old = harness
             .registry
             .resident(key(session), &signal)
             .await
             .ok()
             .flatten();
-        let waiter_scope = pod.root.child();
+        let waiter_scope = harness.root.child();
         let mut request = tonic::Request::new(input_request(
             session,
             "sthr_x_child",
@@ -3173,21 +3202,23 @@ fn a_deletion_admitted_during_an_expired_release_ends_its_residency_at_once_and_
             .insert(tetral_runtime_server::grpc_server::RequestScope {
                 spawner: waiter_scope.spawner(),
             });
-        let commands = std::sync::Arc::clone(&pod.commands);
+        let commands = std::sync::Arc::clone(&harness.commands);
         let mut waiter = std::pin::pin!(commands.accept_input(request));
         let mut waiting = vec![polled_once(waiter.as_mut()).await];
-        let _ = pod.registry.resident(key(session), &signal).await;
+        let _ = harness.registry.resident(key(session), &signal).await;
         waiting.push(polled_once(waiter.as_mut()).await);
         if let Some(old) = &old {
             let _ = old.thread_context(&signal).await;
         }
-        let expired = pod.cleanup(cleanup_request(session, BINDING_GENERATION, "cleanup_idle"));
-        let (first, (first_thread, first_rows)) = hand_back_held(&mut pod).await;
-        let joined = pod.cleanup(cleanup_request(session, BINDING_GENERATION, "cleanup_idle"));
-        let deleted =
-            tokio::time::timeout(Duration::from_millis(100), pod.cleanup(deletion()).answer())
-                .await
-                .ok();
+        let expired = harness.cleanup(cleanup_request(session, BINDING_GENERATION, "cleanup_idle"));
+        let (first, (first_thread, first_rows)) = hand_back_held(&mut harness).await;
+        let joined = harness.cleanup(cleanup_request(session, BINDING_GENERATION, "cleanup_idle"));
+        let deleted = tokio::time::timeout(
+            Duration::from_millis(100),
+            harness.cleanup(deletion()).answer(),
+        )
+        .await
+        .ok();
         let ended = old.as_ref().map(|old| old.ended());
         let late_reply = first.answer(&handed_back(first_rows));
         for _ in 0..HANDLER_TURNS {
@@ -3204,7 +3235,7 @@ fn a_deletion_admitted_during_an_expired_release_ends_its_residency_at_once_and_
                             .map(|answer| answer.into_inner())
                             .map_err(|status| (status.code(), status.message().to_owned()));
                     }
-                    call = pod.bridge.next() => {
+                    call = harness.bridge.next() => {
                         calls.push(call.method);
                         call.fail(GrpcCode::FailedPrecondition);
                     }
@@ -3213,36 +3244,41 @@ fn a_deletion_admitted_during_an_expired_release_ends_its_residency_at_once_and_
         })
         .await
         .ok();
-        while let Some(call) = pod.bridge.try_next() {
+        while let Some(call) = harness.bridge.try_next() {
             calls.push(call.method);
         }
         let after = (
-            pod.registry
+            harness
+                .registry
                 .resident(key(session), &signal)
                 .await
                 .map(|handle| handle.is_some()),
-            pod.active_sessions().await,
+            harness.active_sessions().await,
         );
         drop(waiter_scope);
-        pod.root.close().await;
+        harness.root.close().await;
 
-        let mut pod = start(&recorded);
-        let signal = pod.root.signal();
-        let finished_owing = owing_a_hand_back(&mut pod, session).await;
-        let finished = pod.cleanup(cleanup_request(session, BINDING_GENERATION, "cleanup_idle"));
-        let (held, (_, rows)) = hand_back_held(&mut pod).await;
+        let mut harness = start(&recorded);
+        let signal = harness.root.signal();
+        let finished_owing = owing_a_hand_back(&mut harness, session).await;
+        let finished =
+            harness.cleanup(cleanup_request(session, BINDING_GENERATION, "cleanup_idle"));
+        let (held, (_, rows)) = hand_back_held(&mut harness).await;
         let finished_reply = held.answer(&handed_back(rows));
         let mut released = false;
         for _ in 0..HANDLER_TURNS {
-            released = matches!(pod.registry.resident(key(session), &signal).await, Ok(None));
+            released = matches!(
+                harness.registry.resident(key(session), &signal).await,
+                Ok(None)
+            );
             if released {
                 break;
             }
             tokio::task::yield_now().await;
         }
-        let deleted_after = pod.cleanup(deletion()).answer().await;
+        let deleted_after = harness.cleanup(deletion()).answer().await;
         let finished_answer = finished.answer().await;
-        pod.root.close().await;
+        harness.root.close().await;
 
         let failed = cleanup_rejected(agent_runtime::CleanupSessionFailure::CleanupFailed, true);
         assert_eq!(
@@ -3304,15 +3340,15 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
             deletion.reason = agent_runtime::CleanupSessionReason::OperatorRequested as i32;
             deletion
         };
-        let mut pod = start_with(
+        let mut harness = start_with(
             &recorded,
             RegistrySettings {
                 capacity: SessionCapacity(1),
                 ..registry_settings()
             },
         );
-        let resident = idle_thread_in_memory(&mut pod, "sesn_l", "sthr_l_main", "main").await;
-        let delivery = pod
+        let resident = idle_thread_in_memory(&mut harness, "sesn_l", "sthr_l_main", "main").await;
+        let delivery = harness
             .accept_input(input_request(
                 "sesn_l",
                 "sthr_l_second",
@@ -3320,9 +3356,9 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                 &messages_command(&["waiting"]),
             ))
             .answer();
-        let held = pod.bridge.next().await;
+        let held = harness.bridge.next().await;
         let held_method = held.method;
-        let expired = pod
+        let expired = harness
             .cleanup(cleanup_request(
                 "sesn_l",
                 BINDING_GENERATION,
@@ -3330,7 +3366,7 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
             ))
             .answer()
             .await;
-        let deleted = pod.cleanup(deleting("sesn_l")).answer().await;
+        let deleted = harness.cleanup(deleting("sesn_l")).answer().await;
         let load_end = held.answer(&thread_load("sthr_l_second", "subagent"));
         let mut delivery = std::pin::pin!(delivery);
         let mut later_calls = Vec::new();
@@ -3339,12 +3375,12 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
             loop {
                 tokio::select! {
                     answered = &mut delivery => break answered,
-                    call = pod.bridge.next() => {
+                    call = harness.bridge.next() => {
                         later_calls.push(call.method);
                         neighbour_while_held.push(
                             tokio::time::timeout(
                                 Duration::from_secs(1),
-                                pod.accept_input(input_request(
+                                harness.accept_input(input_request(
                                     "sesn_t",
                                     "sthr_t",
                                     "rin_t_held",
@@ -3362,29 +3398,29 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
         })
         .await
         .ok();
-        let neighbour = idle_thread_in_memory(&mut pod, "sesn_t", "sthr_t", "main").await;
-        pod.root.close().await;
+        let neighbour = idle_thread_in_memory(&mut harness, "sesn_t", "sthr_t", "main").await;
+        harness.root.close().await;
 
-        let mut pod = start(&recorded);
-        let signal = pod.root.signal();
+        let mut harness = start(&recorded);
+        let signal = harness.root.signal();
         let mut at_thread = Vec::new();
         for (session, thread, input) in [
             ("sesn_h", "sthr_h", "rin_before_its_send"),
             ("sesn_q", "sthr_q", "rin_queued_at_its_thread"),
         ] {
-            let resident = idle_thread_in_memory(&mut pod, session, thread, "main").await;
-            let handle = pod
+            let resident = idle_thread_in_memory(&mut harness, session, thread, "main").await;
+            let handle = harness
                 .registry
                 .resident(key(session), &signal)
                 .await
                 .ok()
                 .flatten();
-            let held_thread = thread_handle(&pod, session, thread).await;
+            let held_thread = thread_handle(&harness, session, thread).await;
             let queued = input == "rin_queued_at_its_thread";
             if queued && let Some(held_thread) = &held_thread {
                 let _ = held_thread.close(&signal).await;
             }
-            let delivery_scope = pod.root.child();
+            let delivery_scope = harness.root.child();
             let mut request = tonic::Request::new(input_request(
                 session,
                 thread,
@@ -3396,9 +3432,9 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                 .insert(tetral_runtime_server::grpc_server::RequestScope {
                     spawner: delivery_scope.spawner(),
                 });
-            let mut handler = std::pin::pin!(pod.commands.accept_input(request));
+            let mut handler = std::pin::pin!(harness.commands.accept_input(request));
             let mut pending = vec![polled_once(handler.as_mut()).await];
-            let _ = pod.registry.resident(key(session), &signal).await;
+            let _ = harness.registry.resident(key(session), &signal).await;
             pending.push(polled_once(handler.as_mut()).await);
             if let Some(handle) = &handle {
                 let _ = handle.thread_context(&signal).await;
@@ -3413,7 +3449,7 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                         });
                 }
             }
-            let deleted = pod.cleanup(deleting(session)).answer().await;
+            let deleted = harness.cleanup(deleting(session)).answer().await;
             let mut calls = Vec::new();
             let answered = tokio::time::timeout(Duration::from_secs(5), async {
                 loop {
@@ -3423,7 +3459,7 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                                 .map(|answer| answer.into_inner())
                                 .map_err(|status| (status.code(), status.message().to_owned()));
                         }
-                        call = pod.bridge.next() => {
+                        call = harness.bridge.next() => {
                             calls.push(call.method);
                             call.fail(GrpcCode::FailedPrecondition);
                         }
@@ -3500,7 +3536,7 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                 0,
             )
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -3511,18 +3547,19 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
         let recorded = recorded_telemetry();
         let _installed = recorded.telemetry.install_scoped();
         run(TestClock::RealOnOneThread, async {
-            let mut pod = start(&recorded);
-            let resident = idle_thread_in_memory(&mut pod, "sesn_t", "sthr_t", "main").await;
+            let mut harness = start(&recorded);
+            let resident = idle_thread_in_memory(&mut harness, "sesn_t", "sthr_t", "main").await;
             let mut delivery = Some(
-                pod.accept_input(input_request(
-                    "sesn_s",
-                    "sthr_s",
-                    "rin_1",
-                    &messages_command(&["hello"]),
-                ))
-                .answer(),
+                harness
+                    .accept_input(input_request(
+                        "sesn_s",
+                        "sthr_s",
+                        "rin_1",
+                        &messages_command(&["hello"]),
+                    ))
+                    .answer(),
             );
-            let mut held = Some(pod.bridge.next().await);
+            let mut held = Some(harness.bridge.next().await);
             let mut load_end = None;
             let mut answered = None;
             if order == FirstLoad::PublishedFirst {
@@ -3533,7 +3570,7 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
                     answered = Some(delivery.await);
                 }
             }
-            let expired = pod
+            let expired = harness
                 .cleanup(cleanup_request(
                     "sesn_s",
                     BINDING_GENERATION,
@@ -3541,7 +3578,7 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
                 ))
                 .answer()
                 .await;
-            let neighbour = pod
+            let neighbour = harness
                 .apply(apply_request(
                     "sesn_t",
                     BINDING_GENERATION,
@@ -3553,7 +3590,8 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
             let mut deletion = cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_deleted");
             deletion.reason = agent_runtime::CleanupSessionReason::OperatorRequested as i32;
             let deleted =
-                tokio::time::timeout(Duration::from_secs(5), pod.cleanup(deletion).answer()).await;
+                tokio::time::timeout(Duration::from_secs(5), harness.cleanup(deletion).answer())
+                    .await;
             if let Some(call) = held.take() {
                 load_end = Some(call.answer(&thread_load("sthr_s", "main")));
             }
@@ -3563,18 +3601,20 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
             for _ in 0..HANDLER_TURNS {
                 tokio::task::yield_now().await;
             }
-            let signal = pod.root.signal();
+            let signal = harness.root.signal();
             let after = (
-                pod.registry
+                harness
+                    .registry
                     .resident(key("sesn_s"), &signal)
                     .await
                     .map(|handle| handle.is_some()),
-                pod.registry
+                harness
+                    .registry
                     .resident(key("sesn_t"), &signal)
                     .await
                     .map(|handle| handle.is_some()),
-                pod.active_sessions().await,
-                methods_of(&pending_calls(&mut pod)),
+                harness.active_sessions().await,
+                methods_of(&pending_calls(&mut harness)),
             );
             let (load_end_wanted, answered_wanted) = match order {
                 FirstLoad::HeldThroughTheDrain => (
@@ -3610,7 +3650,7 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
                     ),
                 )
             );
-            pod.root.close().await;
+            harness.root.close().await;
         });
     }
 }
@@ -3621,7 +3661,7 @@ fn a_machine_notice_loaded_cold_is_the_same_notice_delivered_hot_and_only_the_ma
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
+        let mut harness = start(&recorded);
         let payload = machine_message("replaced", "comp_laptop");
         let with_notice = |thread: &str, role: &str, committed: &str| {
             let mut load = committed_load(thread, role, committed);
@@ -3633,13 +3673,13 @@ fn a_machine_notice_loaded_cold_is_the_same_notice_delivered_hot_and_only_the_ma
         };
         let loaded = (
             deliver_loaded(
-                &mut pod,
+                &mut harness,
                 input_request("sesn_m", "sthr_m", "rin_done", &messages_command(&["done"])),
                 with_notice("sthr_m", "main", "rin_done"),
             )
             .await,
             deliver_loaded(
-                &mut pod,
+                &mut harness,
                 input_request(
                     "sesn_m",
                     "sthr_c",
@@ -3651,33 +3691,35 @@ fn a_machine_notice_loaded_cold_is_the_same_notice_delivered_hot_and_only_the_ma
             .await,
         );
         let held = (
-            notices(&pod, "sesn_m", "sthr_m").await,
-            notices(&pod, "sesn_m", "sthr_c").await,
+            notices(&harness, "sesn_m", "sthr_m").await,
+            notices(&harness, "sesn_m", "sthr_c").await,
         );
         let hot = (
-            pod.accept_non_starting(non_starting_request(
-                "sesn_m",
-                "sthr_m",
-                "mmsg_r",
-                "machine_message",
-                &payload,
-            ))
-            .answer()
-            .await,
-            pod.accept_non_starting(non_starting_request(
-                "sesn_m",
-                "sthr_m",
-                "mmsg_r",
-                "machine_message",
-                &machine_message("replaced", "comp_other"),
-            ))
-            .answer()
-            .await,
+            harness
+                .accept_non_starting(non_starting_request(
+                    "sesn_m",
+                    "sthr_m",
+                    "mmsg_r",
+                    "machine_message",
+                    &payload,
+                ))
+                .answer()
+                .await,
+            harness
+                .accept_non_starting(non_starting_request(
+                    "sesn_m",
+                    "sthr_m",
+                    "mmsg_r",
+                    "machine_message",
+                    &machine_message("replaced", "comp_other"),
+                ))
+                .answer()
+                .await,
         );
-        let cleanup = pod
+        let cleanup = harness
             .cleanup(cleanup_request("sesn_m", BINDING_GENERATION, "cleanup_m"))
             .answer();
-        let (call, owed) = hand_back_held(&mut pod).await;
+        let (call, owed) = hand_back_held(&mut harness).await;
         call.answer(&handed_back(owed.1.clone()));
         let cleaned = cleanup.await;
         assert_eq!(
@@ -3687,7 +3729,7 @@ fn a_machine_notice_loaded_cold_is_the_same_notice_delivered_hot_and_only_the_ma
                 hot,
                 owed,
                 cleaned,
-                pending_calls(&mut pod).len()
+                pending_calls(&mut harness).len()
             ),
             (
                 (duplicate(), duplicate()),
@@ -3698,7 +3740,7 @@ fn a_machine_notice_loaded_cold_is_the_same_notice_delivered_hot_and_only_the_ma
                 0,
             )
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -3708,11 +3750,11 @@ fn a_non_starting_input_that_its_session_has_not_taken_by_its_deadline_is_refuse
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
-        let mut pod = start(&recorded);
+        let mut harness = start(&recorded);
         let report = r#"{"task_id":null,"computer_id":"comp_laptop","drive_sync":{"committed":1,"deleted":0,"rejected":[],"not_synced":[]}}"#;
-        let owing = owing_a_hand_back(&mut pod, "sesn_n").await;
-        let thread = thread_handle(&pod, "sesn_n", "sthr_sesn_n").await;
-        let signal = pod.root.signal();
+        let owing = owing_a_hand_back(&mut harness, "sesn_n").await;
+        let thread = thread_handle(&harness, "sesn_n", "sthr_sesn_n").await;
+        let signal = harness.root.signal();
         let notices = |thread: Option<ThreadHandle>, signal: tetral_runtime_kernel::StopSignal| async move {
             match thread {
                 Some(thread) => thread
@@ -3756,37 +3798,38 @@ fn a_non_starting_input_that_its_session_has_not_taken_by_its_deadline_is_refuse
         };
         let mut resumed = Vec::new();
         for (after, name) in [(100, "in_time"), (260, "late")] {
-            let scope = pod.root.child();
+            let scope = harness.root.child();
             let id = format!("drive_sync:dsr_{name}");
             let mut handler = Box::pin(
-                pod.commands
+                harness
+                    .commands
                     .accept_non_starting_input(request(id.clone(), &scope)),
             );
             let pending = vec![polled_once(handler.as_mut()).await];
-            let _ = pod.registry.resident(key("sesn_n"), &signal).await;
+            let _ = harness.registry.resident(key("sesn_n"), &signal).await;
             tokio::time::advance(Duration::from_millis(after)).await;
             let end = answered(handler.await);
             let held = notices(thread.clone(), signal.clone()).await.contains(&id);
             resumed.push((after, pending, end, held));
             scope.close().await;
         }
-        let cleanup = pod
+        let cleanup = harness
             .cleanup(cleanup_request("sesn_n", BINDING_GENERATION, "cleanup_n"))
             .answer();
-        let (hand_back, _) = hand_back_held(&mut pod).await;
+        let (hand_back, _) = hand_back_held(&mut harness).await;
         let mut handlers = Vec::new();
         let mut scopes = Vec::new();
         let mut all_pending = true;
         for index in 0..66 {
-            let scope = pod.root.child();
+            let scope = harness.root.child();
             let mut handler =
-                Box::pin(pod.commands.accept_non_starting_input(request(
+                Box::pin(harness.commands.accept_non_starting_input(request(
                     format!("drive_sync:dsr_{index:03}"),
                     &scope,
                 )));
             for _ in 0..4 {
                 all_pending &= polled_once(handler.as_mut()).await;
-                let _ = pod.registry.resident(key("sesn_n"), &signal).await;
+                let _ = harness.registry.resident(key("sesn_n"), &signal).await;
             }
             handlers.push(handler);
             scopes.push(scope);
@@ -3850,7 +3893,7 @@ fn a_non_starting_input_that_its_session_has_not_taken_by_its_deadline_is_refuse
                 expected_held,
             )
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -3860,7 +3903,7 @@ fn a_drive_sync_report_a_load_took_is_accepted_at_its_first_hot_delivery_and_dup
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
+        let mut harness = start(&recorded);
         let report = r#"{"task_id":null,"computer_id":"comp_laptop","drive_sync":{"committed":1,"deleted":0,"rejected":[],"not_synced":[]}}"#;
         let mut load = committed_load("sthr_d", "main", "rin_done");
         load.inputs.push(bridge::LoadedInput {
@@ -3868,12 +3911,12 @@ fn a_drive_sync_report_a_load_took_is_accepted_at_its_first_hot_delivery_and_dup
             ..loaded_row("drive_sync:dsr_1", "queued", None, report, true, 2)
         });
         let loaded = deliver_loaded(
-            &mut pod,
+            &mut harness,
             input_request("sesn_d", "sthr_d", "rin_done", &messages_command(&["done"])),
             load,
         )
         .await;
-        let held = notices(&pod, "sesn_d", "sthr_d").await;
+        let held = notices(&harness, "sesn_d", "sthr_d").await;
         let mut hot = Vec::new();
         for payload in [
             report,
@@ -3881,19 +3924,20 @@ fn a_drive_sync_report_a_load_took_is_accepted_at_its_first_hot_delivery_and_dup
             r#"{"task_id":null,"computer_id":"comp_other","drive_sync":{}}"#,
         ] {
             hot.push(
-                pod.accept_non_starting(non_starting_request(
-                    "sesn_d",
-                    "sthr_d",
-                    "drive_sync:dsr_1",
-                    "drive_sync",
-                    payload,
-                ))
-                .answer()
-                .await,
+                harness
+                    .accept_non_starting(non_starting_request(
+                        "sesn_d",
+                        "sthr_d",
+                        "drive_sync:dsr_1",
+                        "drive_sync",
+                        payload,
+                    ))
+                    .answer()
+                    .await,
             );
         }
         assert_eq!(
-            (loaded, held, hot, pending_calls(&mut pod).len()),
+            (loaded, held, hot, pending_calls(&mut harness).len()),
             (
                 duplicate(),
                 vec!["drive_sync:dsr_1".to_owned()],
@@ -3905,7 +3949,7 @@ fn a_drive_sync_report_a_load_took_is_accepted_at_its_first_hot_delivery_and_dup
                 0,
             )
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -4023,19 +4067,19 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
         let recorded = recorded_telemetry();
         let _installed = recorded.telemetry.install_scoped();
         run(TestClock::RealOnOneThread, async {
-            let mut pod = start(&recorded);
-            let owing = owing_a_hand_back(&mut pod, "sesn_p").await;
-            let cleanup = pod
+            let mut harness = start(&recorded);
+            let owing = owing_a_hand_back(&mut harness, "sesn_p").await;
+            let cleanup = harness
                 .cleanup(cleanup_request("sesn_p", BINDING_GENERATION, "cleanup_p"))
                 .answer();
-            let (call, _) = hand_back_held(&mut pod).await;
+            let (call, _) = hand_back_held(&mut harness).await;
             if panics {
                 call.panic();
             } else {
                 call.fail(GrpcCode::Unavailable);
             }
             let cleaned = cleanup.await;
-            let delivery = pod
+            let delivery = harness
                 .accept_input(input_request(
                     "sesn_p",
                     "sthr_sesn_p",
@@ -4049,7 +4093,7 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
             let answered = loop {
                 tokio::select! {
                     answered = &mut delivery => break answered,
-                    held = pod.bridge.next() => {
+                    held = harness.bridge.next() => {
                         loads.push(held.method);
                         held.answer(&committed_load("sthr_sesn_p", "main", "rin_done"));
                     }
@@ -4062,24 +4106,24 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
                 answered.ok(),
                 config_records(&recorded),
             ));
-            pod.root.close().await;
+            harness.root.close().await;
         });
     }
     let queued_at_the_fault = {
         let recorded = recorded_telemetry();
         let _installed = recorded.telemetry.install_scoped();
         run(TestClock::RealOnOneThread, async {
-            let mut pod = start(&recorded);
-            let owing = owing_a_hand_back(&mut pod, "sesn_q").await;
-            let signal = pod.root.signal();
-            let session = pod
+            let mut harness = start(&recorded);
+            let owing = owing_a_hand_back(&mut harness, "sesn_q").await;
+            let signal = harness.root.signal();
+            let session = harness
                 .registry
                 .resident(key("sesn_q"), &signal)
                 .await
                 .ok()
                 .flatten();
-            let thread = thread_handle(&pod, "sesn_q", "sthr_sesn_q").await;
-            let hand_back = pod.root.spawn({
+            let thread = thread_handle(&harness, "sesn_q", "sthr_sesn_q").await;
+            let hand_back = harness.root.spawn({
                 let signal = signal.clone();
                 async move {
                     match thread {
@@ -4088,8 +4132,8 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
                     }
                 }
             });
-            let (held, _) = hand_back_held(&mut pod).await;
-            let delivery_scope = pod.root.child();
+            let (held, _) = hand_back_held(&mut harness).await;
+            let delivery_scope = harness.root.child();
             let mut request = tonic::Request::new(input_request(
                 "sesn_q",
                 "sthr_sesn_q",
@@ -4101,11 +4145,11 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
                 .insert(tetral_runtime_server::grpc_server::RequestScope {
                     spawner: delivery_scope.spawner(),
                 });
-            let mut handler = std::pin::pin!(pod.commands.accept_input(request));
+            let mut handler = std::pin::pin!(harness.commands.accept_input(request));
             let mut pending = vec![polled_once(handler.as_mut()).await];
-            let _ = pod.registry.resident(key("sesn_q"), &signal).await;
+            let _ = harness.registry.resident(key("sesn_q"), &signal).await;
             pending.push(polled_once(handler.as_mut()).await);
-            let _ = pod.registry.resident(key("sesn_q"), &signal).await;
+            let _ = harness.registry.resident(key("sesn_q"), &signal).await;
             pending.push(polled_once(handler.as_mut()).await);
             if let Some(session) = &session {
                 let _ = session.thread_context(&signal).await;
@@ -4122,7 +4166,7 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
                                 .map(|answer| answer.into_inner())
                                 .map_err(|status| (status.code(), status.message().to_owned()));
                         }
-                        call = pod.bridge.next() => {
+                        call = harness.bridge.next() => {
                             loads.push(call.method);
                             call.answer(&committed_load("sthr_sesn_q", "main", "rin_done"));
                         }
@@ -4132,7 +4176,7 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
             .await
             .ok();
             drop(delivery_scope);
-            let fresh = pod
+            let fresh = harness
                 .accept_input(input_request(
                     "sesn_q",
                     "sthr_sesn_q",
@@ -4146,7 +4190,7 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
                 loop {
                     tokio::select! {
                         answered = &mut fresh => break answered,
-                        call = pod.bridge.next() => {
+                        call = harness.bridge.next() => {
                             reloads.push(call.method);
                             call.answer(&committed_load("sthr_sesn_q", "main", "rin_done"));
                         }
@@ -4159,7 +4203,7 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
                 .iter()
                 .filter(|record| record["event"] == "task.defect")
                 .count();
-            pod.root.close().await;
+            harness.root.close().await;
             (
                 owing, pending, handed, queued, loads, fresh, reloads, defects,
             )
@@ -4300,7 +4344,7 @@ fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_a
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
+        let mut harness = start(&recorded);
         let apply = |generation: i64, system: &str| {
             apply_request(
                 "sesn_s",
@@ -4315,9 +4359,9 @@ fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_a
                     .expect("the test's config parses"),
             )
         };
-        let main = idle_thread_in_memory(&mut pod, "sesn_s", "sthr_main", "main").await;
-        let second = pod.apply(apply(2, "Operate.")).answer().await;
-        let child_delivery = pod
+        let main = idle_thread_in_memory(&mut harness, "sesn_s", "sthr_main", "main").await;
+        let second = harness.apply(apply(2, "Operate.")).answer().await;
+        let child_delivery = harness
             .accept_input(input_request(
                 "sesn_s",
                 "sthr_child",
@@ -4325,34 +4369,34 @@ fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_a
                 &messages_command(&["done"]),
             ))
             .answer();
-        let held = pod.bridge.next().await;
-        let during_load = pod.apply(apply(3, "Operate with care.")).answer().await;
+        let held = harness.bridge.next().await;
+        let during_load = harness.apply(apply(3, "Operate with care.")).answer().await;
         let load_end = held.answer(&committed_load("sthr_child", "subagent", "rin_done"));
         let child = child_delivery.await;
         let after_load = (
-            thread_config(&pod, "sesn_s", "sthr_main")
+            thread_config(&harness, "sesn_s", "sthr_main")
                 .await
                 .as_deref()
                 .cloned(),
-            thread_config(&pod, "sesn_s", "sthr_child")
+            thread_config(&harness, "sesn_s", "sthr_child")
                 .await
                 .as_deref()
                 .cloned(),
         );
-        let replaced = thread_config(&pod, "sesn_s", "sthr_main").await;
-        let fourth = pod.apply(apply(4, "Operate quietly.")).answer().await;
+        let replaced = thread_config(&harness, "sesn_s", "sthr_main").await;
+        let fourth = harness.apply(apply(4, "Operate quietly.")).answer().await;
         let (main_config, child_config) = (
-            thread_config(&pod, "sesn_s", "sthr_main").await,
-            thread_config(&pod, "sesn_s", "sthr_child").await,
+            thread_config(&harness, "sesn_s", "sthr_main").await,
+            thread_config(&harness, "sesn_s", "sthr_child").await,
         );
-        let signal = pod.root.signal();
-        let session = pod
+        let signal = harness.root.signal();
+        let session = harness
             .registry
             .resident(key("sesn_s"), &signal)
             .await
             .ok()
             .flatten();
-        let reader = pod.root.spawn({
+        let reader = harness.root.spawn({
             let signal = signal.clone();
             let scope = bridge::RuntimeScope {
                 session_thread_id: "sthr_reader".to_owned(),
@@ -4366,8 +4410,8 @@ fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_a
                 }
             }
         });
-        let reader_load = pod.bridge.next().await;
-        let during_reader_load = pod.apply(apply(5, "Operate briefly.")).answer().await;
+        let reader_load = harness.bridge.next().await;
+        let during_reader_load = harness.apply(apply(5, "Operate briefly.")).answer().await;
         let reader_load_end =
             reader_load.answer(&committed_load("sthr_reader", "subagent", "rin_none"));
         let first_handle_config = reader.join().await.ok().flatten();
@@ -4416,6 +4460,6 @@ fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_a
                 ),
             )
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }

@@ -115,7 +115,7 @@ fn a_main_task_that_completes_writes_its_records_with_the_identity_the_process_w
                     version: Some("1.2.3".to_owned()),
                     ..identity()
                 },
-                |_pod, mut start| async move {
+                |_scope, mut start| async move {
                     start.cold_start.end_phase(ColdStartPhase::Config);
                     Ok(())
                 },
@@ -130,7 +130,7 @@ fn a_main_task_that_completes_writes_its_records_with_the_identity_the_process_w
                 "level": "INFO",
                 "event": "cold_start.phase_started",
                 "msg": "cold_start.phase_started",
-                "cold_start.kind": "service_pod",
+                "cold_start.kind": "service",
                 "cold_start.phase": "dependencies",
                 "operation": "cold_start",
                 "log.type": "app",
@@ -147,7 +147,7 @@ fn a_main_task_that_fails_ends_the_process_with_status_one() {
     let end = in_its_own_process(
         "a_main_task_that_fails_ends_the_process_with_status_one",
         || {
-            run_process(identity(), |_pod, _start| async {
+            run_process(identity(), |_scope, _start| async {
                 Err(CommandFailure {
                     phase: ProcessPhase::Configuration,
                     cause: Cause::default(),
@@ -172,7 +172,7 @@ fn a_main_task_that_panics_ends_the_process_with_status_one_and_last_writes_the_
     let end = in_its_own_process(
         "a_main_task_that_panics_ends_the_process_with_status_one_and_last_writes_the_defect_without_its_message",
         || {
-            run_process(identity(), |_pod, _start| async {
+            run_process(identity(), |_scope, _start| async {
                 panic!("{PANIC_MESSAGE}");
             })
         },
@@ -234,7 +234,7 @@ fn failed(phase: &str, message: &str) -> (Option<i32>, Value, Value, Value) {
 const MAIN_FAILURE: &str = "the main task's configuration failure";
 
 fn a_main_task_that_fails_in_configuration() -> ExitCode {
-    run_process(identity(), |_pod, _start| async {
+    run_process(identity(), |_scope, _start| async {
         Err(CommandFailure {
             phase: ProcessPhase::Configuration,
             cause: Cause::of(&std::io::Error::other(MAIN_FAILURE)),
@@ -253,7 +253,7 @@ fn a_table_that_does_not_parse_ends_the_process_with_one_command_failure_in_the_
                     table: "{",
                     ..identity()
                 },
-                |_pod, _start| async { Ok(()) },
+                |_scope, _start| async { Ok(()) },
             )
         },
     );

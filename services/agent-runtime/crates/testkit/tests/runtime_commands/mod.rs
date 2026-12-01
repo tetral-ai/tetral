@@ -1,9 +1,8 @@
 #![allow(
     dead_code,
-    reason = "each test crate uses its own part of the shared pod harness"
+    reason = "each test crate uses its own part of the shared harness"
 )]
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -21,20 +20,19 @@ use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_server::config::bridge_method_policies;
 use tetral_runtime_server::grpc_server::RequestScope;
 use tetral_runtime_server::handlers::RuntimeCommands;
-use tetral_runtime_server::placement::Placement;
 use tetral_runtime_testkit::fake_bridge::{FakeBridge, fake_bridge};
 use tetral_runtime_testkit::registry_settings;
 use tetral_runtime_testkit::runtime_harness::{FLUSH_BUDGET, Recorded, shaped};
 use tonic::{Response, Status};
 
 pub const WORKSPACE: &str = "default";
-pub const POD_UID: &str = "pod-uid-1";
+pub const RUNTIME_ID: &str = "runtime-1";
 pub const PROCESS: &str = "process-1";
 pub const MODEL: &str = "anthropic/claude-opus-5-5";
 
 pub type Answer<T> = Result<T, (tonic::Code, String)>;
 
-pub struct Pod {
+pub struct Harness {
     pub root: Scope,
     pub registry: SessionRegistry,
     pub commands: Arc<RuntimeCommands>,
@@ -58,25 +56,30 @@ impl<T: Send + 'static> Call<T> {
     }
 }
 
-pub fn start(recorded: &Recorded) -> Pod {
+pub fn start(recorded: &Recorded) -> Harness {
     start_with(recorded, registry_settings())
 }
 
-pub fn start_with(recorded: &Recorded, settings: RegistrySettings) -> Pod {
-    start_as(recorded, settings, POD_UID, PROCESS)
+pub fn start_with(recorded: &Recorded, settings: RegistrySettings) -> Harness {
+    start_as(recorded, settings, RUNTIME_ID, PROCESS)
 }
 
-pub fn start_as(recorded: &Recorded, settings: RegistrySettings, pod: &str, process: &str) -> Pod {
+pub fn start_as(
+    recorded: &Recorded,
+    settings: RegistrySettings,
+    runtime: &str,
+    process: &str,
+) -> Harness {
     let root = Scope::root();
     let (calls, bridge) = fake_bridge(bridge_method_policies());
     let metrics = recorded.telemetry.metrics();
     let registry = SessionRegistry::start(&root.spawner(), calls, &metrics, settings);
     let commands = Arc::new(RuntimeCommands::new(
         registry.clone(),
-        pod.to_owned(),
+        runtime.to_owned(),
         RuntimeProcessId(process.to_owned()),
     ));
-    Pod {
+    Harness {
         root,
         registry,
         commands,
@@ -85,7 +88,7 @@ pub fn start_as(recorded: &Recorded, settings: RegistrySettings, pod: &str, proc
     }
 }
 
-impl Pod {
+impl Harness {
     pub fn accept_input(
         &self,
         message: agent_runtime::AcceptInputRequest,
@@ -170,10 +173,9 @@ impl Pod {
     }
 
     pub async fn active_sessions(&self) -> String {
-        let page = Placement::new(PathBuf::from("/nonexistent-cgroup"), self.metrics.clone())
-            .placement_text()
-            .await;
-        page.lines()
+        self.metrics
+            .text()
+            .lines()
             .find(|line| line.starts_with("runtime_active_sessions "))
             .unwrap_or("runtime_active_sessions missing")
             .to_owned()
@@ -253,7 +255,7 @@ pub fn apply_request(
         session_id: session.to_owned(),
         binding_id: format!("bind_{session}"),
         binding_generation,
-        target_runtime_id: POD_UID.to_owned(),
+        target_runtime_id: RUNTIME_ID.to_owned(),
         runtime_process_id: PROCESS.to_owned(),
         config: Some(
             agent_runtime::apply_runtime_config_request::Config::SessionConfig(
@@ -276,7 +278,7 @@ pub fn cleanup_request(
         session_id: session.to_owned(),
         binding_id: format!("bind_{session}"),
         binding_generation,
-        target_runtime_id: POD_UID.to_owned(),
+        target_runtime_id: RUNTIME_ID.to_owned(),
         cleanup_operation_id: operation.to_owned(),
         reason: agent_runtime::CleanupSessionReason::Expired as i32,
         runtime_process_id: PROCESS.to_owned(),
@@ -394,7 +396,7 @@ pub fn input_request(
         session_thread_id: thread.to_owned(),
         binding_id: binding(session),
         binding_generation: BINDING_GENERATION,
-        target_runtime_id: POD_UID.to_owned(),
+        target_runtime_id: RUNTIME_ID.to_owned(),
         runtime_input_id: input.to_owned(),
         input_order: 1,
         content: Some(agent_runtime::accept_input_request::Content::MessagesJson(

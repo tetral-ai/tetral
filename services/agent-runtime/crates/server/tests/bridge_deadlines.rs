@@ -14,35 +14,13 @@ const MIB: u64 = 1024 * 1024;
 
 fn environment(overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
     let mut values: BTreeMap<String, String> = [
-        ("TETRAL_RUNTIME_POD_NAMESPACE", "tetral-system"),
-        ("TETRAL_RUNTIME_POD_NAME", "agent-runtime-0"),
-        (
-            "TETRAL_RUNTIME_POD_UID",
-            "6f0c3c1e-0d55-4a43-9d27-8d1c1f8f3a11",
-        ),
-        ("TETRAL_RUNTIME_POD_IP", "10.0.0.7"),
-        ("TETRAL_RUNTIME_POD_GRPC_PORT", "19090"),
-        ("TETRAL_RUNTIME_POD_HTTP_ADDR", "0.0.0.0:8080"),
+        ("TETRAL_RUNTIME_ID", "runtime-1"),
+        ("TETRAL_RUNTIME_GRPC_ADDR", "127.0.0.1:19090"),
+        ("TETRAL_RUNTIME_HTTP_ADDR", "127.0.0.1:18080"),
         ("TETRAL_DEPLOYMENT_ENVIRONMENT", "local"),
         ("TETRAL_SERVICE_VERSION", "test"),
-        ("TETRAL_RUNTIME_POD_GRPC_AUDIENCE", "tetral-internal-grpc"),
-        (
-            "TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS",
-            "tetral-system/job-runner",
-        ),
-        (
-            "KUBERNETES_API_SERVER_URL",
-            "https://kubernetes.default.svc",
-        ),
-        ("KUBERNETES_API_CA_CERT_PATH", "/ca.crt"),
-        (
-            "KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH",
-            "/reviewer/token",
-        ),
-        (
-            "TETRAL_RUNTIME_POD_OUTBOUND_GRPC_TOKEN_PATH",
-            "/outbound/token",
-        ),
+        ("TETRAL_ROLE_TOKEN", "a-role-token"),
+        ("TETRAL_ROLE_PUBLIC_KEY", "a-role-public-key"),
         ("TETRAL_BRIDGE_API_GRPC_ADDR", "127.0.0.1:9090"),
         ("TETRAL_GATEWAY_GRPC_ADDR", "127.0.0.1:9091"),
     ]

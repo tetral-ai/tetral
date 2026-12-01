@@ -9,10 +9,11 @@ use tetral_runtime_grpc::tetral::provider_gateway::v1::provider_gateway_service_
 };
 use tetral_runtime_kernel::{Scope, race};
 use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
+use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::{gateway_message_bounds, internal_channel};
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_protocol::tetral::provider_gateway::v1::provider_stream_event;
-use tetral_runtime_testkit::fake_tokens::FixedTokens;
+use tetral_runtime_testkit::role_keys::shared_keys;
 use tetral_runtime_testkit::{TestClock, run};
 use tokio::net::TcpListener;
 use tonic::codegen::tokio_stream::{self, Stream};
@@ -101,7 +102,7 @@ fn request(request_id: &str) -> gateway::ProviderRequest {
 }
 
 async fn ended(
-    client: &GrpcGatewayClient<FixedTokens>,
+    client: &GrpcGatewayClient<RoleTokens>,
     request: gateway::ProviderRequest,
 ) -> Result<usize, GatewayClientError> {
     let mut events = client.stream_provider_request(request).await?;
@@ -126,7 +127,7 @@ fn each_gateway_status_takes_the_class_of_its_failure_and_a_request_above_the_bo
         let address = serve(gateway.clone(), &scope).await;
         let client = GrpcGatewayClient::new(
             internal_channel(&format!("dns:///{address}")).expect("the test address is a target"),
-            FixedTokens::outbound_only(),
+            shared_keys().runtime_tokens(),
         );
         let oversize = gateway::ProviderRequest {
             request_id: "oversize".to_owned(),

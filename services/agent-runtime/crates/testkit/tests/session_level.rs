@@ -15,9 +15,9 @@ use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::vectors::{read_vector, vector_files};
 use tetral_runtime_testkit::{TestClock, run};
 
-mod command_pod;
+mod runtime_commands;
 
-use command_pod::*;
+use runtime_commands::*;
 
 const REGISTRY_TASKS: usize = 2;
 const TASKS_OF_A_RESIDENT_SESSION: usize = 2;
@@ -40,8 +40,8 @@ fn resident_values(config: &str, machines: &str, budgets: RetryBudgets) -> Resid
     )
 }
 
-async fn read(handle: &SessionHandle, pod: &Pod) -> Result<Resident, SessionGone> {
-    let context = handle.thread_context(&pod.root.signal()).await?;
+async fn read(handle: &SessionHandle, harness: &Harness) -> Result<Resident, SessionGone> {
+    let context = handle.thread_context(&harness.root.signal()).await?;
     Ok((
         (*context.config).clone(),
         context.machine_table.to_vec(),
@@ -54,27 +54,27 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
+        let mut harness = start(&recorded);
         let (s_config, t_config) = (
             config(4, "Review the pull request.", true),
             config(4, "Write the release notes.", false),
         );
         let (s_machines, t_machines) = (machines("comp_s_cloud"), machines("comp_t_laptop"));
-        let s = pod
+        let s = harness
             .resident("sesn_s", &s_config, &s_machines, S_BUDGETS)
             .await;
-        let t = pod
+        let t = harness
             .resident("sesn_t", &t_config, &t_machines, T_BUDGETS)
             .await;
         let s_next = config(5, "Review the pull request and its tests.", false);
         let t_next = config(5, "Write the release notes in French.", true);
-        let both_resident = (read(&s, &pod).await, read(&t, &pod).await);
-        let s_applied = pod
+        let both_resident = (read(&s, &harness).await, read(&t, &harness).await);
+        let s_applied = harness
             .apply(apply_request("sesn_s", 1, 5, &s_next))
             .answer()
             .await;
-        let after_s_update = (read(&s, &pod).await, read(&t, &pod).await);
-        let t_applied = pod
+        let after_s_update = (read(&s, &harness).await, read(&t, &harness).await);
+        let t_applied = harness
             .apply(apply_request("sesn_t", 1, 5, &t_next))
             .answer()
             .await;
@@ -94,10 +94,10 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
             ),
         );
 
-        let first_waiter = pod.root.child();
-        let first = pod.wait_ready(&first_waiter, "sesn_u");
-        let second = pod.wait_ready(&pod.root, "sesn_u");
-        let held = pod.bridge.next().await;
+        let first_waiter = harness.root.child();
+        let first = harness.wait_ready(&first_waiter, "sesn_u");
+        let second = harness.wait_ready(&harness.root, "sesn_u");
+        let held = harness.bridge.next().await;
         first_waiter.close().await;
         let first_outcome = first.join().await.map(|handle| handle.is_some());
         held.answer(&loaded(
@@ -113,8 +113,8 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
             (
                 first_outcome,
                 u.is_some(),
-                pod.bridge.try_next().map(|call| call.method),
-                pod.active_sessions().await,
+                harness.bridge.try_next().map(|call| call.method),
+                harness.active_sessions().await,
             ),
             (
                 Ok(false),
@@ -124,37 +124,37 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
             ),
         );
 
-        let other_binding = pod
+        let other_binding = harness
             .cleanup(cleanup_request("sesn_s", 2, "cleanup_s_1"))
             .answer()
             .await;
-        let count_after_mismatch = pod.active_sessions().await;
-        let tasks_before = pod.root.running_tasks();
-        let held_cleanup = pod.cleanup(cleanup_request("sesn_s", 1, "cleanup_s_1"));
-        let waiting_cleanup = pod.cleanup(cleanup_request("sesn_s", 1, "cleanup_s_1"));
+        let count_after_mismatch = harness.active_sessions().await;
+        let tasks_before = harness.root.running_tasks();
+        let held_cleanup = harness.cleanup(cleanup_request("sesn_s", 1, "cleanup_s_1"));
+        let waiting_cleanup = harness.cleanup(cleanup_request("sesn_s", 1, "cleanup_s_1"));
         let held_answer = held_cleanup.answer().await;
-        let count_after_cleanup = pod.active_sessions().await;
-        let tasks_after = pod.root.running_tasks();
+        let count_after_cleanup = harness.active_sessions().await;
+        let tasks_after = harness.root.running_tasks();
         let waiting_answer = waiting_cleanup.answer().await;
-        let s_after_release = pod
+        let s_after_release = harness
             .apply(apply_request("sesn_s", 2, 5, &s_next))
             .answer()
             .await;
-        let third_answer = pod
+        let third_answer = harness
             .cleanup(cleanup_request("sesn_s", 1, "cleanup_s_1"))
             .answer()
             .await;
-        let after_cleanup = (read(&s, &pod).await, read(&t, &pod).await);
-        let s_again = pod
+        let after_cleanup = (read(&s, &harness).await, read(&t, &harness).await);
+        let s_again = harness
             .apply(apply_request("sesn_s", 3, 5, &s_next))
             .answer()
             .await;
         let t_later = config(6, "Write the release notes in German.", false);
-        let t_update = pod
+        let t_update = harness
             .apply(apply_request("sesn_t", 1, 6, &t_later))
             .answer()
             .await;
-        let t_after_update = read(&t, &pod).await;
+        let t_after_update = read(&t, &harness).await;
         assert_eq!(
             (
                 other_binding,
@@ -196,7 +196,7 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
                 Ok(resident_values(&t_later, &t_machines, T_BUDGETS)),
             ),
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -205,10 +205,10 @@ fn each_delivery_of_a_config_is_answered_by_the_cell_of_its_session() {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
+        let mut harness = start(&recorded);
         let installed = config(3, "Operate.", true);
         let table = machines("comp_cloud");
-        let session = pod
+        let session = harness
             .resident("sesn_cells", &installed, &table, budgets(3, 2))
             .await;
         let other_digest = config(3, "Operate differently.", true);
@@ -217,34 +217,41 @@ fn each_delivery_of_a_config_is_answered_by_the_cell_of_its_session() {
             .trim_end()
             .replacen("\"generation\":1", "\"generation\":5", 1);
         let answers = (
-            pod.apply(apply_request("sesn_cells", 1, 3, &installed))
+            harness
+                .apply(apply_request("sesn_cells", 1, 3, &installed))
                 .answer()
                 .await,
-            pod.apply(apply_request("sesn_cells", 1, 3, &other_digest))
+            harness
+                .apply(apply_request("sesn_cells", 1, 3, &other_digest))
                 .answer()
                 .await,
-            pod.apply(apply_request("sesn_cells", 1, 3, &installed))
+            harness
+                .apply(apply_request("sesn_cells", 1, 3, &installed))
                 .answer()
                 .await,
-            pod.apply(apply_request(
-                "sesn_cells",
-                1,
-                2,
-                &config(2, "Operate.", true),
-            ))
-            .answer()
-            .await,
-            pod.apply(apply_request("sesn_cells", 1, 4, &next))
+            harness
+                .apply(apply_request(
+                    "sesn_cells",
+                    1,
+                    2,
+                    &config(2, "Operate.", true),
+                ))
                 .answer()
                 .await,
-            read(&session, &pod).await,
-            pod.apply(apply_request("sesn_absent", 1, 4, &next))
+            harness
+                .apply(apply_request("sesn_cells", 1, 4, &next))
                 .answer()
                 .await,
-            pod.apply(apply_request("sesn_cells", 1, 5, &golden))
+            read(&session, &harness).await,
+            harness
+                .apply(apply_request("sesn_absent", 1, 4, &next))
                 .answer()
                 .await,
-            read(&session, &pod).await,
+            harness
+                .apply(apply_request("sesn_cells", 1, 5, &golden))
+                .answer()
+                .await,
+            read(&session, &harness).await,
         );
         assert_eq!(
             answers,
@@ -279,7 +286,7 @@ fn each_delivery_of_a_config_is_answered_by_the_cell_of_its_session() {
                 "error.message": "a session config of the same generation arrived with other content",
             })],
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -288,20 +295,20 @@ fn a_hot_update_that_does_not_parse_is_refused_for_good_and_leaves_the_installed
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
+        let mut harness = start(&recorded);
         let installed = config(8, "Operate.", true);
         let table = machines("comp_cloud");
-        let session = pod
+        let session = harness
             .resident("sesn_invalid", &installed, &table, budgets(3, 2))
             .await;
-        let refused = pod
+        let refused = harness
             .apply(apply_request("sesn_invalid", 1, 9, "not json"))
             .answer()
             .await;
         assert_eq!(
             (
                 refused,
-                read(&session, &pod).await,
+                read(&session, &harness).await,
                 config_records(&recorded)
             ),
             (
@@ -325,7 +332,7 @@ fn a_hot_update_that_does_not_parse_is_refused_for_good_and_leaves_the_installed
                 })],
             ),
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -334,18 +341,18 @@ fn a_hot_update_of_a_generation_not_above_the_installed_one_is_a_duplicate_witho
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
+        let mut harness = start(&recorded);
         let installed = config(6, "Operate.", true);
         let table = machines("comp_cloud");
-        let session = pod
+        let session = harness
             .resident("sesn_stale", &installed, &table, budgets(3, 2))
             .await;
-        let stale = pod
+        let stale = harness
             .apply(apply_request("sesn_stale", 1, 5, "not json"))
             .answer()
             .await;
         let stale_records = config_records(&recorded);
-        let newer = pod
+        let newer = harness
             .apply(apply_request("sesn_stale", 1, 7, "not json"))
             .answer()
             .await;
@@ -354,7 +361,7 @@ fn a_hot_update_of_a_generation_not_above_the_installed_one_is_a_duplicate_witho
                 stale,
                 stale_records,
                 newer,
-                read(&session, &pod).await,
+                read(&session, &harness).await,
                 config_records(&recorded)
             ),
             (
@@ -380,7 +387,7 @@ fn a_hot_update_of_a_generation_not_above_the_installed_one_is_a_duplicate_witho
                 })],
             ),
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -389,25 +396,28 @@ fn a_stale_generation_is_held_in_the_memo_so_that_other_content_of_it_is_an_iden
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
+        let mut harness = start(&recorded);
         let installed = config(6, "Operate.", true);
         let table = machines("comp_cloud");
-        let session = pod
+        let session = harness
             .resident("sesn_stale_memo", &installed, &table, budgets(3, 2))
             .await;
         let stale = config(5, "Operate.", true);
         let other = config(5, "Operate otherwise.", true);
         let answers = (
-            pod.apply(apply_request("sesn_stale_memo", 1, 5, &stale))
+            harness
+                .apply(apply_request("sesn_stale_memo", 1, 5, &stale))
                 .answer()
                 .await,
-            pod.apply(apply_request("sesn_stale_memo", 1, 5, &stale))
+            harness
+                .apply(apply_request("sesn_stale_memo", 1, 5, &stale))
                 .answer()
                 .await,
-            pod.apply(apply_request("sesn_stale_memo", 1, 5, &other))
+            harness
+                .apply(apply_request("sesn_stale_memo", 1, 5, &other))
                 .answer()
                 .await,
-            read(&session, &pod).await,
+            read(&session, &harness).await,
         );
         assert_eq!(
             (answers, config_records(&recorded)),
@@ -436,7 +446,7 @@ fn a_stale_generation_is_held_in_the_memo_so_that_other_content_of_it_is_an_iden
                 })],
             ),
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -445,35 +455,35 @@ fn a_panic_in_the_load_of_a_session_is_recorded_once_and_the_session_loads_again
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
+        let mut harness = start(&recorded);
         let (t_config, t_machines) = (config(2, "Write the notes.", true), machines("comp_t"));
-        let t = pod
+        let t = harness
             .resident("sesn_t", &t_config, &t_machines, T_BUDGETS)
             .await;
-        let t_before = read(&t, &pod).await;
+        let t_before = read(&t, &harness).await;
 
-        let panicking = pod.wait_ready(&pod.root, "sesn_s");
-        let held = pod.bridge.next().await;
+        let panicking = harness.wait_ready(&harness.root, "sesn_s");
+        let held = harness.bridge.next().await;
         let _ = held.panic();
         let after_panic = panicking.join().await.map(|handle| handle.is_some());
-        let cleanup_after_panic = pod
+        let cleanup_after_panic = harness
             .cleanup(cleanup_request("sesn_s", 1, "cleanup_s"))
             .answer()
             .await;
         assert_eq!((after_panic, cleanup_after_panic), (Ok(false), completed()));
         let (s_config, s_machines) = (config(3, "Review.", false), machines("comp_s"));
-        let s = pod
+        let s = harness
             .resident("sesn_s", &s_config, &s_machines, S_BUDGETS)
             .await;
 
-        let unparsed = pod.wait_ready(&pod.root, "sesn_p");
-        let held = pod.bridge.next().await;
+        let unparsed = harness.wait_ready(&harness.root, "sesn_p");
+        let held = harness.bridge.next().await;
         let _ = held.answer(&loaded("not json", &machines("comp_p"), budgets(3, 2)));
         let after_parse_failure = unparsed.join().await.map(|handle| handle.is_some());
 
-        let cancelled_scope = pod.root.child();
-        let cancelled = pod.wait_ready(&cancelled_scope, "sesn_c");
-        let held = pod.bridge.next().await;
+        let cancelled_scope = harness.root.child();
+        let cancelled = harness.wait_ready(&cancelled_scope, "sesn_c");
+        let held = harness.bridge.next().await;
         cancelled_scope.close().await;
         let after_cancel = cancelled.join().await.map(|handle| handle.is_some());
         let _ = held.answer(&loaded(
@@ -485,8 +495,8 @@ fn a_panic_in_the_load_of_a_session_is_recorded_once_and_the_session_loads_again
         let (file, line) = panic_site();
         assert_eq!(
             (
-                read(&s, &pod).await,
-                read(&t, &pod).await,
+                read(&s, &harness).await,
+                read(&t, &harness).await,
                 t_before,
                 after_parse_failure,
                 after_cancel,
@@ -499,7 +509,7 @@ fn a_panic_in_the_load_of_a_session_is_recorded_once_and_the_session_loads_again
                 Ok(false),
             ),
         );
-        let resident_count = pod.active_sessions().await;
+        let resident_count = harness.active_sessions().await;
         assert_eq!(
             (resident_count, config_records(&recorded)),
             (
@@ -533,7 +543,7 @@ fn a_panic_in_the_load_of_a_session_is_recorded_once_and_the_session_loads_again
                 ],
             ),
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -542,17 +552,17 @@ fn a_config_whose_unread_entries_hold_a_number_beyond_f64_installs_cold_and_hot(
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let mut pod = start(&recorded);
+        let mut harness = start(&recorded);
         let built =
             include_str!("../../../../../internal/runtimeconfig/testdata/large_number.json")
                 .trim_end();
         let table = machines("comp_cloud");
-        let session = pod
+        let session = harness
             .resident("sesn_large", built, &table, budgets(3, 2))
             .await;
-        let cold = read(&session, &pod).await;
+        let cold = read(&session, &harness).await;
         let next = built.replacen("\"generation\":1", "\"generation\":2", 1);
-        let hot = pod
+        let hot = harness
             .apply(apply_request("sesn_large", 1, 2, &next))
             .answer()
             .await;
@@ -560,7 +570,7 @@ fn a_config_whose_unread_entries_hold_a_number_beyond_f64_installs_cold_and_hot(
             (
                 cold,
                 hot,
-                read(&session, &pod).await,
+                read(&session, &harness).await,
                 config_records(&recorded)
             ),
             (
@@ -570,7 +580,7 @@ fn a_config_whose_unread_entries_hold_a_number_beyond_f64_installs_cold_and_hot(
                 Vec::new(),
             ),
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 
@@ -586,7 +596,7 @@ macro_rules! thread_scoped {
             session_thread_id: "sthr_unserved".to_owned(),
             binding_id: "bind_sesn_unserved".to_owned(),
             binding_generation: 1,
-            target_runtime_id: POD_UID.to_owned(),
+            target_runtime_id: RUNTIME_ID.to_owned(),
             runtime_process_id: PROCESS.to_owned(),
             $($field: $value,)*
             ..agent_runtime::$request::default()
@@ -634,9 +644,9 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
-        let pod = start(&recorded);
+        let harness = start(&recorded);
         let recover = |source: &str, handoff: &str, lease| {
-            pod.served(
+            harness.served(
                 thread_scoped!(RecoverThreadRequest {
                     source_event_id: source.to_owned(),
                     handoff_id: handoff.to_owned(),
@@ -646,7 +656,7 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
             )
         };
         let mail = |delivery: &str| {
-            pod.served(
+            harness.served(
                 thread_scoped!(AcceptAgentMailRequest {
                     runtime_input_id: "rin_1".to_owned(),
                     delivery_id: delivery.to_owned(),
@@ -656,7 +666,7 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
             )
         };
         let notification = |text: &str| {
-            pod.served(
+            harness.served(
                 thread_scoped!(AcceptTaskNotificationRequest {
                     runtime_input_id: "rin_1".to_owned(),
                     notification_json: text.to_owned(),
@@ -665,7 +675,7 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
             )
         };
         let interrupt = |origin: agent_runtime::InterruptOrigin| {
-            pod.served(
+            harness.served(
                 thread_scoped!(InterruptRequest {
                     runtime_input_id: "rin_1".to_owned(),
                     origin: origin as i32,
@@ -675,7 +685,7 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
             )
         };
         let confirmation = |tool_use: &str| {
-            pod.served(
+            harness.served(
                 thread_scoped!(ResolveToolConfirmationRequest {
                     runtime_input_id: "rin_1".to_owned(),
                     tool_use_event_id: tool_use.to_owned(),
@@ -731,7 +741,7 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
                 invalid,
             ],
         );
-        pod.root.close().await;
+        harness.root.close().await;
     });
 }
 

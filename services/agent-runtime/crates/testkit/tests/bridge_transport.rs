@@ -12,50 +12,17 @@ use tetral_runtime_ports::transport::internal_channel;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_server::config::{bridge_method_policies, parse_config};
-use tetral_runtime_testkit::fake_tokens::FixedTokens;
 use tetral_runtime_testkit::held_server::HeldGrpcServer;
+use tetral_runtime_testkit::role_keys::shared_keys;
+use tetral_runtime_testkit::runtime_harness::runtime_settings;
 use tetral_runtime_testkit::{TestClock, run};
 
 fn environment(bridge_address: &str, overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
-    let mut values: BTreeMap<String, String> = [
-        ("TETRAL_RUNTIME_POD_NAMESPACE", "tetral-system"),
-        ("TETRAL_RUNTIME_POD_NAME", "agent-runtime-0"),
-        (
-            "TETRAL_RUNTIME_POD_UID",
-            "6f0c3c1e-0d55-4a43-9d27-8d1c1f8f3a11",
-        ),
-        ("TETRAL_RUNTIME_POD_IP", "10.0.0.7"),
-        ("TETRAL_RUNTIME_POD_GRPC_PORT", "19090"),
-        ("TETRAL_RUNTIME_POD_HTTP_ADDR", "127.0.0.1:0"),
-        ("TETRAL_DEPLOYMENT_ENVIRONMENT", "local"),
-        ("TETRAL_SERVICE_VERSION", "test"),
-        ("TETRAL_RUNTIME_POD_GRPC_AUDIENCE", "tetral-internal-grpc"),
-        (
-            "TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS",
-            "tetral-system/job-runner",
-        ),
-        (
-            "KUBERNETES_API_SERVER_URL",
-            "https://kubernetes.default.svc",
-        ),
-        ("KUBERNETES_API_CA_CERT_PATH", "/ca.crt"),
-        (
-            "KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH",
-            "/reviewer/token",
-        ),
-        (
-            "TETRAL_RUNTIME_POD_OUTBOUND_GRPC_TOKEN_PATH",
-            "/outbound/token",
-        ),
-        ("TETRAL_BRIDGE_API_GRPC_ADDR", bridge_address),
-        ("TETRAL_GATEWAY_GRPC_ADDR", "127.0.0.1:1"),
-    ]
-    .into_iter()
-    .map(|(key, value)| (key.to_owned(), value.to_owned()))
-    .collect();
-    for (key, value) in overrides {
-        values.insert((*key).to_owned(), (*value).to_owned());
-    }
+    let mut values = runtime_settings(overrides);
+    values.insert(
+        "TETRAL_BRIDGE_API_GRPC_ADDR".to_owned(),
+        bridge_address.to_owned(),
+    );
     values
 }
 
@@ -87,7 +54,7 @@ fn a_held_load_context_carries_its_overridden_deadline_fails_the_caller_and_is_c
         let calls = GrpcBridgeCalls::new(
             internal_channel(&config.bridge_address).unwrap(),
             config.bridge_policies,
-            FixedTokens::outbound_only(),
+            shared_keys().runtime_tokens(),
         );
         let (answer, held) = tokio::join!(
             calls.call::<LoadContext>(bridge::LoadContextRequest::default(), None),
@@ -128,11 +95,11 @@ fn open_calls_end_with_their_session_scope(
         let calls = GrpcBridgeCalls::new(
             internal_channel(&bridge_server.address.to_string()).unwrap(),
             beyond_the_test,
-            FixedTokens::outbound_only(),
+            shared_keys().runtime_tokens(),
         );
         let gateway = GrpcGatewayClient::new(
             internal_channel(&format!("dns:///{}", gateway_server.address)).unwrap(),
-            FixedTokens::outbound_only(),
+            shared_keys().runtime_tokens(),
         );
         let session = Scope::root();
         let bridge_signal = session.signal();

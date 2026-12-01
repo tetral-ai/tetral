@@ -7,25 +7,23 @@ use std::time::Duration;
 
 use http::{HeaderValue, Request, Response};
 use serde_json::{Value, json};
-use tetral_observability::Cause;
-use tetral_runtime_core::answers::TokenReviewAnswer;
 use tetral_runtime_core::bridge_methods::WriteEvent;
-use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ports::BridgeCalls;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_client::AgentRuntimeServiceClient;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Scope, now, race, within};
 use tetral_runtime_ports::bridge_calls::GrpcBridgeCalls;
+use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::internal_channel;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_server::SERVICE;
-use tetral_runtime_server::config::{ServiceAccount, bridge_method_policies};
+use tetral_runtime_server::config::bridge_method_policies;
 use tetral_runtime_server::grpc_server::{
     RequestScope, runtime_grpc, runtime_handlers, serve_runtime_grpc,
 };
-use tetral_runtime_testkit::fake_tokens::FixedTokens;
 use tetral_runtime_testkit::held_server::HeldGrpcServer;
+use tetral_runtime_testkit::role_keys::{RoleKeys, shared_keys};
 use tetral_runtime_testkit::runtime_harness::{
     FLUSH_BUDGET, Recorded, ready_runtime_state, recorded_telemetry, shaped,
 };
@@ -36,8 +34,6 @@ use tonic::body::Body as GrpcBody;
 use tonic::metadata::MetadataValue;
 use tonic::{Code, Status};
 
-const JOB_RUNNER: &str = "system:serviceaccount:tetral-system:job-runner";
-const AUDIENCE: &str = "tetral-internal-grpc";
 const COMMAND_SERVICE: &str = "/tetral.agent_runtime.v1.AgentRuntimeService/";
 const SENT_TRACE: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
 const SENT_TRACEPARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
@@ -45,21 +41,15 @@ const PANIC_MARKER: &str = "the test's handler panics";
 const RULES: &str =
     include_str!("../../../../../internal/ts-observability/test-support/go-typescript-rules.json");
 
-fn job_runner() -> ServiceAccount {
-    ServiceAccount {
-        namespace: "tetral-system".to_owned(),
-        name: "job-runner".to_owned(),
-    }
+fn verifier() -> RoleTokens {
+    shared_keys().runtime_tokens()
 }
 
-fn reviewed(username: &str, audience: &str) -> FixedTokens {
-    FixedTokens::answering(Ok(TokenReviewAnswer::Authenticated {
-        username: username.to_owned(),
-        audiences: vec![audience.to_owned()],
-    }))
+fn job_runner_token() -> String {
+    shared_keys().token("job-runner")
 }
 
-async fn serve<S>(inner: S, tokens: FixedTokens, recorded: &Recorded, scope: &Scope) -> SocketAddr
+async fn serve<S>(inner: S, tokens: RoleTokens, recorded: &Recorded, scope: &Scope) -> SocketAddr
 where
     S: tonic::codegen::Service<
             Request<GrpcBody>,
@@ -79,7 +69,6 @@ where
     let service = runtime_grpc(
         inner,
         tokens,
-        job_runner(),
         ready_runtime_state(&recorded.telemetry.metrics()),
         scope.spawner(),
         SERVICE,
@@ -296,37 +285,16 @@ async fn unlisted_method(address: SocketAddr, token: &str) -> Result<(), (Code, 
 }
 
 #[test]
-fn only_job_runners_service_account_reaches_a_handler_and_a_failed_review_keeps_its_cause_in_the_record()
- {
-    let refused = || {
-        FixedTokens::answering(Err(RuntimeFailure::TokenReviewUnavailable(Cause::of(
-            &std::io::Error::other("tokenreview refused by the api server"),
-        ))))
-    };
-    let rows: Vec<(&str, FixedTokens, Vec<&str>)> = vec![
-        ("a review that fails", refused(), vec!["token"]),
-        ("no token", reviewed(JOB_RUNNER, AUDIENCE), vec![]),
-        ("two tokens", reviewed(JOB_RUNNER, AUDIENCE), vec!["a", "b"]),
-        (
-            "not authenticated",
-            FixedTokens::answering(Ok(TokenReviewAnswer::NotAuthenticated)),
-            vec!["token"],
-        ),
-        (
-            "another audience",
-            reviewed(JOB_RUNNER, "tetral-other"),
-            vec!["token"],
-        ),
-        (
-            "no service account",
-            reviewed("system:node:worker-1", AUDIENCE),
-            vec!["token"],
-        ),
-        (
-            "another workload",
-            reviewed("system:serviceaccount:tetral-system:bridge", AUDIENCE),
-            vec!["token"],
-        ),
+fn only_a_signed_job_runner_token_reaches_a_handler_and_a_refusal_records_the_verified_role() {
+    let foreign = RoleKeys::generate().token("job-runner");
+    let bridge = shared_keys().token("bridge");
+    let job_runner = job_runner_token();
+    let rows: Vec<(&str, Vec<&str>)> = vec![
+        ("no token", vec![]),
+        ("two tokens", vec![&job_runner, &job_runner]),
+        ("an unsigned token", vec!["token"]),
+        ("a job-runner token signed by another key", vec![&foreign]),
+        ("another role", vec![&bridge]),
     ];
     let unauthenticated = || Err((Code::Unauthenticated, "unauthenticated".to_owned()));
     let denied = || Err((Code::PermissionDenied, "permission denied".to_owned()));
@@ -334,11 +302,18 @@ fn only_job_runners_service_account_reaches_a_handler_and_a_failed_review_keeps_
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
         let scope = Scope::root();
-        let mut got = Vec::new();
-        for (row, tokens, sent) in rows {
+        let handlers = Recording::default();
+        let ran = handlers.ran.clone();
+        let address = serve(runtime_handlers(handlers), verifier(), &recorded, &scope).await;
+        let mut got = vec![(
+            "an unlisted method",
+            unlisted_method(address, &job_runner).await,
+            ran.take(),
+        )];
+        for (row, sent) in rows {
             let handlers = Recording::default();
             let ran = handlers.ran.clone();
-            let address = serve(runtime_handlers(handlers), tokens, &recorded, &scope).await;
+            let address = serve(runtime_handlers(handlers), verifier(), &recorded, &scope).await;
             let mut client = client(address).await;
             let answer = client
                 .cleanup_session(bearer(
@@ -350,45 +325,30 @@ fn only_job_runners_service_account_reaches_a_handler_and_a_failed_review_keeps_
                 .map_err(|status| (status.code(), status.message().to_owned()));
             got.push((row, answer, ran.take()));
         }
-        let handlers = Recording::default();
-        let ran = handlers.ran.clone();
-        let address = serve(
-            runtime_handlers(handlers),
-            reviewed(JOB_RUNNER, AUDIENCE),
-            &recorded,
-            &scope,
-        )
-        .await;
-        got.push((
-            "an unlisted method",
-            unlisted_method(address, "token").await,
-            ran.take(),
-        ));
         let mut client = client(address).await;
-        let listed = each_method(&mut client, &["token"]).await;
+        let listed = each_method(&mut client, &[&job_runner]).await;
         let listed_ran = ran.take();
         scope.close().await;
         recorded.telemetry.flush_records(FLUSH_BUDGET);
-        let failed_review: Vec<Value> = grpc_records(&recorded)
+        let refused_roles: Vec<(Value, Value)> = grpc_records(&recorded)
             .into_iter()
-            .filter(|record| {
-                record["error.message"]
-                    .as_str()
-                    .is_some_and(|text| text.contains("tokenreview"))
-            })
+            .filter(|record| record["grpc.code"] != json!("OK"))
+            .map(|record| (record["grpc.code"].clone(), record["caller.role"].clone()))
             .collect();
         assert_eq!(
-            (got, listed, listed_ran, failed_review),
+            (got, listed, listed_ran, refused_roles),
             (
                 vec![
-                    ("a review that fails", unauthenticated(), vec![]),
+                    ("an unlisted method", denied(), vec![]),
                     ("no token", unauthenticated(), vec![]),
                     ("two tokens", unauthenticated(), vec![]),
-                    ("not authenticated", unauthenticated(), vec![]),
-                    ("another audience", unauthenticated(), vec![]),
-                    ("no service account", unauthenticated(), vec![]),
-                    ("another workload", denied(), vec![]),
-                    ("an unlisted method", denied(), vec![]),
+                    ("an unsigned token", unauthenticated(), vec![]),
+                    (
+                        "a job-runner token signed by another key",
+                        unauthenticated(),
+                        vec![]
+                    ),
+                    ("another role", denied(), vec![]),
                 ],
                 [
                     "RecoverThread",
@@ -415,24 +375,10 @@ fn only_job_runners_service_account_reaches_a_handler_and_a_failed_review_keeps_
                     "apply_runtime_config",
                     "cleanup_session",
                 ],
-                vec![json!({
-                    "event": "internal.grpc.request",
-                    "operation": "internal.grpc.request",
-                    "event.kind": "grpc_request",
-                    "component": "internal-grpc",
-                    "grpc.method": "/tetral.agent_runtime.v1.AgentRuntimeService/CleanupSession",
-                    "grpc.code": "Unauthenticated",
-                    "caller.service_account": "",
-                    "duration.ms": true,
-                    "retryable": false,
-                    "terminal": true,
-                    "trace_id": true,
-                    "span_id": true,
-                    "error.class": "grpc_error",
-                    "error.code": "unauthenticated",
-                    "error.message_safe": "internal gRPC request failed",
-                    "error.message": "rpc error: code = Unauthenticated desc = unauthenticated: tokenreview refused by the api server",
-                })],
+                vec![
+                    (json!("PermissionDenied"), json!("job-runner")),
+                    (json!("Unauthenticated"), json!("")),
+                ],
             )
         );
     });
@@ -442,7 +388,7 @@ fn only_job_runners_service_account_reaches_a_handler_and_a_failed_review_keeps_
 struct Scripted {
     started: mpsc::UnboundedSender<&'static str>,
     release: Arc<Notify>,
-    bridge: Option<GrpcBridgeCalls<FixedTokens>>,
+    bridge: Option<GrpcBridgeCalls<RoleTokens>>,
 }
 
 impl Scripted {
@@ -461,7 +407,7 @@ impl Scripted {
                 let _ = self.started.send(method);
                 let signal = scope
                     .map(|scope| scope.spawner.signal())
-                    .expect("the pod's server gives each request its scope");
+                    .expect("the Runtime's server gives each request its scope");
                 if race(&signal, pending::<()>()).await.is_err() {
                     let _ = self.started.send("stopped");
                 }
@@ -493,7 +439,7 @@ recording_handlers!(
 );
 
 fn scripted(
-    bridge: Option<GrpcBridgeCalls<FixedTokens>>,
+    bridge: Option<GrpcBridgeCalls<RoleTokens>>,
 ) -> (Scripted, mpsc::UnboundedReceiver<&'static str>, Arc<Notify>) {
     let (started, seen) = mpsc::unbounded_channel();
     let release = Arc::new(Notify::new());
@@ -516,7 +462,7 @@ fn failure_record(method: &str, code: &str, error_code: &str, message: &str) -> 
         "component": "internal-grpc",
         "grpc.method": format!("{COMMAND_SERVICE}{method}"),
         "grpc.code": code,
-        "caller.service_account": "tetral-system/job-runner",
+        "caller.role": "job-runner",
         "duration.ms": true,
         "retryable": false,
         "terminal": true,
@@ -531,7 +477,7 @@ fn failure_record(method: &str, code: &str, error_code: &str, message: &str) -> 
 
 fn panic_line() -> Option<u32> {
     let site = "=> panic!(\"{PANIC_MARKER}\"),";
-    include_str!("pod_grpc_server.rs")
+    include_str!("runtime_grpc_server.rs")
         .lines()
         .position(|line| line.trim_end().ends_with(site))
         .and_then(|index| u32::try_from(index + 1).ok())
@@ -570,20 +516,14 @@ fn a_panicking_handler_answers_internal_and_writes_one_defect_record_while_a_sec
     run(TestClock::RealOnOneThread, async {
         let scope = Scope::root();
         let (handlers, mut started, release) = scripted(None);
-        let address = serve(
-            runtime_handlers(handlers),
-            reviewed(JOB_RUNNER, AUDIENCE),
-            &recorded,
-            &scope,
-        )
-        .await;
+        let address = serve(runtime_handlers(handlers), verifier(), &recorded, &scope).await;
         let client = client(address).await;
         let mut first = client.clone();
         let in_flight = tokio::spawn(async move {
             first
                 .accept_input(bearer(
                     agent_runtime::AcceptInputRequest::default(),
-                    &["token"],
+                    &[&job_runner_token()],
                 ))
                 .await
                 .map(|_| ())
@@ -594,7 +534,7 @@ fn a_panicking_handler_answers_internal_and_writes_one_defect_record_while_a_sec
             .clone()
             .recover_thread(bearer(
                 agent_runtime::RecoverThreadRequest::default(),
-                &["token"],
+                &[&job_runner_token()],
             ))
             .await
             .map(|_| ())
@@ -636,19 +576,13 @@ fn a_call_that_its_client_cancels_ends_the_handlers_wait_as_stopped() {
     run(TestClock::RealOnOneThread, async {
         let scope = Scope::root();
         let (handlers, mut started, _release) = scripted(None);
-        let address = serve(
-            runtime_handlers(handlers),
-            reviewed(JOB_RUNNER, AUDIENCE),
-            &recorded,
-            &scope,
-        )
-        .await;
+        let address = serve(runtime_handlers(handlers), verifier(), &recorded, &scope).await;
         let mut client = client(address).await;
         let call = tokio::spawn(async move {
             let _ = client
                 .interrupt(bearer(
                     agent_runtime::InterruptRequest::default(),
-                    &["token"],
+                    &[&job_runner_token()],
                 ))
                 .await;
         });
@@ -681,21 +615,14 @@ fn an_rpc_under_a_callers_traceparent_records_that_trace_and_sends_it_on_its_bri
         let mut held = HeldGrpcServer::start().await;
         let channel = internal_channel(&held.address.to_string())
             .expect("the held server's address is a host and a port");
-        let bridge = GrpcBridgeCalls::new(
-            channel,
-            bridge_method_policies(),
-            FixedTokens::outbound_only(),
-        );
+        let bridge = GrpcBridgeCalls::new(channel, bridge_method_policies(), verifier());
         let (handlers, _started, _release) = scripted(Some(bridge));
-        let address = serve(
-            runtime_handlers(handlers),
-            reviewed(JOB_RUNNER, AUDIENCE),
-            &recorded,
-            &scope,
-        )
-        .await;
+        let address = serve(runtime_handlers(handlers), verifier(), &recorded, &scope).await;
         let mut client = client(address).await;
-        let mut request = bearer(agent_runtime::CleanupSessionRequest::default(), &["token"]);
+        let mut request = bearer(
+            agent_runtime::CleanupSessionRequest::default(),
+            &[&job_runner_token()],
+        );
         request.metadata_mut().insert(
             "traceparent",
             SENT_TRACEPARENT.parse().expect("a traceparent is ASCII"),
@@ -755,7 +682,7 @@ fn rule(name: &str) -> Value {
 }
 
 #[test]
-fn the_pods_server_starts_a_trace_for_a_call_with_two_traceparents() {
+fn the_runtime_server_starts_a_trace_for_a_call_with_two_traceparents() {
     let row = rule("repeated_traceparent");
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
@@ -763,13 +690,16 @@ fn the_pods_server_starts_a_trace_for_a_call_with_two_traceparents() {
         let scope = Scope::root();
         let address = serve(
             runtime_handlers(Recording::default()),
-            reviewed(JOB_RUNNER, AUDIENCE),
+            verifier(),
             &recorded,
             &scope,
         )
         .await;
         let mut client = client(address).await;
-        let mut request = bearer(agent_runtime::CleanupSessionRequest::default(), &["token"]);
+        let mut request = bearer(
+            agent_runtime::CleanupSessionRequest::default(),
+            &[&job_runner_token()],
+        );
         let sent: Vec<String> = row["traceparents"]
             .as_array()
             .map(|values| {
@@ -841,18 +771,12 @@ fn a_status_number_that_grpc_does_not_define_is_unknown_in_the_record_the_span_a
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
         let scope = Scope::root();
-        let address = serve(
-            AnswersStatus(status),
-            reviewed(JOB_RUNNER, AUDIENCE),
-            &recorded,
-            &scope,
-        )
-        .await;
+        let address = serve(AnswersStatus(status), verifier(), &recorded, &scope).await;
         let mut client = client(address).await;
         let answer = client
             .cleanup_session(bearer(
                 agent_runtime::CleanupSessionRequest::default(),
-                &["token"],
+                &[&job_runner_token()],
             ))
             .await
             .map(|_| ())
@@ -893,7 +817,7 @@ fn a_status_number_that_grpc_does_not_define_is_unknown_in_the_record_the_span_a
 }
 
 #[test]
-fn an_authorized_call_that_names_another_caller_in_its_metadata_is_recorded_under_the_reviewed_account()
+fn an_authorized_call_that_names_another_caller_in_its_metadata_is_recorded_under_its_verified_role()
  {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
@@ -901,33 +825,25 @@ fn an_authorized_call_that_names_another_caller_in_its_metadata_is_recorded_unde
         let scope = Scope::root();
         let handlers = Recording::default();
         let ran = handlers.ran.clone();
-        let address = serve(
-            runtime_handlers(handlers),
-            reviewed(JOB_RUNNER, AUDIENCE),
-            &recorded,
-            &scope,
-        )
-        .await;
+        let address = serve(runtime_handlers(handlers), verifier(), &recorded, &scope).await;
         let mut client = client(address).await;
-        let mut request = bearer(agent_runtime::CleanupSessionRequest::default(), &["token"]);
-        request.metadata_mut().insert(
-            "caller.service_account",
-            MetadataValue::from_static("tetral-system/bridge"),
+        let mut request = bearer(
+            agent_runtime::CleanupSessionRequest::default(),
+            &[&job_runner_token()],
         );
+        request
+            .metadata_mut()
+            .insert("caller.role", MetadataValue::from_static("bridge"));
         let answer = client.cleanup_session(request).await.map(|_| ());
         scope.close().await;
         recorded.telemetry.flush_records(FLUSH_BUDGET);
         let callers: Vec<Value> = grpc_records(&recorded)
             .into_iter()
-            .map(|record| record["caller.service_account"].clone())
+            .map(|record| record["caller.role"].clone())
             .collect();
         assert_eq!(
             (answer.is_ok(), ran.take(), callers),
-            (
-                true,
-                vec!["cleanup_session"],
-                vec![json!("tetral-system/job-runner")]
-            )
+            (true, vec!["cleanup_session"], vec![json!("job-runner")])
         );
     });
 }

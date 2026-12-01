@@ -8,7 +8,7 @@ const GRPC: &str = "tetral-runtime-grpc";
 const KERNEL: &str = "tetral-runtime-kernel";
 const CORE: &str = "tetral-runtime-core";
 const PORTS: &str = "tetral-runtime-ports";
-const POD: &str = "tetral-runtime-server";
+const SERVER: &str = "tetral-runtime-server";
 const TESTKIT: &str = "tetral-runtime-testkit";
 
 #[test]
@@ -23,12 +23,12 @@ fn each_crate_depends_on_exactly_the_crates_its_layer_may_reach() {
             BTreeSet::from([KERNEL, PROTOCOL, GRPC, CORE, OBSERVABILITY]),
         ),
         (
-            POD,
+            SERVER,
             BTreeSet::from([KERNEL, PROTOCOL, GRPC, CORE, PORTS, OBSERVABILITY]),
         ),
         (
             TESTKIT,
-            BTreeSet::from([KERNEL, PROTOCOL, GRPC, CORE, PORTS, POD, OBSERVABILITY]),
+            BTreeSet::from([KERNEL, PROTOCOL, GRPC, CORE, PORTS, SERVER, OBSERVABILITY]),
         ),
         (OBSERVABILITY, BTreeSet::new()),
     ]);

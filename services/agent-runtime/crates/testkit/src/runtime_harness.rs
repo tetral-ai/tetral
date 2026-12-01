@@ -117,47 +117,19 @@ pub fn shaped(mut record: Value) -> Value {
 }
 
 pub fn runtime_settings(overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
+    let keys = crate::role_keys::shared_keys();
+    let token = keys.token("runtime");
+    let public_key = keys.public_key();
     let mut values: BTreeMap<String, String> = [
-        ("TETRAL_RUNTIME_POD_NAMESPACE", "tetral-system"),
-        ("TETRAL_RUNTIME_POD_NAME", "agent-runtime-0"),
-        (
-            "TETRAL_RUNTIME_POD_UID",
-            "6f0c3c1e-0d55-4a43-9d27-8d1c1f8f3a11",
-        ),
-        ("TETRAL_RUNTIME_POD_IP", "10.0.0.7"),
-        ("TETRAL_RUNTIME_POD_GRPC_PORT", "19090"),
-        ("TETRAL_RUNTIME_POD_HTTP_ADDR", "127.0.0.1:0"),
+        ("TETRAL_RUNTIME_ID", crate::role_keys::RUNTIME_ID),
+        ("TETRAL_RUNTIME_GRPC_ADDR", "127.0.0.1:19090"),
+        ("TETRAL_RUNTIME_HTTP_ADDR", "127.0.0.1:0"),
         ("TETRAL_DEPLOYMENT_ENVIRONMENT", TEST_ENVIRONMENT),
         ("TETRAL_SERVICE_VERSION", TEST_VERSION),
-        ("TETRAL_RUNTIME_POD_GRPC_AUDIENCE", "tetral-internal-grpc"),
-        (
-            "TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS",
-            "tetral-system/job-runner",
-        ),
-        (
-            "KUBERNETES_API_SERVER_URL",
-            "https://kubernetes.default.svc",
-        ),
-        (
-            "KUBERNETES_API_CA_CERT_PATH",
-            "/var/run/secrets/tetral-kubernetes-api/ca.crt",
-        ),
-        (
-            "KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH",
-            "/var/run/secrets/tetral-kubernetes-api/runtime-pod-tokenreview/token",
-        ),
-        (
-            "TETRAL_RUNTIME_POD_OUTBOUND_GRPC_TOKEN_PATH",
-            "/var/run/secrets/tetral-internal-grpc/runtime-pod/token",
-        ),
-        (
-            "TETRAL_BRIDGE_API_GRPC_ADDR",
-            "bridge.tetral-system.svc.cluster.local:9090",
-        ),
-        (
-            "TETRAL_GATEWAY_GRPC_ADDR",
-            "dns:///provider-gateway.tetral-system.svc.cluster.local:9090",
-        ),
+        ("TETRAL_ROLE_TOKEN", token.as_str()),
+        ("TETRAL_ROLE_PUBLIC_KEY", public_key.as_str()),
+        ("TETRAL_BRIDGE_API_GRPC_ADDR", "127.0.0.1:19091"),
+        ("TETRAL_GATEWAY_GRPC_ADDR", "127.0.0.1:19092"),
     ]
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value.to_owned()))

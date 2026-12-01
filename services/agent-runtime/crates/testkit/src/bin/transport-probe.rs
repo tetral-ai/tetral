@@ -10,7 +10,6 @@ use tetral_observability::{
     Declarations, Metrics, RecordSink, Telemetry, TelemetryOptions, UndeclaredPolicy,
     start_server_span,
 };
-use tetral_runtime_core::answers::TokenReviewAnswer;
 use tetral_runtime_core::bridge_methods::{
     BridgeMethod, ListChildThreads, LoadContext, ReadInputContent, RegisterRuntimeProcess,
     WriteEvent,
@@ -28,17 +27,18 @@ use tetral_runtime_kernel::{Instant, Scope, Spawner, now, race, sleep};
 use tetral_runtime_ports::bridge_calls::GrpcBridgeCalls;
 use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
 use tetral_runtime_ports::session_event_writer::BridgeSessionEventWriter;
+use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::internal_channel;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_server::SERVICE;
-use tetral_runtime_server::config::{ServiceAccount, bridge_method_policies, settings};
+use tetral_runtime_server::config::{bridge_method_policies, settings};
 use tetral_runtime_server::grpc_server::{
     RequestScope, RuntimeHandlers, runtime_grpc, runtime_handlers, serve_runtime_grpc,
 };
 use tetral_runtime_server::handlers::RuntimeCommands;
-use tetral_runtime_testkit::fake_tokens::FixedTokens;
+use tetral_runtime_testkit::role_keys::RoleKeys;
 use tetral_runtime_testkit::runtime_harness::ready_runtime_state;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
@@ -52,8 +52,9 @@ type Output = mpsc::UnboundedSender<Value>;
 struct Probe {
     root: Scope,
     scopes: HashMap<String, Scope>,
-    bridge: Option<GrpcBridgeCalls<FixedTokens>>,
-    gateway: Option<GrpcGatewayClient<FixedTokens>>,
+    keys: RoleKeys,
+    bridge: Option<GrpcBridgeCalls<RoleTokens>>,
+    gateway: Option<GrpcGatewayClient<RoleTokens>>,
     commands: Option<ServedCommands>,
     metrics: Metrics,
     output: Output,
@@ -171,7 +172,7 @@ fn reply(output: &Output, id: &str, mut body: Value) {
 }
 
 async fn call<M: BridgeMethod>(
-    calls: GrpcBridgeCalls<FixedTokens>,
+    calls: GrpcBridgeCalls<RoleTokens>,
     request: M::Request,
     view: fn(&M::Response) -> Value,
 ) -> Value {
@@ -354,7 +355,7 @@ impl Probe {
                 self.bridge = Some(GrpcBridgeCalls::new(
                     channel,
                     policies,
-                    FixedTokens::outbound_only(),
+                    self.keys.runtime_tokens(),
                 ));
                 reply(&self.output, &id, json!({}));
             }
@@ -405,14 +406,11 @@ impl Probe {
                     Ok(channel) => channel,
                     Err(error) => panic!("the probe's Gateway address is refused: {error}"),
                 };
-                self.gateway = Some(GrpcGatewayClient::new(
-                    channel,
-                    FixedTokens::outbound_only(),
-                ));
+                self.gateway = Some(GrpcGatewayClient::new(channel, self.keys.runtime_tokens()));
                 reply(&self.output, &id, json!({}));
             }
             "stream" => self.stream(&id, &step),
-            "serve_pod_commands" => {
+            "serve_runtime_commands" => {
                 let (loads, answers) = watch::channel(bridge::LoadContextResponse::default());
                 let (recorded, applied) = watch::channel(String::new());
                 let registry = SessionRegistry::start(
@@ -424,7 +422,7 @@ impl Probe {
                 let commands = RecordingCommands {
                     commands: RuntimeCommands::new(
                         registry.clone(),
-                        text(&step, "pod_uid"),
+                        text(&step, "runtime_id"),
                         RuntimeProcessId(text(&step, "process_id")),
                     ),
                     applied: recorded,
@@ -436,7 +434,11 @@ impl Probe {
                     applied,
                     sessions: HashMap::new(),
                 });
-                reply(&self.output, &id, json!({"address": address}));
+                reply(
+                    &self.output,
+                    &id,
+                    json!({"address": address, "job_runner_token": self.keys.token("job-runner")}),
+                );
             }
             "ready" => {
                 let signal = self.root.signal();
@@ -492,13 +494,17 @@ impl Probe {
                 };
                 reply(&self.output, &id, body);
             }
-            "serve_pod" => {
+            "serve_runtime" => {
                 let address = self
                     .serve(runtime_handlers(Answering {
                         output: self.output.clone(),
                     }))
                     .await;
-                reply(&self.output, &id, json!({"address": address}));
+                reply(
+                    &self.output,
+                    &id,
+                    json!({"address": address, "job_runner_token": self.keys.token("job-runner")}),
+                );
             }
             "exit" => return false,
             other => panic!("the probe has no step {other}"),
@@ -509,7 +515,7 @@ impl Probe {
     fn served(&mut self) -> &mut ServedCommands {
         match &mut self.commands {
             Some(served) => served,
-            None => panic!("a step of the served commands follows the step serve_pod_commands"),
+            None => panic!("a step of the served commands follows the step serve_runtime_commands"),
         }
     }
 
@@ -519,18 +525,10 @@ impl Probe {
             Err(error) => panic!("the probe binds no local port: {error}"),
         };
         let address: Option<SocketAddr> = listener.local_addr().ok();
-        let tokens = FixedTokens::answering(Ok(TokenReviewAnswer::Authenticated {
-            username: "system:serviceaccount:tetral-system:job-runner".to_owned(),
-            audiences: vec!["tetral-internal-grpc".to_owned()],
-        }));
-        let job_runner = ServiceAccount {
-            namespace: "tetral-system".to_owned(),
-            name: "job-runner".to_owned(),
-        };
+        let tokens = self.keys.runtime_tokens();
         let service = runtime_grpc(
             handlers,
             tokens,
-            job_runner,
             ready_runtime_state(&self.metrics),
             self.root.spawner(),
             SERVICE,
@@ -546,7 +544,7 @@ impl Probe {
         address.map(|address| address.to_string())
     }
 
-    fn bridge(&self) -> GrpcBridgeCalls<FixedTokens> {
+    fn bridge(&self) -> GrpcBridgeCalls<RoleTokens> {
         match &self.bridge {
             Some(calls) => calls.clone(),
             None => panic!("a Bridge step follows the step bridge"),
@@ -571,6 +569,7 @@ impl Probe {
                     "RegisterRuntimeProcess" => {
                         let request = bridge::RegisterRuntimeProcessRequest {
                             runtime_process_id: pad.map(padding).unwrap_or_default(),
+                            ..Default::default()
                         };
                         call::<RegisterRuntimeProcess>(calls, request, size_view).await
                     }
@@ -673,6 +672,7 @@ fn main() -> ExitCode {
         let mut probe = Probe {
             root: Scope::root(),
             scopes: HashMap::new(),
+            keys: RoleKeys::generate(),
             bridge: None,
             gateway: None,
             commands: None,

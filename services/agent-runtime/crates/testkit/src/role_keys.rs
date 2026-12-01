@@ -4,6 +4,11 @@ use tetral_runtime_ports::token::RoleTokens;
 
 pub const RUNTIME_ID: &str = "runtime-test";
 
+pub fn shared_keys() -> &'static RoleKeys {
+    static KEYS: std::sync::OnceLock<RoleKeys> = std::sync::OnceLock::new();
+    KEYS.get_or_init(RoleKeys::generate)
+}
+
 pub struct RoleKeys {
     pair: Ed25519KeyPair,
 }
