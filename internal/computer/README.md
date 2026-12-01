@@ -131,7 +131,7 @@ machine message), DetachAll (archive and deletion: no machine message) and
 hubflow.Deregister for a user instance (a removed
 machine message, whatever the Session's run state). Detach runs under the
 Session's runtime mutation lock and locks the computer FOR UPDATE, then its
-binding, then reads the live connection. Bridge's admission, release and
+binding, then reads the live connection. Agent Controller's admission, release and
 control routing lock the computer row before they issue, so no instruction
 for a detached computer is issued after the commit. The
 session.close goes through the connection's instruction store (close.go)
@@ -161,7 +161,7 @@ WriteMachineMessageTx is the one writer of
 session_machine_messages; it reads the computer through ReadRuntimeRow,
 which projects any computer of the Session, removed ones included.
 ReadRuntimeTable projects the Session's attached computers, in the order they
-were added, in the same row shape: Bridge's cold load carries it as the
+were added, in the same row shape: Agent Controller's cold load carries it as the
 Runtime's machine table.
 
 A computer is created attached and waiting by AddComputers, the one writer

@@ -449,7 +449,7 @@ the ready's record and the latest heartbeat's; other messages are rows of
   (`runtimecontrol.StoreDriveSyncReportTx`) and saves the ACK. The input goes
   to the thread that made the task's call, or to the main thread when that
   thread has failed or terminated, it or an ancestor is closing or closed,
-  or the report has no `task_id`. It never starts a run: Job Runner delivers
+  or the report has no `task_id`. It never starts a run: Agent Controller delivers
   it only to a Runtime that holds the Session.
 - `POST /v1/client/mcp-tools` (`client_mcp_tools.go`) reads at most 4,194,304
   bytes under the same deadlines; a longer body answers `413`. Then, the
@@ -681,7 +681,7 @@ names a workspace.
 | `TETRAL_COMPUTER_HUB_STREAM_MAX_AGE` | `30m` | a stream's age limit before its stream-only `disconnect`, plus a random extra of up to a tenth of it drawn per stream; a positive Go duration |
 | `TETRAL_COMPUTER_HUB_STREAM_DRAIN_WINDOW` | `10s` | the time over which a stopping replica spreads the stream-only `disconnect`s of its streams; a positive Go duration of at most `15s`, so the drain ends within the 30 seconds `tetral-server stop` waits before it kills the process |
 | `TETRAL_COMPUTER_HUB_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE` | `500000000` | the per-minute amount of each Workspace's drive upload budget, shared with `api` through `drive_upload_budgets` (`internal/drive`); an integer of at least `65536`, the least a request counts |
-| `TETRAL_BLOB_*` | | the blob store settings `api` and Bridge use (`internal/blob`) |
+| `TETRAL_BLOB_*` | | the blob store settings `api` and Agent Controller use (`internal/blob`) |
 
 The entry opens the database and the blob store and verifies the schema once
 for all its parts. Shutdown drains the streams over the drain window, and the

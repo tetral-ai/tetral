@@ -22,12 +22,12 @@ admission (`auth.AdmissionMiddleware`), and read the admitted principal's
 workspace never reads another's rows.
 
 This service owns no durable tables. It reads six tables, writes nothing, and
-never calls a Runtime, Bridge, or Gateway. PostgreSQL is its authoritative dependency.
+never calls a Runtime, Agent Controller, or Gateway. PostgreSQL is its authoritative dependency.
 The object store is its second: the bytes of a live image or document
 attachment that an event references are read from it through
 `imagestore.Resolve`, as the API does
-([attachment rendering](#attachment-rendering-internaleventwirerenderattachments)). Optional Core NATS subscriptions
-carry best-effort Session previews; no NATS payload is persisted. It does not admit events, consume queue jobs, execute
+([attachment rendering](#attachment-rendering)). Optional Core NATS subscriptions
+carry best-effort Session previews; no NATS payload is persisted. It does not admit events, deliver inputs, execute
 tools, or drive Runtime — event admission (`POST /events`) and the runtime
 writers that stamp `processed_at` and append change rows all live outside this
 folder.
@@ -42,7 +42,7 @@ stated by the `x-events` of the stream operations in
 `api/engine-v1.openapi.json`. This README does not restate that matrix.
 
 The database connection follows
-[dbconnect](../../internal/dbconnect/README.md): `TETRAL_DATABASE_TLS_CA_PATH`
+[dbconnect](../../../internal/dbconnect/README.md): `TETRAL_DATABASE_TLS_CA_PATH`
 (with `TETRAL_DATABASE_TLS_SERVER_NAME`) forces verified TLS with no plaintext
 fallback, and without it the address's `sslmode` decides. New connections load
 the current validated trust generation; shutdown joins requests/work before closing the database and trust observer.
@@ -66,11 +66,11 @@ change log would surface an event twice and break the SDK list shape.
 
 Every writer named here lives outside this package (the append path in
 `internal/sessionevent`, `internal/session`, and
-`services/bridge`). This service only reads.
+`services/agent-controller/runtimeapi`). This service only reads.
 
 | Key | Read by (this reader) | Rule |
 | --- | --- | --- |
-| `session_event_stream_changes.stream_position` | change feed + `Current*StreamPosition` (head) | append-only, strictly increasing per `(workspace_id, session_id)`; rows are never rewritten; Cleanup deletes rows older than 24 hours (below) |
+| `session_event_stream_changes.stream_position` | change feed + `Current*StreamPosition` (head) | append-only, strictly increasing per `(workspace_id, session_id)`; rows are never rewritten; `upkeep` deletes rows older than 24 hours (below) |
 | `session_event_feed_retention.pruned_through` | feed head + change-feed gap check | per feed (`session` or `thread:<id>`), the highest deleted position that feed's reader would have returned; written only by Cleanup's change retention, never decreases, kept after its feed's rows expire |
 | `session_events.insert_stream_position` | session list ordering + session cursor | written with the event's one INSERT as its revision-1 change position, immutable thereafter |
 | `session_events.sequence` | thread list ordering + thread cursor | unique and stable per `(workspace_id, session_id, session_thread_id)`; never compared across threads |
@@ -78,7 +78,7 @@ Every writer named here lives outside this package (the append path in
 
 A queued inbound event carries `processed_at = NULL`. When Runtime later commits
 it, `processed_at` is stamped and `revision` bumps, appending a new change row
-at a higher `stream_position`. A `user.message` that Job Runner ends without
+at a higher `stream_position`. A `user.message` that Agent Controller ends without
 delivery gets `processed_at` and `delivery_status = 'undelivered'` in the same
 revision bump; the projection serves `delivery_status` on `user.message` only. On the stream this re-emits the same-`id` event
 as an update; on a list it is simply the one row at its latest revision. The
@@ -88,7 +88,7 @@ cannot be missed by a subscriber that already advanced past the original event.
 ### Change retention and the feed head
 
 Change rows are eligible for deletion 24 hours after `changed_at`; event
-bodies (`session_events`) are permanent. Cleanup deletes eligible change rows
+bodies (`session_events`) are permanent. `upkeep` deletes eligible change rows
 and, in the same transaction, raises each affected feed's `pruned_through` to
 the highest deleted position that feed's reader would have returned: both the
 change and its event public; for the Session feed also `session_visible` and no
@@ -128,8 +128,7 @@ the SSE response headers. Change rows that already existed before that opening
 mark are never replayed, with one exception: the End group of a request whose
 `span.model_request_end` follows the mark publishes every complete
 `agent.message` of that request, including one whose deferred change row
-precedes the mark (`TestUsageCountsEndedRequestsAndTheStreamShowsOnlyProviderAnswers`
-opens a stream during the request). The thread stream is the same loop scoped
+precedes the mark. The thread stream is the same loop scoped
 to one `session_thread_id`.
 
 | State | Trigger | Action |
@@ -156,7 +155,7 @@ it arrives with no total request or stream-duration timeout. The exact Session
 route is
 `/v1/sessions/{session_id}/events/stream`; Thread streams use
 `/v1/sessions/{session_id}/threads/{thread_id}/stream`. Near-matching child paths
-remain API-owned. The [entry's contract](../entry/README.md) owns the routes.
+remain API-owned. The [entry's contract](../../entry/README.md) owns the routes.
 
 Generated text remains immediately readable in history lists after commit. Its
 SSE publication waits for the corresponding durable End on both preview and
@@ -171,9 +170,7 @@ encoding, and the End descriptor. No later formal event overtakes the group.
 Before it expands the group, the stream drops the rest of its batch, and it
 reads those rows again after the End. The bound holds for the events one batch
 returns: an attachment that a batch returns behind k End groups of that batch
-is rendered, and its objects read, up to k + 1 times before its frame
-(`TestAStreamReadsAPictureBehindModelRequestEndsAtMostOnceForEachEndAndOnceForItsFrame`,
-a witness of object reads).
+is rendered, and its objects read, up to k + 1 times before its frame.
 Read or write failure closes the connection; no new durable publication state or
 preview replay cache is introduced. Lists retain their existing keys and
 committed-state semantics.
@@ -320,20 +317,7 @@ ListRequestFinalMessages(ctx, scope, endEventID, afterSequence, 1) ([]RequestFin
   no selected payload body; request pages verify their exact database End/Start
   and preserve endpoint visibility. A request-final page contains at most one
   complete event.
-- **Conformance**: `TestPostgreSQLReaderListsAndStreamsPublicSessionVisibleEvents`,
-  `TestEventStreamSessionSSEProjectsAllPublicChildEventVariants`,
-  `TestEventStreamThreadSSEProjectsAllPublicChildEventVariants`,
-  `TestPostgreSQLRequestFinalMessagesAndPreviewAdmission`,
-  `TestPostgreSQLSessionChangeLifecyclePreservesDeletion` (including an End
-  committed before the deletion on an open Session feed),
-  `TestFeedHeadKeepsThePrunedThroughWatermark`,
-  `TestChangeFeedGapRuleUsesTheActualCursor`,
-  `TestChangeFeedBatchSnapshotOrdersWithConcurrentPruning`,
-  `TestDeletedSessionReadsUseThePermanentDeletionEvent`,
-  `TestFeedHeadsReadTheHeadIndexes` and
-  `TestEndGroupCompletesBeforeAPrunedSuffixClosesTheStream`. The
-  `TestPostgreSQLPublicStreamingVisibility` integration case keeps private
-  reasoning and tool-input markers out of preview frames and thinking events.
+- **Conformance**: `TestEndGroupCompletesBeforeAPrunedSuffixClosesTheStream`.
 
 ### Shared idle checks (`IdleCoalescer`, `idle_checks.go`)
 
@@ -365,9 +349,7 @@ ReadSessionSignals(ctx, ws, sessionIDs) ([]SessionSignal, error)
   `TestFailedIdleCheckClosesItsViewersAndReplacesTheRegistration`,
   `TestInFlightIdleCheckCannotUpdateAReplacedRegistration`,
   `TestIdleCheckShutdownCancelsAndJoinsABlockedCheck`,
-  `TestSlowWorkspaceDoesNotStallOtherIdleChecks`,
-  `TestSessionSignalsReportLifecycleAndTheHighestPosition` and
-  `TestSessionSignalsSeekTheChangeKeyAndTheWatermarkIndex`.
+  `TestSlowWorkspaceDoesNotStallOtherIdleChecks`.
 
 ### List reader (`ListReader`, `list.go`, hosted by `api`)
 
@@ -395,20 +377,6 @@ empty `page` is the SDK's null cursor and asks for the first page),
   event larger than the bound as a page of its own. When the row it stops at
   cannot be read, the page answers the events before it with `next_page`,
   and the request that starts at that row fails.
-- **Conformance**: `TestEventStreamListReturnsPublicEventEnvelope`,
-  `TestPostgreSQLReaderSessionListUsesInsertPositionForCrossThreadOrdering`,
-  `TestPostgreSQLReaderSessionListPaginationStableAcrossRevisionBump`,
-  `TestEventStreamSessionListDecodesSDKFiltersAndRejectsUnknownParameters`,
-  `TestEventStreamServiceRouterDoesNotServeListRoutes` (this part serves
-  streams only),
-  `TestPagesAndStreamBatchesOfLargeAttachmentsCarryEachEventOnceWithinTheBodyCap`
-  (pages, the stream and its batches under a reduced bound) and
-  `TestAListPageRendersOnlyItsOwnEventsAndItsCursorNamesTheNext`,
-  `TestALiveAttachmentWhoseBytesCannotBeReadIsAReadFailureAndNeverExpired`
-  and, as a witness of object reads (it counts the store's reads, not the
-  heap),
-  `TestAPageOrABatchReadsTheObjectsOfTheEventsItReturnsAndAtMostTheNextEventsObjects`
-  (`integration`).
 
 ### Public wire projection (`internal/eventwire.MarshalPublicEvent`)
 
@@ -427,7 +395,6 @@ thread lineage names of `agent.thread_message_*` and `session.thread_*`, and the
   copies; internal-only fields never surface.
 - **Conformance**:
   `TestMarshalPublicEventFlattensPayloadAndKeepsRowMetadataAuthoritative`,
-  `TestMarshalPublicEventProjectsBridgeChildVariantsWithExactLineage`,
   `TestUnservedStoredKeyNamesAnInternalModelRequestEndField`,
   `TestMarshalPublicEventOmitsPrimaryThreadAgentNameAliases`.
 
@@ -448,16 +415,16 @@ the page's rows are scanned, in one read-only transaction of their own
 | a live row whose bytes cannot be read: the store unreachable, or its object missing while the row is still live | a read failure, never an expiry note: a list page answers the events before it with `next_page`, the request that starts at it fails, and the stream ends before the event |
 
 The lifetime is `TETRAL_EVENT_STREAM_ATTACHMENT_LIFETIME_SECONDS` here and
-`TETRAL_API_ATTACHMENT_LIFETIME_SECONDS` in the API, with Bridge's
-`TETRAL_BRIDGE_ATTACHMENT_LIFETIME_SECONDS` for its collection; all three
-default to 3600, so a block turns into its expiry note when Bridge stops
+`TETRAL_API_ATTACHMENT_LIFETIME_SECONDS` in the API, with Agent Controller's
+`TETRAL_AGENT_CONTROLLER_ATTACHMENT_LIFETIME_SECONDS` for its collection; all three
+default to 3600, so a block turns into its expiry note when Agent Controller stops
 resolving it. The stream
 emits only change rows written after it opened; an event's blocks are rendered
 when it is read, so a list read after the lifetime shows the note in place of
 bytes that a stream emitted earlier.
 
 What a client sees of these rules, with an example, is written once for API
-integrators in [the Session events guide](../../docs/session-events.md).
+integrators in [the Session events guide](../../../docs/session-events.md).
 
 - **Conformance**: `TestEngineChainK8AnImageStoredThroughTheAPIIsReadBackThroughTheEventList`
   in `integration/engine_chain_k8_test.go`.
@@ -472,9 +439,6 @@ replayed against a different query, workspace, or filter set.
 - **Invariants a replacement must preserve**: reject a token whose version,
   resource, scope, or filters do not match the current request; reject a
   tampered signature.
-- **Conformance**: `TestPostgreSQLReaderRejectsOldSessionListCursorVersion`,
-  `TestPostgreSQLReaderRejectsTamperedAndWrongScopePageTokens`,
-  `TestPostgreSQLReaderSessionListFiltersByTypeAndCreatedAt`.
 
 ### Admission boundary (`auth.AdmissionMiddleware`)
 
@@ -505,9 +469,7 @@ does not implement future per-resource collection filtering.
 
 - **Invariants a replacement must preserve**: no route reachable without a
   admitted principal; `workspace_id` derived only from the principal.
-- **Conformance**: `TestEventStreamRoutesRequireExactlyOneBetaMarkerBeforeReaderAccess`,
-  `TestPublicAuthorizationEventReadsDenyBeforeReaderAccess`, and actual-router
-  coverage in `internal/httpapi/public_authorization_test.go`.
+- **Conformance**: `internal/httpapi/public_authorization_test.go`.
 
 ## Testing guide
 
@@ -526,7 +488,6 @@ does not implement future per-resource collection filtering.
 | `TestPreviewHub*` / `TestPreviewWriter*` / `TestStreamQuery*` | `services/entry/eventstream/preview_*_test.go` | transport component: fan-out/refcounts, last-unsubscribe race (no Subscribe while the previous subscription is still closing), queued/in-flight accounting, sequence prefixes, exact closure, eligible identity, classified unavailable admission and bounded state |
 | `TestPreviewProtocol*` / `TestPreviewDecoder*` / `TestPreviewEncodedFrameByteBound` | `internal/eventwire/preview_event_test.go` | shared private/public fixtures, scope/vocabulary rejection, Unicode safety and encoded-size boundary |
 | `TestMarshalPublicEvent*` / `TestUnservedStoredKey*` | `internal/eventwire/public_event_test.go` | wire projection: flattened union, authoritative row metadata, the served keys a write must keep to, child-variant lineage |
-| `TestDependenciesStayWithTheirOwners` | `integration/static/dependency_owners_test.go` | this service imports no execution or writer package |
 
 If a PR changes the stream loop, the two cursor sources, the read-scope
 filtering, the public wire projection, or the page-token shape, it updates the
@@ -644,7 +605,7 @@ observations do not measure provider, broker or client end-to-end latency.
 
 ## Process diagnostics
 
-The entry follows the shared [Go process diagnostic contract](../../internal/workload/README.md#diagnostics)
+The entry follows the shared [Go process diagnostic contract](../../../internal/workload/README.md#diagnostics)
 for the restart-only `TETRAL_LOG_*` controls, the default Info level, bounded
 suppression summaries, diagnostic drop and sink-failure metrics, and the
 diagnostic close after listeners and business resources.

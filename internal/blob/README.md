@@ -7,7 +7,7 @@ MinIO, R2, B2).
 ## Configuration
 
 `LoadConfig` reads the process environment and validates it. The API, the
-event stream, Bridge, Job Runner, the Computer Hub and cleanup call it at
+event stream, Agent Controller, the Computer Hub and cleanup call it at
 start, with no request to the store. A command that fails
 it does not start.
 

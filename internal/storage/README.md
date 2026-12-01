@@ -8,7 +8,7 @@ states what the DDL cannot: what the columns mean, who writes and reads each
 row family, and the rules the isolation, transaction and lock helpers enforce.
 
 Durable rows are the source of truth. A Runtime's hot state is residency and
-execution state only; Bridge loads it again from the rows, so losing it loses no
+execution state only; Agent Controller loads it again from the rows, so losing it loses no
 committed fact.
 
 ## Schema files
@@ -21,7 +21,8 @@ committed fact.
 | `postgresql_instance_schema.go` | instance, credential, idempotency, connection, replay, protocol-error, instruction and MCP tool list tables; the connection key lookup and instruction pressure functions |
 | `postgresql_computer_schema.go` | computer, request, binding, lost-change and computer idempotency tables; the machine message and drive sync report tables; the request pressure function and the `request_pressure` policy |
 | `postgresql_drive_schema.go` | drive, file, version, change, content, blob cleanup, usage, upload budget, Session drive binding and binding drive set tables |
-| `postgresql_cleanup_schema.go` | the Cleanup scheduling cursor and due index; the due-Session, drive page, due-blob Workspace, expired connection and due request discovery policies and functions |
+| `postgresql_cleanup_schema.go` | the `agent_controller_incarnation` row and the idle-release due index; the due-Session, drive page, due-blob Workspace, expired connection and due request discovery policies and functions |
+| `postgresql_delivery_schema.go` | the indexes of owed work on `session_runtime_inbox`, `session_threads` and `sessions`; the delivery discovery policies and the function `tetral_delivery_due_sessions` |
 | `postgresql_retention_schema.go` | feed retention metadata, age and head indexes, flag-checked retention policies and functions |
 | `postgresql_migrator.go` | version checksums, baseline steps, `MigrateSchema` and `VerifySchema` |
 | `postgresql_migration_logging.go` | safe transaction diagnostics |
@@ -47,14 +48,18 @@ committed fact.
   away and back or a revocation and reactivation. The increment fails past
   bigint instead of wrapping.
 
-## Cleanup and retention rows
+## Controller, owed work and retention rows
 
-- The Cleanup cursor is one global row (no Workspace data, no policy): the
-  elected scheduler's owner generation and its position in the current cycle.
-  Either every progress field is NULL, or a cycle cutoff exists with no
-  position yet, or the cutoff has a complete `(cleanup_after, session_id)`
-  position. Initialization inserts the row; a missing row is an invariant
-  failure.
+- `agent_controller_incarnation` is one global row (no Workspace data, no
+  policy): the number of the latest started Agent Controller. Initialization
+  inserts the row; a missing row is an invariant failure.
+- Owed work has no table of its own. The partial indexes
+  `idx_session_runtime_inbox_owed`, `idx_session_threads_owed` and
+  `idx_sessions_delete_cleanup_owed` serve
+  `public.tetral_delivery_due_sessions`, which returns the Sessions with an
+  owed input, a recovery or an interrupted run, a configuration later than
+  their binding's, or an unfinished deletion cleanup, in
+  `(workspace_id, session_id)` order.
 - The global due index serves discovery in `(cleanup_after, session_id)` order;
   its predicate repeats the due predicate, and Session IDs are globally unique,
   so the pair is a total order. Each paged discovery has a separate first and
@@ -69,17 +74,12 @@ committed fact.
 - The retention age indexes serve pruning in (age, primary key) order; the head
   indexes bound each feed's newest-first seek to public changes; the pruned
   index serves Event Stream's idle check. None replaces a uniqueness
-  constraint. `jobRunnerKindSQLList` is the five-kind Job Runner allowlist that
-  terminal retention repeats in its indexes, selection and DELETE.
+  constraint.
 - Receipt and change pruning lock their candidate page in age and key order,
   skipping rows another transaction holds, and repeat the age condition on the
   locked row. Only rows a statement actually deleted advance a feed watermark,
   and only for a scope whose reader would have returned them; watermarks are
   upserted in key order, never move back, and commit with the deletion.
-- Runner terminal retention expires acknowledged and cancelled rows 24 hours
-  and dead-lettered rows 168 hours after their terminal time (hours, so the
-  session time zone cannot change it). A NULL terminal time is never replaced
-  by another column: such rows stay and are counted up to 256.
 
 Besides tables, indexes and row-level security, the baseline holds the
 `sessions` agent-version trigger, the Auth key-lineage, key usage-generation and
@@ -88,10 +88,10 @@ terminal-grant triggers, and `SECURITY DEFINER` functions with a fixed
 every return: the
 Runtime process bindings read, the Auth credential lookup, authority lock and
 token prune functions, the Auth connection key lookup, the Computer Hub
-instruction and request pressure functions, the Cleanup discovery functions,
-and the Cleanup receipt, change and Queue Job Runner terminal retention
-functions ([database/README.md](../../database/README.md) states their
-contracts). It also inserts the Cleanup scheduling cursor's one row. It runs on
+instruction and request pressure functions, the delivery and upkeep discovery
+functions, and the receipt and change retention functions
+([database/README.md](../../database/README.md) states their contracts). It
+also inserts the one row of `agent_controller_incarnation`. It runs on
 self-managed PostgreSQL and on managed providers, with an ordinary account that
 owns the database.
 
@@ -135,7 +135,7 @@ The pinned identity is in `internal/schemaidentity`; a DDL change changes it.
 - Append-only Workspace tables (attachment consumption accounting and Assistant
   message parts) admit `SELECT` and `INSERT` in the caller's Workspace and no
   update or delete.
-- The purpose-flag policies (`auth_lookup`, the Cleanup discovery and retention
+- The purpose-flag policies (`auth_lookup`, the upkeep discovery and retention
   policies, the pressure policies, `runtime_retirement`) admit rows only while
   one of the `SECURITY DEFINER` functions runs, since each function clears its
   flag before it returns. All processes share the owning account, so a program
@@ -145,19 +145,14 @@ The pinned identity is in `internal/schemaidentity`; a DDL change changes it.
   admits only `SELECT` and `UPDATE`. The attachment collection reads expired
   rows and upload entries of every Workspace and deletes each in its own
   Workspace transaction, so its cross-Workspace policies admit only `SELECT`.
-- The Job Runner discovery indexes cover pending rows of the five Job Runner
-  kinds and lead with the stored `negative_priority` column, not the expression
-  `-priority`: unary minus is not leakproof, so under row-level security a range
-  bound on the expression runs as a filter after the policy instead of an index
-  condition.
 
 ## Locks
 
 `AcquireSessionRuntimeMutationLock` joins a transaction to the Session
-arbitration boundary shared by Queue lease admission and every Session
+arbitration boundary shared by every decision of `delivery` and every Session
 infrastructure mutation. It is per Session, so two Sessions of one Workspace
-change concurrently. A caller takes it before it locks any existing Queue,
-Inbox, Thread or operation row, and locks Queue rows before Inbox rows.
+change concurrently. A caller takes it before it locks any existing Inbox,
+Thread or operation row.
 
 ## Errors
 
@@ -172,48 +167,46 @@ row; that is a rule of the code, listed here.
 
 | Row family | Writers | Readers |
 | --- | --- | --- |
-| `sessions` | api Session admission (row and pinned config); Bridge writes the `usage_json` projection | Bridge LoadContext, Gateway provider lookup, Event Stream |
-| `session_threads` | Bridge and Job Runner through `internal/runtimecontrol` (status, run, retry and stop-reason columns); Bridge child creation; api creation and archive admission | Runtime LoadContext, Event Stream, public Threads API, `internal/childcontrol` |
-| `session_events` | api public input admission; Bridge and Job Runner runtime events; computer-hub preparation errors and close diagnostics | api list reads, Event Stream |
-| `session_event_stream_changes` | `internal/sessioneventwrite` in the event writer's transaction: revision 1 with each event insert, and the processed revision (Bridge commit, Job Runner delivery); Cleanup deletes rows older than 24 h through its retention function | Event Stream cursor and SSE; Cleanup retention |
-| `session_event_feed_retention` | Cleanup change retention, in the deleting transaction, through its function only | Event Stream feed head, gap check and shared idle signal |
-| `session_event_idempotency_keys` | api event admission with a supplied key; Cleanup deletes receipts older than 24 h through its function | api replay and conflict lookup |
-| `session_messages` | Runtime declarations stored by Bridge; Assistant header counters advanced by Bridge and Job Runner appends | Bridge LoadContext and prefix readers, Runtime cold repair |
-| `session_message_parts` | the `internal/runtimecontrol` append primitive (Bridge declaration and settlement, Job Runner settlement and retirement repair); insert-only | Bridge LoadContext and prefix readers; retirement repair reads identities only |
-| `session_model_requests` | Bridge request start and end; Job Runner closeout, both through `internal/runtimecontrol` | Bridge LoadContext and child forks, Event Stream final messages, api Session usage |
-| `session_tool_calls` | Bridge declaration, settlement and interrupt; Job Runner settlement through `internal/runtimecontrol`; api approval decision (`pending` to `resolving`) | Bridge LoadContext, api approval lookup, `internal/childcontrol` |
-| `session_runtime_operations` | Bridge and Job Runner, one receipt per operation and idempotency key | Bridge replay of the same operation |
-| `session_runtime_status` | status: `runtimecontrol.RefreshSessionStatusTx` (Bridge, Job Runner), Session creation, Session termination; binding and cleanup columns: Bridge, Job Runner (delivery, retirement repair, Session cleanup), the Cleanup scheduler | Cleanup scheduler, Job Runner, repair, api idle check |
-| `cleanup_schedule_cursor` | Cleanup scheduler (generation acquisition, fenced cycle start, checkpoint, reset); initialization inserts the row | Cleanup scheduler |
-| `session_runtime_bindings` | Job Runner (placement, delivery, retirement repair, Session cleanup); Bridge and Job Runner termination closeout and Bridge handoff release through `internal/runtimecontrol` | Job Runner delivery, reconcile and repair; Bridge receipt fences |
-| `runtime_identities`, `runtime_processes` | Bridge process registration, report and promotion | Bridge receipt fences; Job Runner placement and delivery fences |
-| `runtime_process_liveness` | Bridge registration (a `NULL` row) and every successful report | Job Runner final loss classification, through its lock-only function |
-| `session_runtime_handoffs`, `session_runtime_handoff_threads` | Bridge handoff release | Bridge replay; Bridge and Job Runner recovery source checks |
-| `session_runtime_inbox` | api input admission; Bridge settlement and child control admission; Job Runner delivery and repair; task notifications | Bridge lifecycle and child control, retirement custody, `internal/childcontrol`, api thread archive, Job Runner Session cleanup |
-| `session_background_tasks` | computer-hub (a machine call's running and terminal reports); Bridge conversation commit | Runtime task notifications, Cleanup |
-| `session_runtime_tool_results` | Bridge accept and consume; computer-hub reports through `internal/runtimecontrol` | Runtime result wait, Bridge replay, MCP life cycle |
-| `session_transient_attachments` | Bridge stage, activate, consume and collection | Gateway `ResolveTransientAttachment`, Bridge LoadContext |
-| `session_attachments` | `internal/imagestore` `Store` in its callers' transactions; Bridge collection past the lifetime (`CollectExpired`); Job Runner Session deletion (`DeleteSession`) | Bridge `ResolveAttachment` through `imagestore.Resolve` |
-| `session_attachment_uploads` | `internal/imagestore` `Upload` and `Store`; Bridge collection past `check_after` | Bridge collection, Job Runner Session deletion |
+| `sessions` | api Session admission (row and pinned config); Agent Controller writes the `usage_json` projection | Agent Controller LoadContext, Gateway provider lookup, Event Stream |
+| `session_threads` | Agent Controller through `internal/runtimecontrol` (status, run, retry and stop-reason columns); Agent Controller child creation; api creation and archive admission | Runtime LoadContext, Event Stream, public Threads API, `internal/childcontrol` |
+| `session_events` | api public input admission; Agent Controller runtime events; computer-hub preparation errors and close diagnostics | api list reads, Event Stream |
+| `session_event_stream_changes` | `internal/sessioneventwrite` in the event writer's transaction: revision 1 with each event insert, and the processed revision (Agent Controller's commit and delivery); Cleanup deletes rows older than 24 h through its retention function | Event Stream cursor and SSE; Cleanup retention |
+| `session_event_feed_retention` | `upkeep`'s change retention, in the deleting transaction, through its function only | Event Stream feed head, gap check and shared idle signal |
+| `session_event_idempotency_keys` | api event admission with a supplied key; `upkeep` deletes receipts older than 24 h through its function | api replay and conflict lookup |
+| `session_messages` | Runtime declarations stored by Agent Controller; Assistant header counters advanced by Agent Controller appends | Agent Controller LoadContext and prefix readers, Runtime cold repair |
+| `session_message_parts` | the `internal/runtimecontrol` append primitive (Agent Controller declaration and settlement, Agent Controller settlement and retirement repair); insert-only | Agent Controller LoadContext and prefix readers; retirement repair reads identities only |
+| `session_model_requests` | Agent Controller request start and end; Agent Controller closeout, both through `internal/runtimecontrol` | Agent Controller LoadContext and child forks, Event Stream final messages, api Session usage |
+| `session_tool_calls` | Agent Controller declaration, settlement and interrupt; Agent Controller settlement through `internal/runtimecontrol`; api approval decision (`pending` to `resolving`) | Agent Controller LoadContext, api approval lookup, `internal/childcontrol` |
+| `session_runtime_operations` | Agent Controller, one receipt per operation and idempotency key | Agent Controller replay of the same operation |
+| `session_runtime_status` | status: `runtimecontrol.RefreshSessionStatusTx` (Agent Controller), Session creation, Session termination; binding and cleanup columns: Agent Controller (delivery, retirement repair, Session cleanup), the Cleanup scheduler | Cleanup scheduler, Agent Controller, repair, api idle check |
+| `session_runtime_bindings` | Agent Controller (placement, delivery, retirement repair, Session cleanup); Agent Controller termination closeout and Agent Controller handoff release through `internal/runtimecontrol` | Agent Controller delivery, reconcile and repair; Agent Controller receipt fences |
+| `runtime_identities`, `runtime_processes` | Agent Controller process registration, report and promotion | Agent Controller receipt fences; Agent Controller placement and delivery fences |
+| `runtime_process_liveness` | Agent Controller registration (a `NULL` row) and every successful report | Agent Controller final loss classification, through its lock-only function |
+| `session_runtime_handoffs`, `session_runtime_handoff_threads` | Agent Controller handoff release | Agent Controller replay; Agent Controller recovery source checks |
+| `session_runtime_inbox` | api input admission; Agent Controller settlement and child control admission; Agent Controller delivery and repair; task notifications | Agent Controller lifecycle and child control, retirement custody, `internal/childcontrol`, api thread archive, Agent Controller Session cleanup |
+| `session_background_tasks` | computer-hub (a machine call's running and terminal reports); Agent Controller conversation commit | Runtime task notifications, `upkeep` |
+| `session_runtime_tool_results` | Agent Controller accept and consume; computer-hub reports through `internal/runtimecontrol` | Runtime result wait, Agent Controller replay, MCP life cycle |
+| `session_transient_attachments` | Agent Controller stage, activate, consume and collection | Gateway `ResolveTransientAttachment`, Agent Controller LoadContext |
+| `session_attachments` | `internal/imagestore` `Store` in its callers' transactions; Agent Controller collection past the lifetime (`CollectExpired`); Agent Controller Session deletion (`DeleteSession`) | Agent Controller `ResolveAttachment` through `imagestore.Resolve` |
+| `session_attachment_uploads` | `internal/imagestore` `Upload` and `Store`; Agent Controller collection past `check_after` | Agent Controller collection, Agent Controller Session deletion |
 | `session_provider_auth` | api inserts each binding once at the Session's creation; it goes with its Session's delete | Gateway provider credential resolution |
-| `queue_jobs` | owning services admit in their transaction; the Queue Service transitions; Queue maintenance deletes old terminal Job Runner rows through its retention function | Job Runner, Cleanup scheduler |
-| `queue_partition_counters` | Queue admission and bounded Queue maintenance | Queue admission and maintenance |
+| `agent_controller_incarnation` | each start of Agent Controller raises the number | every decision of `delivery` and every idle release, in its transaction |
 | `platform_provider_keys` | the operator ops CLI | Gateway platform key pool (read-only, cached) |
 | `auth_federation_rules`, `auth_identities`, `auth_workspace_grants` | `tetral-auth-policy` over the administrative connection (import, removal, grant revocation) | Auth exchange rule and identity reads; grant lookup and authority lock functions |
 | `auth_access_tokens` | Auth exchange issuance; pruning through the prune function; `tetral-auth-policy` revocation | Auth admission (lookup function), derived-key issuance |
 | `instances`, `instance_credentials`, `instance_idempotency_records` | computer-hub through `internal/instance` | computer-hub; Auth admission (connection key lookup function) |
-| `instance_connections`, `connection_upstream_messages`, `connection_protocol_errors`, `connection_instructions` | computer-hub through `internal/instance` and `internal/hubflow`; api and Bridge update the issue sequence and insert preparations and tool instructions | computer-hub (the instruction pressure function across Workspaces) |
-| `instance_mcp_tool_lists` | computer-hub through `internal/instance` (`ReportMCPToolList`; `Deregister` deletes the instance's rows) | Bridge (the local tools of a Session's computers); computer-hub |
+| `instance_connections`, `connection_upstream_messages`, `connection_protocol_errors`, `connection_instructions` | computer-hub through `internal/instance` and `internal/hubflow`; api and Agent Controller update the issue sequence and insert preparations and tool instructions | computer-hub (the instruction pressure function across Workspaces) |
+| `instance_mcp_tool_lists` | computer-hub through `internal/instance` (`ReportMCPToolList`; `Deregister` deletes the instance's rows) | Agent Controller (the local tools of a Session's computers); computer-hub |
 | `computers`, `computer_idempotency_records` | api through `internal/computer` (creation, add; idempotency is api only); computer-hub transitions execution and binding state and last error | api Session and computer reads, instance `computer_count`; computer-hub |
-| `session_machine_messages` | api through `internal/computer` (`WriteMachineMessageTx`); insert-only | Job Runner delivery of `machine_message` inputs |
-| `computer_requests` | computer-hub through `internal/computer` and `internal/hubflow` (claims, fulfilment, release, fail); Bridge creates one at tool call admission | computer-hub request routes (the request pressure function) |
-| `computer_bindings` | api, Bridge and computer-hub through `internal/computer` | computer-hub reports, instance `binding_count` |
-| `session_tool_dispatches` | Bridge (admission, controls, turn-end cancel) and computer-hub (fulfilment, reports) through `internal/runtimecontrol` | Bridge and computer-hub through `internal/runtimecontrol` |
+| `session_machine_messages` | api through `internal/computer` (`WriteMachineMessageTx`); insert-only | Agent Controller delivery of `machine_message` inputs |
+| `computer_requests` | computer-hub through `internal/computer` and `internal/hubflow` (claims, fulfilment, release, fail); Agent Controller creates one at tool call admission | computer-hub request routes (the request pressure function) |
+| `computer_bindings` | api, Agent Controller and computer-hub through `internal/computer` | computer-hub reports, instance `binding_count` |
+| `session_tool_dispatches` | Agent Controller (admission, controls, turn-end cancel) and computer-hub (fulfilment, reports) through `internal/runtimecontrol` | Agent Controller and computer-hub through `internal/runtimecontrol` |
 | `session_tool_reports` | computer-hub through `internal/runtimecontrol` (`StoreToolReportTx`); insert-only, under the CLI's `message_id` | computer-hub (a Session's first `sandbox_unavailable` rejection on a connection) |
-| `session_drive_sync_reports` | computer-hub through `internal/runtimecontrol` (`StoreDriveSyncReportTx`); insert-only, under the CLI's `message_id` | Job Runner delivery of `drive_sync` inputs |
+| `session_drive_sync_reports` | computer-hub through `internal/runtimecontrol` (`StoreDriveSyncReportTx`); insert-only, under the CLI's `message_id` | Agent Controller delivery of `drive_sync` inputs |
 | `computer_lost_changes` | computer-hub through `internal/computer` (`RecordLostChanges`); insert-only | computer-hub |
-| `session_drive_bindings` | api through `internal/session`; a deleted drive's row takes its deleted Sessions' bindings with it (`ON DELETE CASCADE`) | api Session reads and drive deletion; api, computer-hub and Bridge preparations |
-| `drive_binding_sets` | api, computer-hub and Bridge through `internal/drive` (`RecordBindingDrives`, `ApplyBindingDrivesReport`) | api, computer-hub and Bridge (a preparation's drives, drive transfer access) |
+| `session_drive_bindings` | api through `internal/session`; a deleted drive's row takes its deleted Sessions' bindings with it (`ON DELETE CASCADE`) | api Session reads and drive deletion; api, computer-hub and Agent Controller preparations |
+| `drive_binding_sets` | api, computer-hub and Agent Controller through `internal/drive` (`RecordBindingDrives`, `ApplyBindingDrivesReport`) | api, computer-hub and Agent Controller (a preparation's drives, drive transfer access) |
 
 A change to a table's DDL, its writers or readers changes this table.
 
@@ -226,17 +219,17 @@ A change to a table's DDL, its writers or readers changes this table.
 | Value | Meaning | Source |
 | --- | --- | --- |
 | `running`, `idle` | live residency status | `session_runtime_status.status`, at read time |
-| `rescheduling` | a request turn's retry is pending | written here by Bridge; wins over the projection |
-| `terminated` | terminal runtime closeout | written here by Bridge; wins over the projection |
+| `rescheduling` | a request turn's retry is pending | written here by Agent Controller; wins over the projection |
+| `terminated` | terminal runtime closeout | written here by Agent Controller; wins over the projection |
 
 `lifecycle_state` (`admitted`, `active`, `archiving`, `archived`, `deleted`) is a
 separate admission, archive and tombstone axis. Only an `active` Session starts
-archiving and is claimed by cleanup.
+archiving.
 
 ### session_threads
 
 The runnable conversation lane. `internal/runtimecontrol` writes every status,
-called by Bridge and Job Runner:
+called by Agent Controller:
 
 | Stored status | Written by | Public status or event |
 | --- | --- | --- |
@@ -265,19 +258,18 @@ The Thread's turn state is in its row, never derived from events:
 
 ### session_events
 
-- `payload_json` holds only keys its served event carries; Bridge refuses an
+- `payload_json` holds only keys its served event carries; Agent Controller refuses an
   event whose payload holds another key.
 - `processed_at` of a client's input event is Engine's completion time for
   that input. It is set once, never at admission, by whichever ends the input
-  first: the commit of its row, or of an interrupt that cancels it (Bridge's
-  commit, or Job Runner's when it commits an interrupt); Job Runner's
-  settlement of an exhausted delivery whose row no run took; or Job Runner's
-  delivery of an interrupt, for the queued messages that the interrupt's fence
-  cancels (`queue.CancelInterruptFencedMessagesTx`); or Job Runner's end of a
+  first: the commit of its row, or of an interrupt that cancels it (in
+  `runtimeapi`); `delivery`'s settlement of an input whose tries are used up
+  and whose row no run took; or `delivery`'s decision of an interrupt, for the queued messages that the interrupt's fence
+  cancels (`runtimecontrol.CancelInterruptFencedMessagesTx`); or Agent Controller's end of a
   message row whose command cannot fit one delivery. It does not show that a
   Runtime acknowledged the input: the mailbox row's status records the Runtime's
   acceptance.
-- `delivery_status` is `undelivered` on the `user.message` whose row Job Runner
+- `delivery_status` is `undelivered` on the `user.message` whose row Agent Controller
   ended because its command cannot fit one delivery, and null on every other
   event, an input that a cancellation or exhausted deliveries ended included.
   It is set with `processed_at` in one revision
@@ -312,7 +304,7 @@ The context-window projection that `LoadContext` replays on a cold start.
 Usage, status, request and transport metadata, billing data and attachment bytes
 never enter it. A message row is a header: `next_part_index` is its part count
 and next zero-based index, and an Assistant message of a model request also
-counts its admitted reasoning parts and bytes, whose caps repeat Bridge's
+counts its admitted reasoning parts and bytes, whose caps repeat Agent Controller's
 per-request budget. An append locks the header, inserts the new parts at the
 next indexes and advances the counters once.
 
@@ -331,7 +323,7 @@ consumes it.
 
 One row per thread: the system segments, tool definitions and announced state
 that the thread's Runtime built, at `prompt_version`, which starts at 1 and
-grows by one with each replacement and each appended notice. Bridge writes it;
+grows by one with each replacement and each appended notice. Agent Controller writes it;
 the cold load returns it.
 
 ### session_model_requests
@@ -358,7 +350,7 @@ is applied, never evaluated again under the current policy.
 
 ### session_runtime_operations
 
-One receipt per Bridge operation, source and idempotency key, so a repeated
+One receipt per Agent Controller operation, source and idempotency key, so a repeated
 call returns its first answer. No other reader decides from it.
 
 ### session_runtime_inbox
@@ -368,9 +360,9 @@ One accepted input for one thread. Besides its status, `run_id`,
 command's control row: `control_operation_id`, `control_action` (`interrupt` or
 `close`), the target's `control_disposition` and the asking call in
 `control_source_tool_use_event_id`; the four are set together, on an
-`interrupt_control` row only. A task notification that Bridge refused is
+`interrupt_control` row only. A task notification that Agent Controller refused is
 `dead_lettered` with the refusal's code in `rejection_reason_code`, which is how
-Job Runner's replay tells a refusal from spent deliveries.
+Agent Controller's replay tells a refusal from spent deliveries.
 
 ### Other Session tables
 

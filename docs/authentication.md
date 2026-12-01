@@ -137,30 +137,9 @@ recursively revoke other keys issued from the same grant.
 
 ## Verification
 
-Run the repository's native profile from its root:
-
-```sh
-make test-full
-```
-
-The runner provisions private PostgreSQL and HTTPS Keycloak dependencies.
-`TestOIDCKeycloakDeveloper` composes real human and service assertions, the
-actual Auth command and API services, and sends a developer's requests held
-to Engine's OpenAPI file: one exchange and a Session creation under the
-exchanged bearer, whose row lands in the selected workspace and whose token
-row matches the applied stable Engine identity ID.
-
-`TestOIDCReplicaAuthority` starts two actual Auth processes against the same
-database and replays frozen bearer bytes through committed authority changes.
-Its controlled HTTPS issuer counts requests before responses, so normal bearer
-checks prove they do not contact the identity provider.
-
-`TestOIDCKeycloakAuthRotation` uses real realm signing-key controls and sends
-old and fresh assertions through the production Auth verifier. It checks signing
-overlap, passive old keys, and retired-key rejection after the configured cache
-lifetime at the same federation-rule revision. A retired upstream signer does
-not itself revoke already issued, otherwise valid Engine tokens. Exact cache
-expiry boundaries and request-count limits have separate deterministic verifier
-tests. `TestOIDCEdgePreservesExchangeAndBearerBoundary` checks the integration
-edge's exact exchange bypass and trusted credential forwarding; it does not
-claim deployed edge configuration is installed.
+The whole-system test
+`TestEngineChainK2EachCredentialOnItsOwnPathsThroughTheEntry` starts the five
+processes and sends an API key, an exchanged bearer and a connection key each
+on its own routes and on the others' ([integration](../integration/README.md)).
+No test against a real identity provider, with its key rotation, is in the
+repository at present.

@@ -148,7 +148,7 @@ restoration function so construction and tests do not leak global ownership.
 
 The package tests check literal controls, bounded retained samples, field
 projection, severity/recovery transitions and an actual paused OS pipe. Selected
-service tests cover real Queue poll/heartbeat and authenticated gRPC caller noise.
+service tests cover authenticated gRPC caller noise.
 
 ## Recording rules
 
@@ -354,8 +354,7 @@ propagator; the sampler is parent-based with root ratio
 `TETRAL_TRACE_SAMPLE_RATIO`. A developer API request starts a new trace and an
 incoming `traceparent` becomes only its link; an internal gRPC call continues
 its caller's trace from `traceparent` metadata, which every internal dial
-writes; a queued job carries its producer's `traceparent`, and a CLI's Session
-instruction its issuing work's, which the hub's first write of it continues.
+writes; a CLI's Session instruction carries its issuing work's `traceparent`, which the hub's first write of it continues.
 No call to a model provider, a remote MCP server or GitHub carries trace
 context. A span holds identities, sizes, durations, outcomes and its
 template's attributes; a failed span `error.class` and `error.code`. Only this
@@ -366,9 +365,7 @@ package imports the tracing SDK; others use `Span`, `StartRequestSpan`,
 
 Shutdown samples bracket actual `shutdown_http_drain`, `shutdown_http_join`,
 `shutdown_grpc_drain` and `shutdown_grpc_cancel_join` operations, which every
-registry recognizes and the library table declares long. Owners register their
-own phases, such as Queue's `shutdown_queue_drain` and
-`shutdown_queue_cancel_join`. A drain sample measures the actual graceful wait
+registry recognizes and the library table declares long. A drain sample measures the actual graceful wait
 and records `timeout` when its cutoff expires. A join sample is recorded only
 after the actual owner joins, including a join that outlives its budget. HTTP
 drain and join share the same absolute `ShutdownTimeout` deadline; a join's

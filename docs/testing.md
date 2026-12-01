@@ -1,5 +1,15 @@
 # Testing and verification
 
+**State of this guide.** Engine now has five processes
+([architecture](architecture.md)), and its paths are proven by the
+whole-system tests of [integration](../integration/README.md), run by the
+commands that README gives. The runner this guide describes
+(`internal/testinfra`, behind `make test`, `make test-affected` and
+`make test-full`) and the CI workflows still list tests and programs of the
+structure before; what follows about Engine's runner describes that state and
+is to be brought up to the present one with the runner. The CLI's part is
+unchanged.
+
 The repository holds two products, Engine and the Tetral CLI, and each is
 verified by its own command:
 
@@ -151,14 +161,14 @@ make test-runner && .test-results/bin/tetral-test --profile full --groups go
 
 The runner tears down dependencies before a profile returns.
 
-Bridge, Job Runner and their shared Runtime configuration and durable-control
+Agent Controller and their shared Runtime configuration and durable-control
 packages form one verification boundary. Affected selection
 includes both Go owners, cross-service integration tests and Runtime/Gateway
 consumers; Go imports alone cannot describe their RPC and Bun test dependencies.
 A change to the authentication contract selects Auth, the HTTP API, the
 event stream and the integration package, because signed identity and
 authority cross process and HTTP boundaries that Go imports do not describe.
-Content lifecycle changes include Gateway assembly and transport, Bridge
+Content lifecycle changes include Gateway assembly and transport, Agent Controller
 declarations and context loading, and the `integration/content_*` tests and
 the content-lifecycle driver under the Provider Gateway `test/fixtures/`
 directory. Each selects the durable Go compositions and the Runtime and

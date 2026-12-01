@@ -4,8 +4,8 @@ The durable Session control-plane domain and its store. It owns the rows of
 `sessions` and `session_threads`; the three status axes
 below; the `config_generation` and `installed_tools_json` columns of the Session
 row; the Session's drive bindings and provider credential bindings; and the
-signed page tokens of its lists. It enqueues the `runtime_config_update` job of
-a runtime-visible configuration change.
+signed page tokens of its lists. A configuration change that a Runtime must
+learn of advances `config_generation`; nothing else is written for it.
 
 ## Status axes
 
@@ -28,8 +28,8 @@ invalid_request_error` `running sessions cannot be archived`, and a Session
 that owes an input `409 invalid_request_error` `sessions with unprocessed input
 cannot be archived`: a mailbox row `queued`, `delivering` or `accepted` of a
 kind that starts a run (a message, an interrupt, a client's answer, a
-rejection, mail between threads or a task notification), or a queued
-`runtime_recovery` job (`runtimecontrol.SessionOwesInputTx`). An archived
+rejection, mail between threads or a task notification), or a thread with a
+recovery set (`runtimecontrol.SessionOwesInputTx`). An archived
 Session answers as it is and nothing is written again. The route resolves the
 Session first, so a deleted one is answered `404 not_found_error`; the store's
 own `409` for a deleted Session is met only when the deletion commits between
@@ -52,9 +52,9 @@ Threads. This package only seeds both, `idle`, at creation:
 | Transition | Writer |
 | --- | --- |
 | `idle` ↔ `running` | `runtimecontrol.RefreshSessionStatusTx` |
-| `idle` or `running` → `rescheduling` | `markPublicSessionReschedulingTx` (`services/bridge`) |
-| `rescheduling` → `running` | `markPublicSessionRunningTx` (`services/bridge`) |
-| `rescheduling` → `idle` | `markPublicSessionIdleTx` (`services/bridge`) |
+| `idle` or `running` → `rescheduling` | `markPublicSessionReschedulingTx` (`internal/runtimeapistore`) |
+| `rescheduling` → `running` | `markPublicSessionRunningTx` (`internal/runtimeapistore`) |
+| `rescheduling` → `idle` | `WriteThreadIdleTx` (`internal/runtimecontrol/thread_idle.go`) |
 | not terminated → `terminated` | `CommitRuntimeTermination` |
 
 No mark overwrites a `terminated` row.
@@ -85,7 +85,7 @@ value means.
   platform-hosted (`validateProviderSelectors`, `service.go`). Each entry
   becomes one `session_provider_auth` row.
 - Deleting a Session revokes its Runtime delivery authority under the Session
-  arbitration lock, locking Queue rows before Inbox rows
+  arbitration lock
   (`cancelSessionRuntimeCustodyForDelete`, `postgresql_store.go`).
 
 ## Configuration updates
@@ -93,20 +93,21 @@ value means.
 `RuntimeAgentConfig` (`runtime_agent_config.go`) is the Session's copy of its
 Agent's tools and MCP servers, stored as `installed_tools_json`. Creation takes
 the copy from the pinned Agent version; `config_generation` starts at 1, and
-only a change of the copy or of the drive bindings advances it. A drive change
-queues its `runtime_config_update` job like an update does, and both admit
-through the same check: an update or a drive change that follows it is
-answered 409 `session has pending runtime config update` until that job is
-delivered or completed.
+only a change of the copy or of the drive bindings advances it. No row beside
+the Session records that a change is owed: Agent Controller's `delivery` finds
+a bound Session whose generation is later than its binding's and tells the
+Runtime, and a Session with no Runtime reads the generation at its next load.
+A change is never refused because an earlier change, an input or a release is
+still on its way inside.
 
 | Stage | Rule | Owner |
 | --- | --- | --- |
-| admit | The Session must be runtime-idle: status not `running`; no pending or leased `runtime_input`, `runtime_config_update` or `cleanup_session` job; no delivering or accepted Inbox row; no cleanup claim. Otherwise 409 and no write. The one exception: an update that leaves the Session unchanged, while the only such job is the delivery of the Session's current `config_generation`, answers the unchanged Session. | `rejectRuntimeConfigUpdateRaces`, `RequireSessionUsableForUpdate` (`postgresql_store.go`) |
+| admit | The Session is active, not terminated, and not `running` (`409 invalid_request_error`, `session must not be running`); a drive change requires it idle the same way. An update that leaves the Session unchanged answers the unchanged Session. | `rejectUnusableSession`, `rejectRunningSession`, `RequireSessionUsableForUpdate` (`postgresql_store.go`) |
 | apply | Each sent field replaces that field of the copy whole, and the result is validated as one Agent's tools and MCP servers. | `resolveRuntimeAgentConfigPatch` (`service.go`) |
-| commit | When the copy changes, `config_generation` advances by one and exactly one `runtime_config_update` job is enqueued; an equal copy changes neither. Two copies are equal when each tool and MCP server is the same JSON value: object keys in any order, arrays in their order, numbers by their exact decimal value (`10.50` equals `10.5`, `1e2` equals `100`, and `12345678901234567890` differs from `12345678901234567891`; no number is rounded to a float). | `UpdateSession`, `enqueueRuntimeConfigUpdate` (`postgresql_store.go`), `runtimeAgentConfigEqual` (`runtime_agent_config.go`) |
+| commit | When the copy changes, `config_generation` advances by one and `delivery` is woken; an equal copy changes nothing. Two copies are equal when each tool and MCP server is the same JSON value: object keys in any order, arrays in their order, numbers by their exact decimal value (`10.50` equals `10.5`, `1e2` equals `100`, and `12345678901234567890` differs from `12345678901234567891`; no number is rounded to a float). | `UpdateSession` (`postgresql_store.go`), `runtimeAgentConfigEqual` (`runtime_agent_config.go`) |
 
-The Job Runner delivers the text `runtimeconfig.BuildSessionConfigTx` builds
-at delivery (`services/job-runner/runtime_delivery.go`).
+The Agent Controller delivers the text `runtimeconfig.BuildSessionConfigTx` builds
+at delivery (`services/agent-controller/delivery/runtime_delivery.go`).
 
 ## Drive bindings
 

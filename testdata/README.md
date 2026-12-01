@@ -5,9 +5,9 @@ one side shows in the other side's tests without running them together.
 
 | Vectors | Written by | Read by |
 |---|---|---|
-| `run-tool-canonical-vectors.json` | by hand | Bridge `bridge_api_tools_test.go` |
-| `provider-requests/*.json` | no writer yet: the ProviderRequest the Runtime builds from one Bridge context | Gateway `provider-gateway/test/unit/runtime-provider-requests.test.ts` |
-| `task-notifications/*.json` | `internal/runtimecontrol` `task_test.go`: the canonical task-notification payloads the Job Runner delivers | no reader yet |
+| `run-tool-canonical-vectors.json` | by hand | no reader at present: the Go test that read it was removed |
+| `provider-requests/*.json` | no writer yet: the ProviderRequest the Runtime builds from one Agent Controller context | Gateway `provider-gateway/test/unit/runtime-provider-requests.test.ts` |
+| `task-notifications/*.json` | `internal/runtimecontrol` `task_test.go`: the canonical task-notification payloads the Agent Controller delivers | no reader yet |
 | `provider-stream-events/*.json` | Gateway `provider-gateway/test/unit/provider-stream-event-vectors.test.ts`: the frames and final gRPC status its server sends for one provider outcome | no reader yet |
 
 A vector a test writes is the producer's real output. The producer's test

@@ -26,9 +26,9 @@ Tetral scales agents with:
   its sessions move to another one.
 - **Computers as the execution surface**: a session's tools run on its
   computers — machines running the Tetral CLI, requested from your own
-  Controller or connected directly — while the agent loop stays in the
+  Computer Controller or connected directly — while the agent loop stays in the
   Runtime.
-- **One database**: sessions, full event history, queues, memory,
+- **One database**: sessions, full event history, owed work, memory,
   credentials — everything durable lives in PostgreSQL. One system to
   operate and back up, and the complete audit trail is a SQL query.
 
@@ -131,10 +131,10 @@ A client that shows a Session's conversation reads its events as the
 reload, the stream while connected, one copy per event ID, and the attachment
 lifetime.
 
-Each service's contract — responsibilities, lifecycle, seams, testing —
-lives in `services/<name>/README.md`; the [service map](AGENTS.md#service-map)
-names their owning packages. Repository test profiles, CI ownership, and
-evidence artifacts are documented in [docs/testing.md](docs/testing.md).
+The [architecture](docs/architecture.md) is the map of the five processes.
+Each one's contract lives in `services/<name>/README.md`; the
+[service map](AGENTS.md#service-map) names their packages. The tests that
+start the whole system are in [integration](integration/README.md).
 
 ## Contributing
 

@@ -4,7 +4,7 @@ Admits public Session events and appends them to the durable event ledger. The
 admission transaction validates the Session and target Thread, allocates ledger
 sequences, records idempotency, settles approval decisions, writes each
 mailbox row, its `content_json` the events' payloads in the stored form of
-`runtimecontrol.InputContentJSON`, and enqueues its `runtime_input` job. The
+`runtimecontrol.InputContentJSON`, and wakes Agent Controller's `delivery`. The
 consecutive messages of one thread in a request become rows cut between
 messages by `runtimecontrol.MessageRowEnds`, in accept order; any other event
 makes a row of its own. The messages are first cut into windows of 512 from the
@@ -14,26 +14,27 @@ delivery of a runtime command (`runtimecontrol.RuntimeCommandDeliveryBytes`,
 4 MiB). The writer knows no binding, so it measures the command with every
 field of the binding and the runtime input ID at the widest that the Runtime
 accepts; a row it cuts fits under every binding. A message whose own command
-cannot fit stands alone in its row, which Job Runner then ends. So the cut by
-size never moves a boundary of the cut by 512 alone. Each row has its own runtime input ID, sequence range and
-job, so an interrupt, a commit, a hand-back or a dead letter acts on each row
-of a request as on its own input. The job's payload names the
-Workspace, Session, Thread, source event IDs, ledger sequence range and input
-kind; it is admitted in the same transaction as the events, so the Runtime never
-receives an input without durable custody and a replayable source. The package
+cannot fit stands alone in its row, which Agent Controller then ends. So the cut by
+size never moves a boundary of the cut by 512 alone. Each row has its own runtime input ID and sequence
+range, so an interrupt, a commit, a hand-back or an end at the limit acts on
+each row of a request as on its own input. The row names the Workspace,
+Session, Thread, source event IDs, ledger sequence range and input kind, and
+is itself the record that a delivery is owed; it is written in the same
+transaction as the events, so the Runtime never receives an input without
+durable custody and a replayable source. The package
 also owns the public bound on the event count of one request, and the bound on
 a client's denial: a `user.tool_confirmation` with `deny` is admitted only
 while the tool error that its closeout writes, `{"type": "tool_denied",
 "message": <deny_message>}`, fits the stored tool error bound
 (`runtimecontrol.StoredToolErrorWithinBound`); its text is otherwise the
 developer's and is stored unchanged. Invalid input is refused before any
-ledger, idempotency or Queue row is written.
+ledger, idempotency or mailbox row is written.
 
 ## Runtime input custody
 
-A Queue row of an admitted event keeps the Session's causal order but is leased
-on the target Thread's lane. Delivery may bind that custody to a Runtime; it
-never reconstructs an input from the event and never turns admission into
+The mailbox row of an admitted event keeps its place in the target Thread's
+order (`accept_order`). Delivery may bind that custody to a Runtime; it never
+reconstructs an input from the event and never turns admission into
 execution.
 
 ## Idempotency receipts
@@ -43,7 +44,7 @@ Session, then the key's receipt, and only then reads the database clock as the
 admission time, so a pruner or a replacement that won the receipt lock is seen,
 and a lifetime boundary crossed while waiting counts as expired. A receipt
 replays or conflicts only while the admission time is before `created_at` plus
-24 hours (`idempotencyReceiptLifetime`); Cleanup's receipt retention uses the
+24 hours (`idempotencyReceiptLifetime`); `upkeep`'s receipt retention uses the
 same age. An expired receipt, deleted or not, is replaced by the admission, with
 `created_at` and `updated_at` at the admission time.
 

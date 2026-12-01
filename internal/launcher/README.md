@@ -29,7 +29,7 @@ every service and no Runtime.
 | --- | --- |
 | `role.key` | `start`, which signs each process's role token from it and passes the token as `TETRAL_ROLE_TOKEN`; no token is written to a file |
 | `role.pub` | every process (`TETRAL_ROLE_PUBLIC_KEY`), to verify a caller's role token |
-| `binding.key` | Bridge, Provider Gateway and MCP Connector (`TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY`) |
+| `binding.key` | Agent Controller, Provider Gateway and MCP Connector (`TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY`) |
 | `vault.key` | API, Provider Gateway, MCP Connector (`ENGINE_VAULT_KEY`) and `provider-key add`, which encrypts with it |
 | `page-token.key` | the public entry (`TETRAL_ENTRY_PAGE_TOKEN_KEY`) |
 
@@ -59,7 +59,7 @@ secrets stay valid.
 - `stop` sends SIGTERM together to each process named by a PID file whose
   program name still matches, and nothing else, and sends SIGKILL to any
   still running after 60 s, the Gateway's shutdown allocation and the longest
-  of the programs it starts (Bridge's is 50 s). A start that fails stops the
+  of the programs it starts (Agent Controller's is 45 s). A start that fails stops the
   ones it started the same way. The database is left as it is.
 - `workspace create NAME` makes the workspace and its first API key in one
   transaction (`auth.CreateWorkspaceWithKey`) and prints the key once. An

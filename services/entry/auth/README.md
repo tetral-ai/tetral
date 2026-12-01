@@ -29,14 +29,14 @@ each grant's revision. Independent keys are unaffected. Maintainers bump it when
 a role's meaning changes; nothing derives it from the registry.
 
 The database connection follows
-[dbconnect](../../internal/dbconnect/README.md): `TETRAL_DATABASE_TLS_CA_PATH`
+[dbconnect](../../../internal/dbconnect/README.md): `TETRAL_DATABASE_TLS_CA_PATH`
 (with `TETRAL_DATABASE_TLS_SERVER_NAME`) forces verified TLS with no plaintext
 fallback, and without it the address's `sslmode` decides. New connections load
 the current validated trust generation. Policy is changed only by `tetral-auth-policy`
 (below); serving Auth has no route that administers it.
 
 For the exact SDK configuration, Engine workspace selectors and actor wire
-format, see [authentication](../../docs/authentication.md).
+format, see [authentication](../../../docs/authentication.md).
 
 ## States & lifecycle
 
@@ -250,7 +250,7 @@ The at-most-one-MiB document is an explicit change set: `federation_rules`,
 Rules carry exact HTTPS trust configuration; identities explicitly distinguish
 `human` from `service`; grants name an existing Engine workspace and the sole
 assignable role. Callers do not provide security revisions. See the typed DTOs
-in [policy.go](../../internal/auth/policy.go) for complete fields. The command prints the
+in [policy.go](../../../internal/auth/policy.go) for complete fields. The command prints the
 changes it applied, an empty array for an import that changes nothing; it
 never prints a `security_config`, an assertion, an opaque token, a connection
 string or a digest. A failure prints one fixed message, never the driver's or
@@ -330,7 +330,7 @@ assertions or caller identifiers. `TETRAL_ENTRY_PAGE_TOKEN_KEY` (32 bytes as
 
 ## Process diagnostics
 
-The entry uses the shared [Go process diagnostic contract](../../internal/workload/README.md).
+The entry uses the shared [Go process diagnostic contract](../../../internal/workload/README.md).
 Restart-only `TETRAL_LOG_LEVEL`, `TETRAL_LOG_MAX_RECORD_BYTES`,
 `TETRAL_LOG_SUMMARY_INTERVAL_MS` and `TETRAL_LOG_BURST` default to Info-level
 bounded diagnostics. Failure records retain safe error tuples; repeated

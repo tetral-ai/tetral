@@ -31,8 +31,8 @@ Media types: `image/jpeg`, `image/png`, `image/gif`, `image/webp`,
 | --- | --- |
 | `Upload` | before the caller's transaction: in its own transaction under the content's lock, the upload entry, kept one hour after the database clock; then the bytes at their blob key, an existing object counting as stored. A failed put leaves the entry to the collection. |
 | `Store` | in the caller's transaction, so the row commits with the caller's event or result row: the row, and the deletion of the upload's entry, so the row takes over keeping the bytes. |
-| `CollectExpired` | Bridge's collection: at most `limit` rows past the lifetime across Workspaces, and the blob of each content no row or upload entry of its Workspace names any more, one content per transaction of its Workspace under the content's lock, so a pass that stops midway leaves every unreleased blob still named; then at most `limit` upload entries past `check_after`, oldest first, the same way. It reads across Workspaces through the SELECT-only `attachment_gc` policies that the transaction setting `tetral.attachment_gc` enables, and counts deleted rows and the first failure. |
-| `DeleteSession` | Job Runner's Session deletion: every row of the Session and the blob of each content no other row or upload entry of the Workspace names, one content per transaction under its lock, so a deletion that stops midway leaves the rest for its retry. |
+| `CollectExpired` | Agent Controller's collection: at most `limit` rows past the lifetime across Workspaces, and the blob of each content no row or upload entry of its Workspace names any more, one content per transaction of its Workspace under the content's lock, so a pass that stops midway leaves every unreleased blob still named; then at most `limit` upload entries past `check_after`, oldest first, the same way. It reads across Workspaces through the SELECT-only `attachment_gc` policies that the transaction setting `tetral.attachment_gc` enables, and counts deleted rows and the first failure. |
+| `DeleteSession` | Agent Controller's Session deletion: every row of the Session and the blob of each content no other row or upload entry of the Workspace names, one content per transaction under its lock, so a deletion that stops midway leaves the rest for its retry. |
 
 A blob is deleted only when one statement finds no row and no upload entry
 naming it, so a `Store` committing meanwhile is seen either before, through its
@@ -42,7 +42,7 @@ entry, or after, through its row.
 
 `Resolve` reads, in the caller's transaction, an attachment of a Session while
 its row is live, and its bytes. It is the path from stored bytes to a model
-request (Bridge `ResolveAttachment`) and to a rendered event (the API and the
+request (Agent Controller `ResolveAttachment`) and to a rendered event (the API and the
 event stream, through `internal/eventstream`'s reader).
 
 | Case | Result |
@@ -58,6 +58,6 @@ event stream, through `internal/eventstream`'s reader).
 `internal/storage/postgresql_schema.go` (`session_attachments` with its media
 type constraint, `session_attachment_uploads` and their `attachment_gc`
 policies), `internal/schemaidentity`, `database/postgresql.json` and
-`database/roles.json`; `services/bridge/bridge_api_attachments.go`
+`database/roles.json`; `internal/runtimeapistore/attachments.go`
 (`ResolveAttachment` and the collection task) and
-`services/job-runner/runtime_session_cleanup.go` (Session deletion).
+`internal/deliverystore/session_delete_cleanup.go` (Session deletion).

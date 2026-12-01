@@ -9,13 +9,13 @@ primitives come from `crates/kernel`, and the messages of the protocols from
 
 | Trait | Operations | Error |
 | --- | --- | --- |
-| `BridgeCalls` | `deadline` and `call` of one method of `AgentControllerService` | `RuntimeFailure` with the gRPC status of the answer, or `DEADLINE_EXCEEDED` for a call past its deadline |
+| `AgentControllerCalls` | `deadline` and `call` of one method of `AgentControllerService` | `RuntimeFailure` with the gRPC status of the answer, or `DEADLINE_EXCEEDED` for a call past its deadline |
 | `SessionEventWriter` | `append`, `settle_tool_result`, `write_request_end`, `finish_idle`, `commit_runtime_termination` | `SessionEventWriterError` |
 | `ContextLoader` | `refresh_runtime_binding_token`, `commit_accepted_input`, `commit_control_input`, `read_agent_mail` | `RuntimeFailure` |
 | `GatewayClient` | `stream_provider_request` | `GatewayClientError` |
 | `TokenPort` | `outbound_token`, `runtime_id`, `role_of` | none: `role_of` answers the role a token verifies with, or none |
 
-A call of `BridgeCalls` is a future that owns everything it needs. Its caller
+A call of `AgentControllerCalls` is a future that owns everything it needs. Its caller
 races it against the stop signal of its Scope, or runs it as an attempt of a
 durable write on the Spawner that a write of `SessionEventWriter` takes as its
 owner, so that a stop does not cut the attempt.
@@ -23,11 +23,11 @@ owner, so that a stop does not cut the attempt.
 A write answers `Committed`, `Duplicate` or `Stale`. A commit of an accepted
 input and of a control input answers `BarrierStale` as an answer of its own.
 
-## Deadlines of Bridge calls
+## Deadlines of Agent Controller calls
 
-`BridgeMethodPolicies::parse` reads `bridge-method-policy.json`, whose rows have
+`AgentControllerMethodPolicies::parse` reads `agent-controller-method-policy.json`, whose rows have
 one of four kinds: `fixed`, `size_scaled`, `remaining_provider_budget` and
-`no_deadline`. `bridge_method_deadline` gives the deadline of one call from its
+`no_deadline`. `agent_controller_method_deadline` gives the deadline of one call from its
 row, the time of the call, the caller's remaining deadline and the size of the
 encoded request. An override of `timeoutMs` applies to a `fixed` or a
 `size_scaled` row; a row of the other two kinds refuses it.
@@ -37,7 +37,7 @@ encoded request. An override of `timeoutMs` applies to a `fixed` or a
 `SessionEventWriterError` has the codes `unavailable`, `timeout`, `unknown`,
 `schema_mismatch`, `ack_mismatch`, `superseded` and `unrepairable`. It is
 retryable exactly when the outcome of its attempt is unknown: the attempt
-passed its deadline, or Bridge's transport answered `UNAVAILABLE`,
+passed its deadline, or Agent Controller's transport answered `UNAVAILABLE`,
 `DEADLINE_EXCEEDED`, `INTERNAL` or `UNKNOWN`. Its code is `timeout` for
 `DEADLINE_EXCEEDED` and for a passed deadline, `unavailable` for `UNAVAILABLE`,
 `ABORTED` and `RESOURCE_EXHAUSTED`, and `unknown` for every other status, but

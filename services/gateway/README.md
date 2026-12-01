@@ -205,7 +205,7 @@ session-key only.
 
 Decrypted plaintext exists only in process memory and inside TLS to the
 provider — never logged, never in any `ProviderStreamEvent`, never returned to
-Runtime/Bridge, never persisted here.
+Runtime/Agent Controller, never persisted here.
 
 ### Platform key state machine (per-replica, in-memory)
 
@@ -292,10 +292,10 @@ client close that exceeds its deadline reports the original timeout only after
 those joins, so command cleanup cannot advance to SQL closure early. The
 executable enforces its shared absolute deadline if work cannot join.
 
-MCP's typed Bridge policies mirror the Runtime descriptor:
+MCP's typed Agent Controller policies mirror the Runtime descriptor:
 claim/commit/relinquish ten seconds. SDK defaults remain
 credential 15 seconds, connect ten seconds, call and discovery 120 seconds, and
-idle eviction 1,800 seconds. `TETRAL_BRIDGE_<METHOD>_TIMEOUT_MS` and
+idle eviction 1,800 seconds. `TETRAL_AGENT_CONTROLLER_<METHOD>_TIMEOUT_MS` and
 `TETRAL_MCP_{CREDENTIAL,CONNECT,CALL,DISCOVERY,EXECUTION}_TIMEOUT_MS` configure these actual
 operations. Phase ceilings clip to the shared execution allowance. The execution
 allowance is at most 170 seconds and first Commit is at most ten seconds within
@@ -333,7 +333,7 @@ it preserves the stated invariants and passes the named suites.
   `invalid internal request`, with a fixed `code` and protocol `member` that are
   safe to log and hold no payload. Output contract version 2 carries complete
   provider blocks with consecutive frame sequences. The request's start event ID
-  is an identity that Bridge acknowledged and is bounded like any identifier;
+  is an identity that Agent Controller acknowledged and is bounded like any identifier;
   only a content identity that Gateway allocates has the `evt_` and 32-hex form.
   A `maxOutputTokens` of zero leaves the model's own output limit in force; only
   a negative value is malformed.
@@ -347,13 +347,13 @@ it preserves the stated invariants and passes the named suites.
   bound counts attachments, on a request and on a rejection event; the bytes of
   a transient attachment are bounded on the resolver's path.
 - **Attachment resolution.** Gateway resolves a request's attachment
-  references through Bridge before lowering, in request order, and checks each
-  returned origin and MIME type. A reference that Bridge answers in-band as
+  references through Agent Controller before lowering, in request order, and checks each
+  returned origin and MIME type. A reference that Agent Controller answers in-band as
   unavailable (expired or consumed) is dropped and reported once as an
   attachment rejection; the rest proceed. `INVALID_ARGUMENT` rejects the whole
   request as invalid; `UNAVAILABLE` or `DEADLINE_EXCEEDED` is a retryable
   whole-request error with nothing dropped; any other status is a fatal,
-  non-retryable whole-request error. The Bridge attachment channel carries one
+  non-retryable whole-request error. The Agent Controller attachment channel carries one
   10 MiB attachment plus 64 KiB of message headroom in each direction.
 - **Invariants.** `ProviderRequest` has no credential field, by design. The
   request channel is pinned at 64 MiB at both ends and is exercised with the
@@ -371,10 +371,10 @@ it preserves the stated invariants and passes the named suites.
   reasoning 16 parts / 2 MiB per request. These shared contracts are defined once in
   `packages/protocol/src/content-limits.json`, imported by TS, read by the
   Runtime's `crates/ports` for the largest request it sends and the largest
-  stream event it receives, and checked against the Go Bridge projection.
+  stream event it receives, and checked against the Go Agent Controller projection.
   Provider deltas and raw
   provider chunks are hot-only and never forwarded; the gateway never writes
-  events, messages, or usage; credentials never reach Runtime or Bridge; a
+  events, messages, or usage; credentials never reach Runtime or Agent Controller; a
   deterministic request-shape rejection is `INVALID_ARGUMENT` and non-retryable.
 - **Conformance.** `packages/protocol/test/unit`, plus
   `packages/provider-gateway/test/unit/service.test.ts`,
@@ -602,10 +602,10 @@ it preserves the stated invariants and passes the named suites.
 
 ### Attachment resolution
 
-- **Contract.** `BridgeAPIAttachmentResolver`
+- **Contract.** `AgentControllerAttachmentResolver`
   (`packages/provider-gateway/src/attachments.ts`) resolves each
   `ProviderRequestAttachment` before lowering: transient refs (tool-produced
-  media) through Bridge with the full scope quadruple validated server-side.
+  media) through Agent Controller with the full scope quadruple validated server-side.
 - **Lifecycle.** Read-only resolution per turn; the gateway GCs nothing.
 - **Invariants.** At most 32 references per request. A dead reference is dropped
   per-ref and reported on the pre-stream `attachment-rejections` event (the
@@ -676,7 +676,7 @@ tools, resolves the per-call MCP credential from the session's vault, executes
 the tool, maps the result through a closed content formatter, and classifies
 failures into a bounded taxonomy. It contains no provider-lowering code and never
 talks to a model provider. It owns no writable store: replay records and transient
-attachments are Bridge-owned, and the connector is
+attachments are Agent Controller-owned, and the connector is
 read-only on the attachment store — the single durable write it performs is the
 single-flight OAuth refresh write-back to one `credentials` row (workspace +
 vault + credential scoped). Its files sit under `packages/mcp-connector/src`; the
@@ -713,7 +713,7 @@ the same `RunMcpTool` pipeline as any other MCP tool.
 #### `RunMcpTool` turn (`packages/mcp-connector/src/service.ts`)
 
 `McpConnectorServiceShell` drives one tool call as an ordered pipeline, with a
-Bridge-backed durable reservation bracketing the external side effect. The
+Agent Controller-backed durable reservation bracketing the external side effect. The
 `RunMcpTool` caller is a Runtime; `ListMcpTools` admits no caller. A caller is
 identified by its role token (`packages/protocol/src/role-token.ts`);
 `RunMcpTool` additionally verifies the per-thread runtime binding token.
@@ -722,11 +722,11 @@ identified by its role token (`packages/protocol/src/role-token.ts`);
 | --- | --- | --- |
 | Authenticate | Verify the Runtime's role token, then the binding token | gRPC `Unauthenticated` / `PermissionDenied` before any side effect |
 | Validate | `validateRunMcpToolRequest` (`bounds.ts`) | gRPC `INVALID_ARGUMENT` |
-| Claim | Create one execution-attempt `claimId`, then call `ClaimMcpToolResult` with `(scope, tool_use_event_id, claimId)`; Bridge loads the durable server, tool, and canonical input and compares its normalized hash internally | same-claim replay renews the lease; an unexpired different claim remains in flight; an expired lease admits a new claim; a terminal result replays directly |
+| Claim | Create one execution-attempt `claimId`, then call `ClaimMcpToolResult` with `(scope, tool_use_event_id, claimId)`; Agent Controller loads the durable server, tool, and canonical input and compares its normalized hash internally | same-claim replay renews the lease; an unexpired different claim remains in flight; an expired lease admits a new claim; a terminal result replays directly |
 | Resolve Server + credential | Match one session-vault credential (table below) | fail closed, no MCP call is made |
 | Establish + execute | Complete SDK connect and every discovery page before caching or calling; call within `MCP_CALL_TIMEOUT_SECONDS` (120) | reconnect/auth policy below; timeout → `mcp_timeout` |
 | Format | `formatMcpToolResult` → `result_text` + at most one attachment, decoded bytes held in memory only | bounds rejection before commit |
-| Commit | `CommitMcpToolResult` with the same `claimId` plus result/media; Bridge fences the current claimant, creates transient-attachment rows, and persists the refs-only result in one transaction | stale claimant → custody lost; post-effect commit failure → retryable `runtime_error` |
+| Commit | `CommitMcpToolResult` with the same `claimId` plus result/media; Agent Controller fences the current claimant, creates transient-attachment rows, and persists the refs-only result in one transaction | stale claimant → custody lost; post-effect commit failure → retryable `runtime_error` |
 | Relinquish | `RelinquishMcpToolResult` with the same `claimId`, only after a deterministic post-acquisition failure has proved no result commit is uncertain | exact active claim is deleted and may be immediately reacquired; stored/different claims return stale; lost ACK replays duplicate |
 
 Local execution ownership is keyed by `(Tool target, claimId)`, never by the
@@ -819,11 +819,11 @@ index performs the eviction; without it the dead client would stay cached.
 
 #### Durable idempotency and reservation lease
 
-The connector owns no replay store; records live in the Bridge-owned
+The connector owns no replay store; records live in the Agent Controller-owned
 `session_runtime_tool_results` table (`tool_kind = mcp`) reached through three
-Bridge RPCs the `mcp-connector` role may call
-(`BridgeAPIMcpToolResultIdempotencyStore`, `packages/mcp-connector/src/bridge-client.ts`).
-`CommitMcpToolResult` persists the refs-only result and, in the same Bridge
+Agent Controller RPCs the `mcp-connector` role may call
+(`AgentControllerMcpToolResultIdempotencyStore`, `packages/mcp-connector/src/agent-controller-client.ts`).
+`CommitMcpToolResult` persists the refs-only result and, in the same Agent Controller
 transaction, creates the transient-attachment rows from a bounded inline-media
 leg — so attachment creation and commit cannot be split by a crash and no orphan
 row can outlive a failed commit.
@@ -931,7 +931,7 @@ truncation marker.
 | Content item | Mapping |
 | --- | --- |
 | `text` | appended to `result_text` |
-| `image` | decoded and bounded, carried to Bridge for the in-transaction transient write, surfaces to Runtime refs-only; a placeholder line names it |
+| `image` | decoded and bounded, carried to Agent Controller for the in-transaction transient write, surfaces to Runtime refs-only; a placeholder line names it |
 | `resource` with `text` | appended to `result_text` |
 | `resource` with `blob`, mime ∈ `MCP_ATTACHMENT_MIME_ALLOWLIST`, size ≤ 10 MiB | refs-only attachment, same commit-carried path as `image` |
 | `resource` with `blob`, otherwise | omission line `[Binary MCP resource omitted: … ]` |
@@ -1062,11 +1062,11 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
   `test/testdata/mcp-credential-vectors.json` vector set (each vector exercised by
   the credential suite).
 
-#### Bridge idempotency RPCs
+#### Agent Controller idempotency RPCs
 
-- **Contract.** `BridgeAPIMcpToolResultIdempotencyStore` (Claim/Commit) in
-  `bridge-client.ts`. Commit channel message size is
-  `BridgeMcpCommitGrpcMessageBytes` (10 MiB + 256 KiB) to admit the inline-media
+- **Contract.** `AgentControllerMcpToolResultIdempotencyStore` (Claim/Commit) in
+  `agent-controller-client.ts`. Commit channel message size is
+  `AgentControllerMcpCommitGrpcMessageBytes` (10 MiB + 256 KiB) to admit the inline-media
   leg.
 - **Lifecycle.** Claim reserves create-only under `MCP_CLAIM_LEASE_SECONDS`;
   Commit persists refs-only and creates transient rows in one transaction.
@@ -1075,7 +1075,7 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
   custody returns `stale`, and an expired lease admits a new `claimId` without
   letting the older local attempt suppress it; the connector performs no
   attachment-store write.
-- **Conformance.** `bridge-client.test.ts`, plus the reservation/lease paths in
+- **Conformance.** `agent-controller-client.test.ts`, plus the reservation/lease paths in
   `service.test.ts`.
 
 #### Result formatter
@@ -1100,7 +1100,7 @@ limiter; logs never include credentials, SDK error bodies, schemas or tool resul
 | `catalog.test.ts` | Registered adapters, exact endpoint normalization and rejection of unregistered endpoints |
 | `client.test.ts` | Connection cache keying, idle close, reconnect backoff, auth-retry, terminal-exhaustion settlement and cache eviction |
 | `credential.test.ts`, `credential-postgresql.test.ts` | The full match/fail-closed enumeration, single-flight refresh, rotation write-back, and the `mcp-credential-vectors.json` set |
-| `bridge-client.test.ts` | Claim/Commit idempotency, owner fence, and commit message-size admission |
+| `agent-controller-client.test.ts` | Claim/Commit idempotency, owner fence, and commit message-size admission |
 | `formatter.test.ts` | Closed content mapping goldens, attachment bounds, omission lines, `structuredContent` guard |
 | `http-server.test.ts` | Ops-route responses and readiness-first shutdown |
 | `schema-startup.test.ts`, `static-boundaries.test.ts` | Migration-registry verification and the no-`lowering`/no-`provider-gateway` import guard |
@@ -1114,7 +1114,7 @@ conformance suites.
 ## Boundaries
 
 Neither Gateway process writes `session_events`, `session_messages`, or
-`sessions.usage`; usage rides the `finish` event and Bridge commits it. The
+`sessions.usage`; usage rides the `finish` event and Agent Controller commits it. The
 gateway never chooses or replaces a model. `provider-gateway` contains no MCP
 branch; `mcp-connector` contains no lowering; neither touches sandboxes.
 
@@ -1141,11 +1141,6 @@ that can leave Bun 1.3.14 close waiting after the write has committed. This is a
 operator CLI setting; Gateway serving pools retain their own configuration.
 The entrypoint flushes its buffered stdout and stderr writers before exit so
 operator confirmations, help and redacted errors reach the caller.
-`TestPostgreSQLPlatformKeyCLINativeClose` runs the actual entrypoint against TLS
-PostgreSQL with spare handshakes held, checks the committed credential, and
-requires native close and process cleanup within the existing 35-second budget.
-It discards the CLI's stdout and stderr, because native error output can carry
-credentials.
 
 ### CLI phase diagnostics
 
@@ -1271,8 +1266,8 @@ attachment resolution in this folder, it updates the matching section here.
 `ListMcpTools` admits no caller. `RunMcpTool` admits only the `runtime` role
 and verifies its signed Session binding against the Runtime ID the call names.
 Provider model execution likewise admits only a Runtime. Provider Gateway has
-only the Bridge attachment methods; MCP has only the Bridge result methods.
-Each process verifies callers with `TETRAL_ROLE_PUBLIC_KEY` and calls Bridge
+only the Agent Controller attachment methods; MCP has only the Agent Controller result methods.
+Each process verifies callers with `TETRAL_ROLE_PUBLIC_KEY` and calls Agent Controller
 with its own `TETRAL_ROLE_TOKEN`. Configuration changes require a process
 restart.
 
@@ -1296,7 +1291,7 @@ verification, credential and provider clients) and its preview publisher has
 started, and `ready` when both listeners are bound and readiness opens. MCP Connector ends `dependencies` after its SQL
 owner and schema verification are ready, and
 `ready` when both listeners are bound. Both gRPC servers continue the caller's
-trace from `traceparent` metadata, and both write it on their Bridge calls;
+trace from `traceparent` metadata, and both write it on their Agent Controller calls;
 calls to model providers and remote MCP servers carry no trace context. Safe builders retain fixed classifications and bounded
 identities; repeated degradation emits bounded summaries. Existing metrics expose
 drops and asynchronous stderr failures. Startup and shutdown finally blocks

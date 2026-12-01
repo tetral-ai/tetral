@@ -9,8 +9,8 @@ of the public entry ([`services/entry`](../README.md)). Every request is
 admitted inside the process before a handler runs (`auth.AdmissionMiddleware`):
 the raw API key or Bearer token is removed, and the handler takes workspace
 authority from the admitted principal in the request's context alone. When admitted work needs
-Runtime delivery or cleanup, the service writes a
-Queue job in the same transaction as the business rows. Computer preparation
+Runtime delivery or cleanup, the service writes the row that says so in the
+same transaction as the business rows, and Agent Controller finds it there. Computer preparation
 instead writes a connection instruction and notifies the connection owner;
 Drive commits publish their durable sequence through a database notification. The HTTP layer lives in
 `internal/httpapi`; each public surface has a domain package behind it
@@ -27,7 +27,7 @@ API replicas use the same durable database and object store with independent
 client pools. A Session created or updated through one replica is visible
 through another after commit; the admitted principal and database workspace
 scope determine access on every request. The existing event append
-`Idempotency-Key` contract preserves the same event/inbox/Queue identity after
+`Idempotency-Key` contract preserves the same event and inbox identity after
 a response is lost, for 24 hours after the original admission. Session creation
 has its own `Idempotency-Key` contract: after current authorization and request
 fingerprint checks, a committed replay returns the original Session even when
@@ -38,7 +38,7 @@ must be reconciled through their read surface after an uncertain response.
 Shutdown removes readiness and new HTTP admission, lets admitted requests
 finish within the service budget, then cancels and joins remaining handlers
 before closing shared-store clients. An event append canceled before commit
-rolls back its event, inbox and Queue writes together. The replica composition
+rolls back its event and inbox writes together. The replica composition
 uses two Auth/API instances over their public HTTP routes and independent
 database observations to exercise these boundaries.
 
@@ -65,7 +65,7 @@ never migrates schema. An unprepared,
 outdated, or incompatible database stops startup with a safe `startup.failed`
 log; it does not trigger a repair.
 
-`tetral-server init` prepares the database before the services start. See [database preparation](../../database/README.md) for ordering,
+`tetral-server init` prepares the database before the services start. See [database preparation](../../../database/README.md) for ordering,
 failure handling and migration diagnostics.
 
 ### Workspace isolation
@@ -214,7 +214,7 @@ for an API key, `user_actor` or `service_account_actor` for a direct token.
   checks it with `internal/drive/skillpackage`, the only checker of a drive
   Skill's `SKILL.md`. Common ZIP comments, extra fields and DOS attributes are
   accepted; raw UTF-8 names and file types remain validated, with Unix owner
-  execute bits preserved. See its [behavior table](../../internal/drive/skillpackage/README.md). A valid archive replaces `<skills_path><name>/` in one
+  execute bits preserved. See its [behavior table](../../../internal/drive/skillpackage/README.md). A valid archive replaces `<skills_path><name>/` in one
   `all_or_nothing` commit. `drives.skills.list` and `drives.skills.retrieve`
   check each Skill's `SKILL.md` when they read it and report a failed rule in
   `error`.
@@ -275,7 +275,7 @@ mutation lock: any non-`idle` status (`running`,
 `rescheduling`, or `terminated`) is rejected, and so is a `lifecycle_state` of
 `archiving`. A non-idle or archiving target returns
 `409 invalid_request_error`. Session
-delete is likewise refused while the runtime status is `running` or
+delete is likewise refused while the Session is `running` or
 `rescheduling`.
 
 ### Session field mutability
@@ -331,8 +331,8 @@ approval-reviewer threads are never returned. Thread status is one of `running`,
 
 | Archive target | Result |
 | --- | --- |
-| `running` / `rescheduling`, or an active pending runtime input other than a machine message, or an unresolved external wait | `409 invalid_request_error` |
-| primary thread (`sessions.main_thread_id`) while session runtime status ≠ `idle` | `409 invalid_request_error` |
+| `running` / `rescheduling`, or an input not yet processed, or an unresolved external wait | `409 invalid_request_error` |
+| primary thread (`sessions.main_thread_id`) while the Session is not `idle` | `409 invalid_request_error` |
 | already archived | idempotent — returns the current archived thread DTO |
 | missing or invisible | `404 not_found_error` |
 
@@ -352,21 +352,21 @@ The route accepts the SDK batch shape `{events: […]}` and returns `{data:
 [Event…]}` with the flattened fork-SDK event union (`type`, `id`,
 `processed_at`, and the variant's fields at top level). Admission validates the
 whole batch before any row is written; it runs behind the session admission
-fence and writes any `queue_jobs` in the same transaction (see the *Admission
-fence + same-transaction enqueue* seam). The input-event union and per-type
+fence and writes the inputs' mailbox rows in the same transaction (see the
+*Admission fence* seam). The input-event union and per-type
 rejections are stated by the event schemas of `api/engine-v1.openapi.json`;
 this README does not restate that matrix.
 
 | Input `type` | Admission in this stage |
 | --- | --- |
-| `user.message` | Supported. Writes `session_events` and `queue_jobs(kind = runtime_input, input_kind = messages)` in the same transaction. Targets `sessions.main_thread_id`. |
+| `user.message` | Supported. Writes `session_events` and the `session_runtime_inbox` row (`input_kind = messages`) in the same transaction. Targets `sessions.main_thread_id`. |
 | `user.interrupt` | Supported. Writes `input_kind = interrupt_control` work in the same transaction. Target resolution below. |
 | `user.tool_confirmation` | Supported only when it resolves a current pending approval row; `input_kind = tool_confirmation`. |
 | `user.custom_tool_result` | `400 invalid_request_error` "custom tools are not supported in this stage". |
 | any other type (includes `user.tool_result`, `user.define_outcome`, `system.message`) | `400 invalid_request_error` "event type must be user.message, user.interrupt, or user.tool_confirmation". |
 
-A rejected input writes no `session_events` row, pending-approval row, or queue
-job.
+A rejected input writes no `session_events` row, pending-approval row or
+mailbox row.
 
 `user.message` content is the SDK block array of `text`, `image` and
 `document` blocks. Every check runs before anything is stored; a size reason
@@ -407,12 +407,12 @@ with `next_page`: the bytes while the row is younger than
 a live row whose bytes cannot be read answers a read failure, never an expiry
 note (`services/entry/eventstream/README.md`).
 The client's view of the list, the stream and the attachment lifetime is in
-[the Session events guide](../../docs/session-events.md).
+[the Session events guide](../../../docs/session-events.md).
 
 Batch order is preserved in per-thread `session_events.sequence` and the
 session-global `insert_stream_position`, both allocated in batch order inside
 the admission transaction; if any event is invalid the whole request fails and
-no partial rows or queue jobs commit.
+no partial rows commit.
 
 Target resolution:
 
@@ -429,19 +429,19 @@ Target resolution:
 | --- | --- |
 | omitted | admission reads and writes no idempotency receipt; every such request is a new admission with no cross-retry deduplication. |
 | supplied | must appear at most once, be non-blank, and be ≤ 255 bytes; a violation is `400 invalid_request_error`. |
-| replay — same key, identical canonical request, receipt live | `200` with the stored admitted events; no new rows, queue jobs or attachment uploads; the receipt's timestamps do not move. |
+| replay — same key, identical canonical request, receipt live | `200` with the stored admitted events; no new rows or attachment uploads; the receipt's timestamps do not move. |
 | same key, different canonical request, receipt live | `409 invalid_request_error`. |
 | same key, receipt expired | an ordinary new admission that replaces the receipt in the same transaction. |
 
 A supplied key's receipt is locked `FOR UPDATE` after the Session fences, and
 only then is the database clock read, in a separate statement, as the
 admission time. The receipt is live precisely while admission time <
-`created_at + 24 hours`, whether or not Cleanup has deleted it yet. An expired
+`created_at + 24 hours`, whether or not `upkeep` has deleted it yet. An expired
 receipt is deleted and the new receipt is written with `created_at =
 updated_at =` that admission time; a failed admission rolls both back. Cleanup
 deletes receipts older than 24 hours in bounded batches; when it holds a
 receipt first, admission waits and then finds none, and when admission holds
-it first, Cleanup skips it (`services/cleanup/README.md`).
+it first, `upkeep` skips it (`services/agent-controller/upkeep/README.md`).
 
 `session_event_idempotency_keys` stores the key's SHA-256 digest, never the
 raw key; a separate `canonical_request_hash` over the decoded batch (order,
@@ -464,7 +464,7 @@ Events API errors use the shared SDK envelope:
 | Pending approval missing, expired, already `resolving`, or the thread blocked by an unresolved external wait | `409 invalid_request_error` |
 | `Idempotency-Key` reused with a different canonical request | `409 invalid_request_error` |
 | Request body over `TETRAL_SESSION_EVENT_BODY_BYTE_CAP` | `413 request_too_large` |
-| Admission transaction, `session_events` write, or same-transaction `queue_jobs` write fails | `5xx api_error` |
+| Admission transaction or any write in it fails | `500 api_error` `internal error` |
 
 ### Vault / Credential archive
 
@@ -557,28 +557,26 @@ referenced by any un-GC'd session cannot be deleted (mapped
   `internal/httpapi/sdk_compatibility_session_test.go` pin the wire shapes;
   `internal/session/pagination_test.go` pins the cursor binding.
 
-### Admission fence + same-transaction enqueue (owner: this service)
+### Admission fence (owner: this service)
 
 Event admission also reads the shared child-close fence. A tool confirmation
 targets its pending Tool Use's thread, so a child confirmation can reach the
 committed-close branch even though ordinary user messages target Main. The API
 role needs `session_runtime_operations SELECT` to inspect the close receipt;
-Bridge remains its writer. Without a receipt or terminal source Tool Result,
-the close fence rejects admission without persisting an event or Queue job.
+Agent Controller remains its writer. Without a receipt or terminal source Tool Result,
+the close fence rejects admission without persisting an event or a mailbox row.
 
 - **Contract.** Work leaves this service only as durable facts. The recurring
-  pattern is one PostgreSQL transaction containing both the business rows and the
-  `queue_jobs` rows: an admitted `user.message` writes its events and the
-  `runtime_input` job together; Session delete writes the tombstone and
-  cleanup identity atomically.
+  pattern is one PostgreSQL transaction containing both the business rows and
+  the row that is owed: an admitted `user.message` writes its events and its
+  mailbox row together; Session delete writes the tombstone and the cleanup
+  identity atomically.
 - **Invariant.** Session create records the computers in the same
   transaction as the Session.
   The production path is
   `internal/httpapi.SessionHandler -> internal/session.Service ->
   internal/session.PostgreSQLSessionStore -> internal/dbconnect.Client`; the HTTP
   layer must not wire a session manager into `/v1/sessions`.
-- **Conformance.** `internal/session/postgresql_transaction_proof_test.go` and
-  `internal/session/postgresql_store_controlplane_test.go`.
 
 ### Master-key encryption of write-only secrets
 
@@ -603,7 +601,7 @@ the close fence rejects admission without persisting an event or Queue job.
 - The inbound admission `POST /v1/sessions/{session_id}/events`
   (`sessionEventHandler.appendClientEvents`) and the two GET event-list surfaces
   are served here through `internal/eventstream`'s list handler, because they are
-  part of this service's admission and queue partnership. The SSE stream routes
+  part of this service's admission. The SSE stream routes
   and the public Events API contract belong to the **event-stream** service.
   Inbound admission is batch-atomic (the whole batch validates before any row
   commits), preserves per-thread and session-global order, and dedupes retries by
@@ -611,9 +609,8 @@ the close fence rejects admission without persisting an event or Queue job.
 
 ### Outbound boundary
 
-- This service never calls a Runtime, Bridge or Gateway — it holds no gRPC
-  clients to any of them. The queue and the database are its only outbound
-  facts. It returns after durable admission, never after execution.
+- This service never calls a Runtime, Agent Controller or Gateway — it holds no gRPC
+  clients to any of them. The database is its only outbound fact. It returns after durable admission, never after execution.
 
 ## Testing guide
 
@@ -622,24 +619,23 @@ the close fence rejects admission without persisting an event or Queue job.
 | `internal/httpapi/router_test.go`, `internal/httpapi/session_handler_test.go` | routing, principal-gated admission, per-route status/error mapping |
 | `internal/httpapi/sdk_compatibility_session_test.go`, `.../sdk_compatibility_session_integration_test.go` | the public Session wire shape matches the SDK |
 | `internal/session/sdk_compatibility_test.go` | Session DTO/field/immutability rules (`vault_ids` and `providers` create-time-only) |
-| `internal/session/postgresql_transaction_proof_test.go` | business rows and `queue_jobs` commit in one transaction; the admission fence holds |
-| `internal/session/pagination_test.go`, `.../postgresql_store_pagination_filters_test.go`, `internal/httpapi/session_page_token_integration_test.go` | signed `PageCursor` binding and list filters |
+| `internal/session/pagination_test.go`, `internal/httpapi/session_page_token_integration_test.go` | signed `PageCursor` binding and list filters |
 | `internal/vault/sdk_compatibility_test.go`, `internal/vault/encryption_boundary_test.go`, `internal/vault/validation_security_test.go` | credential wire shape, write-only secret redaction, encryption at rest |
 | `internal/drive/commit_test.go`, `.../redact_test.go`, `.../retention_test.go`, `.../upload_budget_test.go`, `internal/httpapi/drive_handler_test.go` | the developer drive API: commits and path rules, version reads and redaction, restore, the change list and its stream, retention and the upload budget |
 | `internal/httpapi/drive_skill_handler_test.go` | Skills published from a drive: archive rules, entries and republishing |
 | `internal/httpapi/session_computer_integration_test.go` | a Session's computers: the entry checks, additions only to an idle Session, the computers at creation (none listed, user only, several cloud), removal down to none, one `session.prepare` for an online user computer and the `session.prepare` size limit |
 | `internal/httpapi/removed_surface_integration_test.go` | removed routes, members and the `web` tool config answer as their unknown neighbours; a custom tool and an MCP toolset still reach the Session; usage has no web member |
-| `internal/httpapi/session_event_handler_test.go`, `internal/sessionevent/service_test.go`, `internal/sessionevent/idempotency_retention_test.go` | batch-atomic event admission, per-type rejection, targeted interrupt custody, idempotency-key replay/conflict, no receipt access without a key, the exact 24-hour expiry at the post-lock database admission time, rollback of a replacement, and replacement versus Cleanup pruning in either order |
+| `internal/httpapi/session_event_handler_test.go` | batch-atomic event admission, per-type rejection, targeted interrupt custody, idempotency-key replay/conflict, no receipt access without a key, the exact 24-hour expiry at the post-lock database admission time, rollback of a replacement, and replacement versus Cleanup pruning in either order |
 | `services/entry/api/startup_config_error_test.go`, `config_validators_test.go`, `data_dir_test.go` | invalid startup settings are refused with a message that names the setting and never its value |
 
 If a PR changes the admission fence, a route family's public surface, the
 pagination or error contracts, the create-time-only field rules, the
-same-transaction enqueue pattern, or the event admission caps in this folder,
+admission fence, or the event admission caps in this folder,
 it updates the matching section here.
 
 ## Process diagnostics
 
-The entry follows the shared [Go process diagnostic contract](../../internal/workload/README.md#diagnostics)
+The entry follows the shared [Go process diagnostic contract](../../../internal/workload/README.md#diagnostics)
 for the restart-only `TETRAL_LOG_*` controls, the default Info level, bounded
 suppression summaries, diagnostic drop and sink-failure metrics, and the
 diagnostic close after listeners and business resources.

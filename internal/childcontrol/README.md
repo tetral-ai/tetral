@@ -1,6 +1,6 @@
 # internal/childcontrol
 
-The no-new-work fence that public input admission and Bridge's runtime writers
+The no-new-work fence that public input admission and Agent Controller's runtime writers
 share for a child Thread that an interrupt or a close addresses. It keeps no
 state of its own; it reads the Thread rows, the mailbox rows and the call rows
 that already exist.
@@ -23,8 +23,8 @@ The call rows are read the same way, so each producer's role needs only
 | `ThreadOrAncestorClosedOrCloseInProgressTx` | as above, or the Thread or an ancestor is `closed_for_runtime` |
 
 A task notification is parked only for a close: the writer that ends a task,
-Bridge's commit of a task notification's result and Job Runner's lease and
-preparation of a task notification read the two close functions, so a task
+Agent Controller's commit of a task notification's result and its decision to
+deliver a task notification read the two close functions, so a task
 notification of a Thread whose interrupt waits for its commit is written,
 delivered and committed as usual.
 

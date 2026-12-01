@@ -653,7 +653,7 @@ func (t *postgresqlTransaction) requireIdleRuntimeStatusForResourceMutation(ctx 
 	case "running":
 		return &ConflictError{Message: "session must be idle for resource mutation", InvalidRequest: true}
 	default:
-		return &ValidationError{Message: "session runtime status is invalid"}
+		return errors.New("session: session_runtime_status holds a status that is neither idle nor running")
 	}
 }
 

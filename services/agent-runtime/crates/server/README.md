@@ -13,17 +13,17 @@ missing, out of its bounds or of another form fails the parse with a
 | Setting | Default | Form |
 | --- | --- | --- |
 | `TETRAL_RUNTIME_ID` | required | 1 to 128 bytes, no whitespace |
-| `TETRAL_RUNTIME_GRPC_ADDR` | required | a socket address; the gRPC server listens there and the registration names it to Job Runner |
+| `TETRAL_RUNTIME_GRPC_ADDR` | required | a socket address; the gRPC server listens there and the registration names it to Agent Controller |
 | `TETRAL_RUNTIME_HTTP_ADDR` | required | a socket address |
 | `TETRAL_RUNTIME_CAPACITY` | 256 | a positive integer of at most 2147483647: the Sessions it may hold, sent with the registration |
 | `TETRAL_ROLE_TOKEN`, `TETRAL_ROLE_PUBLIC_KEY` | required | the Runtime's role token, which must verify under the key with the role `runtime`, and the key that verifies every caller's token |
 | `TETRAL_DEPLOYMENT_ENVIRONMENT`, `TETRAL_SERVICE_VERSION` | required | 1 to 253 bytes |
-| `TETRAL_BRIDGE_API_GRPC_ADDR`, `TETRAL_GATEWAY_GRPC_ADDR` | required | 1 to 512 bytes |
+| `TETRAL_AGENT_CONTROLLER_GRPC_ADDR`, `TETRAL_GATEWAY_GRPC_ADDR` | required | 1 to 512 bytes |
 | `TETRAL_RUNTIME_REPORT_INTERVAL_MS` | 2000 | a positive integer of at most 2147483647 |
 | `TETRAL_RUNTIME_PROCESS_FRESHNESS_MS` | 10000 | a positive integer of at most 2147483647 |
 | `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS` | 60000 | a positive integer of at most 2147483647 |
 | `TETRAL_RUNTIME_THREAD_IDLE_MS` | 1800000 | a positive integer of at most 2147483647 |
-| `TETRAL_BRIDGE_<METHOD>_TIMEOUT_MS`, `TETRAL_RUNTIME_REGISTER_TIMEOUT_MS`, `TETRAL_RUNTIME_REPORT_TIMEOUT_MS` | the row's `timeoutMs` in `bridge-method-policy.json` | a positive integer of at most 2147483647, for a `fixed` or a `size_scaled` row only |
+| `TETRAL_AGENT_CONTROLLER_<METHOD>_TIMEOUT_MS`, `TETRAL_RUNTIME_REGISTER_TIMEOUT_MS`, `TETRAL_RUNTIME_REPORT_TIMEOUT_MS` | the row's `timeoutMs` in `agent-controller-method-policy.json` | a positive integer of at most 2147483647, for a `fixed` or a `size_scaled` row only |
 
 The diagnostic variables of `tetral-observability` are parsed through the
 library, and one that does not parse fails the parse with its name. Before the
@@ -42,14 +42,14 @@ so that a healthy process is never taken for a dead one.
 The gRPC server serves `AgentRuntimeService` with the runtime command
 message size, 4 MiB each way, and keepalive pings every 30 seconds with a
 10-second timeout. `ApplyRuntimeConfig` alone decodes a request of up to the
-Bridge API's 64 MiB, and its handler takes a `content_json` of that size; a
+Agent Controller's 64 MiB, and its handler takes a `content_json` of that size; a
 request above its method's size is refused by the server before it is decoded.
 Every call passes this order:
 
 | Step | Rule |
 | --- | --- |
 | Span | A server span named by the call's path starts, continuing the caller's trace when the metadata holds exactly one valid `traceparent`; with none or several it starts a trace. |
-| Authorization | One `authorization` value of the form `bearer <token>`, the scheme in any case, must be a role token that verifies under `TETRAL_ROLE_PUBLIC_KEY`. No value or several, or a token that does not verify, answers `UNAUTHENTICATED` with `unauthenticated`. A method outside the nine that Job Runner calls, or a caller of another role than `job-runner`, answers `PERMISSION_DENIED` with `permission denied`. |
+| Authorization | One `authorization` value of the form `bearer <token>`, the scheme in any case, must be a role token that verifies under `TETRAL_ROLE_PUBLIC_KEY`. No value or several, or a token that does not verify, answers `UNAUTHENTICATED` with `unauthenticated`. A method outside the nine that Agent Controller calls, or a caller of another role than `agent-controller`, answers `PERMISSION_DENIED` with `permission denied`. |
 | Freshness | While the Runtime is not ready, an authorized call answers `FAILED_PRECONDITION` with `runtime not ready` and reaches no handler. |
 | Handler | The handler runs as one task of a Scope of its own, a child of the process Scope, which the request carries as a `RequestScope`. A client that cancels gives that Scope's stop signal. A panic answers `INTERNAL` with `runtime command failed`, writes one `ERROR` record `rpc.defect` with `error.code` `panic` and the panic's source file and line, never its message, and ends no other call of the connection. |
 | Record | The end of the call writes `internal.grpc.request` at `DEBUG` with the method, the status's name, the caller's role (empty before authentication) and the duration; a failure adds its error fields with `retryable` for `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, `ABORTED` and `UNAVAILABLE`. It observes `grpc_server_request_duration_seconds` and sets the span's `rpc.grpc.status_name`. The status is read from the response's headers or its trailers, and a number that gRPC does not define is `Unknown`. |
@@ -60,7 +60,7 @@ process ID. Each request passes these checks in order:
 
 | Check | Answer |
 | --- | --- |
-| Validation | Each ID of the scope is 1 to 128 bytes, the `target_runtime_id` 1 to 128, `binding_generation` 1 to 4,294,967,295. `ApplyRuntimeConfig` holds a session config with a positive `generation` and a `content_json` of 1 byte to 64 MiB, the Bridge API's message size; the server decodes its whole request up to the same 64 MiB, and every other method's request up to 4 MiB. `CleanupSession` holds a `cleanup_operation_id` and the reason `EXPIRED` or `OPERATOR_REQUESTED`. The seven methods without a handler check their own fields: a `runtime_input_id` of 1 to 128 bytes, an `input_order` of 0 to 2^53 − 1, a text payload (`messages_json`, an agent mail's `content`, `notification_json`, `payload_json`) of 1 byte to 2 MiB; `AcceptInput` either messages or a rejection `PAYLOAD_TOO_LARGE` or `RUNTIME_REJECTED`; `AcceptAgentMail` a `delivery_id`; `AcceptNonStartingInput` the kind `machine_message` or `drive_sync`; `RecoverThread` exactly one valid recovery identifier, that is, exactly one of `source_event_id` and `handoff_id` is 1 to 128 bytes, and a recovery lease; `Interrupt` an interrupt lease and the origin `USER` or `AGENT`; `ResolveToolConfirmation` a `tool_use_event_id`, the decision `ALLOW` or `DENY` and a `deny_message`, when it has one, of at most 2 MiB. A lease holds a job ID and a lease token of 1 to 128 bytes, a partition key of 1 to 512 and a dedupe key of 1 to 1,280. Any other request answers `INVALID_ARGUMENT` with `invalid internal request`. |
+| Validation | Each ID of the scope is 1 to 128 bytes, the `target_runtime_id` 1 to 128, `binding_generation` 1 to 4,294,967,295. `ApplyRuntimeConfig` holds a session config with a positive `generation` and a `content_json` of 1 byte to 64 MiB, the Agent Controller's message size; the server decodes its whole request up to the same 64 MiB, and every other method's request up to 4 MiB. `CleanupSession` holds a `cleanup_operation_id` and the reason `EXPIRED` or `OPERATOR_REQUESTED`. The seven methods without a handler check their own fields: a `runtime_input_id` of 1 to 128 bytes, an `input_order` of 0 to 2^53 − 1, a text payload (`messages_json`, an agent mail's `content`, `notification_json`, `payload_json`) of 1 byte to 2 MiB; `AcceptInput` either messages or a rejection `PAYLOAD_TOO_LARGE` or `RUNTIME_REJECTED`; `AcceptAgentMail` a `delivery_id`; `AcceptNonStartingInput` the kind `machine_message` or `drive_sync`; `RecoverThread` exactly one valid recovery identifier, that is, exactly one of `source_event_id` and `handoff_id` is 1 to 128 bytes, and a recovery lease; `Interrupt` an interrupt lease and the origin `USER` or `AGENT`; `ResolveToolConfirmation` a `tool_use_event_id`, the decision `ALLOW` or `DENY` and a `deny_message`, when it has one, of at most 2 MiB. A lease holds a job ID and a lease token of 1 to 128 bytes, a partition key of 1 to 512 and a dedupe key of 1 to 1,280. Any other request answers `INVALID_ARGUMENT` with `invalid internal request`. |
 | Selected Runtime | Another `target_runtime_id` answers `rejected` with the method's `SELECTED_RUNTIME_MISMATCH`, retryable. |
 | Process | Another `runtime_process_id` answers `FAILED_PRECONDITION` with `runtime process is stale`. |
 | Binding fence | A scope that names another binding than the fence the registry holds for the Session answers `rejected` with the method's `BINDING_MISMATCH`, retryable. |
@@ -86,7 +86,7 @@ with `{"ready":true}` and 200 while the Runtime is ready and `{"ready":false}` a
 | Registration | `RegisterRuntimeProcess` runs as durable attempts under the one deadline of its row, computed once; an attempt that fails with `UNAVAILABLE` or `DEADLINE_EXCEEDED` is followed by the next 100 ms later, with the same request, while that next one starts before the deadline. Every report runs under the same policy. The answer must name the process, carry an order of at least 1 and a receipt. |
 | Accepting | One `ReportRuntimeProcess` with the phase `ACCEPTING`; once it commits, `runtime_process_accepting` is written, the Runtime is ready and the cold start completes. |
 | Reports | A report starts every report interval, each operation bounded by its row's deadline, and fails once when its attempts have failed. When no report has committed for the freshness time, the Runtime is not ready and `runtime_process_freshness_expired` is written; the next committed report makes it ready again and writes `runtime_process_report_recovered` with the count of failed reports. Each failed report writes `runtime_process_report_failed`, which the library's limit of repeated failure records admits once per window. |
-| Stale | A report that Bridge answers `FAILED_PRECONDITION`, its rejection of a stale process, makes the Runtime not ready and ends the task in the `wait` phase, so the process exits with the status 1 and registers no more. An answer that names another process or phase, or is not current, is a malformed answer: the report failed. |
+| Stale | A report that Agent Controller answers `FAILED_PRECONDITION`, its rejection of a stale process, makes the Runtime not ready and ends the task in the `wait` phase, so the process exits with the status 1 and registers no more. An answer that names another process or phase, or is not current, is a malformed answer: the report failed. |
 
 A failure of a step before the Runtime is ready fails the cold start and writes
 `startup_failed` with `startup_error` and the cause's category,
@@ -94,9 +94,9 @@ A failure of a step before the Runtime is ready fails the cold start and writes
 task then ends in the phase of that category. Its `startup.cause_class` is the
 code of the typed failure that ended the start: the `RuntimeFailure`'s code,
 such as the name of
-a gRPC status, `failed_precondition` for Bridge's rejection of a stale
+a gRPC status, `failed_precondition` for Agent Controller's rejection of a stale
 process, the phase code `listener` for a listener that did not bind, and
-`unknown` where no typed failure exists (the process ID and the Bridge
+`unknown` where no typed failure exists (the process ID and the Agent Controller
 address). A config error writes `startup.config_problem` instead.
 
 ## State owned

@@ -50,10 +50,19 @@ Sessions across Workspaces through
 `tetral.runtime_retirement` admits only SELECT on `session_runtime_bindings`
 and returns Workspace and Session IDs only.
 
-Cleanup scheduling has one non-tenant table, `cleanup_schedule_cursor`: a
-singleton row, inserted by initialization, holding the elected scheduler's
-owner generation and its position in the current discovery cycle. Only Cleanup reads and updates it; a missing row is an invariant failure, never
-recreated by a scheduler. Cleanup's cross-Workspace scheduling read is the
+Agent Controller has one non-tenant table, `agent_controller_incarnation`: a
+singleton row, inserted by initialization, holding the number of the latest
+started controller. Each start raises it; a decision or an idle release is
+committed only while the row still holds the number of the process that makes
+it.
+
+Agent Controller's `delivery` finds the Sessions that are owed something
+across Workspaces through the account-owned security-definer
+`public.tetral_delivery_due_sessions(text,text,integer)`, which sets
+`tetral.delivery_discovery` for the SELECT-only delivery discovery policies on
+`session_runtime_inbox`, `session_threads`, `session_runtime_bindings`,
+`sessions` and `session_machine_messages`, and returns Workspace and Session
+IDs only. Its `upkeep` finds the Sessions due for idle release through the
 account-owned security-definer
 `public.tetral_cleanup_due_sessions(timestamptz,timestamptz,text,integer)`,
 which has a fixed search path, qualified objects and revoked public execution.
@@ -84,21 +93,19 @@ Workspace and row IDs only; every end, return and expiry then runs in that
 row's Workspace-scoped transaction.
 
 Retention uses the same pattern with the flag `tetral.retention_maintenance`.
-Cleanup calls
+`upkeep` calls
 `public.tetral_prune_event_idempotency(timestamptz,timestamptz,text,text,bytea,integer)`
-and `public.tetral_prune_event_changes(timestamptz,timestamptz,text,text,bigint,integer)`;
-Queue calls `public.tetral_prune_job_runner_jobs(text,timestamptz,integer)`.
+and `public.tetral_prune_event_changes(timestamptz,timestamptz,text,text,bigint,integer)`.
 Each has `search_path = pg_catalog`, qualified
 objects and revoked public execution, and takes only a cutoff it caps at its own
-database clock minus the fixed age, a continuation key or terminal state, and a
+database clock minus the fixed age, a continuation key, and a
 limit it clamps to 0..256; none accepts a table, role, duration or SQL text.
-Each returns only counts, the last examined key (Cleanup) or a bounded
-`NULL`-timestamp count (Queue), and `more_remaining` from one indexed
+Each returns only counts, the last examined key, and `more_remaining` from one indexed
 `LIMIT 1` probe for another eligible row, never content. The
 `retention_maintenance_select`, `_insert`, `_update` and
 `_delete` policies require the flag
-and grant exactly: SELECT/UPDATE/DELETE on `session_event_idempotency_keys`,
-`session_event_stream_changes` and `queue_jobs` (UPDATE is needed for
+and grant exactly: SELECT/UPDATE/DELETE on `session_event_idempotency_keys`
+and `session_event_stream_changes` (UPDATE is needed for
 `FOR UPDATE`); SELECT/INSERT/UPDATE on `session_event_feed_retention`; SELECT on
 `session_events` and `session_threads` for feed eligibility, reading only scope,
 visibility and type or role columns.
@@ -167,7 +174,7 @@ and nothing else.
 `session_runtime_handoffs` and `session_runtime_handoff_threads` are internal
 Workspace-RLS receipts retained through Session lifetime. They preserve exact
 old binding/process release identity, immutable all-Thread continuation decisions
-and Queue-job identities; Session deletion cascades them. They are not public
+and each thread's recovery identity; Session deletion cascades them. They are not public
 events. Ordinary receipt replay still requires the unchanged exact live binding;
 release replay uses separately authenticated old-owner proof.
 

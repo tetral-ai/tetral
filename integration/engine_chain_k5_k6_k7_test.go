@@ -161,18 +161,18 @@ func TestEngineChainK5ANewIncarnationWhileTheOldLivesTakesTheRuntimeAtItsFirstAc
 	t.Logf("old incarnation at %s retired and ended at its next report; new incarnation at %s holds both inputs", oldAddress, newAddress)
 }
 
-func (c *engineChain) deferredAttempts(session string) int {
+func (c *engineChain) waitingLooks(session string) int {
 	c.t.Helper()
 	n := 0
 	for _, record := range c.logRecords("agent-controller") {
-		if record["event.kind"] == "delivery_step" && record["session.id"] == session && record["finalization.disposition"] == "deferred" {
+		if record["event.kind"] == "delivery_step" && record["session.id"] == session && record["finalization.disposition"] == "waiting" {
 			n++
 		}
 	}
 	return n
 }
 
-func TestEngineChainK6AMessageWithNoRuntimeIsKeptPastTheOldLimitAndReachesTheFirstRuntime(t *testing.T) {
+func TestEngineChainK6AMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime(t *testing.T) {
 	c := newEngineChain(t)
 	c.init()
 	c.removeRuntime("runtime-1")
@@ -181,18 +181,18 @@ func TestEngineChainK6AMessageWithNoRuntimeIsKeptPastTheOldLimitAndReachesTheFir
 	session := c.createSession(key, c.createAgent(key, "agent"))
 	c.sendMessage(key, session, "no runtime yet")
 	events := c.messageEvents(session)
-	for opportunity := 1; opportunity <= 12; opportunity++ {
-		c.eventually(fmt.Sprintf("scheduling opportunity %d", opportunity), 30*time.Second, func() (bool, string) {
-			n := c.deferredAttempts(session)
-			return n >= opportunity, strconv.Itoa(n)
+	for look := 1; look <= 4; look++ {
+		c.eventually(fmt.Sprintf("look %d at the owed input", look), 30*time.Second, func() (bool, string) {
+			n := c.waitingLooks(session)
+			return n >= look, strconv.Itoa(n)
 		})
 		var attempts int
 		_ = c.admin.QueryRow(`SELECT delivery_tries FROM session_runtime_inbox WHERE session_id=$1 AND input_kind='messages'`, session).Scan(&attempts)
 		if got := c.inputs(session); got != "inbox=queued owed=1 errors=0 messages=1" || attempts != 0 {
-			t.Fatalf("after opportunity %d with no Runtime: %s, %d attempts used; want the input owed", opportunity, got, attempts)
+			t.Fatalf("after look %d with no Runtime: %s, %d tries used; want the input owed and no try used", look, got, attempts)
 		}
 	}
-	t.Logf("%d deferred attempts, input owed, no attempt used, no error", c.deferredAttempts(session))
+	t.Logf("%d looks with no Runtime, input owed, no try used, no error", c.waitingLooks(session))
 	c.writeRuntime("runtime-1", 40, 41, 4)
 	c.startRuntime("runtime-1", 40, 41, 4)
 	c.awaitAccepted(session, 1, "runtime-1")

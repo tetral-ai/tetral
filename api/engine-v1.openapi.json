@@ -8420,7 +8420,7 @@
             ]
           },
           "409": {
-            "description": "Session not usable for mutation (archived, transitioning, terminated, not idle, pending runtime work); key reused with another body; instance not attachable or already attached.",
+            "description": "The Session is archived, terminated or not idle; the key was reused with another body; or the instance is not attachable or already attached.",
             "headers": {
               "request-id": {
                 "$ref": "#/components/headers/request-id"
@@ -8877,7 +8877,7 @@
             }
           },
           "400": {
-            "description": "Invalid query or body, drive_id missing, access not read_only/read_write, prepare-size limit exceeded, invalid runtime status.",
+            "description": "Invalid query or body, drive_id missing, access not read_only/read_write, prepare-size limit exceeded.",
             "headers": {
               "request-id": {
                 "$ref": "#/components/headers/request-id"
@@ -9078,7 +9078,7 @@
             }
           },
           "400": {
-            "description": "Invalid query or body, access not read_only/read_write, prepare-size limit exceeded, invalid runtime status.",
+            "description": "Invalid query or body, access not read_only/read_write, prepare-size limit exceeded.",
             "headers": {
               "request-id": {
                 "$ref": "#/components/headers/request-id"
@@ -9150,7 +9150,7 @@
             ]
           },
           "409": {
-            "description": "Session not usable for mutation (\"session must be idle for mutation\", \"session must be idle for resource mutation\", archived, transitioning, terminated, pending runtime work).",
+            "description": "The Session is archived, terminated or not idle (\"session must be idle for mutation\", \"session must be idle for resource mutation\").",
             "headers": {
               "request-id": {
                 "$ref": "#/components/headers/request-id"
@@ -9260,7 +9260,7 @@
             }
           },
           "400": {
-            "description": "Invalid query, unstorable request target, invalid runtime status.",
+            "description": "Invalid query or unstorable request target.",
             "headers": {
               "request-id": {
                 "$ref": "#/components/headers/request-id"
@@ -9332,7 +9332,7 @@
             ]
           },
           "409": {
-            "description": "Session not usable for mutation (\"session must be idle for mutation\", \"session must be idle for resource mutation\", archived, transitioning, terminated, pending runtime work).",
+            "description": "The Session is archived, terminated or not idle (\"session must be idle for mutation\", \"session must be idle for resource mutation\").",
             "headers": {
               "request-id": {
                 "$ref": "#/components/headers/request-id"
@@ -10492,7 +10492,7 @@
             }
           },
           "409": {
-            "description": "The thread is running, rescheduling or has pending runtime input.",
+            "description": "The thread is running, rescheduling or holds an input that is not processed yet.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13644,7 +13644,7 @@
             "type": "string"
           },
           "processed_at": {
-            "description": "Null until the receiving thread's Runtime has taken the message up.",
+            "description": "Null until the receiving thread has taken the message up.",
             "anyOf": [
               {
                 "$ref": "#/components/schemas/BetaTimestamp"
@@ -17342,7 +17342,7 @@
             "type": "string"
           },
           "processed_at": {
-            "description": "Null until the Runtime has taken the event up.",
+            "description": "Null until the agent has taken the event up.",
             "anyOf": [
               {
                 "$ref": "#/components/schemas/BetaTimestamp"
@@ -17461,7 +17461,7 @@
             "type": "string"
           },
           "processed_at": {
-            "description": "Null until the Runtime has taken the event up.",
+            "description": "Null until the agent has taken the event up.",
             "anyOf": [
               {
                 "$ref": "#/components/schemas/BetaTimestamp"

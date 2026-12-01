@@ -1,7 +1,7 @@
 # GitHub and Slack interoperability runner
 
 This explicit command exercises a bound deployed Engine through its Runtime tool
-runner, Connector, Bridge and Vault. It is outside hermetic test discovery:
+runner, Connector, Agent Controller and Vault. It is outside hermetic test discovery:
 
 ```sh
 bun run packages/mcp-connector/test/live/github-slack-interoperability.ts \

@@ -1,11 +1,11 @@
 # internal/eventstream
 
 The read side of the Session event ledger: the public event lists and the
-Server-Sent Events change feed. It never writes an event, consumes a queue job,
+Server-Sent Events change feed. It never writes an event, delivers an input,
 executes a tool or calls a Runtime. Every writer of the rows it reads is
 `internal/sessioneventwrite`, called by the event append paths of
 `internal/sessionevent`, `internal/session`, `internal/runtimecontrol`,
-`services/bridge` and `services/job-runner`.
+`services/agent-controller/runtimeapi` and `services/agent-controller/delivery`.
 
 ## Entry points
 
@@ -27,8 +27,8 @@ holds the signed `session_events` page token.
 
 | Key | States | Writer | Reader here | Transitions |
 | --- | --- | --- | --- | --- |
-| `session_event_stream_changes.stream_position` | absent → N (identity) | append path | change feed, feed head | append-only, strictly increasing per Session in commit order under the Session fence; never rewritten; Cleanup deletes rows older than 24 h |
-| `session_event_feed_retention.pruned_through` | absent → N, increasing | Cleanup retention | feed head, gap check | the highest deleted eligible position of one feed (`session` or `thread:<id>`); never decreases |
+| `session_event_stream_changes.stream_position` | absent → N (identity) | append path | change feed, feed head | append-only, strictly increasing per Session in commit order under the Session fence; never rewritten; `upkeep` deletes rows older than 24 h |
+| `session_event_feed_retention.pruned_through` | absent → N, increasing | `upkeep`'s retention | feed head, gap check | the highest deleted eligible position of one feed (`session` or `thread:<id>`); never decreases |
 | `session_events.insert_stream_position` | N at the event's insert | append path | Session list order and cursor | the position of the event's first change; immutable |
 | `session_events.sequence` | assigned per Thread | append path | Thread list order and cursor | unique and stable per Thread |
 

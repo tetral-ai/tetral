@@ -126,7 +126,7 @@ LockInstanceNoKeyUpdate, ListInstances, ReadObjects,
 ReadCredential, ReadInstanceCredential, ShareCredential, LockCredential,
 ListCredentials, LiveCredentialID, PendingRenewals, FindIdempotencyRecord,
 ReadUnendedConnection, LockUnendedConnection, LockLiveConnection, LockLiveConnectionOf,
-LockExpiredConnection (the Cleanup computer phase), ShareOnlineConnection, ReadConnection, FindUpstreamMessage,
+LockExpiredConnection (`upkeep`'s computer phase), ShareOnlineConnection, ReadConnection, FindUpstreamMessage,
 UnreportedInstructions, ReadInstructionPressure.
 ```
 
@@ -178,7 +178,7 @@ UnreportedInstructions, ReadInstructionPressure.
     An UPDATE that finds its row itself takes that row's lock in the same
     order within this row family. The exception is a foreign-key insert's
     key share on the instance, which may follow a connection lock (the
-    binding of a preparation Bridge issues for a call): such a transaction
+    binding of a preparation Agent Controller issues for a call): such a transaction
     can deadlock with a stream credential renewal, which locks the instance
     and then the connection under no Session lock, and PostgreSQL ends one
     of them. These rows come after the runtime mutation locks of the

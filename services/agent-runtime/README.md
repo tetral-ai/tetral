@@ -2,28 +2,28 @@
 
 The runtime's hot half: the process that runs ThreadLoop.
 Everything it holds lives in memory and is disposable by construction —
-durable truth stays in the database behind Bridge, and the Runtime mutates hot
-state only after the matching Bridge ACK (one named exception: the interrupt
+durable truth stays in the database behind Agent Controller, and the Runtime mutates hot
+state only after the matching Agent Controller ACK (one named exception: the interrupt
 closeout is hot-first by design and commits its snapshot last). Its wires are
-Bridge RPCs for persistence, the Provider Gateway service's provider rail (the streaming
+Agent Controller RPCs for persistence, the Provider Gateway service's provider rail (the streaming
 provider request) and its tool rail (`RunMcpTool` on the MCP Connector
-service), and its own gRPC command server for Job Runner commands. It holds no
+service), and its own gRPC command server for Agent Controller commands. It holds no
 SQL connection and no provider API key; its only credential is its role token,
 which `tetral-server start` signs and passes in its environment. Because
 nothing here is the source of truth, anything lost with the process is either
-rebuilt from durable state on the next cold load or settled when Job Runner
+rebuilt from durable state on the next cold load or settled when Agent Controller
 retires the lost incarnation.
 
 The binary `tetral-agent-runtime` of the Rust workspace (`Cargo.toml`,
 `crates/`) is one Runtime: it reads its settings, serves its gRPC and HTTP
-servers, registers its incarnation with Bridge and reports it; each command
+servers, registers its incarnation with Agent Controller and reports it; each command
 method answers `FAILED_PRECONDITION` while the Runtime is not ready.
 `ApplyRuntimeConfig`, `CleanupSession`, `AcceptInput` and
 `AcceptNonStartingInput` are served; every other command method passes the
 checks of its request and then answers `UNIMPLEMENTED`, until the unit that
 builds its handler. The files other services read stand beside the workspace: the
-observability table `observability.json`, the Bridge method policy
-`bridge-method-policy.json`, the shared test vectors under `testdata/` and the
+observability table `observability.json`, the Agent Controller method policy
+`agent-controller-method-policy.json`, the shared test vectors under `testdata/` and the
 reviewer's prompt assets under `assets/`.
 
 What a crate of the Rust workspace may reach is what it depends on, so the
@@ -31,7 +31,7 @@ compiler holds the layers:
 
 | Crate | Holds | Depends on |
 | --- | --- | --- |
-| `crates/protocol` | the message types generated from the Runtime's, Bridge's and the Gateway's proto files | none of the others |
+| `crates/protocol` | the message types generated from the Runtime's, Agent Controller's and the Gateway's proto files | none of the others |
 | `crates/grpc` | the gRPC clients and servers generated from the same files | `protocol` |
 | `crates/kernel` | Scopes, the stop signal, the durable write, shared work, retries, the clock, the bounded queue and the process runner | `rs-observability` |
 | `crates/core` | the loop, the Session, thread and turn levels, the tools and the port traits; no gRPC, HTTP or network crate | `kernel`, `protocol`, `rs-observability` |
@@ -59,8 +59,8 @@ Sibling run slots may execute concurrently. An interrupt or close addresses one
 ThreadEntry and cannot make another Thread's custody stale. Session-wide config
 installation and cleanup still use `SessionEntry.controlGate`; config returns
 `control_busy` while any resident Thread is installing or running, then applies
-once every run slot is idle. Durable delivery exclusion is owned by Queue and
-Bridge, while `threadRunCanStart`, `startThreadRunUnderControl`, and
+once every run slot is idle. The order of deliveries is Agent Controller's
+(`delivery`), while `threadRunCanStart`, `startThreadRunUnderControl`, and
 `applyRuntimeConfigPatch` own the corresponding hot-state rules.
 
 The turn data and execution flow for each thread is:
@@ -75,7 +75,7 @@ durable Events / Messages / Tool facts
        checkpoint + state + stable nextStep
        optional one-time dispatch
   -> ThreadLoop captures dispatch on its stack
-  -> Provider / Tool / Bridge operation
+  -> Provider / Tool / Agent Controller operation
   -> durable ACK
   -> next committed ThreadTurnFact
 ```
@@ -91,17 +91,17 @@ and may cancel current execution.
 provider-visible context after durable ACKs. A model Request ID identifies the
 provider attempt, an Event ID identifies a durable lifecycle fact, and a Runtime
 write ID identifies one in-flight idempotent write. A write ID may live in the
-stack-local operation and Bridge receipt, but never in `ContextManager`, the
+stack-local operation and Agent Controller receipt, but never in `ContextManager`, the
 checkpoint, provider history, Tool payloads or a later turn.
 
 ### Durable-ACK gates
 
-Durable ACKs gate every hot-state mutation; Bridge calls that gate durable
+Durable ACKs gate every hot-state mutation; Agent Controller calls that gate durable
 state are awaited, never detached background work.
 
 | RPC | Hot mutation it gates |
 | --- | --- |
-| `CommitInputs` | apply the caller-held accepted-input context drafts at the Bridge-assigned sequences after the committed result (including idempotent replay) |
+| `CommitInputs` | apply the caller-held accepted-input context drafts at the Agent Controller-assigned sequences after the committed result (including idempotent replay) |
 | `WriteEvent` | apply the closed event result and its optional Assistant context append; open or resolve pending waits |
 | `WriteRequestEnd` | validate current custody, append any trailing reasoning, and acknowledge the durable request outcome; committed Assistant content stays addressable for pending tools. An interrupt during an open provider request also applies the identity-matched input commit returned by the same transaction before acknowledging the interrupt; only then update `lastRequestUsage` and close the request turn |
 | `FinishIdle` | enter local idle (after status) |
@@ -149,7 +149,7 @@ first; scans back a keep budget so the tail becomes `recent` (kept verbatim)
 and everything older is summarize material; runs a fit-check against the context
 window and refuses rather than trims; sends the prompt as one user message on
 the compacting thread's own model and credentials, tools disabled, no system
-prompt; then mints the checkpoint and applies it only after the Bridge ACK. The
+prompt; then mints the checkpoint and applies it only after the Agent Controller ACK. The
 loop never proceeds past a failed compaction.
 
 | Platform policy constant | Value |
@@ -157,7 +157,7 @@ loop never proceeds past a failed compaction.
 | reserve | `min(20,000, output cap)`, or the deployment override used as-is |
 | keep budget | 8,000 tokens (chars/4) |
 | summary output ceiling | 4,096 tokens |
-| checkpoint mint cap | 60 KiB (Bridge validates the durable row at 64 KiB) |
+| checkpoint mint cap | 60 KiB (Agent Controller validates the durable row at 64 KiB) |
 
 ## Seams
 
@@ -216,7 +216,7 @@ Invariants a replacement must preserve:
   message eligible without relocating content. Tool settlement appends to its
   exact registered message and applies the terminal fact before releasing work.
 - The Runtime is the only retry driver. The accepted Request End reschedule receipt
-  carries the attempt and Bridge-effective deadline through hot or cold recovery;
+  carries the attempt and Agent Controller-effective deadline through hot or cold recovery;
   Runtime waits only the remaining deadline and re-issues exactly one request
   rebuilt from eligible committed context. The durable attempt seeds the next
   proposal, so a lost Runtime cannot reset the budget.
@@ -269,7 +269,7 @@ Invariants a replacement must preserve:
 - No route executes until the required `agent.tool_use` event has ACKed; a fiber
   updates hot state only after the matching `WriteEvent` ACK.
 - A call to a disabled or unknown tool produces no public events: it settles
-  through the event-less internal repair, committed via Bridge before the next
+  through the event-less internal repair, committed via Agent Controller before the next
   request may start.
 
 ### Sub-agent host
@@ -278,33 +278,33 @@ Sub-agent tools use the same ThreadLoop under child thread ids. There is no
 specialized sub-agent loop and no reviewer-only model-call path. The parent
 thread sees tool use/result; child work stays child-thread-local.
 
-- Interface: child threads are created through Bridge `CreateSubagentThread`; Runtime declares
+- Interface: child threads are created through Agent Controller `CreateSubagentThread`; Runtime declares
   the normalized child metadata and bounded initial prompt once, interprets
   public `fork_turns`, and sends the exact ordered durable parent Message
-  references. Bridge validates and snapshots only those references while
+  references. Agent Controller validates and snapshots only those references while
   committing initial custody atomically.
 - Lifecycle: `spawn_agent` commits the durable child row, immutable context
-  prefix, initial sent/received Events, target Inbox/Queue custody, and one
+  prefix, initial sent/received Events, the target's Inbox row, and one
   replay receipt directly from its live durable Tool Use, before the parent
   Provider Request End. Later `send_message` calls resolve the child by
   `task_name` and deliver through their own stored envelope and durable Runtime input rail;
   `wait_agent`, `interrupt_agent`, `close_agent`, `resume_agent`, and
   `list_agents` operate over durable `session_threads`. Runtime resolves
   `task_name` before child control and declares the exact child ID plus fixed
-  interrupt/close action; Bridge never reinterprets those Tool arguments.
+  interrupt/close action; Agent Controller never reinterprets those Tool arguments.
 
 Invariants a replacement must preserve:
 
-- Child thread, prefix, initial mail Events, Inbox/Queue custody, and receipt exist
+- Child thread, prefix, initial mail Events, the Inbox row, and receipt exist
   together or not at all. A crash after `CreateSubagentThread` commits reuses
-  that complete Bridge-owned lineage without a second mail birth; the
+  that complete Agent Controller-owned lineage without a second mail birth; the
   replay receipt carries only the child identity needed by Runtime.
 - Inter-agent delivery is exactly-once by `delivery_id`, ordered
   sent envelope → received source/inbox → Runtime command → committed input
-  result → hot admission → accepted Inbox stamp → exact Queue ACK. Initial and
+  result → hot admission → accepted Inbox stamp → the delivery settled. Initial and
   later mail use this same path. Request Start remains a one-time ThreadLoop
   dispatch, never delivery or ACK authority. If the Runtime binding is proven lost,
-  generic accepted-input handoff restores the same input and Queue identity for
+  generic accepted-input handoff restores the same input identity for
   the replacement owner without replaying a second durable Message.
 - `task_name` is unique under the parent by durable constraint, never by
   serializing spawns in the scheduler.
@@ -313,10 +313,10 @@ Invariants a replacement must preserve:
   received source and inbox, and the parent's `CommitInputs` projects it once.
   `wait_agent` returns the exact stored envelope immediately while ensuring the
   same delivery remains recoverable for the parent's next legal run.
-- `interrupt_agent` and `close_agent` first ask Bridge to freeze the durable
+- `interrupt_agent` and `close_agent` first ask Agent Controller to freeze the durable
   target census. Each target acknowledges the internal control input before
-  the parent can complete; Bridge owns terminal Tool projection and the
-  no-new-work fence. While any target is still pending, Bridge answers
+  the parent can complete; Agent Controller owns terminal Tool projection and the
+  no-new-work fence. While any target is still pending, Agent Controller answers
   `AwaitChildInterrupt` with `DEADLINE_EXCEEDED`; Runtime polls once
   immediately, then waits 300, 600 and then 1000 ms between polls of that
   operation, and each newly invoked operation starts again at 300 ms. Abort
@@ -328,8 +328,8 @@ Invariants a replacement must preserve:
 
 ### Command boundary
 
-The control caller is Job Runner; Bridge and the tool connectors have no
-control authority. Every call carries a role token, and only the `job-runner`
+The control caller is Agent Controller; the gateway and the tool connectors
+have no control authority. Every call carries a role token, and only the `agent-controller`
 role reaches a command method. Every method-specific request must select this
 Runtime (`target_runtime_id` equal to its `TETRAL_RUNTIME_ID`) and its current
 incarnation (`runtime_process_id`), carry a non-empty current binding id and a
@@ -349,7 +349,7 @@ Session as one that is not in memory. The Runtime queries no
 database, terminates no public HTTP, and holds no
 secret material.
 
-AcceptNonStartingInput carries an input that never starts a run; Job Runner
+AcceptNonStartingInput carries an input that never starts a run; Agent Controller
 delivers it only to the Runtime that already holds the Session. For
 input_kind machine_message its payload_json is
 `{"change": "added" | "removed" | "replaced", "row": <the computer's Runtime row>}`.
@@ -379,7 +379,7 @@ cleanup keeps waiting still holds its place, so a closed thread holds at most
 delivery that finds its Session gone asks readiness again, unless the Session
 left for its deletion: a delivery that waited for one of its threads, to load
 or to take the input, or whose command a thread held, then answers
-`CONTEXT_LOAD_FAILED`, retryable, and calls Bridge no more. Only a thread that
+`CONTEXT_LOAD_FAILED`, retryable, and calls Agent Controller no more. Only a thread that
 fails with no deletion answers `INTERNAL`. A delivery that arrives after the
 deletion is a new request.
 
@@ -392,7 +392,7 @@ installs a newer generation, every resident thread replaces the config it
 holds before the command is answered. The loaded thread does not yet say which agent it runs, so
 every thread, a sub-agent too, runs the main agent's config, the Session's own.
 
-The port's commit of a control input that Bridge answers with a
+The port's commit of a control input that Agent Controller answers with a
 `receipt_continuation` reads the receipt with `ReadInputContent` until no
 continuation remains, and applies it only whole: every range must start where
 the joined bytes end and state the same size and digest, the joined bytes must
@@ -415,7 +415,7 @@ load outlasted the request deadline`), with the same effect.
 
 `CleanupSession` of an expired Session answers `SESSION_BUSY`, retryable,
 while a thread loads, holds an accepted input or has an open run. Otherwise
-every thread hands back, through Bridge's `HandBackThreadInputs`, the rows it
+every thread hands back, through Agent Controller's `HandBackThreadInputs`, the rows it
 owes (the main thread its `replaced` machine messages, each thread its drive
 sync reports), and then leaves. A hand-back that fails keeps every thread and
 row for the repeat and answers `CLEANUP_FAILED`, retryable; one answered
@@ -424,7 +424,7 @@ drains and the cleanup, with each request that joined it, answers
 `CLEANUP_FAILED`, retryable. A cleanup whose reason is `OPERATOR_REQUESTED`
 belongs to a deleted Session: it ends the residency when the Runtime admits it,
 asks no thread anything, hands nothing back, stops the Session's work without
-waiting for any Bridge reply, and answers `completed` once the Scope has
+waiting for any Agent Controller reply, and answers `completed` once the Scope has
 drained. An expired cleanup of that residency still in progress then starts no
 further hand-back, and it answers `CLEANUP_FAILED`, retryable, with each
 request that joined it, whatever a hand-back sent before the deletion is
@@ -443,12 +443,12 @@ into memory.
 ### Process registration and shutdown
 
 Each boot generates one incarnation ID and registers it with its gRPC address
-(`TETRAL_RUNTIME_GRPC_ADDR`, where Job Runner dials it) and its capacity
+(`TETRAL_RUNTIME_GRPC_ADDR`, where Agent Controller dials it) and its capacity
 (`TETRAL_RUNTIME_CAPACITY`, the number of Sessions it may hold) after its owned
-clients, Runtime Core and listeners are ready. A Bridge registration returns a
+clients, Runtime Core and listeners are ready. A Agent Controller registration returns a
 receipt and server-assigned order; an ACCEPTING report must commit before
 `/ready` becomes ready. Reports repeat every report interval (two seconds) with
-a one-second timeout. Bridge refuses a report from an incarnation whose last
+a one-second timeout. Agent Controller refuses a report from an incarnation whose last
 report is older than the freshness limit (ten seconds) and retires it in that
 transaction; that refusal, or any explicit stale-process rejection,
 permanently fences this boot and makes the command shut down and exit nonzero,
@@ -459,14 +459,14 @@ old-incarnation commands, writes and reports are stale.
 
 The gRPC server listens on `TETRAL_RUNTIME_GRPC_ADDR` and the HTTP server
 (`/ready`, `/metrics`) on `TETRAL_RUNTIME_HTTP_ADDR`, both without encryption.
-Bridge is at `TETRAL_BRIDGE_API_GRPC_ADDR` and Provider Gateway at
+Agent Controller is at `TETRAL_AGENT_CONTROLLER_GRPC_ADDR` and Provider Gateway at
 `TETRAL_GATEWAY_GRPC_ADDR`. A failed cross-field check reports the keys
 involved, never their values.
 
 Shutdown withdraws admission immediately and joins command ingress while each
 Session independently reaches its next current-step checkpoint. A committed
 DRAINING report gates binding release. A rejected release leaves only that
-Session's binding in place for Job Runner's fenced loss repair and is recorded as
+Session's binding in place for Agent Controller's fenced loss repair and is recorded as
 an incomplete handoff; it never stops another Session's release. Owned clients
 close only after every Session has released, failed, or reached the settlement
 deadline. Defaults allocate 60 seconds for current
@@ -494,16 +494,16 @@ Runtime sweeps its threads from memory, and `TETRAL_RUNTIME_THREAD_IDLE_MS`
 (default 1,800,000) how long a thread with nothing pending stays after its
 last activity; a swept thread is loaded again by its next input.
 
-The exhaustive method policy in `bridge-method-policy.json` owns actual unary
+The exhaustive method policy in `agent-controller-method-policy.json` owns actual unary
 deadlines: reads 30 seconds, durable waits 35 seconds, ordinary writes
 three seconds, registration/release five seconds, and reports one second.
 `WriteEvent` alone scales with its encoded request: three seconds plus two
 seconds per MiB, at most 30 seconds, or the configured base if that is larger.
 Small events keep about three seconds; the largest legal `agent.message` (about
 32 MiB encoded) gets the 30-second cap. A timed-out attempt rolls back on the
-Bridge, so a retry cannot finish a write that its deadline was too short for.
+Agent Controller, so a retry cannot finish a write that its deadline was too short for.
 Each fixed method and `WriteEvent` accept their
-`TETRAL_BRIDGE_<METHOD>_TIMEOUT_MS` override; for `WriteEvent` it replaces the
+`TETRAL_AGENT_CONTROLLER_<METHOD>_TIMEOUT_MS` override; for `WriteEvent` it replaces the
 three-second base.
 Attachment reads consume the provider request's remaining absolute deadline.
 Parent cancellation and shutdown deadlines can shorten every budget. Named
@@ -514,18 +514,18 @@ policy projection must remain exhaustive when methods change.
 The typed shutdown policy owns a separate final-settlement attempt maximum,
 five seconds by default. At quiesce, clients receive both the current-step and
 settlement boundaries. Current-step calls retain their method deadlines. After
-the current-step boundary, each Bridge attempt clips to the configured final
+the current-step boundary, each Agent Controller attempt clips to the configured final
 maximum and remaining settlement time. An already retained current-step call
 has at most that maximum remaining at the transition; its actual handle cancels
 and callback joins before retry or client close. A two-second total settlement
 window with the default five-second attempt maximum is valid: the shorter
 shared window wins. Attempts cannot reset either phase or extend process grace.
-`RunMcpTool` is outside this Bridge method policy: its execution budget
+`RunMcpTool` is outside this Agent Controller method policy: its execution budget
 belongs to the MCP Connector's shared execution budget, so during quiesce they end with the Tool route abort at the current-step
 deadline, and client close cancels and joins any remaining call.
 
 Core ordinary writer and accepted-input consumers await the adapter's actual
-transport result before retrying. The generated Bridge owner supplies parsed
+transport result before retrying. The generated Agent Controller owner supplies parsed
 method deadlines, cancels real RPC handles and joins callbacks; an expired shared
 phase cannot dispatch another RPC. The existing retry owners retain three
 attempts and 100/300 ms backoffs where allowed. Core does not race a second fixed
@@ -560,14 +560,14 @@ responses, selected process death, a restart under the same Runtime ID, and
 simultaneous legal input/recovery binding owners. The restart kills and joins
 the old process after its original Read has reached its external executor. A
 fresh boot under the same Runtime ID retires the old incarnation, hands its
-Sessions back, and Queue recovery rebinds them; the new Core rejoins that same external execution and
+Sessions back, and the threads' recoveries rebind them; the new Core rejoins that same external execution and
 consumes its exact result before dispatching the successor provider request.
 The final census retains one original user input and one external dispatch
 keyed to the original turn, with no further user trigger.
 A child must have actual spawn lineage before
-its normal completion; its original mail can remain accepted after Runner admission
-and is handed back through the same durable input identity. Queue ordering retains
-that input ahead of a handoff wake. The fixture drives those existing owners without
+its normal completion; its original mail can remain accepted after its delivery
+and is handed back through the same durable input identity. A thread's recovery
+goes before that input. The fixture drives those existing owners without
 manual acknowledgement or extra input to trigger the original continuation.
 
 ## Process diagnostics
@@ -582,9 +582,9 @@ refuses any other event.
 
 The process records one `service` cold start: `config` ends once the
 settings parse, `dependencies` once the gRPC and HTTP listeners are bound, and `ready` at the first committed
-`ACCEPTING` report to Bridge; a config error ends it as `config_error` and any
+`ACCEPTING` report to Agent Controller; a config error ends it as `config_error` and any
 other failed start as `startup_error`. The command server continues the caller's trace
-from `traceparent` metadata, and every client to Bridge, Provider Gateway,
+from `traceparent` metadata, and every client to Agent Controller, Provider Gateway,
 and MCP Connector writes it; calls to model providers carry no
 trace context. Existing safe admission,
 provider transport, reviewer, closeout and committed-settlement builders retain
@@ -593,7 +593,7 @@ asynchronous stderr failures appear through the existing HTTP metrics endpoint.
 Startup and shutdown cleanup release logger timers/listeners without waiting
 for stderr, after the business resource owner completes its cleanup.
 
-Completed content records expose bridge acknowledgement and local application
+Completed content records expose Agent Controller acknowledgement and local application
 as separate stages. Their `output.size_bytes` is the UTF-8 size of the owning
 frozen canonical JSON (Assistant append, Thinking event, repair, settlement or
 End envelope), not protobuf or socket bytes. Size cohorts can be derived from
