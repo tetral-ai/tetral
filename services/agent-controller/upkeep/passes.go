@@ -6,20 +6,18 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/upkeepstore"
 
 	"github.com/tetral-ai/tetral/internal/blob"
-	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	agentcontroller "github.com/tetral-ai/tetral/services/agent-controller"
 )
 
 type Dependencies struct {
-	Database    *dbconnect.Client
+	Database    incharge.Database
 	Blobs       blob.BlobStore
 	Runtime     RuntimeTeller
 	Config      Config
-	Incarnation int64
 	SessionIdle time.Duration
 	Metrics     *Metrics
 	Logger      *slog.Logger
@@ -42,18 +40,18 @@ func runPhases(ctx context.Context, dependencies Dependencies) error {
 	cutoff, cutoffErr := retention.Cutoff(ctx)
 	var errs []error
 
-	computers := upkeepstore.ComputerPhase{Client: dependencies.Database, ClaimTimeout: dependencies.Config.RequestClaimTimeout, PendingExpiry: dependencies.Config.RequestPendingExpiry, Logger: dependencies.Logger}
+	computers := upkeepstore.ComputerPhase{Database: dependencies.Database, ClaimTimeout: dependencies.Database.Controller().Limit(dependencies.Config.RequestClaimTimeout), PendingExpiry: dependencies.Database.Controller().Limit(dependencies.Config.RequestPendingExpiry), Logger: dependencies.Logger}
 	computerResult, err := computers.Run(ctx)
 	dependencies.Metrics.ObserveComputerPhase(computerResult)
 	errs = append(errs, err)
 
-	releaser := IdleReleaser{Client: dependencies.Database, Runtime: dependencies.Runtime, Incarnation: dependencies.Incarnation, SessionIdle: dependencies.SessionIdle, Logger: dependencies.Logger}
+	releaser := IdleReleaser{Database: dependencies.Database, Runtime: dependencies.Runtime, SessionIdle: dependencies.SessionIdle, Logger: dependencies.Logger}
 	started := time.Now()
 	released, err := releaser.Run(ctx)
 	duration := time.Since(started)
 	dependencies.Metrics.ObserveIdleRelease(released.Released, duration, err)
 	logIdleRelease(dependencies.Logger, released, err, duration)
-	if errors.Is(err, runtimecontrol.ErrControllerReplaced) {
+	if errors.Is(err, incharge.ErrReplaced) {
 		return err
 	}
 	errs = append(errs, err)

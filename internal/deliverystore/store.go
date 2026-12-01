@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/runtimeinput"
 	"github.com/tetral-ai/tetral/internal/workload"
 
@@ -32,33 +33,19 @@ import (
 )
 
 type PostgreSQLStore struct {
-	Client              *dbconnect.Client
+	database            incharge.CheckedDatabase
 	Logger              *slog.Logger
 	AttachmentBlobStore blob.BlobStore
 	Clock               func() time.Time
 	SessionIdleCleanup  time.Duration
 }
 
-func NewPostgreSQLStore(client *dbconnect.Client) *PostgreSQLStore {
+func NewPostgreSQLStore(database incharge.Database) *PostgreSQLStore {
 	return &PostgreSQLStore{
-		Client:             client,
+		database:           database.Checked(),
 		Clock:              func() time.Time { return storage.Now() },
 		SessionIdleCleanup: runtimecontrol.DefaultSessionIdleCleanup,
 	}
-}
-
-func (s *PostgreSQLStore) DiscoverOwedSessions(ctx context.Context, afterWorkspaceID, afterSessionID string, limit int) ([][2]string, error) {
-	return DiscoverOwedSessions(ctx, s.Client, afterWorkspaceID, afterSessionID, limit)
-}
-
-func (s *PostgreSQLStore) ReadOwedWork(ctx context.Context, workspaceID, sessionID string, incarnation int64) ([]OwedWork, error) {
-	var owedWork []OwedWork
-	err := s.Client.WithWorkspaceReadOnlyTx(ctx, workspaceID, "delivery.read_owed_work", func(tx *dbconnect.Tx) error {
-		var err error
-		owedWork, err = ReadOwedWorkTx(ctx, tx, workspaceID, sessionID, incarnation)
-		return err
-	})
-	return owedWork, err
 }
 
 func (s *PostgreSQLStore) SettleOwedWork(ctx context.Context, owed OwedWork) error {
@@ -66,17 +53,13 @@ func (s *PostgreSQLStore) SettleOwedWork(ctx context.Context, owed OwedWork) err
 	if s.Clock != nil {
 		now = s.Clock().UTC()
 	}
-	return s.Client.WithWorkspaceTx(ctx, owed.WorkspaceID, "delivery.settle_owed_work", func(tx *dbconnect.Tx) error {
-		if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, owed.WorkspaceID, owed.SessionID); err != nil {
-			return err
-		}
-		current, err := callCurrentTx(ctx, tx, owed)
-		if err != nil || !current {
-			return err
-		}
-		_, err = settleOwedTx(ctx, tx, owed, now)
+	_, err := s.write(ctx, owed, anAnswer, "delivery.settle_owed_work", func(tx *dbconnect.Tx) (bool, error) {
+		return true, storage.AcquireSessionRuntimeMutationLock(ctx, tx, owed.WorkspaceID, owed.SessionID)
+	}, func(tx *dbconnect.Tx) error {
+		_, err := settleOwedTx(ctx, tx, owed, now)
 		return err
 	})
+	return err
 }
 
 func (s *PostgreSQLStore) PrepareRuntimeCommand(ctx context.Context, owed OwedWork) (RuntimeCommandPlan, error) {
@@ -87,7 +70,7 @@ func (s *PostgreSQLStore) PrepareRuntimeCommand(ctx context.Context, owed OwedWo
 }
 
 func (s *PostgreSQLStore) prepareRuntimeCommand(ctx context.Context, owed OwedWork, reentries int) (RuntimeCommandPlan, error) {
-	if s == nil || s.Client == nil {
+	if s == nil {
 		return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "runtime_reconcile_unavailable", Message: "runtime delivery store is unavailable", Retryable: true}
 	}
 	if owed.WorkspaceID == "" || owed.SessionID == "" || (owed.Kind != KindRuntimeRecovery && owed.RuntimeInputID == "") {
@@ -98,16 +81,9 @@ func (s *PostgreSQLStore) prepareRuntimeCommand(ctx context.Context, owed OwedWo
 		now = s.Clock().UTC()
 	}
 	var plan RuntimeCommandPlan
-	err := s.Client.WithWorkspaceTx(ctx, owed.WorkspaceID, "delivery.prepare_runtime_command", func(tx *dbconnect.Tx) error {
-		if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, owed.WorkspaceID, owed.SessionID); err != nil {
-			return err
-		}
-		if err := requireOwedTx(ctx, tx, owed); err != nil {
-			return err
-		}
-		if err := requireNextInOrderTx(ctx, tx, owed); err != nil {
-			return err
-		}
+	held, err := s.write(ctx, owed, aDecision, "delivery.prepare_runtime_command", func(tx *dbconnect.Tx) (bool, error) {
+		return true, storage.AcquireSessionRuntimeMutationLock(ctx, tx, owed.WorkspaceID, owed.SessionID)
+	}, func(tx *dbconnect.Tx) error {
 		if owed.Kind == KindSessionDeleteCleanup {
 			deletePlan, err := s.prepareSessionDeleteCleanupCommandTx(ctx, tx, owed)
 			if err != nil {
@@ -269,6 +245,9 @@ func (s *PostgreSQLStore) prepareRuntimeCommand(ctx context.Context, owed OwedWo
 		plan = RuntimeCommandPlan{StaleAccepted: true, Settled: true}
 		return nil
 	})
+	if err == nil && !held {
+		err = errOwedWorkGone
+	}
 	if err != nil {
 		return RuntimeCommandPlan{}, err
 	}
@@ -468,7 +447,7 @@ func (s *PostgreSQLStore) MarkRuntimeInputAccepted(ctx context.Context, owed Owe
 	if owed.Kind != KindRuntimeInput {
 		return false, nil
 	}
-	if s == nil || s.Client == nil {
+	if s == nil {
 		return false, runtimecontrol.PreparationError{Kind: "runtime_reconcile_unavailable", Message: "runtime delivery store is unavailable", Retryable: true}
 	}
 	if owed.WorkspaceID == "" || owed.SessionID == "" || owed.RuntimeInputID == "" ||
@@ -481,16 +460,12 @@ func (s *PostgreSQLStore) MarkRuntimeInputAccepted(ctx context.Context, owed Owe
 		now = s.Clock().UTC()
 	}
 	settled := false
-	err := s.Client.WithWorkspaceTx(ctx, owed.WorkspaceID, "delivery.mark_runtime_input_accepted", func(tx *dbconnect.Tx) error {
+	held, err := s.write(ctx, owed, anAnswer, "delivery.mark_runtime_input_accepted", func(tx *dbconnect.Tx) (bool, error) {
 		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, owed.WorkspaceID, owed.SessionID); err != nil {
-			return err
+			return false, err
 		}
-		if err := lockRuntimeAttemptProcessTx(ctx, tx, owed, attempt); err != nil {
-			return err
-		}
-		if err := requireCallTx(ctx, tx, owed); err != nil {
-			return err
-		}
+		return true, lockRuntimeAttemptProcessTx(ctx, tx, owed, attempt)
+	}, func(tx *dbconnect.Tx) error {
 		if owed.InputKind == "task_notification" {
 			closing, err := taskNotificationDeferredByCloseTx(ctx, tx, owed)
 			if err != nil {
@@ -524,6 +499,9 @@ func (s *PostgreSQLStore) MarkRuntimeInputAccepted(ctx context.Context, owed Owe
 		}
 		return nil
 	})
+	if err == nil && !held {
+		err = errOwedWorkGone
+	}
 	if err == nil && settled {
 		runtimecontrol.LogRuntimeInputCustodyTransition(s.Logger, runtimecontrol.AgentControllerName, runtimeScopeFromAttempt(owed, attempt), "accepted_to_parked", 1)
 	}
@@ -538,7 +516,7 @@ func (s *PostgreSQLStore) PrepareRuntimeInputRejection(ctx context.Context, owed
 	if !eligible || owed.InputKind != "messages" {
 		return false, nil
 	}
-	if s == nil || s.Client == nil {
+	if s == nil {
 		return false, runtimecontrol.PreparationError{Kind: "runtime_reconcile_unavailable", Message: "runtime delivery store is unavailable", Retryable: true}
 	}
 	if owed.WorkspaceID == "" || owed.SessionID == "" || owed.SessionThreadID == "" || owed.RuntimeInputID == "" {
@@ -549,10 +527,7 @@ func (s *PostgreSQLStore) PrepareRuntimeInputRejection(ctx context.Context, owed
 		now = s.Clock().UTC()
 	}
 	converted := false
-	err := s.Client.WithWorkspaceTx(ctx, owed.WorkspaceID, "delivery.prepare_runtime_input_rejection", func(tx *dbconnect.Tx) error {
-		if err := requireCallTx(ctx, tx, owed); err != nil {
-			return err
-		}
+	held, err := s.write(ctx, owed, anAnswer, "delivery.prepare_runtime_input_rejection", nil, func(tx *dbconnect.Tx) error {
 		var inboxStatus, inboxKind string
 		err := tx.QueryRow(ctx,
 			`SELECT status, input_kind
@@ -587,6 +562,9 @@ func (s *PostgreSQLStore) PrepareRuntimeInputRejection(ctx context.Context, owed
 		converted = true
 		return nil
 	})
+	if err == nil && !held {
+		err = errOwedWorkGone
+	}
 	if converted && err == nil {
 		workload.RecordInternalError(ctx, "input_rejected", fmt.Errorf("%s: %s", result.ErrorKind, result.ErrorMessage), owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, slog.String("runtime.input.id", owed.RuntimeInputID), slog.Int("delivery.tries", int(owed.Tries)), slog.Int("delivery.max_tries", int(owed.MaxTries)))
 	}
@@ -603,7 +581,7 @@ func boundedRuntimeRejectionReason(result RuntimeDeliveryResult) (string, bool) 
 }
 
 func (s *PostgreSQLStore) FinalizeRuntimeDelivery(ctx context.Context, owed OwedWork, result RuntimeDeliveryResult) (RuntimeDeliveryResult, error) {
-	if s == nil || s.Client == nil {
+	if s == nil {
 		return RuntimeDeliveryResult{}, runtimecontrol.PreparationError{Kind: "runtime_reconcile_unavailable", Message: "runtime delivery store is unavailable", Retryable: true}
 	}
 	if owed.Kind == KindRuntimeRecovery {
@@ -621,32 +599,25 @@ func (s *PostgreSQLStore) FinalizeRuntimeDelivery(ctx context.Context, owed Owed
 	}
 	finalized := RuntimeDeliveryResult{}
 	nothingSent := result.ErrorKind == RuntimeDeliveryExhaustedResult().ErrorKind
-	stillThisDecisions := callCurrentTx
-	if nothingSent {
-		stillThisDecisions = triesStillUsedUpTx
+	kind := anAnswer
+	if nothingSent || owed.InputKind == "interrupt_control" {
+		kind = anEnding
 	}
-	err := s.Client.WithWorkspaceTx(ctx, owed.WorkspaceID, "delivery.finalize_runtime_delivery", func(tx *dbconnect.Tx) error {
+	storedBefore := false
+	held, err := s.write(ctx, owed, kind, "delivery.finalize_runtime_delivery", func(tx *dbconnect.Tx) (bool, error) {
 		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, owed.WorkspaceID, owed.SessionID); err != nil {
-			return err
+			return false, err
 		}
 		replayed, found, err := replayRuntimeDeliveryFinalizationTx(ctx, tx, owed)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if found {
-			finalized = replayed
-			return nil
+			finalized, storedBefore = replayed, true
 		}
-		if owed.InputKind != "interrupt_control" {
-			current, err := stillThisDecisions(ctx, tx, owed)
-			if err != nil {
-				return err
-			}
-			if !current {
-				finalized = RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}
-				return nil
-			}
-		}
+		return !found, nil
+	}, func(tx *dbconnect.Tx) error {
+		var err error
 		if result.Status == RuntimeDeliveryBarrierStale {
 			deferred, err := runtimecontrol.DeferInputDeliveryTx(ctx, tx, owed.WorkspaceID, owed.SessionID, owed.RuntimeInputID, owed.InputKind, now)
 			if err != nil {
@@ -659,14 +630,6 @@ func (s *PostgreSQLStore) FinalizeRuntimeDelivery(ctx context.Context, owed Owed
 			return nil
 		}
 		if owed.InputKind == "interrupt_control" {
-			active, err := stillOwedTx(ctx, tx, owed)
-			if err != nil {
-				return err
-			}
-			if !active {
-				finalized = RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}
-				return nil
-			}
 			finalized, err = finalizeInterruptDeliveryExhaustionTx(runtimecontrol.WithInterruptCloseout(ctx, owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, owed.RuntimeInputID), tx, owed, s.SessionIdleCleanup, now)
 			return err
 		}
@@ -722,7 +685,7 @@ func (s *PostgreSQLStore) FinalizeRuntimeDelivery(ctx context.Context, owed Owed
 		if err != nil {
 			return err
 		}
-		replayed, found, err = replayRuntimeDeliveryFinalizationTx(ctx, tx, owed)
+		replayed, found, err := replayRuntimeDeliveryFinalizationTx(ctx, tx, owed)
 		if err != nil {
 			return err
 		}
@@ -764,6 +727,9 @@ func (s *PostgreSQLStore) FinalizeRuntimeDelivery(ctx context.Context, owed Owed
 	if err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
+	if !held && !storedBefore {
+		return RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}, nil
+	}
 	if finalized.Settled {
 		return finalized, nil
 	}
@@ -789,22 +755,13 @@ func (s *PostgreSQLStore) finalizeRuntimeRecoveryDelivery(
 		now = s.Clock().UTC()
 	}
 	finalized := RuntimeDeliveryResult{}
-	err := s.Client.WithWorkspaceTx(ctx, owed.WorkspaceID, "delivery.finalize_runtime_recovery", func(tx *dbconnect.Tx) error {
-		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, owed.WorkspaceID, owed.SessionID); err != nil {
-			return err
-		}
-		stillThisDecisions := callCurrentTx
-		if result.ErrorKind == RuntimeDeliveryExhaustedResult().ErrorKind {
-			stillThisDecisions = stillOwedTx
-		}
-		active, err := stillThisDecisions(ctx, tx, owed)
-		if err != nil {
-			return err
-		}
-		if !active {
-			finalized = RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}
-			return nil
-		}
+	kind := anAnswer
+	if result.ErrorKind == RuntimeDeliveryExhaustedResult().ErrorKind {
+		kind = anEnding
+	}
+	held, err := s.write(ctx, owed, kind, "delivery.finalize_runtime_recovery", func(tx *dbconnect.Tx) (bool, error) {
+		return true, runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, owed.WorkspaceID, owed.SessionID)
+	}, func(tx *dbconnect.Tx) error {
 		sourceCurrent, err := runtimecontrol.VerifyOwedRecoveryTx(ctx, tx, owed.WorkspaceID, owed.SessionID, owed.SessionThreadID,
 			runtimecontrol.OwedRecovery{RecoveryID: owed.RecoveryID, SourceEventID: owed.RecoverySourceEventID, HandoffID: owed.RecoveryHandoffID})
 		if err != nil {
@@ -886,6 +843,9 @@ func (s *PostgreSQLStore) finalizeRuntimeRecoveryDelivery(
 		}
 		return nil
 	})
+	if err == nil && !held {
+		finalized = RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}
+	}
 	return finalized, err
 }
 
@@ -1019,56 +979,36 @@ func finalizeInterruptDeliveryTerminalTx(
 }
 
 func (s *PostgreSQLStore) ReplayRuntimeDeliveryFinalization(ctx context.Context, owed OwedWork) (RuntimeDeliveryResult, bool, error) {
-	if s == nil || s.Client == nil {
+	if s == nil {
 		return RuntimeDeliveryResult{}, false, runtimecontrol.PreparationError{Kind: "runtime_reconcile_unavailable", Message: "runtime delivery store is unavailable", Retryable: true}
 	}
 	if owed.Kind != KindRuntimeInput || owed.WorkspaceID == "" || owed.SessionID == "" || owed.SessionThreadID == "" || owed.RuntimeInputID == "" {
 		return RuntimeDeliveryResult{}, false, runtimecontrol.PreparationError{Kind: "invalid_runtime_work_payload", Message: "runtime delivery replay identity is incomplete", Retryable: false}
 	}
+	if owed.InputKind != "interrupt_control" && owed.InputKind != "agent_mail" {
+		return s.readStoredOutcome(ctx, owed)
+	}
 	var result RuntimeDeliveryResult
 	var found bool
-	err := s.Client.WithWorkspaceTx(ctx, owed.WorkspaceID, "delivery.replay_runtime_delivery_finalization", func(tx *dbconnect.Tx) error {
-		switch owed.InputKind {
-		case "interrupt_control":
-			if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, owed.WorkspaceID, owed.SessionID); err != nil {
-				return err
-			}
-			active, err := stillOwedTx(ctx, tx, owed)
+	held, err := s.write(ctx, owed, aRepeat, "delivery.replay_runtime_delivery_finalization", func(tx *dbconnect.Tx) (bool, error) {
+		return true, runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, owed.WorkspaceID, owed.SessionID)
+	}, func(tx *dbconnect.Tx) error {
+		if owed.InputKind == "interrupt_control" && !owed.CommittedInterrupt {
+			cancelledEventIDs, err := runtimecontrol.CancelInterruptFencedMessagesTx(ctx, tx, owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, owed.RuntimeInputID, storage.Now())
 			if err != nil {
 				return err
 			}
-			if !active {
-				result = RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}
-				found = true
-				return nil
-			}
-			if !owed.CommittedInterrupt {
-				cancelledEventIDs, err := runtimecontrol.CancelInterruptFencedMessagesTx(ctx, tx, owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, owed.RuntimeInputID, storage.Now())
-				if err != nil {
-					return err
-				}
-				if err := markRuntimeInputEventsProcessedByIDTx(ctx, tx, owed.WorkspaceID, owed.SessionID, cancelledEventIDs, storage.Now()); err != nil {
-					return err
-				}
-			}
-		case "agent_mail":
-			if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, owed.WorkspaceID, owed.SessionID); err != nil {
+			if err := markRuntimeInputEventsProcessedByIDTx(ctx, tx, owed.WorkspaceID, owed.SessionID, cancelledEventIDs, storage.Now()); err != nil {
 				return err
-			}
-			active, err := stillOwedTx(ctx, tx, owed)
-			if err != nil {
-				return err
-			}
-			if !active {
-				result = RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}
-				found = true
-				return nil
 			}
 		}
 		var err error
 		result, found, err = replayRuntimeDeliveryFinalizationTx(ctx, tx, owed)
 		return err
 	})
+	if err == nil && !held {
+		return RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}, true, nil
+	}
 	return result, found, err
 }
 
@@ -1247,13 +1187,6 @@ func finalizeSubagentAgentMailFailureTx(
 	sessionIdle time.Duration,
 	now time.Time,
 ) (RuntimeDeliveryResult, error) {
-	active, err := stillOwedTx(ctx, tx, owed)
-	if err != nil {
-		return RuntimeDeliveryResult{}, err
-	}
-	if !active {
-		return RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}, nil
-	}
 	scope := runtimecontrol.SessionScope(owed.WorkspaceID, owed.SessionID, owed.SessionThreadID)
 	threadScope, err := runtimecontrol.LockThreadMutationTx(ctx, tx, scope)
 	if err != nil {
@@ -1625,58 +1558,41 @@ func runtimeCommandPlanForPayload(owed OwedWork, sessionThreadID, runtimeInputID
 }
 
 func (s *PostgreSQLStore) prepareRuntimeRecoveryCommandTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (RuntimeCommandPlan, error) {
-	active, terminal, err := validateRuntimeRecoveryAuthorityTx(ctx, tx, owed)
+	if err := recoveryIdentity(owed); err != nil {
+		return RuntimeCommandPlan{}, err
+	}
+	if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, owed.WorkspaceID, owed.SessionID); err != nil {
+		return RuntimeCommandPlan{}, err
+	}
+	if terminated, err := sessionTerminatedTx(ctx, tx, owed); err != nil || terminated {
+		return RuntimeCommandPlan{StaleAccepted: terminated}, err
+	}
+	found, err := recoveryStillThisOneTx(ctx, tx, owed)
 	if err != nil {
 		return RuntimeCommandPlan{}, err
 	}
-	if terminal {
+	if !found {
 		return RuntimeCommandPlan{StaleAccepted: true}, nil
-	}
-	if !active {
-		return RuntimeCommandPlan{DeliveryAuthorityLost: true}, nil
 	}
 	return RuntimeCommandPlan{RecoveryPrepared: true}, nil
 }
 
-func validateRuntimeRecoveryAuthorityTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (active bool, terminal bool, resultErr error) {
+func recoveryIdentity(owed OwedWork) error {
 	if (owed.RecoverySourceEventID == "") == (owed.RecoveryHandoffID == "") || owed.CallID == "" {
-		return false, false, runtimecontrol.PreparationError{Kind: "invalid_runtime_work_payload", Message: "runtime recovery identity is incomplete", Retryable: false}
+		return runtimecontrol.PreparationError{Kind: "invalid_runtime_work_payload", Message: "runtime recovery identity is incomplete", Retryable: false}
 	}
-	if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, owed.WorkspaceID, owed.SessionID); err != nil {
-		return false, false, err
-	}
-	var sessionStatus string
-	if err := tx.QueryRow(ctx,
-		`SELECT status FROM sessions WHERE workspace_id=$1 AND id=$2`,
-		owed.WorkspaceID, owed.SessionID,
-	).Scan(&sessionStatus); err != nil {
-		return false, false, err
-	}
-	if sessionStatus == "terminated" {
-		return false, true, nil
-	}
-	live, err := stillOwedTx(ctx, tx, owed)
-	if err != nil {
-		return false, false, err
-	}
-	if !live {
-		return false, false, nil
-	}
-	if err := requireNextInOrderTx(ctx, tx, owed); errors.Is(err, errOwedWorkGone) {
-		return false, false, nil
-	} else if err != nil {
-		return false, false, err
-	}
-	found, err := runtimecontrol.VerifyOwedRecoveryTx(ctx, tx, owed.WorkspaceID, owed.SessionID, owed.SessionThreadID,
-		runtimecontrol.OwedRecovery{RecoveryID: owed.RecoveryID, SourceEventID: owed.RecoverySourceEventID, HandoffID: owed.RecoveryHandoffID})
-	if err != nil {
-		return false, false, err
-	}
-	if !found {
-		return false, true, nil
-	}
+	return nil
+}
 
-	return true, false, nil
+func sessionTerminatedTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (bool, error) {
+	var status string
+	err := tx.QueryRow(ctx, `SELECT status FROM sessions WHERE workspace_id=$1 AND id=$2`, owed.WorkspaceID, owed.SessionID).Scan(&status)
+	return status == "terminated", err
+}
+
+func recoveryStillThisOneTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (bool, error) {
+	return runtimecontrol.VerifyOwedRecoveryTx(ctx, tx, owed.WorkspaceID, owed.SessionID, owed.SessionThreadID,
+		runtimecontrol.OwedRecovery{RecoveryID: owed.RecoveryID, SourceEventID: owed.RecoverySourceEventID, HandoffID: owed.RecoveryHandoffID})
 }
 
 func (s *PostgreSQLStore) ActivateRuntimeRecovery(ctx context.Context, owed OwedWork) (RuntimeCommandPlan, error) {
@@ -1686,25 +1602,32 @@ func (s *PostgreSQLStore) ActivateRuntimeRecovery(ctx context.Context, owed Owed
 	return plan, err
 }
 func (s *PostgreSQLStore) activateRuntimeRecovery(ctx context.Context, owed OwedWork, reentries int) (RuntimeCommandPlan, error) {
-	if s == nil || s.Client == nil {
+	if s == nil {
 		return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "runtime_reconcile_unavailable", Message: "runtime delivery store is unavailable", Retryable: true}
 	}
 	now := storage.Now()
 	if s.Clock != nil {
 		now = s.Clock().UTC()
 	}
+	if err := recoveryIdentity(owed); err != nil {
+		return RuntimeCommandPlan{}, err
+	}
 	var plan RuntimeCommandPlan
-	err := s.Client.WithWorkspaceTx(ctx, owed.WorkspaceID, "delivery.activate_runtime_recovery", func(tx *dbconnect.Tx) error {
-		active, terminal, err := validateRuntimeRecoveryAuthorityTx(ctx, tx, owed)
+	ended := false
+	held, err := s.write(ctx, owed, aDecision, "delivery.activate_runtime_recovery", func(tx *dbconnect.Tx) (bool, error) {
+		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, owed.WorkspaceID, owed.SessionID); err != nil {
+			return false, err
+		}
+		var err error
+		ended, err = sessionTerminatedTx(ctx, tx, owed)
+		return !ended, err
+	}, func(tx *dbconnect.Tx) error {
+		found, err := recoveryStillThisOneTx(ctx, tx, owed)
 		if err != nil {
 			return err
 		}
-		if terminal {
-			plan = RuntimeCommandPlan{StaleAccepted: true}
-			return nil
-		}
-		if !active {
-			plan = RuntimeCommandPlan{DeliveryAuthorityLost: true}
+		if !found {
+			ended = true
 			return nil
 		}
 		binding, err := s.resolveRuntimeTarget(ctx, tx, owed)
@@ -1743,7 +1666,15 @@ func (s *PostgreSQLStore) activateRuntimeRecovery(ctx context.Context, owed Owed
 			owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, owed.RecoveryID, owed.CallID)
 		return err
 	})
-	return plan, err
+	switch {
+	case err != nil:
+		return RuntimeCommandPlan{}, err
+	case ended:
+		return RuntimeCommandPlan{StaleAccepted: true}, nil
+	case !held:
+		return RuntimeCommandPlan{DeliveryAuthorityLost: true}, nil
+	}
+	return plan, nil
 }
 
 func runtimeGenerationFromInputID(runtimeInputID string) (int64, error) {
@@ -1952,13 +1883,6 @@ func (s *PostgreSQLStore) prepareAgentMailCommandTx(
 	}
 	if recipientStatus == "closed_for_runtime" || recipientStatus == "terminated" {
 		return RuntimeCommandPlan{StaleAccepted: true}, nil
-	}
-	active, err := stillOwedTx(ctx, tx, owed)
-	if err != nil {
-		return RuntimeCommandPlan{}, err
-	}
-	if !active {
-		return RuntimeCommandPlan{StaleAccepted: true, DeliveryAuthorityLost: true}, nil
 	}
 	var inboxStatus string
 	if err := tx.QueryRow(ctx, `SELECT status FROM session_runtime_inbox

@@ -26,7 +26,6 @@ var (
 )
 
 type OwedWork struct {
-	Incarnation           int64
 	CallID                string
 	Kind                  string
 	WorkspaceID           string
@@ -100,9 +99,6 @@ type owedRowState struct {
 }
 
 func owedRowStateTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (owedRowState, error) {
-	if err := runtimecontrol.RequireControllerIncarnationTx(ctx, tx, owed.Incarnation); err != nil {
-		return owedRowState{}, err
-	}
 	var state owedRowState
 	var err error
 	switch owed.Kind {
@@ -154,68 +150,7 @@ func owedRowStateTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (owedR
 	return state, err
 }
 
-func stillOwedTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (bool, error) {
-	state, err := owedRowStateTx(ctx, tx, owed)
-	return state.owed, err
-}
-
-func callCurrentTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (bool, error) {
-	state, err := owedRowStateTx(ctx, tx, owed)
-	return state.owed && state.current, err
-}
-
-func requireOwedTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) error {
-	still, err := stillOwedTx(ctx, tx, owed)
-	if err != nil {
-		return err
-	}
-	if !still {
-		return errOwedWorkGone
-	}
-	return nil
-}
-
-func nextInOrderTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (OwedWork, bool, error) {
-	work, err := ReadOwedWorkTx(ctx, tx, owed.WorkspaceID, owed.SessionID, owed.Incarnation)
-	if err != nil {
-		return OwedWork{}, false, err
-	}
-	for _, next := range work {
-		if next.Key() == owed.Key() {
-			return next, true, nil
-		}
-	}
-	return OwedWork{}, false, nil
-}
-
-func requireNextInOrderTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) error {
-	next, found, err := nextInOrderTx(ctx, tx, owed)
-	if err != nil {
-		return err
-	}
-	if !found || next.TriesUsedUp() {
-		return errOwedWorkGone
-	}
-	return nil
-}
-
-func triesStillUsedUpTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (bool, error) {
-	next, found, err := nextInOrderTx(ctx, tx, owed)
-	return found && next.TriesUsedUp(), err
-}
-
-func requireCallTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) error {
-	current, err := callCurrentTx(ctx, tx, owed)
-	if err != nil {
-		return err
-	}
-	if !current {
-		return errOwedWorkGone
-	}
-	return nil
-}
-
-func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, incarnation int64) ([]OwedWork, error) {
+func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string) ([]OwedWork, error) {
 	var lifecycleState, sessionStatus string
 	var sessionGeneration int64
 	var deleteCleanupID sql.NullString
@@ -236,7 +171,7 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 	if err != nil {
 		return nil, err
 	}
-	base := OwedWork{Incarnation: incarnation, WorkspaceID: workspaceID, SessionID: sessionID}
+	base := OwedWork{WorkspaceID: workspaceID, SessionID: sessionID}
 	if lifecycleState == "deleted" {
 		if !deleteCleanupID.Valid || deleteFinished.Valid {
 			return nil, nil
@@ -369,30 +304,6 @@ func mapValues(values map[string]string) []string {
 		out = append(out, value)
 	}
 	return out
-}
-
-func DiscoverOwedSessions(ctx context.Context, client *dbconnect.Client, afterWorkspaceID, afterSessionID string, limit int) ([][2]string, error) {
-	var page [][2]string
-	err := client.WithTx(ctx, "delivery.discover_owed", &sql.TxOptions{ReadOnly: true}, func(tx *dbconnect.Tx) error {
-		var after1, after2 any
-		if afterSessionID != "" {
-			after1, after2 = afterWorkspaceID, afterSessionID
-		}
-		rows, err := tx.Query(ctx, `SELECT workspace_id, session_id FROM public.tetral_delivery_due_sessions($1, $2, $3)`, after1, after2, limit)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			var entry [2]string
-			if err := rows.Scan(&entry[0], &entry[1]); err != nil {
-				return err
-			}
-			page = append(page, entry)
-		}
-		return rows.Err()
-	})
-	return page, err
 }
 
 func settleOwedTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork, now time.Time) (bool, error) {

@@ -18,10 +18,11 @@ that transaction. Every report moves `runtime_process_liveness.reported_at`.
 by the database clock read after it, whether an incarnation may still act: one
 whose last report is older than the freshness limit (10 s by default, equal
 still in time) is overdue. A report, a write by the Runtime, a placement and
-the observer all decide this way, and each requires in its transaction that
-the deciding controller is the one in charge: a replaced controller, whose
-freshness limit may differ, neither renews nor retires an incarnation and
-takes no write. A report that finds its incarnation overdue
+the observer all decide this way. The limit is an `incharge.Limit`: its value
+can be read only inside a transaction, after the check that the deciding
+controller is the one in charge, so a replaced controller, whose freshness
+limit may differ, neither renews nor retires an incarnation and takes no
+write, on the report's quick path and its slower one alike. A report that finds its incarnation overdue
 retires it and is refused in one transaction (`dbconnect.CommitThenRefuse`); a
 write, a delivery or a placement that finds one overdue rolls back, retires it
 in a transaction of its own and is refused only after that commits
@@ -49,9 +50,9 @@ retired with no traffic and no successor, an idle one included. Each
 retirement writes `runtimes.process.retired` with the Runtime, the incarnation
 and the numbers of Sessions and inputs handed back; a failed look writes
 `runtimes.observer.failed`. An incarnation in time is never retired by it.
-Before each look the observer reads the controller's incarnation, and the
-retiring transaction checks it again: a replaced controller retires nothing
-by its own freshness setting and ends.
+The look and each retiring transaction read the freshness limit through the
+check of the controller in charge: a replaced controller lists nothing,
+retires nothing by its own freshness setting and ends.
 
 ## Placement
 

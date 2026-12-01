@@ -44,7 +44,8 @@ idle; `session_runtime_status.cleanup_after` holds the time. The pass
    idle, bound, and due at the cutoff;
 3. for each, runs **one transaction** (`runtimecontrol.ReleaseIdleSessionTx`)
    under the Session's lock:
-   - the controller's incarnation is still the current one;
+   - the controller is still the one in charge (checked at the start of
+     every writing transaction of `upkeep`, by `incharge.Database`);
    - the Session is active or archived and not terminated; its status row is
      idle, bound and due by the database clock read inside the transaction. A
      Session that never ran is released as well: an archive can leave one

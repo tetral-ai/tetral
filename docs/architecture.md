@@ -109,11 +109,17 @@ store    in a later transaction: store the answer, only if it still matches
 
 - **One controller.** Each start registers a later incarnation; an earlier one
   that is still running changes no stored field and exits. The check is made
-  in the transaction that commits a decision.
+  at the start of every writing transaction of `delivery` and `upkeep`, which
+  reach the database only through `internal/incharge`; the time limits a
+  controller decides by are read through the same check.
 - **No lock across a call.** Decide and commit; release everything; send;
   store later.
 - **An answer settles only its own call.** The decision writes the call's
   identity on the row; an answer is stored only if it carries it.
+- **One entry for a write.** `delivery` has five kinds of write, and what each
+  must find true (still owed, next in order, the tries, the call's identity)
+  is one function; no transaction of its store can write without naming its
+  kind.
 - **Tries.** One try for each committed decision, counted on the row, with a
   limit and a public outcome at the limit. A look that finds no Runtime
   commits nothing and uses no try.
@@ -144,6 +150,7 @@ implementations are shared packages:
 | `internal/hubstore` | Computer Hub |
 | `internal/session`, `internal/sessionevent`, `internal/agent`, `internal/drive`, `internal/auth` and the others under `internal/` | the API, Auth and the event stream |
 | `internal/runtimecontrol` | the writes of the control side that several stores need, each taking the caller's transaction |
+| `internal/incharge` | the Agent Controller's way to a writing transaction and to its own time limits: each goes through the check that it is still the controller in charge |
 
 The schema is defined in `internal/storage`, with its versions in a history
 table, and is applied by `tetral-server init`. A second database engine is not
@@ -178,7 +185,9 @@ Session, the thread and the cause as a fixed code, and counts
 `tetral_session_internal_errors_total{cause}`
 (`workload.RecordInternalError`). Both are written once the outcome is
 stored: an outcome whose transaction rolls back leaves neither. The entry
-writes them for every request it answers `500`. The codes are listed in
+writes them for every request it answers `500`: the counter counts each one,
+and the log records of one cause within the default burst window are written
+as one, with the number held back in `diagnostic.suppressed`. The codes are listed in
 [Agent Controller's README](../services/agent-controller/README.md#records-and-metrics).
 Something that is allowed to be lost leaves a record when it is lost.
 

@@ -14,6 +14,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -99,7 +100,7 @@ func (f *driveFixture) age(driveID string, seq int64, age string) {
 
 func (f *driveFixture) run() {
 	f.t.Helper()
-	if err := RunDrives(f.ctx, f.runner, f.blobs, nil); err != nil {
+	if err := RunDrives(f.ctx, incharge.Controller{}.Database(f.runner), f.blobs, nil); err != nil {
 		f.t.Fatalf("drive cleanup run: %v", err)
 	}
 }

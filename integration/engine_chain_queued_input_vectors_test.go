@@ -15,7 +15,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	"github.com/tetral-ai/tetral/internal/testvector"
-	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 )
 
 type sizedMessage struct {
@@ -142,18 +141,6 @@ func (q *queuedInputs) undelivered(row string) {
 
 func (q *queuedInputs) undeliveredBefore(tooLarge, before, after string) {
 	q.c.t.Helper()
-	q.runtime.mu.Lock()
-	q.runtime.onArrival = func(request *agentruntimev1.AcceptInputRequest) string {
-		if request.GetRuntimeInputId() != after {
-			return ""
-		}
-		var state string
-		if err := q.c.admin.QueryRow(`SELECT status || ' ' || coalesce(rejection_reason_code, '-') FROM session_runtime_inbox WHERE session_id=$1 AND runtime_input_id=$2`, q.session, tooLarge).Scan(&state); err != nil {
-			return err.Error()
-		}
-		return state
-	}
-	q.runtime.mu.Unlock()
 	q.delivered("A", before)
 	command := q.runtime.next("the command of C")
 	if command.request.GetRuntimeInputId() != after || command.seen != "dead_lettered runtime_command_payload_too_large" {

@@ -39,7 +39,11 @@ superseded registration order never promotes.
 
 `ProcessStandingTx` is the one decision of whether an incarnation may still
 act: under the incarnation row's lock, by the database clock, it answers in
-time, not writing (retired, not current or starting), or overdue. It retires
+time, not writing (retired, not current or starting), or overdue. The
+freshness limit it and the report, the renewal and the observer compare with
+is `Authority.Freshness`, an `incharge.Limit`: its value is read only with
+`Limit.Tx`, inside the deciding transaction, after the check that this
+controller is still the one in charge. It retires
 nothing, because its caller may already hold a Session: retiring there would
 take the other bound Sessions after the incarnation row, and two writes on two
 Sessions of one overdue incarnation deadlock.

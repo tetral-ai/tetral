@@ -30,21 +30,46 @@ row.
 | send | `sendPlan` → `runtimes.CommandClient` |
 | store | `MarkRuntimeInputAccepted`, `FinalizeRuntimeDelivery`, `FinalizeSessionDeleteCleanup`, `SettleOwedWork` |
 
-The decision and the storing are told apart by guards in
-`internal/deliverystore`. A decision requires, under the Session's lock, that
-the work is still owed (`requireOwedTx`) and that it is still the next in
-order (`requireNextInOrderTx`, which reads the Session's owed work again with
-`ReadOwedWorkTx`): a message read as owed before an interrupt of its thread or
-a configuration change of its Session arrived is not sent ahead of it, and a
-recovery, whose decision is two transactions, is checked in both. Work whose
-tries are used up by the time of its decision is not decided. An ending for
-used-up tries, which sends nothing, is stored only if the rows read again
-under the lock still list the work with its tries used up
-(`triesStillUsedUpTx`): a row handed back since it was read is left as it is.
-A storing requires that the row still carries this call's identity
-(`requireCallTx`). An answer that arrives for a call the row no longer names
-changes nothing, whatever the answer says: a Runtime's late answer that an
-interrupt came first is held to the same guard.
+### The one entry of a write
+
+`internal/deliverystore` holds no database client. It holds
+`incharge.CheckedDatabase`, whose only writing method takes a check, and its
+one implementation of that check is `check.HeldTx` in `transactions.go`. So
+no transaction of this package can write before these are true, and what each
+kind of write requires is read in that one function:
+
+| Kind of write | Still the controller in charge | Still owed | Next in order | Tries | This call's identity |
+| --- | --- | --- | --- | --- | --- |
+| a decision (`aDecision`) | yes | yes | yes | not used up | |
+| an answer stored (`anAnswer`) | yes | yes | | | yes |
+| an ending with nothing sent (`anEnding`) | yes | yes | yes | used up | |
+| a write that is the same done twice (`aRepeat`) | yes | yes | | | |
+| a stored outcome read under its row lock (`aLook`) | yes | | | | |
+
+"Still the controller in charge" is checked by `incharge.Database` at the
+start of every writing transaction. "Next in order" and the tries are read
+again under the lock with `ReadOwedWorkTx`, the function the loop reads a
+Session's owed work with, so a decision and an ending follow the same order
+as the loop.
+
+| Transaction | Kind |
+| --- | --- |
+| `PrepareRuntimeCommand`, `ActivateRuntimeRecovery` | a decision |
+| `MarkRuntimeInputAccepted`, `PrepareRuntimeInputRejection`, `SettleOwedWork`, `FinalizeSessionDeleteCleanup` and its attachment deletions | an answer |
+| `FinalizeRuntimeDelivery`, the recovery's storing | an answer; an ending when the tries are used up, and always for an interrupt, whose only storing here is its ending |
+| `ReplayRuntimeDeliveryFinalization` of an interrupt or a mail | the same done twice |
+| `ReplayRuntimeDeliveryFinalization` of another input | a stored outcome read |
+
+What follows from the table: a message read as owed before an interrupt of
+its thread or a configuration change of its Session arrived is not sent ahead
+of it, and a recovery, whose decision is two transactions, is checked in
+both. An ending for used-up tries is stored only if the rows read again under
+the lock still list the work with its tries used up: a row handed back since
+it was read is left as it is, and an input, a recovery or an interrupt is not
+ended while a configuration change is owed before it. An answer that arrives
+for a call the row no longer names changes nothing, whatever the answer says:
+a Runtime's late answer that an interrupt came first is held to the same
+check. A replaced controller stores neither an answer nor an ending.
 
 ## The loop
 
@@ -54,12 +79,20 @@ wake is a PostgreSQL notification on the delivery channel
 owed), heard by one reconnecting listener; while the listener is disconnected
 the periodic scan alone finds the work.
 
-At most `TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS` Sessions are worked on
-at once, one worker for each, and a Session is never worked on twice at the
-same time. A Session found while every place is taken waits for one in its own
-worker; the scan never waits, so it goes on waking the Sessions already at
-work
-(`TestEngineChainAnInterruptReachesItsSessionWhileEveryPlaceIsTakenAndAnotherSessionWaitsForOne`).
+At most `TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS` Sessions have calls
+out at once, and a Session is never worked on twice at the same time. Each
+Session found has a worker of its own; the scan never waits, so it goes on
+waking the Sessions already at work. A worker takes a place when it has
+something to send and gives it up when none of its calls is out (`places`):
+
+- places are given in the order they were asked for, so a Session whose
+  messages keep coming goes behind the Sessions that waited while its call
+  was out;
+- while another Session waits for a place, a Session holding one starts
+  nothing new but an interrupt; its calls that are out return, and it gives
+  the place up;
+- an interrupt of a Session with a call out is sent at once, whoever waits.
+
 Within a Session (`Controller.work`):
 
 - each thread has at most one call out, and the threads do not wait for each
@@ -106,11 +139,9 @@ clearing follows. A refusal that says to try again leaves the cleanup owed.
 So does a call that ends in a gRPC error, whatever its code: such an error can
 arise before the request is sent, and a Runtime that was never told still
 holds the Session's place. The cleanup is then sent again, until the Runtime
-answers or is retired
-(`TestEngineChainACleanupWhoseCallNeverReachedTheRuntimeStaysOwedAndTheRuntimesPlaceIsFreedByItsAnswer`).
+answers or is retired.
 The statement that writes the finish mark writes it
-only for a Session with no binding and no stored image
-(`TestEngineChainADeletionWhoseRuntimeRefusesItsCleanupIsFinishedOnlyWithItsBindingAndImageGone`).
+only for a Session with no binding and no stored image.
 
 ## Tries and the limit
 
@@ -145,8 +176,7 @@ Each committed decision to send is one try, counted on the row. The limit is
   count starts again at zero (`ReturnUnboundInputTx`; such work is marked
   `OwedWork.StartsAgain` and is never ended for its count). One whose Session
   is bound before any scan reads it keeps its count: a notice behind an
-  earlier input of its thread, which binds the Session first
-  (`TestEngineChainAnUnboundNoticesSpentCountStartsAgainAtTheScanAndIsKeptWhenItsSessionIsBoundFirst`).
+  earlier input of its thread, which binds the Session first.
 - An input a Runtime refuses for good that can be told to the model becomes a
   rejection: the same row with the kind `rejection`, its try given back, and
   it is delivered as that (`RejectDeliveringInputTx`).

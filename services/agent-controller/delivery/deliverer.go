@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/tetral-ai/tetral/internal/deliverystore"
+	"github.com/tetral-ai/tetral/internal/incharge"
 
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
@@ -495,32 +496,31 @@ func runtimeDeliveryResultFromSendError(err error) (deliverystore.RuntimeDeliver
 	}
 }
 
-func NewDeliveryStore(client *dbconnect.Client, logger *slog.Logger, cfg Config) *deliverystore.PostgreSQLStore {
-	store := deliverystore.NewPostgreSQLStore(client)
+func NewDeliveryStore(database incharge.Database, logger *slog.Logger, cfg Config) *deliverystore.PostgreSQLStore {
+	store := deliverystore.NewPostgreSQLStore(database)
 	store.Logger = logger
 	store.SessionIdleCleanup = cfg.SessionIdleCleanup
 	return store
 }
 
 type ControllerDependencies struct {
-	Database    *dbconnect.Client
+	Database    incharge.Database
+	Observed    *dbconnect.Client
 	Logger      *slog.Logger
 	Config      Config
 	Attachments blob.BlobStore
 	Sender      RuntimeCommandSender
-	Incarnation int64
 }
 
 func NewController(dependencies ControllerDependencies) (*Controller, *deliverystore.PostgreSQLStore) {
 	store := NewDeliveryStore(dependencies.Database, dependencies.Logger, dependencies.Config)
 	store.AttachmentBlobStore = dependencies.Attachments
 	return &Controller{
-		Store:       store,
-		Deliverer:   RuntimeDirectDeliverer{Store: store, Sender: dependencies.Sender},
-		Observer:    &runtimes.Observer{Client: dependencies.Database, Interval: dependencies.Config.ProcessPolicy.ReportInterval, Logger: dependencies.Logger},
-		Config:      dependencies.Config,
-		Logger:      dependencies.Logger,
-		Incarnation: dependencies.Incarnation,
-		Metrics:     &Metrics{},
+		Store:     store,
+		Deliverer: RuntimeDirectDeliverer{Store: store, Sender: dependencies.Sender},
+		Observer:  &runtimes.Observer{Client: dependencies.Observed, Interval: dependencies.Config.ProcessPolicy.ReportInterval, Logger: dependencies.Logger},
+		Config:    dependencies.Config,
+		Logger:    dependencies.Logger,
+		Metrics:   &Metrics{},
 	}, store
 }

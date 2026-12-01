@@ -2,7 +2,6 @@ package upkeepstore
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +10,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/hubflow"
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -40,9 +40,9 @@ var cleanupActor = instance.Actor{CredentialKind: "engine", CredentialID: runtim
 // alone. It takes pages of 256 until none is due, a page fails, or its 45 s
 // context ends.
 type ComputerPhase struct {
-	Client        *dbconnect.Client
-	ClaimTimeout  time.Duration
-	PendingExpiry time.Duration
+	Database      incharge.Database
+	ClaimTimeout  incharge.Limit
+	PendingExpiry incharge.Limit
 	Logger        *slog.Logger
 }
 
@@ -63,11 +63,21 @@ func (p ComputerPhase) Run(ctx context.Context) (ComputerResult, error) {
 	defer cancel()
 	var result ComputerResult
 	var now time.Time
-	if err := p.Client.QueryRow(ctx, "upkeep.computer_phase_clock", `SELECT clock_timestamp()`).Scan(&now); err != nil {
+	var claimTimeout, pendingExpiry time.Duration
+	if err := p.Database.WithTx(ctx, "upkeep.computer_phase_clock", func(tx *dbconnect.Tx) error {
+		var err error
+		if claimTimeout, err = p.ClaimTimeout.Tx(ctx, tx); err != nil {
+			return err
+		}
+		if pendingExpiry, err = p.PendingExpiry.Tx(ctx, tx); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now)
+	}); err != nil {
 		return result, fmt.Errorf("read the computer phase clock: %w", err)
 	}
 	err := p.endExpiredConnections(ctx, now, &result)
-	err = errors.Join(err, p.timeOutRequests(ctx, now.Add(-p.ClaimTimeout), now.Add(-p.PendingExpiry), &result))
+	err = errors.Join(err, p.timeOutRequests(ctx, now.Add(-claimTimeout), now.Add(-pendingExpiry), &result))
 	if result.ClaimsExpired > 0 || result.PendingExpired > 0 {
 		p.logger().InfoContext(ctx, "controller_requests.expired",
 			slog.String("operation", "upkeep.computers"),
@@ -83,7 +93,7 @@ func (p ComputerPhase) endExpiredConnections(ctx context.Context, cutoff time.Ti
 		`SELECT workspace_id, connection_id FROM public.tetral_cleanup_expired_connections($1, $2)`, []any{cutoff},
 		func(row dueRow) error {
 			ended := false
-			err := p.Client.WithWorkspaceTx(ctx, row.workspaceID, "upkeep.end_expired_connection", func(tx *dbconnect.Tx) error {
+			err := p.Database.WithWorkspaceTx(ctx, row.workspaceID, "upkeep.end_expired_connection", func(tx *dbconnect.Tx) error {
 				var err error
 				ended, err = hubflow.EndExpiredConnection(ctx, tx, workspace.ID(row.workspaceID), row.id)
 				return err
@@ -104,7 +114,7 @@ func (p ComputerPhase) timeOutRequests(ctx context.Context, claimedBefore, pendi
 				revoked, revokedOf string
 				ended              computer.Ended
 			)
-			err := p.Client.WithWorkspaceTx(ctx, row.workspaceID, "upkeep.time_out_request", func(tx *dbconnect.Tx) error {
+			err := p.Database.WithWorkspaceTx(ctx, row.workspaceID, "upkeep.time_out_request", func(tx *dbconnect.Tx) error {
 				ws := workspace.ID(row.workspaceID)
 				_, locks, err := hubflow.LockRequest(ctx, tx, ws, row.id)
 				if err != nil {
@@ -149,7 +159,7 @@ func (p ComputerPhase) timeOutRequests(ctx context.Context, claimedBefore, pendi
 func (p ComputerPhase) pages(ctx context.Context, operation, query string, args []any, handle func(dueRow) error) error {
 	for ctx.Err() == nil {
 		var page []dueRow
-		err := p.Client.WithTx(ctx, operation, &sql.TxOptions{ReadOnly: true}, func(tx *dbconnect.Tx) error {
+		err := p.Database.WithReadOnlyTx(ctx, operation, func(tx *dbconnect.Tx) error {
 			page = page[:0]
 			rows, err := tx.Query(ctx, query, append(args, computerPhasePageSize)...)
 			if err != nil {

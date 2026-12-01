@@ -7,6 +7,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/imagestore"
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -72,7 +73,7 @@ func loadSessionDeleteCleanupStateTx(ctx context.Context, tx *dbconnect.Tx, owed
 }
 
 func (s *PostgreSQLStore) FinalizeSessionDeleteCleanup(ctx context.Context, owed OwedWork) (RuntimeDeliveryResult, error) {
-	if s == nil || s.Client == nil {
+	if s == nil {
 		return RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, Retryable: true, ErrorKind: "runtime_reconcile_unavailable", ErrorMessage: "runtime delivery store is unavailable"}, nil
 	}
 	now := storage.Now()
@@ -80,13 +81,10 @@ func (s *PostgreSQLStore) FinalizeSessionDeleteCleanup(ctx context.Context, owed
 		now = s.Clock().UTC()
 	}
 	stale := false
-	err := s.Client.WithWorkspaceTx(ctx, owed.WorkspaceID, "delivery.session_delete_cleanup_release", func(tx *dbconnect.Tx) error {
-		if _, err := runtimecontrol.LockSessionRuntimeArbitrationTx(ctx, tx, owed.WorkspaceID, owed.SessionID); err != nil {
-			return err
-		}
-		if err := requireOwedTx(ctx, tx, owed); err != nil {
-			return err
-		}
+	held, err := s.write(ctx, owed, anAnswer, "delivery.session_delete_cleanup_release", func(tx *dbconnect.Tx) (bool, error) {
+		_, err := runtimecontrol.LockSessionRuntimeArbitrationTx(ctx, tx, owed.WorkspaceID, owed.SessionID)
+		return true, err
+	}, func(tx *dbconnect.Tx) error {
 		state, gone, err := loadSessionDeleteCleanupStateTx(ctx, tx, owed)
 		if err != nil || gone {
 			stale = gone
@@ -97,18 +95,20 @@ func (s *PostgreSQLStore) FinalizeSessionDeleteCleanup(ctx context.Context, owed
 		}
 		return runtimecontrol.ClearBindingTx(ctx, tx, owed.WorkspaceID, owed.SessionID, state.Binding, now)
 	})
+	if err == nil && !held {
+		err = errOwedWorkGone
+	}
 	if err != nil {
 		return RuntimeDeliveryResultFromPrepareError(err), nil
 	}
 	if stale {
 		return RuntimeDeliveryResult{Status: RuntimeDeliveryDuplicate, Settled: true}, nil
 	}
-	stillOwed := func(ctx context.Context, tx *dbconnect.Tx) error { return requireOwedTx(ctx, tx, owed) }
-	if err := imagestore.DeleteSession(ctx, s.Client, s.AttachmentBlobStore, workspace.ID(owed.WorkspaceID), owed.SessionID, stillOwed); err != nil {
+	if err := imagestore.DeleteSession(ctx, heldWorkspace{store: s, owed: owed, kind: anAnswer}, s.AttachmentBlobStore, workspace.ID(owed.WorkspaceID), owed.SessionID); err != nil {
 		if errors.Is(err, errOwedWorkGone) {
 			return RuntimeDeliveryResult{Status: RuntimeDeliveryAuthorityLost}, nil
 		}
-		if errors.Is(err, runtimecontrol.ErrControllerReplaced) {
+		if errors.Is(err, incharge.ErrReplaced) {
 			return RuntimeDeliveryResult{}, err
 		}
 		return RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, Retryable: true, ErrorKind: "attachment_cleanup_failed", ErrorMessage: "attachment cleanup failed"}, nil

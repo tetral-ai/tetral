@@ -15,11 +15,8 @@ type IdleRelease struct {
 	Binding   Binding
 }
 
-func ReleaseIdleSessionTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, incarnation int64, sessionIdle time.Duration) (IdleRelease, error) {
+func ReleaseIdleSessionTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, sessionIdle time.Duration) (IdleRelease, error) {
 	if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, workspaceID, sessionID); err != nil {
-		return IdleRelease{}, err
-	}
-	if err := RequireControllerIncarnationTx(ctx, tx, incarnation); err != nil {
 		return IdleRelease{}, err
 	}
 	var now time.Time

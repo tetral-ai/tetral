@@ -6,6 +6,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/dbnotify"
+	"github.com/tetral-ai/tetral/internal/incharge"
 )
 
 type RescheduleBudgets struct {
@@ -14,15 +15,14 @@ type RescheduleBudgets struct {
 }
 
 type Authority struct {
-	Freshness             time.Duration
-	Budgets               RescheduleBudgets
-	SessionIdle           time.Duration
-	ControllerIncarnation int64
+	Freshness   incharge.Limit
+	Budgets     RescheduleBudgets
+	SessionIdle time.Duration
 }
 
 func DefaultAuthority() Authority {
 	return Authority{
-		Freshness:   DefaultProcessPolicy().Freshness,
+		Freshness:   incharge.Controller{}.Limit(DefaultProcessPolicy().Freshness),
 		Budgets:     RescheduleBudgets{ProviderReschedule: DefaultProviderRescheduleBudget, CompactionReschedule: DefaultCompactionRescheduleBudget},
 		SessionIdle: DefaultSessionIdleCleanup,
 	}
@@ -126,7 +126,8 @@ func RetireOverdueProcess(ctx context.Context, client *dbconnect.Client, identit
 	var retired bool
 	var retirement Retirement
 	err := client.WithTx(ctx, "runtimecontrol.retire_overdue_process", nil, func(tx *dbconnect.Tx) error {
-		if err := RequireControllerIncarnationTx(ctx, tx, authority.ControllerIncarnation); err != nil {
+		freshness, err := authority.Freshness.Tx(ctx, tx)
+		if err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `SELECT 1 FROM runtime_identities WHERE runtime_id=$1 FOR UPDATE`, identity.RuntimeID).Scan(new(int)); err != nil {
@@ -147,7 +148,7 @@ func RetireOverdueProcess(ctx context.Context, client *dbconnect.Client, identit
 		if err != nil {
 			return err
 		}
-		if !authority.overdue(reportedAt, now) {
+		if !overdue(freshness, reportedAt, now) {
 			return nil
 		}
 		retirement, err = RetireProcessTx(ctx, tx, identity, authority, now)
@@ -158,24 +159,32 @@ func RetireOverdueProcess(ctx context.Context, client *dbconnect.Client, identit
 }
 
 func OverdueProcesses(ctx context.Context, client *dbconnect.Client, authority Authority) ([]ProcessIdentity, error) {
-	rows, err := client.Query(ctx, "runtimecontrol.overdue_processes", `SELECT process.runtime_id, process.runtime_process_id
+	var overdue []ProcessIdentity
+	err := client.WithTx(ctx, "runtimecontrol.overdue_processes", nil, func(tx *dbconnect.Tx) error {
+		freshness, err := authority.Freshness.Tx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT process.runtime_id, process.runtime_process_id
 	  FROM runtime_processes process JOIN runtime_process_liveness live USING (runtime_id, runtime_process_id)
 	 WHERE process.is_current AND process.retired_at IS NULL
 	   AND (live.reported_at IS NULL OR live.reported_at + make_interval(secs => $1) < clock_timestamp())
-	 ORDER BY process.runtime_id`, authority.Freshness.Seconds())
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var overdue []ProcessIdentity
-	for rows.Next() {
-		var identity ProcessIdentity
-		if err := rows.Scan(&identity.RuntimeID, &identity.ID); err != nil {
-			return nil, err
+	 ORDER BY process.runtime_id`, freshness.Seconds())
+		if err != nil {
+			return err
 		}
-		overdue = append(overdue, identity)
-	}
-	return overdue, rows.Err()
+		defer func() { _ = rows.Close() }()
+		overdue = overdue[:0]
+		for rows.Next() {
+			var identity ProcessIdentity
+			if err := rows.Scan(&identity.RuntimeID, &identity.ID); err != nil {
+				return err
+			}
+			overdue = append(overdue, identity)
+		}
+		return rows.Err()
+	})
+	return overdue, err
 }
 
 type authorityKey struct{}

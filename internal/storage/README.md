@@ -191,7 +191,7 @@ row; that is a rule of the code, listed here.
 | `session_attachments` | `internal/imagestore` `Store` in its callers' transactions; Agent Controller collection past the lifetime (`CollectExpired`); Agent Controller Session deletion (`DeleteSession`) | Agent Controller `ResolveAttachment` through `imagestore.Resolve` |
 | `session_attachment_uploads` | `internal/imagestore` `Upload` and `Store`; Agent Controller collection past `check_after` | Agent Controller collection, Agent Controller Session deletion |
 | `session_provider_auth` | api inserts each binding once at the Session's creation; it goes with its Session's delete | Gateway provider credential resolution |
-| `agent_controller_incarnation` | each start of Agent Controller raises the number | every decision of `delivery` and every idle release, in its transaction |
+| `agent_controller_incarnation` | each start of Agent Controller raises the number (`incharge.Register`) | every writing transaction of `delivery` and `upkeep`, and every transaction that decides by a controller's time limit (`internal/incharge`) |
 | `platform_provider_keys` | the operator ops CLI | Gateway platform key pool (read-only, cached) |
 | `auth_federation_rules`, `auth_identities`, `auth_workspace_grants` | `tetral-auth-policy` over the administrative connection (import, removal, grant revocation) | Auth exchange rule and identity reads; grant lookup and authority lock functions |
 | `auth_access_tokens` | Auth exchange issuance; pruning through the prune function; `tetral-auth-policy` revocation | Auth admission (lookup function), derived-key issuance |

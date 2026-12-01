@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tetral-ai/tetral/internal/imagestore"
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -160,7 +161,7 @@ func (s *PostgreSQLStore) attachmentLifetime() time.Duration {
 // StartAttachmentGC deletes, every interval, at most limit image store
 // attachments past their lifetime and the blobs no row names any more, and
 // returns the owning process's stop-and-join operation.
-func StartAttachmentGC(ctx context.Context, store *PostgreSQLStore, logger *slog.Logger, interval time.Duration, limit int) func() {
+func StartAttachmentGC(ctx context.Context, store *PostgreSQLStore, logger *slog.Logger, interval time.Duration, limit int, lifetime incharge.Limit) func() {
 	if store == nil || store.AttachmentBlobStore == nil || interval <= 0 {
 		return func() {}
 	}
@@ -175,7 +176,7 @@ func StartAttachmentGC(ctx context.Context, store *PostgreSQLStore, logger *slog
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				result, err := imagestore.CollectExpired(ctx, store.Client, store.AttachmentBlobStore, store.attachmentLifetime(), limit)
+				result, err := imagestore.CollectExpired(ctx, store.Client, store.AttachmentBlobStore, lifetime, limit)
 				if ctx.Err() != nil {
 					return
 				}

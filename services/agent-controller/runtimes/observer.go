@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/workload"
 	agentcontroller "github.com/tetral-ai/tetral/services/agent-controller"
@@ -28,7 +29,7 @@ func (o *Observer) Run(ctx context.Context) error {
 		after = time.After
 	}
 	for {
-		if _, err := o.Observe(ctx); errors.Is(err, runtimecontrol.ErrControllerReplaced) {
+		if _, err := o.Observe(ctx); errors.Is(err, incharge.ErrReplaced) {
 			return err
 		}
 		select {
@@ -41,14 +42,10 @@ func (o *Observer) Run(ctx context.Context) error {
 
 func (o *Observer) Observe(ctx context.Context) (int, error) {
 	authority := runtimecontrol.AuthorityFrom(ctx)
-	if err := runtimecontrol.RequireControllerIncarnation(ctx, o.Client, authority.ControllerIncarnation); err != nil {
-		if errors.Is(err, runtimecontrol.ErrControllerReplaced) {
-			return 0, err
-		}
-		o.failed(ctx, err)
-		return 0, nil
-	}
 	overdue, err := runtimecontrol.OverdueProcesses(ctx, o.Client, authority)
+	if errors.Is(err, incharge.ErrReplaced) {
+		return 0, err
+	}
 	if err != nil {
 		o.failed(ctx, err)
 		return 0, nil
@@ -56,7 +53,7 @@ func (o *Observer) Observe(ctx context.Context) (int, error) {
 	retired := 0
 	for _, identity := range overdue {
 		done, retirement, err := runtimecontrol.RetireOverdueProcess(ctx, o.Client, identity, authority)
-		if errors.Is(err, runtimecontrol.ErrControllerReplaced) {
+		if errors.Is(err, incharge.ErrReplaced) {
 			return retired, err
 		}
 		if err != nil {

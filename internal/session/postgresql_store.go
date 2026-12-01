@@ -1203,16 +1203,19 @@ func (t *postgresqlTransaction) ArchiveThread(ctx context.Context, sessionID str
 	}
 	var mainThreadID, runtimeStatus string
 	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT s.main_thread_id, rs.status
-		   FROM sessions s
-		   JOIN session_runtime_status rs
-		     ON rs.workspace_id = s.workspace_id
-		    AND rs.session_id = s.id
-		  WHERE s.workspace_id = $1
-		    AND s.id = $2
-		  FOR UPDATE OF s, rs`,
+		`SELECT main_thread_id FROM sessions WHERE workspace_id = $1 AND id = $2 FOR UPDATE`,
 		string(t.workspaceID), sessionID,
-	).Scan(&mainThreadID, &runtimeStatus); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	).Scan(&mainThreadID); errors.Is(err, sql.ErrNoRows) {
+		return nil, &NotFoundError{Message: "session not found"}
+	} else if err != nil {
+		return nil, err
+	}
+	if err := t.tx.QueryRowScanner(ctx,
+		`SELECT status FROM session_runtime_status WHERE workspace_id = $1 AND session_id = $2 FOR UPDATE`,
+		string(t.workspaceID), sessionID,
+	).Scan(&runtimeStatus); errors.Is(err, sql.ErrNoRows) {
+		return nil, errors.New("session: the Session has no runtime status row")
+	} else if err != nil {
 		return nil, err
 	}
 	thread, err := t.lockPublicThreadForArchive(ctx, sessionID, threadID)

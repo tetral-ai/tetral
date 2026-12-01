@@ -12,6 +12,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -93,16 +94,23 @@ type CollectResult struct {
 	FirstFailure    error
 }
 
-func CollectExpired(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore, lifetime time.Duration, limit int) (CollectResult, error) {
+func CollectExpired(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore, lifetime incharge.Limit, limit int) (CollectResult, error) {
 	type content struct{ workspaceID, hash string }
 	expired := map[content][]string{}
 	var order []content
 	err := client.WithTx(ctx, "imagestore.collect_expired", nil, func(tx *dbconnect.Tx) error {
+		past, err := lifetime.Tx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if past <= 0 {
+			return errors.New("imagestore: the attachment lifetime is not set")
+		}
 		if _, err := tx.Exec(ctx, "SELECT set_config('tetral.attachment_gc', 'true', true)"); err != nil {
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT workspace_id, content_sha256, attachment_id FROM session_attachments
-			WHERE created_at + make_interval(secs => $1) <= clock_timestamp() ORDER BY created_at LIMIT $2`, lifetime.Seconds(), limit)
+			WHERE created_at + make_interval(secs => $1) <= clock_timestamp() ORDER BY created_at LIMIT $2`, past.Seconds(), limit)
 		if err != nil {
 			return err
 		}
@@ -127,6 +135,9 @@ func CollectExpired(ctx context.Context, client *dbconnect.Client, blobs blob.Bl
 	for _, c := range order {
 		var deleted int64
 		err := client.WithWorkspaceTx(ctx, c.workspaceID, "imagestore.release_expired", func(tx *dbconnect.Tx) error {
+			if _, err := lifetime.Tx(ctx, tx); err != nil {
+				return err
+			}
 			if err := lockContent(ctx, tx, c.workspaceID, c.hash); err != nil {
 				return err
 			}
@@ -209,7 +220,12 @@ func releaseDueUploads(ctx context.Context, client *dbconnect.Client, blobs blob
 	return failed, firstFailure, nil
 }
 
-func DeleteSession(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore, ws workspace.ID, sessionID string, authority func(context.Context, *dbconnect.Tx) error) error {
+type SessionDeletionDatabase interface {
+	WithWorkspaceTx(ctx context.Context, workspaceID, operation string, body func(*dbconnect.Tx) error) error
+	WithWorkspaceReadOnlyTx(ctx context.Context, workspaceID, operation string, body func(*dbconnect.Tx) error) error
+}
+
+func DeleteSession(ctx context.Context, client SessionDeletionDatabase, blobs blob.BlobStore, ws workspace.ID, sessionID string) error {
 	var hashes []string
 	err := client.WithWorkspaceReadOnlyTx(ctx, string(ws), "imagestore.session_contents", func(tx *dbconnect.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT DISTINCT content_sha256 FROM session_attachments WHERE workspace_id=$1 AND session_id=$2`, string(ws), sessionID)
@@ -231,9 +247,6 @@ func DeleteSession(ctx context.Context, client *dbconnect.Client, blobs blob.Blo
 	}
 	for _, hash := range hashes {
 		if err := client.WithWorkspaceTx(ctx, string(ws), "imagestore.delete_session_content", func(tx *dbconnect.Tx) error {
-			if err := authority(ctx, tx); err != nil {
-				return err
-			}
 			if err := lockContent(ctx, tx, string(ws), hash); err != nil {
 				return err
 			}

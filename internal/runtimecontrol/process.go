@@ -114,8 +114,8 @@ func (p Process) MayWrite() bool {
 	return p.Current && !p.RetiredAt.Valid && p.Phase != ProcessStarting
 }
 
-func (a Authority) overdue(reportedAt sql.NullTime, now time.Time) bool {
-	return !reportedAt.Valid || now.After(reportedAt.Time.Add(a.Freshness))
+func overdue(freshness time.Duration, reportedAt sql.NullTime, now time.Time) bool {
+	return !reportedAt.Valid || now.After(reportedAt.Time.Add(freshness))
 }
 
 func databaseNowTx(ctx context.Context, tx *dbconnect.Tx) (time.Time, error) {
@@ -124,7 +124,7 @@ func databaseNowTx(ctx context.Context, tx *dbconnect.Tx) (time.Time, error) {
 	return now, err
 }
 
-func processOverdueTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity, authority Authority, now time.Time) (bool, error) {
+func processOverdueTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity, freshness time.Duration, now time.Time) (bool, error) {
 	var current bool
 	var reportedAt sql.NullTime
 	err := tx.QueryRow(ctx, `SELECT process.is_current AND process.retired_at IS NULL, live.reported_at
@@ -133,7 +133,7 @@ func processOverdueTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIde
 	if dbconnect.IsNoRows(err) {
 		return false, nil
 	}
-	return current && authority.overdue(reportedAt, now), err
+	return current && overdue(freshness, reportedAt, now), err
 }
 
 func lockLivenessTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity, lock string) (sql.NullTime, error) {
@@ -154,7 +154,8 @@ const (
 )
 
 func ProcessStandingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity, authority Authority) (Process, ProcessStanding, error) {
-	if err := RequireControllerIncarnationTx(ctx, tx, authority.ControllerIncarnation); err != nil {
+	freshness, err := authority.Freshness.Tx(ctx, tx)
+	if err != nil {
 		return Process{}, ProcessNotWriting, err
 	}
 	process, err := LockProcessTx(ctx, tx, identity)
@@ -172,7 +173,7 @@ func ProcessStandingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessId
 	if err != nil {
 		return Process{}, ProcessNotWriting, err
 	}
-	if !authority.overdue(reportedAt, now) {
+	if !overdue(freshness, reportedAt, now) {
 		return process, ProcessInTime, nil
 	}
 	return process, ProcessOverdue, nil
@@ -262,8 +263,12 @@ func ReportProcess(ctx context.Context, client *dbconnect.Client, identity Proce
 	var result ReportedProcess
 	var promoted bool
 	err := client.WithTx(ctx, "runtimecontrol.report_process", nil, func(tx *dbconnect.Tx) error {
+		freshness, err := authority.Freshness.Tx(ctx, tx)
+		if err != nil {
+			return err
+		}
 		var lastPromoted int64
-		err := tx.QueryRow(ctx, `SELECT last_promoted_order FROM runtime_identities WHERE runtime_id=$1 FOR UPDATE`, identity.RuntimeID).Scan(&lastPromoted)
+		err = tx.QueryRow(ctx, `SELECT last_promoted_order FROM runtime_identities WHERE runtime_id=$1 FOR UPDATE`, identity.RuntimeID).Scan(&lastPromoted)
 		if dbconnect.IsNoRows(err) {
 			return processStale()
 		}
@@ -274,7 +279,7 @@ func ReportProcess(ctx context.Context, client *dbconnect.Client, identity Proce
 		if err != nil {
 			return err
 		}
-		retiring, err := processOverdueTx(ctx, tx, identity, authority, now)
+		retiring, err := processOverdueTx(ctx, tx, identity, freshness, now)
 		if err != nil {
 			return err
 		}
@@ -297,7 +302,7 @@ func ReportProcess(ctx context.Context, client *dbconnect.Client, identity Proce
 		if err != nil {
 			return err
 		}
-		if process.Current && authority.overdue(reportedAt, now) {
+		if process.Current && overdue(freshness, reportedAt, now) {
 			if _, err := RetireProcessTx(ctx, tx, identity, authority, now); err != nil {
 				return err
 			}
@@ -371,7 +376,8 @@ func renewInTimeProcess(ctx context.Context, client *dbconnect.Client, identity 
 	var result ReportedProcess
 	renewed := false
 	err := client.WithTx(ctx, "runtimecontrol.renew_process", nil, func(tx *dbconnect.Tx) error {
-		if err := RequireControllerIncarnationTx(ctx, tx, authority.ControllerIncarnation); err != nil {
+		freshness, err := authority.Freshness.Tx(ctx, tx)
+		if err != nil {
 			return err
 		}
 		process, found, err := readProcessTx(ctx, tx, identity, "FOR SHARE")
@@ -383,7 +389,7 @@ func renewInTimeProcess(ctx context.Context, client *dbconnect.Client, identity 
 		}
 		err = tx.QueryRow(ctx, `UPDATE runtime_process_liveness SET reported_at=clock_timestamp()
 		  WHERE runtime_id=$1 AND runtime_process_id=$2 AND reported_at + make_interval(secs => $3) >= clock_timestamp()
-		  RETURNING reported_at`, identity.RuntimeID, identity.ID, authority.Freshness.Seconds()).Scan(&result.ReportedAt)
+		  RETURNING reported_at`, identity.RuntimeID, identity.ID, freshness.Seconds()).Scan(&result.ReportedAt)
 		if dbconnect.IsNoRows(err) {
 			return nil
 		}

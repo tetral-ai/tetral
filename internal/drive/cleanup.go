@@ -16,11 +16,16 @@ const blobDeletePage = 100
 // Cleaner runs the daily drive cleanup: it deletes what retention has
 // removed and records each drive's stored_bytes.
 type Cleaner struct {
-	db    *dbconnect.Client
+	db    CleanerDatabase
 	blobs blob.BlobStore
 }
 
-func NewCleaner(db *dbconnect.Client, blobs blob.BlobStore) *Cleaner {
+type CleanerDatabase interface {
+	WithWorkspaceTx(ctx context.Context, workspaceID, operation string, body func(*dbconnect.Tx) error) error
+	WithWorkspaceReadOnlyTx(ctx context.Context, workspaceID, operation string, body func(*dbconnect.Tx) error) error
+}
+
+func NewCleaner(db CleanerDatabase, blobs blob.BlobStore) *Cleaner {
 	return &Cleaner{db: db, blobs: blobs}
 }
 

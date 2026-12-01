@@ -48,22 +48,33 @@ PostgreSQL implementation of each is a shared package:
 ## One controller
 
 Each start registers a later number in the one-row table
-`agent_controller_incarnation` (`runtimecontrol.RegisterControllerIncarnation`).
-Every decision of `delivery`, every idle release of `upkeep` and every
-retirement of a Runtime for silence checks that number in the transaction
-that commits it; a process that finds a later number has been replaced: it
-changes no stored field, writes `agent_controller.replaced` and exits
-(`runtimecontrol.ErrControllerReplaced`). The observer of `runtimes` reads the
-number at each look, every 2 s, so a replaced controller exits also when
-nothing is owed. So two controllers can overlap for a moment at a restart and
-only the later one writes, and a Runtime is retired, and its report taken, by
-the settings of the controller in charge alone
+`agent_controller_incarnation` (`incharge.Register`). An earlier controller
+that is still running changes no stored field: it finds the later number in
+its next writing transaction (`incharge.ErrReplaced`), writes
+`agent_controller.replaced` and exits. So two controllers can overlap for a
+moment at a restart and only the later one writes.
+
+The check is not left to each transaction. `internal/incharge` is the only
+way the parts below reach it, and the compiler holds them to it:
+
+| What | Reaches the database or the limit through | So that |
+| --- | --- | --- |
+| `delivery` (`internal/deliverystore`) | `incharge.CheckedDatabase`: every write names a check ([delivery](delivery/README.md#the-one-entry-of-a-write)) | no write is made by a replaced controller, or without the checks of its kind |
+| `upkeep` (`internal/upkeepstore`, the drive cleaner) | `incharge.Database`: every writing transaction starts with the check | idle release, the computer phase, retention and drive cleanup write nothing once replaced |
+| the limits a controller decides by: a Runtime's freshness limit, a request's claim timeout and pending expiry, an image attachment's lifetime at its collection | `incharge.Limit`: the value is read with `Limit.Tx`, inside a transaction, after the check | a Runtime is retired, renewed or refused, a request timed out and an attachment collected, by the settings of the controller in charge alone |
+
+The freshness limit is read in four transactions: a Runtime's report in time
+(`renew_process`), its slower report that promotes or retires
+(`report_process`), every write and placement that asks whether a Runtime may
+still act (`ProcessStandingTx`), and the observer's look and retirement
+(`OverdueProcesses`, `RetireOverdueProcess`). The observer looks every 2 s, so
+a replaced controller exits also when nothing is owed
 (`TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings`,
 `TestEngineChainAReplacedControllerRenewsNoRuntimeByItsOwnSettings`).
-`runtimeapi` checks the number wherever it decides whether a Runtime is in
-time: at each report, which a replaced controller refuses without moving the
-Runtime's time, and at each write of a Runtime, which is otherwise authorised
-by the Session's current binding.
+
+Outside this: a Runtime's registration, which decides nothing; the
+collection of transient attachments, which goes by each row's stored expiry;
+and the reads that only answer whether an image attachment is still live.
 
 ## Start and stop
 
@@ -117,7 +128,7 @@ milliseconds.
 | `TETRAL_DATABASE_URL` | | the one database account |
 | `TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY` | | signs the per-thread token a Runtime shows the gateway |
 | `TETRAL_AGENT_CONTROLLER_SESSION_IDLE_CLEANUP_MS` | 1800000 | how long a Session stays bound after it goes idle |
-| `TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS` | 8 (at most 256) | Sessions `delivery` works on at once |
+| `TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS` | 8 (at most 256) | Sessions with calls out at once; a place is given up between a Session's turns, in the order asked |
 | `TETRAL_AGENT_CONTROLLER_DELIVERY_SCAN_INTERVAL_MS` | 2000 | the periodic scan, beside the wake by notification |
 | `TETRAL_AGENT_CONTROLLER_ADMISSION_TIMEOUT_MS` | 3000 | the commit of a tool call's admission |
 | `TETRAL_AGENT_CONTROLLER_RELEASE_RUNTIME_BINDING_TIMEOUT_MS` | 5000 | one `ReleaseRuntimeBinding` |
@@ -201,6 +212,25 @@ leaves the table, which is done together with the test that proves the path.
 | a task notification | `AcceptTaskNotification` | in the table | a finished task's notice reaches the thread that started it once; one for a closing thread is parked |
 | a tool confirmation | `ResolveToolConfirmation` | in the table | an allowed call goes on once and gets one result, however many deliveries that takes |
 | the 20 calls of `runtimeapi` nobody calls yet (sub-agents, approval review, child control, machine tool calls) | | moved unchanged | with the units that make the Runtime call them |
+
+The decisions below are written and are held by the one entry of a write
+([delivery](delivery/README.md#the-one-entry-of-a-write)); none has a
+whole-system test, because each needs a Runtime that runs a turn, serves one
+of the five commands, or can be made to hold or refuse a call. No test plays
+a Runtime or a controller in their place.
+
+| Decision | What the Runtime must do first | The check that proves it |
+| --- | --- | --- |
+| a message overtaken by an interrupt or a configuration change after it was read is not sent ahead of it | serve `Interrupt`; run a turn | post a message, then an interrupt of its thread before the message's decision: the interrupt arrives first |
+| an interrupt is sent while the Session's configuration call is out; a recovery is not | serve `Interrupt` and `RecoverThread` | change the configuration of a Session with a run and interrupt it: the interrupt arrives before the configuration's answer |
+| a thread's next input is sent while another thread's call is out | run sub-agents, so a Session has two threads | two threads of one Session each get their next message while the other's call is out |
+| a recovery, an input or an interrupt whose tries are used up is not ended while a configuration change is owed before it, or after its row was handed back | serve `RecoverThread`; fail a delivery ten times | use up a recovery's tries during a configuration call: the Session is not terminated |
+| an earlier controller's late answer or ending changes nothing of a later controller's call | hold a call open across a controller's restart | start a second controller while the first one's call is out: the row keeps the later call's identity |
+| mail's decision names its call and can be decided again | serve `AcceptAgentMail` | the mail row of the table above |
+| an unbound notice with spent tries starts its count again at the scan and keeps it when its Session is bound first | refuse a delivery, so a notice has tries spent | a notice refused nine times, then handed back, is delivered after its Session is bound again |
+| a deletion's cleanup stays owed when its call never reached the Runtime, and is finished only with the binding and the image gone | refuse `CleanupSession`, or be unreachable for one call | delete a bound Session whose Runtime is unreachable for one call: the cleanup is sent again |
+| a Session whose messages keep coming goes behind the Sessions that waited for a place; an interrupt reaches a Session with a call out whoever waits | run a turn, so a call stays out | with one place and two Sessions, each gets a turn in the order it asked |
+| an outcome whose transaction rolls back leaves no record and no count | fail at the commit of an ending | none planned: the record is written by `RecordInternalErrorTx` only after commit |
 
 Known and not built: a non-starting input admitted before a configuration
 change keeps its place in the order. Today every input except an interrupt

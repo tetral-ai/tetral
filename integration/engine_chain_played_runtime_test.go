@@ -43,11 +43,10 @@ type playedRuntime struct {
 	as       context.Context
 	commands chan recordedCommand
 
-	mu        sync.Mutex
-	loaded    map[string]bool
-	draining  bool
-	report    func() error
-	onArrival func(*agentruntimev1.AcceptInputRequest) string
+	mu       sync.Mutex
+	loaded   map[string]bool
+	draining bool
+	report   func() error
 }
 
 func (c *engineChain) playRuntime() *playedRuntime {
@@ -135,14 +134,17 @@ func (r *playedRuntime) load(scope *agentcontrollerv1.RuntimeScope) (recordedLoa
 
 func (r *playedRuntime) AcceptInput(_ context.Context, request *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error) {
 	command := recordedCommand{request: request}
+	if err := r.c.admin.QueryRow(`SELECT COALESCE((SELECT earlier.status || ' ' || coalesce(earlier.rejection_reason_code, '-')
+		  FROM session_runtime_inbox earlier JOIN session_runtime_inbox arrived
+		    ON arrived.session_id = earlier.session_id AND arrived.accept_order > earlier.accept_order
+		 WHERE arrived.session_id = $1 AND arrived.runtime_input_id = $2
+		 ORDER BY earlier.accept_order DESC LIMIT 1), '')`, request.GetSessionId(), request.GetRuntimeInputId()).Scan(&command.seen); err != nil {
+		return nil, err
+	}
 	r.mu.Lock()
 	first := !r.loaded[request.GetBindingId()]
 	r.loaded[request.GetBindingId()] = true
-	onArrival := r.onArrival
 	r.mu.Unlock()
-	if onArrival != nil {
-		command.seen = onArrival(request)
-	}
 	if first {
 		load, err := r.load(r.scope(request.GetWorkspaceId(), request.GetSessionId(), request.GetSessionThreadId(), request.GetBindingId(), request.GetBindingGeneration()))
 		if err != nil {

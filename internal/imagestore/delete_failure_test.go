@@ -12,6 +12,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -98,7 +99,7 @@ func TestAttachmentDeleteFailurePreservesCustodyAndReleasesLock(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					result, err := CollectExpired(ctx, collector, store, time.Minute, 100)
+					result, err := CollectExpired(ctx, collector, store, incharge.Controller{}.Limit(time.Minute), 100)
 					if err != nil || result.Failed != 1 || result.Deleted != 0 {
 						t.Fatalf("first collection: %+v %v", result, err)
 					}
@@ -124,7 +125,7 @@ func TestAttachmentDeleteFailurePreservesCustodyAndReleasesLock(t *testing.T) {
 					}
 					retry.Store(true)
 					fake.fail = false
-					result, err = CollectExpired(ctx, collector, store, time.Minute, 100)
+					result, err = CollectExpired(ctx, collector, store, incharge.Controller{}.Limit(time.Minute), 100)
 					if err != nil || result.Failed != 0 {
 						t.Fatalf("retry: %+v %v", result, err)
 					}

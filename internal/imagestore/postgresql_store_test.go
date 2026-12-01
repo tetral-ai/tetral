@@ -14,6 +14,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -71,7 +72,7 @@ func TestUploadsAndStoresRacingACollectionAllResolve(t *testing.T) {
 	}
 	collected := make(chan CollectResult, 1)
 	go func() {
-		result, err := CollectExpired(f.ctx, f.collector, f.blobs, time.Minute, 100)
+		result, err := CollectExpired(f.ctx, f.collector, f.blobs, incharge.Controller{}.Limit(time.Minute), 100)
 		if err != nil {
 			t.Error(err)
 		}
@@ -189,7 +190,7 @@ func (f *uploadFixture) rolledBack(upload Uploaded) {
 
 func (f *uploadFixture) collect() CollectResult {
 	f.t.Helper()
-	result, err := CollectExpired(f.ctx, f.collector, f.blobs, time.Minute, 100)
+	result, err := CollectExpired(f.ctx, f.collector, f.blobs, incharge.Controller{}.Limit(time.Minute), 100)
 	if err != nil {
 		f.t.Fatal(err)
 	}

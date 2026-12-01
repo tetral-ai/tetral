@@ -7,9 +7,9 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/upkeepstore"
 
-	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/workload"
 	agentcontroller "github.com/tetral-ai/tetral/services/agent-controller"
@@ -26,9 +26,8 @@ type RuntimeTeller interface {
 }
 
 type IdleReleaser struct {
-	Client      *dbconnect.Client
+	Database    incharge.Database
 	Runtime     RuntimeTeller
-	Incarnation int64
 	SessionIdle time.Duration
 	Logger      *slog.Logger
 }
@@ -53,19 +52,19 @@ func (e *idleReleaseFailuresError) Unwrap() error { return e.first }
 
 func (r *IdleReleaser) Run(ctx context.Context) (IdleReleaseResult, error) {
 	var result IdleReleaseResult
-	if r == nil || r.Client == nil {
+	if r == nil {
 		return result, &upkeepstore.ValidationError{Message: "idle release store is required"}
 	}
 	passCtx, cancel := context.WithTimeout(ctx, idleReleasePassBudget)
 	defer cancel()
-	cutoff, err := upkeepstore.IdleReleaseCutoff(passCtx, r.Client)
+	cutoff, err := upkeepstore.IdleReleaseCutoff(passCtx, r.Database)
 	if err != nil {
 		return result, err
 	}
 	var after *upkeepstore.DueSession
 	var firstFailure error
 	for result.Attempted < idleReleasePassLimit {
-		page, err := upkeepstore.DiscoverDueSessions(passCtx, r.Client, cutoff, after, min(idleReleasePageSize, idleReleasePassLimit-result.Attempted))
+		page, err := upkeepstore.DiscoverDueSessions(passCtx, r.Database, cutoff, after, min(idleReleasePageSize, idleReleasePassLimit-result.Attempted))
 		if err != nil {
 			if errors.Is(passCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 				break
@@ -79,9 +78,9 @@ func (r *IdleReleaser) Run(ctx context.Context) (IdleReleaseResult, error) {
 			candidate := page[index]
 			after = &candidate
 			result.Attempted++
-			release, err := upkeepstore.ReleaseIdleSession(passCtx, r.Client, candidate, r.Incarnation, r.SessionIdle)
+			release, err := upkeepstore.ReleaseIdleSession(passCtx, r.Database, candidate, r.SessionIdle)
 			switch {
-			case errors.Is(err, runtimecontrol.ErrControllerReplaced):
+			case errors.Is(err, incharge.ErrReplaced):
 				return result, err
 			case err != nil:
 				result.Failed++

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/deliverystore"
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/workload"
 
 	"github.com/tetral-ai/tetral/internal/dbnotify"
@@ -20,7 +21,7 @@ import (
 
 type OwedWorkStore interface {
 	DiscoverOwedSessions(ctx context.Context, afterWorkspaceID, afterSessionID string, limit int) ([][2]string, error)
-	ReadOwedWork(ctx context.Context, workspaceID, sessionID string, incarnation int64) ([]deliverystore.OwedWork, error)
+	ReadOwedWork(ctx context.Context, workspaceID, sessionID string) ([]deliverystore.OwedWork, error)
 	SettleOwedWork(ctx context.Context, owed deliverystore.OwedWork) error
 }
 
@@ -31,20 +32,73 @@ type OwedWorkDeliverer interface {
 }
 
 type Controller struct {
-	Store       OwedWorkStore
-	Deliverer   OwedWorkDeliverer
-	Observer    *runtimes.Observer
-	Config      Config
-	Logger      *slog.Logger
-	Incarnation int64
-	Metrics     *Metrics
+	Store     OwedWorkStore
+	Deliverer OwedWorkDeliverer
+	Observer  *runtimes.Observer
+	Config    Config
+	Logger    *slog.Logger
+	Metrics   *Metrics
 
 	mu      sync.Mutex
 	active  map[[2]string]chan struct{}
 	pauses  map[string]pause
 	workers sync.WaitGroup
-	slots   chan struct{}
+	places  *places
 	failed  chan error
+}
+
+type places struct {
+	mu      sync.Mutex
+	free    int
+	waiting []chan struct{}
+}
+
+func (p *places) take(ctx context.Context) bool {
+	p.mu.Lock()
+	if p.free > 0 && len(p.waiting) == 0 {
+		p.free--
+		p.mu.Unlock()
+		return true
+	}
+	granted := make(chan struct{})
+	p.waiting = append(p.waiting, granted)
+	p.mu.Unlock()
+	select {
+	case <-granted:
+		return true
+	case <-ctx.Done():
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for index, waiter := range p.waiting {
+		if waiter == granted {
+			p.waiting = append(p.waiting[:index], p.waiting[index+1:]...)
+			return false
+		}
+	}
+	p.giveLocked()
+	return false
+}
+
+func (p *places) give() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.giveLocked()
+}
+
+func (p *places) giveLocked() {
+	if len(p.waiting) == 0 {
+		p.free++
+		return
+	}
+	close(p.waiting[0])
+	p.waiting = p.waiting[1:]
+}
+
+func (p *places) contended() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.waiting) > 0
 }
 
 type pause struct {
@@ -74,7 +128,7 @@ func (c *Controller) Run(ctx context.Context, wake *dbnotify.WakeSignal) error {
 	}
 	c.active = map[[2]string]chan struct{}{}
 	c.pauses = map[string]pause{}
-	c.slots = make(chan struct{}, maxSessions)
+	c.places = &places{free: maxSessions}
 	c.failed = make(chan error, 1)
 	if c.Observer != nil {
 		go func() {
@@ -96,7 +150,7 @@ func (c *Controller) Run(ctx context.Context, wake *dbnotify.WakeSignal) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			if errors.Is(err, runtimecontrol.ErrControllerReplaced) {
+			if errors.Is(err, incharge.ErrReplaced) {
 				return err
 			}
 			c.fail(ctx, "delivery.scan.failed", "delivery_scan_failed", err)
@@ -161,14 +215,8 @@ func (c *Controller) start(ctx context.Context, session [2]string) {
 			delete(c.active, session)
 			c.mu.Unlock()
 		}()
-		select {
-		case c.slots <- struct{}{}:
-		case <-ctx.Done():
-			return
-		}
-		defer func() { <-c.slots }()
 		if err := c.work(ctx, session[0], session[1], again); err != nil && ctx.Err() == nil {
-			if errors.Is(err, runtimecontrol.ErrControllerReplaced) {
+			if errors.Is(err, incharge.ErrReplaced) {
 				select {
 				case c.failed <- err:
 				default:
@@ -193,9 +241,15 @@ func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, ag
 	inFlight := map[string]bool{}
 	done := make(chan finished)
 	var failure error
+	holding := false
+	defer func() {
+		if holding {
+			c.places.give()
+		}
+	}()
 	for {
 		if failure == nil && ctx.Err() == nil {
-			owedWork, err := c.Store.ReadOwedWork(ctx, workspaceID, sessionID, c.Incarnation)
+			owedWork, err := c.Store.ReadOwedWork(ctx, workspaceID, sessionID)
 			if err != nil {
 				failure = err
 			}
@@ -204,6 +258,11 @@ func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, ag
 			for _, owed := range owedWork {
 				sessionWide = sessionWide || owed.SessionScope()
 			}
+			type startable struct {
+				owed deliverystore.OwedWork
+				lane string
+			}
+			var next []startable
 			for _, owed := range owedWork {
 				key := prefix + owed.Key()
 				lane := owed.SessionThreadID
@@ -225,14 +284,31 @@ func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, ag
 				if sessionWide && !owed.SessionScope() && owed.InputKind != "interrupt_control" {
 					continue
 				}
-				inFlight[lane] = true
-				go func() {
-					outcome, err := c.step(ctx, owed)
-					done <- finished{owed: owed, lane: lane, outcome: outcome, err: err}
-				}()
+				next = append(next, startable{owed: owed, lane: lane})
 			}
 			if err == nil {
 				c.forgetPauses(prefix, owedWork)
+			}
+			if len(next) > 0 && !holding {
+				if !c.places.take(ctx) {
+					return failure
+				}
+				holding = true
+				continue
+			}
+			turnStarts := len(inFlight) == 0
+			for _, start := range next {
+				if inFlight[start.lane] {
+					continue
+				}
+				if !turnStarts && start.owed.InputKind != "interrupt_control" && c.places.contended() {
+					continue
+				}
+				inFlight[start.lane] = true
+				go func() {
+					outcome, err := c.step(ctx, start.owed)
+					done <- finished{owed: start.owed, lane: start.lane, outcome: outcome, err: err}
+				}()
 			}
 		}
 		if len(inFlight) == 0 {
@@ -245,7 +321,7 @@ func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, ag
 			delete(inFlight, step.lane)
 			key := prefix + step.owed.Key()
 			switch {
-			case errors.Is(step.err, runtimecontrol.ErrControllerReplaced):
+			case errors.Is(step.err, incharge.ErrReplaced):
 				failure = step.err
 			case step.err != nil:
 				c.Metrics.observe(outcomeFailed)
@@ -257,6 +333,10 @@ func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, ag
 			default:
 				c.Metrics.observe(outcomePaused)
 				c.pauseFor(key, step.owed.Tries)
+			}
+			if len(inFlight) == 0 && holding {
+				c.places.give()
+				holding = false
 			}
 		}
 	}
@@ -290,7 +370,7 @@ func (c *Controller) step(ctx context.Context, owed deliverystore.OwedWork) (ste
 		return stepPaused, ctx.Err()
 	}
 	if deliverErr != nil {
-		if errors.Is(deliverErr, runtimecontrol.ErrControllerReplaced) {
+		if errors.Is(deliverErr, incharge.ErrReplaced) {
 			return stepPaused, deliverErr
 		}
 		if owed.Kind == deliverystore.KindRuntimeInput && owed.InputKind == "interrupt_control" {

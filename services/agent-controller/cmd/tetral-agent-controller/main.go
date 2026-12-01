@@ -17,6 +17,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/dbnotify"
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/runtimeapistore"
@@ -138,12 +139,12 @@ func run(ctx context.Context, env runtimeapi.Env) error {
 			workload.WriteFailure(ctx, logger, "shutdown.resource_close_failed", "blob_store_close_failed", workload.CauseOf(closeErr), "operation", "close_blob_store")
 		}
 	}()
-	incarnation, err := runtimecontrol.RegisterControllerIncarnation(ctx, database.Client)
+	inCharge, err := incharge.Register(ctx, database.Client)
 	if err != nil {
 		return startupFailure(workload.StartupFailureCauseDependencyReadiness, err)
 	}
-	authority := read.shared.Authority()
-	authority.ControllerIncarnation = incarnation
+	authority := read.shared.Authority(inCharge)
+	checked := inCharge.Database(database.Client)
 	ctx = runtimecontrol.ContextWithAuthority(ctx, authority)
 	resourceCtx = runtimecontrol.ContextWithAuthority(resourceCtx, authority)
 
@@ -163,20 +164,19 @@ func run(ctx context.Context, env runtimeapi.Env) error {
 		Blobs:           blobStore,
 	})
 	controller, _ := delivery.NewController(delivery.ControllerDependencies{
-		Database:    database.Client,
+		Database:    checked,
+		Observed:    database.Client,
 		Logger:      logger,
 		Config:      read.delivery,
 		Attachments: blobStore,
 		Sender:      runtimeClient,
-		Incarnation: incarnation,
 	})
 	metrics := upkeep.NewMetrics()
 	resident := upkeep.NewResident(upkeep.Dependencies{
-		Database:    database.Client,
+		Database:    checked,
 		Blobs:       blobStore,
 		Runtime:     runtimeClient,
 		Config:      read.upkeep,
-		Incarnation: incarnation,
 		SessionIdle: read.shared.SessionIdleCleanup,
 		Metrics:     metrics,
 		Logger:      logger,
@@ -195,7 +195,7 @@ func run(ctx context.Context, env runtimeapi.Env) error {
 		stopLoops()
 	}()
 	replaced := func(err error) {
-		if !errors.Is(err, runtimecontrol.ErrControllerReplaced) {
+		if !errors.Is(err, incharge.ErrReplaced) {
 			return
 		}
 		logger.Warn("agent_controller.replaced",
@@ -231,7 +231,7 @@ func run(ctx context.Context, env runtimeapi.Env) error {
 	}()
 	stopAttachmentGC := runtimeapistore.StartTransientAttachmentGC(resourceCtx, store, logger, time.Minute, 100)
 	defer workload.ProcessCleanup(ctx, stopAttachmentGC)
-	stopImageStoreGC := runtimeapistore.StartAttachmentGC(resourceCtx, store, logger, time.Minute, 100)
+	stopImageStoreGC := runtimeapistore.StartAttachmentGC(resourceCtx, store, logger, time.Minute, 100, inCharge.Limit(read.runtimeAPI.AttachmentLifetime))
 	defer workload.ProcessCleanup(ctx, stopImageStoreGC)
 
 	err = internalgrpc.RunGRPCWorkload(ctx, env, internalgrpc.GRPCWorkloadParams{
@@ -255,7 +255,7 @@ func run(ctx context.Context, env runtimeapi.Env) error {
 		RunInternalGRPC:   runInternalGRPC,
 		Listen:            listenTCP,
 	})
-	if cause := context.Cause(ctx); errors.Is(cause, runtimecontrol.ErrControllerReplaced) {
+	if cause := context.Cause(ctx); errors.Is(cause, incharge.ErrReplaced) {
 		return cause
 	}
 	return err

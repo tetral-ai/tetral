@@ -2,7 +2,6 @@ package upkeepstore
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,6 +9,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -29,7 +29,7 @@ type discoveredDrive struct {
 // failed drive is logged as drive.cleanup_failed and the run goes on; the run
 // then fails after the blobs. Failed discovery or ctx ending stops the run at
 // once.
-func RunDrives(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore, logger *slog.Logger) error {
+func RunDrives(ctx context.Context, client incharge.Database, blobs blob.BlobStore, logger *slog.Logger) error {
 	cleaner := drive.NewCleaner(client, blobs)
 	failed := 0
 	var after *discoveredDrive
@@ -78,13 +78,13 @@ func RunDrives(ctx context.Context, client *dbconnect.Client, blobs blob.BlobSto
 	return errors.Join(errs...)
 }
 
-func discoverDrives(ctx context.Context, client *dbconnect.Client, after *discoveredDrive) ([]discoveredDrive, error) {
+func discoverDrives(ctx context.Context, client incharge.Database, after *discoveredDrive) ([]discoveredDrive, error) {
 	var afterWorkspace, afterDrive *string
 	if after != nil {
 		afterWorkspace, afterDrive = &after.workspaceID, &after.driveID
 	}
 	var page []discoveredDrive
-	err := client.WithTx(ctx, "upkeep.discover_drives", &sql.TxOptions{ReadOnly: true}, func(tx *dbconnect.Tx) error {
+	err := client.WithReadOnlyTx(ctx, "upkeep.discover_drives", func(tx *dbconnect.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT workspace_id, drive_id FROM public.tetral_cleanup_drive_page($1, $2, $3)`, afterWorkspace, afterDrive, drivePageSize)
 		if err != nil {
 			return err
@@ -102,9 +102,9 @@ func discoverDrives(ctx context.Context, client *dbconnect.Client, after *discov
 	return page, err
 }
 
-func discoverDueBlobWorkspaces(ctx context.Context, client *dbconnect.Client, after *string) ([]string, error) {
+func discoverDueBlobWorkspaces(ctx context.Context, client incharge.Database, after *string) ([]string, error) {
 	var page []string
-	err := client.WithTx(ctx, "upkeep.discover_due_blobs", &sql.TxOptions{ReadOnly: true}, func(tx *dbconnect.Tx) error {
+	err := client.WithReadOnlyTx(ctx, "upkeep.discover_due_blobs", func(tx *dbconnect.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT workspace_id FROM public.tetral_cleanup_due_blob_workspaces($1, $2)`, after, drivePageSize)
 		if err != nil {
 			return err

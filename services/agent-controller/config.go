@@ -3,6 +3,7 @@ package agentcontroller
 import (
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 )
 
@@ -34,9 +35,9 @@ func SharedFromEnv(getenv func(string) string) (Shared, error) {
 	return shared, nil
 }
 
-func (s Shared) Authority() runtimecontrol.Authority {
+func (s Shared) Authority(controller incharge.Controller) runtimecontrol.Authority {
 	return runtimecontrol.Authority{
-		Freshness:   s.ProcessPolicy.Freshness,
+		Freshness:   controller.Limit(s.ProcessPolicy.Freshness),
 		Budgets:     runtimecontrol.RescheduleBudgets{ProviderReschedule: s.ProviderRescheduleBudget, CompactionReschedule: s.CompactionRescheduleBudget},
 		SessionIdle: s.SessionIdleCleanup,
 	}

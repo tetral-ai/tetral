@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/incharge"
 )
 
 // Retention phase names. They are also the fixed values of the phase label on
@@ -32,7 +33,7 @@ const (
 // tetral_prune_event_idempotency and tetral_prune_event_changes. Cleanup has
 // no direct read or write grant on either table or on feed retention metadata.
 type Retention struct {
-	Client *dbconnect.Client
+	Database incharge.Database
 }
 
 // RetentionResult summarizes one retention phase. BudgetExhausted is true only
@@ -46,21 +47,23 @@ type RetentionResult struct {
 	BudgetExhausted bool
 }
 
-func NewRetention(client *dbconnect.Client) *Retention {
-	return &Retention{Client: client}
+func NewRetention(database incharge.Database) *Retention {
+	return &Retention{Database: database}
 }
 
 // Cutoff reads the database clock once and returns it minus 24 hours. One
 // invocation uses this single cutoff for both retention phases; the functions
 // additionally cap any cutoff at their own database clock minus 24 hours.
 func (r *Retention) Cutoff(ctx context.Context) (time.Time, error) {
-	if r == nil || r.Client == nil {
+	if r == nil {
 		return time.Time{}, &ValidationError{Message: "cleanup retention store is required"}
 	}
 	queryCtx, cancel := context.WithTimeout(ctx, retentionCutoffDeadline)
 	defer cancel()
 	var cutoff time.Time
-	if err := r.Client.QueryRow(queryCtx, "upkeep.retention_cutoff", `SELECT clock_timestamp() - interval '24 hours'`).Scan(&cutoff); err != nil {
+	if err := r.Database.WithReadOnlyTx(queryCtx, "upkeep.retention_cutoff", func(tx *dbconnect.Tx) error {
+		return tx.QueryRow(queryCtx, `SELECT clock_timestamp() - interval '24 hours'`).Scan(&cutoff)
+	}); err != nil {
 		return time.Time{}, fmt.Errorf("read cleanup retention cutoff: %w", err)
 	}
 	return cutoff, nil
@@ -134,7 +137,7 @@ type retentionBatch struct {
 // last probe still found an eligible row is successful partial maintenance.
 func (r *Retention) run(ctx context.Context, phase string, prune func(context.Context, *dbconnect.Tx) (retentionBatch, error)) (RetentionResult, error) {
 	result := RetentionResult{Phase: phase}
-	if r == nil || r.Client == nil {
+	if r == nil {
 		return result, &ValidationError{Message: "cleanup retention store is required"}
 	}
 	for result.Batches < retentionBatchBudget {
@@ -160,7 +163,7 @@ func (r *Retention) batch(ctx context.Context, phase string, prune func(context.
 	batchCtx, cancel := context.WithTimeout(ctx, retentionBatchDeadline)
 	defer cancel()
 	var batch retentionBatch
-	err := r.Client.WithTx(batchCtx, "upkeep.prune_"+phase, nil, func(tx *dbconnect.Tx) error {
+	err := r.Database.WithTx(batchCtx, "upkeep.prune_"+phase, func(tx *dbconnect.Tx) error {
 		var err error
 		batch, err = prune(batchCtx, tx)
 		return err
