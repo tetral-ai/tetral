@@ -2,14 +2,10 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"io"
 	"os"
 	"time"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
@@ -18,7 +14,7 @@ import (
 
 func main() {
 	if err := run(context.Background(), os.Getenv, os.Stdin, os.Stdout); err != nil {
-		_, _ = io.WriteString(os.Stderr, "Auth policy import failed; check the policy document, administrative privileges, schema readiness, and protected PostgreSQL connection.\n")
+		_, _ = io.WriteString(os.Stderr, "Auth policy import failed; check the policy document, the database address, and that tetral-server init has prepared the schema.\n")
 		os.Exit(1)
 	}
 }
@@ -34,19 +30,12 @@ func run(ctx context.Context, getenv func(string) string, input io.Reader, outpu
 	if err != nil {
 		return err
 	}
-	config, owner, err := dbconnect.OpenProtectedConfig(ctx, getenv("TETRAL_DATABASE_ADMIN_URL"), getenv("TETRAL_DATABASE_TLS_CA_PATH"), getenv("TETRAL_DATABASE_TLS_SERVER_NAME"))
+	opened, err := dbconnect.OpenDSN(ctx, getenv("TETRAL_DATABASE_URL"), getenv("TETRAL_DATABASE_TLS_CA_PATH"), getenv("TETRAL_DATABASE_TLS_SERVER_NAME"))
 	if err != nil {
 		return err
 	}
-	defer func() { _ = owner.Close() }()
-	name := getenv("TETRAL_DATABASE_TLS_SERVER_NAME")
-	db := sql.OpenDB(stdlib.GetConnector(*config, stdlib.OptionBeforeConnect(func(_ context.Context, next *pgx.ConnConfig) error {
-		var refreshErr error
-		next.TLSConfig, refreshErr = owner.ClientTLSConfig(name)
-		next.Fallbacks = nil
-		return refreshErr
-	})))
-	defer func() { _ = db.Close() }()
+	defer func() { _ = opened.Client.Close() }()
+	db := opened.RawDatabaseForExcludedStores
 	db.SetMaxOpenConns(1)
 	if err := storage.VerifySchema(ctx, db); err != nil {
 		return err

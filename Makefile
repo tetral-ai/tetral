@@ -4,6 +4,7 @@ GO_PROGRAMS := \
 	tetral-server:./cmd/tetral-server \
 	tetral-entry:./services/entry/cmd/tetral-entry \
 	tetral-auth:./services/auth/cmd/tetral-auth \
+	tetral-auth-policy:./services/auth/cmd/tetral-auth-policy \
 	tetral-api:./services/api/cmd/tetral-api \
 	tetral-event-stream:./services/event-stream/cmd/event-stream \
 	tetral-computer-hub:./services/computer-hub/cmd/tetral-computer-hub \

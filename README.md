@@ -86,8 +86,9 @@ as its host). It creates nothing you own and can
 be repeated. `start` starts every process, each with its own log in
 `.tetral-server/logs/` and listening on `127.0.0.1` ports 7700–7799
 (`init --port-base` moves them), and returns when all are ready; the public
-API is `http://127.0.0.1:7700`. `./bin/tetral-server stop` ends what `start`
-started.
+API is `http://127.0.0.1:7700`. It is plain HTTP and API keys travel in each
+request, so anywhere but this machine put a TLS terminator in front of it.
+`./bin/tetral-server stop` ends what `start` started.
 
 **4. Get an API key.** The public API refuses every request until a workspace
 exists:
@@ -122,7 +123,8 @@ machine or a private network. Stored objects go to `.tetral-server/objects/`, a 
 for one machine.
 
 Configure client API keys or explicit OIDC federation with the
-[authentication guide](docs/authentication.md).
+[authentication guide](docs/authentication.md); `./bin/tetral-auth-policy`
+imports a federation policy ([Auth](services/auth/README.md#administrative-policy-changes)).
 
 A client that shows a Session's conversation reads its events as the
 [Session events guide](docs/session-events.md) describes: the list after a

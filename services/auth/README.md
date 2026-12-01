@@ -270,14 +270,11 @@ in-place rotation.
 
 ### Administrative policy changes
 
-Prepare the canonical database and role contract first, then run
-`tetral-auth-policy < policy.json` with `TETRAL_DATABASE_ADMIN_URL`,
-`TETRAL_DATABASE_TLS_CA_PATH` and `TETRAL_DATABASE_TLS_SERVER_NAME`. The
-release image ships it as `/usr/local/bin/tetral-auth-policy`; the
-[bootstrap guide](../../docs/bootstrap.md#5-import-the-declared-auth-policy)
-gives the one-shot in-cluster invocation, and a source checkout runs
-`go run ./services/auth/cmd/tetral-auth-policy`. Keep administrative
-credentials out of the serving Auth environment. The command verifies schema readiness and never
+After `tetral-server init`, run `./bin/tetral-auth-policy < policy.json` with
+`TETRAL_DATABASE_URL` set to the address in the home's `settings.json`. It opens
+the database as every service does: `TETRAL_DATABASE_TLS_CA_PATH` (with
+`TETRAL_DATABASE_TLS_SERVER_NAME`) forces verified TLS, and without it the
+address's `sslmode` decides. The command verifies schema readiness and never
 migrates, imports default policy at startup, or overwrites omitted entries.
 
 The at-most-one-MiB document is an explicit change set: `federation_rules`,
