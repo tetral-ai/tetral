@@ -5,7 +5,7 @@ use tetral_runtime_kernel::{
     DEFAULT_QUEUE_BOUND, Instant, QueueReceiver, QueueSender, SendEnd, Slot, Slots, StopSignal,
     bounded_queue, now, race, slots,
 };
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
 
 use crate::bridge_methods::HandBackThreadInputs;
 use crate::failures::RuntimeFailure;

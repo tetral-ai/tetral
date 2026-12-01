@@ -16,8 +16,8 @@ use tetral_runtime_core::ids::{ContextSequence, DeliveryId, RuntimeBindingToken}
 use tetral_runtime_core::ports::{BridgeCalls, ContextLoader};
 use tetral_runtime_core::retry_policies::input_commit_retry_policy;
 use tetral_runtime_kernel::{StopSignal, race, retry};
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
-use tetral_runtime_protocol::tetral::bridge::v1::{
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1::{
     commit_inputs_committed, commit_inputs_response, commit_task_notification_result_response,
     read_agent_mail_response, read_input_content_response,
 };
@@ -254,7 +254,7 @@ impl<B: BridgeCalls> ContextLoader for BridgeContextLoader<B> {
         signal: &StopSignal,
         request: bridge::CommitInputsRequest,
     ) -> Result<ControlInputAnswer, RuntimeFailure> {
-        let interrupt = request.interrupt_lease_ref.is_some();
+        let interrupt = request.interrupt_ref.is_some();
         let scope = request.scope.clone();
         let response = self.commit::<CommitInputs>(signal, request).await?;
         let response = match response.outcome {

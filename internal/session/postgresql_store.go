@@ -14,9 +14,10 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/runtimeinput"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -607,8 +608,7 @@ func (t *postgresqlTransaction) RequireSessionUsableForMutation(ctx context.Cont
 	if err := rejectUnusableSession(usable); err != nil {
 		return err
 	}
-	_, err = t.rejectRuntimeConfigUpdateRaces(ctx, sessionID, 0)
-	return err
+	return t.rejectRunningSession(ctx, sessionID)
 }
 
 func (t *postgresqlTransaction) RequireSessionUsableForUpdate(ctx context.Context, sessionID string) error {
@@ -619,15 +619,7 @@ func (t *postgresqlTransaction) RequireSessionUsableForUpdate(ctx context.Contex
 	if err := rejectUnusableSession(usable); err != nil {
 		return err
 	}
-	var generation int64
-	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT config_generation FROM sessions WHERE workspace_id = $1 AND id = $2`,
-		string(t.workspaceID), sessionID,
-	).Scan(&generation); err != nil {
-		return err
-	}
-	_, err = t.rejectRuntimeConfigUpdateRaces(ctx, sessionID, generation)
-	return err
+	return t.rejectRunningSession(ctx, sessionID)
 }
 
 func (t *postgresqlTransaction) rawDBTx() (*dbconnect.Tx, error) {
@@ -680,8 +672,10 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 	if err := rejectUnusableSession(usable); err != nil {
 		return nil, err
 	}
-	if _, err := t.rejectRuntimeConfigUpdateRaces(ctx, sessionID, 0); err != nil {
-		return nil, err
+	if update.RuntimeAgentConfig != nil {
+		if err := t.rejectRunningSession(ctx, sessionID); err != nil {
+			return nil, err
+		}
 	}
 	runtimeAgentConfig := cloneRuntimeAgentConfigPointer(current.RuntimeAgentConfig)
 	runtimeConfigChanged := false
@@ -755,7 +749,7 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 		return nil, &NotFoundError{Message: "session not found"}
 	}
 	if runtimeConfigChanged {
-		if err := t.enqueueRuntimeConfigUpdate(ctx, sessionID, nextConfigGeneration, updatedAt); err != nil {
+		if err := t.notifyDelivery(ctx); err != nil {
 			return nil, err
 		}
 	}
@@ -767,108 +761,32 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 	return t.loadSession(ctx, sessionID)
 }
 
-func (t *postgresqlTransaction) rejectRuntimeConfigUpdateRaces(ctx context.Context, sessionID string, unchangedGeneration int64) (bool, error) {
-	unchangedDelivery := ""
-	if unchangedGeneration > 0 {
-		unchangedDelivery = queue.FormatRuntimeConfigUpdateDedupeKey(t.workspaceID, sessionID, fmt.Sprintf("%d", unchangedGeneration))
-	}
-	var activeJobKind, activeDedupeKey sql.NullString
-	var otherActiveJobs bool
+func (t *postgresqlTransaction) rejectRunningSession(ctx context.Context, sessionID string) error {
+	var status string
 	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT kind, dedupe_key, count(*) OVER () > 1
-		   FROM queue_jobs
-		  WHERE workspace_id = $1
-		    AND partition_key = $2
-		    AND kind IN ('runtime_input', 'runtime_config_update', 'cleanup_session')
-		    AND status IN ('pending', 'leased')
-		    AND NOT (kind = 'runtime_input' AND dedupe_key LIKE ANY($3))
-		  ORDER BY (kind = 'runtime_config_update' AND dedupe_key = $4), queue_partition_sequence ASC
-		  LIMIT 1`,
-		string(t.workspaceID),
-		queue.FormatSessionPartitionKey(t.workspaceID, sessionID),
-		nonStartingInputDedupePatterns(t.workspaceID, sessionID),
-		unchangedDelivery,
-	).Scan(&activeJobKind, &activeDedupeKey, &otherActiveJobs); err != nil && !dbconnect.IsNoRows(err) {
-		return false, err
-	}
-	deliveringUnchanged := unchangedDelivery != "" && !otherActiveJobs &&
-		activeJobKind.String == queue.KindRuntimeConfigUpdate && activeDedupeKey.String == unchangedDelivery
-	if activeJobKind.Valid && !deliveringUnchanged {
-		switch activeJobKind.String {
-		case queue.KindRuntimeInput:
-			return false, &ConflictError{Message: "session has pending runtime input", InvalidRequest: true}
-		case queue.KindRuntimeConfigUpdate:
-			return false, &ConflictError{Message: "session has pending runtime config update", InvalidRequest: true}
-		case queue.KindCleanupSession:
-			return false, &ConflictError{Message: "session cleanup is in progress", InvalidRequest: true}
-		default:
-			return false, &ConflictError{Message: "session has conflicting runtime work", InvalidRequest: true}
-		}
-	}
-	var inboxExists bool
-	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT EXISTS (
-			SELECT 1
-			  FROM session_runtime_inbox
-			 WHERE workspace_id = $1
-			   AND session_id = $2
-			   AND status IN ('accepted', 'delivering', 'parked')
-			   AND input_kind <> ALL($3)
-		)`,
-		string(t.workspaceID),
-		sessionID,
-		queue.NonStartingRuntimeInputKinds(),
-	).Scan(&inboxExists); err != nil {
-		return false, err
-	}
-	if inboxExists {
-		return false, &ConflictError{Message: "session has pending runtime input", InvalidRequest: true}
-	}
-	var runtimeStatus string
-	var cleanupClaimedAt sql.NullTime
-	var cleanupJobID sql.NullString
-	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT status, cleanup_claimed_at, cleanup_job_id
+		`SELECT status
 		   FROM session_runtime_status
 		  WHERE workspace_id = $1 AND session_id = $2
 		  FOR UPDATE`,
 		string(t.workspaceID),
 		sessionID,
-	).Scan(&runtimeStatus, &cleanupClaimedAt, &cleanupJobID); dbconnect.IsNoRows(err) {
-		return false, &ConflictError{Message: "session runtime status is unavailable", InvalidRequest: true}
+	).Scan(&status); dbconnect.IsNoRows(err) {
+		return errors.New("session: session_runtime_status invariant missing")
 	} else if err != nil {
-		return false, err
+		return err
 	}
-	if runtimeStatus == "running" {
-		return false, &ConflictError{Message: "session must be idle for runtime config update", InvalidRequest: true}
+	if status == "running" {
+		return &ConflictError{Message: "session must not be running", InvalidRequest: true}
 	}
-	if cleanupClaimedAt.Valid || cleanupJobID.Valid {
-		return false, &ConflictError{Message: "session cleanup is in progress", InvalidRequest: true}
-	}
-	return deliveringUnchanged, nil
+	return nil
 }
 
-func (t *postgresqlTransaction) enqueueRuntimeConfigUpdate(ctx context.Context, sessionID string, configGeneration int64, now time.Time) error {
-	configGenerationToken := fmt.Sprintf("%d", configGeneration)
-	payloadMap := map[string]any{
-		"workspace_id":      string(t.workspaceID),
-		"session_id":        sessionID,
-		"config_generation": configGeneration,
-	}
-	payload, err := json.Marshal(payloadMap)
+func (t *postgresqlTransaction) notifyDelivery(ctx context.Context) error {
+	rawTx, err := t.rawDBTx()
 	if err != nil {
 		return err
 	}
-	_, err = queue.EnqueueTx(ctx, t.tx, queue.EnqueueRequest{
-		WorkspaceID:    t.workspaceID,
-		Kind:           queue.KindRuntimeConfigUpdate,
-		PartitionKey:   queue.FormatSessionPartitionKey(t.workspaceID, sessionID),
-		DedupeKey:      queue.FormatRuntimeConfigUpdateDedupeKey(t.workspaceID, sessionID, configGenerationToken),
-		PayloadVersion: 2,
-		PayloadJSON:    payload,
-		Now:            now,
-	})
-	return err
+	return dbnotify.NotifyDeliveryTx(ctx, rawTx)
 }
 
 func (t *postgresqlTransaction) InsertSessionProviderAuth(ctx context.Context, selector SessionProviderAuthAdmission) error {
@@ -1113,64 +1031,14 @@ func (t *postgresqlTransaction) DeleteSession(ctx context.Context, sessionID str
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return &NotFoundError{Message: "session not found"}
 	}
-	return t.enqueueSessionDeleteCleanup(ctx, sessionID, deleteCleanupID, timestamp)
+	return t.notifyDelivery(ctx)
 }
 
 func cancelSessionRuntimeCustodyForDelete(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, now time.Time) error {
-	rows, err := tx.Query(ctx,
-		`SELECT id
-		   FROM queue_jobs
-		  WHERE workspace_id = $1
-		    AND causal_session_id = $2
-		    AND kind IN ($3, $4, $5, $6)
-		    AND status IN ('pending', 'leased')
-		  ORDER BY id
-		  FOR UPDATE`,
-		string(workspaceID), sessionID,
-		queue.KindRuntimeInput, queue.KindRuntimeRecovery, queue.KindRuntimeConfigUpdate, queue.KindCleanupSession,
-	)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var jobID string
-		if err := rows.Scan(&jobID); err != nil {
-			return errors.Join(err, rows.Close())
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return errors.Join(err, rows.Close())
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := queue.CancelSessionRuntimeJobsTx(ctx, tx, workspaceID, sessionID, now); err != nil {
+	if err := runtimecontrol.ClearSessionOwedRecoveriesTx(ctx, tx, string(workspaceID), sessionID, now); err != nil {
 		return err
 	}
 	return runtimecontrol.CancelDeletedSessionInputsTx(ctx, tx, string(workspaceID), sessionID, now)
-}
-
-func (t *postgresqlTransaction) enqueueSessionDeleteCleanup(ctx context.Context, sessionID string, deleteCleanupID string, timestamp time.Time) error {
-	payload, err := json.Marshal(map[string]string{
-		"workspace_id":      string(t.workspaceID),
-		"session_id":        sessionID,
-		"delete_cleanup_id": deleteCleanupID,
-	})
-	if err != nil {
-		return err
-	}
-	now := timestamp
-	_, err = queue.EnqueueTx(ctx, t.tx, queue.EnqueueRequest{
-		WorkspaceID:    t.workspaceID,
-		Kind:           queue.KindSessionDeleteCleanup,
-		PartitionKey:   queue.FormatSessionPartitionKey(t.workspaceID, sessionID),
-		DedupeKey:      queue.FormatSessionDeleteCleanupDedupeKey(t.workspaceID, sessionID, deleteCleanupID),
-		PayloadVersion: 1,
-		PayloadJSON:    payload,
-		MaxAttempts:    0,
-		Now:            now,
-	})
-	return err
 }
 
 func (t *postgresqlTransaction) appendSessionDeletedEvent(ctx context.Context, sessionID string, timestamp time.Time) error {
@@ -1346,9 +1214,6 @@ func (t *postgresqlTransaction) ArchiveThread(ctx context.Context, sessionID str
 	if thread.Status == ThreadStatusRunning || thread.Status == ThreadStatusRescheduling {
 		return nil, &ConflictError{Message: "running or rescheduling session threads cannot be archived", InvalidRequest: true}
 	}
-	if err := t.rejectActiveThreadRuntimeInput(ctx, sessionID, threadID); err != nil {
-		return nil, err
-	}
 	if err := t.rejectUnprocessedThreadInput(ctx, sessionID, threadID); err != nil {
 		return nil, err
 	}
@@ -1375,7 +1240,8 @@ func (t *postgresqlTransaction) rejectUnprocessedThreadInput(ctx context.Context
 			   AND input.session_id = $2
 			   AND input.session_thread_id = $3
 			   AND input.status IN ('queued', 'delivering', 'accepted')
-			   AND input.input_kind IN ('messages', 'interrupt_control', 'tool_confirmation')
+			   AND input.input_kind <> ALL($4)
+			   AND (input.status <> 'queued' OR input.input_kind IN ('messages', 'interrupt_control', 'tool_confirmation'))
 			   AND (
 			     input.input_kind <> 'messages'
 			     OR NOT EXISTS (
@@ -1389,12 +1255,12 @@ func (t *postgresqlTransaction) rejectUnprocessedThreadInput(ctx context.Context
 			     )
 			   )
 		)`,
-		string(t.workspaceID), sessionID, threadID,
+		string(t.workspaceID), sessionID, threadID, runtimeinput.NonStartingKinds(),
 	).Scan(&exists); err != nil {
 		return err
 	}
 	if exists {
-		return &ConflictError{Message: "session thread has unprocessed runtime input", InvalidRequest: true}
+		return &ConflictError{Message: "session threads with unprocessed input cannot be archived", InvalidRequest: true}
 	}
 	return nil
 }
@@ -1416,7 +1282,7 @@ func (t *postgresqlTransaction) rejectActivePrimaryThreadArchive(ctx context.Con
 		return err
 	}
 	if threadID == mainThreadID && runtimeStatus != "idle" {
-		return &ConflictError{Message: "primary session thread can only be archived while runtime is idle", InvalidRequest: true}
+		return &ConflictError{Message: "the primary session thread cannot be archived while the session is running", InvalidRequest: true}
 	}
 	return nil
 }
@@ -1433,56 +1299,6 @@ func (t *postgresqlTransaction) lockPublicThreadForArchive(ctx context.Context, 
 		string(t.workspaceID), sessionID, threadID,
 	)
 	return scanThreadRow(row, t.workspaceID)
-}
-
-func (t *postgresqlTransaction) rejectActiveThreadRuntimeInput(ctx context.Context, sessionID string, threadID string) error {
-	var exists bool
-	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT EXISTS (
-			SELECT 1
-			  FROM session_runtime_inbox
-			 WHERE workspace_id = $1
-			   AND session_id = $2
-			   AND session_thread_id = $3
-			   AND status IN ('delivering', 'accepted')
-			   AND input_kind <> ALL($4)
-		)`,
-		string(t.workspaceID), sessionID, threadID, queue.NonStartingRuntimeInputKinds(),
-	).Scan(&exists); err != nil {
-		return err
-	}
-	if exists {
-		return &ConflictError{Message: "session thread has active runtime input", InvalidRequest: true}
-	}
-	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT EXISTS (
-			SELECT 1
-			  FROM queue_jobs
-			 WHERE workspace_id = $1
-			   AND kind = 'runtime_input'
-			   AND status IN ('pending', 'leased')
-			   AND payload_json::jsonb ->> 'session_id' = $2
-			   AND payload_json::jsonb ->> 'session_thread_id' = $3
-			   AND NOT dedupe_key LIKE ANY($4)
-		)`,
-		string(t.workspaceID), sessionID, threadID, nonStartingInputDedupePatterns(t.workspaceID, sessionID),
-	).Scan(&exists); err != nil {
-		return err
-	}
-	if exists {
-		return &ConflictError{Message: "session thread has active runtime input", InvalidRequest: true}
-	}
-	return nil
-}
-
-func nonStartingInputDedupePatterns(ws workspace.ID, sessionID string) []string {
-	kinds := queue.NonStartingRuntimeInputKinds()
-	patterns := make([]string, 0, len(kinds))
-	escape := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	for _, kind := range kinds {
-		patterns = append(patterns, escape.Replace(queue.FormatRuntimeInputDedupeKey(ws, sessionID, kind+":"))+"%")
-	}
-	return patterns
 }
 
 func (t *postgresqlTransaction) rejectUnresolvedThreadWait(ctx context.Context, sessionID string, threadID string) error {

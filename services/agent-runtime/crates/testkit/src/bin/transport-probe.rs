@@ -29,8 +29,8 @@ use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
 use tetral_runtime_ports::session_event_writer::BridgeSessionEventWriter;
 use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::internal_channel;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_server::SERVICE;
 use tetral_runtime_server::config::{bridge_method_policies, settings};
@@ -437,7 +437,7 @@ impl Probe {
                 reply(
                     &self.output,
                     &id,
-                    json!({"address": address, "job_runner_token": self.keys.token("job-runner")}),
+                    json!({"address": address, "agent_controller_token": self.keys.token("agent-controller")}),
                 );
             }
             "ready" => {
@@ -505,7 +505,7 @@ impl Probe {
                 reply(
                     &self.output,
                     &id,
-                    json!({"address": address, "job_runner_token": self.keys.token("job-runner")}),
+                    json!({"address": address, "agent_controller_token": self.keys.token("agent-controller")}),
                 );
             }
             "exit" => return false,

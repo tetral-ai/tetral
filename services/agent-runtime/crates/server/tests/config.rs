@@ -15,7 +15,7 @@ fn environment(overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
         ("TETRAL_SERVICE_VERSION", "test"),
         ("TETRAL_ROLE_TOKEN", "a-role-token"),
         ("TETRAL_ROLE_PUBLIC_KEY", "a-role-public-key"),
-        ("TETRAL_BRIDGE_API_GRPC_ADDR", "127.0.0.1:19091"),
+        ("TETRAL_AGENT_CONTROLLER_GRPC_ADDR", "127.0.0.1:19091"),
         ("TETRAL_GATEWAY_GRPC_ADDR", "127.0.0.1:19092"),
     ]
     .into_iter()

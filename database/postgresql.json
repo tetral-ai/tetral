@@ -17,11 +17,9 @@
     "session_runtime_inbox",
     "session_runtime_status",
     "session_runtime_bindings",
-    "session_bridge_operations",
+    "session_runtime_operations",
     "session_runtime_tool_results",
     "session_provider_auth",
-    "queue_partition_counters",
-    "queue_jobs",
     "agents",
     "agent_versions",
     "vaults",
@@ -73,23 +71,9 @@
     "runtime_process_liveness",
     "auth_federation_rules",
     "auth_identities",
-    "cleanup_schedule_cursor"
+    "agent_controller_incarnation"
   ],
   "special_policies": [
-    {
-      "table": "queue_jobs",
-      "name": "queue_maintenance",
-      "command": "ALL",
-      "using": "(current_setting('tetral.queue_maintenance'::text, true) = 'true'::text)",
-      "check": "(current_setting('tetral.queue_maintenance'::text, true) = 'true'::text)"
-    },
-    {
-      "table": "queue_partition_counters",
-      "name": "queue_maintenance",
-      "command": "ALL",
-      "using": "(current_setting('tetral.queue_maintenance'::text, true) = 'true'::text)",
-      "check": "(current_setting('tetral.queue_maintenance'::text, true) = 'true'::text)"
-    },
     {
       "table": "session_attachments",
       "name": "attachment_gc_select",
@@ -294,24 +278,38 @@
       "check": ""
     },
     {
-      "table": "queue_jobs",
-      "name": "retention_maintenance_select",
+      "table": "session_runtime_inbox",
+      "name": "delivery_discovery",
       "command": "SELECT",
-      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
+      "using": "(current_setting('tetral.delivery_discovery'::text, true) = 'true'::text)",
       "check": ""
     },
     {
-      "table": "queue_jobs",
-      "name": "retention_maintenance_update",
-      "command": "UPDATE",
-      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
-      "check": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)"
+      "table": "session_threads",
+      "name": "delivery_discovery",
+      "command": "SELECT",
+      "using": "(current_setting('tetral.delivery_discovery'::text, true) = 'true'::text)",
+      "check": ""
     },
     {
-      "table": "queue_jobs",
-      "name": "retention_maintenance_delete",
-      "command": "DELETE",
-      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
+      "table": "session_runtime_bindings",
+      "name": "delivery_discovery",
+      "command": "SELECT",
+      "using": "(current_setting('tetral.delivery_discovery'::text, true) = 'true'::text)",
+      "check": ""
+    },
+    {
+      "table": "sessions",
+      "name": "delivery_discovery",
+      "command": "SELECT",
+      "using": "(current_setting('tetral.delivery_discovery'::text, true) = 'true'::text)",
+      "check": ""
+    },
+    {
+      "table": "session_machine_messages",
+      "name": "delivery_discovery",
+      "command": "SELECT",
+      "using": "(current_setting('tetral.delivery_discovery'::text, true) = 'true'::text)",
       "check": ""
     }
   ]

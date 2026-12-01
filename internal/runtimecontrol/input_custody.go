@@ -4,12 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/queue"
-	"github.com/tetral-ai/tetral/internal/workspace"
+	"github.com/tetral-ai/tetral/internal/dbnotify"
+	"github.com/tetral-ai/tetral/internal/runtimeinput"
 )
 
 type AcceptedRuntimeInput struct {
@@ -21,8 +20,6 @@ type AcceptedRuntimeInput struct {
 	SequenceFrom    sql.NullInt64
 	SequenceTo      sql.NullInt64
 	RejectionReason sql.NullString
-	QueueJobID      sql.NullString
-	QueueStatus     sql.NullString
 	RunID           sql.NullString
 }
 
@@ -50,7 +47,7 @@ func CancelInterruptedAcceptedInputsTx(ctx context.Context, tx *dbconnect.Tx, wo
 	if err != nil {
 		return nil, err
 	}
-	var cancelledInputIDs, eventIDs []string
+	var eventIDs []string
 	for rows.Next() {
 		var runtimeInputID, eventIDsJSON string
 		var rowEventIDs []string
@@ -62,7 +59,6 @@ func CancelInterruptedAcceptedInputsTx(ctx context.Context, tx *dbconnect.Tx, wo
 			_ = rows.Close()
 			return nil, err
 		}
-		cancelledInputIDs = append(cancelledInputIDs, runtimeInputID)
 		eventIDs = append(eventIDs, rowEventIDs...)
 	}
 	if err := rows.Err(); err != nil {
@@ -70,9 +66,6 @@ func CancelInterruptedAcceptedInputsTx(ctx context.Context, tx *dbconnect.Tx, wo
 		return nil, err
 	}
 	_ = rows.Close()
-	if err := queue.CancelPendingRuntimeInputJobsTx(ctx, tx, workspaceID, sessionID, cancelledInputIDs, now); err != nil {
-		return nil, err
-	}
 	if err := MarkEventsProcessedTx(ctx, tx, workspaceID, sessionID, eventIDs, now); err != nil {
 		return nil, err
 	}
@@ -122,10 +115,6 @@ func HandBackQuiescedRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, work
 	return handBackRuntimeInputsTx(ctx, tx, workspaceID, sessionID, binding, now, handBackQuiesced)
 }
 
-func HandBackCleanedRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, binding Binding, now time.Time) (int, error) {
-	return handBackRuntimeInputsTx(ctx, tx, workspaceID, sessionID, binding, now, handBackCleanup)
-}
-
 type handBackMode int
 
 const (
@@ -144,21 +133,8 @@ func handBackRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 		        inbox.sequence_from,
 		        inbox.sequence_to,
 		        inbox.rejection_reason_code,
-		        active.id,
-		        active.status,
 		        inbox.run_id
 		   FROM session_runtime_inbox inbox
-		   LEFT JOIN LATERAL (
-		       SELECT job.id, job.status
-		         FROM queue_jobs job
-		        WHERE job.workspace_id = inbox.workspace_id
-		          AND job.kind = 'runtime_input'
-		          AND job.dedupe_key = 'runtime_input:' || inbox.workspace_id || ':' || inbox.session_id || ':' || inbox.runtime_input_id
-		          AND job.status IN ('pending', 'leased')
-		        ORDER BY job.created_at, job.id
-		        LIMIT 1
-		        FOR UPDATE OF job
-		   ) active ON true
 		  WHERE inbox.workspace_id = $1
 		    AND inbox.session_id = $2
 		    AND inbox.status IN ('delivering', 'accepted')
@@ -190,8 +166,6 @@ func handBackRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 			&input.SequenceFrom,
 			&input.SequenceTo,
 			&input.RejectionReason,
-			&input.QueueJobID,
-			&input.QueueStatus,
 			&input.RunID,
 		); err != nil {
 			return 0, err
@@ -207,34 +181,12 @@ func handBackRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 		if input.InputKind == "" {
 			return 0, PreparationError{Kind: "runtime_inbox_invariant", Message: "runtime inbox input kind is missing", Retryable: false}
 		}
-		if input.InboxStatus == "delivering" && !input.QueueJobID.Valid && !input.RunID.Valid {
-			return 0, PreparationError{Kind: "runtime_inbox_invariant", Message: "delivering runtime input has no active queue custody", Retryable: false}
-		}
 		if input.InboxStatus != "accepted" && input.InboxStatus != "delivering" {
 			continue
 		}
 		if input.InboxStatus == "accepted" &&
-			(mode == handBackCleanup || (mode == handBackQuiesced && queue.IsNonStartingRuntimeInputKind(input.InputKind))) {
+			(mode == handBackCleanup || (mode == handBackQuiesced && runtimeinput.IsNonStarting(input.InputKind))) {
 			continue
-		}
-		if input.QueueJobID.Valid {
-			if input.InboxStatus == "delivering" && mode == handBackLoss && input.InputKind != "interrupt_control" && input.InputKind != "agent_mail" {
-				if err := queue.MakePendingJobAvailableTx(ctx, tx, workspaceID, input.QueueJobID.String, now); err != nil {
-					return 0, err
-				}
-			} else if input.InboxStatus == "delivering" || input.QueueStatus.String == queue.StatusLeased {
-				if err := queue.ReturnJobToPendingTx(ctx, tx, workspaceID, input.QueueJobID.String, now); err != nil {
-					return 0, err
-				}
-			}
-		} else {
-			request, err := RuntimeInputEnqueueRequest(workspaceID, sessionID, input, now)
-			if err != nil {
-				return 0, err
-			}
-			if _, err := queue.EnqueueTx(ctx, tx, request); err != nil {
-				return 0, err
-			}
 		}
 		if _, _, err := requeueInputUnboundTx(ctx, tx, unboundRequeue{WorkspaceID: workspaceID, SessionID: sessionID, RuntimeInputID: input.RuntimeInputID,
 			From: []string{"delivering", "accepted"}, Binding: &binding, Now: now}); err != nil {
@@ -242,77 +194,41 @@ func handBackRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 		}
 		handedOff++
 	}
+	if handedOff > 0 {
+		if err := dbnotify.NotifyDeliveryTx(ctx, tx); err != nil {
+			return 0, err
+		}
+	}
 	return handedOff, nil
 }
 
-func RuntimeInputEnqueueRequest(
-	workspaceID string,
-	sessionID string,
-	input AcceptedRuntimeInput,
-	now time.Time,
-) (queue.EnqueueRequest, error) {
-	ws := workspace.ID(workspaceID)
-	if input.InputKind == "task_notification" {
-		taskID := strings.TrimPrefix(input.RuntimeInputID, "task_notification:")
-		if taskID == "" || taskID == input.RuntimeInputID {
-			return queue.EnqueueRequest{}, PreparationError{Kind: "runtime_inbox_invariant", Message: "task notification runtime input identity is invalid", Retryable: false}
-		}
-		return queue.NewTaskNotificationRuntimeInputEnqueueRequest(ws, sessionID, input.SessionThreadID, taskID, now)
-	}
-	if input.InputKind == "agent_mail" {
-		deliveryID := strings.TrimPrefix(input.RuntimeInputID, "agent_mail:")
-		if deliveryID == "" || deliveryID == input.RuntimeInputID {
-			return queue.EnqueueRequest{}, PreparationError{Kind: "runtime_inbox_invariant", Message: "agent mail runtime input identity is invalid", Retryable: false}
-		}
-		request, _, err := AgentMailWakeEnqueueRequest(workspaceID, sessionID, input.SessionThreadID, deliveryID, now)
-		return request, err
-	}
-	payloadJSON, err := runtimeInputQueuePayloadJSON(workspaceID, sessionID, input)
+func CancelInterruptFencedMessagesTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID, interruptRuntimeInputID string, now time.Time) ([]string, error) {
+	var eventIDsJSON string
+	err := tx.QueryRow(ctx,
+		`WITH fence AS (
+		   SELECT accept_order FROM session_runtime_inbox
+		    WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND runtime_input_id = $4
+		      AND input_kind = 'interrupt_control'
+		 ), cancelled AS (
+		   UPDATE session_runtime_inbox inbox
+		      SET status = 'cancelled', delivery_call_id = NULL, updated_at = $5
+		    WHERE inbox.workspace_id = $1 AND inbox.session_id = $2 AND inbox.session_thread_id = $3
+		      AND inbox.input_kind IN ('messages', 'rejection', 'tool_confirmation')
+		      AND inbox.status IN ('queued', 'delivering')
+		      AND inbox.run_id IS NULL
+		      AND inbox.accept_order < (SELECT accept_order FROM fence)
+		  RETURNING inbox.event_ids_json
+		 )
+		 SELECT COALESCE(jsonb_agg(event_id), '[]'::jsonb)::text
+		   FROM cancelled, LATERAL jsonb_array_elements_text(cancelled.event_ids_json::jsonb) AS event_id`,
+		workspaceID, sessionID, threadID, interruptRuntimeInputID, now,
+	).Scan(&eventIDsJSON)
 	if err != nil {
-		return queue.EnqueueRequest{}, err
-	}
-	return queue.EnqueueRequest{
-		WorkspaceID:    ws,
-		Kind:           queue.KindRuntimeInput,
-		PartitionKey:   queue.FormatSessionPartitionKey(ws, sessionID),
-		DedupeKey:      queue.FormatRuntimeInputDedupeKey(ws, sessionID, input.RuntimeInputID),
-		PayloadVersion: 1,
-		PayloadJSON:    payloadJSON,
-		Priority:       runtimeInputPriority(input.InputKind),
-		Now:            now,
-	}, nil
-}
-
-func runtimeInputQueuePayloadJSON(
-	workspaceID string,
-	sessionID string,
-	input AcceptedRuntimeInput,
-) ([]byte, error) {
-	if queue.IsNonStartingRuntimeInputKind(input.InputKind) {
-		return nonStartingInputQueuePayloadJSON(workspaceID, sessionID, input.SessionThreadID, input.RuntimeInputID, input.InputKind)
-	}
-	if !input.SequenceFrom.Valid || !input.SequenceTo.Valid || input.SequenceFrom.Int64 <= 0 || input.SequenceTo.Int64 < input.SequenceFrom.Int64 {
-		return nil, PreparationError{Kind: "runtime_inbox_invariant", Message: "runtime input has an invalid sequence range", Retryable: false}
+		return nil, err
 	}
 	var eventIDs []string
-	if err := json.Unmarshal([]byte(input.EventIDsJSON), &eventIDs); err != nil || len(eventIDs) == 0 {
-		return nil, PreparationError{Kind: "runtime_inbox_invariant", Message: "runtime input has invalid event identities", Retryable: false}
+	if err := json.Unmarshal([]byte(eventIDsJSON), &eventIDs); err != nil {
+		return nil, err
 	}
-	return json.Marshal(InputQueuePayload{
-		WorkspaceID:     workspaceID,
-		SessionID:       sessionID,
-		SessionThreadID: input.SessionThreadID,
-		RuntimeInputID:  input.RuntimeInputID,
-		EventIDs:        eventIDs,
-		SequenceFrom:    input.SequenceFrom.Int64,
-		SequenceTo:      input.SequenceTo.Int64,
-		InputKind:       input.InputKind,
-	})
-}
-
-func runtimeInputPriority(inputKind string) int {
-	if inputKind == "interrupt_control" {
-		return 100
-	}
-	return 0
+	return eventIDs, nil
 }

@@ -165,7 +165,7 @@ func TestEngineChainK11ACrossingOperationLeavesOrdinaryReadsInTheirWorkspace(t *
 		if _, err := c.admin.Exec(`INSERT INTO session_runtime_status (workspace_id, session_id, status, binding_id, binding_generation, cleanup_after, created_at, updated_at)
 			VALUES ($1, $2, 'idle', 'bind_crossing', 1, clock_timestamp() - interval '1 hour', clock_timestamp(), clock_timestamp())
 			ON CONFLICT (workspace_id, session_id) DO UPDATE SET status='idle', binding_id='bind_crossing', binding_generation=1,
-			  cleanup_job_id=NULL, cleanup_after=clock_timestamp() - interval '1 hour'`, workspace, session); err != nil {
+			  cleanup_after=clock_timestamp() - interval '1 hour'`, workspace, session); err != nil {
 			t.Fatal(err)
 		}
 	}

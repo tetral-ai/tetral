@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
 
 use crate::bridge_policy::EncodedBytes;
 use crate::ids::{EventId, RuntimeInputId};

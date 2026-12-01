@@ -12,10 +12,11 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/childcontrol"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/eventwire"
 	"github.com/tetral-ai/tetral/internal/imagestore"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/runtimeinput"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -25,7 +26,6 @@ type PostgreSQLSessionEventStore struct {
 	client                  *dbconnect.Client
 	blobs                   blob.BlobStore
 	beforeIdempotencyInsert func() error
-	beforeQueueJobInsert    func() error
 }
 
 type StoreOption func(*PostgreSQLSessionEventStore)
@@ -269,13 +269,11 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 				return err
 			}
 		}
-		if err := s.enqueueRuntimeInputJobs(ctx, tx, workspaceID, sessionID, appended, settings.now); err != nil {
+		if err := s.insertRuntimeInputs(ctx, tx, workspaceID, sessionID, appended, settings.now); err != nil {
 			return err
 		}
-		if !runtimeStatus.cleanupClaimed {
-			if err := clearStaleCleanupMarkers(ctx, tx, workspaceID, sessionID, settings.now); err != nil {
-				return err
-			}
+		if err := restartIdleClock(ctx, tx, workspaceID, sessionID, settings.now); err != nil {
+			return err
 		}
 		outcome = &appendOutcome{events: appended, admitted: admitted}
 		return nil
@@ -286,8 +284,8 @@ func (s *PostgreSQLSessionEventStore) AppendClientEvents(ctx context.Context, wo
 	return outcome, nil
 }
 
-func (s *PostgreSQLSessionEventStore) enqueueRuntimeInputJobs(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, events []*Event, now time.Time) error {
-	jobIndex := 0
+func (s *PostgreSQLSessionEventStore) insertRuntimeInputs(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, events []*Event, now time.Time) error {
+	inserted := false
 	for _, segment := range runtimeInputSegments(events) {
 		if len(segment.events) == 0 {
 			continue
@@ -304,20 +302,6 @@ func (s *PostgreSQLSessionEventStore) enqueueRuntimeInputJobs(ctx context.Contex
 			eventIDs := make([]string, 0, len(chunk))
 			for _, event := range chunk {
 				eventIDs = append(eventIDs, event.ID)
-			}
-			payload := runtimeInputQueuePayload{
-				WorkspaceID:     string(workspaceID),
-				SessionID:       sessionID,
-				SessionThreadID: chunk[0].ThreadID,
-				RuntimeInputID:  runtimeInputID,
-				EventIDs:        eventIDs,
-				SequenceFrom:    chunk[0].Sequence,
-				SequenceTo:      chunk[len(chunk)-1].Sequence,
-				InputKind:       segment.inputKind,
-			}
-			payloadJSON, err := json.Marshal(payload)
-			if err != nil {
-				return err
 			}
 			eventIDsJSON, err := json.Marshal(eventIDs)
 			if err != nil {
@@ -338,29 +322,13 @@ func (s *PostgreSQLSessionEventStore) enqueueRuntimeInputJobs(ctx context.Contex
 			}); err != nil {
 				return err
 			}
-			if s.beforeQueueJobInsert != nil {
-				if err := s.beforeQueueJobInsert(); err != nil {
-					return err
-				}
-			}
-			jobIndex++
-			chunkTime := now.Add(time.Duration(jobIndex) * time.Microsecond)
-			if _, err := queue.EnqueueTx(ctx, tx, queue.EnqueueRequest{
-				WorkspaceID:    workspaceID,
-				Kind:           queue.KindRuntimeInput,
-				PartitionKey:   runtimeInputPartitionKey(workspaceID, sessionID),
-				DedupeKey:      runtimeInputDedupeKey(workspaceID, sessionID, runtimeInputID),
-				PayloadVersion: 1,
-				PayloadJSON:    payloadJSON,
-				Priority:       runtimeInputPriority(segment.inputKind),
-				AvailableAt:    chunkTime,
-				Now:            chunkTime,
-			}); err != nil {
-				return err
-			}
+			inserted = true
 		}
 	}
-	return nil
+	if !inserted {
+		return nil
+	}
+	return dbnotify.NotifyDeliveryTx(ctx, tx)
 }
 
 func resolveEventTargetThreadIDs(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, admission sessionAdmissionState, event preparedEvent, now time.Time) ([]string, error) {
@@ -500,17 +468,6 @@ func resolvePendingToolConfirmationTarget(ctx context.Context, tx *dbconnect.Tx,
 	return sessionThreadID, nil
 }
 
-type runtimeInputQueuePayload struct {
-	WorkspaceID     string   `json:"workspace_id"`
-	SessionID       string   `json:"session_id"`
-	SessionThreadID string   `json:"session_thread_id"`
-	RuntimeInputID  string   `json:"runtime_input_id"`
-	EventIDs        []string `json:"event_ids"`
-	SequenceFrom    int64    `json:"sequence_from"`
-	SequenceTo      int64    `json:"sequence_to"`
-	InputKind       string   `json:"input_kind"`
-}
-
 type runtimeInputSegment struct {
 	inputKind string
 	events    []*Event
@@ -518,7 +475,7 @@ type runtimeInputSegment struct {
 
 func runtimeInputRowEnds(workspaceID workspace.ID, sessionID string, segment runtimeInputSegment) ([]int, error) {
 	if segment.inputKind != RuntimeInputKindMessages {
-		return runtimecontrol.CountRowEnds(len(segment.events), queue.MaxRuntimeInputEventRefsPerJob), nil
+		return runtimecontrol.CountRowEnds(len(segment.events), runtimeinput.MaxEventRefs), nil
 	}
 	items := make([]json.RawMessage, 0, len(segment.events))
 	sequences := make([]int64, 0, len(segment.events))
@@ -526,7 +483,7 @@ func runtimeInputRowEnds(workspaceID workspace.ID, sessionID string, segment run
 		items = append(items, event.Payload)
 		sequences = append(sequences, event.Sequence)
 	}
-	return runtimecontrol.MessageRowEnds(string(workspaceID), sessionID, segment.events[0].ThreadID, items, sequences, queue.MaxRuntimeInputEventRefsPerJob)
+	return runtimecontrol.MessageRowEnds(string(workspaceID), sessionID, segment.events[0].ThreadID, items, sequences, runtimeinput.MaxEventRefs)
 }
 
 func runtimeInputSegments(events []*Event) []runtimeInputSegment {
@@ -564,21 +521,6 @@ func runtimeInputKindForEventType(eventType string) string {
 	default:
 		return ""
 	}
-}
-
-func runtimeInputPriority(inputKind string) int {
-	if inputKind == RuntimeInputKindInterruptControl {
-		return 100
-	}
-	return 0
-}
-
-func runtimeInputPartitionKey(workspaceID workspace.ID, sessionID string) string {
-	return RuntimeInputPartitionKey(workspaceID, sessionID)
-}
-
-func runtimeInputDedupeKey(workspaceID workspace.ID, sessionID string, runtimeInputID string) string {
-	return RuntimeInputDedupeKey(workspaceID, sessionID, runtimeInputID)
 }
 
 func publicEventSessionVisible(eventType string, sessionThreadID string, mainThreadID string) bool {
@@ -808,40 +750,31 @@ func lockOpenSession(ctx context.Context, tx *dbconnect.Tx, workspaceID workspac
 }
 
 type sessionRuntimeStatusAdmissionState struct {
-	cleanupClaimed bool
-	status         string
+	status string
 }
 
 func lockSessionRuntimeStatus(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string) (sessionRuntimeStatusAdmissionState, error) {
-	row := tx.QueryRow(ctx,
-		`SELECT status, cleanup_claimed_at
+	var state sessionRuntimeStatusAdmissionState
+	if err := tx.QueryRow(ctx,
+		`SELECT status
 		   FROM session_runtime_status
 		  WHERE workspace_id = $1 AND session_id = $2
 		  FOR UPDATE`,
 		string(workspaceID),
 		sessionID,
-	)
-	var state sessionRuntimeStatusAdmissionState
-	var cleanupClaimedAt sql.NullTime
-	if err := row.Scan(&state.status, &cleanupClaimedAt); dbconnect.IsNoRows(err) {
+	).Scan(&state.status); dbconnect.IsNoRows(err) {
 		return sessionRuntimeStatusAdmissionState{}, errors.New("sessionevent: session_runtime_status invariant missing")
 	} else if err != nil {
 		return sessionRuntimeStatusAdmissionState{}, err
 	}
-	state.cleanupClaimed = cleanupClaimedAt.Valid
 	return state, nil
 }
 
-func clearStaleCleanupMarkers(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, now time.Time) error {
+func restartIdleClock(ctx context.Context, tx *dbconnect.Tx, workspaceID workspace.ID, sessionID string, now time.Time) error {
 	_, err := tx.Exec(ctx,
 		`UPDATE session_runtime_status
-		    SET cleanup_after = NULL,
-		        cleanup_enqueued_at = NULL,
-		        cleanup_job_id = NULL,
-		        updated_at = $3
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND cleanup_claimed_at IS NULL`,
+		    SET cleanup_after = NULL, updated_at = $3
+		  WHERE workspace_id = $1 AND session_id = $2 AND cleanup_after IS NOT NULL`,
 		string(workspaceID),
 		sessionID,
 		now,

@@ -16,7 +16,7 @@ const (
 	EnvProcessFreshness           = "TETRAL_RUNTIME_PROCESS_FRESHNESS_MS"
 )
 
-// ProcessPolicy is the shared process-custody policy consumed by Bridge and
+// ProcessPolicy is the shared process-custody policy consumed by RuntimeAPI and
 // Runner. Runtime consumes the same boot-only settings for its actual timers.
 type ProcessPolicy struct {
 	RegistrationTimeout time.Duration

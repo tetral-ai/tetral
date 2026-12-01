@@ -2,14 +2,14 @@ package runtimecontrol
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	"github.com/tetral-ai/tetral/internal/workload"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
-
-const MessageReleasedBeforeContinuation = "The session was released before the turn continued."
 
 func WriteReleaseThreadStepsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, now time.Time) error {
 	rows, err := tx.Query(ctx,
@@ -35,7 +35,7 @@ func WriteReleaseThreadStepsTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 		return err
 	}
 	for _, threadID := range threadIDs {
-		scope := &bridgev1.RuntimeScope{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID}
+		scope := &agentcontrollerv1.RuntimeScope{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID}
 		thread, err := LockThreadRowTx(ctx, tx, scope)
 		if err != nil {
 			return err
@@ -48,7 +48,8 @@ func WriteReleaseThreadStepsTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 		switch facts.State() {
 		case ThreadClosingDue:
 		case ThreadContinuationDue:
-			if err := StoreTurnErrorTx(ctx, tx, scope, SessionError{Type: "unknown_error", Message: MessageReleasedBeforeContinuation, RetryStatus: "exhausted"}, StopReasonRetriesExhausted, now); err != nil {
+			workload.RecordInternalError(ctx, "released_before_continuation", errors.New("the Session was released with a continuation due"), workspaceID, sessionID, threadID)
+			if err := StoreTurnErrorTx(ctx, tx, scope, SessionError{Type: "unknown_error", Message: workload.InternalErrorMessage, RetryStatus: "exhausted"}, StopReasonRetriesExhausted, now); err != nil {
 				return err
 			}
 		default:

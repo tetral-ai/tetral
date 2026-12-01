@@ -11,7 +11,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 type MailboxRow struct {
@@ -95,7 +95,7 @@ type CommittedInput struct {
 	Inserted       bool
 }
 
-func CommitInputRowTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputID, runID string, now time.Time) (bool, error) {
+func CommitInputRowTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, runtimeInputID, runID string, now time.Time) (bool, error) {
 	result, err := tx.Exec(ctx,
 		`UPDATE session_runtime_inbox
 		    SET status = 'committed', committed_at = COALESCE(committed_at, $5), updated_at = $5,
@@ -110,7 +110,7 @@ func CommitInputRowTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Run
 	return RowsAffected(result), nil
 }
 
-func CommitInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, mailbox MailboxRow, now time.Time) (CommittedInput, error) {
+func CommitInputTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, mailbox MailboxRow, now time.Time) (CommittedInput, error) {
 	committed := CommittedInput{RuntimeInputID: mailbox.RuntimeInputID}
 	switch mailbox.Status {
 	case "queued", "delivering", "accepted", "committed":
@@ -150,7 +150,7 @@ func CommitInputTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Runtim
 	return committed, nil
 }
 
-func insertInputEntriesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, mailbox MailboxRow, now time.Time, committed *CommittedInput) error {
+func insertInputEntriesTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, mailbox MailboxRow, now time.Time, committed *CommittedInput) error {
 	content := mailbox.ContentJSON.String
 	if !mailbox.ContentJSON.Valid {
 		content = "[]"
@@ -170,7 +170,7 @@ func insertInputEntriesTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1
 	return nil
 }
 
-func CommitClaimedInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runID string, now time.Time) ([]CommittedInput, error) {
+func CommitClaimedInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, runID string, now time.Time) ([]CommittedInput, error) {
 	rows, err := MailboxRowsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(),
 		`session_thread_id = $3 AND run_id = $4 AND status IN ('queued', 'delivering', 'accepted')`,
 		scope.GetSessionThreadId(), runID)
@@ -189,4 +189,19 @@ func CommitClaimedInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev
 		committed = append(committed, input)
 	}
 	return committed, nil
+}
+
+func commitHeldQueuedInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, runID string, now time.Time) error {
+	rows, err := MailboxRowsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(),
+		`session_thread_id = $3 AND run_id = $4 AND status = 'queued' AND binding_id IS NULL AND input_kind IN ('messages', 'rejection')`,
+		scope.GetSessionThreadId(), runID)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if _, err := CommitInputTx(ctx, tx, scope, row, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }

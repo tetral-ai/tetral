@@ -13,7 +13,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 func requireSQLState(t *testing.T, name string, err error, code string) {
@@ -37,16 +37,16 @@ func TestPostgreSQLAssistantPartsAreAppendOnlyForTheServingAccount(t *testing.T)
 				otherThread = "thr_parts_roles_other"
 				messageID   = "msg_parts_roles"
 			)
-			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-			sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, threadID, otherThread)
-			sessionfixture.SeedBridgeAPISession(t, admin, "ws_parts_other", "sesn_parts_other", "thr_parts_other")
+			sessionfixture.SeedRuntimeAPISession(t, admin, "default", sessionID, threadID)
+			sessionfixture.SeedRuntimeAPIChildThread(t, admin, "default", sessionID, threadID, otherThread)
+			sessionfixture.SeedRuntimeAPISession(t, admin, "ws_parts_other", "sesn_parts_other", "thr_parts_other")
 			sessionfixture.SeedMessageForTest(t, admin, "default", sessionID, threadID, "msg_parts_roles_user", 1, "user", `{"type":"text","text":"hi"}`)
 			sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "default", sessionID, threadID, messageID, 2, "mreq_parts_roles",
 				`{"type":"text","text":"seeded"}`)
 			sessionfixture.SeedAssistantMessagePartsForTest(t, admin, "ws_parts_other", "sesn_parts_other", "thr_parts_other", "msg_parts_other", 1, "mreq_parts_other",
 				`{"type":"text","text":"other workspace"}`)
 
-			scope := &bridgev1.RuntimeScope{WorkspaceId: "default", SessionId: sessionID, SessionThreadId: threadID}
+			scope := &agentcontrollerv1.RuntimeScope{WorkspaceId: "default", SessionId: sessionID, SessionThreadId: threadID}
 			if err := client.WithWorkspaceTx(ctx, "default", "runtimecontrol.test_parts_append", func(tx *dbconnect.Tx) error {
 				header, found, err := runtimecontrol.LockAssistantMessageHeaderTx(ctx, tx, scope, "mreq_parts_roles")
 				if err != nil || !found {

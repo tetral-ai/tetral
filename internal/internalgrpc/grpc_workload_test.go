@@ -25,7 +25,7 @@ func TestRunGRPCWorkloadMetricsIncludeDatabaseStats(t *testing.T) {
 	err = RunGRPCWorkload(context.Background(), grpcWorkloadEnv{
 		roletoken.EnvPublicKey: roletoken.EncodePublicKey(public),
 	}, GRPCWorkloadParams{
-		ServiceName:       "bridge",
+		ServiceName:       "agent-controller",
 		HTTPListenEnvKey:  "TEST_HTTP_ADDR",
 		HTTPListenDefault: "127.0.0.1:0",
 		GRPCListenEnvKey:  "TEST_GRPC_ADDR",
@@ -100,7 +100,7 @@ func TestRunGRPCWorkloadJoinsCancelledServer(t *testing.T) {
 				done <- RunGRPCWorkload(ctx, grpcWorkloadEnv{
 					roletoken.EnvPublicKey: testRolePublicKey(t),
 				}, GRPCWorkloadParams{
-					ServiceName: "bridge", HTTPListenDefault: "127.0.0.1:0", GRPCListenDefault: "127.0.0.1:0",
+					ServiceName: "agent-controller", HTTPListenDefault: "127.0.0.1:0", GRPCListenDefault: "127.0.0.1:0",
 					ShutdownTimeout: 5 * time.Millisecond,
 					RunInternalGRPC: func(ctx context.Context, cfg Config) error {
 						if !beforeServing {

@@ -148,82 +148,82 @@
       "dependencies": ["postgresql", "bun-workspaces"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/job-runner",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/delivery",
       "name": "TestPostgreSQLRuntimeRetirementRecordsTerminalUsageAtomically",
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
       "name": "TestPostgreSQLToolSettlementReplayTransactions",
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
       "name": "TestPostgreSQLRequestEndAppends",
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
       "name": "TestPostgreSQLToolDeclarationReplay",
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
       "name": "TestPostgreSQLPostEndDeclarationReplay",
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
       "name": "TestPostgreSQLContentColdContext",
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
       "name": "TestPostgreSQLContentIdentityConflicts",
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
       "name": "TestPostgreSQLContentWriteAuthorization",
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
       "name": "TestPostgreSQLContentWriteReplay",
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
       "name": "TestPostgreSQLRuntimeProcessServingMutationRaces",
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
       "name": "TestPostgreSQLRuntimeUnseenRegistrationCrossesPromotion",
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
       "name": "TestPostgreSQLRuntimeHandoffDiagnosticsReachProcessSink",
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
       "name": "TestPostgreSQLBridgeAdmissionPhaseDeadlineRollsBack",
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
       "name": "TestPostgreSQLRuntimeProcessReportDeadlineFencesPromotion",
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
       "name": "TestPostgreSQLRuntimeHandoffOrdinaryInputCustody",
       "dependencies": ["postgresql"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge/cmd/bridge-api",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi/cmd/bridge-api",
       "name": "TestBridgeCommandForcedJoinPreservesListenerAndPool",
       "dependencies": ["postgresql"]
     },
@@ -243,7 +243,7 @@
       "dependencies": ["postgresql", "bun-workspaces"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/job-runner",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/delivery",
       "name": "TestPostgreSQLRuntimePromotedReplacementHandsBackTheOldProcessSessions",
       "dependencies": ["postgresql"]
     },

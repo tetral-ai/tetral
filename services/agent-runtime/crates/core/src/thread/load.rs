@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
 
 use crate::failures::RuntimeFailure;
 

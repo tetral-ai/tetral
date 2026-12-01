@@ -60,11 +60,11 @@ const createPostgreSQLSessionRuntimeHandoffThreadsTable = `CREATE TABLE session_
  handoff_id TEXT NOT NULL,
  session_thread_id TEXT NOT NULL,
  disposition TEXT NOT NULL CHECK (disposition IN ('idle', 'recover')),
- queue_job_id TEXT,
+ recovery_id TEXT,
  PRIMARY KEY (workspace_id, session_id, handoff_id, session_thread_id),
  FOREIGN KEY (workspace_id, session_id, handoff_id) REFERENCES session_runtime_handoffs(workspace_id, session_id, handoff_id) ON DELETE CASCADE,
  FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
- CHECK ((disposition = 'idle' AND queue_job_id IS NULL) OR (disposition = 'recover' AND queue_job_id IS NOT NULL AND queue_job_id <> ''))
+ CHECK ((disposition = 'idle' AND recovery_id IS NULL) OR (disposition = 'recover' AND recovery_id IS NOT NULL AND recovery_id <> ''))
 )`
 
 const createPostgreSQLRuntimeProcessBindingsFunction = `CREATE FUNCTION public.tetral_runtime_process_bindings(text, text)

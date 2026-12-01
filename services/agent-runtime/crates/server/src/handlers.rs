@@ -20,8 +20,8 @@ use tetral_runtime_core::thread::inputs::{
 use tetral_runtime_core::thread::task::ThreadGone;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Instant, StopSignal, Stopped, now, within};
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tonic::{Request, Response, Status};
 
 use tetral_runtime_ports::transport::runtime_config_message_bytes;
@@ -33,8 +33,6 @@ const RUNTIME_ID_LIMIT_BYTES: usize = 128;
 const BINDING_GENERATION_LIMIT: i64 = 0xffff_ffff;
 const CONTENT_LIMIT_BYTES: usize = 2 * 1024 * 1024;
 const INPUT_ORDER_LIMIT: i64 = (1 << 53) - 1;
-const PARTITION_KEY_LIMIT_BYTES: usize = 512;
-const DEDUPE_KEY_LIMIT_BYTES: usize = 1280;
 const MACHINE_MESSAGE: &str = "machine_message";
 const DRIVE_SYNC: &str = "drive_sync";
 const GRPC_TIMEOUT: &str = "grpc-timeout";
@@ -208,23 +206,12 @@ fn valid_input_order(value: i64) -> bool {
     (0..=INPUT_ORDER_LIMIT).contains(&value)
 }
 
-fn valid_lease(job_id: &str, lease_token: &str, partition_key: &str, dedupe_key: &str) -> bool {
-    valid_id(job_id)
-        && valid_id(lease_token)
-        && valid_bytes(partition_key, PARTITION_KEY_LIMIT_BYTES)
-        && valid_bytes(dedupe_key, DEDUPE_KEY_LIMIT_BYTES)
-}
-
 fn valid_recover_thread(request: &agent_runtime::RecoverThreadRequest) -> bool {
     valid_id(&request.source_event_id) != valid_id(&request.handoff_id)
-        && request.recovery_lease_ref.as_ref().is_some_and(|lease| {
-            valid_lease(
-                &lease.job_id,
-                &lease.lease_token,
-                &lease.partition_key,
-                &lease.dedupe_key,
-            )
-        })
+        && request
+            .recovery_ref
+            .as_ref()
+            .is_some_and(|recovery| valid_id(&recovery.recovery_id) && valid_id(&recovery.call_id))
 }
 
 fn valid_accept_input(request: &agent_runtime::AcceptInputRequest) -> bool {
@@ -405,14 +392,10 @@ fn non_starting_rejected(
 
 fn valid_interrupt(request: &agent_runtime::InterruptRequest) -> bool {
     valid_id(&request.runtime_input_id)
-        && request.interrupt_lease_ref.as_ref().is_some_and(|lease| {
-            valid_lease(
-                &lease.job_id,
-                &lease.lease_token,
-                &lease.partition_key,
-                &lease.dedupe_key,
-            )
-        })
+        && request
+            .interrupt_ref
+            .as_ref()
+            .is_some_and(|interrupt| valid_id(&interrupt.call_id))
         && matches!(
             agent_runtime::InterruptOrigin::try_from(request.origin),
             Ok(agent_runtime::InterruptOrigin::User | agent_runtime::InterruptOrigin::Agent)

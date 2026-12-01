@@ -7,13 +7,13 @@ import type {
   Metadata,
   ServiceError,
 } from "@grpc/grpc-js";
-import { AgentRuntimeBridgeServiceClient } from "@tetral/gateway-protocol/src/gen-bridge/tetral/bridge/v1/bridge.js";
+import { AgentControllerServiceClient } from "@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js";
 import type {
   ResolvedTransientAttachment,
   ResolveTransientAttachmentRequest,
   ResolveTransientAttachmentResponse,
   RuntimeScope,
-} from "@tetral/gateway-protocol/src/gen-bridge/tetral/bridge/v1/bridge.js";
+} from "@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js";
 import { ProviderAttachmentRejectionReason } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type {
   ProviderAttachmentRejection,
@@ -60,7 +60,7 @@ export class BridgeAPIAttachmentResolver implements ProviderAttachmentResolver {
   private closed: Promise<void> | undefined;
 
   constructor(private readonly options: BridgeAPIAttachmentResolverOptions) {
-    this.client = options.client ?? new AgentRuntimeBridgeServiceClient(options.address, credentials.createInsecure(), { ...bridgeAttachmentGrpcChannelOptions(), interceptors: [traceparentClientInterceptor] });
+    this.client = options.client ?? new AgentControllerServiceClient(options.address, credentials.createInsecure(), { ...bridgeAttachmentGrpcChannelOptions(), interceptors: [traceparentClientInterceptor] });
   }
 
   close(): Promise<void> {
@@ -70,7 +70,7 @@ export class BridgeAPIAttachmentResolver implements ProviderAttachmentResolver {
       const active = [...this.calls.entries()];
       for (const [call] of active) call.cancel();
       await Promise.all(active.map(([, join]) => join));
-      if (this.client instanceof AgentRuntimeBridgeServiceClient)
+      if (this.client instanceof AgentControllerServiceClient)
         this.client.close();
     })();
     return this.closed;

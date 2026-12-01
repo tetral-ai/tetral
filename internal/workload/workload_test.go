@@ -2,8 +2,6 @@ package workload_test
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -51,65 +49,6 @@ func TestWorkloadHealthRouterServesRuntimeMetrics(t *testing.T) {
 		}
 	}
 }
-
-func TestWorkloadHealthRouterServesServiceCollectors(t *testing.T) {
-	httpMetrics := workload.NewHTTPMetrics("bridge")
-	httpMetrics.ObserveHTTPRoute("POST /v1/sessions", http.MethodPost, http.StatusCreated, 1500*time.Millisecond, false)
-	grpcMetrics := workload.NewGRPCMetrics("bridge")
-	grpcMetrics.SetMethods([]string{"/tetral.test.v1.Service/Call"})
-	grpcMetrics.ObserveGRPCRequest("/tetral.test.v1.Service/Call", "OK", 2*time.Second)
-	handler := workload.HealthRouter(workload.NewReadiness(),
-		workload.WithMetricsCollector("http", httpMetrics.Collector()),
-		workload.WithMetricsCollector("grpc", grpcMetrics.Collector()),
-		workload.WithMetricsCollector("database", workload.DBStatsMetrics("runtime", fakeDBStatsProvider{stats: sql.DBStats{
-			OpenConnections: 4,
-			InUse:           2,
-			Idle:            2,
-			WaitCount:       7,
-			WaitDuration:    3 * time.Second,
-		}})),
-		workload.WithMetricsCollector("queue", func(context.Context) ([]workload.Metric, error) {
-			return []workload.Metric{{
-				Name:   "queue_pending_jobs",
-				Help:   "Pending queue jobs.",
-				Type:   "gauge",
-				Labels: []workload.MetricLabel{{Name: "kind", Value: "runtime_input"}},
-				Value:  5,
-			}}, nil
-		}),
-		workload.WithMetricsCollector("broken", func(context.Context) ([]workload.Metric, error) {
-			return nil, errors.New("raw secret diagnostic must not be exposed")
-		}),
-	)
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	body := recorder.Body.String()
-	for _, want := range []string{
-		`db_pool_open_connections{pool="runtime"} 4`,
-		`db_pool_in_use_connections{pool="runtime"} 2`,
-		`db_pool_wait_count_total{pool="runtime"} 7`,
-		`db_pool_wait_duration_seconds_total{pool="runtime"} 3`,
-		`http_server_request_duration_seconds_count{method="POST",route="POST /v1/sessions",service="bridge",status_class="2xx"} 1`,
-		`http_server_request_duration_seconds_sum{method="POST",route="POST /v1/sessions",service="bridge",status_class="2xx"} 1.5`,
-		`grpc_server_request_duration_seconds_count{code="OK",method="/tetral.test.v1.Service/Call",service="bridge"} 1`,
-		`grpc_server_request_duration_seconds_sum{code="OK",method="/tetral.test.v1.Service/Call",service="bridge"} 2`,
-		`queue_pending_jobs{kind="runtime_input"} 5`,
-		`tetral_metrics_collector_errors_total{collector="broken"} 1`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("/metrics body missing %q:\n%s", want, body)
-		}
-	}
-	if strings.Contains(body, "raw secret diagnostic") {
-		t.Fatalf("/metrics leaked collector error text:\n%s", body)
-	}
-}
-
-type fakeDBStatsProvider struct {
-	stats sql.DBStats
-}
-
-func (p fakeDBStatsProvider) Stats() sql.DBStats { return p.stats }
 
 func TestWorkloadHealthRouterObservesNoHealthOrMetricsRequest(t *testing.T) {
 	metrics := workload.NewHTTPMetrics("entry")
@@ -241,7 +180,7 @@ func TestForbiddenImportPrefixesCoversContractScopedSet(t *testing.T) {
 		"tetralapi", "internalgrpc",
 	}
 	serviceSpecific := []string{
-		"github.com/tetral-ai/tetral/services/bridge",
+		"github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
 		"github.com/tetral-ai/tetral/services/entry/eventstream",
 	}
 

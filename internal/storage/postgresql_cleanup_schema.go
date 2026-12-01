@@ -1,21 +1,13 @@
 package storage
 
-const createPostgreSQLCleanupScheduleCursorTable = `CREATE TABLE cleanup_schedule_cursor (
+const createPostgreSQLControllerIncarnationTable = `CREATE TABLE agent_controller_incarnation (
  singleton BOOLEAN PRIMARY KEY CHECK (singleton),
- owner_generation BIGINT NOT NULL DEFAULT 0 CHECK (owner_generation >= 0),
- cycle_cutoff TIMESTAMPTZ NULL,
- after_cleanup_at TIMESTAMPTZ NULL,
- after_session_id TEXT NULL,
- CONSTRAINT cleanup_schedule_cursor_progress_shape CHECK (
-  (cycle_cutoff IS NULL AND after_cleanup_at IS NULL AND after_session_id IS NULL)
-  OR (cycle_cutoff IS NOT NULL AND after_cleanup_at IS NULL AND after_session_id IS NULL)
-  OR (cycle_cutoff IS NOT NULL AND after_cleanup_at IS NOT NULL AND after_session_id IS NOT NULL AND after_session_id <> '')
- )
+ incarnation BIGINT NOT NULL DEFAULT 0 CHECK (incarnation >= 0)
 )`
 
-const seedPostgreSQLCleanupScheduleCursor = `INSERT INTO cleanup_schedule_cursor (singleton, owner_generation, cycle_cutoff, after_cleanup_at, after_session_id) VALUES (true, 0, NULL, NULL, NULL)`
+const seedPostgreSQLControllerIncarnation = `INSERT INTO agent_controller_incarnation (singleton, incarnation) VALUES (true, 0)`
 
-const createPostgreSQLRuntimeStatusCleanupGlobalDueIndex = `CREATE INDEX idx_session_runtime_status_cleanup_global_due ON session_runtime_status(cleanup_after, session_id) WHERE status = 'idle' AND cleanup_job_id IS NULL AND binding_id IS NOT NULL`
+const createPostgreSQLRuntimeStatusCleanupGlobalDueIndex = `CREATE INDEX idx_session_runtime_status_cleanup_global_due ON session_runtime_status(cleanup_after, session_id) WHERE status = 'idle' AND binding_id IS NOT NULL`
 
 const createPostgreSQLCleanupDiscoveryPolicy = `CREATE POLICY cleanup_discovery ON session_runtime_status
  FOR SELECT
@@ -23,7 +15,7 @@ const createPostgreSQLCleanupDiscoveryPolicy = `CREATE POLICY cleanup_discovery 
 
 const cleanupDueSessionsSelect = `SELECT s.workspace_id, s.session_id, s.cleanup_after
    FROM public.session_runtime_status s
-  WHERE s.status = 'idle' AND s.cleanup_job_id IS NULL AND s.binding_id IS NOT NULL
+  WHERE s.status = 'idle' AND s.binding_id IS NOT NULL
     AND s.cleanup_after <= $1`
 
 const cleanupDueSessionsFirstPage = cleanupDueSessionsSelect + `
@@ -142,10 +134,10 @@ AS $$ BEGIN
  PERFORM pg_catalog.set_config('tetral.cleanup_request_discovery','',true);
 END $$`
 
-func postgresqlCleanupScheduleTableSteps() []postgresqlSchemaStep {
+func postgresqlControllerIncarnationSteps() []postgresqlSchemaStep {
 	return []postgresqlSchemaStep{
-		{"create_cleanup_schedule_cursor", createPostgreSQLCleanupScheduleCursorTable},
-		{"seed_cleanup_schedule_cursor", seedPostgreSQLCleanupScheduleCursor},
+		{"create_agent_controller_incarnation", createPostgreSQLControllerIncarnationTable},
+		{"seed_agent_controller_incarnation", seedPostgreSQLControllerIncarnation},
 	}
 }
 

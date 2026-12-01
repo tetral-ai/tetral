@@ -13,7 +13,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 type AssistantMessageHeader struct {
@@ -35,7 +35,7 @@ type ReasoningBudget struct {
 }
 
 type AssistantPartsAppend struct {
-	Scope           *bridgev1.RuntimeScope
+	Scope           *agentcontrollerv1.RuntimeScope
 	ModelRequestID  string
 	Header          *AssistantMessageHeader
 	Parts           []AssistantPart
@@ -49,7 +49,7 @@ type encodedAssistantPart struct {
 	dataJSON        string
 }
 
-func LockAssistantMessageHeaderTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, modelRequestID string) (AssistantMessageHeader, bool, error) {
+func LockAssistantMessageHeaderTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, modelRequestID string) (AssistantMessageHeader, bool, error) {
 	var header AssistantMessageHeader
 	err := tx.QueryRow(ctx,
 		`SELECT message_id, sequence, next_part_index, reasoning_part_count, reasoning_bytes

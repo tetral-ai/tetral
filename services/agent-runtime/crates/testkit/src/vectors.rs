@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use ring::digest::{SHA256, digest};
 use serde_json::{Map, Value};
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 
 pub fn testdata() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata")

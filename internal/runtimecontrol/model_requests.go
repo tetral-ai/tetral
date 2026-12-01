@@ -11,7 +11,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 const (
@@ -68,7 +68,7 @@ func nullableInt64(value sql.NullInt64) *int64 {
 	return &value.Int64
 }
 
-func ReadModelRequestTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, modelRequestID string, lock bool) (ModelRequestRow, bool, error) {
+func ReadModelRequestTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, modelRequestID string, lock bool) (ModelRequestRow, bool, error) {
 	query := `SELECT ` + modelRequestColumnsSQL + ` FROM session_model_requests
 		WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND model_request_id = $4`
 	if lock {
@@ -105,7 +105,7 @@ func ThreadModelRequestsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, s
 	return requests, rows.Err()
 }
 
-func LatestEndedModelRequestTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, completedOnly bool) (ModelRequestRow, bool, error) {
+func LatestEndedModelRequestTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, completedOnly bool) (ModelRequestRow, bool, error) {
 	request, err := scanModelRequestRow(tx.QueryRow(ctx,
 		`SELECT `+modelRequestColumnsSQL+` FROM session_model_requests r
 		  WHERE r.workspace_id = $1 AND r.session_id = $2 AND r.session_thread_id = $3
@@ -125,7 +125,7 @@ func LatestEndedModelRequestTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 }
 
 type ModelRequestStart struct {
-	Scope                         *bridgev1.RuntimeScope
+	Scope                         *agentcontrollerv1.RuntimeScope
 	ModelRequestID                string
 	RequestKind                   string
 	ContextThroughMessageSequence int64
@@ -168,7 +168,7 @@ func StartModelRequestTx(ctx context.Context, tx *dbconnect.Tx, start ModelReque
 	return err
 }
 
-func RequireModelRequestOpenTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, modelRequestID string) error {
+func RequireModelRequestOpenTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, modelRequestID string) error {
 	if modelRequestID == "" {
 		return status.Error(codes.InvalidArgument, "model request id is required")
 	}
@@ -186,7 +186,7 @@ func RequireModelRequestOpenTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 }
 
 type ModelRequestEnd struct {
-	Scope             *bridgev1.RuntimeScope
+	Scope             *agentcontrollerv1.RuntimeScope
 	Thread            ThreadMutationScope
 	ModelRequestID    string
 	State             string
@@ -308,7 +308,7 @@ func modelRequestEndPayloadJSON(startEventID string, isError bool, usage Usage) 
 	})
 }
 
-func AppendReplyCutTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, modelRequestID string, text string, now time.Time) (bool, error) {
+func AppendReplyCutTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, modelRequestID string, text string, now time.Time) (bool, error) {
 	var parts int64
 	err := tx.QueryRow(ctx,
 		`SELECT next_part_index FROM session_messages

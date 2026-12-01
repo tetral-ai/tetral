@@ -4,9 +4,11 @@ pub mod tetral {
             include!("agent_runtime/tetral/agent_runtime/v1/tetral.agent_runtime.v1.tonic.rs");
         }
     }
-    pub mod bridge {
+    pub mod agent_controller {
         pub mod v1 {
-            include!("bridge/tetral/bridge/v1/tetral.bridge.v1.tonic.rs");
+            include!(
+                "agent_controller/tetral/agent_controller/v1/tetral.agent_controller.v1.tonic.rs"
+            );
         }
     }
     pub mod provider_gateway {

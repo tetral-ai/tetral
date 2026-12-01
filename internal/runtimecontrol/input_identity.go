@@ -1,6 +1,6 @@
 package runtimecontrol
 
-// InputIdentity is the durable reference used by both Bridge admission and
+// InputIdentity is the durable reference used by both RuntimeAPI admission and
 // Runner reconciliation to lock and validate existing Runtime Inbox custody.
 // Queue leasing and disposition remain Runner-owned; callers check the exact
 // Queue lease in their enclosing transaction where that authority is required.

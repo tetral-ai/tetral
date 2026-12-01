@@ -10,7 +10,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 func (r ThreadRow) MutationScope() ThreadMutationScope {
@@ -18,7 +18,7 @@ func (r ThreadRow) MutationScope() ThreadMutationScope {
 }
 
 type ThreadEvent struct {
-	Scope          *bridgev1.RuntimeScope
+	Scope          *agentcontrollerv1.RuntimeScope
 	Thread         ThreadMutationScope
 	Type           string
 	PayloadJSON    string
@@ -46,7 +46,7 @@ func InsertThreadEventTx(ctx context.Context, tx *dbconnect.Tx, event ThreadEven
 }
 
 type ThreadIdle struct {
-	Scope          *bridgev1.RuntimeScope
+	Scope          *agentcontrollerv1.RuntimeScope
 	Thread         ThreadRow
 	StopReason     string
 	EventIDs       []string
@@ -59,6 +59,11 @@ func WriteThreadIdleTx(ctx context.Context, tx *dbconnect.Tx, idle ThreadIdle) (
 	stopReasonJSON, err := StopReasonJSON(idle.StopReason, idle.EventIDs)
 	if err != nil {
 		return "", err
+	}
+	if idle.Thread.HasOpenRun() {
+		if err := commitHeldQueuedInputsTx(ctx, tx, idle.Scope, idle.Thread.RunID, idle.Now); err != nil {
+			return "", err
+		}
 	}
 	eventType := "session.status_idle"
 	payloadJSON := ""
@@ -107,7 +112,7 @@ type TurnClosing struct {
 	IdleEventID  string
 }
 
-func WriteTurnClosingTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeWriteID string, sessionIdle time.Duration, now time.Time) (TurnClosing, error) {
+func WriteTurnClosingTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, runtimeWriteID string, sessionIdle time.Duration, now time.Time) (TurnClosing, error) {
 	thread, err := LockThreadRowTx(ctx, tx, scope)
 	if err != nil {
 		return TurnClosing{}, err

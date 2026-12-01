@@ -35,7 +35,7 @@ func TestMarshalPublicEventFlattensPayloadAndKeepsRowMetadataAuthoritative(t *te
 	}
 }
 
-func TestMarshalPublicEventProjectsBridgeChildVariantsWithExactLineage(t *testing.T) {
+func TestMarshalPublicEventProjectsRuntimeAPIChildVariantsWithExactLineage(t *testing.T) {
 	t.Parallel()
 
 	processedAt := "2026-07-14T12:34:56Z"

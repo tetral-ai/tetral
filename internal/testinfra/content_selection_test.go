@@ -21,7 +21,7 @@ func TestContentChangesSelectDurableAndTypeScriptConsumers(t *testing.T) {
 		"services/gateway/packages/provider-gateway/test/fixtures/content-lifecycle-gateway.ts",
 		"services/gateway/packages/protocol/src/bounds.ts",
 		"services/bridge/runtime_declaration.go",
-		"services/bridge/bridge_api_context.go",
+		"services/bridge/runtimeapi_context.go",
 		"integration/content_lifecycle_topology_test.go",
 		"integration/content_transport_limits_test.go",
 	} {

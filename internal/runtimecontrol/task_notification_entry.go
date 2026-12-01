@@ -12,7 +12,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 type TaskNotificationEntry struct {
@@ -37,7 +37,7 @@ func RuntimeNotificationJSON(taskID string, sourceToolUseEventID string, termina
 	})
 }
 
-func AppendTaskNotificationEntryTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, notification TaskNotificationEntry, now time.Time) (int64, error) {
+func AppendTaskNotificationEntryTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, notification TaskNotificationEntry, now time.Time) (int64, error) {
 	notificationJSON, err := RuntimeNotificationJSON(notification.TaskID, notification.SourceToolUseEventID, notification.TerminalStatus, notification.ResultJSON)
 	if err != nil {
 		return 0, err
@@ -78,7 +78,7 @@ func AppendTaskNotificationEntryTx(ctx context.Context, tx *dbconnect.Tx, scope 
 	return sequence, nil
 }
 
-func TaskNotificationEntrySequenceTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputID string) (int64, error) {
+func TaskNotificationEntrySequenceTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, runtimeInputID string) (int64, error) {
 	var sequence int64
 	err := tx.QueryRow(ctx, `SELECT sequence FROM session_messages
 		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND kind='runtime_notification' AND input_key=$4`,
@@ -90,7 +90,7 @@ func TaskNotificationEntrySequenceTx(ctx context.Context, tx *dbconnect.Tx, scop
 	return sequence, err
 }
 
-func claimedTaskNotificationEntryTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runtimeInputID string, now time.Time) (int64, error) {
+func claimedTaskNotificationEntryTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, runtimeInputID string, now time.Time) (int64, error) {
 	taskID := TaskNotificationTaskID(runtimeInputID)
 	var terminalStatus, sourceToolUseEventID string
 	var storedResultJSON sql.NullString

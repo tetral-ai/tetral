@@ -20,7 +20,7 @@ describe("MCP connector config", () => {
       expect(descriptor.find(entry => entry.method === method[0]!.toUpperCase()+method.slice(1))?.timeoutMs).toBe(timeout);
     }
     expect(McpClientPolicyDefaults.discoveryTimeoutMs).toBe(120000);
-    const configured = loadMcpConnectorConfigFromEnv({...validEnv(), TETRAL_BRIDGE_CLAIM_MCP_TOOL_RESULT_TIMEOUT_MS:"7000", TETRAL_MCP_CONNECT_TIMEOUT_MS:"8000", TETRAL_MCP_DISCOVERY_TIMEOUT_MS:"45000"});
+    const configured = loadMcpConnectorConfigFromEnv({...validEnv(), TETRAL_AGENT_CONTROLLER_CLAIM_MCP_TOOL_RESULT_TIMEOUT_MS:"7000", TETRAL_MCP_CONNECT_TIMEOUT_MS:"8000", TETRAL_MCP_DISCOVERY_TIMEOUT_MS:"45000"});
     expect(configured.ok).toBe(true);
     if (configured.ok) {
       expect(configured.config.bridgePolicies.claimMcpToolResult).toBe(7000);
@@ -108,8 +108,8 @@ describe("MCP connector config", () => {
 
 test("execution total clips larger phase ceilings and rejects invalid phase/lease policies",()=>{
  const shorter=loadMcpConnectorConfigFromEnv({...validEnv(),TETRAL_MCP_EXECUTION_TIMEOUT_MS:"60000"});expect(shorter.ok).toBe(true);if(shorter.ok){expect(shorter.config.clientPolicies.executionTimeoutMs).toBe(60000);expect(shorter.config.clientPolicies.callTimeoutMs).toBe(120000);}
- for(const key of ["TETRAL_MCP_EXECUTION_TIMEOUT_MS","TETRAL_MCP_CALL_TIMEOUT_MS","TETRAL_MCP_CREDENTIAL_TIMEOUT_MS","TETRAL_MCP_CONNECT_TIMEOUT_MS","TETRAL_MCP_DISCOVERY_TIMEOUT_MS","TETRAL_BRIDGE_CLAIM_MCP_TOOL_RESULT_TIMEOUT_MS","TETRAL_BRIDGE_COMMIT_MCP_TOOL_RESULT_TIMEOUT_MS"])for(const invalid of ["0","-1","1.5","2147483648","bad"])expect(loadMcpConnectorConfigFromEnv({...validEnv(),[key]:invalid}).ok).toBe(false);
- expect(loadMcpConnectorConfigFromEnv({...validEnv(),TETRAL_MCP_EXECUTION_TIMEOUT_MS:"170001"}).ok).toBe(false);expect(loadMcpConnectorConfigFromEnv({...validEnv(),TETRAL_BRIDGE_COMMIT_MCP_TOOL_RESULT_TIMEOUT_MS:"10001"}).ok).toBe(false);
+ for(const key of ["TETRAL_MCP_EXECUTION_TIMEOUT_MS","TETRAL_MCP_CALL_TIMEOUT_MS","TETRAL_MCP_CREDENTIAL_TIMEOUT_MS","TETRAL_MCP_CONNECT_TIMEOUT_MS","TETRAL_MCP_DISCOVERY_TIMEOUT_MS","TETRAL_AGENT_CONTROLLER_CLAIM_MCP_TOOL_RESULT_TIMEOUT_MS","TETRAL_AGENT_CONTROLLER_COMMIT_MCP_TOOL_RESULT_TIMEOUT_MS"])for(const invalid of ["0","-1","1.5","2147483648","bad"])expect(loadMcpConnectorConfigFromEnv({...validEnv(),[key]:invalid}).ok).toBe(false);
+ expect(loadMcpConnectorConfigFromEnv({...validEnv(),TETRAL_MCP_EXECUTION_TIMEOUT_MS:"170001"}).ok).toBe(false);expect(loadMcpConnectorConfigFromEnv({...validEnv(),TETRAL_AGENT_CONTROLLER_COMMIT_MCP_TOOL_RESULT_TIMEOUT_MS:"10001"}).ok).toBe(false);
 });
 
 function validEnv(): Record<string, string> {
@@ -120,7 +120,7 @@ function validEnv(): Record<string, string> {
     TETRAL_SERVICE_VERSION: "test",
     TETRAL_ROLE_TOKEN: testRoleKeys.token("mcp-connector"),
     TETRAL_ROLE_PUBLIC_KEY: testRoleKeys.publicKey,
-    TETRAL_BRIDGE_API_GRPC_ADDR: "bridge.internal.example:9090",
+    TETRAL_AGENT_CONTROLLER_GRPC_ADDR: "bridge.internal.example:9090",
     TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: "gateway-runtime-binding-token-test-key-32",
     TETRAL_DATABASE_URL: "postgres://gateway-db",
     ENGINE_VAULT_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",

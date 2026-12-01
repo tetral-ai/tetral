@@ -15,8 +15,8 @@ use tetral_runtime_core::session::{
 };
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Scope, Task};
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_server::config::bridge_method_policies;
 use tetral_runtime_server::grpc_server::RequestScope;
 use tetral_runtime_server::handlers::RuntimeCommands;

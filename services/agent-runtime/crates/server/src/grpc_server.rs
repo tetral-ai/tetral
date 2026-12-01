@@ -27,7 +27,7 @@ use tonic::transport::server::TcpIncoming;
 use tower::Service;
 use tracing::Instrument;
 
-use crate::authorize::{JOB_RUNNER_METHODS, Refusal, authorize, bearer_token};
+use crate::authorize::{AGENT_CONTROLLER_METHODS, Refusal, authorize, bearer_token};
 use crate::state::{Readiness, RuntimeState};
 
 const COMMAND_SERVICE: &str = "tetral.agent_runtime.v1.AgentRuntimeService";
@@ -454,7 +454,7 @@ fn is_runtime_method(path: &str) -> bool {
     path.strip_prefix('/')
         .and_then(|rest| rest.strip_prefix(COMMAND_SERVICE))
         .and_then(|rest| rest.strip_prefix('/'))
-        .is_some_and(|method| JOB_RUNNER_METHODS.contains(&method))
+        .is_some_and(|method| AGENT_CONTROLLER_METHODS.contains(&method))
 }
 
 fn is_retryable(code: GrpcCode) -> bool {

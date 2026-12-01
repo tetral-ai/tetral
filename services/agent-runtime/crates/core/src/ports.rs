@@ -1,7 +1,7 @@
 use std::future::Future;
 
 use tetral_runtime_kernel::{Instant, Spawner, StopSignal};
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 
 use crate::answers::{

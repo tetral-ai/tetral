@@ -74,7 +74,7 @@ const ConfigSchema = z.strictObject({
   TETRAL_DATABASE_POOL_CONNECTION_TIMEOUT_SECONDS: z.string().optional(),
   TETRAL_DATABASE_STATEMENT_TIMEOUT_MS: z.string().optional(),
   ENGINE_VAULT_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/),
-  TETRAL_BRIDGE_API_GRPC_ADDR: AddressSchema,
+  TETRAL_AGENT_CONTROLLER_GRPC_ADDR: AddressSchema,
   TETRAL_GATEWAY_MAX_CONCURRENT_TURNS: z.string().optional(),
 });
 const ProviderGatewayEnvKeys = [
@@ -97,7 +97,7 @@ const ProviderGatewayEnvKeys = [
   "TETRAL_DATABASE_POOL_CONNECTION_TIMEOUT_SECONDS",
   "TETRAL_DATABASE_STATEMENT_TIMEOUT_MS",
   "ENGINE_VAULT_KEY",
-  "TETRAL_BRIDGE_API_GRPC_ADDR",
+  "TETRAL_AGENT_CONTROLLER_GRPC_ADDR",
   "TETRAL_GATEWAY_MAX_CONCURRENT_TURNS",
 ] as const;
 
@@ -162,7 +162,7 @@ export function loadProviderGatewayConfig(env: Record<string, string | undefined
         ? { databaseTLS: { caPath, serverName } }
         : {}),
       vaultKeyHex: parsed.data.ENGINE_VAULT_KEY,
-      bridgeApiGrpcAddress: parsed.data.TETRAL_BRIDGE_API_GRPC_ADDR,
+      bridgeApiGrpcAddress: parsed.data.TETRAL_AGENT_CONTROLLER_GRPC_ADDR,
       maxConcurrentTurns,
       ...(previewNats === undefined ? {} : { previewNats }),
     },

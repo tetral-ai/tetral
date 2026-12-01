@@ -21,7 +21,7 @@ fn environment(overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
         ("TETRAL_SERVICE_VERSION", "test"),
         ("TETRAL_ROLE_TOKEN", "a-role-token"),
         ("TETRAL_ROLE_PUBLIC_KEY", "a-role-public-key"),
-        ("TETRAL_BRIDGE_API_GRPC_ADDR", "127.0.0.1:9090"),
+        ("TETRAL_AGENT_CONTROLLER_GRPC_ADDR", "127.0.0.1:9090"),
         ("TETRAL_GATEWAY_GRPC_ADDR", "127.0.0.1:9091"),
     ]
     .into_iter()
@@ -73,7 +73,7 @@ fn a_fixed_method_takes_its_timeout_an_earlier_caller_deadline_and_its_override(
         Some(Duration::from_millis(30_000))
     );
     let overridden = parse_config(&environment(&[(
-        "TETRAL_BRIDGE_LOAD_CONTEXT_TIMEOUT_MS",
+        "TETRAL_AGENT_CONTROLLER_LOAD_CONTEXT_TIMEOUT_MS",
         "50",
     )]))
     .unwrap()
@@ -138,15 +138,15 @@ fn a_no_deadline_method_takes_the_caller_deadline_or_none() {
 #[test]
 fn an_override_of_a_row_that_takes_none_is_refused_with_its_key() {
     let refusals: Vec<Result<(), ConfigError>> = [
-        "TETRAL_BRIDGE_RESOLVE_ATTACHMENT_TIMEOUT_MS",
-        "TETRAL_BRIDGE_AWAIT_TOOL_CALL_TIMEOUT_MS",
+        "TETRAL_AGENT_CONTROLLER_RESOLVE_ATTACHMENT_TIMEOUT_MS",
+        "TETRAL_AGENT_CONTROLLER_AWAIT_TOOL_CALL_TIMEOUT_MS",
     ]
     .into_iter()
     .map(|key| parse_config(&environment(&[(key, "1000")])).map(|_| ()))
     .collect();
     let expected: Vec<Result<(), ConfigError>> = [
-        "TETRAL_BRIDGE_RESOLVE_ATTACHMENT_TIMEOUT_MS",
-        "TETRAL_BRIDGE_AWAIT_TOOL_CALL_TIMEOUT_MS",
+        "TETRAL_AGENT_CONTROLLER_RESOLVE_ATTACHMENT_TIMEOUT_MS",
+        "TETRAL_AGENT_CONTROLLER_AWAIT_TOOL_CALL_TIMEOUT_MS",
     ]
     .into_iter()
     .map(|key| {
@@ -170,7 +170,7 @@ fn the_registration_and_the_report_keep_their_keys() {
         [
             "TETRAL_RUNTIME_REGISTER_TIMEOUT_MS".to_owned(),
             "TETRAL_RUNTIME_REPORT_TIMEOUT_MS".to_owned(),
-            "TETRAL_BRIDGE_WRITE_EVENT_TIMEOUT_MS".to_owned(),
+            "TETRAL_AGENT_CONTROLLER_WRITE_EVENT_TIMEOUT_MS".to_owned(),
         ]
     );
 }

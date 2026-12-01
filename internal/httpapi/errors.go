@@ -54,11 +54,11 @@ type RequestTooLargeError struct {
 
 func (e *RequestTooLargeError) Error() string { return e.Message }
 
-type UnavailableError struct {
-	Message string
+type InternalError struct {
+	Cause string
 }
 
-func (e *UnavailableError) Error() string { return e.Message }
+func (e *InternalError) Error() string { return e.Cause }
 
 type errorResponse struct {
 	Type      string      `json:"type"`
@@ -160,8 +160,6 @@ func classifyError(err error) errorClassification {
 	var requestNotPending *computerErrors.RequestNotPendingError
 	var requestNotClaimed *computerErrors.RequestNotClaimedError
 
-	var unavailable *UnavailableError
-
 	var driveRejected *driveErrors.CommitRejectedError
 	var driveRefused *driveErrors.UploadRefusedError
 	var skillInvalid *skillpackage.ValidationError
@@ -245,8 +243,6 @@ func classifyError(err error) errorClassification {
 		return classified(http.StatusConflict, "request_not_pending_error", requestNotPending.Error())
 	case errors.As(err, &requestNotClaimed):
 		return classified(http.StatusConflict, "request_not_claimed_error", requestNotClaimed.Error())
-	case errors.As(err, &unavailable):
-		return classified(http.StatusServiceUnavailable, "api_error", unavailable.Message)
 	case errors.As(err, &driveRejected):
 		return classifyDriveRejection(driveRejected)
 	case errors.As(err, &driveRefused):

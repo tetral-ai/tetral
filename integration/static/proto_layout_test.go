@@ -60,16 +60,6 @@ func TestBufWorkspaceListsEveryProtoModule(t *testing.T) {
 	}
 }
 
-func TestQueueServiceLocalBufGenerationFreshness(t *testing.T) {
-	root := finalArchitectureEngineRoot(t)
-	cmd := exec.Command("buf", "generate", "--template", "services/queue/buf.gen.yaml", "services/queue/proto") //nolint:gosec // repository-local generation command.
-	cmd.Dir = root
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("queue buf generate failed: %v\n%s", err, output)
-	}
-	assertGeneratedOutputClean(t, root, "services/queue/gen")
-}
-
 func TestRuntimeServiceLocalBufGenerationFreshness(t *testing.T) {
 	root := finalArchitectureEngineRoot(t)
 	cmd := exec.Command("buf", "generate", "--template", "services/agent-runtime/buf.gen.yaml") //nolint:gosec // repository-local generation command.
@@ -90,14 +80,14 @@ func TestGatewayServiceLocalBufGenerationFreshness(t *testing.T) {
 	assertGeneratedOutputClean(t, root, "services/gateway/gen", "services/gateway/packages/protocol/src/gen", "services/agent-runtime/crates/protocol/src/provider_gateway", "services/agent-runtime/crates/grpc/src/provider_gateway")
 }
 
-func TestBridgeServiceLocalBufGenerationFreshness(t *testing.T) {
+func TestRuntimeAPIServiceLocalBufGenerationFreshness(t *testing.T) {
 	root := finalArchitectureEngineRoot(t)
-	cmd := exec.Command("buf", "generate", "--template", "services/bridge/buf.gen.yaml") //nolint:gosec // repository-local generation command.
+	cmd := exec.Command("buf", "generate", "--template", "services/agent-controller/buf.gen.yaml") //nolint:gosec // repository-local generation command.
 	cmd.Dir = root
 	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("bridge buf generate failed: %v\n%s", err, output)
+		t.Fatalf("agent-controller buf generate failed: %v\n%s", err, output)
 	}
-	assertGeneratedOutputClean(t, root, "services/bridge/gen", "services/gateway/packages/protocol/src/gen-bridge", "services/agent-runtime/crates/protocol/src/bridge", "services/agent-runtime/crates/grpc/src/bridge")
+	assertGeneratedOutputClean(t, root, "services/agent-controller/gen", "services/gateway/packages/protocol/src/gen-agent-controller", "services/agent-runtime/crates/protocol/src/agent_controller", "services/agent-runtime/crates/grpc/src/agent_controller")
 }
 
 func assertGeneratedOutputClean(t *testing.T, root string, paths ...string) {

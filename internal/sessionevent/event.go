@@ -6,7 +6,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/eventwire"
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -101,12 +100,4 @@ type AppendResult struct {
 	Data     []*Event
 	Replayed bool
 	Admitted map[string]eventwire.ResolvedAttachment
-}
-
-func RuntimeInputPartitionKey(workspaceID workspace.ID, sessionID string) string {
-	return queue.FormatSessionPartitionKey(workspaceID, sessionID)
-}
-
-func RuntimeInputDedupeKey(workspaceID workspace.ID, sessionID string, runtimeInputID string) string {
-	return queue.FormatRuntimeInputDedupeKey(workspaceID, sessionID, runtimeInputID)
 }

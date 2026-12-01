@@ -1,5 +1,5 @@
 // Package resultnotify carries the wake notice of a settled tool call from the
-// transaction that settles it to Bridge's waiters. It imports only the database
+// transaction that settles it to RuntimeAPI's waiters. It imports only the database
 // client, so every settling writer can import it.
 package resultnotify
 
@@ -12,7 +12,7 @@ import (
 )
 
 // ExecutionResultNotificationChannel carries refs-only wake hints from the
-// writers that settle a machine-bound tool call to Bridge's waiters. A notice
+// writers that settle a machine-bound tool call to RuntimeAPI's waiters. A notice
 // is never result state: it is issued in the transaction that moves the call's
 // row to terminal_unconsumed, so commit publishes both and rollback neither,
 // and a receiver reads the row again before trusting it.

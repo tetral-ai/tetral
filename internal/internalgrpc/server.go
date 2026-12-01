@@ -300,28 +300,6 @@ func authorizeMethod(cfg Config, identity auth.Identity, method string) error {
 	return cfg.MethodAuthorizer(identity, method)
 }
 
-func MetricsUnaryInterceptor(metrics *workload.GRPCMetrics) grpc.UnaryServerInterceptor {
-	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		started := time.Now()
-		response, err := handler(ctx, req)
-		if metrics != nil {
-			metrics.ObserveGRPCRequest(info.FullMethod, statusName(status.Code(err)), time.Since(started))
-		}
-		return response, err
-	}
-}
-
-func MetricsStreamInterceptor(metrics *workload.GRPCMetrics) grpc.StreamServerInterceptor {
-	return func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		started := time.Now()
-		err := handler(srv, stream)
-		if metrics != nil {
-			metrics.ObserveGRPCRequest(info.FullMethod, statusName(status.Code(err)), time.Since(started))
-		}
-		return err
-	}
-}
-
 func recoveryUnaryInterceptor(logger *slog.Logger, metrics *workload.GRPCMetrics) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (response any, err error) {
 		started := time.Now()

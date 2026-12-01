@@ -17,7 +17,7 @@ Object.assign(process.env, {
 	TETRAL_SERVICE_VERSION: "fixture",
 	TETRAL_ROLE_TOKEN: testRoleKeys.token("provider-gateway"),
 	TETRAL_ROLE_PUBLIC_KEY: testRoleKeys.publicKey,
-	TETRAL_BRIDGE_API_GRPC_ADDR: "bridge:9090",
+	TETRAL_AGENT_CONTROLLER_GRPC_ADDR: "bridge:9090",
 	TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: "x".repeat(32),
 	TETRAL_DATABASE_URL: databaseURL,
 	ENGINE_VAULT_KEY: "01".repeat(32),

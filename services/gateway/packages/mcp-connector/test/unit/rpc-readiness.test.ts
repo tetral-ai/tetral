@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 function peerFor(adapter: 'github'|'slack') { return new McpHTTPProtocolFixture(adapter); }
 import { createHmac } from 'node:crypto';
 import { Server, ServerCredentials, Metadata, credentials, status } from '@grpc/grpc-js';
-import { AgentRuntimeBridgeServiceService } from '@tetral/gateway-protocol/src/gen-bridge/tetral/bridge/v1/bridge.js';
-import type { AgentRuntimeBridgeServiceServer, CommitMcpToolResultRequest } from '@tetral/gateway-protocol/src/gen-bridge/tetral/bridge/v1/bridge.js';
+import { AgentControllerServiceService } from '@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js';
+import type { AgentControllerServiceServer, CommitMcpToolResultRequest } from '@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js';
 import { McpConnectorServiceClient, McpErrorKind, RunMcpToolStatus } from '@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js';
 import type { RunMcpToolRequest, RunMcpToolResponse } from '@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js';
 import { createRuntimeBindingTokenVerifier } from '@tetral/gateway-protocol/src/binding-token.js';
@@ -27,11 +27,11 @@ async function composition(sinkFails=false, loseAck=false, clock?: ClockCharges)
  const lines:string[]=[];const logger=createJsonLogger({write:line=>{if(sinkFails)throw new Error("fixture-sink-secret");lines.push(line);}});
  const peer=peerFor('github');peer.notificationsEnabled=false;const commits:CommitMcpToolResultRequest[]=[];const stored=new Map<string,string>();
  let rpc:McpConnectorServiceClient|undefined;
- const bridge=new Server();bridge.addService(AgentRuntimeBridgeServiceService,{
+ const bridge=new Server();bridge.addService(AgentControllerServiceService,{
   claimMcpToolResult:(call,callback)=>{const result=stored.get(call.request.toolUseEventId);clock?.claim();callback(null,result===undefined?{acquired:{mcpServerName:'work-github',toolName:peer.tools[0]!.name,inputJson:'{"nonce":"rpc-control"}'}}:{alreadyCompleted:{resultJson:result}});},
   commitMcpToolResult:(call,callback)=>{commits.push(call.request);stored.set(call.request.toolUseEventId,call.request.resultJson);if(loseAck&&commits.length===1){callback({code:status.UNAVAILABLE,message:'fixture-ack-sentinel'});return;}callback(null,loseAck?{duplicate:{attachmentRef:''}}:{committed:{attachmentRef:''}});},
   relinquishMcpToolResult:(_call,callback)=>callback(null,{relinquished:{}}),
- }as AgentRuntimeBridgeServiceServer);
+ }as AgentControllerServiceServer);
  const port=await new Promise<number>((resolve,reject)=>bridge.bindAsync('127.0.0.1:0',ServerCredentials.createInsecure(),(error,port)=>error?reject(error):resolve(port)));
  const store=new BridgeAPIMcpToolResultIdempotencyStore({address:'127.0.0.1:'+port,roleToken: "role-token",logger});
  let service!:McpConnectorServiceShell;

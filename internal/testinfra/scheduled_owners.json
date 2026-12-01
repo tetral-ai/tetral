@@ -10,7 +10,7 @@
       "reason": "transactional inbox and queue birth history"
     },
     {
-      "package": "github.com/tetral-ai/tetral/services/bridge",
+      "package": "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
       "reason": "cross-service lifecycle and PostgreSQL concurrency history"
     }
   ]

@@ -5,16 +5,16 @@ import (
 	"encoding/json"
 	"log/slog"
 
+	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/drive"
 	"github.com/tetral-ai/tetral/internal/instance"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 func (s *Streams) Run(ctx context.Context) error {
 	defer s.closeAll()
-	listener := queue.PostgreSQLNotificationListener{Client: s.database, Operation: "computer_hub.connection_notices"}
+	listener := dbnotify.PostgreSQLNotificationListener{Client: s.database, Operation: "computer_hub.connection_notices"}
 	onReady := func() {
 		for _, stream := range s.held() {
 			stream.resendAndReleaseAll()
@@ -30,7 +30,7 @@ func (s *Streams) Run(ctx context.Context) error {
 		}
 		s.notice(payload)
 	}
-	return queue.RunChannelsListener(ctx, listener, channels, onReady, onNotification, func(err error) {
+	return dbnotify.RunChannelsListener(ctx, listener, channels, onReady, onNotification, func(err error) {
 		workload.WriteFailure(ctx, s.logger, "connection_notices.listener_disconnected", "notification_listener_disconnected", workload.CauseOf(err),
 			slog.String("operation", "computer_hub.connection_notices"))
 	})

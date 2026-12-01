@@ -182,7 +182,7 @@ row; that is a rule of the code, listed here.
 | `session_message_parts` | the `internal/runtimecontrol` append primitive (Bridge declaration and settlement, Job Runner settlement and retirement repair); insert-only | Bridge LoadContext and prefix readers; retirement repair reads identities only |
 | `session_model_requests` | Bridge request start and end; Job Runner closeout, both through `internal/runtimecontrol` | Bridge LoadContext and child forks, Event Stream final messages, api Session usage |
 | `session_tool_calls` | Bridge declaration, settlement and interrupt; Job Runner settlement through `internal/runtimecontrol`; api approval decision (`pending` to `resolving`) | Bridge LoadContext, api approval lookup, `internal/childcontrol` |
-| `session_bridge_operations` | Bridge and Job Runner, one receipt per operation and idempotency key | Bridge replay of the same operation |
+| `session_runtime_operations` | Bridge and Job Runner, one receipt per operation and idempotency key | Bridge replay of the same operation |
 | `session_runtime_status` | status: `runtimecontrol.RefreshSessionStatusTx` (Bridge, Job Runner), Session creation, Session termination; binding and cleanup columns: Bridge, Job Runner (delivery, retirement repair, Session cleanup), the Cleanup scheduler | Cleanup scheduler, Job Runner, repair, api idle check |
 | `cleanup_schedule_cursor` | Cleanup scheduler (generation acquisition, fenced cycle start, checkpoint, reset); initialization inserts the row | Cleanup scheduler |
 | `session_runtime_bindings` | Job Runner (placement, delivery, retirement repair, Session cleanup); Bridge and Job Runner termination closeout and Bridge handoff release through `internal/runtimecontrol` | Job Runner delivery, reconcile and repair; Bridge receipt fences |
@@ -356,7 +356,7 @@ is applied, never evaluated again under the current policy.
 | `resolved` | terminal Tool Result committed; sets `result_event_id` | the result's settlement | none |
 | `cancelled` | a closeout ended the call before an outcome of its own; `result_event_id` names the closeout's result where it has one | interrupt or request closeout | none |
 
-### session_bridge_operations
+### session_runtime_operations
 
 One receipt per Bridge operation, source and idempotency key, so a repeated
 call returns its first answer. No other reader decides from it.

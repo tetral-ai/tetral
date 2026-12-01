@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/dbnotify"
 )
 
 const (
@@ -353,7 +354,7 @@ func ReportProcess(ctx context.Context, client *dbconnect.Client, identity Proce
 			return err
 		}
 		if promoted {
-			if err := notifyRuntimeProcessChangeTx(ctx, tx); err != nil {
+			if err := dbnotify.NotifyDeliveryTx(ctx, tx); err != nil {
 				return err
 			}
 		}

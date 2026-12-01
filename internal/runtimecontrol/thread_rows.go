@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 const (
@@ -64,15 +64,15 @@ func scanThreadRow(row interface{ Scan(...any) error }) (ThreadRow, error) {
 	return thread, err
 }
 
-func ReadThreadRowTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (ThreadRow, error) {
+func ReadThreadRowTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (ThreadRow, error) {
 	return readThreadRowTx(ctx, tx, scope, "")
 }
 
-func LockThreadRowTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (ThreadRow, error) {
+func LockThreadRowTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (ThreadRow, error) {
 	return readThreadRowTx(ctx, tx, scope, " FOR UPDATE")
 }
 
-func readThreadRowTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, lock string) (ThreadRow, error) {
+func readThreadRowTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, lock string) (ThreadRow, error) {
 	thread, err := scanThreadRow(tx.QueryRow(ctx, threadRowSelectSQL+lock,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId()))
 	if dbconnect.IsNoRows(err) {
@@ -81,7 +81,7 @@ func readThreadRowTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Runt
 	return thread, err
 }
 
-func ThreadRunIDTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (string, error) {
+func ThreadRunIDTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (string, error) {
 	var runID sql.NullString
 	err := tx.QueryRow(ctx,
 		`SELECT run_id FROM session_threads WHERE workspace_id = $1 AND session_id = $2 AND id = $3`,
@@ -95,7 +95,7 @@ func ThreadRunIDTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Runtim
 
 var errRuntimeInputNotDeliverable = status.Error(codes.FailedPrecondition, "runtime input is not deliverable")
 
-func OpenThreadRunTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runID string, runtimeInputIDs []string, now time.Time) error {
+func OpenThreadRunTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, runID string, runtimeInputIDs []string, now time.Time) error {
 	if runID == "" {
 		return status.Error(codes.InvalidArgument, "run id is required")
 	}
@@ -127,7 +127,7 @@ func OpenThreadRunTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Runt
 	}
 	result, err := tx.Exec(ctx,
 		`UPDATE session_threads
-		    SET status = 'running', run_id = $4, run_interrupted = FALSE, retry_at = NULL,
+		    SET status = 'running', run_id = $4, run_interrupted = FALSE, run_interrupted_by = NULL, retry_at = NULL,
 		        last_active_at = $5, updated_at = $5
 		  WHERE workspace_id = $1 AND session_id = $2 AND id = $3
 		    AND status NOT IN ('closed_for_runtime', 'terminated', 'failed')`,
@@ -155,7 +155,7 @@ func uniqueStrings(values []string) []string {
 	return unique
 }
 
-func ResumeRescheduledThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, now time.Time) (bool, error) {
+func ResumeRescheduledThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, now time.Time) (bool, error) {
 	result, err := tx.Exec(ctx,
 		`UPDATE session_threads
 		    SET status = 'running', retry_at = NULL, last_active_at = $4, updated_at = $4
@@ -188,7 +188,7 @@ func RetryDelay(earlierAttempts int64) time.Duration {
 func CountRetryAttemptTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 	requestKind string,
 	budget int64,
 	providerDelay *time.Duration,
@@ -278,7 +278,7 @@ func ParseSessionErrorPayload(payloadJSON string) (SessionError, error) {
 	return sessionError, nil
 }
 
-func StoreTurnErrorTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, turnError SessionError, stopReason string, now time.Time) error {
+func StoreTurnErrorTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, turnError SessionError, stopReason string, now time.Time) error {
 	if err := turnError.Validate(); err != nil {
 		return err
 	}
@@ -298,18 +298,19 @@ func StoreTurnErrorTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Run
 	return err
 }
 
-func InterruptThreadRunTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, now time.Time) error {
+func InterruptThreadRunTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, interruptRuntimeInputID string, now time.Time) error {
 	_, err := tx.Exec(ctx,
 		`UPDATE session_threads
-		    SET run_interrupted = TRUE, status = 'running', retry_at = NULL,
+		    SET run_interrupted = TRUE, run_interrupted_by = COALESCE(run_interrupted_by, $5),
+		        status = 'running', retry_at = NULL,
 		        turn_error = NULL, turn_error_stop_reason = NULL, updated_at = $4
 		  WHERE workspace_id = $1 AND session_id = $2 AND id = $3 AND run_id IS NOT NULL`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), now,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), now, interruptRuntimeInputID,
 	)
 	return err
 }
 
-func ClearTurnErrorTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, now time.Time) error {
+func ClearTurnErrorTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, now time.Time) error {
 	_, err := tx.Exec(ctx,
 		`UPDATE session_threads
 		    SET turn_error = NULL, turn_error_stop_reason = NULL, updated_at = $4
@@ -319,7 +320,7 @@ func ClearTurnErrorTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Run
 	return err
 }
 
-func WriteThreadIdleRowTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, stopReason string, eventIDs []string, now time.Time) error {
+func WriteThreadIdleRowTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, stopReason string, eventIDs []string, now time.Time) error {
 	if stopReason == StopReasonRequiresAction {
 		if len(eventIDs) == 0 {
 			return status.Error(codes.InvalidArgument, "requires_action names no waiting call")
@@ -328,7 +329,7 @@ func WriteThreadIdleRowTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1
 			`UPDATE session_threads
 			    SET status = CASE WHEN status = 'closed_for_runtime' THEN status ELSE 'idle' END,
 			        stop_reason = $4, stop_reason_event_ids = $5,
-			        run_id = NULL, run_interrupted = FALSE, retry_at = NULL, updated_at = $6
+			        run_id = NULL, run_interrupted = FALSE, run_interrupted_by = NULL, retry_at = NULL, updated_at = $6
 			  WHERE workspace_id = $1 AND session_id = $2 AND id = $3`,
 			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), stopReason, eventIDs, now,
 		)
@@ -341,7 +342,7 @@ func WriteThreadIdleRowTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1
 		`UPDATE session_threads
 		    SET status = CASE WHEN status = 'closed_for_runtime' THEN status ELSE 'idle' END,
 		        stop_reason = $4, stop_reason_event_ids = '{}',
-		        run_id = NULL, run_interrupted = FALSE, retry_at = NULL,
+		        run_id = NULL, run_interrupted = FALSE, run_interrupted_by = NULL, retry_at = NULL,
 		        turn_error = NULL, turn_error_stop_reason = NULL,
 		        provider_attempts = 0, compaction_attempts = 0, updated_at = $5
 		  WHERE workspace_id = $1 AND session_id = $2 AND id = $3`,

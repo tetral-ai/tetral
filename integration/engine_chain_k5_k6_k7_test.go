@@ -48,7 +48,7 @@ func (c *engineChain) startRuntime(id string, grpcOffset, httpOffset, capacity i
 		"TETRAL_DATABASE_URL=" + settings.DatabaseURL, roletoken.EnvPublicKey + "=" + secrets.RolePublicKey, roletoken.EnvToken + "=" + token,
 		"TETRAL_BLOB_DIRECTORY=" + filepath.Join(c.home, "objects"),
 		"TETRAL_RUNTIME_ID=" + id, "TETRAL_RUNTIME_GRPC_ADDR=" + address(grpcOffset), "TETRAL_RUNTIME_HTTP_ADDR=" + address(httpOffset),
-		"TETRAL_RUNTIME_CAPACITY=" + strconv.Itoa(capacity), "TETRAL_BRIDGE_API_GRPC_ADDR=" + address(10), "TETRAL_GATEWAY_GRPC_ADDR=" + address(15),
+		"TETRAL_RUNTIME_CAPACITY=" + strconv.Itoa(capacity), "TETRAL_AGENT_CONTROLLER_GRPC_ADDR=" + address(10), "TETRAL_GATEWAY_GRPC_ADDR=" + address(15),
 	}
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {
@@ -118,7 +118,7 @@ func TestEngineChainK5ARuntimeStartedAgainTakesItsOwedInputsOnce(t *testing.T) {
 	if after.processID != nextID || nextID == before.processID || order <= firstOrder || address != net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+40)) {
 		t.Fatalf("after A started again: bound to %s, current %s at %s order %d (was %s order %d)", after.processID, nextID, address, order, before.processID, firstOrder)
 	}
-	if got := c.messageEvents(session); got != events || c.inputs(session) != "inbox=accepted,accepted jobs= errors=0 messages=2" {
+	if got := c.messageEvents(session); got != events || c.inputs(session) != "inbox=accepted,accepted owed=0 errors=0 messages=2" {
 		t.Fatalf("after the new incarnation took the inputs: events %s (were %s), %s; want each event and row once", got, events, c.inputs(session))
 	}
 	t.Logf("new incarnation %s, registration %d after %d, took both inputs", nextID, order, firstOrder)
@@ -164,8 +164,8 @@ func TestEngineChainK5ANewIncarnationWhileTheOldLivesTakesTheRuntimeAtItsFirstAc
 func (c *engineChain) deferredAttempts(session string) int {
 	c.t.Helper()
 	n := 0
-	for _, record := range c.logRecords("job-runner") {
-		if record["event.kind"] == "runtime_delivery_attempt" && record["session.id"] == session && record["finalization.disposition"] == "deferred" {
+	for _, record := range c.logRecords("agent-controller") {
+		if record["event.kind"] == "delivery_step" && record["session.id"] == session && record["finalization.disposition"] == "deferred" {
 			n++
 		}
 	}
@@ -182,25 +182,19 @@ func TestEngineChainK6AMessageWithNoRuntimeIsKeptPastTheOldLimitAndReachesTheFir
 	c.sendMessage(key, session, "no runtime yet")
 	events := c.messageEvents(session)
 	for opportunity := 1; opportunity <= 12; opportunity++ {
-		if _, err := c.admin.Exec(`UPDATE queue_jobs SET available_at = now() - interval '1 second' WHERE kind='runtime_input' AND status='pending' AND dedupe_key LIKE '%:' || $1 || ':%'`, session); err != nil {
-			t.Fatal(err)
-		}
 		c.eventually(fmt.Sprintf("scheduling opportunity %d", opportunity), 30*time.Second, func() (bool, string) {
 			n := c.deferredAttempts(session)
 			return n >= opportunity, strconv.Itoa(n)
 		})
 		var attempts int
-		_ = c.admin.QueryRow(`SELECT attempt_count FROM queue_jobs WHERE kind='runtime_input' AND dedupe_key LIKE '%:' || $1 || ':%'`, session).Scan(&attempts)
-		if got := c.inputs(session); got != "inbox=queued jobs=pending errors=0 messages=1" || attempts != 0 {
+		_ = c.admin.QueryRow(`SELECT delivery_tries FROM session_runtime_inbox WHERE session_id=$1 AND input_kind='messages'`, session).Scan(&attempts)
+		if got := c.inputs(session); got != "inbox=queued owed=1 errors=0 messages=1" || attempts != 0 {
 			t.Fatalf("after opportunity %d with no Runtime: %s, %d attempts used; want the input owed", opportunity, got, attempts)
 		}
 	}
 	t.Logf("%d deferred attempts, input owed, no attempt used, no error", c.deferredAttempts(session))
 	c.writeRuntime("runtime-1", 40, 41, 4)
 	c.startRuntime("runtime-1", 40, 41, 4)
-	if _, err := c.admin.Exec(`UPDATE queue_jobs SET available_at = now() WHERE kind='runtime_input' AND status='pending' AND dedupe_key LIKE '%:' || $1 || ':%'`, session); err != nil {
-		t.Fatal(err)
-	}
 	c.awaitAccepted(session, 1, "runtime-1")
 	if got := c.messageEvents(session); got != events {
 		t.Fatalf("the accepted input's event: %s; want the original %s", got, events)
@@ -255,7 +249,7 @@ func TestEngineChainK7RuntimesOfDifferentCapacitiesOnOneHost(t *testing.T) {
 	if len(bound["runtime-1"]) != 1 || len(bound["runtime-2"]) != 2 || len(owed) != 1 || (owed[0] != contenders[0] && owed[0] != contenders[1]) {
 		t.Fatalf("four Sessions over capacities 1 and 2: bound %v, owed %v; want one contender owed", bound, owed)
 	}
-	if got := c.inputs(owed[0]); got != "inbox=queued jobs=pending errors=0 messages=1" {
+	if got := c.inputs(owed[0]); got != "inbox=queued owed=1 errors=0 messages=1" {
 		t.Fatalf("the contender with no place: %s; want owed", got)
 	}
 	for runtimeID, offset := range map[string]int{"runtime-1": 40, "runtime-2": 42} {
@@ -271,7 +265,7 @@ func TestEngineChainK7RuntimesOfDifferentCapacitiesOnOneHost(t *testing.T) {
 	if _, ok := c.binding(firstSession); ok {
 		t.Fatal("the stopped Runtime's Session is still bound")
 	}
-	if got := c.inputs(firstSession); got != "inbox=queued jobs=pending errors=0 messages=1" {
+	if got := c.inputs(firstSession); got != "inbox=queued owed=1 errors=0 messages=1" {
 		t.Fatalf("the stopped Runtime's Session with no room: %s; want owed", got)
 	}
 	for _, session := range bound["runtime-2"] {

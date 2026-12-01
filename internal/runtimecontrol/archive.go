@@ -7,9 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/queue"
-	"github.com/tetral-ai/tetral/internal/workspace"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 var runStartingInputKinds = []string{"messages", "interrupt_control", "tool_confirmation", "rejection", "agent_mail", "task_notification"}
@@ -23,11 +21,10 @@ func SessionOwesInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sess
 			   AND status IN ('queued', 'delivering', 'accepted') AND input_kind = ANY($3)
 			   AND NOT (status = 'accepted' AND committed_at IS NOT NULL)
 		) OR EXISTS (
-			SELECT 1 FROM queue_jobs
-			 WHERE workspace_id = $1 AND partition_key = $4
-			   AND kind = $5 AND status IN ($6, $7)
+			SELECT 1 FROM session_threads
+			 WHERE workspace_id = $1 AND session_id = $2 AND recovery_id IS NOT NULL
 		)`,
-		workspaceID, sessionID, runStartingInputKinds, queue.FormatSessionPartitionKey(workspace.ID(workspaceID), sessionID), queue.KindRuntimeRecovery, queue.StatusPending, queue.StatusLeased,
+		workspaceID, sessionID, runStartingInputKinds,
 	).Scan(&owes)
 	return owes, err
 }
@@ -68,7 +65,7 @@ func CloseOutArchivedApprovalsTx(ctx context.Context, tx *dbconnect.Tx, workspac
 	}
 	ended := false
 	for _, threadID := range threadIDs {
-		closed, err := closeOutThreadApprovalsTx(ctx, tx, &bridgev1.RuntimeScope{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID}, now)
+		closed, err := closeOutThreadApprovalsTx(ctx, tx, &agentcontrollerv1.RuntimeScope{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID}, now)
 		if err != nil {
 			return err
 		}
@@ -122,7 +119,7 @@ func archivedSessionIdleStopReasonTx(ctx context.Context, tx *dbconnect.Tx, work
 	return StopReasonJSON(StopReasonRequiresAction, waiting)
 }
 
-func closeOutThreadApprovalsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, now time.Time) (bool, error) {
+func closeOutThreadApprovalsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, now time.Time) (bool, error) {
 	thread, err := LockThreadRowTx(ctx, tx, scope)
 	if err != nil {
 		return false, err

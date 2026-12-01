@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Deserializer};
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
-use tetral_runtime_protocol::tetral::bridge::v1::runtime_interrupt_tool_result;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1::runtime_interrupt_tool_result;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

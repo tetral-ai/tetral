@@ -1,0 +1,1269 @@
+{
+  "service": "agent-controller",
+  "events": {
+    "actor_boundary_rejected": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "event.kind": "string",
+        "operation": "string",
+        "operation.id": "string",
+        "phase": "string",
+        "reason": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      }
+    },
+    "agent_controller.replaced": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "event.kind": "string",
+        "operation": "string"
+      }
+    },
+    "controller_requests.expired": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "controller_requests.claim_expired": "integer",
+        "controller_requests.pending_expired": "integer",
+        "operation": "string"
+      }
+    },
+    "delivery.notification_listener.disconnected": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "consumer.class": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "retryable": "boolean",
+        "terminal": "boolean"
+      },
+      "errors": {
+        "notification_listener_authentication": {
+          "class": "delivery_notification_listener_error",
+          "message_safe": "delivery notification listener disconnected",
+          "cause": true
+        },
+        "notification_listener_endpoint_transport": {
+          "class": "delivery_notification_listener_error",
+          "message_safe": "delivery notification listener disconnected",
+          "cause": true
+        },
+        "notification_listener_permission": {
+          "class": "delivery_notification_listener_error",
+          "message_safe": "delivery notification listener disconnected",
+          "cause": true
+        },
+        "notification_listener_timeout": {
+          "class": "delivery_notification_listener_error",
+          "message_safe": "delivery notification listener disconnected",
+          "cause": true
+        },
+        "notification_listener_unknown": {
+          "class": "delivery_notification_listener_error",
+          "message_safe": "delivery notification listener disconnected",
+          "cause": true
+        }
+      }
+    },
+    "delivery.notification_listener.recovered": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "consumer.class": "string",
+        "operation": "string",
+        "outcome": "string",
+        "recovery.event": "string"
+      }
+    },
+    "delivery.refused_for_good": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "delivery.kind": "string",
+        "delivery.max_tries": "integer",
+        "delivery.tries": "integer",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "runtime.input.id": "string",
+        "runtime.input.kind": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      },
+      "errors": {
+        "delivery_refused_for_good": {
+          "class": "delivery_error",
+          "message_safe": "the Runtime refused a delivery for good",
+          "cause": true
+        }
+      }
+    },
+    "delivery.scan.failed": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string"
+      },
+      "errors": {
+        "delivery_scan_failed": {
+          "class": "delivery_error",
+          "message_safe": "a scan for owed work failed",
+          "cause": true
+        }
+      }
+    },
+    "delivery.session.failed": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "session.id": "string",
+        "workspace.id": "string"
+      },
+      "errors": {
+        "delivery_session_failed": {
+          "class": "delivery_error",
+          "message_safe": "a Session's delivery work failed",
+          "cause": true
+        }
+      }
+    },
+    "delivery.settled_work_still_owed": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "delivery.kind": "string",
+        "delivery.max_tries": "integer",
+        "delivery.tries": "integer",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "runtime.input.id": "string",
+        "runtime.input.kind": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      },
+      "errors": {
+        "settled_work_still_owed": {
+          "class": "delivery_error",
+          "message_safe": "work stored as settled is still owed",
+          "cause": true
+        }
+      }
+    },
+    "delivery.step": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "delivery.kind": "string",
+        "delivery.max_tries": "integer",
+        "delivery.tries": "integer",
+        "event.kind": "string",
+        "finalization.disposition": "string",
+        "operation": "string",
+        "preparation.error_kind": "string",
+        "runtime.input.id": "string",
+        "runtime.input.kind": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      }
+    },
+    "delivery.step.failed": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "delivery.kind": "string",
+        "delivery.max_tries": "integer",
+        "delivery.tries": "integer",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "runtime.input.id": "string",
+        "runtime.input.kind": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      },
+      "errors": {
+        "delivery_step_failed": {
+          "class": "delivery_error",
+          "message_safe": "a delivery step failed",
+          "cause": true
+        }
+      }
+    },
+    "drive.cleanup_failed": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "drive.id": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "operation": "string",
+        "workspace.id": "string"
+      },
+      "errors": {
+        "drive_cleanup_failed": {
+          "class": "dependency_unavailable",
+          "message_safe": "drive cleanup failed",
+          "cause": true
+        }
+      }
+    },
+    "instance_credential_audit": {
+      "level": "INFO",
+      "log_type": "audit",
+      "audience": "operators",
+      "fields": {
+        "actor.credential.id": "string",
+        "actor.credential.kind": "string",
+        "credential.id": "string",
+        "edge.request.id": "string",
+        "instance.id": "string",
+        "operation": "string",
+        "request.id": "string",
+        "workspace.id": "string"
+      }
+    },
+    "runtime.binding.release_rejected": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "binding.generation": "integer",
+        "binding.id": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "grpc.code": "string",
+        "operation": "string",
+        "operation.id": "string",
+        "runtime.process.id": "string",
+        "session.id": "string",
+        "workspace.id": "string"
+      },
+      "errors": {
+        "operation_failed": {
+          "class": "operation_failed",
+          "message_safe": "operation failed",
+          "cause": true
+        }
+      }
+    },
+    "runtime.binding.released": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "binding.generation": "integer",
+        "binding.id": "string",
+        "handoff.id": "string",
+        "input.count": "integer",
+        "operation": "string",
+        "operation.id": "string",
+        "runtime.process.id": "string",
+        "session.id": "string",
+        "target.count": "integer",
+        "workspace.id": "string"
+      }
+    },
+    "runtime_context_load_rejected": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "phase": "string",
+        "reason": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      },
+      "errors": {
+        "operation_failed": {
+          "class": "operation_failed",
+          "message_safe": "operation failed",
+          "cause": true
+        }
+      }
+    },
+    "runtime_declaration_committed": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "binding.generation": "integer",
+        "binding.id": "string",
+        "component": "string",
+        "declaration.digest": "string",
+        "declaration.source.kind": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "operation.id": "string",
+        "outcome": "string",
+        "runtime.binding.current": "boolean",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      }
+    },
+    "runtime_declaration_rejected": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "declaration.kind": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "operation.id": "string",
+        "phase": "string",
+        "reason": "string",
+        "rejection.kind": "string",
+        "rpc.grpc.status_name": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "thread.role": "string",
+        "workspace.id": "string"
+      },
+      "errors": {
+        "operation_failed": {
+          "class": "operation_failed",
+          "message_safe": "operation failed",
+          "cause": true
+        }
+      }
+    },
+    "runtime_declaration_replayed": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "binding.generation": "integer",
+        "binding.id": "string",
+        "component": "string",
+        "declaration.digest": "string",
+        "declaration.source.kind": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "operation.id": "string",
+        "outcome": "string",
+        "runtime.binding.current": "boolean",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      }
+    },
+    "runtime_input_custody_transition": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "event.kind": "string",
+        "input.count": "integer",
+        "operation": "string",
+        "outcome": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      }
+    },
+    "runtime_placement": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "duration.ms": "integer",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "outcome": "string",
+        "retryable": "boolean",
+        "runtime.id": "string",
+        "runtime.process.id": "string",
+        "session.id": "string",
+        "workspace.id": "string"
+      },
+      "errors": {
+        "cleanup_busy_reschedule_stale": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "cleanup_exhaustion_invalid": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "cleanup_exhaustion_stale": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "cleanup_finalize_stale": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "cleanup_idle_fence_invalid": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "invalid_runtime_work_payload": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "invalid_runtime_response": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "delivery_authority_lost": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_binding_invalid": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_binding_not_available": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_binding_unavailable": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_inbox_accept_missing": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_inbox_binding_changed": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_inbox_custody_invalid": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_inbox_custody_missing": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_inbox_invariant": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_inbox_payload_conflict": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_inbox_rejection_missing": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_inbox_status_invalid": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_inbox_terminal_missing": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_placement_unavailable": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_delivery_call_stale": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_reconcile_unavailable": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_recovery_authority_lost": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_thread_unavailable": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "task_notification_defer_missing": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "task_notification_identity_invalid": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "task_notification_not_terminal": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "task_notification_result_invalid": {
+          "class": "runtime_placement",
+          "message_safe": "operation failed",
+          "cause": true
+        }
+      }
+    },
+    "runtimeapi.attachment.gc_completed": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "attachment.deleted": "integer",
+        "attachment.failed": "integer",
+        "component": "string",
+        "event.kind": "string",
+        "operation": "string"
+      }
+    },
+    "runtimeapi.attachment.gc_failed": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "attachment.deleted": "integer",
+        "attachment.failed": "integer",
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "retryable": "boolean",
+        "terminal": "boolean"
+      },
+      "errors": {
+        "scan_failed": {
+          "class": "attachment_gc_error",
+          "message_safe": "attachment GC scan failed",
+          "cause": true
+        }
+      }
+    },
+    "runtimeapi.attachment.gc_partial": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "attachment.deleted": "integer",
+        "attachment.failed": "integer",
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "retryable": "boolean",
+        "terminal": "boolean"
+      },
+      "errors": {
+        "delete_failed": {
+          "class": "attachment_gc_error",
+          "message_safe": "one or more attachment contents or upload entries were not released",
+          "cause": true
+        }
+      }
+    },
+    "runtimeapi.execution_result_listener.disconnected": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "retryable": "boolean",
+        "terminal": "boolean"
+      },
+      "errors": {
+        "notification_listener_authentication": {
+          "class": "bridge_execution_result_listener_error",
+          "message_safe": "tool execution result listener disconnected",
+          "cause": true
+        },
+        "notification_listener_endpoint_transport": {
+          "class": "bridge_execution_result_listener_error",
+          "message_safe": "tool execution result listener disconnected",
+          "cause": true
+        },
+        "notification_listener_permission": {
+          "class": "bridge_execution_result_listener_error",
+          "message_safe": "tool execution result listener disconnected",
+          "cause": true
+        },
+        "notification_listener_timeout": {
+          "class": "bridge_execution_result_listener_error",
+          "message_safe": "tool execution result listener disconnected",
+          "cause": true
+        },
+        "notification_listener_unknown": {
+          "class": "bridge_execution_result_listener_error",
+          "message_safe": "tool execution result listener disconnected",
+          "cause": true
+        }
+      }
+    },
+    "runtimeapi.execution_result_listener.stopped": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "operation": "string",
+        "terminal": "boolean"
+      },
+      "errors": {
+        "operation_failed": {
+          "class": "bridge_execution_result_listener_error",
+          "message_safe": "tool execution result listener stopped",
+          "cause": true
+        }
+      }
+    },
+    "runtimeapi.mcp_result_consumed": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "event.kind": "string",
+        "mcp.server.name": "string",
+        "mcp.tool.name": "string",
+        "mcp.tool_use_event_id": "string",
+        "operation": "string",
+        "outcome": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      }
+    },
+    "runtimeapi.transient_attachment.gc_completed": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "attachment.deleted": "integer",
+        "attachment.failed": "integer",
+        "attachment.marked": "integer",
+        "component": "string",
+        "event.kind": "string",
+        "operation": "string"
+      }
+    },
+    "runtimeapi.transient_attachment.gc_failed": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "attachment.deleted": "integer",
+        "attachment.failed": "integer",
+        "attachment.marked": "integer",
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "retryable": "boolean",
+        "terminal": "boolean"
+      },
+      "errors": {
+        "scan_failed": {
+          "class": "transient_attachment_gc_error",
+          "message_safe": "transient attachment GC scan failed",
+          "cause": true
+        }
+      }
+    },
+    "runtimeapi.transient_attachment.gc_partial": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "attachment.deleted": "integer",
+        "attachment.failed": "integer",
+        "attachment.marked": "integer",
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "retryable": "boolean",
+        "terminal": "boolean"
+      },
+      "errors": {
+        "delete_failed": {
+          "class": "transient_attachment_gc_error",
+          "message_safe": "one or more transient attachment deletes failed",
+          "cause": true
+        }
+      }
+    },
+    "runtimes.observer.failed": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "retryable": "boolean",
+        "terminal": "boolean"
+      },
+      "errors": {
+        "runtime_observer_failed": {
+          "class": "runtimes_error",
+          "message_safe": "runtime observer pass failed",
+          "cause": true
+        }
+      }
+    },
+    "runtimes.process.retired": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "runtime.id": "string",
+        "runtime.process.id": "string",
+        "runtime.sessions": "integer",
+        "runtime.inputs": "integer"
+      }
+    },
+    "schema.migration.completed": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "duration_ms": "integer",
+        "operation": "string",
+        "schema.step": "string",
+        "schema.version": "integer",
+        "transaction.outcome": "string"
+      }
+    },
+    "schema.migration.failed": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "db.sqlstate": "string",
+        "duration_ms": "integer",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "operation": "string",
+        "schema.step": "string",
+        "schema.version": "integer",
+        "transaction.outcome": "string"
+      },
+      "errors": {
+        "schema_ahead": {
+          "class": "schema_ahead",
+          "message_safe": "postgresql schema is ahead of this binary",
+          "cause": true
+        },
+        "schema_apply_failed": {
+          "class": "schema_apply_failed",
+          "message_safe": "postgresql schema migration failed",
+          "cause": true
+        },
+        "schema_behind": {
+          "class": "schema_behind",
+          "message_safe": "postgresql schema is behind this binary",
+          "cause": true
+        },
+        "schema_checksum_drift": {
+          "class": "schema_checksum_drift",
+          "message_safe": "postgresql schema checksum does not match this binary",
+          "cause": true
+        },
+        "schema_history_duplicate": {
+          "class": "schema_history_duplicate",
+          "message_safe": "postgresql schema history is malformed",
+          "cause": true
+        },
+        "schema_history_gap": {
+          "class": "schema_history_gap",
+          "message_safe": "postgresql schema history is malformed",
+          "cause": true
+        },
+        "schema_history_malformed": {
+          "class": "schema_history_malformed",
+          "message_safe": "postgresql schema history is malformed",
+          "cause": true
+        },
+        "schema_lock_failed": {
+          "class": "schema_lock_failed",
+          "message_safe": "postgresql schema migration lock failed",
+          "cause": true
+        },
+        "schema_missing": {
+          "class": "schema_missing",
+          "message_safe": "postgresql schema registry is missing",
+          "cause": true
+        },
+        "schema_operation_canceled": {
+          "class": "schema_operation_canceled",
+          "message_safe": "postgresql schema operation was canceled",
+          "cause": true
+        },
+        "schema_rls_drift": {
+          "class": "schema_rls_drift",
+          "message_safe": "postgresql workspace isolation contract does not match this binary",
+          "cause": true
+        },
+        "schema_unexpected_state": {
+          "class": "schema_unexpected_state",
+          "message_safe": "postgresql schema is not empty and has no current identity",
+          "cause": true
+        }
+      }
+    },
+    "schema.migration.started": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "duration_ms": "integer",
+        "operation": "string",
+        "schema.step": "string",
+        "schema.version": "integer",
+        "transaction.outcome": "string"
+      }
+    },
+    "shutdown.resource_close_failed": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "operation": "string"
+      },
+      "errors": {
+        "blob_store_close_failed": {
+          "class": "resource_shutdown",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_command_channels_close_failed": {
+          "class": "resource_shutdown",
+          "message_safe": "operation failed",
+          "cause": true
+        },
+        "runtime_direct_tls_close_failed": {
+          "class": "resource_shutdown",
+          "message_safe": "operation failed",
+          "cause": true
+        }
+      }
+    },
+    "thread_control_failed": {
+      "level": "ERROR",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "operation.id": "string",
+        "session.id": "string",
+        "stage": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      },
+      "errors": {
+        "aborted": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        },
+        "already_exists": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        },
+        "canceled": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        },
+        "data_loss": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        },
+        "deadline_exceeded": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        },
+        "failed_precondition": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        },
+        "internal": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        },
+        "invalid_argument": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        },
+        "not_found": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        },
+        "out_of_range": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        },
+        "permission_denied": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        },
+        "resource_exhausted": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        },
+        "unauthenticated": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        },
+        "unavailable": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        },
+        "unimplemented": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        },
+        "unknown": {
+          "class": "thread_control",
+          "message_safe": "thread control failed",
+          "cause": true
+        }
+      }
+    },
+    "thread_interrupt_admitted": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "event.kind": "string",
+        "operation": "string",
+        "operation.id": "string",
+        "session.id": "string",
+        "target.count": "integer",
+        "thread.id": "string",
+        "workspace.id": "string"
+      }
+    },
+    "thread_interrupt_completed": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "duration.ms": "integer",
+        "event.kind": "string",
+        "operation": "string",
+        "operation.id": "string",
+        "outcome": "string",
+        "projection.count": "integer",
+        "session.id": "string",
+        "target.count": "integer",
+        "thread.id": "string",
+        "workspace.id": "string"
+      }
+    },
+    "thread_interrupt_stale": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "event.kind": "string",
+        "operation": "string",
+        "operation.id": "string",
+        "session.id": "string",
+        "stale.reason": "string",
+        "target.count": "integer",
+        "thread.id": "string",
+        "workspace.id": "string"
+      }
+    },
+    "upkeep.idle_release.completed": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "candidate.count": "integer",
+        "component": "string",
+        "duration.ms": "integer",
+        "event.kind": "string",
+        "failed.count": "integer",
+        "operation": "string",
+        "outcome": "string",
+        "postponed.count": "integer",
+        "released.count": "integer"
+      }
+    },
+    "upkeep.idle_release.runtime_not_told": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "retryable": "boolean",
+        "runtime.id": "string",
+        "runtime.process.id": "string",
+        "session.id": "string",
+        "terminal": "boolean",
+        "workspace.id": "string"
+      },
+      "errors": {
+        "idle_release_runtime_not_told": {
+          "class": "upkeep_error",
+          "message_safe": "the Runtime was not told of an idle release",
+          "cause": true
+        }
+      }
+    },
+    "upkeep.pass.failed": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "retryable": "boolean",
+        "terminal": "boolean"
+      },
+      "errors": {
+        "upkeep_pass_failed": {
+          "class": "upkeep_error",
+          "message_safe": "an upkeep pass failed",
+          "cause": true
+        }
+      }
+    },
+    "upkeep.retention.completed": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "candidate.count": "integer",
+        "component": "string",
+        "deleted.count": "integer",
+        "duration.ms": "integer",
+        "event.kind": "string",
+        "operation": "string",
+        "outcome": "string",
+        "page.count": "integer",
+        "phase": "string"
+      }
+    }
+  },
+  "operations": {
+    "idle_release": {
+      "long": false,
+      "errors": [
+        "cancelled",
+        "timeout"
+      ]
+    },
+    "runtime_placement": {
+      "long": false,
+      "errors": [
+        "cancelled",
+        "timeout"
+      ]
+    }
+  },
+  "metrics": {
+    "tetral_agent_controller_computer_requests_expired_total": {
+      "type": "counter",
+      "audience": "operators",
+      "labels": {
+        "cause": [
+          "claim_expired",
+          "pending_expired"
+        ]
+      }
+    },
+    "tetral_agent_controller_delivery_steps_total": {
+      "type": "counter",
+      "audience": "operators",
+      "labels": {
+        "outcome": [
+          "done",
+          "failed",
+          "paused",
+          "refused_for_good"
+        ]
+      }
+    },
+    "tetral_agent_controller_idle_release_duration_ms_total": {
+      "type": "counter",
+      "audience": "operators",
+      "labels": {}
+    },
+    "tetral_agent_controller_idle_release_runs_total": {
+      "type": "counter",
+      "audience": "operators",
+      "labels": {}
+    },
+    "tetral_agent_controller_idle_releases_total": {
+      "type": "counter",
+      "audience": "operators",
+      "labels": {}
+    },
+    "tetral_agent_controller_retention_budget_exhausted_total": {
+      "type": "counter",
+      "audience": "operators",
+      "labels": {
+        "phase": [
+          "idempotency",
+          "stream_changes"
+        ]
+      }
+    }
+  },
+  "spans": {
+    "tool.admit": {
+      "attributes": [
+        "outcome",
+        "task.id"
+      ]
+    }
+  }
+}

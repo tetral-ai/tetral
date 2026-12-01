@@ -10,8 +10,8 @@ use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_client
 use tetral_runtime_kernel::{
     CommandFailure, Instant, ProcessPhase, Scope, TaskFailure, now, sleep,
 };
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_server::config::{
     ConfigError, ConfigProblem, RuntimeConfig, bridge_method_policies,
 };
@@ -666,7 +666,7 @@ async fn accept_call(
         .await
         .expect("the test client connects");
     let mut request = tonic::Request::new(request);
-    let value: MetadataValue<_> = format!("Bearer {}", shared_keys().token("job-runner"))
+    let value: MetadataValue<_> = format!("Bearer {}", shared_keys().token("agent-controller"))
         .parse()
         .expect("a bearer value is ASCII");
     request.metadata_mut().append("authorization", value);
@@ -781,7 +781,7 @@ fn an_authorized_call_is_refused_while_the_runtime_is_not_fresh_and_reaches_the_
             ),
             (
                 "before the first report commits",
-                cleanup_call(address, Some(&shared_keys().token("job-runner"))).await,
+                cleanup_call(address, Some(&shared_keys().token("agent-controller"))).await,
             ),
         ];
         let before_any_commit = accept_call(address, delivery(&config, &process, "sesn_1")).await;
@@ -789,12 +789,12 @@ fn an_authorized_call_is_refused_while_the_runtime_is_not_fresh_and_reaches_the_
         readiness_becomes(&state, Readiness::Ready).await;
         answers.push((
             "after the first report commits",
-            cleanup_call(address, Some(&shared_keys().token("job-runner"))).await,
+            cleanup_call(address, Some(&shared_keys().token("agent-controller"))).await,
         ));
         readiness_becomes(&state, Readiness::NotReady).await;
         answers.push((
             "after the freshness passes without a commit",
-            cleanup_call(address, Some(&shared_keys().token("job-runner"))).await,
+            cleanup_call(address, Some(&shared_keys().token("agent-controller"))).await,
         ));
         let while_not_fresh = accept_call(address, delivery(&config, &process, "sesn_1")).await;
         let mut next = next_call(&mut runtime.bridge).await;
@@ -805,7 +805,7 @@ fn an_authorized_call_is_refused_while_the_runtime_is_not_fresh_and_reaches_the_
         readiness_becomes(&state, Readiness::Ready).await;
         answers.push((
             "after the next commit",
-            cleanup_call(address, Some(&shared_keys().token("job-runner"))).await,
+            cleanup_call(address, Some(&shared_keys().token("agent-controller"))).await,
         ));
         let after_the_next_commit =
             delivered_with_its_load(&mut runtime, address, delivery(&config, &process, "sesn_1"))
@@ -844,7 +844,7 @@ fn an_authorized_call_is_refused_while_the_runtime_is_not_fresh_and_reaches_the_
                 ],
                 vec![
                     (json!("Unauthenticated"), json!("")),
-                    (json!("FailedPrecondition"), json!("job-runner")),
+                    (json!("FailedPrecondition"), json!("agent-controller")),
                 ],
             )
         );

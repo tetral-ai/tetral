@@ -562,7 +562,7 @@ referenced by any un-GC'd session cannot be deleted (mapped
 Event admission also reads the shared child-close fence. A tool confirmation
 targets its pending Tool Use's thread, so a child confirmation can reach the
 committed-close branch even though ordinary user messages target Main. The API
-role needs `session_bridge_operations SELECT` to inspect the close receipt;
+role needs `session_runtime_operations SELECT` to inspect the close receipt;
 Bridge remains its writer. Without a receipt or terminal source Tool Result,
 the close fence rejects admission without persisting an event or Queue job.
 

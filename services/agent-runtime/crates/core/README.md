@@ -9,7 +9,7 @@ primitives come from `crates/kernel`, and the messages of the protocols from
 
 | Trait | Operations | Error |
 | --- | --- | --- |
-| `BridgeCalls` | `deadline` and `call` of one method of `AgentRuntimeBridgeService` | `RuntimeFailure` with the gRPC status of the answer, or `DEADLINE_EXCEEDED` for a call past its deadline |
+| `BridgeCalls` | `deadline` and `call` of one method of `AgentControllerService` | `RuntimeFailure` with the gRPC status of the answer, or `DEADLINE_EXCEEDED` for a call past its deadline |
 | `SessionEventWriter` | `append`, `settle_tool_result`, `write_request_end`, `finish_idle`, `commit_runtime_termination` | `SessionEventWriterError` |
 | `ContextLoader` | `refresh_runtime_binding_token`, `commit_accepted_input`, `commit_control_input`, `read_agent_mail` | `RuntimeFailure` |
 | `GatewayClient` | `stream_provider_request` | `GatewayClientError` |

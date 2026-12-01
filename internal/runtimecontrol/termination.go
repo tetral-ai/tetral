@@ -12,10 +12,9 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
-	"github.com/tetral-ai/tetral/internal/workspace"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	"github.com/tetral-ai/tetral/internal/workload"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 type RuntimeTerminationFailure struct {
@@ -36,7 +35,7 @@ func runtimeTerminationErrorKind(failure RuntimeTerminationFailure) string {
 	return "runtime_semantic_error"
 }
 
-func closeRuntimeTerminationSpansTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, failure RuntimeTerminationFailure, now time.Time) error {
+func closeRuntimeTerminationSpansTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, failure RuntimeTerminationFailure, now time.Time) error {
 	starts, err := RuntimeTerminationOpenRequestStartsTx(ctx, tx, scope)
 	if err != nil {
 		return err
@@ -52,14 +51,14 @@ func closeRuntimeTerminationSpansTx(ctx context.Context, tx *dbconnect.Tx, scope
 	return nil
 }
 
-func RuntimeTerminationOpenRequestStartsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) ([]OpenRequestStart, error) {
+func RuntimeTerminationOpenRequestStartsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) ([]OpenRequestStart, error) {
 	return LostRuntimeOpenRequestStartsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), []string{scope.GetSessionThreadId()})
 }
 
 func settleRuntimeTerminationDurableFactsTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 	threadScope ThreadMutationScope,
 	runtimeWriteID string,
 	failure RuntimeTerminationFailure,
@@ -95,7 +94,7 @@ const runtimeTerminationCompletionGuidance = "This agent's turn failed. If you s
 func runtimeTerminationCompletionMailTextTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 	threadScope ThreadMutationScope,
 	failure RuntimeTerminationFailure,
 ) (*string, error) {
@@ -154,7 +153,7 @@ type runtimeTerminationSibling struct {
 func closeRuntimeTerminatedSessionSiblingsTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 	runtimeWriteID string,
 	now time.Time,
 ) error {
@@ -246,7 +245,7 @@ func closeRuntimeTerminatedSessionSiblingsTx(
 	for _, sibling := range siblings {
 		result, err := tx.Exec(ctx,
 			`UPDATE session_threads
-			    SET status = 'terminated', run_id = NULL, run_interrupted = FALSE, retry_at = NULL,
+			    SET status = 'terminated', run_id = NULL, run_interrupted = FALSE, run_interrupted_by = NULL, retry_at = NULL,
 			        closed_at = COALESCE(closed_at, $4),
 			        last_active_at = $4,
 			        updated_at = $4
@@ -295,7 +294,7 @@ type RuntimeTerminationCustodyTransitions struct {
 func cancelRuntimeTerminationInputsTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 	sessionWide bool,
 	includeQueued bool,
 	now time.Time,
@@ -337,14 +336,12 @@ func cancelRuntimeTerminationInputsTx(
 	if err != nil {
 		return transitions, err
 	}
-	var cancelledInputIDs []string
 	for rows.Next() {
 		var runtimeInputID, previous string
 		if err := rows.Scan(&runtimeInputID, &previous); err != nil {
 			_ = rows.Close()
 			return transitions, err
 		}
-		cancelledInputIDs = append(cancelledInputIDs, runtimeInputID)
 		switch previous {
 		case "delivering", "accepted":
 			transitions.Accepted++
@@ -357,16 +354,19 @@ func cancelRuntimeTerminationInputsTx(
 		return transitions, err
 	}
 	_ = rows.Close()
-	if err := queue.CancelActiveRuntimeInputJobsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), cancelledInputIDs, now); err != nil || !sessionWide {
-		return transitions, err
+	if !sessionWide {
+		return transitions, nil
 	}
-	return transitions, queue.CancelSessionRuntimeJobsTx(ctx, tx, workspace.ID(scope.GetWorkspaceId()), scope.GetSessionId(), now)
+	return transitions, ClearSessionOwedRecoveriesTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now)
 }
 
-func appendRuntimeTerminationErrorTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, threadScope ThreadMutationScope, runtimeWriteID string, failureJSON string, now time.Time) (runtimeTerminationEventFact, error) {
+func appendRuntimeTerminationErrorTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, threadScope ThreadMutationScope, runtimeWriteID string, failureJSON string, now time.Time) (runtimeTerminationEventFact, error) {
 	var failure RuntimeTerminationFailure
 	if err := json.Unmarshal([]byte(failureJSON), &failure); err != nil {
 		return runtimeTerminationEventFact{}, err
+	}
+	if failure.Type != "provider" && failure.Code != "runtime_recovery_exhausted" && failure.Code != "runtime_persistence_exhausted" {
+		workload.RecordInternalError(ctx, "runtime_terminated", fmt.Errorf("%s: %s", failure.Code, failure.Message), scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId())
 	}
 	payloadJSON, err := publicRuntimeTerminationError(failure).PayloadJSON()
 	if err != nil {
@@ -386,18 +386,17 @@ func appendRuntimeTerminationErrorTx(ctx context.Context, tx *dbconnect.Tx, scop
 }
 
 func publicRuntimeTerminationError(failure RuntimeTerminationFailure) SessionError {
-	errorType := "unknown_error"
-	if failure.Type == "provider" {
-		errorType = "model_request_failed_error"
+	if failure.Type != "provider" {
+		return SessionError{Type: "unknown_error", Message: workload.InternalErrorMessage, RetryStatus: RetryStatusTerminal}
 	}
 	message := strings.TrimSpace(failure.Message)
 	if message == "" {
-		message = "The runtime terminated because the request could not be completed."
+		message = workload.InternalErrorMessage
 	}
-	return SessionError{Type: errorType, Message: message, RetryStatus: RetryStatusTerminal}
+	return SessionError{Type: "model_request_failed_error", Message: message, RetryStatus: RetryStatusTerminal}
 }
 
-func appendRuntimeTerminatedStatusTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, threadScope ThreadMutationScope, runtimeWriteID string, sessionIdle time.Duration, now time.Time) (runtimeTerminationEventFact, error) {
+func appendRuntimeTerminatedStatusTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, threadScope ThreadMutationScope, runtimeWriteID string, sessionIdle time.Duration, now time.Time) (runtimeTerminationEventFact, error) {
 	eventType := "session.thread_status_terminated"
 	payloadJSON, err := ThreadStatusPayloadJSON(eventType, scope, threadScope, "")
 	if err != nil {
@@ -420,7 +419,7 @@ func appendRuntimeTerminatedStatusTx(ctx context.Context, tx *dbconnect.Tx, scop
 		}
 		result, err = tx.Exec(ctx,
 			`UPDATE session_threads
-			    SET status = 'failed', run_id = NULL, run_interrupted = FALSE, retry_at = NULL,
+			    SET status = 'failed', run_id = NULL, run_interrupted = FALSE, run_interrupted_by = NULL, retry_at = NULL,
 			        closed_at = COALESCE(closed_at, $4), last_active_at = $4, updated_at = $4
 			  WHERE workspace_id = $1 AND session_id = $2 AND id = $3
 			    AND status NOT IN ('terminated', 'failed')`,
@@ -434,7 +433,7 @@ func appendRuntimeTerminatedStatusTx(ctx context.Context, tx *dbconnect.Tx, scop
 	} else {
 		result, err := tx.Exec(ctx,
 			`UPDATE session_threads
-			    SET status = 'failed', run_id = NULL, run_interrupted = FALSE, retry_at = NULL,
+			    SET status = 'failed', run_id = NULL, run_interrupted = FALSE, run_interrupted_by = NULL, retry_at = NULL,
 			        closed_at = COALESCE(closed_at, $4), last_active_at = $4, updated_at = $4
 			  WHERE workspace_id = $1 AND session_id = $2 AND id = $3 AND role <> 'main'`,
 			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), now)
@@ -465,9 +464,6 @@ func appendRuntimeTerminatedStatusTx(ctx context.Context, tx *dbconnect.Tx, scop
 		        END,
 		        running_since = NULL,
 		        cleanup_after = NULL,
-		        cleanup_enqueued_at = NULL,
-		        cleanup_claimed_at = NULL,
-		        cleanup_job_id = NULL,
 		        updated_at = $4
 		  WHERE workspace_id = $1 AND session_id = $2`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), statusStamp.EventID, now)
@@ -494,7 +490,7 @@ type runtimeTerminationEventFact struct {
 func InsertRuntimeTerminationEventTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 	threadScope ThreadMutationScope,
 	runtimeWriteID string,
 	sourceEventID string,

@@ -1,7 +1,7 @@
 use prost::Message;
 use serde_json::{Value, json};
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 
 use crate::bridge_policy::EncodedBytes;
 use crate::failures::RuntimeFailure;

@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 type MCPToolResultClaim struct {
@@ -14,7 +14,7 @@ type MCPToolResultClaim struct {
 	LeaseExpiresAt, Now                      time.Time
 }
 
-func InsertMCPToolResultClaimTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, claim MCPToolResultClaim) (bool, error) {
+func InsertMCPToolResultClaimTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, claim MCPToolResultClaim) (bool, error) {
 	result, err := tx.Exec(ctx,
 		`INSERT INTO session_runtime_tool_results (
 			workspace_id, session_id, session_thread_id, tool_use_event_id, tool_kind,
@@ -32,7 +32,7 @@ func InsertMCPToolResultClaimTx(ctx context.Context, tx *dbconnect.Tx, scope *br
 	return RowsAffected(result), nil
 }
 
-func RenewMCPToolResultClaimTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventID, claimID string, leaseExpiresAt, now time.Time) (bool, error) {
+func RenewMCPToolResultClaimTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID, claimID string, leaseExpiresAt, now time.Time) (bool, error) {
 	result, err := tx.Exec(ctx,
 		`UPDATE session_runtime_tool_results
 		    SET mcp_claim_id = $5,
@@ -52,7 +52,7 @@ func RenewMCPToolResultClaimTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 	return RowsAffected(result), nil
 }
 
-func StoreMCPToolResultTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventID, claimID, resultJSON string, now time.Time) (bool, error) {
+func StoreMCPToolResultTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID, claimID, resultJSON string, now time.Time) (bool, error) {
 	result, err := tx.Exec(ctx,
 		`UPDATE session_runtime_tool_results
 		    SET result_json = $5,
@@ -75,7 +75,7 @@ func StoreMCPToolResultTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1
 	return RowsAffected(result), nil
 }
 
-func RelinquishMCPToolResultClaimTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventID, claimID string) (bool, error) {
+func RelinquishMCPToolResultClaimTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID, claimID string) (bool, error) {
 	result, err := tx.Exec(ctx,
 		`DELETE FROM session_runtime_tool_results
 		  WHERE workspace_id = $1
@@ -93,7 +93,7 @@ func RelinquishMCPToolResultClaimTx(ctx context.Context, tx *dbconnect.Tx, scope
 	return RowsAffected(result), nil
 }
 
-func ConsumeStoredMCPToolResultTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventID string, now time.Time) (bool, error) {
+func ConsumeStoredMCPToolResultTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID string, now time.Time) (bool, error) {
 	result, err := tx.Exec(ctx,
 		`UPDATE session_runtime_tool_results
 		    SET mcp_claim_status = 'consumed',
@@ -112,7 +112,7 @@ func ConsumeStoredMCPToolResultTx(ctx context.Context, tx *dbconnect.Tx, scope *
 	return RowsAffected(result), nil
 }
 
-func InsertToolCallTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventID, modelRequestID string, projection ToolProjection, now time.Time) error {
+func InsertToolCallTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID, modelRequestID string, projection ToolProjection, now time.Time) error {
 	statusValue := "pending"
 	var decision any
 	if projection.EvaluatedPermission != "ask" {

@@ -6,13 +6,13 @@ import (
 	"encoding/hex"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 func OpenRunIDTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 ) (*string, error) {
 	runID, err := ThreadRunIDTx(ctx, tx, scope)
 	if err != nil || runID == "" {

@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/dbnotify"
 )
 
 type RescheduleBudgets struct {
@@ -30,11 +30,6 @@ func DefaultAuthority() Authority {
 type Retirement struct {
 	Sessions  int
 	HandedOff int
-}
-
-func notifyRuntimeProcessChangeTx(ctx context.Context, tx *dbconnect.Tx) error {
-	_, err := tx.Exec(ctx, `SELECT pg_notify($1,$2)`, queue.NotificationChannel, queue.ConsumerClassJobRunner)
-	return err
 }
 
 func RetireProcessTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity, authority Authority, now time.Time) (Retirement, error) {
@@ -82,7 +77,7 @@ func RetireProcessTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIden
 	if _, err := tx.Exec(ctx, `SELECT set_config('tetral.workspace_id', $1, true)`, scoped); err != nil {
 		return retirement, err
 	}
-	return retirement, notifyRuntimeProcessChangeTx(ctx, tx)
+	return retirement, dbnotify.NotifyDeliveryTx(ctx, tx)
 }
 
 func handBackLostBindingTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, identity ProcessIdentity, authority Authority, now time.Time) (int, error) {
@@ -119,8 +114,7 @@ func handBackLostBindingTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, s
 	}
 	_, err = tx.Exec(ctx,
 		`UPDATE session_runtime_status
-		    SET cleanup_after=NULL, cleanup_enqueued_at=NULL, cleanup_claimed_at=NULL,
-		        cleanup_job_id=NULL, binding_id=NULL, binding_generation=NULL, updated_at=$5
+		    SET cleanup_after=NULL, binding_id=NULL, binding_generation=NULL, updated_at=$5
 		  WHERE workspace_id=$1 AND session_id=$2 AND binding_id=$3 AND binding_generation=$4`,
 		workspaceID, sessionID, binding.BindingID, binding.BindingGeneration, now,
 	)

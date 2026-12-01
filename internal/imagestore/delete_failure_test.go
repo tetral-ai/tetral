@@ -40,7 +40,7 @@ func TestAttachmentDeleteFailurePreservesCustodyAndReleasesLock(t *testing.T) {
 				name := mode + map[bool]string{true: "/reference", false: "/upload"}[stored] + map[bool]string{true: "/missing", false: "/success"}[missing]
 				t.Run(name, func(t *testing.T) {
 					_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-					sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_delete", "thr_delete")
+					sessionfixture.SeedRuntimeAPISession(t, admin, "default", "sesn_delete", "thr_delete")
 					roles := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 					writer := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil))
 					collector := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil))

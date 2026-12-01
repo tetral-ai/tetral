@@ -27,7 +27,7 @@ func TestBroadOwnersRequireFull(t *testing.T) {
 	for _, path := range []string{
 		".github/workflows/pull-request-verification.yml",
 		"internal/testinfra/planner.go",
-		"proto/tetral/bridge/v1/bridge.proto",
+		"proto/tetral/agent_controller/v1/bridge.proto",
 		"internal/storage/postgresql_schema.go",
 		"services/gateway/bun.lock",
 		"protocol/connection-v1.schema.json",
@@ -47,12 +47,12 @@ func TestInventoryMapsRepresentativeOwnersAndCrossBoundaryRelations(t *testing.T
 		"internal/queue/postgresql_store.go":             {"go", "go-static", "repository"},
 		"services/agent-runtime/README.md":               {"repository", "runtime"},
 		"services/gateway/packages/schema/src/verify.ts": {"gateway", "repository"},
-		"proto/tetral/bridge/v1/bridge.proto":            {"gateway", "protocol", "runtime"},
-		"cli/Cargo.lock":                                 {},
-		"cli/crates/protocol/src/lib.rs":                 {},
-		"cli/README.md":                                  {},
-		"cli/reference/server.go":                        {},
-		"internal/pathvalidation/norm.go":                {"go", "go-static", "repository"},
+		"proto/tetral/agent_controller/v1/bridge.proto":  {"gateway", "protocol", "runtime"},
+		"cli/Cargo.lock":                  {},
+		"cli/crates/protocol/src/lib.rs":  {},
+		"cli/README.md":                   {},
+		"cli/reference/server.go":         {},
+		"internal/pathvalidation/norm.go": {"go", "go-static", "repository"},
 	}
 	for path, expected := range want {
 		matches := inventory.MatchPath(path)
@@ -74,7 +74,7 @@ func TestInventoryMapsRepresentativeOwnersAndCrossBoundaryRelations(t *testing.T
 		}
 		mutated.Groups[index].Paths = []string{"services/agent-runtime/**"}
 	}
-	for _, group := range mutated.MatchPath("proto/tetral/bridge/v1/bridge.proto") {
+	for _, group := range mutated.MatchPath("proto/tetral/agent_controller/v1/bridge.proto") {
 		if group.ID == "runtime" {
 			t.Fatal("mutated inventory retained the removed Runtime protocol relation")
 		}

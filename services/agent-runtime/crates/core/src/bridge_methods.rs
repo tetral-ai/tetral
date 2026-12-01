@@ -1,5 +1,5 @@
 use prost::Message;
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
 
 pub trait BridgeMethod: Send + 'static {
     const NAME: &'static str;

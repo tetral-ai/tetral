@@ -12,7 +12,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 const RuntimeProviderMetadataMaxBytes = 16 * 1024
@@ -45,9 +45,9 @@ var runtimeSensitiveTextPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\bcause value\b`),
 }
 
-func CanonicalRuntimeToolResultOutcome(result *bridgev1.RuntimeContextToolResult) (map[string]any, error) {
+func CanonicalRuntimeToolResultOutcome(result *agentcontrollerv1.RuntimeContextToolResult) (map[string]any, error) {
 	switch value := result.GetOutcome().(type) {
-	case *bridgev1.RuntimeContextToolResult_Completed:
+	case *agentcontrollerv1.RuntimeContextToolResult_Completed:
 		if value.Completed == nil {
 			return nil, status.Error(codes.InvalidArgument, "runtime tool completion is invalid")
 		}
@@ -56,7 +56,7 @@ func CanonicalRuntimeToolResultOutcome(result *bridgev1.RuntimeContextToolResult
 			return nil, status.Error(codes.InvalidArgument, "runtime tool completion is invalid")
 		}
 		return map[string]any{"type": "completed", "output": output}, nil
-	case *bridgev1.RuntimeContextToolResult_Error:
+	case *agentcontrollerv1.RuntimeContextToolResult_Error:
 		if value.Error == nil {
 			return nil, status.Error(codes.InvalidArgument, "runtime tool error is invalid")
 		}
@@ -65,7 +65,7 @@ func CanonicalRuntimeToolResultOutcome(result *bridgev1.RuntimeContextToolResult
 			return nil, status.Error(codes.InvalidArgument, "runtime tool error is invalid")
 		}
 		return map[string]any{"type": "error", "error": failure}, nil
-	case *bridgev1.RuntimeContextToolResult_Cancelled:
+	case *agentcontrollerv1.RuntimeContextToolResult_Cancelled:
 		if value.Cancelled == nil {
 			return nil, status.Error(codes.InvalidArgument, "runtime tool cancellation is invalid")
 		}

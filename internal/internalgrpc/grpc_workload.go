@@ -25,6 +25,7 @@ type GRPCWorkloadParams struct {
 	ShutdownTimeout   time.Duration
 	CancelJoinTimeout time.Duration
 	DBStatsProvider   workload.DBStatsProvider
+	MetricsCollectors map[string]workload.MetricsCollector
 	ServerOptions     []grpc.ServerOption
 	Logger            *slog.Logger
 
@@ -140,9 +141,13 @@ func RunGRPCWorkload(ctx context.Context, env EnvReader, params GRPCWorkloadPara
 		workload.WithMetricsCollector("http", httpMetrics.Collector()),
 		workload.WithMetricsCollector("grpc", grpcMetrics.Collector()),
 		workload.WithMetricsCollector("diagnostics", workload.DiagnosticMetrics(logger)),
+		workload.WithMetricsCollector("internal_errors", workload.InternalErrorMetrics()),
 	}
 	if params.DBStatsProvider != nil {
 		metricsOptions = append(metricsOptions, workload.WithMetricsCollector("database", workload.DBStatsMetrics("runtime", params.DBStatsProvider)))
+	}
+	for name, collector := range params.MetricsCollectors {
+		metricsOptions = append(metricsOptions, workload.WithMetricsCollector(name, collector))
 	}
 	err = runWorkload(serverCtx, workload.Config{
 		ServiceName:           params.ServiceName,

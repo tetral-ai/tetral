@@ -53,7 +53,7 @@ func TestRoleAuthenticatorAcceptsOnlyTheKeysTokensAndTheRuntimesStatedIdentity(t
 		return token
 	}
 	runtimeToken := sign(private, roletoken.RoleRuntime)
-	bridgeToken := sign(private, roletoken.RoleBridge)
+	runtimeAPIToken := sign(private, roletoken.RoleAgentController)
 	stating := func(id string) context.Context {
 		return metadata.NewIncomingContext(context.Background(), metadata.Pairs(RuntimeIDMetadataKey, id))
 	}
@@ -64,13 +64,13 @@ func TestRoleAuthenticatorAcceptsOnlyTheKeysTokensAndTheRuntimesStatedIdentity(t
 		want  Identity
 		ok    bool
 	}{
-		{"a role token of the key", context.Background(), bridgeToken, Identity{Role: roletoken.RoleBridge}, true},
+		{"a role token of the key", context.Background(), runtimeAPIToken, Identity{Role: roletoken.RoleAgentController}, true},
 		{"a Runtime states which one it is", stating("runtime-a"), runtimeToken, Identity{Role: roletoken.RoleRuntime, RuntimeID: "runtime-a"}, true},
 		{"a Runtime that states nothing", context.Background(), runtimeToken, Identity{}, false},
-		{"another role cannot state a Runtime", stating("runtime-a"), bridgeToken, Identity{}, false},
-		{"a token of another key", context.Background(), sign(otherPrivate, roletoken.RoleBridge), Identity{}, false},
+		{"another role cannot state a Runtime", stating("runtime-a"), runtimeAPIToken, Identity{}, false},
+		{"a token of another key", context.Background(), sign(otherPrivate, roletoken.RoleAgentController), Identity{}, false},
 		{"no token", context.Background(), "", Identity{}, false},
-		{"a token with its role altered", context.Background(), bridgeToken[:len("tetral-role.")] + "cnVudGltZQ" + bridgeToken[len("tetral-role.YnJpZGdl"):], Identity{}, false},
+		{"a token with its role altered", context.Background(), runtimeAPIToken[:len("tetral-role.")] + "cnVudGltZQ" + runtimeAPIToken[len("tetral-role.YnJpZGdl"):], Identity{}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			identity, err := authenticator.Authenticate(test.ctx, test.token)

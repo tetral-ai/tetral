@@ -11,12 +11,10 @@ import (
 	"github.com/tetral-ai/tetral/internal/childcontrol"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/queue"
-	"github.com/tetral-ai/tetral/internal/workspace"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
-func ReleaseBindingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity, request *bridgev1.ReleaseRuntimeBindingRequest, authority Authority, now time.Time) (*bridgev1.ReleaseRuntimeBindingResponse, int, error) {
+func ReleaseBindingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity, request *agentcontrollerv1.ReleaseRuntimeBindingRequest, authority Authority, now time.Time) (*agentcontrollerv1.ReleaseRuntimeBindingResponse, int, error) {
 	if request.GetWorkspaceId() == "" || request.GetSessionId() == "" || request.GetBindingId() == "" || request.GetBindingGeneration() <= 0 || request.GetOperationId() == "" || request.GetRuntimeProcessId() != identity.ID {
 		return nil, 0, status.Error(codes.InvalidArgument, "runtime release identity is malformed")
 	}
@@ -77,61 +75,57 @@ func ReleaseBindingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIde
 		return nil, 0, err
 	}
 	for _, thread := range threads {
-		var queueID sql.NullString
-		if thread.Disposition == bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_RECOVER {
-			enqueue, err := queue.NewRuntimeHandoffEnqueueRequest(workspace.ID(request.GetWorkspaceId()), request.GetSessionId(), thread.SessionThreadId, handoffID, now)
+		var recoveryID sql.NullString
+		if thread.Disposition == agentcontrollerv1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_RECOVER {
+			owedID, err := OweThreadRecoveryTx(ctx, tx, request.GetWorkspaceId(), request.GetSessionId(), thread.SessionThreadId, "", handoffID, now)
 			if err != nil {
 				return nil, 0, err
 			}
-			job, err := queue.EnqueueTx(ctx, tx, enqueue)
-			if err != nil {
-				return nil, 0, err
-			}
-			queueID = sql.NullString{String: job.ID, Valid: true}
-			thread.QueueJobId = job.ID
+			recoveryID = sql.NullString{String: owedID, Valid: true}
+			thread.RecoveryId = owedID
 		}
 		disposition := "idle"
-		if queueID.Valid {
+		if recoveryID.Valid {
 			disposition = "recover"
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_handoff_threads(workspace_id,session_id,handoff_id,session_thread_id,disposition,queue_job_id) VALUES($1,$2,$3,$4,$5,$6)`, request.GetWorkspaceId(), request.GetSessionId(), handoffID, thread.SessionThreadId, disposition, queueID); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_handoff_threads(workspace_id,session_id,handoff_id,session_thread_id,disposition,recovery_id) VALUES($1,$2,$3,$4,$5,$6)`, request.GetWorkspaceId(), request.GetSessionId(), handoffID, thread.SessionThreadId, disposition, recoveryID); err != nil {
 			return nil, 0, err
 		}
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM session_runtime_bindings WHERE workspace_id=$1 AND session_id=$2 AND binding_id=$3 AND binding_generation=$4 AND runtime_process_id=$5`, request.GetWorkspaceId(), request.GetSessionId(), binding.BindingID, binding.BindingGeneration, identity.ID); err != nil {
 		return nil, 0, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE session_runtime_status SET binding_id=NULL,binding_generation=NULL,cleanup_after=NULL,cleanup_enqueued_at=NULL,cleanup_claimed_at=NULL,cleanup_job_id=NULL,updated_at=$5
+	if _, err := tx.Exec(ctx, `UPDATE session_runtime_status SET binding_id=NULL,binding_generation=NULL,cleanup_after=NULL,updated_at=$5
   WHERE workspace_id=$1 AND session_id=$2 AND binding_id=$3 AND binding_generation=$4`, request.GetWorkspaceId(), request.GetSessionId(), binding.BindingID, binding.BindingGeneration, now); err != nil {
 		return nil, 0, err
 	}
-	return &bridgev1.ReleaseRuntimeBindingResponse{OperationId: request.GetOperationId(), HandoffId: handoffID, ReleasedBinding: &bridgev1.RuntimeBindingRef{BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, TargetRuntimeId: identity.RuntimeID, RuntimeProcessId: identity.ID}, Threads: threads}, handedBack, nil
+	return &agentcontrollerv1.ReleaseRuntimeBindingResponse{OperationId: request.GetOperationId(), HandoffId: handoffID, ReleasedBinding: &agentcontrollerv1.RuntimeBindingRef{BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, TargetRuntimeId: identity.RuntimeID, RuntimeProcessId: identity.ID}, Threads: threads}, handedBack, nil
 }
 
-func readHandoffReceiptTx(ctx context.Context, tx *dbconnect.Tx, request *bridgev1.ReleaseRuntimeBindingRequest, handoffID, runtimeID string) (*bridgev1.ReleaseRuntimeBindingResponse, error) {
-	rows, err := tx.Query(ctx, `SELECT session_thread_id,disposition,queue_job_id FROM session_runtime_handoff_threads WHERE workspace_id=$1 AND session_id=$2 AND handoff_id=$3 ORDER BY session_thread_id`, request.GetWorkspaceId(), request.GetSessionId(), handoffID)
+func readHandoffReceiptTx(ctx context.Context, tx *dbconnect.Tx, request *agentcontrollerv1.ReleaseRuntimeBindingRequest, handoffID, runtimeID string) (*agentcontrollerv1.ReleaseRuntimeBindingResponse, error) {
+	rows, err := tx.Query(ctx, `SELECT session_thread_id,disposition,recovery_id FROM session_runtime_handoff_threads WHERE workspace_id=$1 AND session_id=$2 AND handoff_id=$3 ORDER BY session_thread_id`, request.GetWorkspaceId(), request.GetSessionId(), handoffID)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	response := &bridgev1.ReleaseRuntimeBindingResponse{OperationId: request.GetOperationId(), HandoffId: handoffID, ReleasedBinding: &bridgev1.RuntimeBindingRef{BindingId: request.GetBindingId(), BindingGeneration: request.GetBindingGeneration(), TargetRuntimeId: runtimeID, RuntimeProcessId: request.GetRuntimeProcessId()}, Threads: []*bridgev1.RuntimeHandoffThread{}}
+	response := &agentcontrollerv1.ReleaseRuntimeBindingResponse{OperationId: request.GetOperationId(), HandoffId: handoffID, ReleasedBinding: &agentcontrollerv1.RuntimeBindingRef{BindingId: request.GetBindingId(), BindingGeneration: request.GetBindingGeneration(), TargetRuntimeId: runtimeID, RuntimeProcessId: request.GetRuntimeProcessId()}, Threads: []*agentcontrollerv1.RuntimeHandoffThread{}}
 	for rows.Next() {
 		var threadID, disposition string
-		var queueID sql.NullString
-		if err := rows.Scan(&threadID, &disposition, &queueID); err != nil {
+		var recoveryID sql.NullString
+		if err := rows.Scan(&threadID, &disposition, &recoveryID); err != nil {
 			return nil, err
 		}
-		result := &bridgev1.RuntimeHandoffThread{SessionThreadId: threadID, Disposition: bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE}
+		result := &agentcontrollerv1.RuntimeHandoffThread{SessionThreadId: threadID, Disposition: agentcontrollerv1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE}
 		if disposition == "recover" {
-			result.Disposition = bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_RECOVER
-			result.QueueJobId = queueID.String
+			result.Disposition = agentcontrollerv1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_RECOVER
+			result.RecoveryId = recoveryID.String
 		}
 		response.Threads = append(response.Threads, result)
 	}
 	return response, rows.Err()
 }
 
-func checkpointThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string) ([]*bridgev1.RuntimeHandoffThread, error) {
+func checkpointThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string) ([]*agentcontrollerv1.RuntimeHandoffThread, error) {
 	rows, err := tx.Query(ctx, `SELECT id FROM session_threads WHERE workspace_id=$1 AND session_id=$2 ORDER BY id FOR UPDATE`, workspaceID, sessionID)
 	if err != nil {
 		return nil, err
@@ -152,7 +146,7 @@ func checkpointThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, ses
 	if err != nil {
 		return nil, err
 	}
-	result := make([]*bridgev1.RuntimeHandoffThread, 0, len(threadIDs))
+	result := make([]*agentcontrollerv1.RuntimeHandoffThread, 0, len(threadIDs))
 	for _, threadID := range threadIDs {
 		var openProvider, unownedTool, uncommittedReviewer bool
 		err := tx.QueryRow(ctx, `SELECT
@@ -182,11 +176,11 @@ func checkpointThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, ses
 		if err != nil {
 			return nil, err
 		}
-		disposition := bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE
+		disposition := agentcontrollerv1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_IDLE
 		if facts.OwesWork() {
-			disposition = bridgev1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_RECOVER
+			disposition = agentcontrollerv1.RuntimeHandoffDisposition_RUNTIME_HANDOFF_DISPOSITION_RECOVER
 		}
-		result = append(result, &bridgev1.RuntimeHandoffThread{SessionThreadId: threadID, Disposition: disposition})
+		result = append(result, &agentcontrollerv1.RuntimeHandoffThread{SessionThreadId: threadID, Disposition: disposition})
 	}
 	return result, nil
 }

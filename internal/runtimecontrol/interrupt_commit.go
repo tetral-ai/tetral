@@ -8,7 +8,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 type InterruptCallCloseout func(waiting bool) error
@@ -39,7 +39,7 @@ func InterruptEndsWait(state string) bool {
 func CommitInterruptTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 	interrupt MailboxRow,
 	closeCalls InterruptCallCloseout,
 	sessionIdle time.Duration,
@@ -64,7 +64,7 @@ func CommitInterruptTx(
 	commit := InterruptCommit{StateBefore: facts.State()}
 	switch {
 	case InterruptStopsRun(commit.StateBefore):
-		if err := InterruptThreadRunTx(ctx, tx, scope, now); err != nil {
+		if err := InterruptThreadRunTx(ctx, tx, scope, interrupt.RuntimeInputID, now); err != nil {
 			return InterruptCommit{}, err
 		}
 		requests, err := ThreadModelRequestsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), []string{scope.GetSessionThreadId()}, ModelRequestOpen, true)

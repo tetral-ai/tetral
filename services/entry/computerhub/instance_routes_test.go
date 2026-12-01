@@ -767,8 +767,8 @@ func TestManagementStoreFaultRecordsItsCause(t *testing.T) {
 	if f.fail.Load() != nil {
 		t.Fatal("the request did not reach the instance statement")
 	}
-	if status != http.StatusServiceUnavailable || !strings.Contains(string(data), "the instance store is unavailable") {
-		t.Fatalf("answer = %d %s; want 503 naming the instance store", status, data)
+	if status != http.StatusInternalServerError || !strings.Contains(string(data), "internal error") || strings.Contains(string(data), "store") {
+		t.Fatalf("answer = %d %s; want 500 internal error and no word of the store", status, data)
 	}
 	var failed []map[string]any
 	waitUntil(t, func() bool {

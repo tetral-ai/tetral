@@ -17,22 +17,18 @@ pub struct RecoverThreadRequest {
     #[prost(string, tag="7")]
     pub source_event_id: ::prost::alloc::string::String,
     #[prost(message, optional, tag="9")]
-    pub recovery_lease_ref: ::core::option::Option<RecoveryLeaseRef>,
+    pub recovery_ref: ::core::option::Option<RecoveryRef>,
     #[prost(string, tag="11")]
     pub runtime_process_id: ::prost::alloc::string::String,
     #[prost(string, tag="10")]
     pub handoff_id: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RecoveryLeaseRef {
+pub struct RecoveryRef {
     #[prost(string, tag="1")]
-    pub job_id: ::prost::alloc::string::String,
+    pub recovery_id: ::prost::alloc::string::String,
     #[prost(string, tag="2")]
-    pub lease_token: ::prost::alloc::string::String,
-    #[prost(string, tag="3")]
-    pub partition_key: ::prost::alloc::string::String,
-    #[prost(string, tag="4")]
-    pub dedupe_key: ::prost::alloc::string::String,
+    pub call_id: ::prost::alloc::string::String,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RecoverThreadResponse {
@@ -312,20 +308,14 @@ pub struct InterruptRequest {
     #[prost(enumeration="InterruptOrigin", tag="9")]
     pub origin: i32,
     #[prost(message, optional, tag="10")]
-    pub interrupt_lease_ref: ::core::option::Option<InterruptLeaseRef>,
+    pub interrupt_ref: ::core::option::Option<InterruptRef>,
     #[prost(string, tag="11")]
     pub runtime_process_id: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct InterruptLeaseRef {
+pub struct InterruptRef {
     #[prost(string, tag="1")]
-    pub job_id: ::prost::alloc::string::String,
-    #[prost(string, tag="2")]
-    pub lease_token: ::prost::alloc::string::String,
-    #[prost(string, tag="3")]
-    pub partition_key: ::prost::alloc::string::String,
-    #[prost(string, tag="4")]
-    pub dedupe_key: ::prost::alloc::string::String,
+    pub call_id: ::prost::alloc::string::String,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct InterruptResponse {

@@ -4,7 +4,7 @@
 // fixture files in protocol/ define the protocol. Every type
 // here is written by hand from those schemas; the package imports no generated
 // code and no other set of protocol types. The Engine services that speak the
-// protocol, computer-hub and Bridge, decode and encode its messages only through
+// protocol, computer-hub and RuntimeAPI, decode and encode its messages only through
 // this package.
 //
 // The files in protocol/ are copies that nobody edits here: a needed
@@ -110,7 +110,7 @@
 // # Update dependencies
 //
 // Keep the schema/fixture copies in protocol/, these decoders and encoders,
-// and the computer-hub and Bridge protocol callers aligned when a wire rule
+// and the computer-hub and RuntimeAPI protocol callers aligned when a wire rule
 // changes. Deferred request-size checks remain owned by the callers named
 // above and must keep their authority-check ordering.
 package protocol

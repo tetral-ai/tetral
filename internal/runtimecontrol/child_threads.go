@@ -6,8 +6,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/queue"
-	"github.com/tetral-ai/tetral/internal/workspace"
+	"github.com/tetral-ai/tetral/internal/dbnotify"
 )
 
 type ChildThread struct {
@@ -84,9 +83,6 @@ func ReopenClosedChildThreadTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 }
 
 func CancelClosedChildInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, runtimeInputID string, now time.Time) (bool, error) {
-	if err := queue.CancelRuntimeInputJobsTx(ctx, tx, workspaceID, sessionID, runtimeInputID, now); err != nil {
-		return false, err
-	}
 	result, err := tx.Exec(ctx, `UPDATE session_runtime_inbox SET status='cancelled',updated_at=$4
 		WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3 AND status IN ('queued','delivering','accepted')`,
 		workspaceID, sessionID, runtimeInputID, now)
@@ -96,19 +92,15 @@ func CancelClosedChildInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID
 	return RowsAffected(result), nil
 }
 
-func RequeueParkedTaskNotificationTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID, runtimeInputID, taskID string, now time.Time) error {
+func RequeueParkedTaskNotificationTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, runtimeInputID string, now time.Time) error {
 	if _, err := tx.Exec(ctx, `UPDATE session_runtime_inbox
-		SET status='queued', binding_id=NULL, binding_generation=NULL, target_runtime_id=NULL, updated_at=$3
+		SET status='queued', binding_id=NULL, binding_generation=NULL, target_runtime_id=NULL,
+		    delivery_tries=0, delivery_refused=FALSE, delivery_call_id=NULL, updated_at=$3
 		WHERE workspace_id=$1 AND runtime_input_id=$2 AND status='parked'`,
 		workspaceID, runtimeInputID, now); err != nil {
 		return err
 	}
-	request, err := queue.NewTaskNotificationRuntimeInputEnqueueRequest(workspace.ID(workspaceID), sessionID, threadID, taskID, now)
-	if err != nil {
-		return err
-	}
-	_, err = queue.EnqueueTx(ctx, tx, request)
-	return err
+	return dbnotify.NotifyDeliveryTx(ctx, tx)
 }
 
 type ThreadContextPrefix struct {

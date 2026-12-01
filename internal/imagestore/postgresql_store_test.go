@@ -142,7 +142,7 @@ type uploadFixture struct {
 func newUploadFixture(t *testing.T) *uploadFixture {
 	t.Helper()
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_race", "thr_race")
+	sessionfixture.SeedRuntimeAPISession(t, admin, "default", "sesn_race", "thr_race")
 	roles := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 
 	storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil).SetMaxOpenConns(64)

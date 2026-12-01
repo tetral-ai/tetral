@@ -25,9 +25,9 @@ import (
 )
 
 func TestInternalGRPCOperationDurationsFollowRegisteredRequestsAndShutdown(t *testing.T) {
-	metrics := workload.NewGRPCMetrics("queue")
+	metrics := workload.NewGRPCMetrics("agent-controller")
 	client, cleanup := newInternalGRPCClient(t, Config{
-		ServiceName: "queue", Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod, Metrics: metrics,
+		ServiceName: "agent-controller", Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod, Metrics: metrics,
 		Register: func(server *grpc.Server) { registerTestService(server, func(context.Context) error { return nil }) },
 	})
 	t.Cleanup(func() { cleanup() })
@@ -45,9 +45,9 @@ func TestInternalGRPCOperationDurationsFollowRegisteredRequestsAndShutdown(t *te
 	workload.HealthRouter(workload.NewReadiness(), workload.WithMetricsCollector("grpc", metrics.Collector())).ServeHTTP(response, httptest.NewRequest("GET", "/metrics", nil))
 	body := response.Body.String()
 	for _, expected := range []string{
-		`grpc_server_request_duration_seconds_count{code="OK",method="` + testMethod + `",service="queue"} 1`,
-		`grpc_server_request_duration_seconds_count{code="Unauthenticated",method="` + testMethod + `",service="queue"} 1`,
-		`tetral_long_operation_duration_seconds_count{operation="shutdown_grpc_drain",outcome="ok",service="queue"} 1`,
+		`grpc_server_request_duration_seconds_count{code="OK",method="` + testMethod + `",service="agent-controller"} 1`,
+		`grpc_server_request_duration_seconds_count{code="Unauthenticated",method="` + testMethod + `",service="agent-controller"} 1`,
+		`tetral_long_operation_duration_seconds_count{operation="shutdown_grpc_drain",outcome="ok",service="agent-controller"} 1`,
 	} {
 		if !strings.Contains(body, expected) {
 			t.Fatalf("missing %s\n%s", expected, body)
@@ -102,10 +102,10 @@ func TestInternalGRPCShutdownRecordsAfterMetricsListenerClosesAndSinkFailures(t 
 			if kind == "blocked_sink" {
 				sink = blocked
 			}
-			owner := workload.NewProcessLogger(sink, "queue", "test", "unit", workload.DefaultDiagnosticConfig())
+			owner := workload.NewProcessLogger(sink, "agent-controller", "test", "unit", workload.DefaultDiagnosticConfig())
 			var releaseSink sync.Once
 			t.Cleanup(func() { releaseSink.Do(func() { close(blocked.release) }); owner.CloseWithBudget() })
-			metrics := workload.NewGRPCMetrics("queue")
+			metrics := workload.NewGRPCMetrics("agent-controller")
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
@@ -118,7 +118,7 @@ func TestInternalGRPCShutdownRecordsAfterMetricsListenerClosesAndSinkFailures(t 
 			t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
 			joined := make(chan error, 1)
 			go func() {
-				joined <- Run(ctx, Config{ServiceName: "queue", Listener: listener, Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod, Logger: owner.Logger, Metrics: metrics, ShutdownTimeout: 2 * time.Second, Register: func(server *grpc.Server) {
+				joined <- Run(ctx, Config{ServiceName: "agent-controller", Listener: listener, Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod, Logger: owner.Logger, Metrics: metrics, ShutdownTimeout: 2 * time.Second, Register: func(server *grpc.Server) {
 					registerTestService(server, func(context.Context) error { close(entered); <-release; return nil })
 				}})
 			}()
@@ -197,7 +197,7 @@ func TestInternalGRPCShutdownRecordsAfterMetricsListenerClosesAndSinkFailures(t 
 			}
 			owner.CloseWithBudget()
 			text := metrics.Operations.Text()
-			if !strings.Contains(text, `tetral_long_operation_duration_seconds_count{operation="shutdown_grpc_drain",outcome="ok",service="queue"} 1`) {
+			if !strings.Contains(text, `tetral_long_operation_duration_seconds_count{operation="shutdown_grpc_drain",outcome="ok",service="agent-controller"} 1`) {
 				t.Fatalf("actual drain histogram missing:%s", text)
 			}
 			if kind == "throwing_sink" && owner.Stats().SinkFailures == 0 {

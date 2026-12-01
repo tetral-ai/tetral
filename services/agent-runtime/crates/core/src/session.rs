@@ -7,8 +7,8 @@ use tetral_runtime_kernel::{
     DEFAULT_QUEUE_BOUND, Defect, Instant, Mark, QueueReceiver, QueueSender, Scope, SendEnd,
     SharedWork, Spawner, StopSignal, Stopped, Task, TaskFailure, bounded_queue, race, sleep,
 };
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
-use tetral_runtime_protocol::tetral::bridge::v1::read_input_content_response;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1::read_input_content_response;
 
 use crate::bridge_methods::{LoadContext, ReadInputContent};
 use crate::bridge_policy::EncodedBytes;

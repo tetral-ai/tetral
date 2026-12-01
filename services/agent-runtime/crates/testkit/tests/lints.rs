@@ -778,7 +778,7 @@ const CONTROLS: &[Control] = &[
     },
     Control {
         package: "tetral-runtime-ports",
-        source: "pub async fn bridge_connect() -> bool { tetral_runtime_grpc::tetral::bridge::v1::agent_runtime_bridge_service_client::AgentRuntimeBridgeServiceClient::connect(\"http://127.0.0.1:1\").await.is_ok() }",
+        source: "pub async fn agent_controller_connect() -> bool { tetral_runtime_grpc::tetral::agent_controller::v1::agent_controller_service_client::AgentControllerServiceClient::connect(\"http://127.0.0.1:1\").await.is_ok() }",
     },
     Control {
         package: "tetral-runtime-ports",

@@ -70,16 +70,3 @@ func SessionRPCDialOptions() []grpc.DialOption {
 func RuntimeCommandRPCDialOptions() []grpc.DialOption {
 	return boundedInternalDialOptions(sessionrpc.MaxRuntimeCommandGRPCMessageBytes)
 }
-
-func QueueRPCServerOptions() []grpc.ServerOption {
-	return []grpc.ServerOption{
-		grpc.MaxRecvMsgSize(sessionrpc.MaxQueueLeaseGRPCMessageBytes),
-		grpc.MaxSendMsgSize(sessionrpc.MaxQueueLeaseGRPCMessageBytes),
-		grpc.KeepaliveParams(internalServerKeepaliveParameters()),
-		grpc.KeepaliveEnforcementPolicy(internalServerKeepaliveEnforcementPolicy()),
-	}
-}
-
-func QueueRPCDialOptions() []grpc.DialOption {
-	return boundedInternalDialOptions(sessionrpc.MaxQueueLeaseGRPCMessageBytes)
-}

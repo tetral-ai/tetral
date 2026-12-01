@@ -26,16 +26,14 @@ message RecoverThreadRequest {
   string source_event_id = 7;
   reserved 8;
   reserved "recovery_kind";
-  RecoveryLeaseRef recovery_lease_ref = 9;
+  RecoveryRef recovery_ref = 9;
   string runtime_process_id = 11;
   string handoff_id = 10;
 }
 
-message RecoveryLeaseRef {
-  string job_id = 1;
-  string lease_token = 2;
-  string partition_key = 3;
-  string dedupe_key = 4;
+message RecoveryRef {
+  string recovery_id = 1;
+  string call_id = 2;
 }
 
 message RecoverThreadResponse {
@@ -237,15 +235,12 @@ message InterruptRequest {
   reserved 8;
   reserved "input_order";
   InterruptOrigin origin = 9;
-  InterruptLeaseRef interrupt_lease_ref = 10;
+  InterruptRef interrupt_ref = 10;
   string runtime_process_id = 11;
 }
 
-message InterruptLeaseRef {
-  string job_id = 1;
-  string lease_token = 2;
-  string partition_key = 3;
-  string dedupe_key = 4;
+message InterruptRef {
+  string call_id = 1;
 }
 
 enum InterruptOrigin {

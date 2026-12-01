@@ -609,32 +609,16 @@ fn status_of<T>(answer: Answer<T>) -> Option<(tonic::Code, String)> {
     answer.err()
 }
 
-fn lease() -> (String, String, String, String) {
-    (
-        "job_1".to_owned(),
-        "lease_1".to_owned(),
-        "partition".to_owned(),
-        "dedupe".to_owned(),
-    )
-}
-
-fn recovery_lease() -> Option<agent_runtime::RecoveryLeaseRef> {
-    let (job_id, lease_token, partition_key, dedupe_key) = lease();
-    Some(agent_runtime::RecoveryLeaseRef {
-        job_id,
-        lease_token,
-        partition_key,
-        dedupe_key,
+fn recovery_lease() -> Option<agent_runtime::RecoveryRef> {
+    Some(agent_runtime::RecoveryRef {
+        recovery_id: "recovery_1".to_owned(),
+        call_id: "call_1".to_owned(),
     })
 }
 
-fn interrupt_lease() -> Option<agent_runtime::InterruptLeaseRef> {
-    let (job_id, lease_token, partition_key, dedupe_key) = lease();
-    Some(agent_runtime::InterruptLeaseRef {
-        job_id,
-        lease_token,
-        partition_key,
-        dedupe_key,
+fn interrupt_lease() -> Option<agent_runtime::InterruptRef> {
+    Some(agent_runtime::InterruptRef {
+        call_id: "call_1".to_owned(),
     })
 }
 
@@ -650,7 +634,7 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
                 thread_scoped!(RecoverThreadRequest {
                     source_event_id: source.to_owned(),
                     handoff_id: handoff.to_owned(),
-                    recovery_lease_ref: lease,
+                    recovery_ref: lease,
                 }),
                 |commands, request| async move { commands.recover_thread(request).await },
             )
@@ -679,7 +663,7 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
                 thread_scoped!(InterruptRequest {
                     runtime_input_id: "rin_1".to_owned(),
                     origin: origin as i32,
-                    interrupt_lease_ref: interrupt_lease(),
+                    interrupt_ref: interrupt_lease(),
                 }),
                 |commands, request| async move { commands.interrupt(request).await },
             )

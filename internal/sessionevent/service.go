@@ -49,14 +49,6 @@ type Service struct {
 
 type Option func(*Service)
 
-func WithClock(clock func() time.Time) Option {
-	return func(s *Service) {
-		if clock != nil {
-			s.clock = clock
-		}
-	}
-}
-
 func WithLimits(limits Limits) Option {
 	return func(s *Service) {
 		s.limits = limits
@@ -250,10 +242,6 @@ func prepareAppendIdempotency(rawKey string, request AppendRequest) (appendIdemp
 		supplied:  true,
 		keyDigest: keyDigest[:],
 	}, nil
-}
-
-func DecodeAppendRequest(body []byte) (AppendRequest, error) {
-	return DecodeAppendRequestWithLimits(body, DefaultLimits())
 }
 
 func DecodeAppendRequestWithLimits(body []byte, limits Limits) (AppendRequest, error) {

@@ -9,7 +9,7 @@ use tetral_runtime_kernel::{Scope, Stopped, TaskFailure, race};
 use tetral_runtime_ports::bridge_calls::GrpcBridgeCalls;
 use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
 use tetral_runtime_ports::transport::internal_channel;
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_server::config::{bridge_method_policies, parse_config};
 use tetral_runtime_testkit::held_server::HeldGrpcServer;
@@ -20,7 +20,7 @@ use tetral_runtime_testkit::{TestClock, run};
 fn environment(bridge_address: &str, overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
     let mut values = runtime_settings(overrides);
     values.insert(
-        "TETRAL_BRIDGE_API_GRPC_ADDR".to_owned(),
+        "TETRAL_AGENT_CONTROLLER_GRPC_ADDR".to_owned(),
         bridge_address.to_owned(),
     );
     values
@@ -48,7 +48,7 @@ fn a_held_load_context_carries_its_overridden_deadline_fails_the_caller_and_is_c
         let address = server.address.to_string();
         let config = parse_config(&environment(
             &address,
-            &[("TETRAL_BRIDGE_LOAD_CONTEXT_TIMEOUT_MS", "50")],
+            &[("TETRAL_AGENT_CONTROLLER_LOAD_CONTEXT_TIMEOUT_MS", "50")],
         ))
         .unwrap();
         let calls = GrpcBridgeCalls::new(
@@ -70,7 +70,7 @@ fn a_held_load_context_carries_its_overridden_deadline_fails_the_caller_and_is_c
                 answer
             ),
             (
-                "/tetral.bridge.v1.AgentRuntimeBridgeService/LoadContext",
+                "/tetral.agent_controller.v1.AgentControllerService/LoadContext",
                 true,
                 Err(RuntimeFailure::BridgeCall(GrpcCode::DeadlineExceeded))
             )

@@ -10,9 +10,8 @@ import (
 
 func TestPinnedVectorFoldersMatchProducerManifests(t *testing.T) {
 	root := RepositoryRoot(t)
-	producers := []string{"services/bridge", "integration", "internal/runtimecontrol"}
+	producers := []string{"integration", "internal/runtimecontrol"}
 	folders := []string{
-		"services/agent-runtime/testdata/bridge-context",
 		"services/agent-runtime/testdata/machine-table",
 		"services/agent-runtime/testdata/queued-input",
 		"testdata/task-notifications",

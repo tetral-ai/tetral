@@ -15,7 +15,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/workspace"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 const (
@@ -42,15 +42,15 @@ type UnfinishedCall struct {
 type ClosedCall struct {
 	ToolUseEventID string
 	ResultEventID  string
-	Settlement     *bridgev1.RuntimeToolSettlement
+	Settlement     *agentcontrollerv1.RuntimeToolSettlement
 }
 
-func MachineCallKey(scope *bridgev1.RuntimeScope, toolUseEventID string) ToolCallKey {
+func MachineCallKey(scope *agentcontrollerv1.RuntimeScope, toolUseEventID string) ToolCallKey {
 	return ToolCallKey{WorkspaceID: workspace.ID(scope.GetWorkspaceId()), SessionID: scope.GetSessionId(),
 		SessionThreadID: scope.GetSessionThreadId(), ToolUseEventID: toolUseEventID}
 }
 
-func UnfinishedCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventIDs []string) ([]UnfinishedCall, error) {
+func UnfinishedCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventIDs []string) ([]UnfinishedCall, error) {
 	rows, err := tx.Query(ctx,
 		`SELECT tool_use_event_id, COALESCE(model_request_id, ''), COALESCE(mcp_server_name, ''), status, decision, deny_message
 		   FROM session_tool_calls
@@ -79,7 +79,7 @@ func UnfinishedCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Ru
 func CloseOutCallTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 	thread ThreadMutationScope,
 	call UnfinishedCall,
 	cause string,
@@ -143,7 +143,7 @@ func CloseOutCallTx(
 	return ClosedCall{ToolUseEventID: call.ToolUseEventID, ResultEventID: resultEventID, Settlement: settlement}, nil
 }
 
-func closeoutOutcomeTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, call UnfinishedCall, cause string, waiting bool) (*bridgev1.RuntimeToolSettlement, string, bool, bool, error) {
+func closeoutOutcomeTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, call UnfinishedCall, cause string, waiting bool) (*agentcontrollerv1.RuntimeToolSettlement, string, bool, bool, error) {
 	key := MachineCallKey(scope, call.ToolUseEventID)
 	state, _, found, err := machineCallSettlementTx(ctx, tx, scope, call.ToolUseEventID)
 	if err != nil {
@@ -191,9 +191,9 @@ func closeoutOutcomeTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Ru
 		if err != nil {
 			return nil, "", false, false, err
 		}
-		return &bridgev1.RuntimeToolSettlement{
+		return &agentcontrollerv1.RuntimeToolSettlement{
 			ToolUseEventId: call.ToolUseEventID,
-			Outcome:        &bridgev1.RuntimeToolSettlement_Cancelled{Cancelled: &bridgev1.RuntimeToolCancelled{ErrorJson: &errorJSON}},
+			Outcome:        &agentcontrollerv1.RuntimeToolSettlement_Cancelled{Cancelled: &agentcontrollerv1.RuntimeToolCancelled{ErrorJson: &errorJSON}},
 		}, message, false, false, nil
 	default:
 		message := MessageOutcomeUnknownTurnEnd
@@ -205,18 +205,18 @@ func closeoutOutcomeTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Ru
 	}
 }
 
-func closeoutErrorSettlement(toolUseEventID, errorType, message string) (*bridgev1.RuntimeToolSettlement, error) {
+func closeoutErrorSettlement(toolUseEventID, errorType, message string) (*agentcontrollerv1.RuntimeToolSettlement, error) {
 	errorJSON, err := StoredJSON(map[string]any{"type": errorType, "message": message})
 	if err != nil {
 		return nil, err
 	}
-	return &bridgev1.RuntimeToolSettlement{
+	return &agentcontrollerv1.RuntimeToolSettlement{
 		ToolUseEventId: toolUseEventID,
-		Outcome:        &bridgev1.RuntimeToolSettlement_Error{Error: &bridgev1.RuntimeToolError{ErrorJson: errorJSON}},
+		Outcome:        &agentcontrollerv1.RuntimeToolSettlement_Error{Error: &agentcontrollerv1.RuntimeToolError{ErrorJson: errorJSON}},
 	}, nil
 }
 
-func machineCallSettlementTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventID string) (string, string, bool, error) {
+func machineCallSettlementTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID string) (string, string, bool, error) {
 	var state string
 	var record sql.NullString
 	err := tx.QueryRow(ctx,

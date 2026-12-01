@@ -10,7 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 type ThreadMutationScope struct {
@@ -44,14 +44,14 @@ func (s ThreadMutationScope) PublicProjection(eventType string) (string, bool) {
 	}
 }
 
-func LockThreadMutationTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (ThreadMutationScope, error) {
+func LockThreadMutationTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (ThreadMutationScope, error) {
 	if err := RequireThreadMutationAllowedTx(ctx, tx, scope); err != nil {
 		return ThreadMutationScope{}, err
 	}
 	return LockThreadMutationRowTx(ctx, tx, scope)
 }
 
-func LockThreadMutationRowTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (ThreadMutationScope, error) {
+func LockThreadMutationRowTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (ThreadMutationScope, error) {
 	row := tx.QueryRow(ctx,
 		`SELECT visibility, role, status, task_name
 		   FROM session_threads
@@ -75,7 +75,7 @@ func LockThreadMutationRowTx(ctx context.Context, tx *dbconnect.Tx, scope *bridg
 func SessionThreadCallableTaskNameTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 	threadID string,
 ) (sql.NullString, error) {
 	var role string
@@ -105,7 +105,7 @@ func SessionThreadCallableTaskNameTx(
 	return taskName, nil
 }
 
-func NextSessionEventSequenceTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (int64, error) {
+func NextSessionEventSequenceTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (int64, error) {
 	var sequence int64
 	err := tx.QueryRow(ctx,
 		`SELECT COALESCE(MAX(sequence), 0) + 1
@@ -121,16 +121,16 @@ func NextSessionEventSequenceTx(ctx context.Context, tx *dbconnect.Tx, scope *br
 }
 
 type ToolProjection struct {
-	EventType               string                              `json:"event_type"`
-	EvaluatedPermission     string                              `json:"evaluated_permission"`
-	MCPServerName           string                              `json:"mcp_server_name,omitempty"`
-	ModelToolCallID         string                              `json:"model_tool_call_id"`
-	ToolName                string                              `json:"tool_name"`
-	ProviderInput           json.RawMessage                     `json:"provider_input"`
-	RouteCapability         string                              `json:"route_capability"`
-	CanonicalExecutionInput json.RawMessage                     `json:"canonical_execution_input"`
-	State                   string                              `json:"state"`
-	LeadingReasoning        []*bridgev1.RuntimeContextReasoning `json:"-"`
+	EventType               string                                       `json:"event_type"`
+	EvaluatedPermission     string                                       `json:"evaluated_permission"`
+	MCPServerName           string                                       `json:"mcp_server_name,omitempty"`
+	ModelToolCallID         string                                       `json:"model_tool_call_id"`
+	ToolName                string                                       `json:"tool_name"`
+	ProviderInput           json.RawMessage                              `json:"provider_input"`
+	RouteCapability         string                                       `json:"route_capability"`
+	CanonicalExecutionInput json.RawMessage                              `json:"canonical_execution_input"`
+	State                   string                                       `json:"state"`
+	LeadingReasoning        []*agentcontrollerv1.RuntimeContextReasoning `json:"-"`
 	Output                  *struct {
 		Text      string `json:"text"`
 		Truncated bool   `json:"truncated"`
@@ -152,7 +152,7 @@ func RuntimeToolRouteCapabilityAllowed(value string) bool {
 	}
 }
 
-func ResolveSettledToolRouteTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventID string, resultEventID string, now time.Time) error {
+func ResolveSettledToolRouteTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID string, resultEventID string, now time.Time) error {
 	result, err := tx.Exec(ctx,
 		`UPDATE session_tool_calls
 		    SET status = 'resolved',

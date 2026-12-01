@@ -2,20 +2,20 @@ package runtimecontrol
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/dbnotify"
+	"github.com/tetral-ai/tetral/internal/runtimeinput"
 )
 
 // AppendNonStartingInputTx is the one writer of a new Inbox row of an input
-// kind that never starts a run (queue.IsNonStartingRuntimeInputKind). In the
+// kind that never starts a run (runtimeinput.IsNonStarting). In the
 // caller's transaction it inserts the row queued, unbound and without events,
 // and enqueues its runtime_input job; Job Runner delivers the input only to a
 // Runtime that already holds the Session.
 func AppendNonStartingInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, sessionThreadID, runtimeInputID, inputKind string, now time.Time) error {
-	if !queue.IsNonStartingRuntimeInputKind(inputKind) {
+	if !runtimeinput.IsNonStarting(inputKind) {
 		return PreparationError{Kind: "runtime_inbox_invariant", Message: "input kind starts a run", Retryable: false}
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (
@@ -24,19 +24,5 @@ func AppendNonStartingInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID
 		workspaceID, sessionID, sessionThreadID, runtimeInputID, inputKind, now); err != nil {
 		return err
 	}
-	request, err := RuntimeInputEnqueueRequest(workspaceID, sessionID, AcceptedRuntimeInput{
-		SessionThreadID: sessionThreadID, RuntimeInputID: runtimeInputID, InputKind: inputKind, EventIDsJSON: "[]",
-	}, now)
-	if err != nil {
-		return err
-	}
-	_, err = queue.EnqueueTx(ctx, tx, request)
-	return err
-}
-
-func nonStartingInputQueuePayloadJSON(workspaceID, sessionID, sessionThreadID, runtimeInputID, inputKind string) ([]byte, error) {
-	return json.Marshal(InputQueuePayload{
-		WorkspaceID: workspaceID, SessionID: sessionID, SessionThreadID: sessionThreadID,
-		RuntimeInputID: runtimeInputID, EventIDs: []string{}, InputKind: inputKind,
-	})
+	return dbnotify.NotifyDeliveryTx(ctx, tx)
 }

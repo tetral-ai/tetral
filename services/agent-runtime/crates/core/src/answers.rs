@@ -1,5 +1,5 @@
 use crate::ids::{ContextSequence, DeliveryId, EventId, MessageSequence};
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum WriteAnswer<T> {
@@ -84,6 +84,6 @@ pub enum AgentMail {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    JobRunner,
+    AgentController,
     Other,
 }

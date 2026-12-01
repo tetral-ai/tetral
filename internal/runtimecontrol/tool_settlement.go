@@ -72,7 +72,7 @@ func UnknownOutcomeSettlement(message string) (string, error) {
 // machine_control row from pending to terminal_unconsumed with its
 // settlement record. A row that is not pending changes nothing, so every
 // call settles once; it reports whether this call settled the row. Settling
-// issues the call's result notice in the same transaction, so Bridge's
+// issues the call's result notice in the same transaction, so RuntimeAPI's
 // waiters wake at its commit.
 func SettleToolCallTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, record string) (bool, error) {
 	result, err := tx.Exec(ctx,

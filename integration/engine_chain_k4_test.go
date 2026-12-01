@@ -22,7 +22,7 @@ import (
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/launcher"
 	"github.com/tetral-ai/tetral/internal/roletoken"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 type sessionBinding struct {
@@ -39,16 +39,16 @@ func (c *engineChain) binding(session string) (sessionBinding, bool) {
 
 func (c *engineChain) inputs(session string) string {
 	c.t.Helper()
-	var inbox, jobs string
-	var errors, events int
+	var inbox string
+	var owed, errors, events int
 	if err := c.admin.QueryRow(`SELECT
 		(SELECT coalesce(string_agg(status, ',' ORDER BY created_at), '') FROM session_runtime_inbox WHERE session_id=$1 AND input_kind='messages'),
-		(SELECT coalesce(string_agg(status, ',' ORDER BY created_at), '') FROM queue_jobs WHERE kind='runtime_input' AND dedupe_key LIKE '%:' || $1 || ':%' AND status IN ('pending','leased','dead_lettered')),
+		(SELECT count(*) FROM session_runtime_inbox WHERE session_id=$1 AND input_kind='messages' AND status IN ('queued','delivering') AND NOT delivery_refused),
 		(SELECT count(*) FROM session_events WHERE session_id=$1 AND type='session.error'),
-		(SELECT count(*) FROM session_events WHERE session_id=$1 AND type='user.message')`, session).Scan(&inbox, &jobs, &errors, &events); err != nil {
+		(SELECT count(*) FROM session_events WHERE session_id=$1 AND type='user.message')`, session).Scan(&inbox, &owed, &errors, &events); err != nil {
 		c.t.Fatal(err)
 	}
-	return fmt.Sprintf("inbox=%s jobs=%s errors=%d messages=%d", inbox, strings.ReplaceAll(jobs, "leased", "pending"), errors, events)
+	return fmt.Sprintf("inbox=%s owed=%d errors=%d messages=%d", inbox, owed, errors, events)
 }
 
 func (c *engineChain) logRecords(name string) []map[string]any {
@@ -114,7 +114,7 @@ func (c *engineChain) workspaceOf(session string) string {
 	return ws
 }
 
-func (c *engineChain) bridgeAs(runtimeID string) (bridgev1.AgentRuntimeBridgeServiceClient, context.Context) {
+func (c *engineChain) runtimeAPIAs(runtimeID string) (agentcontrollerv1.AgentControllerServiceClient, context.Context) {
 	c.t.Helper()
 	secrets, err := launcher.Home{Dir: c.home}.ReadSecrets()
 	if err != nil {
@@ -130,12 +130,12 @@ func (c *engineChain) bridgeAs(runtimeID string) (bridgev1.AgentRuntimeBridgeSer
 	}
 	c.t.Cleanup(func() { _ = conn.Close() })
 	ctx := metadata.AppendToOutgoingContext(context.Background(), "authorization", "bearer "+token, internalgrpcauth.RuntimeIDMetadataKey, runtimeID)
-	return bridgev1.NewAgentRuntimeBridgeServiceClient(conn), ctx
+	return agentcontrollerv1.NewAgentControllerServiceClient(conn), ctx
 }
 
-func (c *engineChain) scopeOf(session string, b sessionBinding) *bridgev1.RuntimeScope {
-	return &bridgev1.RuntimeScope{WorkspaceId: c.workspaceOf(session), SessionId: session, SessionThreadId: c.mainThread(session),
-		Binding: &bridgev1.RuntimeBindingRef{BindingId: b.bindingID, BindingGeneration: b.generation, TargetRuntimeId: b.runtimeID, RuntimeProcessId: b.processID}}
+func (c *engineChain) scopeOf(session string, b sessionBinding) *agentcontrollerv1.RuntimeScope {
+	return &agentcontrollerv1.RuntimeScope{WorkspaceId: c.workspaceOf(session), SessionId: session, SessionThreadId: c.mainThread(session),
+		Binding: &agentcontrollerv1.RuntimeBindingRef{BindingId: b.bindingID, BindingGeneration: b.generation, TargetRuntimeId: b.runtimeID, RuntimeProcessId: b.processID}}
 }
 
 func (c *engineChain) awaitAccepted(session string, inputs int, runtimeID string) sessionBinding {
@@ -229,7 +229,7 @@ func TestEngineChainK4ASilentRuntimeIsRetiredAndItsSessionsAndInputsHandedBack(t
 		return retired, strconv.FormatBool(retired)
 	})
 	t.Logf("A retired %.1fs after the kill (report interval 2s, freshness 10s)", time.Since(killed).Seconds())
-	for _, record := range c.logRecords("job-runner") {
+	for _, record := range c.logRecords("agent-controller") {
 		if record["event.kind"] == "runtime_process_retired" && record["runtime.process.id"] == onA.processID {
 			t.Logf("retired by the observer: sessions %v, inputs %v", record["runtime.sessions"], record["runtime.inputs"])
 		}
@@ -239,28 +239,28 @@ func TestEngineChainK4ASilentRuntimeIsRetiredAndItsSessionsAndInputsHandedBack(t
 			t.Fatalf("%s is still bound after A's retirement", session)
 		}
 	}
-	if got := c.inputs(twoMessages); got != "inbox=queued,queued jobs=pending,pending errors=0 messages=2" {
+	if got := c.inputs(twoMessages); got != "inbox=queued,queued owed=2 errors=0 messages=2" {
 		t.Fatalf("the two-message Session after A's retirement with B full: %s; want both inputs owed", got)
 	}
-	if got := c.inputs(otherWorkspace); got != "inbox=queued jobs=pending errors=0 messages=1" {
+	if got := c.inputs(otherWorkspace); got != "inbox=queued owed=1 errors=0 messages=1" {
 		t.Fatalf("the other workspace's Session after A's retirement with B full: %s; want its input owed", got)
 	}
 	if got := c.rowsOf(onB); got != rowsB {
 		t.Fatalf("B's Session changed: %s -> %s", rowsB, got)
 	}
 
-	bridge, asA := c.bridgeAs("runtime-1")
-	_, err := bridge.ReportRuntimeProcess(asA, &bridgev1.ReportRuntimeProcessRequest{RuntimeProcessId: onA.processID, RegistrationReceipt: receipt, Phase: bridgev1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_ACCEPTING})
+	runtimeAPI, asA := c.runtimeAPIAs("runtime-1")
+	_, err := runtimeAPI.ReportRuntimeProcess(asA, &agentcontrollerv1.ReportRuntimeProcessRequest{RuntimeProcessId: onA.processID, RegistrationReceipt: receipt, Phase: agentcontrollerv1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_ACCEPTING})
 	if status.Convert(err).Message() != "runtime process is stale" {
 		t.Fatalf("A's replayed report: %v; want stale", err)
 	}
 	before := c.rowsOf(twoMessages) + c.inputs(twoMessages)
-	write, err := bridge.WriteEvent(asA, &bridgev1.WriteEventRequest{Scope: c.scopeOf(twoMessages, onA), RuntimeWriteId: "rwrite_after_retirement", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`})
+	write, err := runtimeAPI.WriteEvent(asA, &agentcontrollerv1.WriteEventRequest{Scope: c.scopeOf(twoMessages, onA), RuntimeWriteId: "rwrite_after_retirement", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`})
 	if err != nil || write.GetStale() == nil || c.rowsOf(twoMessages)+c.inputs(twoMessages) != before {
 		t.Fatalf("A's write of a new operation: %v, %v; want stale with no row changed", write, err)
 	}
-	bridgeB, asB := c.bridgeAs("runtime-2")
-	written, err := bridgeB.WriteEvent(asB, &bridgev1.WriteEventRequest{Scope: c.scopeOf(onB, bindingB), RuntimeWriteId: "rwrite_b_ordinary", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`})
+	runtimeAPIB, asB := c.runtimeAPIAs("runtime-2")
+	written, err := runtimeAPIB.WriteEvent(asB, &agentcontrollerv1.WriteEventRequest{Scope: c.scopeOf(onB, bindingB), RuntimeWriteId: "rwrite_b_ordinary", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`})
 	if err != nil || written.GetCommitted() == nil {
 		t.Fatalf("B's ordinary write: %v, %v; want committed", written, err)
 	}

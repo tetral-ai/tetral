@@ -104,7 +104,7 @@ func TestInternalGRPCRecordsHandlerFailuresOnlyAtDebug(t *testing.T) {
 			ServiceName:   "test-service",
 			Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,
 			Logger:  newTestLogger(t, &buffer),
-			Metrics: workload.NewGRPCMetrics("queue"),
+			Metrics: workload.NewGRPCMetrics("agent-controller"),
 			Register: func(server *grpc.Server) {
 				registerTestService(server, func(context.Context) error { return status.Error(code, "handler failed") })
 			},
@@ -126,7 +126,7 @@ func TestInternalGRPCRecordsHandlerFailuresOnlyAtDebug(t *testing.T) {
 
 func TestInternalGRPCAuthenticatesBeforeDispatchAndLogsSafely(t *testing.T) {
 	var buffer bytes.Buffer
-	metrics := workload.NewGRPCMetrics("queue")
+	metrics := workload.NewGRPCMetrics("agent-controller")
 	dispatches := 0
 	client, cleanup := newInternalGRPCClient(t, Config{
 		ServiceName:   "test-service",

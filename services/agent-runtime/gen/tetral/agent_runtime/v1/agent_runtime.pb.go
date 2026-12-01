@@ -778,7 +778,7 @@ type RecoverThreadRequest struct {
 	BindingGeneration int64                  `protobuf:"varint,5,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
 	TargetRuntimeId   string                 `protobuf:"bytes,6,opt,name=target_runtime_id,json=targetRuntimeId,proto3" json:"target_runtime_id,omitempty"`
 	SourceEventId     string                 `protobuf:"bytes,7,opt,name=source_event_id,json=sourceEventId,proto3" json:"source_event_id,omitempty"`
-	RecoveryLeaseRef  *RecoveryLeaseRef      `protobuf:"bytes,9,opt,name=recovery_lease_ref,json=recoveryLeaseRef,proto3" json:"recovery_lease_ref,omitempty"`
+	RecoveryRef       *RecoveryRef           `protobuf:"bytes,9,opt,name=recovery_ref,json=recoveryRef,proto3" json:"recovery_ref,omitempty"`
 	RuntimeProcessId  string                 `protobuf:"bytes,11,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
 	HandoffId         string                 `protobuf:"bytes,10,opt,name=handoff_id,json=handoffId,proto3" json:"handoff_id,omitempty"`
 	unknownFields     protoimpl.UnknownFields
@@ -864,9 +864,9 @@ func (x *RecoverThreadRequest) GetSourceEventId() string {
 	return ""
 }
 
-func (x *RecoverThreadRequest) GetRecoveryLeaseRef() *RecoveryLeaseRef {
+func (x *RecoverThreadRequest) GetRecoveryRef() *RecoveryRef {
 	if x != nil {
-		return x.RecoveryLeaseRef
+		return x.RecoveryRef
 	}
 	return nil
 }
@@ -885,30 +885,28 @@ func (x *RecoverThreadRequest) GetHandoffId() string {
 	return ""
 }
 
-type RecoveryLeaseRef struct {
+type RecoveryRef struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	JobId         string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
-	LeaseToken    string                 `protobuf:"bytes,2,opt,name=lease_token,json=leaseToken,proto3" json:"lease_token,omitempty"`
-	PartitionKey  string                 `protobuf:"bytes,3,opt,name=partition_key,json=partitionKey,proto3" json:"partition_key,omitempty"`
-	DedupeKey     string                 `protobuf:"bytes,4,opt,name=dedupe_key,json=dedupeKey,proto3" json:"dedupe_key,omitempty"`
+	RecoveryId    string                 `protobuf:"bytes,1,opt,name=recovery_id,json=recoveryId,proto3" json:"recovery_id,omitempty"`
+	CallId        string                 `protobuf:"bytes,2,opt,name=call_id,json=callId,proto3" json:"call_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *RecoveryLeaseRef) Reset() {
-	*x = RecoveryLeaseRef{}
+func (x *RecoveryRef) Reset() {
+	*x = RecoveryRef{}
 	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *RecoveryLeaseRef) String() string {
+func (x *RecoveryRef) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*RecoveryLeaseRef) ProtoMessage() {}
+func (*RecoveryRef) ProtoMessage() {}
 
-func (x *RecoveryLeaseRef) ProtoReflect() protoreflect.Message {
+func (x *RecoveryRef) ProtoReflect() protoreflect.Message {
 	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -920,35 +918,21 @@ func (x *RecoveryLeaseRef) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RecoveryLeaseRef.ProtoReflect.Descriptor instead.
-func (*RecoveryLeaseRef) Descriptor() ([]byte, []int) {
+// Deprecated: Use RecoveryRef.ProtoReflect.Descriptor instead.
+func (*RecoveryRef) Descriptor() ([]byte, []int) {
 	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *RecoveryLeaseRef) GetJobId() string {
+func (x *RecoveryRef) GetRecoveryId() string {
 	if x != nil {
-		return x.JobId
+		return x.RecoveryId
 	}
 	return ""
 }
 
-func (x *RecoveryLeaseRef) GetLeaseToken() string {
+func (x *RecoveryRef) GetCallId() string {
 	if x != nil {
-		return x.LeaseToken
-	}
-	return ""
-}
-
-func (x *RecoveryLeaseRef) GetPartitionKey() string {
-	if x != nil {
-		return x.PartitionKey
-	}
-	return ""
-}
-
-func (x *RecoveryLeaseRef) GetDedupeKey() string {
-	if x != nil {
-		return x.DedupeKey
+		return x.CallId
 	}
 	return ""
 }
@@ -2627,7 +2611,7 @@ type InterruptRequest struct {
 	TargetRuntimeId   string                 `protobuf:"bytes,6,opt,name=target_runtime_id,json=targetRuntimeId,proto3" json:"target_runtime_id,omitempty"`
 	RuntimeInputId    string                 `protobuf:"bytes,7,opt,name=runtime_input_id,json=runtimeInputId,proto3" json:"runtime_input_id,omitempty"`
 	Origin            InterruptOrigin        `protobuf:"varint,9,opt,name=origin,proto3,enum=tetral.agent_runtime.v1.InterruptOrigin" json:"origin,omitempty"`
-	InterruptLeaseRef *InterruptLeaseRef     `protobuf:"bytes,10,opt,name=interrupt_lease_ref,json=interruptLeaseRef,proto3" json:"interrupt_lease_ref,omitempty"`
+	InterruptRef      *InterruptRef          `protobuf:"bytes,10,opt,name=interrupt_ref,json=interruptRef,proto3" json:"interrupt_ref,omitempty"`
 	RuntimeProcessId  string                 `protobuf:"bytes,11,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
@@ -2719,9 +2703,9 @@ func (x *InterruptRequest) GetOrigin() InterruptOrigin {
 	return InterruptOrigin_INTERRUPT_ORIGIN_UNSPECIFIED
 }
 
-func (x *InterruptRequest) GetInterruptLeaseRef() *InterruptLeaseRef {
+func (x *InterruptRequest) GetInterruptRef() *InterruptRef {
 	if x != nil {
-		return x.InterruptLeaseRef
+		return x.InterruptRef
 	}
 	return nil
 }
@@ -2733,30 +2717,27 @@ func (x *InterruptRequest) GetRuntimeProcessId() string {
 	return ""
 }
 
-type InterruptLeaseRef struct {
+type InterruptRef struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	JobId         string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
-	LeaseToken    string                 `protobuf:"bytes,2,opt,name=lease_token,json=leaseToken,proto3" json:"lease_token,omitempty"`
-	PartitionKey  string                 `protobuf:"bytes,3,opt,name=partition_key,json=partitionKey,proto3" json:"partition_key,omitempty"`
-	DedupeKey     string                 `protobuf:"bytes,4,opt,name=dedupe_key,json=dedupeKey,proto3" json:"dedupe_key,omitempty"`
+	CallId        string                 `protobuf:"bytes,1,opt,name=call_id,json=callId,proto3" json:"call_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *InterruptLeaseRef) Reset() {
-	*x = InterruptLeaseRef{}
+func (x *InterruptRef) Reset() {
+	*x = InterruptRef{}
 	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *InterruptLeaseRef) String() string {
+func (x *InterruptRef) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*InterruptLeaseRef) ProtoMessage() {}
+func (*InterruptRef) ProtoMessage() {}
 
-func (x *InterruptLeaseRef) ProtoReflect() protoreflect.Message {
+func (x *InterruptRef) ProtoReflect() protoreflect.Message {
 	mi := &file_tetral_agent_runtime_v1_agent_runtime_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -2768,35 +2749,14 @@ func (x *InterruptLeaseRef) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use InterruptLeaseRef.ProtoReflect.Descriptor instead.
-func (*InterruptLeaseRef) Descriptor() ([]byte, []int) {
+// Deprecated: Use InterruptRef.ProtoReflect.Descriptor instead.
+func (*InterruptRef) Descriptor() ([]byte, []int) {
 	return file_tetral_agent_runtime_v1_agent_runtime_proto_rawDescGZIP(), []int{28}
 }
 
-func (x *InterruptLeaseRef) GetJobId() string {
+func (x *InterruptRef) GetCallId() string {
 	if x != nil {
-		return x.JobId
-	}
-	return ""
-}
-
-func (x *InterruptLeaseRef) GetLeaseToken() string {
-	if x != nil {
-		return x.LeaseToken
-	}
-	return ""
-}
-
-func (x *InterruptLeaseRef) GetPartitionKey() string {
-	if x != nil {
-		return x.PartitionKey
-	}
-	return ""
-}
-
-func (x *InterruptLeaseRef) GetDedupeKey() string {
-	if x != nil {
-		return x.DedupeKey
+		return x.CallId
 	}
 	return ""
 }
@@ -4187,7 +4147,7 @@ var File_tetral_agent_runtime_v1_agent_runtime_proto protoreflect.FileDescriptor
 
 const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\n" +
-	"+tetral/agent_runtime/v1/agent_runtime.proto\x12\x17tetral.agent_runtime.v1\"\xe1\x03\n" +
+	"+tetral/agent_runtime/v1/agent_runtime.proto\x12\x17tetral.agent_runtime.v1\"\xd1\x03\n" +
 	"\x14RecoverThreadRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
@@ -4197,19 +4157,16 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"binding_id\x18\x04 \x01(\tR\tbindingId\x12-\n" +
 	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12*\n" +
 	"\x11target_runtime_id\x18\x06 \x01(\tR\x0ftargetRuntimeId\x12&\n" +
-	"\x0fsource_event_id\x18\a \x01(\tR\rsourceEventId\x12W\n" +
-	"\x12recovery_lease_ref\x18\t \x01(\v2).tetral.agent_runtime.v1.RecoveryLeaseRefR\x10recoveryLeaseRef\x12,\n" +
+	"\x0fsource_event_id\x18\a \x01(\tR\rsourceEventId\x12G\n" +
+	"\frecovery_ref\x18\t \x01(\v2$.tetral.agent_runtime.v1.RecoveryRefR\vrecoveryRef\x12,\n" +
 	"\x12runtime_process_id\x18\v \x01(\tR\x10runtimeProcessId\x12\x1d\n" +
 	"\n" +
 	"handoff_id\x18\n" +
-	" \x01(\tR\thandoffIdJ\x04\b\b\x10\tR\rrecovery_kind\"\x8e\x01\n" +
-	"\x10RecoveryLeaseRef\x12\x15\n" +
-	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12\x1f\n" +
-	"\vlease_token\x18\x02 \x01(\tR\n" +
-	"leaseToken\x12#\n" +
-	"\rpartition_key\x18\x03 \x01(\tR\fpartitionKey\x12\x1d\n" +
-	"\n" +
-	"dedupe_key\x18\x04 \x01(\tR\tdedupeKey\"\x8f\x02\n" +
+	" \x01(\tR\thandoffIdJ\x04\b\b\x10\tR\rrecovery_kind\"G\n" +
+	"\vRecoveryRef\x12\x1f\n" +
+	"\vrecovery_id\x18\x01 \x01(\tR\n" +
+	"recoveryId\x12\x17\n" +
+	"\acall_id\x18\x02 \x01(\tR\x06callId\"\x8f\x02\n" +
 	"\x15RecoverThreadResponse\x12L\n" +
 	"\baccepted\x18\x01 \x01(\v2..tetral.agent_runtime.v1.RecoverThreadAcceptedH\x00R\baccepted\x12O\n" +
 	"\tduplicate\x18\x02 \x01(\v2/.tetral.agent_runtime.v1.RecoverThreadDuplicateH\x00R\tduplicate\x12L\n" +
@@ -4325,7 +4282,7 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x1fAcceptNonStartingInputDuplicate\"\x8e\x01\n" +
 	"\x1eAcceptNonStartingInputRejected\x12N\n" +
 	"\x06reason\x18\x01 \x01(\x0e26.tetral.agent_runtime.v1.AcceptNonStartingInputFailureR\x06reason\x12\x1c\n" +
-	"\tretryable\x18\x02 \x01(\bR\tretryable\"\x83\x04\n" +
+	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xf3\x03\n" +
 	"\x10InterruptRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
@@ -4336,17 +4293,12 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12*\n" +
 	"\x11target_runtime_id\x18\x06 \x01(\tR\x0ftargetRuntimeId\x12(\n" +
 	"\x10runtime_input_id\x18\a \x01(\tR\x0eruntimeInputId\x12@\n" +
-	"\x06origin\x18\t \x01(\x0e2(.tetral.agent_runtime.v1.InterruptOriginR\x06origin\x12Z\n" +
-	"\x13interrupt_lease_ref\x18\n" +
-	" \x01(\v2*.tetral.agent_runtime.v1.InterruptLeaseRefR\x11interruptLeaseRef\x12,\n" +
-	"\x12runtime_process_id\x18\v \x01(\tR\x10runtimeProcessIdJ\x04\b\b\x10\tR\vinput_order\"\x8f\x01\n" +
-	"\x11InterruptLeaseRef\x12\x15\n" +
-	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12\x1f\n" +
-	"\vlease_token\x18\x02 \x01(\tR\n" +
-	"leaseToken\x12#\n" +
-	"\rpartition_key\x18\x03 \x01(\tR\fpartitionKey\x12\x1d\n" +
-	"\n" +
-	"dedupe_key\x18\x04 \x01(\tR\tdedupeKey\"\xff\x01\n" +
+	"\x06origin\x18\t \x01(\x0e2(.tetral.agent_runtime.v1.InterruptOriginR\x06origin\x12J\n" +
+	"\rinterrupt_ref\x18\n" +
+	" \x01(\v2%.tetral.agent_runtime.v1.InterruptRefR\finterruptRef\x12,\n" +
+	"\x12runtime_process_id\x18\v \x01(\tR\x10runtimeProcessIdJ\x04\b\b\x10\tR\vinput_order\"'\n" +
+	"\fInterruptRef\x12\x17\n" +
+	"\acall_id\x18\x01 \x01(\tR\x06callId\"\xff\x01\n" +
 	"\x11InterruptResponse\x12H\n" +
 	"\baccepted\x18\x01 \x01(\v2*.tetral.agent_runtime.v1.InterruptAcceptedH\x00R\baccepted\x12K\n" +
 	"\tduplicate\x18\x02 \x01(\v2+.tetral.agent_runtime.v1.InterruptDuplicateH\x00R\tduplicate\x12H\n" +
@@ -4563,7 +4515,7 @@ var file_tetral_agent_runtime_v1_agent_runtime_proto_goTypes = []any{
 	(CleanupSessionReason)(0),                // 11: tetral.agent_runtime.v1.CleanupSessionReason
 	(CleanupSessionFailure)(0),               // 12: tetral.agent_runtime.v1.CleanupSessionFailure
 	(*RecoverThreadRequest)(nil),             // 13: tetral.agent_runtime.v1.RecoverThreadRequest
-	(*RecoveryLeaseRef)(nil),                 // 14: tetral.agent_runtime.v1.RecoveryLeaseRef
+	(*RecoveryRef)(nil),                      // 14: tetral.agent_runtime.v1.RecoveryRef
 	(*RecoverThreadResponse)(nil),            // 15: tetral.agent_runtime.v1.RecoverThreadResponse
 	(*RecoverThreadAccepted)(nil),            // 16: tetral.agent_runtime.v1.RecoverThreadAccepted
 	(*RecoverThreadDuplicate)(nil),           // 17: tetral.agent_runtime.v1.RecoverThreadDuplicate
@@ -4590,7 +4542,7 @@ var file_tetral_agent_runtime_v1_agent_runtime_proto_goTypes = []any{
 	(*AcceptNonStartingInputDuplicate)(nil),  // 38: tetral.agent_runtime.v1.AcceptNonStartingInputDuplicate
 	(*AcceptNonStartingInputRejected)(nil),   // 39: tetral.agent_runtime.v1.AcceptNonStartingInputRejected
 	(*InterruptRequest)(nil),                 // 40: tetral.agent_runtime.v1.InterruptRequest
-	(*InterruptLeaseRef)(nil),                // 41: tetral.agent_runtime.v1.InterruptLeaseRef
+	(*InterruptRef)(nil),                     // 41: tetral.agent_runtime.v1.InterruptRef
 	(*InterruptResponse)(nil),                // 42: tetral.agent_runtime.v1.InterruptResponse
 	(*InterruptAccepted)(nil),                // 43: tetral.agent_runtime.v1.InterruptAccepted
 	(*InterruptDuplicate)(nil),               // 44: tetral.agent_runtime.v1.InterruptDuplicate
@@ -4615,7 +4567,7 @@ var file_tetral_agent_runtime_v1_agent_runtime_proto_goTypes = []any{
 	(*CleanupSessionRejected)(nil),           // 63: tetral.agent_runtime.v1.CleanupSessionRejected
 }
 var file_tetral_agent_runtime_v1_agent_runtime_proto_depIdxs = []int32{
-	14, // 0: tetral.agent_runtime.v1.RecoverThreadRequest.recovery_lease_ref:type_name -> tetral.agent_runtime.v1.RecoveryLeaseRef
+	14, // 0: tetral.agent_runtime.v1.RecoverThreadRequest.recovery_ref:type_name -> tetral.agent_runtime.v1.RecoveryRef
 	16, // 1: tetral.agent_runtime.v1.RecoverThreadResponse.accepted:type_name -> tetral.agent_runtime.v1.RecoverThreadAccepted
 	17, // 2: tetral.agent_runtime.v1.RecoverThreadResponse.duplicate:type_name -> tetral.agent_runtime.v1.RecoverThreadDuplicate
 	18, // 3: tetral.agent_runtime.v1.RecoverThreadResponse.rejected:type_name -> tetral.agent_runtime.v1.RecoverThreadRejected
@@ -4639,7 +4591,7 @@ var file_tetral_agent_runtime_v1_agent_runtime_proto_depIdxs = []int32{
 	39, // 21: tetral.agent_runtime.v1.AcceptNonStartingInputResponse.rejected:type_name -> tetral.agent_runtime.v1.AcceptNonStartingInputRejected
 	5,  // 22: tetral.agent_runtime.v1.AcceptNonStartingInputRejected.reason:type_name -> tetral.agent_runtime.v1.AcceptNonStartingInputFailure
 	6,  // 23: tetral.agent_runtime.v1.InterruptRequest.origin:type_name -> tetral.agent_runtime.v1.InterruptOrigin
-	41, // 24: tetral.agent_runtime.v1.InterruptRequest.interrupt_lease_ref:type_name -> tetral.agent_runtime.v1.InterruptLeaseRef
+	41, // 24: tetral.agent_runtime.v1.InterruptRequest.interrupt_ref:type_name -> tetral.agent_runtime.v1.InterruptRef
 	43, // 25: tetral.agent_runtime.v1.InterruptResponse.accepted:type_name -> tetral.agent_runtime.v1.InterruptAccepted
 	44, // 26: tetral.agent_runtime.v1.InterruptResponse.duplicate:type_name -> tetral.agent_runtime.v1.InterruptDuplicate
 	45, // 27: tetral.agent_runtime.v1.InterruptResponse.rejected:type_name -> tetral.agent_runtime.v1.InterruptRejected

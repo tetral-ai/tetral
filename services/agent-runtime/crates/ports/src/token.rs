@@ -4,7 +4,7 @@ use tetral_runtime_core::ids::BearerToken;
 use tetral_runtime_core::ports::TokenPort;
 
 const PREFIX: &str = "tetral-role";
-const JOB_RUNNER: &[u8] = b"job-runner";
+const AGENT_CONTROLLER: &[u8] = b"agent-controller";
 const PUBLIC_KEY_BYTES: usize = 32;
 const SIGNATURE_BYTES: usize = 64;
 const TOKEN_LIMIT: usize = 512;
@@ -66,8 +66,8 @@ impl TokenPort for RoleTokens {
 
     fn role_of(&self, token: &BearerToken) -> Option<Role> {
         let role = signed_role(&self.public_key, &token.0)?;
-        Some(if role == JOB_RUNNER {
-            Role::JobRunner
+        Some(if role == AGENT_CONTROLLER {
+            Role::AgentController
         } else {
             Role::Other
         })

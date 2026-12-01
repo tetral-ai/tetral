@@ -18,21 +18,21 @@ const (
 var transportBoundsJSON []byte
 
 type transportBounds struct {
-	MaxRuntimeCommandGRPCMessageBytes int
-	MaxAttachmentGRPCMessageBytes     int
-	MaxBridgeAPIGRPCMessageBytes      int
-	InternalClientKeepaliveTimeMs     int
-	InternalClientKeepaliveTimeoutMs  int
+	MaxRuntimeCommandGRPCMessageBytes  int
+	MaxAttachmentGRPCMessageBytes      int
+	MaxAgentControllerGRPCMessageBytes int
+	InternalClientKeepaliveTimeMs      int
+	InternalClientKeepaliveTimeoutMs   int
 }
 
 var sharedBounds = decodeTransportBounds(transportBoundsJSON)
 
 var (
-	MaxRuntimeCommandGRPCMessageBytes = sharedBounds.MaxRuntimeCommandGRPCMessageBytes
-	MaxAttachmentGRPCMessageBytes     = sharedBounds.MaxAttachmentGRPCMessageBytes
-	MaxBridgeAPIGRPCMessageBytes      = sharedBounds.MaxBridgeAPIGRPCMessageBytes
-	InternalClientKeepaliveTime       = time.Duration(sharedBounds.InternalClientKeepaliveTimeMs) * time.Millisecond
-	InternalClientKeepaliveTimeout    = time.Duration(sharedBounds.InternalClientKeepaliveTimeoutMs) * time.Millisecond
+	MaxRuntimeCommandGRPCMessageBytes  = sharedBounds.MaxRuntimeCommandGRPCMessageBytes
+	MaxAttachmentGRPCMessageBytes      = sharedBounds.MaxAttachmentGRPCMessageBytes
+	MaxAgentControllerGRPCMessageBytes = sharedBounds.MaxAgentControllerGRPCMessageBytes
+	InternalClientKeepaliveTime        = time.Duration(sharedBounds.InternalClientKeepaliveTimeMs) * time.Millisecond
+	InternalClientKeepaliveTimeout     = time.Duration(sharedBounds.InternalClientKeepaliveTimeoutMs) * time.Millisecond
 )
 
 func decodeTransportBounds(data []byte) transportBounds {
@@ -42,7 +42,7 @@ func decodeTransportBounds(data []byte) transportBounds {
 	if err := decoder.Decode(&bounds); err != nil {
 		panic("transport-bounds.json does not decode into the shared transport bounds: " + err.Error())
 	}
-	for _, value := range []int{bounds.MaxRuntimeCommandGRPCMessageBytes, bounds.MaxAttachmentGRPCMessageBytes, bounds.MaxBridgeAPIGRPCMessageBytes, bounds.InternalClientKeepaliveTimeMs, bounds.InternalClientKeepaliveTimeoutMs} {
+	for _, value := range []int{bounds.MaxRuntimeCommandGRPCMessageBytes, bounds.MaxAttachmentGRPCMessageBytes, bounds.MaxAgentControllerGRPCMessageBytes, bounds.InternalClientKeepaliveTimeMs, bounds.InternalClientKeepaliveTimeoutMs} {
 		if value <= 0 {
 			panic("transport-bounds.json leaves a shared transport bound unset or not positive")
 		}

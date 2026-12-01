@@ -695,7 +695,7 @@ func TestHeartbeatRejectsMismatchedRequestIDWithoutRenewing(t *testing.T) {
 func TestConnectionEndAndReadyWriteNoMachineMessage(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	cli := f.userInstance(time.Time{})
-	sessionfixture.SeedBridgeAPISession(t, f.admin, string(f.ws), "sesn_hub_no_message", "sthr_hub_no_message")
+	sessionfixture.SeedRuntimeAPISession(t, f.admin, string(f.ws), "sesn_hub_no_message", "sthr_hub_no_message")
 	if _, err := f.admin.ExecContext(f.ctx, `INSERT INTO computers
 		(workspace_id,session_id,id,kind,instance_id,current_instance_id,working_directory,networking,drive_exclude,association_state,execution_state)
 		VALUES ($1,'sesn_hub_no_message','comp_hub_no_message','user',$2,$2,'/Users/me/shop','{"type":"unrestricted"}','[]','attached','waiting')`,
@@ -712,8 +712,7 @@ func TestConnectionEndAndReadyWriteNoMachineMessage(t *testing.T) {
 		t.Fatalf("first connection = %v; want ended with lease_expired", f.connectionRow(first.connectionID))
 	}
 	f.acceptReady(cli, second, "ready_2")
-	if rows := f.count(`SELECT (SELECT count(*) FROM session_machine_messages) + (SELECT count(*) FROM session_runtime_inbox WHERE input_kind='machine_message')
-		+ (SELECT count(*) FROM queue_jobs WHERE kind='runtime_input')`); rows != 0 {
+	if rows := f.count(`SELECT (SELECT count(*) FROM session_machine_messages) + (SELECT count(*) FROM session_runtime_inbox WHERE input_kind='machine_message')`); rows != 0 {
 		t.Fatalf("connection end and readies wrote %d machine message rows; want none", rows)
 	}
 }

@@ -1,0 +1,449 @@
+package delivery
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"math/rand/v2"
+	"sync"
+	"time"
+
+	"github.com/tetral-ai/tetral/internal/deliverystore"
+	"github.com/tetral-ai/tetral/internal/workload"
+
+	"github.com/tetral-ai/tetral/internal/dbnotify"
+	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	agentcontroller "github.com/tetral-ai/tetral/services/agent-controller"
+	"github.com/tetral-ai/tetral/services/agent-controller/runtimes"
+)
+
+type OwedWorkStore interface {
+	DiscoverOwedSessions(ctx context.Context, afterWorkspaceID, afterSessionID string, limit int) ([][2]string, error)
+	ReadOwedWork(ctx context.Context, workspaceID, sessionID string, incarnation int64) ([]deliverystore.OwedWork, error)
+	SettleOwedWork(ctx context.Context, owed deliverystore.OwedWork) error
+}
+
+type OwedWorkDeliverer interface {
+	Deliver(context.Context, deliverystore.OwedWork) (deliverystore.RuntimeDeliveryResult, error)
+	FinalizeRuntimeDelivery(context.Context, deliverystore.OwedWork, deliverystore.RuntimeDeliveryResult) (deliverystore.RuntimeDeliveryResult, error)
+	ReplayRuntimeDeliveryFinalization(context.Context, deliverystore.OwedWork) (deliverystore.RuntimeDeliveryResult, bool, error)
+}
+
+type Controller struct {
+	Store       OwedWorkStore
+	Deliverer   OwedWorkDeliverer
+	Observer    *runtimes.Observer
+	Config      Config
+	Logger      *slog.Logger
+	Incarnation int64
+	Metrics     *Metrics
+
+	mu      sync.Mutex
+	active  map[[2]string]bool
+	pauses  map[string]pause
+	workers sync.WaitGroup
+	slots   chan struct{}
+	failed  chan error
+}
+
+type pause struct {
+	until time.Time
+	count int
+}
+
+type stepOutcome int
+
+const (
+	stepDone stepOutcome = iota
+	stepPaused
+	stepWaiting
+)
+
+func (c *Controller) Run(ctx context.Context, wake *dbnotify.WakeSignal) error {
+	if c == nil || c.Store == nil || c.Deliverer == nil {
+		return errors.New("delivery: store and deliverer are required")
+	}
+	maxSessions := c.Config.MaxSessions
+	if maxSessions <= 0 {
+		maxSessions = defaultMaxSessions
+	}
+	interval := c.Config.ScanInterval
+	if interval <= 0 {
+		interval = defaultScanInterval
+	}
+	c.active = map[[2]string]bool{}
+	c.pauses = map[string]pause{}
+	c.slots = make(chan struct{}, maxSessions)
+	c.failed = make(chan error, 1)
+	if c.Observer != nil {
+		go c.Observer.Run(ctx)
+	}
+	defer c.workers.Wait()
+	for {
+		var snapshot dbnotify.WakeSnapshot
+		if wake != nil {
+			snapshot = wake.Snapshot()
+		}
+		if err := c.scan(ctx); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			if errors.Is(err, runtimecontrol.ErrControllerReplaced) {
+				return err
+			}
+			c.fail(ctx, "delivery.scan.failed", "delivery_scan_failed", err)
+		}
+		timer := time.NewTimer(interval)
+		var woken <-chan struct{}
+		if wake != nil {
+			woken = snapshot.Ready()
+		}
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		case err := <-c.failed:
+			timer.Stop()
+			return err
+		case <-woken:
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}
+
+func (c *Controller) scan(ctx context.Context) error {
+	afterWorkspaceID, afterSessionID := "", ""
+	for {
+		page, err := c.Store.DiscoverOwedSessions(ctx, afterWorkspaceID, afterSessionID, discoveryPageSize)
+		if err != nil {
+			return err
+		}
+		for _, session := range page {
+			if !c.start(ctx, session) {
+				return ctx.Err()
+			}
+		}
+		if len(page) < discoveryPageSize {
+			return nil
+		}
+		afterWorkspaceID, afterSessionID = page[len(page)-1][0], page[len(page)-1][1]
+	}
+}
+
+func (c *Controller) start(ctx context.Context, session [2]string) bool {
+	c.mu.Lock()
+	if c.active[session] {
+		c.mu.Unlock()
+		return true
+	}
+	c.active[session] = true
+	c.mu.Unlock()
+	select {
+	case c.slots <- struct{}{}:
+	case <-ctx.Done():
+		c.mu.Lock()
+		delete(c.active, session)
+		c.mu.Unlock()
+		return false
+	}
+	c.workers.Add(1)
+	go func() {
+		defer c.workers.Done()
+		defer func() {
+			<-c.slots
+			c.mu.Lock()
+			delete(c.active, session)
+			c.mu.Unlock()
+		}()
+		if err := c.work(ctx, session[0], session[1]); err != nil && ctx.Err() == nil {
+			if errors.Is(err, runtimecontrol.ErrControllerReplaced) {
+				select {
+				case c.failed <- err:
+				default:
+				}
+				return
+			}
+			c.fail(ctx, "delivery.session.failed", "delivery_session_failed", err,
+				slog.String("workspace.id", session[0]), slog.String("session.id", session[1]))
+		}
+	}()
+	return true
+}
+
+func (c *Controller) work(ctx context.Context, workspaceID, sessionID string) error {
+	settled := map[string]bool{}
+	for ctx.Err() == nil {
+		owedWork, err := c.Store.ReadOwedWork(ctx, workspaceID, sessionID, c.Incarnation)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		var runnable []deliverystore.OwedWork
+		for _, owed := range owedWork {
+			key := workspaceID + "/" + sessionID + "/" + owed.Key()
+			if settled[key] {
+				c.pauseFor(key, owed.Tries)
+				c.fail(ctx, "delivery.settled_work_still_owed", "settled_work_still_owed", errors.New("work was read as owed after its settlement was stored"), owedAttrs(owed)...)
+				delete(settled, key)
+				continue
+			}
+			if c.pausedUntil(key).After(now) {
+				continue
+			}
+			runnable = append(runnable, owed)
+		}
+		c.forgetPauses(workspaceID+"/"+sessionID+"/", owedWork)
+		if len(runnable) == 0 {
+			return nil
+		}
+		if runnable[0].SessionScope() {
+			runnable = runnable[:1]
+		}
+		outcomes := make([]stepOutcome, len(runnable))
+		errs := make([]error, len(runnable))
+		var steps sync.WaitGroup
+		for index, owed := range runnable {
+			steps.Add(1)
+			go func() {
+				defer steps.Done()
+				outcomes[index], errs[index] = c.step(ctx, owed)
+			}()
+		}
+		steps.Wait()
+		for index, owed := range runnable {
+			key := workspaceID + "/" + sessionID + "/" + owed.Key()
+			if errors.Is(errs[index], runtimecontrol.ErrControllerReplaced) {
+				return errs[index]
+			}
+			switch {
+			case errs[index] != nil:
+				c.Metrics.observe(outcomeFailed)
+				c.pauseFor(key, owed.Tries)
+				c.fail(ctx, "delivery.step.failed", "delivery_step_failed", errs[index], owedAttrs(owed)...)
+			case outcomes[index] == stepDone:
+				c.Metrics.observe(outcomeDone)
+				settled[key] = true
+			default:
+				c.Metrics.observe(outcomePaused)
+				c.pauseFor(key, owed.Tries)
+			}
+		}
+	}
+	return nil
+}
+
+func (c *Controller) step(ctx context.Context, owed deliverystore.OwedWork) (stepOutcome, error) {
+	owed.CallID = id.New("call_")
+	if owed.Kind == deliverystore.KindRuntimeInput {
+		replayed, found, err := c.Deliverer.ReplayRuntimeDeliveryFinalization(ctx, owed)
+		if err != nil {
+			return stepPaused, err
+		}
+		if found {
+			c.logStep(ctx, owed, "none", "durable_replay")
+			return c.apply(ctx, owed, replayed)
+		}
+	}
+	if owed.TriesUsedUp() {
+		finalized, err := c.Deliverer.FinalizeRuntimeDelivery(ctx, owed, deliverystore.RuntimeDeliveryExhaustedResult())
+		if err != nil {
+			return stepPaused, err
+		}
+		c.logStep(ctx, owed, "none", runtimeFinalizationDisposition(finalized))
+		return c.apply(ctx, owed, finalized)
+	}
+	result, deliverErr := c.Deliverer.Deliver(ctx, owed)
+	if result.Settled {
+		return stepDone, deliverErr
+	}
+	if ctx.Err() != nil {
+		return stepPaused, ctx.Err()
+	}
+	if deliverErr != nil {
+		if errors.Is(deliverErr, runtimecontrol.ErrControllerReplaced) {
+			return stepPaused, deliverErr
+		}
+		if owed.Kind == deliverystore.KindRuntimeInput && owed.InputKind == "interrupt_control" {
+			replayed, found, replayErr := c.Deliverer.ReplayRuntimeDeliveryFinalization(ctx, owed)
+			if replayErr != nil {
+				return stepPaused, replayErr
+			}
+			if found {
+				c.logStep(ctx, owed, "runtime_transport_error", "durable_replay")
+				return c.apply(ctx, owed, replayed)
+			}
+		}
+		kind := runtimePreparationErrorKind(deliverErr)
+		if owed.Kind == deliverystore.KindRuntimeConfigUpdate || waitsForRuntime(owed, kind) {
+			c.logStep(ctx, owed, kind, "waiting")
+			return stepWaiting, nil
+		}
+		c.logStep(ctx, owed, kind, "paused")
+		return stepPaused, nil
+	}
+	if result.Waiting || shouldWaitRuntimeConfigResult(owed, result) || (result.Status == deliverystore.RuntimeDeliveryRejected && waitsForRuntime(owed, result.ErrorKind)) {
+		c.logStep(ctx, owed, valueOrDefault(result.ErrorKind, "none"), "waiting")
+		return stepWaiting, nil
+	}
+	if owed.Kind == deliverystore.KindRuntimeInput && owed.InputKind == "interrupt_control" && result.Status == deliverystore.RuntimeDeliveryRejected {
+		result.Retryable = true
+	}
+	kind := valueOrDefault(result.ErrorKind, "none")
+	if runtimeDeliveryRequiresFinalization(owed, result) {
+		finalized, err := c.Deliverer.FinalizeRuntimeDelivery(ctx, owed, result)
+		if err != nil {
+			return stepPaused, err
+		}
+		result = finalized
+	}
+	c.logStep(ctx, owed, kind, runtimeFinalizationDisposition(result))
+	return c.apply(ctx, owed, result)
+}
+
+func (c *Controller) apply(ctx context.Context, owed deliverystore.OwedWork, result deliverystore.RuntimeDeliveryResult) (stepOutcome, error) {
+	if result.Settled {
+		return stepDone, nil
+	}
+	switch result.Status {
+	case deliverystore.RuntimeDeliveryAuthorityLost:
+		return stepPaused, nil
+	case deliverystore.RuntimeDeliveryAccepted, deliverystore.RuntimeDeliveryDuplicate:
+		return stepDone, c.Store.SettleOwedWork(ctx, owed)
+	case deliverystore.RuntimeDeliveryRejected:
+		if result.Retryable {
+			return stepPaused, nil
+		}
+		c.Metrics.observe(outcomeRefusedForGood)
+		c.fail(ctx, "delivery.refused_for_good", "delivery_refused_for_good", errors.New(valueOrDefault(result.ErrorKind, "runtime_rejected_input")), owedAttrs(owed)...)
+		return stepDone, c.Store.SettleOwedWork(ctx, owed)
+	case deliverystore.RuntimeDeliveryBarrierStale:
+		return stepPaused, errors.New("a delivery held back by an interrupt was not stored in one transaction")
+	default:
+		c.Metrics.observe(outcomeRefusedForGood)
+		c.fail(ctx, "delivery.refused_for_good", "delivery_refused_for_good", errors.New("invalid_runtime_response"), owedAttrs(owed)...)
+		return stepDone, c.Store.SettleOwedWork(ctx, owed)
+	}
+}
+
+func runtimeDeliveryRequiresFinalization(owed deliverystore.OwedWork, result deliverystore.RuntimeDeliveryResult) bool {
+	if result.Status == deliverystore.RuntimeDeliveryBarrierStale {
+		return owed.Kind == deliverystore.KindRuntimeInput && owed.InputKind != "interrupt_control"
+	}
+	if result.Status != deliverystore.RuntimeDeliveryRejected || result.Retryable {
+		return false
+	}
+	if owed.Kind == deliverystore.KindRuntimeInput {
+		return owed.InputKind != "interrupt_control"
+	}
+	return owed.Kind == deliverystore.KindRuntimeRecovery
+}
+
+func shouldWaitRuntimeConfigResult(owed deliverystore.OwedWork, result deliverystore.RuntimeDeliveryResult) bool {
+	return owed.Kind == deliverystore.KindRuntimeConfigUpdate && result.Status == deliverystore.RuntimeDeliveryRejected &&
+		(result.Retryable || result.ErrorKind == invalidRuntimeResponse().ErrorKind)
+}
+
+func waitsForRuntime(owed deliverystore.OwedWork, preparationKind string) bool {
+	if owed.Kind != deliverystore.KindRuntimeInput && owed.Kind != deliverystore.KindRuntimeRecovery || owed.InputKind == "interrupt_control" {
+		return false
+	}
+	switch preparationKind {
+	case "runtime_placement_unavailable", "runtime_binding_not_available", "runtime_binding_retired":
+		return true
+	}
+	return false
+}
+
+func runtimePreparationErrorKind(err error) string {
+	var preparation runtimecontrol.PreparationError
+	if errors.As(err, &preparation) && preparation.Kind != "" {
+		return preparation.Kind
+	}
+	return "runtime_transport_error"
+}
+
+func runtimeFinalizationDisposition(result deliverystore.RuntimeDeliveryResult) string {
+	if result.ErrorKind != "" {
+		return string(result.Status) + ":" + result.ErrorKind
+	}
+	if result.Status == "" {
+		return "none"
+	}
+	return string(result.Status)
+}
+
+func (c *Controller) pausedUntil(key string) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.pauses[key].until
+}
+
+func (c *Controller) pauseFor(key string, tries int32) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry := c.pauses[key]
+	entry.count++
+	steps := max(entry.count, int(tries))
+	limit := pauseBase
+	for step := 1; step < steps && limit < pauseMaximum; step++ {
+		limit *= 2
+	}
+	limit = min(limit, pauseMaximum)
+	entry.until = time.Now().Add(time.Duration(rand.Int64N(int64(limit) + 1))) //nolint:gosec
+	c.pauses[key] = entry
+}
+
+func (c *Controller) forgetPauses(prefix string, owedWork []deliverystore.OwedWork) {
+	still := make(map[string]bool, len(owedWork))
+	for _, owed := range owedWork {
+		still[prefix+owed.Key()] = true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key := range c.pauses {
+		if len(key) > len(prefix) && key[:len(prefix)] == prefix && !still[key] {
+			delete(c.pauses, key)
+		}
+	}
+}
+
+func owedAttrs(owed deliverystore.OwedWork) []any {
+	return []any{
+		slog.String("component", agentcontroller.ServiceName),
+		slog.String("workspace.id", owed.WorkspaceID),
+		slog.String("session.id", owed.SessionID),
+		slog.String("thread.id", owed.SessionThreadID),
+		slog.String("delivery.kind", owed.Kind),
+		slog.String("runtime.input.id", owed.RuntimeInputID),
+		slog.String("runtime.input.kind", owed.InputKind),
+		slog.Int("delivery.tries", int(owed.Tries)),
+		slog.Int("delivery.max_tries", int(owed.MaxTries)),
+	}
+}
+
+func (c *Controller) logStep(ctx context.Context, owed deliverystore.OwedWork, preparationKind string, disposition string) {
+	c.log(ctx, slog.LevelInfo, "delivery.step", append(owedAttrs(owed),
+		slog.String("operation", "delivery.step"),
+		slog.String("event.kind", "delivery_step"),
+		slog.String("preparation.error_kind", preparationKind),
+		slog.String("finalization.disposition", disposition),
+	)...)
+}
+
+func (c *Controller) fail(ctx context.Context, event, code string, err error, attrs ...any) {
+	if c == nil || c.Logger == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	workload.WriteFailure(ctx, c.Logger, event, code, workload.CauseOf(err), attrs...)
+}
+
+func (c *Controller) log(ctx context.Context, level slog.Level, message string, attrs ...any) {
+	if c == nil || c.Logger == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	c.Logger.Log(ctx, level, message, attrs...)
+}

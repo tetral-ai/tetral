@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { access, readFile, rename, writeFile } from "node:fs/promises";
 import { credentials, Metadata } from "@grpc/grpc-js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { AgentRuntimeBridgeServiceClient } from "@tetral/gateway-protocol/src/gen-bridge/tetral/bridge/v1/bridge.js";
+import { AgentControllerServiceClient } from "@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js";
 import { McpConnectorServiceClient } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { RunMcpToolRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { createRuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
@@ -42,7 +42,7 @@ const wait = async (name: string) => {
 };
 const receivers = input.bridges.map(
   (address) =>
-    new AgentRuntimeBridgeServiceClient(address, credentials.createInsecure()),
+    new AgentControllerServiceClient(address, credentials.createInsecure()),
 );
 let commitAttempts = 0;
 const commitRequests: unknown[] = [];
@@ -52,7 +52,7 @@ const bridgeClient = {
     receivers[0],
   ),
   commitMcpToolResult: (
-    ...args: Parameters<AgentRuntimeBridgeServiceClient["commitMcpToolResult"]>
+    ...args: Parameters<AgentControllerServiceClient["commitMcpToolResult"]>
   ) => {
     const receiver = input.retryReceiver && commitAttempts > 0 ? 1 : 0;
     commitAttempts++;

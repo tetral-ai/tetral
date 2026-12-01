@@ -2,16 +2,15 @@ package runtimecontrol
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
-
-const runtimeLostErrorMessage = "The session runtime was lost before the request turn settled."
 
 func repairLostBindingTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string, binding Binding, budgets RescheduleBudgets, sessionIdle time.Duration, now time.Time) (int, int, error) {
 	var archived bool
@@ -39,7 +38,7 @@ func repairLostBindingTx(ctx context.Context, tx *dbconnect.Tx, workspaceID stri
 		if !recover {
 			continue
 		}
-		if err := enqueueRuntimeRecoveryTx(ctx, tx, scope, runtimeLostRecoverySource(binding, threadID), now); err != nil {
+		if err := oweLostThreadRecoveryTx(ctx, tx, scope, runtimeLostRecoverySource(binding, threadID), now); err != nil {
 			return 0, 0, err
 		}
 		repaired++
@@ -85,7 +84,7 @@ func lostBindingThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID str
 	return threadIDs, rows.Err()
 }
 
-func repairLostThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, budgets RescheduleBudgets, sessionIdle time.Duration, now time.Time) (bool, error) {
+func repairLostThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, budgets RescheduleBudgets, sessionIdle time.Duration, now time.Time) (bool, error) {
 	thread, err := LockThreadRowTx(ctx, tx, scope)
 	if err != nil {
 		return false, err
@@ -132,7 +131,7 @@ func repairLostThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.R
 func repairLostOpenRequestTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 	thread ThreadRow,
 	facts ThreadFacts,
 	budgets RescheduleBudgets,
@@ -164,8 +163,9 @@ func repairLostOpenRequestTx(
 	if attempt.Admitted {
 		return writeLostRuntimeRescheduledTx(ctx, tx, scope, thread, sessionIdle, now)
 	}
+	workload.RecordInternalError(ctx, "runtime_lost", errors.New("the turn could not be rescheduled after its Runtime was lost"), scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId())
 	if err := StoreTurnErrorTx(ctx, tx, scope, SessionError{
-		Type: "unknown_error", Message: runtimeLostErrorMessage, RetryStatus: RetryStatusExhausted,
+		Type: "unknown_error", Message: workload.InternalErrorMessage, RetryStatus: RetryStatusExhausted,
 	}, StopReasonRetriesExhausted, now); err != nil {
 		return err
 	}
@@ -176,7 +176,7 @@ func repairLostOpenRequestTx(
 	return err
 }
 
-func writeLostRuntimeRescheduledTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, thread ThreadRow, sessionIdle time.Duration, now time.Time) error {
+func writeLostRuntimeRescheduledTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, thread ThreadRow, sessionIdle time.Duration, now time.Time) error {
 	eventType := "session.status_rescheduled"
 	payloadJSON := `{"type":"session.status_rescheduled"}`
 	if thread.Role != "main" {
@@ -204,7 +204,7 @@ func writeLostRuntimeRescheduledTx(ctx context.Context, tx *dbconnect.Tx, scope 
 	return RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), sessionIdle, now)
 }
 
-func repairLostReviewerThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, thread ThreadRow, state string, now time.Time) error {
+func repairLostReviewerThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, thread ThreadRow, state string, now time.Time) error {
 	if _, err := tx.Exec(ctx,
 		`UPDATE session_runtime_inbox SET status = 'cancelled', updated_at = $7
 		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
@@ -265,23 +265,17 @@ func repairLostReviewerThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *br
 	return nil
 }
 
-func enqueueRuntimeRecoveryTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, source string, now time.Time) error {
-	request, err := queue.NewRuntimeRecoveryEnqueueRequest(
-		workspace.ID(scope.GetWorkspaceId()), scope.GetSessionId(), scope.GetSessionThreadId(), source, now,
-	)
-	if err != nil {
-		return err
-	}
-	_, err = queue.EnqueueTx(ctx, tx, request)
+func oweLostThreadRecoveryTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, source string, now time.Time) error {
+	_, err := OweThreadRecoveryTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), source, "", now)
 	return err
 }
 
-func lostBindingScope(workspaceID string, sessionID string, sessionThreadID string, binding Binding) *bridgev1.RuntimeScope {
-	return &bridgev1.RuntimeScope{
+func lostBindingScope(workspaceID string, sessionID string, sessionThreadID string, binding Binding) *agentcontrollerv1.RuntimeScope {
+	return &agentcontrollerv1.RuntimeScope{
 		WorkspaceId:     workspaceID,
 		SessionId:       sessionID,
 		SessionThreadId: sessionThreadID,
-		Binding: &bridgev1.RuntimeBindingRef{
+		Binding: &agentcontrollerv1.RuntimeBindingRef{
 			BindingId:         binding.BindingID,
 			BindingGeneration: binding.BindingGeneration,
 			TargetRuntimeId:   binding.RuntimeID,

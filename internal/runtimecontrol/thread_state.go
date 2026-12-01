@@ -4,7 +4,7 @@ import (
 	"context"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 const (
@@ -36,7 +36,7 @@ type ThreadFacts struct {
 	RunCallWithoutResult bool
 }
 
-func ThreadFactsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, thread ThreadRow) (ThreadFacts, error) {
+func ThreadFactsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, thread ThreadRow) (ThreadFacts, error) {
 	facts := ThreadFacts{Row: thread}
 	err := tx.QueryRow(ctx,
 		`SELECT

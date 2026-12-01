@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 type OperationInsert struct {
@@ -28,7 +28,7 @@ type OperationInsert struct {
 	Now            time.Time
 }
 
-func InsertOperationTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, op OperationInsert) error {
+func InsertOperationTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, op OperationInsert) error {
 	if op.ResultJSON == "" {
 		op.ResultJSON = "{}"
 	}
@@ -36,7 +36,7 @@ func InsertOperationTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Ru
 		op.SourceKind = op.Operation
 	}
 	_, err := tx.Exec(ctx,
-		`INSERT INTO session_bridge_operations (
+		`INSERT INTO session_runtime_operations (
 			workspace_id, session_id, session_thread_id, operation, source_kind, idempotency_key,
 			request_hash, ack_status, runtime_input_id, runtime_write_id, error_code,
 			result_json, stdin_write_seq, declaration_digest, receipt_json, created_at, updated_at

@@ -7,8 +7,9 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/childcontrol"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/runtimeinput"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -56,14 +57,14 @@ func DriveSyncThreadTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, s
 }
 
 func StoreDriveSyncReportTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, report DriveSyncReport, threadID string, now time.Time) error {
-	runtimeInputID := queue.RuntimeInputKindDriveSync + ":" + id.New("dsr_")
+	runtimeInputID := runtimeinput.KindDriveSync + ":" + id.New("dsr_")
 	if _, err := tx.Exec(ctx, `INSERT INTO session_drive_sync_reports (workspace_id,session_id,connection_id,message_id,binding_id,computer_id,task_id,
 		session_thread_id,runtime_input_id,drive_sync_json,created_at) VALUES ($1,$2,$3,$4,$5,$6,NULLIF($7,''),$8,$9,$10,$11)`,
 		string(ws), report.SessionID, report.ConnectionID, report.MessageID, report.BindingID, report.ComputerID, report.TaskID,
 		threadID, runtimeInputID, report.DriveSyncJSON, now); err != nil {
 		return err
 	}
-	return AppendNonStartingInputTx(ctx, tx, string(ws), report.SessionID, threadID, runtimeInputID, queue.RuntimeInputKindDriveSync, now)
+	return AppendNonStartingInputTx(ctx, tx, string(ws), report.SessionID, threadID, runtimeInputID, runtimeinput.KindDriveSync, now)
 }
 
 func MoveDriveSyncToMainThreadTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, threadIDs []string, now time.Time) error {
@@ -74,44 +75,27 @@ func MoveDriveSyncToMainThreadTx(ctx context.Context, tx *dbconnect.Tx, workspac
 		 FOR UPDATE
 	)
 	UPDATE session_runtime_inbox inbox
-	   SET session_thread_id=sessions.main_thread_id,status='queued',binding_id=NULL,binding_generation=NULL,target_runtime_id=NULL,updated_at=$5
+	   SET session_thread_id=sessions.main_thread_id,status='queued',binding_id=NULL,binding_generation=NULL,target_runtime_id=NULL,
+	       delivery_tries=0,delivery_refused=FALSE,delivery_call_id=NULL,updated_at=$5
 	  FROM moved, sessions
 	 WHERE inbox.workspace_id=$1 AND inbox.runtime_input_id=moved.runtime_input_id
 	   AND sessions.workspace_id=$1 AND sessions.id=$2
-	RETURNING inbox.session_thread_id,inbox.runtime_input_id`,
-		workspaceID, sessionID, threadIDs, queue.RuntimeInputKindDriveSync, now)
+	RETURNING inbox.runtime_input_id`,
+		workspaceID, sessionID, threadIDs, runtimeinput.KindDriveSync, now)
 	if err != nil {
 		return err
 	}
-	var inputs []AcceptedRuntimeInput
+	moved := false
 	for rows.Next() {
-		input := AcceptedRuntimeInput{InputKind: queue.RuntimeInputKindDriveSync, EventIDsJSON: "[]"}
-		if err := rows.Scan(&input.SessionThreadID, &input.RuntimeInputID); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		inputs = append(inputs, input)
+		moved = true
 	}
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	movedInputIDs := make([]string, 0, len(inputs))
-	for _, input := range inputs {
-		movedInputIDs = append(movedInputIDs, input.RuntimeInputID)
+	if !moved {
+		return nil
 	}
-	if err := queue.CancelActiveRuntimeInputJobsTx(ctx, tx, workspaceID, sessionID, movedInputIDs, now); err != nil {
-		return err
-	}
-	for _, input := range inputs {
-		request, err := RuntimeInputEnqueueRequest(workspaceID, sessionID, input, now)
-		if err != nil {
-			return err
-		}
-		if _, err := queue.EnqueueTx(ctx, tx, request); err != nil {
-			return err
-		}
-	}
-	return nil
+	return dbnotify.NotifyDeliveryTx(ctx, tx)
 }
 
 func DriveSyncPayloadTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, runtimeInputID string) (string, bool, error) {

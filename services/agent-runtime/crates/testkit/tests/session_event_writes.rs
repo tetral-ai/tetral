@@ -13,8 +13,8 @@ use tetral_runtime_core::ports::{ContextLoader, SessionEventWriter};
 use tetral_runtime_kernel::{Instant, Scope, now, sleep};
 use tetral_runtime_ports::context_loader::BridgeContextLoader;
 use tetral_runtime_ports::session_event_writer::BridgeSessionEventWriter;
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
-use tetral_runtime_protocol::tetral::bridge::v1::{
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1::{
     commit_inputs_committed, commit_inputs_response, commit_runtime_termination_response,
     commit_task_notification_result_response, finish_idle_response, read_agent_mail_response,
     runtime_interrupt_tool_result, write_event_response, write_request_end_committed,
@@ -596,11 +596,8 @@ fn interrupt_application(
 
 fn control_request(interrupt: bool) -> bridge::CommitInputsRequest {
     bridge::CommitInputsRequest {
-        interrupt_lease_ref: interrupt.then(|| bridge::InterruptLeaseRef {
-            job_id: "job-1".to_owned(),
-            lease_token: "lease-1".to_owned(),
-            partition_key: "partition-1".to_owned(),
-            dedupe_key: "dedupe-1".to_owned(),
+        interrupt_ref: interrupt.then(|| bridge::InterruptRef {
+            call_id: "call-1".to_owned(),
         }),
         ..Default::default()
     }

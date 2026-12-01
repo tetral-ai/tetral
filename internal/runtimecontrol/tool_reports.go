@@ -10,9 +10,10 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/childcontrol"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/protocol"
-	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/runtimeinput"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -320,18 +321,13 @@ func notifyTaskEndTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, ses
 	if lifecycle == "archived" || lifecycle == "deleted" {
 		return nil
 	}
-	request, err := TaskNotificationInboxTx(ctx, tx, ws, sessionID, threadID, taskID, now)
-	if err != nil || request == nil {
-		return err
-	}
-	_, err = queue.EnqueueTx(ctx, tx, *request)
-	return err
+	return TaskNotificationInboxTx(ctx, tx, ws, sessionID, threadID, taskID, now)
 }
 
-func TaskNotificationInboxTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, threadID, taskID string, now time.Time) (*queue.EnqueueRequest, error) {
+func TaskNotificationInboxTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, threadID, taskID string, now time.Time) error {
 	closing, err := childcontrol.ThreadOrAncestorClosedOrCloseInProgressTx(ctx, tx, string(ws), sessionID, threadID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	status, bindingID, generation, runtimeID := "queued", "", int64(0), ""
 	if closing {
@@ -339,7 +335,7 @@ func TaskNotificationInboxTx(ctx context.Context, tx *dbconnect.Tx, ws workspace
 		if err := tx.QueryRow(ctx, `SELECT binding_id, binding_generation, runtime_id
 			FROM session_runtime_bindings WHERE workspace_id=$1 AND session_id=$2 FOR SHARE`,
 			string(ws), sessionID).Scan(&bindingID, &generation, &runtimeID); err != nil && !dbconnect.IsNoRows(err) {
-			return nil, err
+			return err
 		}
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (
@@ -347,18 +343,14 @@ func TaskNotificationInboxTx(ctx context.Context, tx *dbconnect.Tx, ws workspace
 		event_ids_json, status, binding_id, binding_generation, target_runtime_id, created_at, updated_at
 	) VALUES ($1,$2,$3,$4,'task_notification','[]',$5,NULLIF($6,''),NULLIF($7,0),NULLIF($8,''),$9,$9)
 	ON CONFLICT (workspace_id, runtime_input_id) DO NOTHING`,
-		string(ws), sessionID, threadID, queue.FormatTaskNotificationRuntimeInputID(taskID), status,
+		string(ws), sessionID, threadID, runtimeinput.TaskNotificationID(taskID), status,
 		bindingID, generation, runtimeID, now); err != nil {
-		return nil, err
+		return err
 	}
 	if closing {
-		return nil, nil
+		return nil
 	}
-	request, err := queue.NewTaskNotificationRuntimeInputEnqueueRequest(ws, sessionID, threadID, taskID, now)
-	if err != nil {
-		return nil, err
-	}
-	return &request, nil
+	return dbnotify.NotifyDeliveryTx(ctx, tx)
 }
 
 func RecordToolSpans(ctx context.Context, d Dispatch, helper protocol.Optional[protocol.HelperEnvelope], phase string, settled bool, received, settleStart, settleEnd time.Time) {

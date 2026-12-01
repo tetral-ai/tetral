@@ -26,8 +26,8 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/drive"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -1032,7 +1032,7 @@ func (h *DriveHandler) streamChanges(w http.ResponseWriter, r *http.Request) {
 	driveID := chi.URLParam(r, "drive_id")
 	subscriber := h.changes.subscribe(driveKey{ws, driveID})
 	if subscriber == nil {
-		writeError(w, r, &UnavailableError{Message: "the change stream is shutting down"})
+		writeError(w, r, &InternalError{Cause: "the change stream is shutting down"})
 		return
 	}
 	defer h.changes.unsubscribe(driveKey{ws, driveID}, subscriber)
@@ -1139,8 +1139,8 @@ func NewDriveChanges(database *dbconnect.Client, drives *drive.Service, logger *
 
 func (c *DriveChanges) Run(ctx context.Context) error {
 	defer c.closeAll()
-	listener := queue.PostgreSQLNotificationListener{Client: c.database, Operation: "api.drive_changes"}
-	return queue.RunListener(ctx, listener, drive.NoticeChannel, func() { c.refresh(ctx) }, c.deliver, func(err error) {
+	listener := dbnotify.PostgreSQLNotificationListener{Client: c.database, Operation: "api.drive_changes"}
+	return dbnotify.RunListener(ctx, listener, drive.NoticeChannel, func() { c.refresh(ctx) }, c.deliver, func(err error) {
 		workload.WriteFailure(ctx, c.logger, "drive_changes.listener_disconnected", "notification_listener_disconnected", workload.CauseOf(err),
 			slog.String("operation", "api.drive_changes"))
 	})

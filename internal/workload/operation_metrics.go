@@ -28,7 +28,7 @@ type OperationMetrics struct {
 
 func NewOperationMetrics(service string, operations ...string) *OperationMetrics {
 	switch service {
-	case "entry", "queue", "bridge", "job-runner", "cleanup":
+	case "entry", "agent-controller":
 	default:
 		panic("workload: operation metrics service " + strconv.Quote(service) + " is outside the closed workload domain")
 	}

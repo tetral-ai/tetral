@@ -37,7 +37,7 @@ import (
 //  7. the route's own checks.
 //
 // A refusal changes nothing, except one that records a credential reuse.
-// A database failure at any step answers 503 and changes nothing, so the
+// A database failure at any step answers 500 and changes nothing, so the
 // authority checks fail closed. Locks follow the order of internal/instance:
 // instance, credentials, connection, each in its final mode at once; of two
 // credentials, a pending one comes before the other, and the principal's
@@ -124,7 +124,7 @@ func writeClientAnswer(w http.ResponseWriter, answer clientAnswer) {
 }
 
 // writeClientFailure answers a failed client request. Any failure that is
-// not a refusal the routes name is a database failure: 503, the API
+// not a refusal the routes name is a database failure: 500, the API
 // envelope, since the client protocol defines no 5xx body.
 func writeClientFailure(w http.ResponseWriter, r *http.Request, err error) {
 	var (
@@ -150,9 +150,8 @@ func writeClientFailure(w http.ResponseWriter, r *http.Request, err error) {
 	case instance.IsConnectionRace(err):
 		writeClientAnswer(w, errorAnswer(protocol.ErrorConnectionConflict, "another connection of the instance is active"))
 	default:
-		// The answer names the store; the request's failure record takes the error itself.
 		httpapi.NoteRequestFailure(r, err)
-		httpapi.WriteError(w, r, &httpapi.UnavailableError{Message: "the connection store is unavailable"})
+		httpapi.WriteError(w, r, &httpapi.InternalError{Cause: "the connection store is unavailable"})
 	}
 }
 

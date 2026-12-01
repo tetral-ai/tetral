@@ -33,6 +33,7 @@ const (
 		provider_access_json TEXT NOT NULL DEFAULT '{}',
 		installed_tools_json TEXT NOT NULL DEFAULT '[]',
 		delete_cleanup_id TEXT,
+		delete_cleanup_finished_at TIMESTAMPTZ,
 		created_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL,
 		PRIMARY KEY (workspace_id, id),
@@ -69,6 +70,12 @@ const (
 		updated_at TIMESTAMPTZ NOT NULL,
 		run_id TEXT,
 		run_interrupted BOOLEAN NOT NULL DEFAULT FALSE,
+		run_interrupted_by TEXT,
+		recovery_id TEXT,
+		recovery_source_event_id TEXT,
+		recovery_handoff_id TEXT,
+		recovery_tries INTEGER NOT NULL DEFAULT 0,
+		recovery_call_id TEXT,
 		turn_error TEXT,
 		turn_error_stop_reason TEXT,
 		provider_attempts INTEGER NOT NULL DEFAULT 0,
@@ -86,6 +93,12 @@ const (
 		CONSTRAINT session_threads_run_shape CHECK (
 			((run_id IS NULL AND NOT run_interrupted) OR (run_id IS NOT NULL AND run_id <> ''))
 			AND (status NOT IN ('terminated', 'failed') OR run_id IS NULL)
+		),
+		CONSTRAINT session_threads_run_interrupted_by_shape CHECK (run_interrupted_by IS NULL OR (run_interrupted AND run_interrupted_by <> '')),
+		CONSTRAINT session_threads_recovery_shape CHECK (
+			(recovery_id IS NULL AND recovery_source_event_id IS NULL AND recovery_handoff_id IS NULL AND recovery_tries = 0 AND recovery_call_id IS NULL)
+			OR (recovery_id <> '' AND recovery_tries >= 0
+				AND ((recovery_source_event_id <> '' AND recovery_handoff_id IS NULL) OR (recovery_source_event_id IS NULL AND recovery_handoff_id <> '')))
 		),
 		CONSTRAINT session_threads_turn_error_shape CHECK (
 			(turn_error IS NULL AND turn_error_stop_reason IS NULL)
@@ -411,10 +424,17 @@ const (
 		created_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL,
 		committed_at TIMESTAMPTZ,
+		delivery_tries INTEGER NOT NULL DEFAULT 0,
+		delivery_refused BOOLEAN NOT NULL DEFAULT FALSE,
+		delivery_call_id TEXT,
 		PRIMARY KEY (workspace_id, runtime_input_id),
 		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
 		CONSTRAINT session_runtime_inbox_kind_shape CHECK (input_kind IN ('messages', 'interrupt_control', 'tool_confirmation', 'task_notification', 'agent_mail', 'approval_review', 'rejection', 'machine_message', 'drive_sync')),
 		CONSTRAINT session_runtime_inbox_status_shape CHECK (status IN ('queued', 'delivering', 'accepted', 'parked', 'committed', 'cancelled', 'dead_lettered')),
+		CONSTRAINT session_runtime_inbox_delivery_shape CHECK (
+			delivery_tries >= 0 AND (delivery_call_id IS NULL OR delivery_call_id <> '')
+			AND (status <> 'queued' OR (NOT delivery_refused AND delivery_call_id IS NULL))
+		),
 		CONSTRAINT session_runtime_inbox_accept_order_key UNIQUE (workspace_id, session_id, accept_order),
 		CONSTRAINT session_runtime_inbox_mail_delivery_key UNIQUE (workspace_id, session_id, mail_delivery_id),
 		CONSTRAINT session_runtime_inbox_run_shape CHECK (
@@ -474,6 +494,8 @@ const (
 		binding_generation BIGINT NOT NULL,
 		runtime_id TEXT NOT NULL,
 		runtime_process_id TEXT NOT NULL CHECK (runtime_process_id <> ''),
+		config_generation BIGINT NOT NULL CHECK (config_generation > 0),
+		config_call_id TEXT,
 		bound_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL,
 		PRIMARY KEY (workspace_id, session_id),
@@ -534,9 +556,6 @@ const (
 		running_since TIMESTAMPTZ,
 		active_seconds_total DOUBLE PRECISION NOT NULL DEFAULT 0,
 		cleanup_after TIMESTAMPTZ,
-		cleanup_enqueued_at TIMESTAMPTZ,
-		cleanup_claimed_at TIMESTAMPTZ,
-		cleanup_job_id TEXT,
 		binding_id TEXT,
 		binding_generation BIGINT,
 		created_at TIMESTAMPTZ NOT NULL,
@@ -548,7 +567,7 @@ const (
 		CONSTRAINT session_runtime_status_active_seconds_shape CHECK (active_seconds_total >= 0)
 	)`
 
-	createPostgreSQLSessionBridgeOperationsTable = `CREATE TABLE IF NOT EXISTS session_bridge_operations (
+	createPostgreSQLSessionRuntimeOperationsTable = `CREATE TABLE IF NOT EXISTS session_runtime_operations (
 		workspace_id TEXT NOT NULL,
 		session_id TEXT NOT NULL,
 		session_thread_id TEXT NOT NULL,
@@ -568,7 +587,7 @@ const (
 		updated_at TIMESTAMPTZ NOT NULL,
 		PRIMARY KEY (workspace_id, session_id, session_thread_id, operation, source_kind, idempotency_key),
 		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
-		CONSTRAINT session_bridge_operations_operation_shape CHECK (operation IN (
+		CONSTRAINT session_runtime_operations_operation_shape CHECK (operation IN (
 			'commit_inputs',
 			'commit_task_notification_result',
 			'write_event',
@@ -590,9 +609,9 @@ const (
 			'relinquish_mcp_tool_result',
 			'commit_runtime_termination'
 		)),
-		CONSTRAINT session_bridge_operations_ack_shape CHECK (ack_status IN ('committed', 'rejected')),
-		CONSTRAINT session_bridge_operations_key_shape CHECK (idempotency_key <> '' AND request_hash <> ''),
-		CONSTRAINT session_bridge_operations_stdin_write_seq_shape CHECK (stdin_write_seq IS NULL OR stdin_write_seq > 0)
+		CONSTRAINT session_runtime_operations_ack_shape CHECK (ack_status IN ('committed', 'rejected')),
+		CONSTRAINT session_runtime_operations_key_shape CHECK (idempotency_key <> '' AND request_hash <> ''),
+		CONSTRAINT session_runtime_operations_stdin_write_seq_shape CHECK (stdin_write_seq IS NULL OR stdin_write_seq > 0)
 	)`
 
 	createPostgreSQLSessionRuntimeToolResultsTable = `CREATE TABLE IF NOT EXISTS session_runtime_tool_results (
@@ -733,82 +752,6 @@ const (
 		CONSTRAINT platform_provider_keys_priority_shape CHECK (priority >= 0),
 		CONSTRAINT platform_provider_keys_cache_scope_shape CHECK (cache_scope <> ''),
 		CONSTRAINT platform_provider_keys_status_shape CHECK (status IN ('active', 'disabled'))
-	)`
-
-	commentPostgreSQLQueueJobsReadyAt = `COMMENT ON COLUMN queue_jobs.ready_at IS ` +
-		`'The time available_at names, on the database clock: clock_timestamp() plus the same delay. ` +
-		`Only the queue timing metrics read it; due checks read available_at.'`
-
-	createPostgreSQLQueueJobsTable = `CREATE TABLE IF NOT EXISTS queue_jobs (
-		id TEXT NOT NULL,
-		workspace_id TEXT NOT NULL,
-		kind TEXT NOT NULL,
-		partition_key TEXT NOT NULL,
-		queue_partition_sequence BIGINT NOT NULL,
-		causal_session_id TEXT,
-		delivery_scope TEXT NOT NULL DEFAULT 'partition',
-		delivery_thread_id TEXT,
-		control_class TEXT NOT NULL DEFAULT 'ordinary',
-		dedupe_key TEXT,
-		payload_version INTEGER NOT NULL DEFAULT 1,
-		status TEXT NOT NULL,
-		payload_json TEXT NOT NULL,
-		priority INTEGER NOT NULL DEFAULT 0,
-		negative_priority BIGINT GENERATED ALWAYS AS (-(priority::bigint)) STORED,
-		lease_token TEXT,
-		leased_by TEXT,
-		leased_at TIMESTAMPTZ,
-		leased_until TIMESTAMPTZ,
-		lease_previous_attempt_count INTEGER,
-		attempt_count INTEGER NOT NULL DEFAULT 0,
-		defer_count INTEGER NOT NULL DEFAULT 0,
-		max_attempts INTEGER NOT NULL DEFAULT 10,
-		available_at TIMESTAMPTZ NOT NULL,
-		ready_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		acknowledged_at TIMESTAMPTZ,
-		cancelled_at TIMESTAMPTZ,
-		dead_lettered_at TIMESTAMPTZ,
-		last_error_kind TEXT,
-		last_error_message TEXT,
-		trace_context TEXT,
-		PRIMARY KEY (id),
-		UNIQUE (workspace_id, id),
-		CONSTRAINT queue_jobs_kind_shape CHECK (kind IN ('runtime_input', 'runtime_recovery', 'runtime_config_update', 'cleanup_session', 'session_delete_cleanup')),
-		CONSTRAINT queue_jobs_status_shape CHECK (status IN ('pending', 'leased', 'acknowledged', 'cancelled', 'dead_lettered')),
-		CONSTRAINT queue_jobs_payload_version_shape CHECK (payload_version > 0),
-		CONSTRAINT queue_jobs_partition_sequence_shape CHECK (queue_partition_sequence > 0),
-		CONSTRAINT queue_jobs_delivery_scope_shape CHECK (delivery_scope IN ('partition', 'thread', 'session')),
-		CONSTRAINT queue_jobs_control_class_shape CHECK (control_class IN ('ordinary', 'interrupt', 'agent_mail')),
-		CONSTRAINT queue_jobs_delivery_authority_shape CHECK (
-			(delivery_scope = 'partition' AND causal_session_id IS NULL AND delivery_thread_id IS NULL AND control_class = 'ordinary')
-			OR (delivery_scope = 'thread' AND causal_session_id IS NOT NULL AND delivery_thread_id IS NOT NULL)
-			OR (delivery_scope = 'session' AND causal_session_id IS NOT NULL AND delivery_thread_id IS NULL AND control_class = 'ordinary')
-		),
-		CONSTRAINT queue_jobs_attempt_count_shape CHECK (attempt_count >= 0),
-		CONSTRAINT queue_jobs_defer_count_shape CHECK (defer_count >= 0),
-		CONSTRAINT queue_jobs_max_attempts_shape CHECK (max_attempts >= 0),
-		CONSTRAINT queue_jobs_lease_shape CHECK (
-			(status = 'leased' AND lease_token IS NOT NULL AND leased_by IS NOT NULL AND leased_at IS NOT NULL AND leased_until IS NOT NULL)
-			OR (status <> 'leased')
-		),
-		CONSTRAINT queue_jobs_lease_previous_attempt_count_shape CHECK (lease_previous_attempt_count >= 0),
-		CONSTRAINT queue_jobs_lease_previous_attempt_custody_shape CHECK (
-			lease_previous_attempt_count IS NULL
-			OR (status = 'leased' AND kind IN ('runtime_input', 'runtime_recovery', 'runtime_config_update', 'cleanup_session', 'session_delete_cleanup'))
-		)
-	)`
-
-	createPostgreSQLQueuePartitionCountersTable = `CREATE TABLE IF NOT EXISTS queue_partition_counters (
-		workspace_id TEXT NOT NULL,
-		partition_key TEXT NOT NULL,
-		last_sequence BIGINT NOT NULL DEFAULT 0,
-		created_at TIMESTAMPTZ NOT NULL,
-		updated_at TIMESTAMPTZ NOT NULL,
-		PRIMARY KEY (workspace_id, partition_key),
-		CONSTRAINT queue_partition_counters_partition_shape CHECK (partition_key <> ''),
-		CONSTRAINT queue_partition_counters_sequence_shape CHECK (last_sequence >= 0)
 	)`
 
 	createPostgreSQLAgentsTable = `CREATE TABLE IF NOT EXISTS agents (
@@ -981,26 +924,15 @@ END $$`
 	createPostgreSQLSessionRuntimeInboxControlIndex         = `CREATE INDEX IF NOT EXISTS session_runtime_inbox_control_lookup ON session_runtime_inbox(workspace_id, session_id, control_source_tool_use_event_id, control_operation_id) WHERE control_operation_id IS NOT NULL`
 	createPostgreSQLSessionRuntimeInboxAttachmentIndex      = `CREATE INDEX IF NOT EXISTS session_runtime_inbox_attachment_authority_lookup ON session_runtime_inbox(workspace_id, session_id, session_thread_id, runtime_input_id) INCLUDE (input_kind, status)`
 	createPostgreSQLBackgroundTasksStatusIndex              = `CREATE INDEX IF NOT EXISTS idx_session_background_tasks_status ON session_background_tasks(workspace_id, session_id, status, updated_at)`
-	createPostgreSQLBridgeOperationsRuntimeWriteIndex       = `CREATE INDEX IF NOT EXISTS idx_session_bridge_operations_runtime_write ON session_bridge_operations(workspace_id, session_id, runtime_write_id) WHERE runtime_write_id IS NOT NULL`
+	createPostgreSQLRuntimeOperationsRuntimeWriteIndex      = `CREATE INDEX IF NOT EXISTS idx_session_runtime_operations_runtime_write ON session_runtime_operations(workspace_id, session_id, runtime_write_id) WHERE runtime_write_id IS NOT NULL`
 	createPostgreSQLRuntimeToolResultsKindIndex             = `CREATE INDEX IF NOT EXISTS idx_session_runtime_tool_results_kind ON session_runtime_tool_results(workspace_id, session_id, tool_kind, updated_at)`
 	createPostgreSQLSessionProviderAuthCredentialIndex      = `CREATE INDEX IF NOT EXISTS idx_session_provider_auth_credential ON session_provider_auth(workspace_id, vault_id, credential_id)`        //nolint:gosec
 	createPostgreSQLPlatformProviderKeysProviderStatusIndex = `CREATE INDEX IF NOT EXISTS idx_platform_provider_keys_provider_status ON platform_provider_keys(provider_id, status, priority, key_id)` //nolint:gosec
-	createPostgreSQLQueueJobsActiveDedupeIndex              = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_active_dedupe ON queue_jobs(workspace_id, dedupe_key) WHERE status IN ('pending', 'leased')`
-	createPostgreSQLQueueJobsLeasedPartitionIndex           = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_leased_partition ON queue_jobs(workspace_id, partition_key) WHERE status = 'leased' AND delivery_scope = 'partition'`
-	createPostgreSQLQueueJobsLeasedThreadIndex              = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_leased_thread ON queue_jobs(workspace_id, causal_session_id, delivery_thread_id) WHERE status = 'leased' AND delivery_scope = 'thread'`
-	createPostgreSQLQueueJobsLeasedSessionIndex             = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_leased_session ON queue_jobs(workspace_id, causal_session_id) WHERE status = 'leased' AND delivery_scope = 'session'`
-	createPostgreSQLQueueJobsPartitionSequenceIndex         = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_partition_sequence ON queue_jobs(workspace_id, partition_key, queue_partition_sequence)`
-	createPostgreSQLQueueJobsAvailableIndex                 = `CREATE INDEX IF NOT EXISTS idx_queue_jobs_available ON queue_jobs(workspace_id, kind, status, causal_session_id, delivery_scope, delivery_thread_id, control_class, priority DESC, available_at, queue_partition_sequence) WHERE status = 'pending'`
 	createPostgreSQLAgentsWorkspaceSeqIndex                 = `CREATE INDEX IF NOT EXISTS idx_agents_workspace_seq ON agents(workspace_id, storage_sequence)`
 	createPostgreSQLVaultsWorkspaceSeqIndex                 = `CREATE INDEX IF NOT EXISTS idx_vaults_workspace_seq ON vaults(workspace_id, storage_sequence)`
 	createPostgreSQLCredentialsVaultSeqIndex                = `CREATE INDEX IF NOT EXISTS idx_credentials_vault_seq ON credentials(workspace_id, vault_id, storage_sequence)` //nolint:gosec
 	createPostgreSQLApiKeysWorkspaceSeqIndex                = `CREATE INDEX IF NOT EXISTS idx_api_keys_workspace_seq ON api_keys(workspace_id, storage_sequence)`             //nolint:gosec
 	createPostgreSQLCredentialsActiveMCPURLIndex            = `CREATE UNIQUE INDEX IF NOT EXISTS idx_credentials_active_mcp_url_unique ON credentials(workspace_id, vault_id, mcp_server_url) WHERE archived_at IS NULL AND mcp_server_url <> '' AND auth_type IN ('mcp_oauth', 'static_bearer')`
-)
-
-const (
-	createPostgreSQLQueueJobsJobRunnerScanIndex = `CREATE INDEX IF NOT EXISTS idx_queue_job_runner_scan ON queue_jobs(workspace_id, negative_priority, available_at, partition_key, queue_partition_sequence, id) WHERE status = 'pending' AND kind IN ('runtime_input', 'runtime_recovery', 'runtime_config_update', 'cleanup_session', 'session_delete_cleanup')`
-	createPostgreSQLQueueJobsJobRunnerDueIndex  = `CREATE INDEX IF NOT EXISTS idx_queue_job_runner_due ON queue_jobs(available_at, id) WHERE status = 'pending' AND kind IN ('runtime_input', 'runtime_recovery', 'runtime_config_update', 'cleanup_session', 'session_delete_cleanup')`
 )
 
 var postgresqlContract = mustLoadPostgreSQLContract()
@@ -1075,7 +1007,7 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"create_session_runtime_handoffs", createPostgreSQLSessionRuntimeHandoffsTable},
 		{"create_session_runtime_handoff_threads", createPostgreSQLSessionRuntimeHandoffThreadsTable},
 		{"create_session_runtime_status", createPostgreSQLSessionRuntimeStatusTable},
-		{"create_session_bridge_operations", createPostgreSQLSessionBridgeOperationsTable},
+		{"create_session_runtime_operations", createPostgreSQLSessionRuntimeOperationsTable},
 		{"create_session_runtime_tool_results", createPostgreSQLSessionRuntimeToolResultsTable},
 		{"create_session_transient_attachments", createPostgreSQLSessionTransientAttachmentsTable},
 		{"create_session_attachments", createPostgreSQLSessionAttachmentsTable},
@@ -1087,15 +1019,12 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_session_attachment_uploads_check_after", "CREATE INDEX IF NOT EXISTS idx_session_attachment_uploads_check_after ON session_attachment_uploads(check_after)"},
 		{"create_session_provider_auth", createPostgreSQLSessionProviderAuthTable},
 		{"create_platform_provider_keys", createPostgreSQLPlatformProviderKeysTable},
-		{"create_queue_partition_counters", createPostgreSQLQueuePartitionCountersTable},
-		{"create_queue_jobs", createPostgreSQLQueueJobsTable},
-		{"comment_queue_jobs_ready_at", commentPostgreSQLQueueJobsReadyAt},
 	}...)
 	steps = append(steps, postgresqlInstanceTableSteps()...)
 	steps = append(steps, postgresqlComputerTableSteps()...)
 	steps = append(steps, postgresqlToolDispatchTableSteps()...)
 	steps = append(steps, postgresqlDriveTableSteps()...)
-	steps = append(steps, postgresqlCleanupScheduleTableSteps()...)
+	steps = append(steps, postgresqlControllerIncarnationSteps()...)
 	steps = append(steps, []postgresqlSchemaStep{
 		{"create_sessions_agent_version_id_function", createPostgreSQLSessionsAgentVersionIDFunction},
 		{"create_sessions_agent_version_id_trigger", createPostgreSQLSessionsAgentVersionIDTrigger},
@@ -1126,18 +1055,10 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_session_runtime_inbox_control_lookup", createPostgreSQLSessionRuntimeInboxControlIndex},
 		{"index_session_background_tasks_status", createPostgreSQLBackgroundTasksStatusIndex},
 		{"index_session_runtime_status_cleanup_global_due", createPostgreSQLRuntimeStatusCleanupGlobalDueIndex},
-		{"index_session_bridge_operations_runtime_write", createPostgreSQLBridgeOperationsRuntimeWriteIndex},
+		{"index_session_runtime_operations_runtime_write", createPostgreSQLRuntimeOperationsRuntimeWriteIndex},
 		{"index_session_runtime_tool_results_kind", createPostgreSQLRuntimeToolResultsKindIndex},
 		{"index_session_provider_auth_credential", createPostgreSQLSessionProviderAuthCredentialIndex},
 		{"index_platform_provider_keys_provider_status", createPostgreSQLPlatformProviderKeysProviderStatusIndex},
-		{"index_queue_jobs_active_dedupe", createPostgreSQLQueueJobsActiveDedupeIndex},
-		{"index_queue_jobs_leased_partition", createPostgreSQLQueueJobsLeasedPartitionIndex},
-		{"index_queue_jobs_leased_thread", createPostgreSQLQueueJobsLeasedThreadIndex},
-		{"index_queue_jobs_leased_session", createPostgreSQLQueueJobsLeasedSessionIndex},
-		{"index_queue_jobs_partition_sequence", createPostgreSQLQueueJobsPartitionSequenceIndex},
-		{"index_queue_jobs_available", createPostgreSQLQueueJobsAvailableIndex},
-		{"index_queue_job_runner_scan", createPostgreSQLQueueJobsJobRunnerScanIndex},
-		{"index_queue_job_runner_due", createPostgreSQLQueueJobsJobRunnerDueIndex},
 		{"index_agents_workspace_seq", createPostgreSQLAgentsWorkspaceSeqIndex},
 		{"index_vaults_workspace_seq", createPostgreSQLVaultsWorkspaceSeqIndex},
 		{"index_credentials_vault_seq", createPostgreSQLCredentialsVaultSeqIndex},
@@ -1145,6 +1066,7 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"index_api_keys_workspace_seq", createPostgreSQLApiKeysWorkspaceSeqIndex},
 	}...)
 	steps = append(steps, postgresqlRetentionIndexSteps()...)
+	steps = append(steps, postgresqlDeliveryIndexSteps()...)
 
 	for _, table := range postgresqlContract.WorkspaceTables {
 		steps = append(steps,
@@ -1202,29 +1124,10 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		postgresqlSchemaStep{name: "revoke_runtime_process_bindings_public", ddl: revokePostgreSQLRuntimeProcessBindingsPublic},
 	)
 	steps = append(steps, postgresqlCleanupDiscoverySteps()...)
+	steps = append(steps, postgresqlDeliveryDiscoverySteps()...)
 	steps = append(steps, postgresqlRetentionMaintenanceSteps()...)
 
 	steps = append(steps,
-		postgresqlSchemaStep{
-			name: "rls_policy_queue_maintenance_drop",
-			ddl:  "DROP POLICY IF EXISTS queue_maintenance ON queue_jobs",
-		},
-		postgresqlSchemaStep{
-			name: "rls_policy_queue_maintenance",
-			ddl: `CREATE POLICY queue_maintenance ON queue_jobs
-			USING (current_setting('tetral.queue_maintenance', true) = 'true')
-			WITH CHECK (current_setting('tetral.queue_maintenance', true) = 'true')`,
-		},
-		postgresqlSchemaStep{
-			name: "rls_policy_queue_counter_maintenance_drop",
-			ddl:  "DROP POLICY IF EXISTS queue_maintenance ON queue_partition_counters",
-		},
-		postgresqlSchemaStep{
-			name: "rls_policy_queue_counter_maintenance",
-			ddl: `CREATE POLICY queue_maintenance ON queue_partition_counters
-			USING (current_setting('tetral.queue_maintenance', true) = 'true')
-			WITH CHECK (current_setting('tetral.queue_maintenance', true) = 'true')`,
-		},
 		postgresqlSchemaStep{
 			name: "rls_policy_transient_attachment_gc_drop",
 			ddl:  "DROP POLICY IF EXISTS transient_attachment_gc ON session_transient_attachments; DROP POLICY IF EXISTS transient_attachment_gc_select ON session_transient_attachments; DROP POLICY IF EXISTS transient_attachment_gc_update ON session_transient_attachments",

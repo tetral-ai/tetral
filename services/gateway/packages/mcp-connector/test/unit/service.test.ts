@@ -12,7 +12,7 @@ import { createJsonLogger } from "../../src/logger.js";
 import type { McpConnectorLogRecord } from "../../src/logger.js";
 import { McpConnectorMetricsRegistry } from "../../src/metrics.js";
 import { MCP_FAILURE_KIND_METADATA_KEY, McpConnectorServiceShell, GrpcStatusError } from "../../src/service.js";
-import type { ClaimMcpToolResultRequest, ClaimMcpToolResultResponse, CommitMcpToolResultRequest, CommitMcpToolResultResponse, RelinquishMcpToolResultRequest, RelinquishMcpToolResultResponse } from "@tetral/gateway-protocol/src/gen-bridge/tetral/bridge/v1/bridge.js";
+import type { ClaimMcpToolResultRequest, ClaimMcpToolResultResponse, CommitMcpToolResultRequest, CommitMcpToolResultResponse, RelinquishMcpToolResultRequest, RelinquishMcpToolResultResponse } from "@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js";
 import type { McpAuthenticator, McpClient, McpClientTool, McpConnectorLogger } from "../../src/service.js";
 import { InMemoryMcpIdempotencyStore, McpIdempotencyOutcomeUnknownError, parseStoredRunMcpToolResponse } from "../../src/idempotency.js";
 import { canonicalJson } from "../../src/idempotency.js";

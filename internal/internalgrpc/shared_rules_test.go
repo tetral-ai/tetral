@@ -75,7 +75,7 @@ func servedCall(t *testing.T, traceparents []string, handler func(context.Contex
 	spans := tracetest.NewInMemoryExporter()
 	t.Cleanup(workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: "test-service", SyncExporter: spans, SampleRatio: 1})))
 	var buffer bytes.Buffer
-	metrics := workload.NewGRPCMetrics("queue")
+	metrics := workload.NewGRPCMetrics("agent-controller")
 	client, cleanup := newInternalGRPCClient(t, Config{
 		ServiceName:   "test-service",
 		Authenticator: &allowingAuthenticator{}, MethodAuthorizer: allowEveryMethod,

@@ -13,7 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 type DurableToolExecution struct {
@@ -31,7 +31,7 @@ type DurableToolExecution struct {
 func LoadDurableToolExecutionTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 	toolUseEventID string,
 	eventType string,
 	lock bool,
@@ -86,9 +86,9 @@ func StableRuntimeID(parts ...string) string {
 func SettleRuntimeToolPartTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 	modelRequestID string,
-	settlement *bridgev1.RuntimeToolSettlement,
+	settlement *agentcontrollerv1.RuntimeToolSettlement,
 	now time.Time,
 ) (ToolProjection, error) {
 	return settleToolPartTx(ctx, tx, scope, modelRequestID, settlement, now, false)
@@ -97,9 +97,9 @@ func SettleRuntimeToolPartTx(
 func settleToolPartTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 	modelRequestID string,
-	settlement *bridgev1.RuntimeToolSettlement,
+	settlement *agentcontrollerv1.RuntimeToolSettlement,
 	now time.Time,
 	clientDenial bool,
 ) (ToolProjection, error) {
@@ -125,9 +125,9 @@ func settleToolPartTx(
 	if tool.ModelRequestID != modelRequestID {
 		return ToolProjection{}, status.Error(codes.FailedPrecondition, "Tool settlement request identity is inconsistent")
 	}
-	result := &bridgev1.RuntimeContextToolResult{ModelToolCallId: tool.ModelToolCallID}
+	result := &agentcontrollerv1.RuntimeContextToolResult{ModelToolCallId: tool.ModelToolCallID}
 	switch outcome := settlement.GetOutcome().(type) {
-	case *bridgev1.RuntimeToolSettlement_Completed:
+	case *agentcontrollerv1.RuntimeToolSettlement_Completed:
 		output, err := DecodeRuntimeDeclarationValue(outcome.Completed.GetOutputJson())
 		if err != nil || ValidateRuntimeBoundedText(output) != nil {
 			return ToolProjection{}, status.Error(codes.InvalidArgument, "runtime tool completion is invalid")
@@ -137,11 +137,11 @@ func settleToolPartTx(
 		if err != nil {
 			return ToolProjection{}, err
 		}
-		result.Outcome = &bridgev1.RuntimeContextToolResult_Completed{Completed: &bridgev1.RuntimeContextToolCompleted{OutputJson: contextOutputJSON}}
-	case *bridgev1.RuntimeToolSettlement_Error:
-		result.Outcome = &bridgev1.RuntimeContextToolResult_Error{Error: &bridgev1.RuntimeContextToolError{ErrorJson: outcome.Error.GetErrorJson()}}
-	case *bridgev1.RuntimeToolSettlement_Cancelled:
-		result.Outcome = &bridgev1.RuntimeContextToolResult_Cancelled{Cancelled: &bridgev1.RuntimeContextToolCancelled{}}
+		result.Outcome = &agentcontrollerv1.RuntimeContextToolResult_Completed{Completed: &agentcontrollerv1.RuntimeContextToolCompleted{OutputJson: contextOutputJSON}}
+	case *agentcontrollerv1.RuntimeToolSettlement_Error:
+		result.Outcome = &agentcontrollerv1.RuntimeContextToolResult_Error{Error: &agentcontrollerv1.RuntimeContextToolError{ErrorJson: outcome.Error.GetErrorJson()}}
+	case *agentcontrollerv1.RuntimeToolSettlement_Cancelled:
+		result.Outcome = &agentcontrollerv1.RuntimeContextToolResult_Cancelled{Cancelled: &agentcontrollerv1.RuntimeContextToolCancelled{}}
 	default:
 		return ToolProjection{}, status.Error(codes.InvalidArgument, "Tool settlement outcome is missing")
 	}
@@ -178,22 +178,22 @@ func settleToolPartTx(
 	return runtimeToolProjectionFromSettlement(tool, settlement)
 }
 
-func runtimeToolProjectionFromSettlement(tool DurableToolExecution, settlement *bridgev1.RuntimeToolSettlement) (ToolProjection, error) {
+func runtimeToolProjectionFromSettlement(tool DurableToolExecution, settlement *agentcontrollerv1.RuntimeToolSettlement) (ToolProjection, error) {
 	var result map[string]any
 	switch outcome := settlement.GetOutcome().(type) {
-	case *bridgev1.RuntimeToolSettlement_Completed:
+	case *agentcontrollerv1.RuntimeToolSettlement_Completed:
 		output, err := DecodeRuntimeDeclarationValue(outcome.Completed.GetOutputJson())
 		if err != nil || ValidateRuntimeBoundedText(output) != nil {
 			return ToolProjection{}, status.Error(codes.InvalidArgument, "runtime tool completion is invalid")
 		}
 		result = map[string]any{"type": "completed", "output": output}
-	case *bridgev1.RuntimeToolSettlement_Error:
+	case *agentcontrollerv1.RuntimeToolSettlement_Error:
 		toolError, err := DecodeRuntimeToolErrorJSON(outcome.Error.GetErrorJson())
 		if err != nil {
 			return ToolProjection{}, status.Error(codes.InvalidArgument, "runtime tool error is invalid")
 		}
 		result = map[string]any{"type": "error", "error": toolError}
-	case *bridgev1.RuntimeToolSettlement_Cancelled:
+	case *agentcontrollerv1.RuntimeToolSettlement_Cancelled:
 		result = map[string]any{"type": "cancelled"}
 		if outcome.Cancelled.ErrorJson != nil {
 			toolError, err := DecodeRuntimeToolErrorJSON(outcome.Cancelled.GetErrorJson())

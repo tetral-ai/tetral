@@ -9,7 +9,7 @@ import type {
   Metadata,
   ServiceError,
 } from "@grpc/grpc-js";
-import { AgentRuntimeBridgeServiceClient } from "@tetral/gateway-protocol/src/gen-bridge/tetral/bridge/v1/bridge.js";
+import { AgentControllerServiceClient } from "@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js";
 import {
   McpErrorKind,
   McpRetryStatus,
@@ -23,7 +23,7 @@ import type {
   CommitMcpToolResultResponse,
   RelinquishMcpToolResultRequest,
   RelinquishMcpToolResultResponse,
-} from "@tetral/gateway-protocol/src/gen-bridge/tetral/bridge/v1/bridge.js";
+} from "@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js";
 import { roleMetadata } from "@tetral/gateway-protocol/src/role-token.js";
 import {
   McpIdempotencyStaleCustodyError,
@@ -128,7 +128,7 @@ export class BridgeAPIMcpToolResultIdempotencyStore implements McpIdempotencySto
   private readonly sleep: (delayMs: number) => Promise<void>;
 
   constructor(private readonly options: BridgeAPIMcpToolResultIdempotencyStoreOptions) {
-    this.client = options.client ?? new AgentRuntimeBridgeServiceClient(options.address, credentials.createInsecure(), { ...bridgeMcpCommitGrpcChannelOptions(), interceptors: [traceparentClientInterceptor] });
+    this.client = options.client ?? new AgentControllerServiceClient(options.address, credentials.createInsecure(), { ...bridgeMcpCommitGrpcChannelOptions(), interceptors: [traceparentClientInterceptor] });
     this.claimTimeoutMs = options.claimTimeoutMs ?? MCP_CLAIM_RPC_TIMEOUT_MS;
     this.commitTimeoutMs = options.commitTimeoutMs ?? MCP_COMMIT_RPC_TIMEOUT_MS;
     this.relinquishTimeoutMs =
@@ -515,7 +515,7 @@ function closeBridgeCalls(client: object): Promise<void> {
     const active = [...owner.calls.entries()];
     for (const [call] of active) call.cancel();
     await Promise.all(active.map(([, join]) => join));
-    if (client instanceof AgentRuntimeBridgeServiceClient) client.close();
+    if (client instanceof AgentControllerServiceClient) client.close();
   })();
   return owner.closed;
 }

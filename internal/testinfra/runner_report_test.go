@@ -35,8 +35,8 @@ func TestGoCommandsApplyIntegrationPackageWatchdog(t *testing.T) {
 		{name: "full integration", profile: ProfileFull, pkg: "github.com/tetral-ai/tetral/integration", timeout: "-timeout=80m"},
 		{name: "affected integration", profile: ProfileAffected, pkg: "github.com/tetral-ai/tetral/integration", timeout: "-timeout=80m"},
 		{name: "integration slice of a shard", profile: ProfileFull, shards: 5, pkg: "github.com/tetral-ai/tetral/integration", timeout: "-timeout=35m"},
-		{name: "other package of a shard", profile: ProfileFull, shards: 5, pkg: "github.com/tetral-ai/tetral/services/bridge", timeout: "-timeout=20m"},
-		{name: "unrelated package", profile: ProfileFull, pkg: "github.com/tetral-ai/tetral/services/bridge", timeout: "-timeout=20m"},
+		{name: "other package of a shard", profile: ProfileFull, shards: 5, pkg: "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi", timeout: "-timeout=20m"},
+		{name: "unrelated package", profile: ProfileFull, pkg: "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi", timeout: "-timeout=20m"},
 		{name: "integration subpackage", profile: ProfileFull, pkg: "github.com/tetral-ai/tetral/integration/static", timeout: "-timeout=20m"},
 		{name: "fast integration", profile: ProfileFast, pkg: "github.com/tetral-ai/tetral/integration"},
 	}
@@ -72,7 +72,7 @@ func TestGoCommandsApplyIntegrationPackageWatchdog(t *testing.T) {
 	}
 
 	t.Run("serial multiple packages", func(t *testing.T) {
-		packages := []string{"github.com/tetral-ai/tetral/services/bridge", "github.com/tetral-ai/tetral/integration"}
+		packages := []string{"github.com/tetral-ai/tetral/services/agent-controller/runtimeapi", "github.com/tetral-ai/tetral/integration"}
 		commands, err := commandsForSelection(Plan{Profile: ProfileFull}, Selection{Group: "go", Packages: packages}, t.TempDir(), t.TempDir(), DependencyAuditChanged)
 		if err != nil || len(commands) != 1 {
 			t.Fatalf("serial commands = %v/%v; want one command", commands, err)

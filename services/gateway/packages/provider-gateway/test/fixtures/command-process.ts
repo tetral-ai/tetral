@@ -21,7 +21,7 @@ export function commandEnv(): Record<string, string> {
     TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: "gateway-runtime-binding-token-test-key-32",
     TETRAL_DATABASE_URL: "postgres://gateway-readonly.example/tetral",
     ENGINE_VAULT_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-    TETRAL_BRIDGE_API_GRPC_ADDR: "bridge.internal.example:9090",
+    TETRAL_AGENT_CONTROLLER_GRPC_ADDR: "bridge.internal.example:9090",
   };
 }
 export function commandFixture(mode: string, event: (name: string) => void = () => undefined) {

@@ -116,7 +116,7 @@ func seedBuilderSession(t *testing.T, admin *sql.DB, s builderSession) {
 	t.Helper()
 	ctx := context.Background()
 	sessionID := "sesn_builder_" + s.name
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, "sthr_builder_"+s.name)
+	sessionfixture.SeedRuntimeAPISession(t, admin, "default", sessionID, "sthr_builder_"+s.name)
 	exec := func(query string, args ...any) {
 		t.Helper()
 		if _, err := admin.ExecContext(ctx, query, args...); err != nil {

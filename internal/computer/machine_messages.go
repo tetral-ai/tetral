@@ -7,8 +7,8 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	"github.com/tetral-ai/tetral/internal/runtimeinput"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -82,10 +82,10 @@ func WriteMachineMessageTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.I
 	if err := tx.QueryRow(ctx, `SELECT main_thread_id FROM sessions WHERE workspace_id=$1 AND id=$2`, string(ws), sessionID).Scan(&mainThreadID); err != nil {
 		return err
 	}
-	runtimeInputID := queue.RuntimeInputKindMachineMessage + ":" + id.New("mmsg_")
+	runtimeInputID := runtimeinput.KindMachineMessage + ":" + id.New("mmsg_")
 	if _, err := tx.Exec(ctx, `INSERT INTO session_machine_messages (workspace_id,session_id,runtime_input_id,computer_id,change,payload_json,created_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7)`, string(ws), sessionID, runtimeInputID, computerID, change, string(payload), now); err != nil {
 		return err
 	}
-	return runtimecontrol.AppendNonStartingInputTx(ctx, tx, string(ws), sessionID, mainThreadID, runtimeInputID, queue.RuntimeInputKindMachineMessage, now)
+	return runtimecontrol.AppendNonStartingInputTx(ctx, tx, string(ws), sessionID, mainThreadID, runtimeInputID, runtimeinput.KindMachineMessage, now)
 }

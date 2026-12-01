@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/runtimeinput"
 )
 
 func EnsureIdleCleanupScheduledTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, sessionIdle time.Duration, now time.Time) error {
@@ -18,8 +18,7 @@ func EnsureIdleCleanupScheduledTx(ctx context.Context, tx *dbconnect.Tx, workspa
 		JOIN sessions s ON s.workspace_id=srs.workspace_id AND s.id=srs.session_id
 		JOIN session_runtime_bindings binding ON binding.workspace_id=srs.workspace_id AND binding.session_id=srs.session_id
 		WHERE srs.workspace_id=$1 AND srs.session_id=$2 AND srs.status='idle'
-		AND srs.cleanup_after IS NULL AND srs.cleanup_job_id IS NULL
-		AND srs.cleanup_enqueued_at IS NULL AND srs.cleanup_claimed_at IS NULL
+		AND srs.cleanup_after IS NULL
 		AND s.lifecycle_state='active' AND s.status<>'terminated'
 		AND ((binding.binding_id=srs.binding_id AND binding.binding_generation=srs.binding_generation)
 		  OR (srs.status_event_id IS NULL AND srs.binding_id IS NULL AND srs.binding_generation IS NULL))
@@ -29,7 +28,7 @@ func EnsureIdleCleanupScheduledTx(ctx context.Context, tx *dbconnect.Tx, workspa
 		  WHERE inbox.workspace_id=$1 AND inbox.session_id=$2
 		  AND inbox.status IN ('queued','delivering','accepted') AND inbox.input_kind<>ALL($3)
 		  AND NOT (inbox.input_kind='agent_mail' AND inbox.status='accepted' AND inbox.committed_at IS NOT NULL))`,
-		workspaceID, sessionID, queue.NonStartingRuntimeInputKinds()).Scan(&idleEventID, &bindingID, &bindingGeneration)
+		workspaceID, sessionID, runtimeinput.NonStartingKinds()).Scan(&idleEventID, &bindingID, &bindingGeneration)
 	if dbconnect.IsNoRows(err) {
 		return nil
 	}

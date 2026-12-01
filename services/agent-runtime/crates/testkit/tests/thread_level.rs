@@ -12,8 +12,8 @@ use tetral_runtime_core::thread::StoredThread;
 use tetral_runtime_core::thread::load::LoadAssembly;
 use tetral_runtime_core::thread::measure::LoadScope;
 use tetral_runtime_core::thread::measure::{message_drafts, widest_message_command_bytes};
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_testkit::vectors::{
     accept_input_request, input_content_page, load_context_response, read_vector, vector_files,
 };
@@ -1936,31 +1936,16 @@ macro_rules! rejection {
     };
 }
 
-fn job_lease() -> (String, String, String, String) {
-    (
-        "job_1".to_owned(),
-        "lease_1".to_owned(),
-        "partition".to_owned(),
-        "dedupe".to_owned(),
-    )
-}
-
 async fn each_control_method(
     harness: &Harness,
     generation: i64,
 ) -> Vec<Result<(i32, bool), String>> {
-    let (job_id, lease_token, partition_key, dedupe_key) = job_lease();
-    let recovery = Some(agent_runtime::RecoveryLeaseRef {
-        job_id: job_id.clone(),
-        lease_token: lease_token.clone(),
-        partition_key: partition_key.clone(),
-        dedupe_key: dedupe_key.clone(),
+    let recovery = Some(agent_runtime::RecoveryRef {
+        recovery_id: "recovery_1".to_owned(),
+        call_id: "call_1".to_owned(),
     });
-    let interrupt = Some(agent_runtime::InterruptLeaseRef {
-        job_id,
-        lease_token,
-        partition_key,
-        dedupe_key,
+    let interrupt = Some(agent_runtime::InterruptRef {
+        call_id: "call_1".to_owned(),
     });
     let mut input = input_request("sesn_f", "sthr_f", "rin_f2", &messages_command(&["hello"]));
     input.binding_generation = generation;
@@ -1970,7 +1955,7 @@ async fn each_control_method(
     vec![
         rejection!(
             harness.served(
-                fenced!(RecoverThreadRequest, generation, { source_event_id: "evt_1".to_owned(), recovery_lease_ref: recovery }),
+                fenced!(RecoverThreadRequest, generation, { source_event_id: "evt_1".to_owned(), recovery_ref: recovery }),
                 |commands, request| async move { commands.recover_thread(request).await },
             )
             .answer()
@@ -2009,7 +1994,7 @@ async fn each_control_method(
                 fenced!(InterruptRequest, generation, {
                     runtime_input_id: "rin_interrupt".to_owned(),
                     origin: agent_runtime::InterruptOrigin::User as i32,
-                    interrupt_lease_ref: interrupt,
+                    interrupt_ref: interrupt,
                 }),
                 |commands, request| async move { commands.interrupt(request).await },
             )

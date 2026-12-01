@@ -29,7 +29,7 @@ func (f *hubFixture) userComputer(cli *enginetest.CLI, sessionID string) {
 
 func (f *hubFixture) sessionWithoutComputer(sessionID string) {
 	f.t.Helper()
-	sessionfixture.SeedBridgeAPISession(f.t, f.admin, string(f.ws), sessionID, "sthr_"+sessionID)
+	sessionfixture.SeedRuntimeAPISession(f.t, f.admin, string(f.ws), sessionID, "sthr_"+sessionID)
 	if _, err := f.admin.ExecContext(f.ctx, `DELETE FROM computers WHERE workspace_id=$1 AND session_id=$2`, string(f.ws), sessionID); err != nil {
 		f.t.Fatal(err)
 	}

@@ -12,7 +12,7 @@ import { validProviderAttachment, validProviderRequest } from "./fixtures.js";
 import type {
   ResolveTransientAttachmentRequest,
   ResolveTransientAttachmentResponse,
-} from "@tetral/gateway-protocol/src/gen-bridge/tetral/bridge/v1/bridge.js";
+} from "@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js";
 import type { ServiceError } from "@grpc/grpc-js";
 
 describe("BridgeAPIAttachmentResolver", () => {

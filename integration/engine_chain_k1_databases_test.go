@@ -154,7 +154,7 @@ func TestEngineChainK1OnAGivenDatabaseThatDemandsTLSWithNoDockerForTheLauncher(t
 			t.Fatalf("start succeeded with a CA that did not sign the server: %s", output)
 		}
 		var served []string
-		for _, name := range []string{"entry", "bridge", "queue", "job-runner", "cleanup", "provider-gateway", "mcp-connector"} {
+		for _, name := range []string{"entry", "agent-controller", "provider-gateway", "mcp-connector"} {
 			if !c.logHolds(name, "startup_error") && !c.logHolds(name, "workload.command_failed") {
 				served = append(served, name)
 			}

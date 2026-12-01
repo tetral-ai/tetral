@@ -54,10 +54,10 @@ export type McpClientPolicies = Readonly<
   Record<keyof typeof McpClientPolicyDefaults, number>
 >;
 const lifecyclePolicyKeys = {
-  claimMcpToolResult: "TETRAL_BRIDGE_CLAIM_MCP_TOOL_RESULT_TIMEOUT_MS",
-  commitMcpToolResult: "TETRAL_BRIDGE_COMMIT_MCP_TOOL_RESULT_TIMEOUT_MS",
+  claimMcpToolResult: "TETRAL_AGENT_CONTROLLER_CLAIM_MCP_TOOL_RESULT_TIMEOUT_MS",
+  commitMcpToolResult: "TETRAL_AGENT_CONTROLLER_COMMIT_MCP_TOOL_RESULT_TIMEOUT_MS",
   relinquishMcpToolResult:
-    "TETRAL_BRIDGE_RELINQUISH_MCP_TOOL_RESULT_TIMEOUT_MS",
+    "TETRAL_AGENT_CONTROLLER_RELINQUISH_MCP_TOOL_RESULT_TIMEOUT_MS",
   executionTimeoutMs: "TETRAL_MCP_EXECUTION_TIMEOUT_MS",
   callTimeoutMs: "TETRAL_MCP_CALL_TIMEOUT_MS",
   credentialTimeoutMs: "TETRAL_MCP_CREDENTIAL_TIMEOUT_MS",
@@ -119,7 +119,7 @@ const ConfigKeys = [
   ...workloadResourceEnvKeys,
   "TETRAL_ROLE_TOKEN",
   "TETRAL_ROLE_PUBLIC_KEY",
-  "TETRAL_BRIDGE_API_GRPC_ADDR",
+  "TETRAL_AGENT_CONTROLLER_GRPC_ADDR",
   "TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY",
   "TETRAL_DATABASE_URL",
   "TETRAL_DATABASE_TLS_CA_PATH",
@@ -189,7 +189,7 @@ function loadMcpConnectorConfig(env: Record<string, string | undefined>): McpCon
     databasePool === undefined ||
     policies === undefined ||
     resource === undefined ||
-    !nonEmpty(env.TETRAL_BRIDGE_API_GRPC_ADDR) ||
+    !nonEmpty(env.TETRAL_AGENT_CONTROLLER_GRPC_ADDR) ||
     !nonEmpty(env.TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY) ||
     !nonEmpty(env.TETRAL_DATABASE_URL) ||
     !isVaultKey(env.ENGINE_VAULT_KEY)
@@ -206,7 +206,7 @@ function loadMcpConnectorConfig(env: Record<string, string | undefined>): McpCon
       httpBindAddress: env.TETRAL_MCP_CONNECTOR_HTTP_ADDR,
       roleToken: env.TETRAL_ROLE_TOKEN,
       rolePublicKey: env.TETRAL_ROLE_PUBLIC_KEY,
-      bridgeApiGrpcAddress: env.TETRAL_BRIDGE_API_GRPC_ADDR,
+      bridgeApiGrpcAddress: env.TETRAL_AGENT_CONTROLLER_GRPC_ADDR,
       runtimeBindingTokenHMACKey: env.TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY,
       databaseUrl: env.TETRAL_DATABASE_URL,
       databasePool,

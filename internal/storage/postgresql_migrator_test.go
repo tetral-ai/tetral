@@ -40,29 +40,6 @@ func TestMigrateSchemaCreatesAndStampsBaselineAtomically(t *testing.T) {
 	assertTableExists(t, db, "session_turn_retries", false)
 }
 
-func TestMigrateSchemaCreatesQueuePartitionSequenceSchema(t *testing.T) {
-	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
-	ctx := context.Background()
-	if err := storage.MigrateSchema(ctx, db); err != nil {
-		t.Fatalf("MigrateSchema: %v", err)
-	}
-	var schema string
-	if err := db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
-		t.Fatalf("current_schema: %v", err)
-	}
-	assertQueuePartitionSequenceSchema(t, db, schema)
-	var version int64
-	var checksum string
-	if err := db.QueryRowContext(ctx,
-		`SELECT version, checksum FROM tetral_schema_migrations WHERE version = 1`,
-	).Scan(&version, &checksum); err != nil {
-		t.Fatalf("read schema migration stamp: %v", err)
-	}
-	if version != 1 || checksum != storage.PostgreSQLSchemaVersionOneChecksum {
-		t.Fatalf("schema migration stamp = version %d checksum %q; want baseline checksum", version, checksum)
-	}
-}
-
 func TestMigrateSchemaOwnsAttachmentAuthorityInboxIndex(t *testing.T) {
 	db := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	ctx := context.Background()

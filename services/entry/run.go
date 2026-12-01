@@ -94,6 +94,7 @@ func Run(ctx context.Context, env Env, stderr io.Writer) error {
 	readiness := workload.NewReadiness()
 	collectors := []workload.HealthRouterOption{
 		workload.WithMetricsCollector("diagnostics", workload.DiagnosticMetrics(logger)),
+		workload.WithMetricsCollector("internal_errors", workload.InternalErrorMetrics()),
 		workload.WithMetricsCollector("http", httpMetrics.Collector()),
 		workload.WithMetricsCollector("service", serviceMetrics.Collector()),
 		workload.WithMetricsCollector("database", workload.DBStatsMetrics("runtime", opened.Client)),

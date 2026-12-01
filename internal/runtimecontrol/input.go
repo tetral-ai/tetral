@@ -12,7 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/runtimeinput"
 )
 
 type InputFinalization struct {
@@ -71,7 +71,7 @@ func LockRuntimeInboxFinalizationTx(ctx context.Context, tx *dbconnect.Tx, job I
 		if err := validateTaskNotificationFinalizationIdentityTx(ctx, tx, job); err != nil {
 			return InputFinalization{}, err
 		}
-	case queue.RuntimeInputKindMachineMessage, queue.RuntimeInputKindDriveSync:
+	case runtimeinput.KindMachineMessage, runtimeinput.KindDriveSync:
 		if row.InputKind != job.InputKind || len(job.EventIDs) != 0 || len(row.EventIDs) != 0 ||
 			job.SequenceFrom != 0 || job.SequenceTo != 0 || row.SequenceFrom.Valid || row.SequenceTo.Valid {
 			return InputFinalization{}, InvalidRuntimeFinalizationIdentity(job.InputKind + " Queue identity conflicts with Inbox custody")
@@ -179,7 +179,7 @@ func validateTaskNotificationFinalizationIdentityTx(ctx context.Context, tx *dbc
 }
 
 func InvalidRuntimeFinalizationIdentity(message string) error {
-	return PreparationError{Kind: "invalid_runtime_job_payload", Message: message, Retryable: false}
+	return PreparationError{Kind: "invalid_runtime_work_payload", Message: message, Retryable: false}
 }
 
 func RuntimeTaskNotificationStatus(terminalStatus string) string {

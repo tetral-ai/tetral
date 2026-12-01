@@ -2,17 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { Metadata, Server, ServerCredentials, status } from "@grpc/grpc-js";
 import type { CallOptions, ChannelOptions, Client, ServerOptions, ServiceError } from "@grpc/grpc-js";
 import {
-  AgentRuntimeBridgeServiceService,
-} from "@tetral/gateway-protocol/src/gen-bridge/tetral/bridge/v1/bridge.js";
+  AgentControllerServiceService,
+} from "@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js";
 import type {
-  AgentRuntimeBridgeServiceServer,
+  AgentControllerServiceServer,
   ClaimMcpToolResultRequest,
   ClaimMcpToolResultResponse,
   CommitMcpToolResultRequest,
   CommitMcpToolResultResponse,
   RelinquishMcpToolResultRequest,
   RelinquishMcpToolResultResponse,
-} from "@tetral/gateway-protocol/src/gen-bridge/tetral/bridge/v1/bridge.js";
+} from "@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js";
 import {
   McpErrorKind,
   McpRetryStatus,
@@ -183,9 +183,9 @@ describe("BridgeAPIMcpToolResultIdempotencyStore", () => {
 
   test("bounds a hung Claim RPC before external execution begins", async () => {
     const server = new Server();
-    server.addService(AgentRuntimeBridgeServiceService, {
+    server.addService(AgentControllerServiceService, {
       claimMcpToolResult: () => undefined,
-    } as unknown as AgentRuntimeBridgeServiceServer);
+    } as unknown as AgentControllerServiceServer);
     const port = await bindLocalServer(server);
     try {
       const store = new BridgeAPIMcpToolResultIdempotencyStore({

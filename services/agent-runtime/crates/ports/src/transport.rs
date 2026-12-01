@@ -15,8 +15,8 @@ struct TransportBounds {
     max_runtime_command_message_bytes: usize,
     #[serde(rename = "MaxAttachmentGRPCMessageBytes")]
     max_attachment_message_bytes: usize,
-    #[serde(rename = "MaxBridgeAPIGRPCMessageBytes")]
-    max_bridge_api_message_bytes: usize,
+    #[serde(rename = "MaxAgentControllerGRPCMessageBytes")]
+    max_agent_controller_message_bytes: usize,
     #[serde(rename = "InternalClientKeepaliveTimeMs")]
     internal_client_keepalive_time_ms: u64,
     #[serde(rename = "InternalClientKeepaliveTimeoutMs")]
@@ -91,7 +91,7 @@ pub fn bridge_message_bounds(method: &str) -> MessageBounds {
     let both = match size_class(method) {
         SizeClass::Default => bounds.max_runtime_command_message_bytes,
         SizeClass::Attachment => bounds.max_attachment_message_bytes,
-        SizeClass::DurableContext => bounds.max_bridge_api_message_bytes,
+        SizeClass::DurableContext => bounds.max_agent_controller_message_bytes,
     };
     MessageBounds {
         send: both,
@@ -112,7 +112,7 @@ pub fn runtime_command_message_bytes() -> usize {
 }
 
 pub fn runtime_config_message_bytes() -> usize {
-    transport_bounds().max_bridge_api_message_bytes
+    transport_bounds().max_agent_controller_message_bytes
 }
 
 #[derive(Debug, thiserror::Error)]

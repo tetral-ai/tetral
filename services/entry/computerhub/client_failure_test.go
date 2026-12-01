@@ -89,8 +89,8 @@ func TestClientDependencyFailureDoesNotAcceptFirstMessage(t *testing.T) {
 			if f.fail.Load() != nil {
 				t.Fatal("request did not reach the selected dependency statement")
 			}
-			if response.Status != http.StatusServiceUnavailable {
-				t.Fatalf("dependency response = %d %s; want 503", response.Status, response.Body)
+			if response.Status != http.StatusInternalServerError {
+				t.Fatalf("dependency response = %d %s; want 500", response.Status, response.Body)
 			}
 			var body struct {
 				Type  string `json:"type"`
@@ -100,7 +100,7 @@ func TestClientDependencyFailureDoesNotAcceptFirstMessage(t *testing.T) {
 				} `json:"error"`
 			}
 			decodeJSON(t, response.Body, &body)
-			if body.Type != "error" || body.Error.Type != "api_error" || body.Error.Message != "the connection store is unavailable" {
+			if body.Type != "error" || body.Error.Type != "api_error" || body.Error.Message != "internal error" {
 				t.Fatalf("dependency body = %s", response.Body)
 			}
 			// The answer names the store; the request's failure record names

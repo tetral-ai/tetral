@@ -9,7 +9,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 type RuntimeTerminationResult struct {
@@ -21,7 +21,7 @@ type RuntimeTerminationResult struct {
 func SettleRuntimeTerminationTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 	threadScope ThreadMutationScope,
 	runtimeWriteID string,
 	failure RuntimeTerminationFailure,
@@ -70,12 +70,12 @@ func SettleRuntimeTerminationTx(
 	}, transitions, nil
 }
 
-func ScopeForThread(scope *bridgev1.RuntimeScope, threadID string) *bridgev1.RuntimeScope {
-	return &bridgev1.RuntimeScope{
+func ScopeForThread(scope *agentcontrollerv1.RuntimeScope, threadID string) *agentcontrollerv1.RuntimeScope {
+	return &agentcontrollerv1.RuntimeScope{
 		WorkspaceId:     scope.GetWorkspaceId(),
 		SessionId:       scope.GetSessionId(),
 		SessionThreadId: threadID,
-		Binding: &bridgev1.RuntimeBindingRef{
+		Binding: &agentcontrollerv1.RuntimeBindingRef{
 			BindingId:         scope.GetBinding().GetBindingId(),
 			BindingGeneration: scope.GetBinding().GetBindingGeneration(),
 			TargetRuntimeId:   scope.GetBinding().GetTargetRuntimeId(),
@@ -104,7 +104,7 @@ func IdleStatusPayloadJSON(stopReasonJSON string) (string, error) {
 	})
 }
 
-func ThreadStatusPayloadJSON(eventType string, scope *bridgev1.RuntimeScope, threadScope ThreadMutationScope, stopReasonJSON string) (string, error) {
+func ThreadStatusPayloadJSON(eventType string, scope *agentcontrollerv1.RuntimeScope, threadScope ThreadMutationScope, stopReasonJSON string) (string, error) {
 	payload := map[string]any{
 		"type":              eventType,
 		"session_thread_id": scope.GetSessionThreadId(),
@@ -126,7 +126,7 @@ type Usage struct {
 	Total           *int64
 }
 
-func firstRuntimeTerminationTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (RuntimeTerminationResult, error) {
+func firstRuntimeTerminationTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (RuntimeTerminationResult, error) {
 	result := RuntimeTerminationResult{Repeated: true}
 	err := tx.QueryRow(ctx,
 		`SELECT closeout.event_id, failure.event_id

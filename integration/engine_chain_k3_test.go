@@ -18,7 +18,7 @@ import (
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/launcher"
 	"github.com/tetral-ai/tetral/internal/roletoken"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 func TestEngineChainK3ARoleTokenAndAUserCredentialAreNeverTakenForEachOther(t *testing.T) {
@@ -64,17 +64,17 @@ func TestEngineChainK3ARoleTokenAndAUserCredentialAreNeverTakenForEachOther(t *t
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	t.Run("a user's key at Bridge", func(t *testing.T) {
+	t.Run("a user's key at RuntimeAPI", func(t *testing.T) {
 		as := func(bearer string, extra ...string) context.Context {
 			return metadata.AppendToOutgoingContext(ctx, append([]string{"authorization", "bearer " + bearer}, extra...)...)
 		}
-		bridge := bridgev1.NewAgentRuntimeBridgeServiceClient(dial(10))
-		register := &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "process_crossing", Address: "127.0.0.1:1", Capacity: 1}
-		_, bridgeByKey := bridge.RegisterRuntimeProcess(as(key, internalgrpcauth.RuntimeIDMetadataKey, "runtime-crossing"), register)
-		_, bridgeByRuntime := bridge.RegisterRuntimeProcess(as(runtime, internalgrpcauth.RuntimeIDMetadataKey, "runtime-crossing"), register)
-		got := []codes.Code{status.Code(bridgeByKey), status.Code(bridgeByRuntime)}
+		runtimeAPI := agentcontrollerv1.NewAgentControllerServiceClient(dial(10))
+		register := &agentcontrollerv1.RegisterRuntimeProcessRequest{RuntimeProcessId: "process_crossing", Address: "127.0.0.1:1", Capacity: 1}
+		_, runtimeAPIByKey := runtimeAPI.RegisterRuntimeProcess(as(key, internalgrpcauth.RuntimeIDMetadataKey, "runtime-crossing"), register)
+		_, runtimeAPIByRuntime := runtimeAPI.RegisterRuntimeProcess(as(runtime, internalgrpcauth.RuntimeIDMetadataKey, "runtime-crossing"), register)
+		got := []codes.Code{status.Code(runtimeAPIByKey), status.Code(runtimeAPIByRuntime)}
 		if !slices.Equal(got, []codes.Code{codes.Unauthenticated, codes.OK}) {
-			t.Fatalf("Bridge with the key, with a Runtime's token = %v; want [Unauthenticated OK]", got)
+			t.Fatalf("RuntimeAPI with the key, with a Runtime's token = %v; want [Unauthenticated OK]", got)
 		}
 	})
 }

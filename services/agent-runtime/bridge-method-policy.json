@@ -1,37 +1,37 @@
 [
   {
     "method": "LoadContext",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/LoadContext",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/LoadContext",
     "timeoutMs": 30000,
     "kind": "fixed"
   },
   {
     "method": "ReadInputContent",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadInputContent",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/ReadInputContent",
     "timeoutMs": 30000,
     "kind": "fixed"
   },
   {
     "method": "RefreshRuntimeBindingToken",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/RefreshRuntimeBindingToken",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/RefreshRuntimeBindingToken",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "CommitInputs",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitInputs",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/CommitInputs",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "CommitTaskNotificationResult",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitTaskNotificationResult",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/CommitTaskNotificationResult",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "WriteEvent",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/WriteEvent",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/WriteEvent",
     "timeoutMs": 3000,
     "kind": "size_scaled",
     "perMiBMs": 2000,
@@ -39,193 +39,193 @@
   },
   {
     "method": "SettleToolResult",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/SettleToolResult",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/SettleToolResult",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "WriteRequestEnd",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/WriteRequestEnd",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/WriteRequestEnd",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "FinishIdle",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/FinishIdle",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/FinishIdle",
     "timeoutMs": 35000,
     "kind": "fixed"
   },
   {
     "method": "CreateSubagentThread",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/CreateSubagentThread",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/CreateSubagentThread",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "EnsureApprovalReviewerTrunk",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/EnsureApprovalReviewerTrunk",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/EnsureApprovalReviewerTrunk",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "EnsureApprovalReviewerSidecar",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/EnsureApprovalReviewerSidecar",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/EnsureApprovalReviewerSidecar",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "AdmitApprovalReviewInput",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitApprovalReviewInput",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/AdmitApprovalReviewInput",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "ResolveChildThread",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveChildThread",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/ResolveChildThread",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "ListChildThreads",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ListChildThreads",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/ListChildThreads",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "DeliverInterAgentMail",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/DeliverInterAgentMail",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/DeliverInterAgentMail",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "ReadAgentMail",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ReadAgentMail",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/ReadAgentMail",
     "timeoutMs": 30000,
     "kind": "fixed"
   },
   {
     "method": "AdmitChildInterrupt",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitChildInterrupt",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/AdmitChildInterrupt",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "AwaitChildInterrupt",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitChildInterrupt",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/AwaitChildInterrupt",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "CloseChildControl",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/CloseChildControl",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/CloseChildControl",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "CloseApprovalReviewer",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/CloseApprovalReviewer",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/CloseApprovalReviewer",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "MarkChildThreadActive",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/MarkChildThreadActive",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/MarkChildThreadActive",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "AdmitToolCall",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitToolCall",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/AdmitToolCall",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "AdmitToolControl",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/AdmitToolControl",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/AdmitToolControl",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "CancelToolCall",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/CancelToolCall",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/CancelToolCall",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "AwaitToolCall",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/AwaitToolCall",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/AwaitToolCall",
     "timeoutMs": null,
     "kind": "no_deadline"
   },
   {
     "method": "ResolveTransientAttachment",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveTransientAttachment",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/ResolveTransientAttachment",
     "timeoutMs": null,
     "kind": "remaining_provider_budget"
   },
   {
     "method": "ResolveAttachment",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ResolveAttachment",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/ResolveAttachment",
     "timeoutMs": null,
     "kind": "remaining_provider_budget"
   },
   {
     "method": "ClaimMcpToolResult",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ClaimMcpToolResult",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/ClaimMcpToolResult",
     "timeoutMs": 10000,
     "kind": "fixed"
   },
   {
     "method": "CommitMcpToolResult",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitMcpToolResult",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/CommitMcpToolResult",
     "timeoutMs": 10000,
     "kind": "fixed"
   },
   {
     "method": "RelinquishMcpToolResult",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/RelinquishMcpToolResult",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/RelinquishMcpToolResult",
     "timeoutMs": 10000,
     "kind": "fixed"
   },
   {
     "method": "CommitRuntimeTermination",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/CommitRuntimeTermination",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/CommitRuntimeTermination",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "RegisterRuntimeProcess",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/RegisterRuntimeProcess",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/RegisterRuntimeProcess",
     "timeoutMs": 5000,
     "kind": "fixed"
   },
   {
     "method": "ReportRuntimeProcess",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ReportRuntimeProcess",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/ReportRuntimeProcess",
     "timeoutMs": 1000,
     "kind": "fixed"
   },
   {
     "method": "ReleaseRuntimeBinding",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/ReleaseRuntimeBinding",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/ReleaseRuntimeBinding",
     "timeoutMs": 5000,
     "kind": "fixed"
   },
   {
     "method": "StoreThreadPrompt",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/StoreThreadPrompt",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/StoreThreadPrompt",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "AppendRuntimeNotification",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/AppendRuntimeNotification",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/AppendRuntimeNotification",
     "timeoutMs": 3000,
     "kind": "fixed"
   },
   {
     "method": "HandBackThreadInputs",
-    "path": "/tetral.bridge.v1.AgentRuntimeBridgeService/HandBackThreadInputs",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/HandBackThreadInputs",
     "timeoutMs": 3000,
     "kind": "fixed"
   }

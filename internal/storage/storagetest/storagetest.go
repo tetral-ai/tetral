@@ -1329,25 +1329,3 @@ func SeedWorkspace(ctx context.Context, db *sql.DB, id workspace.ID, name string
 	rows, err := result.RowsAffected()
 	return rows == 1, err
 }
-
-func RequirePrivilege(t testing.TB, admin *sql.DB, table, privilege string, operation func() error) {
-	t.Helper()
-	var owner string
-	if err := admin.QueryRow(`SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = to_regclass('public.' || quote_ident($1))`, table).Scan(&owner); err != nil {
-		t.Fatalf("the owner of %s: %v", table, err)
-	}
-	target, grantee := pgx.Identifier{"public", table}.Sanitize(), pgx.Identifier{owner}.Sanitize()
-	if _, err := admin.Exec("REVOKE " + privilege + " ON TABLE " + target + " FROM " + grantee); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		if _, err := admin.Exec("GRANT " + privilege + " ON TABLE " + target + " TO " + grantee); err != nil {
-			t.Fatal(err)
-		}
-	}()
-	err := operation()
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
-		t.Fatalf("the operation without %s on %s: want SQLSTATE 42501, got %v", privilege, table, err)
-	}
-}

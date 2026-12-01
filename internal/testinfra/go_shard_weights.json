@@ -12,8 +12,8 @@
   "sliceable": [
     "github.com/tetral-ai/tetral/integration",
     "github.com/tetral-ai/tetral/internal/httpapi",
-    "github.com/tetral-ai/tetral/services/bridge",
-    "github.com/tetral-ai/tetral/services/job-runner"
+    "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi",
+    "github.com/tetral-ai/tetral/services/agent-controller/delivery"
   ],
   "packages": {
     "github.com/tetral-ai/tetral/api": {
@@ -695,7 +695,7 @@
       "elapsed_ms": 7490,
       "overhead_ms": 1153
     },
-    "github.com/tetral-ai/tetral/services/bridge": {
+    "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi": {
       "elapsed_ms": 512703,
       "overhead_ms": 7117,
       "tests_ms": {
@@ -892,19 +892,19 @@
         "TestWriteRequestEndReturnsOnlyDirectDurableFacts": 273
       }
     },
-    "github.com/tetral-ai/tetral/services/bridge/cmd/bridge-api": {
+    "github.com/tetral-ai/tetral/services/agent-controller/runtimeapi/cmd/bridge-api": {
       "elapsed_ms": 2416,
       "overhead_ms": 2881
     },
-    "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1": {
+    "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1": {
       "elapsed_ms": 0,
       "overhead_ms": 132
     },
-    "github.com/tetral-ai/tetral/services/cleanup": {
+    "github.com/tetral-ai/tetral/services/agent-controller/upkeep": {
       "elapsed_ms": 48441,
       "overhead_ms": 1391
     },
-    "github.com/tetral-ai/tetral/services/cleanup/cmd/tetral-cleanup": {
+    "github.com/tetral-ai/tetral/services/agent-controller/upkeep/cmd/tetral-cleanup": {
       "elapsed_ms": 4625,
       "overhead_ms": 1526
     },
@@ -928,7 +928,7 @@
       "elapsed_ms": 0,
       "overhead_ms": 118
     },
-    "github.com/tetral-ai/tetral/services/job-runner": {
+    "github.com/tetral-ai/tetral/services/agent-controller/delivery": {
       "elapsed_ms": 123764,
       "overhead_ms": 4124,
       "tests_ms": {
@@ -1071,7 +1071,7 @@
         "TestSessionDeleteCleanupReleasesOnlyUnsharedAttachmentBytes": 941
       }
     },
-    "github.com/tetral-ai/tetral/services/job-runner/cmd/job-runner": {
+    "github.com/tetral-ai/tetral/services/agent-controller/delivery/cmd/job-runner": {
       "elapsed_ms": 2504,
       "overhead_ms": 2551
     },

@@ -11,8 +11,8 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/httpapi"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -38,7 +38,7 @@ func NewRequestEvents(database *dbconnect.Client, logger *slog.Logger) *RequestE
 
 func (e *RequestEvents) Run(ctx context.Context) error {
 	defer e.closeAll()
-	listener := queue.PostgreSQLNotificationListener{Client: e.database, Operation: "computer_hub.request_events"}
+	listener := dbnotify.PostgreSQLNotificationListener{Client: e.database, Operation: "computer_hub.request_events"}
 	onReady := func() {
 		first := false
 		e.listeningOnce.Do(func() { first = true; close(e.listening) })
@@ -46,7 +46,7 @@ func (e *RequestEvents) Run(ctx context.Context) error {
 			e.endStreams(false)
 		}
 	}
-	return queue.RunListener(ctx, listener, computer.RequestEventChannel, onReady, func(payload string) { e.deliver(ctx, payload) }, func(err error) {
+	return dbnotify.RunListener(ctx, listener, computer.RequestEventChannel, onReady, func(payload string) { e.deliver(ctx, payload) }, func(err error) {
 		workload.WriteFailure(ctx, e.logger, "request_events.listener_disconnected", "notification_listener_disconnected", workload.CauseOf(err),
 			slog.String("operation", "computer_hub.request_events"))
 	})
@@ -141,7 +141,7 @@ func (e *RequestEvents) deliver(ctx context.Context, payload string) {
 func (h *instanceHandler) streamRequests(w http.ResponseWriter, r *http.Request) {
 	subscriber, unsubscribe := h.Requests.subscribe(mustPrincipal(r).Workspace.ID)
 	if subscriber == nil {
-		httpapi.WriteError(w, r, &httpapi.UnavailableError{Message: "the request stream is shutting down"})
+		httpapi.WriteError(w, r, &httpapi.InternalError{Cause: "the request stream is shutting down"})
 		return
 	}
 	defer unsubscribe()

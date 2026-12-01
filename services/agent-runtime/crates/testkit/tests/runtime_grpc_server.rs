@@ -15,8 +15,8 @@ use tetral_runtime_kernel::{Scope, now, race, within};
 use tetral_runtime_ports::bridge_calls::GrpcBridgeCalls;
 use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::internal_channel;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_server::SERVICE;
 use tetral_runtime_server::config::bridge_method_policies;
 use tetral_runtime_server::grpc_server::{
@@ -45,8 +45,8 @@ fn verifier() -> RoleTokens {
     shared_keys().runtime_tokens()
 }
 
-fn job_runner_token() -> String {
-    shared_keys().token("job-runner")
+fn agent_controller_token() -> String {
+    shared_keys().token("agent-controller")
 }
 
 async fn serve<S>(inner: S, tokens: RoleTokens, recorded: &Recorded, scope: &Scope) -> SocketAddr
@@ -285,10 +285,11 @@ async fn unlisted_method(address: SocketAddr, token: &str) -> Result<(), (Code, 
 }
 
 #[test]
-fn only_a_signed_job_runner_token_reaches_a_handler_and_a_refusal_records_the_verified_role() {
-    let foreign = RoleKeys::generate().token("job-runner");
-    let bridge = shared_keys().token("bridge");
-    let job_runner = job_runner_token();
+fn only_a_signed_agent_controller_token_reaches_a_handler_and_a_refusal_records_the_verified_role()
+{
+    let foreign = RoleKeys::generate().token("agent-controller");
+    let bridge = shared_keys().token("entry");
+    let job_runner = agent_controller_token();
     let rows: Vec<(&str, Vec<&str>)> = vec![
         ("no token", vec![]),
         ("two tokens", vec![&job_runner, &job_runner]),
@@ -376,7 +377,7 @@ fn only_a_signed_job_runner_token_reaches_a_handler_and_a_refusal_records_the_ve
                     "cleanup_session",
                 ],
                 vec![
-                    (json!("PermissionDenied"), json!("job-runner")),
+                    (json!("PermissionDenied"), json!("agent-controller")),
                     (json!("Unauthenticated"), json!("")),
                 ],
             )
@@ -462,7 +463,7 @@ fn failure_record(method: &str, code: &str, error_code: &str, message: &str) -> 
         "component": "internal-grpc",
         "grpc.method": format!("{COMMAND_SERVICE}{method}"),
         "grpc.code": code,
-        "caller.role": "job-runner",
+        "caller.role": "agent-controller",
         "duration.ms": true,
         "retryable": false,
         "terminal": true,
@@ -523,7 +524,7 @@ fn a_panicking_handler_answers_internal_and_writes_one_defect_record_while_a_sec
             first
                 .accept_input(bearer(
                     agent_runtime::AcceptInputRequest::default(),
-                    &[&job_runner_token()],
+                    &[&agent_controller_token()],
                 ))
                 .await
                 .map(|_| ())
@@ -534,7 +535,7 @@ fn a_panicking_handler_answers_internal_and_writes_one_defect_record_while_a_sec
             .clone()
             .recover_thread(bearer(
                 agent_runtime::RecoverThreadRequest::default(),
-                &[&job_runner_token()],
+                &[&agent_controller_token()],
             ))
             .await
             .map(|_| ())
@@ -582,7 +583,7 @@ fn a_call_that_its_client_cancels_ends_the_handlers_wait_as_stopped() {
             let _ = client
                 .interrupt(bearer(
                     agent_runtime::InterruptRequest::default(),
-                    &[&job_runner_token()],
+                    &[&agent_controller_token()],
                 ))
                 .await;
         });
@@ -621,7 +622,7 @@ fn an_rpc_under_a_callers_traceparent_records_that_trace_and_sends_it_on_its_bri
         let mut client = client(address).await;
         let mut request = bearer(
             agent_runtime::CleanupSessionRequest::default(),
-            &[&job_runner_token()],
+            &[&agent_controller_token()],
         );
         request.metadata_mut().insert(
             "traceparent",
@@ -663,7 +664,7 @@ fn an_rpc_under_a_callers_traceparent_records_that_trace_and_sends_it_on_its_bri
             ),
             (
                 Ok(()),
-                "/tetral.bridge.v1.AgentRuntimeBridgeService/WriteEvent",
+                "/tetral.agent_controller.v1.AgentControllerService/WriteEvent",
                 vec![Some(SENT_TRACE.to_owned())],
                 json!(SENT_TRACE),
                 vec![record["span_id"].as_str().map(str::to_owned)],
@@ -698,7 +699,7 @@ fn the_runtime_server_starts_a_trace_for_a_call_with_two_traceparents() {
         let mut client = client(address).await;
         let mut request = bearer(
             agent_runtime::CleanupSessionRequest::default(),
-            &[&job_runner_token()],
+            &[&agent_controller_token()],
         );
         let sent: Vec<String> = row["traceparents"]
             .as_array()
@@ -776,7 +777,7 @@ fn a_status_number_that_grpc_does_not_define_is_unknown_in_the_record_the_span_a
         let answer = client
             .cleanup_session(bearer(
                 agent_runtime::CleanupSessionRequest::default(),
-                &[&job_runner_token()],
+                &[&agent_controller_token()],
             ))
             .await
             .map(|_| ())
@@ -829,11 +830,11 @@ fn an_authorized_call_that_names_another_caller_in_its_metadata_is_recorded_unde
         let mut client = client(address).await;
         let mut request = bearer(
             agent_runtime::CleanupSessionRequest::default(),
-            &[&job_runner_token()],
+            &[&agent_controller_token()],
         );
         request
             .metadata_mut()
-            .insert("caller.role", MetadataValue::from_static("bridge"));
+            .insert("caller.role", MetadataValue::from_static("entry"));
         let answer = client.cleanup_session(request).await.map(|_| ());
         scope.close().await;
         recorded.telemetry.flush_records(FLUSH_BUDGET);
@@ -843,7 +844,11 @@ fn an_authorized_call_that_names_another_caller_in_its_metadata_is_recorded_unde
             .collect();
         assert_eq!(
             (answer.is_ok(), ran.take(), callers),
-            (true, vec!["cleanup_session"], vec![json!("job-runner")])
+            (
+                true,
+                vec!["cleanup_session"],
+                vec![json!("agent-controller")]
+            )
         );
     });
 }

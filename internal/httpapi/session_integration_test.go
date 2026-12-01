@@ -513,14 +513,10 @@ func TestPublicAuthorizationSessionDeletionPreservesLifecycle(t *testing.T) {
 	}
 	assertHTTPStatus(t, signedPublicCall(t, router, admission, full, http.MethodDelete, sessionPath, ""), http.StatusOK)
 	eventsAfterDelete := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM session_events WHERE workspace_id=$1`, workspace.DefaultID)
-	jobsAfterDelete := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM queue_jobs WHERE workspace_id=$1`, workspace.DefaultID)
 	assertHTTPStatus(t, signedPublicCall(t, router, admission, full, http.MethodGet, sessionPath, ""), http.StatusNotFound)
 	assertHTTPStatus(t, signedPublicCall(t, router, admission, full, http.MethodDelete, sessionPath, ""), http.StatusOK)
 	if events := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM session_events WHERE workspace_id=$1`, workspace.DefaultID); events != eventsAfterDelete {
 		t.Fatal("repeated deletion created another durable event")
-	}
-	if jobs := countSessionIntegrationRows(t, env.admin, `SELECT count(*) FROM queue_jobs WHERE workspace_id=$1`, workspace.DefaultID); jobs != jobsAfterDelete {
-		t.Fatal("repeated deletion created another durable job")
 	}
 	if _, err := env.admin.ExecContext(t.Context(), `INSERT INTO workspaces(id,type,name,created_at) VALUES('workspace_other','workspace','other',now())`); err != nil {
 		t.Fatal(err)

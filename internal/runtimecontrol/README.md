@@ -241,7 +241,7 @@ by `internal/sessioneventwrite`, and `queue_jobs` rows by `internal/queue`.
 | `session_runtime_tool_results` | tool settled or consumed | `SettleToolCallTx`, `ConsumeToolCallTx` | runtimecontrol |
 | `session_runtime_tool_results` | MCP claim inserted, renewed, stored, relinquished, consumed | `InsertMCPToolResultClaimTx`, `RenewMCPToolResultClaimTx`, `StoreMCPToolResultTx`, `RelinquishMCPToolResultClaimTx`, `ConsumeStoredMCPToolResultTx` | Bridge |
 | `session_thread_context_prefixes` | prefix inserted and consumed | `InsertThreadContextPrefixTx`, `ConsumeThreadContextPrefixTx` | Bridge |
-| `session_bridge_operations` | operation receipt inserted | `InsertOperationTx` | Bridge |
+| `session_runtime_operations` | operation receipt inserted | `InsertOperationTx` | Bridge |
 
 A `committed` row is terminal: no writer above moves it. No writer above
 parks or dead-letters a row that a run took (`run_id` set); such a row is its

@@ -33,7 +33,7 @@ func RefreshSessionStatusTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, 
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE session_runtime_status SET status='running',status_event_id=$3,running_since=$4,idle_since=NULL,
-			cleanup_after=NULL,cleanup_enqueued_at=NULL,cleanup_claimed_at=NULL,cleanup_job_id=NULL,updated_at=$4
+			cleanup_after=NULL,updated_at=$4
 			WHERE workspace_id=$1 AND session_id=$2`, workspaceID, sessionID, eventID, now)
 		return err
 	case stored == "running" && !active:
@@ -46,7 +46,7 @@ func RefreshSessionStatusTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, 
 		}
 		_, err = tx.Exec(ctx, `UPDATE session_runtime_status SET status='idle',status_event_id=$3,idle_since=$4,
 			active_seconds_total=active_seconds_total+CASE WHEN running_since IS NULL THEN 0 ELSE GREATEST(0,EXTRACT(EPOCH FROM ($4-running_since))) END,
-			running_since=NULL,cleanup_after=$5,cleanup_enqueued_at=NULL,cleanup_claimed_at=NULL,cleanup_job_id=NULL,updated_at=$4
+			running_since=NULL,cleanup_after=$5,updated_at=$4
 			WHERE workspace_id=$1 AND session_id=$2`, workspaceID, sessionID, eventID, now, now.Add(sessionIdle))
 		return err
 	}

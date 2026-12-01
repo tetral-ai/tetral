@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 type OpenRequestStart struct {
@@ -30,7 +30,7 @@ func LostRuntimeOpenRequestStartsTx(ctx context.Context, tx *dbconnect.Tx, works
 	return starts, nil
 }
 
-func InsertRuntimeTerminalRequestEndTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, start OpenRequestStart, errorKind string, writeIDPrefix string, now time.Time) (bool, error) {
+func InsertRuntimeTerminalRequestEndTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, start OpenRequestStart, errorKind string, writeIDPrefix string, now time.Time) (bool, error) {
 	if _, ended, err := ModelRequestEndExistsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), start.SessionThreadID, start.ModelRequestID); err != nil || ended {
 		return false, err
 	}

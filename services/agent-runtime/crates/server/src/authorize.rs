@@ -5,8 +5,8 @@ use tetral_runtime_core::ids::BearerToken;
 use tetral_runtime_core::ports::TokenPort;
 
 const RUNTIME_SERVICE: &str = "/tetral.agent_runtime.v1.AgentRuntimeService/";
-const JOB_RUNNER: &str = "job-runner";
-pub const JOB_RUNNER_METHODS: [&str; 9] = [
+const AGENT_CONTROLLER: &str = "agent-controller";
+pub const AGENT_CONTROLLER_METHODS: [&str; 9] = [
     "RecoverThread",
     "AcceptInput",
     "AcceptNonStartingInput",
@@ -51,9 +51,9 @@ pub fn bearer_token<'a>(values: impl IntoIterator<Item = &'a str>) -> Option<Str
     }
 }
 
-pub fn is_job_runner_method(path: &str) -> bool {
+pub fn is_agent_controller_method(path: &str) -> bool {
     path.strip_prefix(RUNTIME_SERVICE)
-        .is_some_and(|method| JOB_RUNNER_METHODS.contains(&method))
+        .is_some_and(|method| AGENT_CONTROLLER_METHODS.contains(&method))
 }
 
 pub fn authorize<T: TokenPort>(
@@ -66,12 +66,14 @@ pub fn authorize<T: TokenPort>(
     };
     match tokens.role_of(&BearerToken(token)) {
         None => Err(unauthenticated(None)),
-        Some(Role::JobRunner) if is_job_runner_method(path) => Ok(JOB_RUNNER.to_owned()),
+        Some(Role::AgentController) if is_agent_controller_method(path) => {
+            Ok(AGENT_CONTROLLER.to_owned())
+        }
         Some(role) => Err(Refusal {
             code: GrpcCode::PermissionDenied,
             message: "permission denied",
             caller: match role {
-                Role::JobRunner => JOB_RUNNER.to_owned(),
+                Role::AgentController => AGENT_CONTROLLER.to_owned(),
                 Role::Other => String::new(),
             },
             cause: None,

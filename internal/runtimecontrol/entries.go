@@ -12,7 +12,8 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	"github.com/tetral-ai/tetral/internal/workload"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 const (
@@ -21,11 +22,11 @@ const (
 	EntrySourceToolConfirmation = "tool_confirmation"
 	EntrySourceApprovalReview   = "approval_review"
 
-	RejectedInputText = "The session runtime could not accept this input."
+	RejectedInputText = workload.InternalErrorMessage
 )
 
 type HistoryEntry struct {
-	Scope          *bridgev1.RuntimeScope
+	Scope          *agentcontrollerv1.RuntimeScope
 	Kind           string
 	Source         string
 	InputKey       string
@@ -89,7 +90,7 @@ func InsertHistoryEntryTx(ctx context.Context, tx *dbconnect.Tx, entry HistoryEn
 
 const entryPartsPerInsert = 8192
 
-func insertEntryPartsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, messageID string, firstIndex int64, parts []map[string]any) error {
+func insertEntryPartsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, messageID string, firstIndex int64, parts []map[string]any) error {
 	for start := 0; start < len(parts); start += entryPartsPerInsert {
 		end := min(start+entryPartsPerInsert, len(parts))
 		if err := insertEntryPartRowsTx(ctx, tx, scope, messageID, firstIndex+int64(start), parts[start:end]); err != nil {
@@ -99,7 +100,7 @@ func insertEntryPartsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.R
 	return nil
 }
 
-func insertEntryPartRowsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, messageID string, firstIndex int64, parts []map[string]any) error {
+func insertEntryPartRowsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, messageID string, firstIndex int64, parts []map[string]any) error {
 	values := make([]string, 0, len(parts))
 	args := []any{scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), messageID}
 	for offset, part := range parts {
@@ -185,7 +186,7 @@ func InputContentItems(contentJSON string) ([]json.RawMessage, error) {
 	return items, nil
 }
 
-func InputEntries(scope *bridgev1.RuntimeScope, inputKind string, runtimeInputID string, contentJSON string, now time.Time) ([]HistoryEntry, error) {
+func InputEntries(scope *agentcontrollerv1.RuntimeScope, inputKind string, runtimeInputID string, contentJSON string, now time.Time) ([]HistoryEntry, error) {
 	if inputKind == "interrupt_control" {
 		return nil, nil
 	}

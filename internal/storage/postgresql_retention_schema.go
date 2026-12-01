@@ -28,12 +28,6 @@ const (
 	createPostgreSQLSessionEventFeedRetentionPruned   = `CREATE INDEX idx_session_event_feed_retention_pruned ON session_event_feed_retention(workspace_id, session_id, pruned_through DESC)`
 )
 
-const jobRunnerKindSQLList = `'runtime_input', 'runtime_recovery', 'runtime_config_update', 'cleanup_session', 'session_delete_cleanup'`
-
-func jobRunnerTerminalRetentionIndex(status, column string) string {
-	return fmt.Sprintf(`CREATE INDEX idx_queue_jobs_job_runner_%s_retention ON queue_jobs(%s, id) WHERE status = '%s' AND kind IN (%s)`, status, column, status, jobRunnerKindSQLList)
-}
-
 const retentionMaintenancePredicate = "current_setting('tetral.retention_maintenance', true) = 'true'"
 
 var retentionMaintenanceCommands = []struct {
@@ -45,7 +39,6 @@ var retentionMaintenanceCommands = []struct {
 	{"session_event_feed_retention", []string{"SELECT", "INSERT", "UPDATE"}},
 	{"session_events", []string{"SELECT"}},
 	{"session_threads", []string{"SELECT"}},
-	{"queue_jobs", []string{"SELECT", "UPDATE", "DELETE"}},
 }
 
 const pruneEventIdempotencyPage = `WITH candidates AS MATERIALIZED (
@@ -219,55 +212,6 @@ var (
       AND (c.changed_at, c.workspace_id, c.session_id, c.stream_position) > ($2, $3, $4, $5)`)
 )
 
-func pruneJobRunnerTerminalState(status, column, retention string) string {
-	return fmt.Sprintf(`IF $1 = '%[1]s' THEN
-  cutoff := LEAST($2, pg_catalog.clock_timestamp() - interval '%[3]s');
-  WITH candidates AS MATERIALIZED (
-   SELECT j.id FROM public.queue_jobs j
-    WHERE j.status = '%[1]s' AND j.kind IN (%[4]s) AND j.%[2]s <= cutoff
-    ORDER BY j.%[2]s, j.id
-    LIMIT page_limit
-    FOR UPDATE OF j SKIP LOCKED
-  ), deleted AS (
-   DELETE FROM public.queue_jobs j USING candidates c
-    WHERE j.id = c.id AND j.status = '%[1]s' AND j.kind IN (%[4]s) AND j.%[2]s <= cutoff
-   RETURNING j.id
-  ) SELECT count(*)::integer INTO deleted_count FROM deleted;
-  PERFORM 1 FROM public.queue_jobs j
-   WHERE j.status = '%[1]s' AND j.kind IN (%[4]s) AND j.%[2]s <= cutoff
-   ORDER BY j.%[2]s, j.id
-   LIMIT 1;
-  more_remaining := FOUND;
-  SELECT count(*)::integer INTO malformed_count FROM (
-   SELECT 1 FROM public.queue_jobs j
-    WHERE j.status = '%[1]s' AND j.kind IN (%[4]s) AND j.%[2]s IS NULL
-    LIMIT 256
-  ) AS malformed;
- END IF;`, status, column, retention, jobRunnerKindSQLList)
-}
-
-var createPostgreSQLPruneJobRunnerJobsFunction = `CREATE FUNCTION public.tetral_prune_job_runner_jobs(text, timestamptz, integer)
-RETURNS TABLE(deleted_count integer, malformed_count integer, more_remaining boolean)
-LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog
-AS $$ DECLARE cutoff timestamptz; page_limit integer; BEGIN
- PERFORM pg_catalog.set_config('tetral.retention_maintenance','true',true);
- IF $1 IS NULL OR $1 NOT IN ('acknowledged', 'cancelled', 'dead_lettered') THEN
-  RAISE EXCEPTION 'unknown terminal state' USING ERRCODE='22023';
- END IF;
- IF $2 IS NULL THEN
-  RAISE EXCEPTION 'invalid retention cutoff' USING ERRCODE='22023';
- END IF;
- IF $3 IS NULL THEN
-  RAISE EXCEPTION 'invalid retention limit' USING ERRCODE='22023';
- END IF;
- page_limit := LEAST(GREATEST($3, 0), 256);
- ` + pruneJobRunnerTerminalState("acknowledged", "acknowledged_at", "24 hours") + `
- ` + pruneJobRunnerTerminalState("cancelled", "cancelled_at", "24 hours") + `
- ` + pruneJobRunnerTerminalState("dead_lettered", "dead_lettered_at", "168 hours") + `
- RETURN NEXT;
- PERFORM pg_catalog.set_config('tetral.retention_maintenance','',true);
-END $$`
-
 func postgresqlRetentionIndexSteps() []postgresqlSchemaStep {
 	return []postgresqlSchemaStep{
 		{"index_session_event_idempotency_keys_age", createPostgreSQLSessionEventIdempotencyAgeIndex},
@@ -275,9 +219,6 @@ func postgresqlRetentionIndexSteps() []postgresqlSchemaStep {
 		{"index_session_event_stream_changes_thread_head", createPostgreSQLSessionEventStreamThreadHeadIndex},
 		{"index_session_event_stream_changes_session_head", createPostgreSQLSessionEventStreamSessionHead},
 		{"index_session_event_feed_retention_pruned", createPostgreSQLSessionEventFeedRetentionPruned},
-		{"index_queue_jobs_job_runner_acknowledged_retention", jobRunnerTerminalRetentionIndex("acknowledged", "acknowledged_at")},
-		{"index_queue_jobs_job_runner_cancelled_retention", jobRunnerTerminalRetentionIndex("cancelled", "cancelled_at")},
-		{"index_queue_jobs_job_runner_dead_lettered_retention", jobRunnerTerminalRetentionIndex("dead_lettered", "dead_lettered_at")},
 	}
 }
 
@@ -305,7 +246,6 @@ func postgresqlRetentionMaintenanceSteps() []postgresqlSchemaStep {
 	return append(steps,
 		postgresqlSchemaStep{"create_prune_event_idempotency", createPostgreSQLPruneEventIdempotencyFunction},
 		postgresqlSchemaStep{"create_prune_event_changes", createPostgreSQLPruneEventChangesFunction},
-		postgresqlSchemaStep{"create_prune_job_runner_jobs", createPostgreSQLPruneJobRunnerJobsFunction},
-		postgresqlSchemaStep{"revoke_retention_maintenance_public", `REVOKE ALL ON FUNCTION public.tetral_prune_event_idempotency(timestamptz, timestamptz, text, text, bytea, integer), public.tetral_prune_event_changes(timestamptz, timestamptz, text, text, bigint, integer), public.tetral_prune_job_runner_jobs(text, timestamptz, integer) FROM PUBLIC`},
+		postgresqlSchemaStep{"revoke_retention_maintenance_public", `REVOKE ALL ON FUNCTION public.tetral_prune_event_idempotency(timestamptz, timestamptz, text, text, bytea, integer), public.tetral_prune_event_changes(timestamptz, timestamptz, text, text, bigint, integer)FROM PUBLIC`},
 	)
 }

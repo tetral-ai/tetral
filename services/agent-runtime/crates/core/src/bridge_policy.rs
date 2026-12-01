@@ -29,7 +29,7 @@ struct MethodRow {
     deadline: MethodDeadline,
 }
 
-const SERVICE_PATH: &str = "/tetral.bridge.v1.AgentRuntimeBridgeService/";
+const SERVICE_PATH: &str = "/tetral.agent_controller.v1.AgentControllerService/";
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PolicyError {
@@ -39,7 +39,7 @@ pub enum PolicyError {
     Repeated(String),
     #[error("bridge-method-policy.json gives {method} the kind {kind} without the values it needs")]
     Incomplete { method: String, kind: String },
-    #[error("bridge-method-policy.json gives {0} a path outside AgentRuntimeBridgeService")]
+    #[error("bridge-method-policy.json gives {0} a path outside AgentControllerService")]
     Path(String),
     #[error("{0} names a method that bridge-method-policy.json does not list")]
     UnknownMethod(String),
@@ -151,7 +151,7 @@ pub fn bridge_method_timeout_key(method: &str) -> String {
         "RegisterRuntimeProcess" => "TETRAL_RUNTIME_REGISTER_TIMEOUT_MS".to_owned(),
         "ReportRuntimeProcess" => "TETRAL_RUNTIME_REPORT_TIMEOUT_MS".to_owned(),
         _ => {
-            let mut key = String::from("TETRAL_BRIDGE");
+            let mut key = String::from("TETRAL_AGENT_CONTROLLER");
             for letter in method.chars() {
                 if letter.is_ascii_uppercase() {
                     key.push('_');

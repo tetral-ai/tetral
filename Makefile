@@ -1,13 +1,10 @@
-.PHONY: build engine-programs test-runner test test-affected test-full lint vulncheck integration-test run-bridge-api run-job-runner run-cleanup
+.PHONY: build engine-programs test-runner test test-affected test-full lint vulncheck integration-test run-agent-controller
 
 GO_PROGRAMS := \
 	tetral-server:./cmd/tetral-server \
 	tetral-entry:./services/entry/cmd/tetral-entry \
 	tetral-auth-policy:./services/entry/cmd/tetral-auth-policy \
-	tetral-bridge:./services/bridge/cmd/bridge-api \
-	tetral-queue:./services/queue/cmd/tetral-queue \
-	tetral-job-runner:./services/job-runner/cmd/job-runner \
-	tetral-cleanup:./services/cleanup/cmd/tetral-cleanup
+	tetral-agent-controller:./services/agent-controller/cmd/tetral-agent-controller
 
 BIN ?= bin
 
@@ -44,17 +41,8 @@ lint:
 vulncheck:
 	"$$(go tool -n govulncheck)" ./...
 
-run-bridge-api:
-	go run ./services/bridge/cmd/bridge-api
-
-run-job-runner:
-	go run ./services/job-runner/cmd/job-runner
-
-run-cleanup:
-	go run ./services/cleanup/cmd/tetral-cleanup
-
-run-queue:
-	go run ./services/queue/cmd/tetral-queue
+run-agent-controller:
+	go run ./services/agent-controller/cmd/tetral-agent-controller
 
 integration-test:
 	go test -race ./integration

@@ -16,7 +16,7 @@ func TestRefreshSessionStatusRefusesToMakeARunningSessionIdleWithoutTheIdleTime(
 	ctx := context.Background()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const sessionID, threadID = "sesn_idle_time_refusal", "sthr_idle_time_refusal"
-	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
+	sessionfixture.SeedRuntimeAPISession(t, admin, "default", sessionID, threadID)
 	if _, err := admin.ExecContext(ctx, `UPDATE session_runtime_status SET status='running', running_since=clock_timestamp() WHERE workspace_id='default' AND session_id=$1`, sessionID); err != nil {
 		t.Fatal(err)
 	}

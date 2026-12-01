@@ -306,6 +306,62 @@
         "pressure.point": "string"
       }
     },
+    "session.internal_error": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "session.id": "string",
+        "thread.id": "string",
+        "workspace.id": "string"
+      },
+      "errors": {
+        "delivery_exhausted": {
+          "class": "session_error",
+          "message_safe": "an input's delivery tries were used up",
+          "cause": true
+        },
+        "input_rejected": {
+          "class": "session_error",
+          "message_safe": "the Runtime refused an input",
+          "cause": true
+        },
+        "interrupt_exhausted": {
+          "class": "session_error",
+          "message_safe": "an interrupt's delivery tries were used up",
+          "cause": true
+        },
+        "recovery_exhausted": {
+          "class": "session_error",
+          "message_safe": "a thread's recovery tries were used up",
+          "cause": true
+        },
+        "released_before_continuation": {
+          "class": "session_error",
+          "message_safe": "a Session was released before its turn continued",
+          "cause": true
+        },
+        "runtime_lost": {
+          "class": "session_error",
+          "message_safe": "a Runtime was lost with a turn open",
+          "cause": true
+        },
+        "runtime_terminated": {
+          "class": "session_error",
+          "message_safe": "a Runtime ended a thread on its own failure",
+          "cause": true
+        },
+        "subagent_mail_exhausted": {
+          "class": "session_error",
+          "message_safe": "mail to a sub-agent could not be delivered",
+          "cause": true
+        }
+      }
+    },
     "startup.failed": {
       "level": "ERROR",
       "log_type": "app",
@@ -874,6 +930,22 @@
         "service": "service names"
       },
       "buckets": "request"
+    },
+    "tetral_session_internal_errors_total": {
+      "type": "counter",
+      "audience": "operators",
+      "labels": {
+        "cause": [
+          "delivery_exhausted",
+          "input_rejected",
+          "interrupt_exhausted",
+          "recovery_exhausted",
+          "released_before_continuation",
+          "runtime_lost",
+          "runtime_terminated",
+          "subagent_mail_exhausted"
+        ]
+      }
     }
   },
   "spans": {

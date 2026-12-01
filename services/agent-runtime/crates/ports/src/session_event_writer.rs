@@ -12,8 +12,8 @@ use tetral_runtime_core::ids::{EventId, MessageSequence};
 use tetral_runtime_core::ports::{BridgeCalls, SessionEventWriter};
 use tetral_runtime_core::retry_policies::session_event_writer_retry_policy;
 use tetral_runtime_kernel::{AttemptEnd, Spawner, retry};
-use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
-use tetral_runtime_protocol::tetral::bridge::v1::{
+use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1::{
     commit_runtime_termination_response, finish_idle_response, settle_tool_result_response,
     write_event_response, write_request_end_committed, write_request_end_duplicate,
     write_request_end_response,

@@ -16,14 +16,13 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/childcontrol"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
-	"github.com/tetral-ai/tetral/internal/workspace"
-	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
-func RequireAgentMailInputTargetTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) error {
+func RequireAgentMailInputTargetTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) error {
 	threadScope, err := LockThreadMutationTx(ctx, tx, scope)
 	if err != nil {
 		return err
@@ -327,7 +326,7 @@ func validateAgentMailEnvelopeRelationshipTx(
 func AdmitAgentMailDeliveryTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	targetScope *bridgev1.RuntimeScope,
+	targetScope *agentcontrollerv1.RuntimeScope,
 	envelope StoredAgentMailEnvelope,
 	binding Binding,
 	now time.Time,
@@ -512,7 +511,7 @@ func claimAgentMailInboxDeliveryTx(
 func AppendDeclaredCompletionMailForSourceTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 	threadScope ThreadMutationScope,
 	sourceID string,
 	text string,
@@ -611,103 +610,13 @@ func BirthAgentMailCustodyTx(ctx context.Context, tx *dbconnect.Tx, custody Agen
 	); err != nil {
 		return err
 	}
-	_, err = enqueueAgentMailWakeTx(ctx, tx, custody.WorkspaceID, custody.SessionID, custody.TargetThreadID, custody.DeliveryID, custody.Now)
-	return err
-}
-
-func enqueueAgentMailWakeTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	workspaceID string,
-	sessionID string,
-	targetThreadID string,
-	deliveryID string,
-	now time.Time,
-) (bool, error) {
-	request, jobID, err := AgentMailWakeEnqueueRequest(
-		workspaceID,
-		sessionID,
-		targetThreadID,
-		deliveryID,
-		now,
-	)
-	if err != nil {
-		return false, err
-	}
-	active, err := queue.EnqueueTx(ctx, tx, request)
-	if err != nil {
-		return false, err
-	}
-	return validateAgentMailWakeJob(active, jobID, workspaceID, sessionID, targetThreadID, deliveryID)
-}
-
-func AgentMailWakeEnqueueRequest(
-	workspaceID string,
-	sessionID string,
-	targetThreadID string,
-	deliveryID string,
-	now time.Time,
-) (queue.EnqueueRequest, string, error) {
-	runtimeInputID := CompletionRuntimeInputID(deliveryID)
-	queuePayload, err := json.Marshal(map[string]any{
-		"workspace_id":      workspaceID,
-		"session_id":        sessionID,
-		"session_thread_id": targetThreadID,
-		"runtime_input_id":  runtimeInputID,
-		"event_ids":         []string{},
-		"sequence_from":     0,
-		"sequence_to":       0,
-		"input_kind":        "agent_mail",
-	})
-	if err != nil {
-		return queue.EnqueueRequest{}, "", err
-	}
-	ws := workspace.ID(workspaceID)
-	jobID := id.New(queue.JobIDPrefix)
-	return queue.EnqueueRequest{
-		ID:             jobID,
-		WorkspaceID:    ws,
-		Kind:           queue.KindRuntimeInput,
-		PartitionKey:   queue.FormatSessionPartitionKey(ws, sessionID),
-		DedupeKey:      queue.FormatRuntimeInputDedupeKey(ws, sessionID, runtimeInputID),
-		PayloadVersion: 1,
-		PayloadJSON:    queuePayload,
-		MaxAttempts:    queue.DefaultMaxAttempts,
-		Now:            now,
-	}, jobID, nil
-}
-
-func validateAgentMailWakeJob(
-	active *queue.Job,
-	jobID string,
-	workspaceID string,
-	sessionID string,
-	targetThreadID string,
-	deliveryID string,
-) (bool, error) {
-	runtimeInputID := CompletionRuntimeInputID(deliveryID)
-	var activePayload struct {
-		WorkspaceID     string `json:"workspace_id"`
-		SessionID       string `json:"session_id"`
-		SessionThreadID string `json:"session_thread_id"`
-		RuntimeInputID  string `json:"runtime_input_id"`
-		InputKind       string `json:"input_kind"`
-	}
-	if json.Unmarshal(active.PayloadJSON, &activePayload) != nil ||
-		activePayload.WorkspaceID != workspaceID ||
-		activePayload.SessionID != sessionID ||
-		activePayload.SessionThreadID != targetThreadID ||
-		activePayload.RuntimeInputID != runtimeInputID ||
-		activePayload.InputKind != "agent_mail" {
-		return false, status.Error(codes.AlreadyExists, "agent mail wake conflicts with the durable delivery")
-	}
-	return active.ID == jobID, nil
+	return dbnotify.NotifyDeliveryTx(ctx, tx)
 }
 
 func completionLineageTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	scope *bridgev1.RuntimeScope,
+	scope *agentcontrollerv1.RuntimeScope,
 ) (string, string, sql.NullString, error) {
 	var parentThreadID string
 	var sourceToolUseEventID string
