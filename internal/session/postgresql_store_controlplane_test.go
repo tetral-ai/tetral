@@ -1358,7 +1358,7 @@ func seedThreadRuntimeInbox(t *testing.T, db *sql.DB, ws workspace.ID, sessionID
 			workspace_id, session_id, session_thread_id, runtime_input_id, input_kind,
 			event_ids_json, sequence_from, sequence_to, status, binding_id, binding_generation,
 			target_runtime_id, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, 'messages', '[]', 1, 1, 'accepted', 'bind_thread_archive', 1, 'pod_thread_archive', $5, $5)`,
+		) VALUES ($1, $2, $3, $4, 'messages', '[]', 1, 1, 'accepted', 'bind_thread_archive', 1, 'runtime_thread_archive', $5, $5)`,
 		string(ws),
 		sessionID,
 		threadID,

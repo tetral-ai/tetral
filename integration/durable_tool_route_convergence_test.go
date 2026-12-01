@@ -27,8 +27,8 @@ func TestPostgreSQLRuntimeTerminationClosesMainAndSiblingToolRoutesAtomically(t 
 	sessionfixture.SeedBridgeAPIChildThread(t, fixture.admin, "default", fixture.sessionID, fixture.threadID, childID)
 	sessionfixture.SeedBridgeAPIChildThread(t, fixture.admin, "default", fixture.sessionID, fixture.threadID, requestChildID)
 	sessionfixture.SeedBridgeAPIChildThread(t, fixture.admin, "default", fixture.sessionID, fixture.threadID, interruptChildID)
-	mainScope := sessionfixture.BridgeAPIScope(fixture.sessionID, fixture.threadID, fixture.bindingID, 1, fixture.podUID)
-	childScope := sessionfixture.BridgeAPIScope(fixture.sessionID, childID, fixture.bindingID, 1, fixture.podUID)
+	mainScope := sessionfixture.BridgeAPIScope(fixture.sessionID, fixture.threadID, fixture.bindingID, 1, fixture.runtimeID)
+	childScope := sessionfixture.BridgeAPIScope(fixture.sessionID, childID, fixture.bindingID, 1, fixture.runtimeID)
 	mainToolID := writeDurableOrdinaryToolUseForTest(t, fixture.store, mainScope, "mreq_termination_main_tool", "call_termination_main_tool", "Read", `{"path":"main.txt"}`)
 	childToolID := writeDurableOrdinaryToolUseForTest(t, fixture.store, childScope, "mreq_termination_child_tool", "call_termination_child_tool", "Read", `{"path":"child.txt"}`)
 	if _, err := fixture.admin.ExecContext(context.Background(), `UPDATE session_tool_calls SET status='pending',decision=NULL WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, fixture.sessionID, childToolID); err != nil {

@@ -142,7 +142,7 @@ func TestAForkCopyLargerThanOneAnswerLoadsEachInheritedEntryOnceBeforeTheChildsO
 					t.Fatalf("the load before the rebind = continuation %q, %v; want one", held.GetContinuation(), err)
 				}
 				s.unbind()
-				s.startNewPod()
+				s.startNewRuntime()
 				for s.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_recovery' AND status='pending' AND payload_json::jsonb->>'session_id'=$1`) > 0 {
 					leased := s.leaseRecovery()
 					s.prepare(leased)

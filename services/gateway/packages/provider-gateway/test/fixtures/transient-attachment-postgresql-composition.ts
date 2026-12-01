@@ -9,7 +9,7 @@ const [
   sessionId = "sesn_provider_attachment_composition",
   sessionThreadId = "thr_provider_attachment_composition",
   bindingId = "bind_provider_attachment_composition",
-  runtimeId = "pod_uid_provider_attachment_composition",
+  runtimeId = "runtime_provider_attachment_composition",
   filename = "gateway_attachment.png",
   sourcePath = "sandbox:gateway_attachment.png",
   runtimeProcessId = `process_${runtimeId}`,

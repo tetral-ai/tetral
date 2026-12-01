@@ -252,7 +252,7 @@ func TestRequestLoggingRedactsSensitiveHTTPBoundaryInputs(t *testing.T) {
 		{name: "api key and bearer", body: `{"api_key":"tetral_sk_boundarysentinel1234567890"}`, path: "/v1/sessions?api_key=tetral_sk_querysentinel1234567890", headerName: "Authorization", headerValue: "Bearer bearer-boundary-sentinel", forbidden: []string{"tetral_sk_boundarysentinel", "tetral_sk_querysentinel", "bearer-boundary-sentinel"}},
 		{name: "api key path", path: "/v1/api_keys/tetral_sk_pathsentinel1234567890", forbidden: []string{"tetral_sk_pathsentinel"}},
 		{name: "credential and database dsn", body: `{"credential":"client_secret=credential-boundary-sentinel","dsn":"` + databaseDSNSentinel + `"}`, path: "/v1/vaults", forbidden: []string{"credential-boundary-sentinel", databaseDSNSentinel}},
-		{name: "kubernetes secret and mcp auth", body: `{"kind":"Secret","data":{"token":"k8s-secret-boundary-sentinel"},"mcp_auth":"raw-mcp-auth-fragment"}`, path: "/v1/sessions", err: "provider call failed: connection reset by peer", forbidden: []string{"k8s-secret-boundary-sentinel", "raw-mcp-auth-fragment"}},
+		{name: "secret object and mcp auth", body: `{"kind":"Secret","data":{"token":"secret-boundary-sentinel"},"mcp_auth":"raw-mcp-auth-fragment"}`, path: "/v1/sessions", err: "provider call failed: connection reset by peer", forbidden: []string{"secret-boundary-sentinel", "raw-mcp-auth-fragment"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var buffer bytes.Buffer

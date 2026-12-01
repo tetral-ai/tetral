@@ -376,10 +376,6 @@ func setDispatchStateTx(ctx context.Context, tx *dbconnect.Tx, d Dispatch, state
 	return err
 }
 
-func ReleaseDispatchTx(ctx context.Context, tx *dbconnect.Tx, d Dispatch, bindingID string, connection instance.Connection) error {
-	return releaseDispatchTx(ctx, tx, d, bindingID, connection)
-}
-
 func releaseDispatchTx(ctx context.Context, tx *dbconnect.Tx, d Dispatch, bindingID string, connection instance.Connection) error {
 	payload, err := protocol.DecodeExecuteInstruction([]byte(d.PayloadJSON))
 	if err != nil {

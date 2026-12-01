@@ -2,7 +2,6 @@ package testinfra
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -203,18 +202,6 @@ type DockerContainerState struct {
 	Running   bool `json:"running"`
 	ExitCode  int  `json:"exitCode"`
 	OOMKilled bool `json:"oomKilled"`
-}
-
-func (c *DockerContainer) State(ctx context.Context) (DockerContainerState, error) {
-	body, err := boundedDockerOutput(ctx, "inspect", "--format", `{"running":{{.State.Running}},"exitCode":{{.State.ExitCode}},"oomKilled":{{.State.OOMKilled}}}`, c.Name)
-	if err != nil {
-		return DockerContainerState{}, err
-	}
-	var state DockerContainerState
-	if err := json.Unmarshal([]byte(body), &state); err != nil {
-		return DockerContainerState{}, errors.New("decode finite Docker fixture state")
-	}
-	return state, nil
 }
 
 func (c *DockerContainer) Logs(ctx context.Context) (string, error) {

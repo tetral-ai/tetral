@@ -27,14 +27,14 @@ func TestPostgreSQLAcceptanceTimeTaskNotificationParkingLogsCommittedCustody(t *
 		parentID  = "thr_accept_park_log_parent"
 		childID   = "thr_accept_park_log_child"
 		bindingID = "bind_accept_park_log"
-		podUID    = "pod_accept_park_log"
+		runtimeID = "runtime_accept_park_log"
 		taskID    = "task_accept_park_log"
 		inputID   = "task_notification:task_accept_park_log"
 	)
 	now := time.Date(2026, 8, 11, 1, 0, 0, 0, time.UTC)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, parentID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, parentID, childID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPIBackgroundTask(t, admin, "default", sessionID, childID, bindingID, taskID, "evt_accept_park_log_task")
 	settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", `{"status":"completed","stdout":{"text":"canary-secret-payload","truncated":false},"stderr":{"text":"","truncated":false}}`)
 	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_inbox (
@@ -60,7 +60,7 @@ func TestPostgreSQLAcceptanceTimeTaskNotificationParkingLogsCommittedCustody(t *
 	}
 	deliveryStore := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), &recordingRuntimeTargetResolver{binding: runtimecontrol.Binding{
 		BindingID: bindingID, BindingGeneration: 1,
-		RuntimeID: podUID, RuntimeProcessID: "process_" + podUID,
+		RuntimeID: runtimeID, RuntimeProcessID: "process_" + runtimeID,
 	}})
 	deliveryStore.Clock = func() time.Time { return now.Add(2 * time.Second) }
 	plan, err := deliveryStore.PrepareRuntimeCommand(context.Background(), job)
@@ -71,7 +71,7 @@ func TestPostgreSQLAcceptanceTimeTaskNotificationParkingLogsCommittedCustody(t *
 	source := seedBridgeAPIChildLifecycleToolSource(t, admin, sessionID, parentID, "evt_accept_park_log_close")
 	apiStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	if _, err := apiStore.AdmitChildInterrupt(context.Background(), &bridgev1.AdmitChildInterruptRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, podUID), SourceToolUseEventId: source,
+		Scope: sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, runtimeID), SourceToolUseEventId: source,
 		TargetChildThreadId: childID, Action: bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE,
 	}); err != nil {
 		t.Fatalf("admit close fence: %v", err)
@@ -116,14 +116,14 @@ func TestPostgreSQLPrepareTaskNotificationParksQueuedCustodyBeforeRuntimeResolut
 		parentID  = "thr_prepare_park_parent"
 		childID   = "thr_prepare_park_child"
 		bindingID = "bind_prepare_park"
-		podUID    = "pod_prepare_park"
+		runtimeID = "runtime_prepare_park"
 		taskID    = "task_prepare_park"
 		inputID   = "task_notification:task_prepare_park"
 	)
 	now := time.Date(2026, 8, 11, 2, 0, 0, 0, time.UTC)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, parentID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, parentID, childID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPIBackgroundTask(t, admin, "default", sessionID, childID, bindingID, taskID, "evt_prepare_park_task")
 	settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", `{"status":"completed","stdout":{"text":"done","truncated":false},"stderr":{"text":"","truncated":false}}`)
 	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_inbox (
@@ -150,7 +150,7 @@ func TestPostgreSQLPrepareTaskNotificationParksQueuedCustodyBeforeRuntimeResolut
 	source := seedBridgeAPIChildLifecycleToolSource(t, admin, sessionID, parentID, "evt_prepare_park_close")
 	apiStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	if _, err := apiStore.AdmitChildInterrupt(context.Background(), &bridgev1.AdmitChildInterruptRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, podUID), SourceToolUseEventId: source,
+		Scope: sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, runtimeID), SourceToolUseEventId: source,
 		TargetChildThreadId: childID, Action: bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE,
 	}); err != nil {
 		t.Fatalf("admit close fence: %v", err)

@@ -10,7 +10,7 @@ import (
 func TestPostgreSQLRuntimeRetirementRecordsTerminalUsageAtomically(t *testing.T) {
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	serving := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
-	fixture := seedRuntimePodLostDeliveryFixture(t, admin, 181, "Write", "idle", false, false, false, false, true)
+	fixture := seedRuntimeLostDeliveryFixture(t, admin, 181, "Write", "idle", false, false, false, false, true)
 	store := runtimeRetirementStore(t, storagetest.OpenRuntimeRoleDBWithTracer(t, serving, nil), nil)
 	if retired, err := retireBoundRuntimes(context.Background(), store); err != nil || retired != 1 {
 		t.Fatalf("the Runtime's retirement = %d, %v; want one Session handed back", retired, err)
@@ -37,7 +37,7 @@ func TestPostgreSQLRuntimeRetirementRecordsTerminalUsageAtomically(t *testing.T)
 	if ends, _, _, _ := ended(); ends != 1 {
 		t.Fatalf("replay changed the request end: %d", ends)
 	}
-	second := seedRuntimePodLostDeliveryFixture(t, admin, 182, "Write", "idle", false, false, false, false, true)
+	second := seedRuntimeLostDeliveryFixture(t, admin, 182, "Write", "idle", false, false, false, false, true)
 	snapshot := func() string {
 		t.Helper()
 		var value string

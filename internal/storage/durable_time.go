@@ -16,10 +16,3 @@ const DurablePrecision = time.Microsecond
 func Now() time.Time {
 	return time.Now().UTC().Truncate(DurablePrecision)
 }
-
-// Durable truncates an externally supplied timestamp to durable precision. Use
-// it when a caller-provided or test-injected time is written to the database and
-// the same value is handed back.
-func Durable(value time.Time) time.Time {
-	return value.UTC().Truncate(DurablePrecision)
-}

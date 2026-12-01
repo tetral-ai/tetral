@@ -50,17 +50,17 @@ func TestPostgreSQLJobRunnerReclaimsRejectedTaskNotificationAndACKsWithoutRuntim
 		sessionID = "sesn_task_rejection_reclaim"
 		threadID  = "thr_task_rejection_reclaim"
 		bindingID = "bind_task_rejection_reclaim"
-		podUID    = "pod_task_rejection_reclaim"
+		runtimeID = "runtime_task_rejection_reclaim"
 		taskID    = "task_rejection_reclaim"
 		inputID   = "task_notification:task_rejection_reclaim"
 	)
 	now := time.Now().UTC()
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPINotifiableBackgroundTask(t, admin, "default", sessionID, threadID, bindingID, taskID, "sevt_task_rejection_reclaim")
 	storedResult := `{"status":"completed","stdout":{"text":"done","truncated":false}}`
 	settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", storedResult)
-	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inputID, bindingID, podUID)
+	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inputID, bindingID, runtimeID)
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueue, err := queue.NewTaskNotificationRuntimeInputEnqueueRequest(workspace.DefaultID, sessionID, threadID, taskID, now)
 	if err != nil {
@@ -75,7 +75,7 @@ func TestPostgreSQLJobRunnerReclaimsRejectedTaskNotificationAndACKsWithoutRuntim
 		t.Fatalf("lease task notification Queue job = %#v/%v", leased, err)
 	}
 	request := &bridgev1.CommitTaskNotificationResultRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), RuntimeInputId: inputID,
+		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID), RuntimeInputId: inputID,
 	}
 	bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	response, err := bridgeStore.CommitTaskNotificationResult(context.Background(), request)
@@ -118,17 +118,17 @@ func TestPostgreSQLTaskNotificationRejectionBeforeAcceptanceFinalizationACKsOwne
 		sessionID = "sesn_task_rejection_acceptance"
 		threadID  = "thr_task_rejection_acceptance"
 		bindingID = "bind_task_rejection_acceptance"
-		podUID    = "pod_task_rejection_acceptance"
+		runtimeID = "runtime_task_rejection_acceptance"
 		taskID    = "task_rejection_acceptance"
 		inputID   = "task_notification:task_rejection_acceptance"
 	)
 	now := time.Now().UTC()
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPINotifiableBackgroundTask(t, admin, "default", sessionID, threadID, bindingID, taskID, "sevt_task_rejection_acceptance")
 	storedResult := `{"status":"completed","stdout":{"text":"done","truncated":false}}`
 	settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", storedResult)
-	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inputID, bindingID, podUID)
+	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inputID, bindingID, runtimeID)
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueue, err := queue.NewTaskNotificationRuntimeInputEnqueueRequest(workspace.DefaultID, sessionID, threadID, taskID, now)
 	if err != nil {
@@ -147,7 +147,7 @@ func TestPostgreSQLTaskNotificationRejectionBeforeAcceptanceFinalizationACKsOwne
 		t.Fatalf("decode task notification Queue job: %v", err)
 	}
 	request := &bridgev1.CommitTaskNotificationResultRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), RuntimeInputId: inputID,
+		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID), RuntimeInputId: inputID,
 	}
 	apiStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	response, err := apiStore.CommitTaskNotificationResult(context.Background(), request)
@@ -156,7 +156,7 @@ func TestPostgreSQLTaskNotificationRejectionBeforeAcceptanceFinalizationACKsOwne
 	}
 	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	attemptedBinding := jobrunner.RuntimeAttemptedBinding{
-		BindingID: bindingID, Generation: 1, TargetRuntimeID: podUID, RuntimeProcessID: "process_" + podUID,
+		BindingID: bindingID, Generation: 1, TargetRuntimeID: runtimeID, RuntimeProcessID: "process_" + runtimeID,
 	}
 	if settled, err := deliveryStore.MarkRuntimeInputAccepted(context.Background(), job, attemptedBinding); err != nil || settled {
 		t.Fatalf("MarkRuntimeInputAccepted after rejection = settled:%t err:%v; want replayed terminal Inbox", settled, err)

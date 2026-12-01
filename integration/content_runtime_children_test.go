@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// These children are the actual Gateway/SDK and RuntimePodApp factories. Their
+// These children are the actual Gateway/SDK and Runtime app factories. Their
 // named controls only pause external provider input or an existing refresh
 // boundary; no business ACK, declaration, settlement or delivery is synthesized.
 type contentGatewayChild struct {

@@ -30,13 +30,13 @@ import (
 func TestPostgreSQLBridgeAPIStoreResolveTransientAttachmentReadsActiveBlobWithScope(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_attachment_resolve", "thr_bridge_attachment_resolve")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_attachment_resolve", "bind_bridge_attachment_resolve", 1, "pod_uid_attachment_resolve")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_attachment_resolve", "bind_bridge_attachment_resolve", 1, "runtime_attachment_resolve")
 
 	blobStore := blob.NewFakeBlobStore()
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.AttachmentBlobStore = blobStore
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC) }
-	scope := sessionfixture.BridgeAPIScope("sesn_bridge_attachment_resolve", "thr_bridge_attachment_resolve", "bind_bridge_attachment_resolve", 1, "pod_uid_attachment_resolve")
+	scope := sessionfixture.BridgeAPIScope("sesn_bridge_attachment_resolve", "thr_bridge_attachment_resolve", "bind_bridge_attachment_resolve", 1, "runtime_attachment_resolve")
 	seedBridgeTransientAttachmentSourceToolForTest(t, admin, scope, "sevt_attachment_resolve")
 	created := createBridgeTransientAttachmentForTest(t, store, scope, "attachment_resolve_write_1", "sevt_attachment_resolve", []byte("image-bytes"))
 
@@ -105,13 +105,13 @@ func TestPostgreSQLBridgeAPIStoreResolveTransientAttachmentReadsActiveBlobWithSc
 func TestPostgreSQLBridgeAPIStoreResolveTransientAttachmentReturnsUnavailableForInactiveRowsWithoutBlobRead(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_attachment_gc_resolve", "thr_bridge_attachment_gc_resolve")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_attachment_gc_resolve", "bind_bridge_attachment_gc_resolve", 1, "pod_uid_attachment_gc_resolve")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_attachment_gc_resolve", "bind_bridge_attachment_gc_resolve", 1, "runtime_attachment_gc_resolve")
 
 	blobStore := &countingGetBlobStore{inner: blob.NewFakeBlobStore()}
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.AttachmentBlobStore = blobStore
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC) }
-	scope := sessionfixture.BridgeAPIScope("sesn_bridge_attachment_gc_resolve", "thr_bridge_attachment_gc_resolve", "bind_bridge_attachment_gc_resolve", 1, "pod_uid_attachment_gc_resolve")
+	scope := sessionfixture.BridgeAPIScope("sesn_bridge_attachment_gc_resolve", "thr_bridge_attachment_gc_resolve", "bind_bridge_attachment_gc_resolve", 1, "runtime_attachment_gc_resolve")
 	seedBridgeTransientAttachmentSourceToolForTest(t, admin, scope, "sevt_attachment_gc_resolve")
 	created := createBridgeTransientAttachmentForTest(t, store, scope, "attachment_gc_resolve", "sevt_attachment_gc_resolve", []byte("image-bytes"))
 
@@ -163,11 +163,11 @@ func TestPostgreSQLBridgeAPIStoreResolveTransientAttachmentReturnsUnavailableFor
 func TestPostgreSQLBridgeAPIStoreResolveTransientAttachmentClassifiesAdapterOutageAndOversizedStoredBlob(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_attachment_taxonomy", "thr_bridge_attachment_taxonomy")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_attachment_taxonomy", "bind_bridge_attachment_taxonomy", 1, "pod_uid_attachment_taxonomy")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_attachment_taxonomy", "bind_bridge_attachment_taxonomy", 1, "runtime_attachment_taxonomy")
 
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC) }
-	scope := sessionfixture.BridgeAPIScope("sesn_bridge_attachment_taxonomy", "thr_bridge_attachment_taxonomy", "bind_bridge_attachment_taxonomy", 1, "pod_uid_attachment_taxonomy")
+	scope := sessionfixture.BridgeAPIScope("sesn_bridge_attachment_taxonomy", "thr_bridge_attachment_taxonomy", "bind_bridge_attachment_taxonomy", 1, "runtime_attachment_taxonomy")
 	request := &bridgev1.ResolveTransientAttachmentRequest{
 		Scope: scope, AttachmentRef: "att_taxonomy",
 	}
@@ -237,7 +237,7 @@ func seedBridgeTransientAttachmentSourceToolForTest(t *testing.T, admin *sql.DB,
 func TestPostgreSQLBridgeAPIStoreAttachmentResolversClassifyStaleScopeAsInvalidArgument(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_attachment_stale_scope", "thr_bridge_attachment_stale_scope")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_attachment_stale_scope", "bind_bridge_attachment_stale_scope", 1, "pod_uid_attachment_stale_scope")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_attachment_stale_scope", "bind_bridge_attachment_stale_scope", 1, "runtime_attachment_stale_scope")
 
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	blobs := &countingGetBlobStore{inner: blob.NewFakeBlobStore()}
@@ -254,13 +254,13 @@ func TestPostgreSQLBridgeAPIStoreAttachmentResolversClassifyStaleScopeAsInvalidA
 	}); err != nil {
 		t.Fatal(err)
 	}
-	valid := sessionfixture.BridgeAPIScope("sesn_bridge_attachment_stale_scope", "thr_bridge_attachment_stale_scope", "bind_bridge_attachment_stale_scope", 1, "pod_uid_attachment_stale_scope")
+	valid := sessionfixture.BridgeAPIScope("sesn_bridge_attachment_stale_scope", "thr_bridge_attachment_stale_scope", "bind_bridge_attachment_stale_scope", 1, "runtime_attachment_stale_scope")
 	response, err := store.ResolveAttachment(t.Context(), &bridgev1.ResolveAttachmentRequest{Scope: valid, AttachmentId: reference.AttachmentID})
 	if err != nil || string(response.GetResolved().GetData()) != "readable image" || blobs.getCalls != 1 {
 		t.Fatalf("valid read: %v %v calls=%d", response, err, blobs.getCalls)
 	}
 	blobs.getCalls = 0
-	scope := sessionfixture.BridgeAPIScope("sesn_bridge_attachment_stale_scope", "thr_bridge_attachment_stale_scope", "bind_bridge_attachment_stale_scope", 2, "pod_uid_attachment_stale_scope")
+	scope := sessionfixture.BridgeAPIScope("sesn_bridge_attachment_stale_scope", "thr_bridge_attachment_stale_scope", "bind_bridge_attachment_stale_scope", 2, "runtime_attachment_stale_scope")
 
 	for name, call := range map[string]func() error{
 		"image store": func() error {
@@ -288,13 +288,13 @@ func TestPostgreSQLBridgeAPIStoreAttachmentResolversClassifyStaleScopeAsInvalidA
 func TestPostgreSQLBridgeAPIStoreReconcileTransientAttachmentsDeletesExpiredAndConsumedAfterStateCommit(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_attachment_gc", "thr_bridge_attachment_gc")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_attachment_gc", "bind_bridge_attachment_gc", 1, "pod_uid_attachment_gc")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_attachment_gc", "bind_bridge_attachment_gc", 1, "runtime_attachment_gc")
 
 	blobStore := blob.NewFakeBlobStore()
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.AttachmentBlobStore = blobStore
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC) }
-	scope := sessionfixture.BridgeAPIScope("sesn_bridge_attachment_gc", "thr_bridge_attachment_gc", "bind_bridge_attachment_gc", 1, "pod_uid_attachment_gc")
+	scope := sessionfixture.BridgeAPIScope("sesn_bridge_attachment_gc", "thr_bridge_attachment_gc", "bind_bridge_attachment_gc", 1, "runtime_attachment_gc")
 	expired := createBridgeTransientAttachmentForTest(t, store, scope, "gc_expired", "sevt_gc_expired", []byte("expired"))
 	consumed := createBridgeTransientAttachmentForTest(t, store, scope, "gc_consumed", "sevt_gc_consumed", []byte("consumed"))
 	fresh := createBridgeTransientAttachmentForTest(t, store, scope, "gc_fresh", "sevt_gc_fresh", []byte("fresh"))
@@ -356,13 +356,13 @@ func TestPostgreSQLBridgeAPIStoreReconcileTransientAttachmentsDeletesExpiredAndC
 func TestPostgreSQLBridgeAPIStoreReconcileTransientAttachmentsRetriesDeleteFailures(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_attachment_gc_retry", "thr_bridge_attachment_gc_retry")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_attachment_gc_retry", "bind_bridge_attachment_gc_retry", 1, "pod_uid_attachment_gc_retry")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_attachment_gc_retry", "bind_bridge_attachment_gc_retry", 1, "runtime_attachment_gc_retry")
 
 	blobStore := blob.NewFakeBlobStore()
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.AttachmentBlobStore = blobStore
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC) }
-	scope := sessionfixture.BridgeAPIScope("sesn_bridge_attachment_gc_retry", "thr_bridge_attachment_gc_retry", "bind_bridge_attachment_gc_retry", 1, "pod_uid_attachment_gc_retry")
+	scope := sessionfixture.BridgeAPIScope("sesn_bridge_attachment_gc_retry", "thr_bridge_attachment_gc_retry", "bind_bridge_attachment_gc_retry", 1, "runtime_attachment_gc_retry")
 	attachment := createBridgeTransientAttachmentForTest(t, store, scope, "gc_retry", "sevt_gc_retry", []byte("retry"))
 	blobStore.SetDeleteHook(func(context.Context, string) error {
 		return errors.New("delete unavailable")
@@ -439,13 +439,13 @@ func (b *joiningGCBlobStore) Delete(ctx context.Context, _ string) error {
 func TestPostgreSQLTransientAttachmentGCStopJoinsBeforePoolClose(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_gc_join", "thr_gc_join")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_gc_join", "bind_gc_join", 1, "pod_gc_join")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_gc_join", "bind_gc_join", 1, "runtime_gc_join")
 	client := dbconnect.NewClientForTesting(runtime)
 	store := NewPostgreSQLBridgeAPIStore(client)
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC) }
 	blocking := &joiningGCBlobStore{BlobStore: blob.NewFakeBlobStore(), entered: make(chan struct{}), canceled: make(chan struct{}), release: make(chan struct{})}
 	store.AttachmentBlobStore = blocking
-	created := createBridgeTransientAttachmentForTest(t, store, sessionfixture.BridgeAPIScope("sesn_gc_join", "thr_gc_join", "bind_gc_join", 1, "pod_gc_join"), "gc_join", "evt_gc_join", []byte("expired"))
+	created := createBridgeTransientAttachmentForTest(t, store, sessionfixture.BridgeAPIScope("sesn_gc_join", "thr_gc_join", "bind_gc_join", 1, "runtime_gc_join"), "gc_join", "evt_gc_join", []byte("expired"))
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_transient_attachments SET expires_at='2026-01-01T11:00:00Z' WHERE workspace_id='default' AND attachment_ref=$1`, created.GetAttachmentRef()); err != nil {
 		t.Fatalf("expire GC fixture: %v", err)
 	}

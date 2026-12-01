@@ -58,7 +58,7 @@ func TestPostgreSQLCompletionMailPersistsDeclaredEnvelopeVerbatim(t *testing.T) 
 		t.Fatalf("completion mail Inbox rows = %d queued = %d; want exactly one queued row", inboxCount, queuedInboxCount)
 	}
 	mainScope := sessionfixture.BridgeAPIScope(completionTestSessionID(suffix), "thr_bridge_child_finish_idle_main_"+suffix,
-		"bind_bridge_child_finish_idle_"+suffix, 1, "pod_uid_child_finish_idle_"+suffix)
+		"bind_bridge_child_finish_idle_"+suffix, 1, "runtime_child_finish_idle_"+suffix)
 	read, err := store.ReadAgentMail(context.Background(), &bridgev1.ReadAgentMailRequest{Scope: mainScope, SourceThreadId: completionTestChildID(suffix)})
 	if err != nil || read.GetFound().GetContent() != wantEnvelope {
 		t.Fatalf("parent ReadAgentMail = %#v/%v; want the envelope verbatim", read, err)
@@ -212,7 +212,7 @@ func TestPostgreSQLCompletionMailNeverLeavesApprovalReviewerThreads(t *testing.T
 		)
 		sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 		sessionfixture.SeedBridgeAPIInternalReviewerThread(t, admin, "default", sessionID, mainID, reviewerID)
-		seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_completion_reviewer_idle", 1, "pod_completion_reviewer_idle")
+		seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_completion_reviewer_idle", 1, "runtime_completion_reviewer_idle")
 		if _, err := admin.ExecContext(context.Background(),
 			`UPDATE sessions SET status='running' WHERE workspace_id='default' AND id=$1`,
 			sessionID,
@@ -227,7 +227,7 @@ func TestPostgreSQLCompletionMailNeverLeavesApprovalReviewerThreads(t *testing.T
 			t.Fatalf("mark reviewer thread running: %v", err)
 		}
 		store := completionMailTestStore(t, runtime)
-		scope := sessionfixture.BridgeAPIScope(sessionID, reviewerID, "bind_completion_reviewer_idle", 1, "pod_completion_reviewer_idle")
+		scope := sessionfixture.BridgeAPIScope(sessionID, reviewerID, "bind_completion_reviewer_idle", 1, "runtime_completion_reviewer_idle")
 		request := &bridgev1.FinishIdleRequest{
 			Scope:      scope,
 			RunId:      "evt_completion_reviewer_running",
@@ -252,9 +252,9 @@ func TestPostgreSQLCompletionMailNeverLeavesApprovalReviewerThreads(t *testing.T
 		)
 		sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 		sessionfixture.SeedBridgeAPIInternalReviewerThread(t, admin, "default", sessionID, mainID, reviewerID)
-		seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_completion_reviewer_terminate", 1, "pod_completion_reviewer_terminate")
+		seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_completion_reviewer_terminate", 1, "runtime_completion_reviewer_terminate")
 		store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-		scope := sessionfixture.BridgeAPIScope(sessionID, reviewerID, "bind_completion_reviewer_terminate", 1, "pod_completion_reviewer_terminate")
+		scope := sessionfixture.BridgeAPIScope(sessionID, reviewerID, "bind_completion_reviewer_terminate", 1, "runtime_completion_reviewer_terminate")
 		seedBridgeAPIOpenDurableTurn(t, admin, scope, "rwrite_completion_reviewer_terminate")
 		const privateToolUseID = "evt_completion_reviewer_private_tool"
 		seedBridgeAPIEvent(t, admin, "default", sessionID, reviewerID, privateToolUseID,

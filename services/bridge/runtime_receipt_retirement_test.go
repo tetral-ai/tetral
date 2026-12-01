@@ -54,10 +54,10 @@ func TestPostgreSQLARetiredRuntimesExecutorReplaysAreStaleAndChangeNoRow(t *test
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	scope, _ := seedAwaitExecutionNotificationFixture(t, store, admin, "retiredreceipts")
-	podUID := scope.GetBinding().GetTargetRuntimeId()
-	mcpScope := sessionfixture.BridgeAPIScope("session_retired_mcp", "thread_retired_mcp", "binding_retired_mcp", 1, podUID)
+	runtimeID := scope.GetBinding().GetTargetRuntimeId()
+	mcpScope := sessionfixture.BridgeAPIScope("session_retired_mcp", "thread_retired_mcp", "binding_retired_mcp", 1, runtimeID)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", mcpScope.SessionId, mcpScope.SessionThreadId)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", mcpScope.SessionId, mcpScope.Binding.BindingId, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", mcpScope.SessionId, mcpScope.Binding.BindingId, 1, runtimeID)
 	mcpTool := writeDurableMCPToolUseForTest(t, store, mcpScope)
 	mcp := processRegistryRPCWithIdentity(t, store, auth.Identity{Role: roletoken.RoleMCPConnector}, nil)
 	claimRequest := &bridgev1.ClaimMcpToolResultRequest{Scope: mcpScope, ToolUseEventId: mcpTool, ClaimId: "claim_retired_mcp"}
@@ -71,9 +71,9 @@ func TestPostgreSQLARetiredRuntimesExecutorReplaysAreStaleAndChangeNoRow(t *test
 	if err != nil || committedMCP.GetCommitted() == nil {
 		t.Fatalf("MCP commit=%v/%v", committedMCP, err)
 	}
-	mcpInflightScope := sessionfixture.BridgeAPIScope("session_retired_mcp_inflight", "thread_retired_mcp_inflight", "binding_retired_mcp_inflight", 1, podUID)
+	mcpInflightScope := sessionfixture.BridgeAPIScope("session_retired_mcp_inflight", "thread_retired_mcp_inflight", "binding_retired_mcp_inflight", 1, runtimeID)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", mcpInflightScope.SessionId, mcpInflightScope.SessionThreadId)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", mcpInflightScope.SessionId, mcpInflightScope.Binding.BindingId, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", mcpInflightScope.SessionId, mcpInflightScope.Binding.BindingId, 1, runtimeID)
 	inflightTool := writeDurableMCPToolUseForTest(t, store, mcpInflightScope)
 	inflightClaim := &bridgev1.ClaimMcpToolResultRequest{Scope: mcpInflightScope, ToolUseEventId: inflightTool, ClaimId: "claim_inflight_retired"}
 	inflightFirst, err := mcp.ClaimMcpToolResult(context.Background(), inflightClaim)
@@ -81,7 +81,7 @@ func TestPostgreSQLARetiredRuntimesExecutorReplaysAreStaleAndChangeNoRow(t *test
 		t.Fatalf("MCP inflight admission=%v/%v", inflightFirst, err)
 	}
 
-	replacement := processRegistryRPC(t, dbconnect.NewClientForTesting(runtime), podUID)
+	replacement := processRegistryRPC(t, dbconnect.NewClientForTesting(runtime), runtimeID)
 	registered, err := replacement.RegisterRuntimeProcess(context.Background(), &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "replacement_retired_receipts", Address: "127.0.0.1:19090", Capacity: 4})
 	if err != nil {
 		t.Fatal(err)

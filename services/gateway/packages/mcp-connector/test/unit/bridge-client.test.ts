@@ -456,7 +456,7 @@ function mcpContext(): McpIdempotencyContext {
     bindingId: "bind_1",
     bindingGeneration: 1,
     runtimeProcessId: "process-test",
-    runtimeId: "pod_1",
+    runtimeId: "runtime_1",
   };
 }
 

@@ -23,14 +23,14 @@ func withHubProcesses(t *testing.T) machineToolsOption {
 	return func(f *machineTools) { f.hubBinary = binary }
 }
 
-func hubCommandEnvironment(addresses []string, principalPublicKey, pod string) map[string]string {
+func hubCommandEnvironment(addresses []string, principalPublicKey, replica string) map[string]string {
 	env := map[string]string{
 		"TETRAL_COMPUTER_HUB_HTTP_ADDR":                 addresses[0],
 		"TETRAL_COMPUTER_HUB_METRICS_ADDR":              addresses[1],
 		"TETRAL_HTTP_TRANSPORT":                         "plaintext",
 		"TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64": principalPublicKey,
 		"TETRAL_COMPUTER_HUB_PAGE_TOKEN_KEY":            hex.EncodeToString(make([]byte, 32)),
-		"TETRAL_COMPUTER_HUB_REPLICA":                   pod,
+		"TETRAL_COMPUTER_HUB_REPLICA":                   replica,
 		"TETRAL_COMPUTER_HUB_SERVER_URL":                "https://api.tetral.test",
 		"TETRAL_COMPUTER_HUB_STREAM_DRAIN_WINDOW":       "1s",
 	}
@@ -38,11 +38,11 @@ func hubCommandEnvironment(addresses []string, principalPublicKey, pod string) m
 	return env
 }
 
-func (f *machineTools) startHubProcess(pod string) string {
+func (f *machineTools) startHubProcess(replica string) string {
 	f.t.Helper()
 	addresses, release := publicReserveAddresses(f.t.(*testing.T), 2)
 	release()
-	env := hubCommandEnvironment(addresses, f.signer.PublicKeyBase64(), pod)
+	env := hubCommandEnvironment(addresses, f.signer.PublicKeyBase64(), replica)
 	maps.Copy(env, map[string]string{
 		"TETRAL_DATABASE_URL":             storagetest.RuntimeDatabaseURL(f.t, f.hubPool),
 		"TETRAL_DATABASE_TLS_CA_PATH":     filepath.Join(os.Getenv(envIsolatedTLSPGCerts), "ca.pem"),
@@ -50,14 +50,14 @@ func (f *machineTools) startHubProcess(pod string) string {
 		"TETRAL_DEPLOYMENT_ENVIRONMENT":   "test",
 		"TETRAL_SERVICE_VERSION":          "process-fixture",
 	})
-	process := startCommand(f.t, pod, f.hubBinary, env)
+	process := startCommand(f.t, replica, f.hubBinary, env)
 	f.hubProcesses = append(f.hubProcesses, process)
 	url := "http://" + addresses[0]
 	process.ready(f.t, url+"/ready")
 	return url
 }
 
-func TestComputerHubProcessesKeepAConnectionThroughAKilledPod(t *testing.T) {
+func TestComputerHubProcessesKeepAConnectionThroughAKilledReplica(t *testing.T) {
 	isolatedTLSPostgreSQLRoot(t, "computer_hub_process_assertion=resumed_after_kill", isolatedTLSRootBudget, func(t *testing.T) {
 		f := newMachineTools(t, withHubProcesses(t))
 		on := func(hub int, cli *enginetest.CLI) *enginetest.CLI {

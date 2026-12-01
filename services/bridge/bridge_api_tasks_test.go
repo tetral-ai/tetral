@@ -104,15 +104,15 @@ func TestCanonicalTaskNotificationPayloadFitsRuntimeRail(t *testing.T) {
 func TestPostgreSQLBridgeAPIStoreCommitTaskNotificationProjectsRuntimeNotification(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_task_notify", "thr_bridge_task_notify")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_task_notify", "bind_bridge_task_notify", 1, "pod_uid_task_notify")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_task_notify", "bind_bridge_task_notify", 1, "runtime_task_notify")
 	seedBridgeAPINotifiableBackgroundTask(t, admin, "default", "sesn_bridge_task_notify", "thr_bridge_task_notify", "bind_bridge_task_notify", "task_bridge_notify", "sevt_tool_notify")
 	storedResultJSON := `{"task_id":"task_bridge_notify","source_tool_use_event_id":"sevt_tool_notify","status":"expired","stdout":{"text":"","truncated":false},"stderr":{"text":"","truncated":false},"exit_code":null}`
 	settleBridgeAPIBackgroundTask(t, admin, "sesn_bridge_task_notify", "task_bridge_notify", "expired", storedResultJSON)
-	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", "sesn_bridge_task_notify", "thr_bridge_task_notify", "task_notification:task_bridge_notify", "bind_bridge_task_notify", "pod_uid_task_notify")
+	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", "sesn_bridge_task_notify", "thr_bridge_task_notify", "task_notification:task_bridge_notify", "bind_bridge_task_notify", "runtime_task_notify")
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC) }
 	request := &bridgev1.CommitTaskNotificationResultRequest{
-		Scope:          sessionfixture.BridgeAPIScope("sesn_bridge_task_notify", "thr_bridge_task_notify", "bind_bridge_task_notify", 1, "pod_uid_task_notify"),
+		Scope:          sessionfixture.BridgeAPIScope("sesn_bridge_task_notify", "thr_bridge_task_notify", "bind_bridge_task_notify", 1, "runtime_task_notify"),
 		RuntimeInputId: "task_notification:task_bridge_notify",
 	}
 	response, err := store.CommitTaskNotificationResult(context.Background(), request)
@@ -230,7 +230,7 @@ func TestPostgreSQLBridgeAPIStoreReadsATaskSourceFromItsCallRowAndNotItsEvent(t 
 		sessionID = "sesn_task_invalid_source"
 		threadID  = "thr_task_invalid_source"
 		bindingID = "bind_task_invalid_source"
-		podUID    = "pod_task_invalid_source"
+		runtimeID = "runtime_task_invalid_source"
 		taskID    = "task_invalid_source"
 		inputID   = "task_notification:task_invalid_source"
 		sourceID  = "sevt_task_invalid_source"
@@ -239,15 +239,15 @@ func TestPostgreSQLBridgeAPIStoreReadsATaskSourceFromItsCallRowAndNotItsEvent(t 
 		t.Helper()
 		runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 		sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-		seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+		seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 		seedBridgeAPINotifiableBackgroundTask(t, admin, "default", sessionID, threadID, bindingID, taskID, sourceID)
 		if _, err := admin.ExecContext(context.Background(), change, sessionID, sourceID); err != nil {
 			t.Fatalf("change the task's source: %v", err)
 		}
 		settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", `{"status":"completed","stdout":{"text":"done","truncated":false},"stderr":{"text":"","truncated":false}}`)
-		sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inputID, bindingID, podUID)
+		sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inputID, bindingID, runtimeID)
 		return NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime)).CommitTaskNotificationResult(context.Background(), &bridgev1.CommitTaskNotificationResultRequest{
-			Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), RuntimeInputId: inputID,
+			Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID), RuntimeInputId: inputID,
 		})
 	}
 	t.Run("the source event overwritten", func(t *testing.T) {
@@ -270,19 +270,19 @@ func TestPostgreSQLBridgeAPIStoreCommitTaskNotificationRequiresSettlementFences(
 			sessionID = "sesn_bridge_task_identity_fence"
 			threadID  = "thr_bridge_task_identity_fence"
 			bindingID = "bind_bridge_task_identity_fence"
-			podUID    = "pod_uid_task_identity_fence"
+			runtimeID = "runtime_task_identity_fence"
 			inboxID   = "task_notification:task_identity_inbox"
 			taskID    = "task_identity_other"
 		)
 		sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-		seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+		seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 		seedBridgeAPINotifiableBackgroundTask(t, admin, "default", sessionID, threadID, bindingID, taskID, "sevt_tool_identity_fence")
 		storedResult := `{"status":"completed","stdout":{"text":"done","truncated":false},"stderr":{"text":"","truncated":false}}`
 		settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", storedResult)
-		sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inboxID, bindingID, podUID)
+		sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inboxID, bindingID, runtimeID)
 		store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 		response, err := store.CommitTaskNotificationResult(context.Background(), sessionfixture.BridgeTaskNotificationRequestForTest(
-			t, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), inboxID,
+			t, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID), inboxID,
 		))
 		if status.Code(err) != codes.FailedPrecondition {
 			t.Fatalf("CommitTaskNotificationResult mismatched identities = %#v/%v; want FailedPrecondition", response, err)
@@ -310,7 +310,7 @@ func TestPostgreSQLBridgeAPIStoreCommitTaskNotificationRequiresSettlementFences(
 				inboxStatus, terminalEventID.Valid, notificationEvents, notificationMessages, operations)
 		}
 		replay, err := store.CommitTaskNotificationResult(context.Background(), sessionfixture.BridgeTaskNotificationRequestForTest(
-			t, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), inboxID,
+			t, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID), inboxID,
 		))
 		if status.Code(err) != codes.FailedPrecondition {
 			t.Fatalf("CommitTaskNotificationResult identity mismatch replay = %#v/%v; want FailedPrecondition", replay, err)
@@ -324,15 +324,15 @@ func TestPostgreSQLBridgeAPIStoreCommitTaskNotificationRequiresSettlementFences(
 				sessionID = "sesn_bridge_task_invalid_result"
 				threadID  = "thr_bridge_task_invalid_result"
 				bindingID = "bind_bridge_task_invalid_result"
-				podUID    = "pod_uid_task_invalid_result"
+				runtimeID = "runtime_task_invalid_result"
 				taskID    = "task_invalid_result"
 				inboxID   = "task_notification:task_invalid_result"
 			)
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 			seedBridgeAPINotifiableBackgroundTask(t, admin, "default", sessionID, threadID, bindingID, taskID, "sevt_tool_invalid_result")
 			settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", `{"status":"completed"}`)
-			sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inboxID, bindingID, podUID)
+			sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inboxID, bindingID, runtimeID)
 			if claimed {
 				if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_inbox SET run_id='sevt_run_invalid_result'
 					WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$2`, sessionID, inboxID); err != nil {
@@ -345,7 +345,7 @@ func TestPostgreSQLBridgeAPIStoreCommitTaskNotificationRequiresSettlementFences(
 			}
 			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 			response, err := store.CommitTaskNotificationResult(context.Background(), &bridgev1.CommitTaskNotificationResultRequest{
-				Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), RuntimeInputId: inboxID,
+				Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID), RuntimeInputId: inboxID,
 			})
 			var inboxStatus string
 			var runID sql.NullString
@@ -370,22 +370,22 @@ func TestPostgreSQLBridgeAPIStoreCommitTaskNotificationRequiresSettlementFences(
 		}
 	})
 
-	t.Run("runtime inbox target pod mismatch is not deliverable", func(t *testing.T) {
+	t.Run("runtime inbox target runtime mismatch is not deliverable", func(t *testing.T) {
 		runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 		sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_task_inbox_fence", "thr_bridge_task_inbox_fence")
-		seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_task_inbox_fence", "bind_bridge_task_inbox_fence", 1, "pod_uid_task_inbox_fence")
+		seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_task_inbox_fence", "bind_bridge_task_inbox_fence", 1, "runtime_task_inbox_fence")
 		seedBridgeAPINotifiableBackgroundTask(t, admin, "default", "sesn_bridge_task_inbox_fence", "thr_bridge_task_inbox_fence", "bind_bridge_task_inbox_fence", "task_inbox_fence", "sevt_tool_inbox")
 		settleBridgeAPIBackgroundTask(t, admin, "sesn_bridge_task_inbox_fence", "task_inbox_fence", "completed", `{"status":"completed","stdout":{"text":"done","truncated":false},"stderr":{"text":"","truncated":false}}`)
-		sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", "sesn_bridge_task_inbox_fence", "thr_bridge_task_inbox_fence", "task_notification:task_inbox_fence", "bind_bridge_task_inbox_fence", "pod_uid_other")
+		sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", "sesn_bridge_task_inbox_fence", "thr_bridge_task_inbox_fence", "task_notification:task_inbox_fence", "bind_bridge_task_inbox_fence", "runtime_other")
 
 		store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 		_, err := store.CommitTaskNotificationResult(context.Background(), sessionfixture.BridgeTaskNotificationRequestForTest(
 			t,
-			sessionfixture.BridgeAPIScope("sesn_bridge_task_inbox_fence", "thr_bridge_task_inbox_fence", "bind_bridge_task_inbox_fence", 1, "pod_uid_task_inbox_fence"),
+			sessionfixture.BridgeAPIScope("sesn_bridge_task_inbox_fence", "thr_bridge_task_inbox_fence", "bind_bridge_task_inbox_fence", 1, "runtime_task_inbox_fence"),
 			"task_notification:task_inbox_fence",
 		))
 		if status.Code(err) != codes.FailedPrecondition {
-			t.Fatalf("inbox pod mismatch err = %v; want FailedPrecondition", err)
+			t.Fatalf("inbox runtime mismatch err = %v; want FailedPrecondition", err)
 		}
 	})
 }
@@ -396,20 +396,20 @@ func TestPostgreSQLBridgeAPIStoreTaskNotificationRejectsEveryRuntimeScopeMismatc
 		sessionID = "sesn_task_scope_fence"
 		threadID  = "thr_task_scope_fence"
 		bindingID = "bind_task_scope_fence"
-		podUID    = "pod_task_scope_fence"
+		runtimeID = "runtime_task_scope_fence"
 		taskID    = "task_scope_fence"
 		inputID   = "task_notification:task_scope_fence"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPINotifiableBackgroundTask(t, admin, "default", sessionID, threadID, bindingID, taskID, "sevt_task_scope_fence")
 	storedResult := `{"status":"completed","stdout":{"text":"done","truncated":false},"stderr":{"text":"","truncated":false}}`
 	settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", storedResult)
-	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inputID, bindingID, podUID)
-	valid := sessionfixture.BridgeTaskNotificationRequestForTest(t, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), inputID)
+	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inputID, bindingID, runtimeID)
+	valid := sessionfixture.BridgeTaskNotificationRequestForTest(t, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID), inputID)
 	wrongCaller := internalgrpcauth.ContextWithIdentity(context.Background(), internalgrpcauth.Identity{
 		Role:      roletoken.RoleRuntime,
-		RuntimeID: "pod_task_scope_other",
+		RuntimeID: "runtime_task_scope_other",
 	})
 	tests := []struct {
 		name   string
@@ -466,14 +466,14 @@ func TestPostgreSQLCommitTaskNotificationParkedReceiptLeavesQueueCustodyToJobRun
 		parentID  = "thr_task_deferred_parent"
 		childID   = "thr_task_deferred_child"
 		bindingID = "bind_task_deferred"
-		podUID    = "pod_task_deferred"
+		runtimeID = "runtime_task_deferred"
 		taskID    = "task_deferred_receipt"
 		inputID   = "task_notification:task_deferred_receipt"
 	)
 	now := time.Date(2026, 8, 11, 8, 0, 0, 0, time.UTC)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, parentID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, parentID, childID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPINotifiableBackgroundTask(t, admin, "default", sessionID, childID, bindingID, taskID, "evt_task_deferred_source")
 	resultJSON := `{"task_id":"task_deferred_receipt","source_tool_use_event_id":"evt_task_deferred_source","status":"completed","stdout":{"text":"done","truncated":false},"stderr":{"text":"","truncated":false}}`
 	settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", resultJSON)
@@ -486,7 +486,7 @@ func TestPostgreSQLCommitTaskNotificationParkedReceiptLeavesQueueCustodyToJobRun
 	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_inbox (
 		workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,status,
 		binding_id,binding_generation,target_runtime_id,created_at,updated_at
-	) VALUES ('default',$1,$2,$3,'task_notification','[]','parked',$4,1,$5,$6,$6)`, sessionID, childID, inputID, bindingID, podUID, now); err != nil {
+	) VALUES ('default',$1,$2,$3,'task_notification','[]','parked',$4,1,$5,$6,$6)`, sessionID, childID, inputID, bindingID, runtimeID, now); err != nil {
 		t.Fatalf("seed parked notification after close admission: %v", err)
 	}
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
@@ -500,7 +500,7 @@ func TestPostgreSQLCommitTaskNotificationParkedReceiptLeavesQueueCustodyToJobRun
 	}
 
 	response, err := store.CommitTaskNotificationResult(context.Background(), &bridgev1.CommitTaskNotificationResultRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, childID, bindingID, 1, podUID), RuntimeInputId: inputID,
+		Scope: sessionfixture.BridgeAPIScope(sessionID, childID, bindingID, 1, runtimeID), RuntimeInputId: inputID,
 	})
 	if err != nil {
 		t.Fatalf("commit deferred task notification: %v", err)

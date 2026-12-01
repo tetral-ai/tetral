@@ -25,7 +25,7 @@ func TestWriteEventRejectionWithoutOptionalDeltaEmitsBoundedPhaseReason(t *testi
 	store := &PostgreSQLBridgeAPIStore{Logger: workloadtest.Logger(t, &output, ServiceNameBridgeAPI, "")}
 	operationID := strings.Repeat("x", 129)
 	_, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
-		Scope:          sessionfixture.BridgeAPIScope("sesn_write_event_diagnostic", "thr_write_event_diagnostic", "bind_write_event_diagnostic", 1, "pod_write_event_diagnostic"),
+		Scope:          sessionfixture.BridgeAPIScope("sesn_write_event_diagnostic", "thr_write_event_diagnostic", "bind_write_event_diagnostic", 1, "runtime_write_event_diagnostic"),
 		RuntimeWriteId: operationID,
 	})
 	if status.Code(err) != codes.InvalidArgument {
@@ -45,7 +45,7 @@ func TestWriteEventRejectionWithoutOptionalDeltaEmitsBoundedPhaseReason(t *testi
 }
 
 func TestRuntimeDeclarationRejectionKindNamesWhatWasRejected(t *testing.T) {
-	scope := sessionfixture.BridgeAPIScope("sesn_rejection_kind", "thr_rejection_kind", "bind_rejection_kind", 1, "pod_rejection_kind")
+	scope := sessionfixture.BridgeAPIScope("sesn_rejection_kind", "thr_rejection_kind", "bind_rejection_kind", 1, "runtime_rejection_kind")
 	for _, test := range []struct {
 		name  string
 		write func(*PostgreSQLBridgeAPIStore) error
@@ -117,11 +117,11 @@ func TestPostgreSQLReviewerOutcomeWritesCommitDuringUnrelatedThreadInterrupt(t *
 		parentID   = "thr_reviewer_outcome_barrier_parent"
 		reviewerID = "thr_reviewer_outcome_barrier_reviewer"
 		bindingID  = "bind_reviewer_outcome_barrier"
-		podUID     = "pod_reviewer_outcome_barrier"
+		runtimeID  = "runtime_reviewer_outcome_barrier"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, parentID)
 	sessionfixture.SeedBridgeAPIInternalReviewerThread(t, admin, "default", sessionID, parentID, reviewerID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_inbox (
 		workspace_id, session_id, session_thread_id, runtime_input_id, input_kind,
 		event_ids_json, sequence_from, sequence_to, status, created_at, updated_at
@@ -134,7 +134,7 @@ func TestPostgreSQLReviewerOutcomeWritesCommitDuringUnrelatedThreadInterrupt(t *
 	for _, eventType := range []string{"approval_review.decision", "approval_review.failure"} {
 		writeID := "rwrite_reviewer_outcome_barrier_" + strings.TrimPrefix(eventType, "approval_review.")
 		response, err := server.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
-			Scope: sessionfixture.BridgeAPIScope(sessionID, reviewerID, bindingID, 1, podUID), RuntimeWriteId: writeID,
+			Scope: sessionfixture.BridgeAPIScope(sessionID, reviewerID, bindingID, 1, runtimeID), RuntimeWriteId: writeID,
 			ModelRequestId: "mreq_reviewer_outcome_barrier", EventType: eventType, PayloadJson: `{"type":"` + eventType + `"}`,
 		})
 		if err != nil || response.GetCommitted() == nil {
@@ -159,12 +159,12 @@ func TestWriteEventReturnsOperationSpecificDurableFacts(t *testing.T) {
 		sessionID = "sesn_write_event_facts"
 		threadID  = "sthr_write_event_facts"
 		bindingID = "bind_write_event_facts"
-		podUID    = "pod_write_event_facts"
+		runtimeID = "runtime_write_event_facts"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 
 	startRequest := &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_start", ModelRequestId: "mreq_facts",
@@ -225,14 +225,14 @@ func TestWriteEventAcceptsRuntimeSelectedRequestContextBoundary(t *testing.T) {
 		sessionID = "sesn_request_context_boundary"
 		threadID  = "thr_request_context_boundary"
 		bindingID = "bind_request_context_boundary"
-		podUID    = "pod_request_context_boundary"
+		runtimeID = "runtime_request_context_boundary"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	sessionfixture.SeedMessageForTest(t, admin, "default", sessionID, threadID, "msg_request_context_boundary_1", 1, "user", `{"type":"text","text":"retained"}`)
 	sessionfixture.SeedMessageForTest(t, admin, "default", sessionID, threadID, "msg_request_context_boundary_2", 2, "assistant", `{"type":"text","text":"failed partial"}`)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	beyondHistory := int64(3)
 	rejected, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_request_context_boundary_future", ModelRequestId: "mreq_request_context_boundary_future",
@@ -261,14 +261,14 @@ func TestPostgreSQLWriteEventUsesOneOperationNamespaceWithoutChangingChildLoweri
 		mainID    = "thr_write_event_namespace_main"
 		childID   = "thr_write_event_namespace_child"
 		bindingID = "bind_write_event_namespace"
-		podUID    = "pod_write_event_namespace"
+		runtimeID = "runtime_write_event_namespace"
 		writeID   = "rwrite_write_event_namespace"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainID, childID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
-	scope := sessionfixture.BridgeAPIScope(sessionID, childID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, childID, bindingID, 1, runtimeID)
 	request := &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: writeID, EventType: "session.status_running",
 		PayloadJson: `{"type":"session.status_running"}`,
@@ -322,7 +322,7 @@ func TestPostgreSQLWriteEventUsesOneOperationNamespaceWithoutChangingChildLoweri
 func TestWriteEventRejectsContextOnNonMemberEvent(t *testing.T) {
 	store := NewPostgreSQLBridgeAPIStore(nil)
 	_, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
-		Scope: sessionfixture.BridgeAPIScope("sesn", "sthr", "bind", 1, "pod"), RuntimeWriteId: "rwrite", EventType: "session.status_running", PayloadJson: `{}`,
+		Scope: sessionfixture.BridgeAPIScope("sesn", "sthr", "bind", 1, "runtime"), RuntimeWriteId: "rwrite", EventType: "session.status_running", PayloadJson: `{}`,
 		AssistantContextDelta: &bridgev1.RuntimeContextDelta{Parts: []*bridgev1.RuntimeContextPart{{Content: &bridgev1.RuntimeContextPart_Text{Text: &bridgev1.RuntimeContextText{Text: "invalid"}}}}},
 	})
 	if status.Code(err) != codes.InvalidArgument {
@@ -336,12 +336,12 @@ func TestWriteEventRejectsSecondOpenRequest(t *testing.T) {
 		sessionID = "sesn_second_open_request"
 		threadID  = "thr_second_open_request"
 		bindingID = "bind_second_open_request"
-		podUID    = "pod_second_open_request"
+		runtimeID = "runtime_second_open_request"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_open_request_one", "mreq_open_request_one", runtimecontrol.RequestKindAgentProviderRequest, 0)
 
 	_, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
@@ -367,13 +367,13 @@ func TestWriteEventRejectsHistoricalModelToolCallIDReuse(t *testing.T) {
 		sessionID       = "sesn_historical_tool_call_id"
 		threadID        = "thr_historical_tool_call_id"
 		bindingID       = "bind_historical_tool_call_id"
-		podUID          = "pod_historical_tool_call_id"
+		runtimeID       = "runtime_historical_tool_call_id"
 		modelToolCallID = "call_history_global"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_history_first_start", "mreq_history_first", runtimecontrol.RequestKindAgentProviderRequest, 0)
 	first, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_history_first_tool", ModelRequestId: "mreq_history_first",

@@ -26,19 +26,19 @@ func TestAReloadAfterATaskNotificationsCommitInAnOpenRunNamesTheRun(t *testing.T
 	stream.acked(terminalReport, "report_terminal")
 
 	input := queue.FormatTaskNotificationRuntimeInputID(task)
-	runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	runtimeSender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
 	runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(queue.NewPostgreSQLStore(f.owner), nil),
-		Deliverer: jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(f.workloads)), Sender: runtimePod},
+		Deliverer: jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(f.workloads)), Sender: runtimeSender},
 		Config:    jobrunner.JobRunnerConfig{LeaseOwner: "task-notification-reload", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 	if active, err := acquireAndJoinJobRunnerActive(f.ctx, runner); err != nil || !active {
 		t.Fatalf("deliver the notification = active %t, %v", active, err)
 	}
-	if len(runtimePod.requests) != 1 {
-		t.Fatalf("Runtime requests = %#v; want one", runtimePod.requests)
+	if len(runtimeSender.requests) != 1 {
+		t.Fatalf("Runtime requests = %#v; want one", runtimeSender.requests)
 	}
-	accepted, ok := runtimePod.requests[0].(*agentruntimev1.AcceptTaskNotificationRequest)
+	accepted, ok := runtimeSender.requests[0].(*agentruntimev1.AcceptTaskNotificationRequest)
 	if !ok || accepted.GetRuntimeInputId() != input {
-		t.Fatalf("Runtime request = %#v; want the task notification", runtimePod.requests[0])
+		t.Fatalf("Runtime request = %#v; want the task notification", runtimeSender.requests[0])
 	}
 	committed, err := f.runtime.Bridge.CommitTaskNotificationResult(f.ctx, &bridgev1.CommitTaskNotificationResultRequest{RuntimeInputId: input, Scope: s.scope})
 	if err != nil || committed.GetCommitted() == nil {

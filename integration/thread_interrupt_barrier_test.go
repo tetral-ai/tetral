@@ -24,13 +24,13 @@ func TestPostgreSQLThreadInterruptBarrierRejectsLateMessageCommit(t *testing.T) 
 		sessionID   = "sesn_interrupt_barrier_message"
 		threadID    = "thr_interrupt_barrier_message"
 		bindingID   = "bind_interrupt_barrier_message"
-		podUID      = "pod_interrupt_barrier_message"
+		runtimeID   = "runtime_interrupt_barrier_message"
 		messageID   = "rin_interrupt_barrier_message"
 		interruptID = "rin_interrupt_barrier_control"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	seedBridgeAPIRuntimeInput(t, admin, "default", sessionID, threadID, messageID, bindingID, podUID, "evt_interrupt_barrier_message")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
+	seedBridgeAPIRuntimeInput(t, admin, "default", sessionID, threadID, messageID, bindingID, runtimeID, "evt_interrupt_barrier_message")
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "evt_interrupt_barrier_control", 2, "user.interrupt", `{}`)
 	seedRuntimeInboxBirthForJob(t, admin, jobrunner.RuntimeJob{
 		WorkspaceID: "default", SessionID: sessionID, SessionThreadID: threadID,
@@ -41,7 +41,7 @@ func TestPostgreSQLThreadInterruptBarrierRejectsLateMessageCommit(t *testing.T) 
 
 	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	response, err := store.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), RuntimeInputId: messageID,
+		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID), RuntimeInputId: messageID,
 	})
 	if err != nil || response.GetBarrierStale() == nil {
 		t.Fatalf("late CommitInputs = %#v/%v; want barrier stale", response, err)
@@ -62,12 +62,12 @@ func TestPostgreSQLThreadInterruptBarrierAdmitsARequestStartBeforeItsCommit(t *t
 		sessionID      = "sesn_interrupt_barrier_lifecycle"
 		threadID       = "thr_interrupt_barrier_lifecycle"
 		bindingID      = "bind_interrupt_barrier_lifecycle"
-		podUID         = "pod_interrupt_barrier_lifecycle"
+		runtimeID      = "runtime_interrupt_barrier_lifecycle"
 		interruptID    = "rin_interrupt_barrier_lifecycle"
 		interruptEvent = "evt_interrupt_barrier_lifecycle"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, interruptEvent, 1, "user.interrupt", `{}`)
 	seedRuntimeInboxBirthForJob(t, admin, jobrunner.RuntimeJob{
 		WorkspaceID: "default", SessionID: sessionID, SessionThreadID: threadID,
@@ -75,7 +75,7 @@ func TestPostgreSQLThreadInterruptBarrierAdmitsARequestStartBeforeItsCommit(t *t
 		EventIDs: []string{interruptEvent}, SequenceFrom: 1, SequenceTo: 1,
 	})
 	seedActiveInterruptQueueCustody(t, runtime, sessionID, threadID, interruptID, interruptEvent, 1)
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 
 	started, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
@@ -103,10 +103,10 @@ func TestPostgreSQLColdLoadRemainsAvailableWhileInterruptBarrierIsActive(t *test
 		sessionID = "sesn_interrupt_barrier_cold_load"
 		threadID  = "thr_interrupt_barrier_cold_load"
 		bindingID = "bind_interrupt_barrier_cold_load"
-		podUID    = "pod_interrupt_barrier_cold_load"
+		runtimeID = "runtime_interrupt_barrier_cold_load"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "evt_interrupt_barrier_cold_message", 1, "user.message", `{"content":[{"type":"text","text":"durable before interrupt"}]}`)
 	seedBridgeAPIProjectedUserMessage(t, admin, sessionID, threadID, "msg_interrupt_barrier_cold", "evt_interrupt_barrier_cold_message", 1)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "evt_interrupt_barrier_cold_control", 2, "user.interrupt", `{}`)
@@ -119,7 +119,7 @@ func TestPostgreSQLColdLoadRemainsAvailableWhileInterruptBarrierIsActive(t *test
 	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.RuntimeBindingTokenHMACKey = []byte("interrupt-barrier-cold-load-key")
 	response, err := store.LoadContext(context.Background(), &bridgev1.LoadContextRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID),
+		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID),
 	})
 	if err != nil || response.GetRuntimeBindingToken() == "" || len(response.GetEntries()) != 1 || response.GetEntries()[0].GetSequence() != 1 ||
 		len(response.GetInputs()) != 1 || response.GetInputs()[0].GetRuntimeInputId() != "rin_interrupt_barrier_cold_control" {

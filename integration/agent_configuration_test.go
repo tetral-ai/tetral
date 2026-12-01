@@ -350,8 +350,8 @@ func (c *configDelivery) queryString(t *testing.T, query string, args ...any) st
 
 func newConfigDelivery(t *testing.T, admin *sql.DB, workloads *sql.DB) *configDelivery {
 	t.Helper()
-	const podUID = "pod_uid_config_copy"
-	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil)), podUID)
+	const runtimeID = "runtime_config_copy"
+	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil)), runtimeID)
 	client := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil))
 	runner := jobrunner.NewJobRunnerRuntimeDeliveryStore(client, nil, jobrunner.JobRunnerConfig{})
 	return &configDelivery{admin: admin, queue: queue.NewPostgreSQLStore(client), runner: runner}

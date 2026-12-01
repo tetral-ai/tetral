@@ -70,12 +70,12 @@ func TestQueueServiceLocalBufGenerationFreshness(t *testing.T) {
 	assertGeneratedOutputClean(t, root, "services/queue/gen")
 }
 
-func TestRuntimePodServiceLocalBufGenerationFreshness(t *testing.T) {
+func TestRuntimeServiceLocalBufGenerationFreshness(t *testing.T) {
 	root := finalArchitectureEngineRoot(t)
 	cmd := exec.Command("buf", "generate", "--template", "services/agent-runtime/buf.gen.yaml") //nolint:gosec // repository-local generation command.
 	cmd.Dir = root
 	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("runtime pod buf generate failed: %v\n%s", err, output)
+		t.Fatalf("runtime buf generate failed: %v\n%s", err, output)
 	}
 	assertGeneratedOutputClean(t, root, "services/agent-runtime/gen", "services/agent-runtime/crates/protocol/src/agent_runtime", "services/agent-runtime/crates/grpc/src/agent_runtime")
 }

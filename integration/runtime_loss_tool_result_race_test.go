@@ -13,7 +13,7 @@ import (
 func TestPostgreSQLSeparatePoolsRuntimeLossToolResultRace(t *testing.T) {
 	for _, first := range []string{"settlement", "recovery"} {
 		t.Run(first+"_first", func(t *testing.T) {
-			f := newSeparatePools(t, "pod_loss_result_"+first, false)
+			f := newSeparatePools(t, "runtime_loss_result_"+first, false)
 			scope := f.declare(t)
 			separatedActiveFence(t, f, scope)
 			seedBridgeAPIOpenDurableTurn(t, f.admin, scope, "evt_race_run_"+first)
@@ -40,7 +40,7 @@ func TestPostgreSQLSeparatePoolsRuntimeLossToolResultRace(t *testing.T) {
 				return nil
 			}
 			recover := func(ctx context.Context) error {
-				count, err := repairRuntimePodLoss(ctx, f.runner, scope.GetBinding().GetTargetRuntimeId())
+				count, err := repairRuntimeLoss(ctx, f.runner, scope.GetBinding().GetTargetRuntimeId())
 				results <- outcome{owner: "recovery", repaired: count, err: err}
 				return nil
 			}

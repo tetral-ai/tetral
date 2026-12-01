@@ -165,12 +165,12 @@ func newPublicProjectionFixture(t *testing.T, options publicProjectionOptions) *
 		t.Fatal("the developer's provision lacked Session")
 	}
 	h.session = result.Session.ID
-	binding, pod := id.New("bind_"), id.New("pod_")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", h.session, binding, 1, pod)
-	f.scope = sessionfixture.BridgeAPIScope(h.session, h.thread(t), binding, 1, pod)
+	binding, runtime := id.New("bind_"), id.New("runtime_")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", h.session, binding, 1, runtime)
+	f.scope = sessionfixture.BridgeAPIScope(h.session, h.thread(t), binding, 1, runtime)
 	store := bridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, pools, nil)))
 	store.RuntimeBindingTokenHMACKey = []byte("projection-test-binding-hmac-key-32")
-	endpoint := serveContentBridge(t, store, map[string]string{"projection-runtime-token": pod}, func(_ context.Context, method string, response any) error {
+	endpoint := serveContentBridge(t, store, map[string]string{"projection-runtime-token": runtime}, func(_ context.Context, method string, response any) error {
 		if method == bridgev1.AgentRuntimeBridgeService_WriteRequestEnd_FullMethodName && f.lostEnd.CompareAndSwap(true, false) {
 			if ended, ok := response.(*bridgev1.WriteRequestEndResponse); ok && ended.GetCommitted() != nil {
 				return status.Error(codes.Unavailable, "controlled response loss after actual commit")

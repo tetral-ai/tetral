@@ -12,7 +12,7 @@ import (
 func TestEngineCargoCommandsRunWithTheLockedLockfile(t *testing.T) {
 	root := finalArchitectureEngineRoot(t)
 	var files []string
-	for _, pattern := range []string{"Makefile", "scripts/*.sh", ".github/workflows/*.yml", ".github/actions/*/action.yml", "services/agent-runtime/Dockerfile", "internal/testinfra/*.go"} {
+	for _, pattern := range []string{"Makefile", "scripts/*.sh", ".github/workflows/*.yml", ".github/actions/*/action.yml", "internal/testinfra/*.go"} {
 		matches, err := filepath.Glob(filepath.Join(root, pattern))
 		if err != nil {
 			t.Fatal(err)

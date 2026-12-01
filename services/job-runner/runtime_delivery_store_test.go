@@ -141,7 +141,7 @@ func TestRuntimeRecoveryRevalidatesReclaimedLeaseBeforeBindingAndRuntime(t *test
 		}
 	}
 	jobA := lease("worker-a")
-	recoveryCandidate := "pod-recovery"
+	recoveryCandidate := "runtime-recovery"
 	registerRuntimeForTest(t, admin, recoveryCandidate)
 	baseStore := NewPostgreSQLRuntimeDeliveryStore(client, ProcessTargetResolver{})
 	blockedStore := &blockingRecoveryActivationStore{
@@ -369,7 +369,7 @@ func testRecoveryRejectionBeforeTheLastAttempt(t *testing.T, retryable bool, wan
 	if err != nil {
 		t.Fatalf("enqueue recovery Queue job: %v", err)
 	}
-	candidate := "pod-recovery"
+	candidate := "runtime-recovery"
 	registerRuntimeForTest(t, admin, candidate)
 	store := NewPostgreSQLRuntimeDeliveryStore(client, ProcessTargetResolver{})
 	sender := &recordingRuntimeCommandSender{result: RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, Retryable: retryable}}
@@ -488,7 +488,7 @@ func TestRuntimeRecoveryChildEndSettlesLeaseAndRecomputesResidency(t *testing.T)
 			siblingThreadID := "thr_child_recovery_sibling_" + suffix
 			sourceID := "evt_child_recovery_source_" + suffix
 			bindingID := "bind_child_recovery_" + suffix
-			podUID := "pod_child_recovery_" + suffix
+			runtimeID := "runtime_child_recovery_" + suffix
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainThreadID)
 			sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, childThreadID)
 			seedBridgeAPIEvent(t, admin, "default", sessionID, childThreadID, "evt_child_recovery_created_"+suffix, 1, "session.thread_created",
@@ -509,7 +509,7 @@ func TestRuntimeRecoveryChildEndSettlesLeaseAndRecomputesResidency(t *testing.T)
 					t.Fatalf("seed unbound runtime status: %v", err)
 				}
 			} else {
-				seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+				seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 			}
 			if _, err := admin.ExecContext(context.Background(), `UPDATE sessions SET status='running' WHERE workspace_id='default' AND id=$1`, sessionID); err != nil {
 				t.Fatalf("seed child recovery Session state: %v", err)
@@ -694,7 +694,7 @@ func TestRuntimeConfigDeliveryCarriesTheBuiltConfigOfTheStoredGeneration(t *test
 func TestPostgreSQLRuntimeDeliveryStoreTaskNotificationTerminalDuplicateIsStale(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_task_delivery_terminal_dup", "thr_bridge_task_delivery_terminal_dup")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_task_delivery_terminal_dup", "bind_bridge_task_delivery_terminal_dup", 1, "pod_uid_task_delivery_terminal_dup")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_task_delivery_terminal_dup", "bind_bridge_task_delivery_terminal_dup", 1, "runtime_task_delivery_terminal_dup")
 	seedBridgeAPINotifiableBackgroundTask(t, admin, "default", "sesn_bridge_task_delivery_terminal_dup", "thr_bridge_task_delivery_terminal_dup", "bind_bridge_task_delivery_terminal_dup", "task_bridge_delivery_terminal_dup", "sevt_tool_delivery_terminal_dup")
 	if _, err := admin.ExecContext(context.Background(),
 		`UPDATE session_background_tasks
@@ -734,7 +734,7 @@ func TestPostgreSQLRuntimeDeliveryStoreTaskNotificationTerminalDuplicateIsStale(
 func TestPostgreSQLRuntimeDeliveryStoreMarksInboxAcceptedAfterRuntimeAccepts(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_inbox_accept", "thr_bridge_inbox_accept")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_inbox_accept", "bind_bridge_inbox_accept", 1, "pod_uid_inbox_accept")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_inbox_accept", "bind_bridge_inbox_accept", 1, "runtime_inbox_accept")
 	seedBridgeAPIEvent(t, admin, "default", "sesn_bridge_inbox_accept", "thr_bridge_inbox_accept", "sevt_inbox_accept", 1, "user.message", `{"content":[{"type":"text","text":"hello"}]}`)
 
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
@@ -783,10 +783,10 @@ func TestPostgreSQLRuntimeDeliveryStoreWithoutResolverFailsClosed(t *testing.T) 
 		sessionID = "sesn_resolver_required"
 		threadID  = "thr_resolver_required"
 		bindingID = "bind_resolver_required"
-		podUID    = "pod_uid_resolver_required"
+		runtimeID = "runtime_resolver_required"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "sevt_resolver_required", 1, "user.message", `{"content":[{"type":"text","text":"hello"}]}`)
 	store := NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), nil)
 	job := RuntimeJob{
@@ -820,7 +820,7 @@ func TestPostgreSQLRuntimeDeliveryStoreWithoutResolverFailsClosed(t *testing.T) 
 	}
 
 	binding := sessionfixture.LostRuntimeBinding(sessionID, bindingID, 1)
-	binding.RuntimeID, binding.RuntimeProcessID = podUID, "process_"+podUID
+	binding.RuntimeID, binding.RuntimeProcessID = runtimeID, "process_"+runtimeID
 	err = store.Client.WithWorkspaceTx(context.Background(), "default", "jobrunner.test_cleanup_target", func(tx *dbconnect.Tx) error {
 		_, err := store.cleanupTargetProvenGone(context.Background(), tx, RuntimeJob{Kind: queue.KindCleanupSession, WorkspaceID: "default", SessionID: sessionID, CleanupJobID: "cleanup_resolver_required"}, cleanupSessionClaim{
 			WorkspaceID: "default", SessionID: sessionID, BindingID: binding.BindingID, BindingGeneration: binding.BindingGeneration,
@@ -838,7 +838,7 @@ func TestPostgreSQLRuntimeDeliveryStorePersistsDistinctInboxesForChunkedBacklog(
 		threadID  = "thr_bridge_chunked_backlog"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_bridge_chunked_backlog", 1, "pod_uid_chunked_backlog")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_bridge_chunked_backlog", 1, "runtime_chunked_backlog")
 	eventIDs := make([]string, queue.MaxRuntimeInputEventRefsPerJob+1)
 	for index := range eventIDs {
 		eventIDs[index] = fmt.Sprintf("sevt_bridge_chunk_%04d", index+1)
@@ -926,9 +926,9 @@ func TestAcceptedMessageCommandPayloadAvoidsHTMLExpansionAtTheAdmissionLimit(t *
 		t.Fatalf("fixture payload bytes = %d; want at most %d", len(payloadJSON), bodyCap)
 	}
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.message", payloadJSON)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_bridge_escape_fuse", 1, "pod_bridge_escape_fuse")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_bridge_escape_fuse", 1, "runtime_bridge_escape_fuse")
 	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, "rin_bridge_escape_fuse", "messages",
-		`["`+eventID+`"]`, "accepted", "bind_bridge_escape_fuse", "pod_bridge_escape_fuse", 1, 1)
+		`["`+eventID+`"]`, "accepted", "bind_bridge_escape_fuse", "runtime_bridge_escape_fuse", 1, 1)
 
 	commandPayload := bridgeAcceptedMessageDeliveryPayload(
 		t,
@@ -958,7 +958,7 @@ func TestAcceptedMessageCommandPayloadAvoidsHTMLExpansionAtTheAdmissionLimit(t *
 func TestPostgreSQLRuntimeDeliveryStoreMarkAcceptedFencesRuntimeInboxBinding(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_inbox_accept_fence", "thr_bridge_inbox_accept_fence")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_inbox_accept_fence", "bind_bridge_inbox_accept_fence", 1, "pod_uid_inbox_accept_fence")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_inbox_accept_fence", "bind_bridge_inbox_accept_fence", 1, "runtime_inbox_accept_fence")
 	seedBridgeAPIEvent(t, admin, "default", "sesn_bridge_inbox_accept_fence", "thr_bridge_inbox_accept_fence", "sevt_inbox_accept_fence", 1, "user.message", `{"content":[{"type":"text","text":"hello"}]}`)
 
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
@@ -1013,7 +1013,7 @@ func TestPostgreSQLRuntimeDeliveryStoreMarkAcceptedFencesRuntimeInboxBinding(t *
 	}
 	if _, err := admin.ExecContext(context.Background(),
 		`UPDATE session_runtime_inbox
-		    SET target_runtime_id = 'pod_uid_inbox_accept_fence_other'
+		    SET target_runtime_id = 'runtime_inbox_accept_fence_other'
 		  WHERE workspace_id = 'default'
 		    AND runtime_input_id = 'rin_inbox_accept_fence'`); err != nil {
 		t.Fatalf("mutate inbox fence: %v", err)
@@ -1042,12 +1042,12 @@ func TestPostgreSQLRuntimeDeliveryStoreAgentMailAcceptanceDoesNotRegressCommitte
 		sessionID = "sesn_message_committed_control"
 		threadID  = "thr_message_committed_control"
 		bindingID = "bind_message_committed_control"
-		podUID    = "pod_message_committed_control"
+		runtimeID = "runtime_message_committed_control"
 		inputID   = "rin_message_committed_control"
 		eventID   = "evt_message_committed_control"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.message", `{"content":[{"type":"text","text":"control"}]}`)
 	job := RuntimeJob{
 		Kind: queue.KindRuntimeInput, WorkspaceID: "default", SessionID: sessionID,
@@ -1082,7 +1082,7 @@ func TestPostgreSQLRuntimeDeliveryStoreAgentMailAcceptanceDoesNotRegressCommitte
 func TestPostgreSQLRuntimeDeliveryStoreRejectsRuntimeInboxPayloadConflict(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_inbox_conflict", "thr_bridge_inbox_conflict")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_inbox_conflict", "bind_bridge_inbox_conflict", 1, "pod_uid_inbox_conflict")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_inbox_conflict", "bind_bridge_inbox_conflict", 1, "runtime_inbox_conflict")
 	seedBridgeAPIEvent(t, admin, "default", "sesn_bridge_inbox_conflict", "thr_bridge_inbox_conflict", "sevt_inbox_conflict_one", 1, "user.message", `{"content":[{"type":"text","text":"one"}]}`)
 	seedBridgeAPIEvent(t, admin, "default", "sesn_bridge_inbox_conflict", "thr_bridge_inbox_conflict", "sevt_inbox_conflict_two", 2, "user.message", `{"content":[{"type":"text","text":"two"}]}`)
 
@@ -1134,8 +1134,8 @@ func TestPostgreSQLRuntimeDeliveryStoreRejectsRuntimeInboxPayloadConflict(t *tes
 func TestPostgreSQLRuntimeDeliveryStoreBuildsControlPayloadsFromSourceEvents(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_control_delivery", "thr_bridge_control_delivery")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_control_delivery", "bind_bridge_control_delivery", 1, "pod_uid_control_delivery")
-	seedBridgeAPIOpenDurableTurn(t, admin, sessionfixture.BridgeAPIScope("sesn_bridge_control_delivery", "thr_bridge_control_delivery", "bind_bridge_control_delivery", 1, "pod_uid_control_delivery"), "sevt_control_delivery_run")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_control_delivery", "bind_bridge_control_delivery", 1, "runtime_control_delivery")
+	seedBridgeAPIOpenDurableTurn(t, admin, sessionfixture.BridgeAPIScope("sesn_bridge_control_delivery", "thr_bridge_control_delivery", "bind_bridge_control_delivery", 1, "runtime_control_delivery"), "sevt_control_delivery_run")
 	seedBridgeAPIEvent(t, admin, "default", "sesn_bridge_control_delivery", "thr_bridge_control_delivery", "sevt_interrupt_control", 2, "user.interrupt", `{}`)
 	seedBridgeAPIEvent(t, admin, "default", "sesn_bridge_control_delivery", "thr_bridge_control_delivery", "sevt_confirmation_control", 3, "user.tool_confirmation", `{"tool_use_id":"sevt_tool_control","result":"deny","deny_message":"not now"}`)
 
@@ -1208,12 +1208,12 @@ func TestPostgreSQLRuntimeDeliveryStoreBuildsControlPayloadsFromSourceEvents(t *
 	}
 }
 
-func TestPostgreSQLRuntimeDeliveryStoreClaimsBindingFromKubernetesVisibility(t *testing.T) {
+func TestPostgreSQLRuntimeDeliveryStoreClaimsBindingForARegisteredRuntime(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_resolve", "thr_bridge_resolve")
 	seedBridgeAPIEvent(t, admin, "default", "sesn_bridge_resolve", "thr_bridge_resolve", "evt_bridge_resolve", 1, "user.message", `{"content":[{"type":"text","text":"hello"}]}`)
 
-	candidate := "pod-uid-a"
+	candidate := "runtime-uid-a"
 	registerRuntimeForTest(t, admin, candidate)
 	store := NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), ProcessTargetResolver{})
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC) }
@@ -1364,21 +1364,21 @@ func (f *machineMessageFixture) loseRuntime() {
 	f.exec(`UPDATE runtime_process_liveness SET reported_at=clock_timestamp()-interval '1 hour' WHERE runtime_id=$1`, f.candidate)
 }
 
-func (f *machineMessageFixture) cleanUpIdle(podGone bool) {
+func (f *machineMessageFixture) cleanUpIdle(runtimeGone bool) {
 	f.t.Helper()
-	f.runIdleCleanup(podGone)
+	f.runIdleCleanup(runtimeGone)
 	if _, bindings, _ := f.sessionFacts(); bindings != 0 {
 		f.t.Fatalf("bindings after the idle cleanup = %d; want 0", bindings)
 	}
 }
 
-func (f *machineMessageFixture) runIdleCleanup(podGone bool) {
+func (f *machineMessageFixture) runIdleCleanup(runtimeGone bool) {
 	f.t.Helper()
 	seedBridgeAPIEvent(f.t, f.admin, "default", f.sessionID, f.mainID, "sevt_idle_"+f.sessionID, f.nextSequence(), "session.status_idle", `{"type":"session.status_idle"}`)
 	f.exec(`UPDATE session_events SET latest_stream_position=1 WHERE workspace_id='default' AND event_id=$1`, "sevt_idle_"+f.sessionID)
 	f.exec(`UPDATE session_runtime_status SET status='idle', status_event_id=$2, cleanup_job_id='cleanup_mmsg', cleanup_enqueued_at=clock_timestamp()
 		WHERE workspace_id='default' AND session_id=$1`, f.sessionID, "sevt_idle_"+f.sessionID)
-	if podGone {
+	if runtimeGone {
 		f.loseRuntime()
 	}
 	if _, err := f.queue.Enqueue(f.ctx, queue.EnqueueRequest{
@@ -1587,9 +1587,9 @@ func TestReplacedMessageWaitsForTheNextRuntime(t *testing.T) {
 
 }
 
-func TestPodLossHandsBackAcceptedMessages(t *testing.T) {
-	f := newMachineMessageFixture(t, "sesn_mmsg_pod_loss")
-	f.bind("bind_mmsg_pod_loss")
+func TestRuntimeLossHandsBackAcceptedMessages(t *testing.T) {
+	f := newMachineMessageFixture(t, "sesn_mmsg_runtime_loss")
+	f.bind("bind_mmsg_runtime_loss")
 	f.write(computer.ChangeAdded, true)
 	f.write(computer.ChangeReplaced, true)
 	if processed := f.deliverAll(); processed != 2 {
@@ -1597,16 +1597,16 @@ func TestPodLossHandsBackAcceptedMessages(t *testing.T) {
 	}
 	for _, message := range f.messages() {
 		if message.Status != "accepted" || !message.Bound {
-			t.Fatalf("message before the pod loss = %+v; want accepted under the binding", message)
+			t.Fatalf("message before the runtime loss = %+v; want accepted under the binding", message)
 		}
 	}
 	repair := runtimeRetirementStore(t, storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil), nil)
 	if repaired, err := retireBoundRuntimes(f.ctx, repair); err != nil || repaired != 1 {
-		t.Fatalf("pod-loss repair = %d/%v; want 1/nil", repaired, err)
+		t.Fatalf("runtime-loss repair = %d/%v; want 1/nil", repaired, err)
 	}
 	for _, message := range f.messages() {
 		if message.Status != "queued" || message.Bound || message.ActiveJobs != 1 {
-			t.Fatalf("message after the pod loss = %+v; want queued with one job", message)
+			t.Fatalf("message after the runtime loss = %+v; want queued with one job", message)
 		}
 	}
 	if processed := f.deliverAll(); processed != 2 {
@@ -1615,10 +1615,10 @@ func TestPodLossHandsBackAcceptedMessages(t *testing.T) {
 	got := f.messages()
 	if got[0].Change != computer.ChangeAdded || got[0].Status != "accepted" || got[0].Bound || got[0].ActiveJobs != 0 ||
 		got[1].Change != computer.ChangeReplaced || got[1].Status != "queued" || got[1].ActiveJobs != 0 {
-		t.Fatalf("messages after the pod loss with no Runtime = %+v; want added accepted with no binding and replaced queued", got)
+		t.Fatalf("messages after the runtime loss with no Runtime = %+v; want added accepted with no binding and replaced queued", got)
 	}
 	if _, bindings, _ := f.sessionFacts(); bindings != 0 || len(f.sender.requests) != 2 {
-		t.Fatalf("after the pod loss: %d bindings, %d Runtime calls; want no binding and only the two first deliveries", bindings, len(f.sender.requests))
+		t.Fatalf("after the runtime loss: %d bindings, %d Runtime calls; want no binding and only the two first deliveries", bindings, len(f.sender.requests))
 	}
 }
 
@@ -1639,7 +1639,7 @@ func TestASilentRuntimesRetirementDuringDeliveryHandsBackTheDeliveringMessage(t 
 				t.Fatalf("processed %d jobs; want one", processed)
 			}
 			if got := f.messages(); got[0].Status != "delivering" || !got[0].Bound || got[0].ActiveJobs != 1 {
-				t.Fatalf("message before the pod loss = %+v; want delivering under the binding with its job", got[0])
+				t.Fatalf("message before the runtime loss = %+v; want delivering under the binding with its job", got[0])
 			}
 			f.loseRuntime()
 			f.exec(`UPDATE queue_jobs SET available_at=clock_timestamp()-interval '1 second' WHERE workspace_id='default' AND kind='runtime_input' AND status='pending'`)
@@ -1654,7 +1654,7 @@ func TestASilentRuntimesRetirementDuringDeliveryHandsBackTheDeliveringMessage(t 
 				t.Fatalf("processed %d jobs after the hand-back; want one", processed)
 			}
 			if got := f.messages(); got[0].Status != tc.want || got[0].Bound || got[0].ActiveJobs != 0 {
-				t.Fatalf("message after the pod loss = %+v; want %s, with no binding and no job", got[0], tc.want)
+				t.Fatalf("message after the runtime loss = %+v; want %s, with no binding and no job", got[0], tc.want)
 			}
 			if requests := f.nonStartingRequests(); len(requests) != 1 {
 				t.Fatalf("Runtime requests = %v; want only the first delivery", requests)
@@ -1664,7 +1664,7 @@ func TestASilentRuntimesRetirementDuringDeliveryHandsBackTheDeliveringMessage(t 
 				t.Fatal(err)
 			}
 			if _, got, _ := f.sessionFacts(); got != 0 || deadLettered != 0 {
-				t.Fatalf("after the pod loss: %d bindings, %d dead-lettered jobs; want none", got, deadLettered)
+				t.Fatalf("after the runtime loss: %d bindings, %d dead-lettered jobs; want none", got, deadLettered)
 			}
 		})
 	}
@@ -1672,13 +1672,13 @@ func TestASilentRuntimesRetirementDuringDeliveryHandsBackTheDeliveringMessage(t 
 
 func TestIdleCleanupHandsBackMachineMessages(t *testing.T) {
 	for _, tc := range []struct {
-		name, session        string
-		delivering, podAlive bool
+		name, session            string
+		delivering, runtimeAlive bool
 	}{
-		{name: "accepted, pod gone", session: "sesn_mmsg_gone_accepted"},
-		{name: "delivering, pod gone", session: "sesn_mmsg_gone_delivering", delivering: true},
-		{name: "accepted, Runtime accepts the cleanup", session: "sesn_mmsg_alive_accepted", podAlive: true},
-		{name: "delivering, Runtime accepts the cleanup", session: "sesn_mmsg_alive_delivering", delivering: true, podAlive: true},
+		{name: "accepted, runtime gone", session: "sesn_mmsg_gone_accepted"},
+		{name: "delivering, runtime gone", session: "sesn_mmsg_gone_delivering", delivering: true},
+		{name: "accepted, Runtime accepts the cleanup", session: "sesn_mmsg_alive_accepted", runtimeAlive: true},
+		{name: "delivering, Runtime accepts the cleanup", session: "sesn_mmsg_alive_delivering", delivering: true, runtimeAlive: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newMachineMessageFixture(t, tc.session)
@@ -1697,8 +1697,8 @@ func TestIdleCleanupHandsBackMachineMessages(t *testing.T) {
 			}
 			before := f.messages()[0]
 			f.sender.result = RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}
-			f.cleanUpIdle(!tc.podAlive)
-			if tc.podAlive && !tc.delivering {
+			f.cleanUpIdle(!tc.runtimeAlive)
+			if tc.runtimeAlive && !tc.delivering {
 				if got := f.messages()[0]; got != before {
 					t.Fatalf("message after the cleanup the Runtime accepted = %+v; want it as it was: %+v", got, before)
 				}
@@ -1978,10 +1978,10 @@ func TestIdleCleanupKeepsTheBindingOfASessionThatHoldsAcceptedAgentMail(t *testi
 	}
 }
 
-func TestPodLossNeverHandsBackAnInterruptedMessage(t *testing.T) {
-	f := newMachineMessageFixture(t, "sesn_interrupted_pod_loss")
-	binding := f.bind("bind_interrupted_pod_loss")
-	message, interrupt := "sevt_m2_interrupted_pod_loss", "sevt_interrupt_interrupted_pod_loss"
+func TestRuntimeLossNeverHandsBackAnInterruptedMessage(t *testing.T) {
+	f := newMachineMessageFixture(t, "sesn_interrupted_runtime_loss")
+	binding := f.bind("bind_interrupted_runtime_loss")
+	message, interrupt := "sevt_m2_interrupted_runtime_loss", "sevt_interrupt_interrupted_runtime_loss"
 	seedBridgeAPIEvent(t, f.admin, "default", f.sessionID, f.mainID, message, f.nextSequence(), "user.message", `{"content":[{"type":"text","text":"follow-up"}]}`)
 	sessionfixture.SeedBridgeAPIRuntimeInbox(t, f.admin, "default", f.sessionID, f.mainID, "rin_m2", "messages", `["`+message+`"]`, "accepted", binding.BindingID, binding.RuntimeID, 1, 1)
 	seedBridgeAPIEvent(t, f.admin, "default", f.sessionID, f.mainID, interrupt, f.nextSequence(), "user.interrupt", `{}`)
@@ -1994,7 +1994,7 @@ func TestPodLossNeverHandsBackAnInterruptedMessage(t *testing.T) {
 	}
 	repair := runtimeRetirementStore(t, storagetest.OpenRuntimeRoleDBWithTracer(t, f.workloads, nil), nil)
 	if _, err := retireBoundRuntimes(f.ctx, repair); err != nil {
-		t.Fatalf("pod-loss repair: %v", err)
+		t.Fatalf("runtime-loss repair: %v", err)
 	}
 	f.candidate = "runtime_new_interrupted_loss"
 	registerRuntimeForTest(t, f.admin, f.candidate)
@@ -2007,7 +2007,7 @@ func TestPodLossNeverHandsBackAnInterruptedMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if processed != 1 || status != "cancelled" || jobs != 0 {
-		t.Fatalf("interrupted message after the pod loss = %s with %d jobs, %d jobs processed; want cancelled with none, and only the interrupt delivered", status, jobs, processed)
+		t.Fatalf("interrupted message after the runtime loss = %s with %d jobs, %d jobs processed; want cancelled with none, and only the interrupt delivered", status, jobs, processed)
 	}
 	for _, request := range f.sender.requests {
 		if _, ok := request.(*agentruntimev1.AcceptInputRequest); ok {

@@ -113,22 +113,6 @@ func (m *Machine) Connect(ctx context.Context) error {
 	return nil
 }
 
-// Resume closes the stream and opens the connection's next one.
-func (m *Machine) Resume(ctx context.Context) error {
-	m.CLI.t().Helper()
-	m.Close()
-	resume := true
-	connected, err := m.open(ctx, m.CLI.EventsQuery(m.ConnectionID, &resume))
-	if err != nil {
-		return err
-	}
-	if payload, ok := connected.Envelope.Payload.(protocol.ConnectedPayload); !ok || !payload.Resumed || connected.Envelope.ConnectionID != m.ConnectionID {
-		return fmt.Errorf("event %s; want connected on %s with resumed", connected.Data, m.ConnectionID)
-	}
-	m.pump()
-	return nil
-}
-
 // Close closes the stream; the connection keeps its lease.
 func (m *Machine) Close() {
 	if m.stream != nil {

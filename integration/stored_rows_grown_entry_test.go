@@ -155,7 +155,7 @@ func TestAnAssistantEntryGrownPastOneAnswerTravelsInItsStoredPartsOverConsecutiv
 	}
 }
 
-func TestAContinuationThatOwesTheRestOfAGrownEntryIsRefusedWhenTheEntryChangesAndStaleWhenThePodLosesTheSession(t *testing.T) {
+func TestAContinuationThatOwesTheRestOfAGrownEntryIsRefusedWhenTheEntryChangesAndStaleWhenTheRuntimeLosesTheSession(t *testing.T) {
 	for _, c := range []struct {
 		name          string
 		writes        int
@@ -165,7 +165,7 @@ func TestAContinuationThatOwesTheRestOfAGrownEntryIsRefusedWhenTheEntryChangesAn
 		{"a settlement appends a part after the first of the entry's two answers", 5, 1, true},
 		{"a settlement appends a part after the first of the entry's three answers", 9, 1, true},
 		{"a settlement appends a part after the second of the entry's three answers", 9, 2, true},
-		{"the pod loses the binding after the entry's first answer", 5, 1, false},
+		{"the runtime loses the binding after the entry's first answer", 5, 1, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newRowsSession(t)
@@ -228,7 +228,7 @@ func TestAContinuationThatOwesTheRestOfAGrownEntryIsRefusedWhenTheEntryChangesAn
 				refusedAtTheLatestInPlaceOfTheChangedContent(ctx, t, reader, scope, continuation, sequence, selected, parts)
 				return
 			}
-			s.repairThePod()
+			s.repairTheRuntime()
 			stale, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: continuation})
 			if err != nil || stale.GetStale() == nil {
 				t.Fatalf("the lost binding's next read of the grown entry = %v, %v; want stale", stale, err)

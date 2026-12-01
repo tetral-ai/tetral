@@ -43,7 +43,7 @@ describe("MCP connector config", () => {
       expect(config.config.grpcBindAddress).toBe("127.0.0.1:0");
       expect(config.config.httpBindAddress).toBe("127.0.0.1:0");
       expect([config.config.roleToken, config.config.rolePublicKey]).toEqual([testRoleKeys.token("mcp-connector"), testRoleKeys.publicKey]);
-      expect(config.config.bridgeApiGrpcAddress).toBe("bridge.tetral-system.svc.cluster.local:9090");
+      expect(config.config.bridgeApiGrpcAddress).toBe("bridge.internal.example:9090");
       expect(config.config.runtimeBindingTokenHMACKey).toBe("gateway-runtime-binding-token-test-key-32");
       expect(config.config.databaseUrl).toBe("postgres://gateway-db");
       expect(config.config.vaultKeyHex).toMatch(/^[0-9a-f]{64}$/);
@@ -120,7 +120,7 @@ function validEnv(): Record<string, string> {
     TETRAL_SERVICE_VERSION: "test",
     TETRAL_ROLE_TOKEN: testRoleKeys.token("mcp-connector"),
     TETRAL_ROLE_PUBLIC_KEY: testRoleKeys.publicKey,
-    TETRAL_BRIDGE_API_GRPC_ADDR: "bridge.tetral-system.svc.cluster.local:9090",
+    TETRAL_BRIDGE_API_GRPC_ADDR: "bridge.internal.example:9090",
     TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: "gateway-runtime-binding-token-test-key-32",
     TETRAL_DATABASE_URL: "postgres://gateway-db",
     ENGINE_VAULT_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",

@@ -10,7 +10,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// hubMetrics are the hub's own families of this pod: the streams it holds,
+// hubMetrics are the hub's own families of this process: the streams it holds,
 // which its autoscaler averages, the connected events it wrote, the end of
 // each stream it held by cause, the queue wait of each instruction's first
 // write, and of the Controller requests it saw claimed, and the requests a
@@ -48,9 +48,9 @@ func newHubMetrics() *hubMetrics {
 	registry := workload.NewRegistry(ServiceName)
 	m := &hubMetrics{
 		registry:         registry,
-		openStreams:      registry.Gauge("computerhub_open_streams", "Client streams this pod holds."),
+		openStreams:      registry.Gauge("computerhub_open_streams", "Client streams this process holds."),
 		started:          registry.Counter("computerhub_connections_started_total", "Connected events written, by new or resumed connection.", "kind"),
-		ended:            registry.Counter("computerhub_streams_ended_total", "Streams this pod held, each counted once when it ends, by the first cause that ended it.", "cause"),
+		ended:            registry.Counter("computerhub_streams_ended_total", "Streams this process held, each counted once when it ends, by the first cause that ended it.", "cause"),
 		queueWait:        registry.Histogram("computerhub_instructions_queue_wait_seconds", "Time from storing a Session instruction to its first write to a stream."),
 		requestQueueWait: registry.Histogram("computerhub_controller_requests_queue_wait_seconds", "Time from creating a Controller request to its claim."),
 		requests:         workload.NewPressurePoint(registry, requestsPoint, requestCauseFailed),
@@ -105,7 +105,7 @@ func (m *hubMetrics) requestFailed(ctx context.Context) {
 // requestPressure reads the pressure point computerhub_controller_requests:
 // the pending requests of every Workspace (queued), the age of the oldest by
 // the database clock, and the claimed ones not yet fulfilled (in_progress).
-// Every pod reports the same values.
+// Every process reports the same values.
 func requestPressure(database *dbconnect.Client) workload.MetricsCollector {
 	return func(ctx context.Context) ([]workload.Metric, error) {
 		var pressure computer.RequestPressure
@@ -128,7 +128,7 @@ func requestPressure(database *dbconnect.Client) workload.MetricsCollector {
 // instructionPressure reads the pressure point computerhub_instructions: the
 // unreported instructions of every live connection written to a stream
 // (in_progress), not yet written (queued) and the age of the oldest queued
-// one by the database clock. Every pod reports the same values.
+// one by the database clock. Every process reports the same values.
 func instructionPressure(database *dbconnect.Client) workload.MetricsCollector {
 	return func(ctx context.Context) ([]workload.Metric, error) {
 		var pressure instance.InstructionPressure

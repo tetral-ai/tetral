@@ -252,17 +252,17 @@ func TestAMailboxRowLargerThanOneAnswerTravelsInRangesBetweenOrdinaryRowsUntilJo
 	loads("queued", []string{before, large.inputID, after},
 		[]string{"messages " + s.waitingStatus(before) + " ", "messages " + s.waitingStatus(large.inputID) + " ", "messages " + s.waitingStatus(after) + " "})
 
-	pod, deliverer := s.podBehindTheCommandClient()
+	runtime, deliverer := s.runtimeBehindTheCommandClient()
 	for _, inputID := range []string{before, large.inputID, after} {
 		result := s.deliver(deliverer, inputID)
 		t.Logf("Job Runner's delivery of %s: %s; the row is %s", inputID, result.Status, s.rowState(inputID))
 	}
 	var commands []string
-	for _, command := range pod.received() {
+	for _, command := range runtime.received() {
 		commands = append(commands, command.kind+" "+command.inputID)
 	}
 	if fmt.Sprint(commands) != fmt.Sprint([]string{"messages " + before, "messages " + after}) {
-		t.Fatalf("the pod received %v; want the commands of the two ordinary rows and none of the large row", commands)
+		t.Fatalf("the runtime received %v; want the commands of the two ordinary rows and none of the large row", commands)
 	}
 	if state := s.rowState(large.inputID); state != "messages dead_lettered runtime_command_payload_too_large" {
 		t.Fatalf("the large row after its delivery = %s; want it ended for the size of its command", state)
@@ -358,7 +358,7 @@ func TestAReadBetweenTwoRangesOfAMailboxRowIsStaleForALostBindingAndRefusedForAD
 		t.Fatalf("the first read holds %+v of %d bytes, continuation %t; want the first range and the rest owed", reads, loaded.stated[row.inputID], pending != "")
 	}
 
-	s.repairThePod()
+	s.repairTheRuntime()
 	stale, err := reader.ReadInputContent(ctx, &bridgev1.ReadInputContentRequest{Scope: scope, Continuation: pending})
 	if err != nil || stale.GetStale() == nil {
 		t.Fatalf("the lost binding's read of the next range = %v, %v; want stale", stale, err)

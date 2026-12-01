@@ -11,7 +11,7 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-var storedIdentity = regexp.MustCompile(`\b(evt|sthr|sesn|mreq|bind|task|msg|pod)_[0-9a-zA-Z_]+`)
+var storedIdentity = regexp.MustCompile(`\b(evt|sthr|sesn|mreq|bind|task|msg|runtime)_[0-9a-zA-Z_]+`)
 
 func (s *rowsSession) openRequestWithCalls() {
 	s.t.Helper()
@@ -61,10 +61,10 @@ func (s *rowsSession) closedRequestView() string {
 	return storedIdentity.ReplaceAllString(strings.Join(lines, "\n"), "<id>")
 }
 
-func TestThePodLossRepairAndAReloadingRuntimeCloseAnOpenRequestAlike(t *testing.T) {
+func TestTheRuntimeLossRepairAndAReloadingRuntimeCloseAnOpenRequestAlike(t *testing.T) {
 	repaired := newRowsSession(t)
 	repaired.openRequestWithCalls()
-	repaired.loseThePod()
+	repaired.loseTheRuntime()
 
 	reloaded := newRowsSession(t)
 	reloaded.openRequestWithCalls()

@@ -100,7 +100,6 @@ func TestHTTPMCPOAuthValidatorRejectsDisallowedDestinationClassesBeforeDial(t *t
 		{name: "ipv6 documentation", host: "blocked.example", ips: []string{"2001:db8::1"}},
 		{name: "ipv6 documentation 3fff", host: "blocked.example", ips: []string{"3fff::1"}},
 		{name: "mixed public private", host: "mixed.example", ips: []string{"93.184.216.34", "10.0.0.7"}},
-		{name: "cluster service host", host: "kubernetes.default.svc", ips: []string{"93.184.216.34"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -141,7 +140,7 @@ func TestHTTPMCPOAuthValidatorRejectsUnsafeURLsBeforeDial(t *testing.T) {
 		"https://example.com:65536/mcp",
 		"https://example.com:invalid/mcp",
 		"https://[::1/mcp",
-		"https://service.default.svc/mcp",
+		"https://service.localhost/mcp",
 	} {
 		t.Run(rawURL, func(t *testing.T) {
 			var resolverCalls, dialCalls int

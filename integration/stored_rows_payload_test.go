@@ -210,7 +210,7 @@ func TestEveryStoredPayloadHoldsTheKeysOfItsServedEvent(t *testing.T) {
 	})
 	s.start(s.mainID, "mreq_failed", 6)
 	terminate(s.mainID)
-	other := newRowsSessionOn(t, s.admin, s.workloads, s.podUID)
+	other := newRowsSessionOn(t, s.admin, s.workloads, s.runtimeID)
 	other.interrupt(other.mainID)
 
 	seen := map[string]bool{}

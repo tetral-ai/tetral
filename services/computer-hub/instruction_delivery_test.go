@@ -25,7 +25,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-const secondPod = "computer-hub-test-1"
+const secondReplica = "computer-hub-test-1"
 
 func (f *hubFixture) issueInstruction(ctx context.Context, connectionID, sessionID string) string {
 	f.t.Helper()
@@ -103,9 +103,9 @@ func (f *hubFixture) openOnline() (*enginetest.CLI, *testStream) {
 	return cli, stream
 }
 
-func TestResumeOnAnotherPodResendsEachUnreportedInstructionOnce(t *testing.T) {
+func TestResumeOnAnotherReplicaResendsEachUnreportedInstructionOnce(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
-	b := f.addPod(secondPod)
+	b := f.addReplica(secondReplica)
 	cli, stream := f.openOnline()
 	first := f.issueInstruction(f.ctx, stream.connectionID, "sess_first")
 	second := f.issueInstruction(f.ctx, stream.connectionID, "sess_second")
@@ -122,11 +122,11 @@ func TestResumeOnAnotherPodResendsEachUnreportedInstructionOnce(t *testing.T) {
 	f.requireInstructions(resumed, first, second)
 	requireNoEvent(t, resumed)
 	if events := stream.ended(); len(events) != 0 {
-		t.Fatalf("pod A's stream wrote %s after the resume; want it closed without a disconnect", events[0].Data)
+		t.Fatalf("replica A's stream wrote %s after the resume; want it closed without a disconnect", events[0].Data)
 	}
 	after := f.connectionRow(stream.connectionID)
-	if after["lease_expires_at"] != before["lease_expires_at"] || after["hub_replica"] != secondPod || after["stream_count"] != float64(2) {
-		t.Fatalf("connection after the resume = %v; want the same lease, hub_replica %s and stream_count 2", after, secondPod)
+	if after["lease_expires_at"] != before["lease_expires_at"] || after["hub_replica"] != secondReplica || after["stream_count"] != float64(2) {
+		t.Fatalf("connection after the resume = %v; want the same lease, hub_replica %s and stream_count 2", after, secondReplica)
 	}
 
 	if _, err := f.admin.ExecContext(f.ctx, `UPDATE instance_connections SET first_session_report_at=clock_timestamp() WHERE id=$1`, stream.connectionID); err != nil {
@@ -177,7 +177,7 @@ func TestResumeOnAnotherPodResendsEachUnreportedInstructionOnce(t *testing.T) {
 
 func TestLateResumeHeartbeatRenewsBeyondTheEarlierGrant(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
-	b := f.addPod(secondPod)
+	b := f.addReplica(secondReplica)
 	cli, stream := f.openOnline()
 
 	if _, err := f.admin.ExecContext(f.ctx, `UPDATE instance_connections SET lease_expires_at=clock_timestamp()+interval '5 seconds' WHERE id=$1`, stream.connectionID); err != nil {
@@ -313,7 +313,7 @@ func TestStreamEndsAtItsMaximumAgeAndTheConnectionResumes(t *testing.T) {
 	online("after the resumed stream's heartbeat")
 }
 
-func TestEveryStreamOfAStoppingPodGetsItsDisconnect(t *testing.T) {
+func TestEveryStreamOfAStoppingReplicaGetsItsDisconnect(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	const count = 12
 	var streams []*testStream
@@ -331,7 +331,7 @@ func TestEveryStreamOfAStoppingPodGetsItsDisconnect(t *testing.T) {
 	}
 	for _, stream := range streams {
 		notice, _ := json.Marshal(instance.ConnectionNotice{WorkspaceID: string(f.ws), ConnectionID: stream.connectionID})
-		if _, err := f.admin.ExecContext(f.ctx, `SELECT pg_notify($1,$2)`, instance.ConnectionNoticeChannel(hubTestPod), string(notice)); err != nil {
+		if _, err := f.admin.ExecContext(f.ctx, `SELECT pg_notify($1,$2)`, instance.ConnectionNoticeChannel(hubTestReplica), string(notice)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -349,29 +349,29 @@ func TestEveryStreamOfAStoppingPodGetsItsDisconnect(t *testing.T) {
 			t.Fatalf("stream %d wrote %d events before it closed; want only the stream-only disconnect", i, len(events))
 		}
 	}
-	metrics := f.pods[hubTestPod].metrics
+	metrics := f.replicas[hubTestReplica].metrics
 	waitUntil(t, func() bool { return streamEnds(t, metrics, nil)["drain"] == count })
 	if ends := streamEnds(t, metrics, nil); len(ends) != 1 {
 		t.Fatalf("stream ends = %v; want each of the %d streams once as drain", ends, count)
 	}
 }
 
-func TestNoticesReachOnlyThePodHoldingTheStream(t *testing.T) {
+func TestNoticesReachOnlyTheReplicaHoldingTheStream(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
-	b := f.addPod(secondPod)
+	b := f.addReplica(secondReplica)
 	cli, stream := f.openOnline()
-	notices := f.listen(instance.ConnectionNoticeChannel(hubTestPod), instance.ConnectionNoticeChannel(secondPod))
+	notices := f.listen(instance.ConnectionNoticeChannel(hubTestReplica), instance.ConnectionNoticeChannel(secondReplica))
 	first := f.issueInstruction(f.ctx, stream.connectionID, "sess_first")
 	f.requireInstructions(stream, first)
 	got := notices.within(300 * time.Millisecond)
 	want := instance.ConnectionNotice{WorkspaceID: string(f.ws), ConnectionID: stream.connectionID, IssueSeq: 1}
-	if len(got) != 1 || got[0].channel != instance.ConnectionNoticeChannel(hubTestPod) || got[0].notice != want {
-		t.Fatalf("notices = %+v; want one %+v on pod A's channel only", got, want)
+	if len(got) != 1 || got[0].channel != instance.ConnectionNoticeChannel(hubTestReplica) || got[0].notice != want {
+		t.Fatalf("notices = %+v; want one %+v on replica A's channel only", got, want)
 	}
 
 	lost := f.storeWithoutNotice(stream.connectionID, "sess_lost")
 	requireNoEvent(t, stream)
-	f.restartListener(hubTestPod)
+	f.restartListener(hubTestReplica)
 	f.requireInstructions(stream, lost)
 
 	resumed := f.resume(b.url, cli, stream.connectionID)
@@ -389,7 +389,7 @@ func TestStreamsHeldBeforeTheFirstListenAreWokenOnceItIsInPlace(t *testing.T) {
 	select {
 	case <-streams.listening:
 	case <-time.After(10 * time.Second):
-		t.Fatal("the pod did not listen within 10 seconds")
+		t.Fatal("the replica did not listen within 10 seconds")
 	}
 	for name, signal := range map[string]chan struct{}{"wake": held.wake, "notified": held.notified} {
 		select {
@@ -492,7 +492,7 @@ func TestRevocationAndInstructionWritesNeverInterleave(t *testing.T) {
 		revoked := revoke(cli)
 		<-pause.reached
 		notice, _ := json.Marshal(instance.ConnectionNotice{WorkspaceID: string(f.ws), ConnectionID: stream.connectionID, IssueSeq: 1})
-		if _, err := f.admin.ExecContext(f.ctx, `SELECT pg_notify($1,$2)`, instance.ConnectionNoticeChannel(hubTestPod), string(notice)); err != nil {
+		if _, err := f.admin.ExecContext(f.ctx, `SELECT pg_notify($1,$2)`, instance.ConnectionNoticeChannel(hubTestReplica), string(notice)); err != nil {
 			t.Fatal(err)
 		}
 		requireNoEvent(t, stream)
@@ -508,7 +508,7 @@ func TestRevocationAndInstructionWritesNeverInterleave(t *testing.T) {
 
 func TestWritersCommitWhileAPassTakesItsLocks(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
-	b := f.addPod(secondPod)
+	b := f.addReplica(secondReplica)
 	request := func(method, path string) func() <-chan int {
 		return func() <-chan int {
 			done := make(chan int, 1)
@@ -632,7 +632,7 @@ func TestFailedPassesWaitLongerUntilAPassCommits(t *testing.T) {
 	}
 	f.failOn(passLock)
 	notice, _ := json.Marshal(instance.ConnectionNotice{WorkspaceID: string(f.ws), ConnectionID: stream.connectionID})
-	if _, err := f.admin.ExecContext(f.ctx, `SELECT pg_notify($1,$2)`, instance.ConnectionNoticeChannel(hubTestPod), string(notice)); err != nil {
+	if _, err := f.admin.ExecContext(f.ctx, `SELECT pg_notify($1,$2)`, instance.ConnectionNoticeChannel(hubTestReplica), string(notice)); err != nil {
 		t.Fatal(err)
 	}
 	nextRetry(passRetryFirst)
@@ -702,7 +702,7 @@ func TestFirstWriteIsRecordedWithoutAResendWhenItsRecordingPassFails(t *testing.
 				f.failOn("SET first_written_at")
 			}
 			notice, _ := json.Marshal(instance.ConnectionNotice{WorkspaceID: string(f.ws), ConnectionID: stream.connectionID, IssueSeq: 1})
-			if _, err := f.admin.ExecContext(f.ctx, `SELECT pg_notify($1,$2)`, instance.ConnectionNoticeChannel(hubTestPod), string(notice)); err != nil {
+			if _, err := f.admin.ExecContext(f.ctx, `SELECT pg_notify($1,$2)`, instance.ConnectionNoticeChannel(hubTestReplica), string(notice)); err != nil {
 				t.Fatal(err)
 			}
 			f.requireInstructions(stream, instruction)
@@ -765,7 +765,7 @@ func TestReportedInstructionStillRecordsItsSuccessfulWrite(t *testing.T) {
 		}
 	}
 
-	if count := metricValue(t, f.pods[hubTestPod].metrics, "computerhub_instructions_queue_wait_seconds_count", ""); count != 3 {
+	if count := metricValue(t, f.replicas[hubTestReplica].metrics, "computerhub_instructions_queue_wait_seconds_count", ""); count != 3 {
 		t.Fatalf("queue-wait count = %v; want 3", count)
 	}
 	requireNoEvent(t, stream)
@@ -802,7 +802,7 @@ func TestResentInstructionKeepsItsTraceAndMakesOneDeliverSpan(t *testing.T) {
 	spans := tracetest.NewInMemoryExporter()
 	t.Cleanup(workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{Service: ServiceName, SyncExporter: spans, SampleRatio: 1})))
 	f := newHubFixture(t, 720*time.Hour)
-	b := f.addPod(secondPod)
+	b := f.addReplica(secondReplica)
 	cli, stream := f.openOnline()
 	traced, span := workload.StartRequestSpan(f.ctx, "test.issue", "")
 	traceparent := workload.ContextTraceparent(traced)
@@ -834,7 +834,7 @@ func TestResentInstructionKeepsItsTraceAndMakesOneDeliverSpan(t *testing.T) {
 	if attributes["message.id"] != instruction || attributes["connection.id"] != stream.connectionID || attributes["message.type"] != "session.close" {
 		t.Fatalf("span attributes = %v", attributes)
 	}
-	if started := metricValue(t, f.pods[hubTestPod].metrics, "computerhub_connections_started_total", "new") + metricValue(t, b.metrics, "computerhub_connections_started_total", "new"); started != 1 {
+	if started := metricValue(t, f.replicas[hubTestReplica].metrics, "computerhub_connections_started_total", "new") + metricValue(t, b.metrics, "computerhub_connections_started_total", "new"); started != 1 {
 		t.Fatalf("new connections counted = %v; want 1", started)
 	}
 	if resumes := metricValue(t, b.metrics, "computerhub_connections_started_total", "resumed"); resumes != 1 {
@@ -915,9 +915,9 @@ func waitUntil(t *testing.T, condition func() bool) {
 	}
 }
 
-func (f *hubFixture) restartListener(pod string) {
+func (f *hubFixture) restartListener(replica string) {
 	f.t.Helper()
-	f.restartChannelListener(instance.ConnectionNoticeChannel(pod))
+	f.restartChannelListener(instance.ConnectionNoticeChannel(replica))
 }
 
 func (f *hubFixture) restartChannelListener(channel string) {

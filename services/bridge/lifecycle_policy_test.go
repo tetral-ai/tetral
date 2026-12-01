@@ -99,7 +99,7 @@ func TestPostgreSQLBridgeAdmissionPhaseDeadlineRollsBack(t *testing.T) {
 	}
 }
 
-func TestBridgeLifecycleConfigFitsPodApplicationAllocation(t *testing.T) {
+func TestBridgeLifecycleConfigFitsProcessApplicationAllocation(t *testing.T) {
 	for _, tc := range []struct {
 		drain, join string
 		valid       bool

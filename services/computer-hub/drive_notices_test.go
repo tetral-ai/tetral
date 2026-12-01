@@ -26,7 +26,7 @@ func TestPassWritesADriveNoticeBetweenTheInstructionsAroundIt(t *testing.T) {
 	held := f.streams.streams[stream.connectionID]
 	f.streams.mu.Unlock()
 
-	// Holding the stream's lock keeps the pod's handling of both
+	// Holding the stream's lock keeps the process's handling of both
 	// instructions' notices and the stream's next take until both are
 	// queued, so one pass takes all three.
 	held.mu.Lock()

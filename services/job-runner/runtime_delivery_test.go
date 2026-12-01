@@ -472,7 +472,7 @@ func TestRuntimeDirectDelivererClassifiesRuntimeTransportErrors(t *testing.T) {
 		},
 		{
 			name:    "unavailable stays uncertain",
-			err:     status.Error(codes.Unavailable, "pod unavailable"),
+			err:     status.Error(codes.Unavailable, "runtime unavailable"),
 			wantErr: true,
 		},
 		{
@@ -487,7 +487,7 @@ func TestRuntimeDirectDelivererClassifiesRuntimeTransportErrors(t *testing.T) {
 		},
 		{
 			name:    "failed precondition stays uncertain",
-			err:     status.Error(codes.FailedPrecondition, "pod not ready"),
+			err:     status.Error(codes.FailedPrecondition, "runtime not ready"),
 			wantErr: true,
 		},
 	}

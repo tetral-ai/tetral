@@ -1056,7 +1056,7 @@ func (h *DriveHandler) restore(w http.ResponseWriter, r *http.Request) {
 
 // streamChanges answers drives.changes.stream: the drive's last_seq when it
 // is above 0, then a hint per commit notice, until the client leaves or the
-// pod shuts down.
+// process shuts down.
 func (h *DriveHandler) streamChanges(w http.ResponseWriter, r *http.Request) {
 	if err := requireDriveQuery(r, nil); err != nil {
 		writeError(w, r, err)
@@ -1126,7 +1126,7 @@ func (h *DriveHandler) streamChanges(w http.ResponseWriter, r *http.Request) {
 }
 
 // DriveChanges fans the commit notices of drive.NoticeChannel out to this
-// pod's drives.changes.stream subscribers. A subscriber holds only the highest
+// process's drives.changes.stream subscribers. A subscriber holds only the highest
 // seq not yet written, so the notices a slow client has not received merge
 // into one.
 type DriveChanges struct {

@@ -20,15 +20,15 @@ func TestPostgreSQLInterruptFinalizerLosingLeaseAfterReclaimWritesNothing(t *tes
 		sessionID = "sesn_interrupt_stale_finalizer"
 		threadID  = "thr_interrupt_stale_finalizer"
 		bindingID = "bind_interrupt_stale_finalizer"
-		podUID    = "pod_interrupt_stale_finalizer"
+		runtimeID = "runtime_interrupt_stale_finalizer"
 		inputID   = "rin_interrupt_stale_finalizer"
 		eventID   = "evt_interrupt_stale_finalizer"
 	)
 	now := time.Now().UTC().Add(-time.Minute)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.interrupt", `{}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, inputID, "interrupt_control", `["`+eventID+`"]`, "accepted", bindingID, podUID, 1, 1)
+	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, inputID, "interrupt_control", `["`+eventID+`"]`, "accepted", bindingID, runtimeID, 1, 1)
 
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, inputID, "interrupt_control", eventID, 1, 1, now)
@@ -156,12 +156,12 @@ func TestPostgreSQLInterruptLeaseLossAfterReplayStopsBeforePreparationAndSend(t 
 		sessionID = "sesn_interrupt_post_replay_lease_loss"
 		threadID  = "thr_interrupt_post_replay_lease_loss"
 		bindingID = "bind_interrupt_post_replay_lease_loss"
-		podUID    = "pod_interrupt_post_replay_lease_loss"
+		runtimeID = "runtime_interrupt_post_replay_lease_loss"
 		inputID   = "rin_interrupt_post_replay_lease_loss"
 		eventID   = "evt_interrupt_post_replay_lease_loss"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.interrupt", `{"type":"user.interrupt"}`)
 	seedRuntimeInboxBirthForJob(t, admin, RuntimeJob{
 		WorkspaceID: "default", SessionID: sessionID, SessionThreadID: threadID,
@@ -235,7 +235,7 @@ func TestPostgreSQLJobRunnerFinalChildInterruptExhaustionPreservesSessionAndSibl
 		childThreadID   = "thr_child_interrupt_final_target"
 		siblingThreadID = "thr_child_interrupt_final_sibling"
 		bindingID       = "bind_child_interrupt_final_exhaustion"
-		podUID          = "pod_child_interrupt_final_exhaustion"
+		runtimeID       = "runtime_child_interrupt_final_exhaustion"
 		turnID          = "evt_child_interrupt_final_running"
 		interruptID     = "rin_child_interrupt_final_exhaustion"
 		interruptEvent  = "evt_child_interrupt_final_exhaustion"
@@ -247,9 +247,9 @@ func TestPostgreSQLJobRunnerFinalChildInterruptExhaustionPreservesSessionAndSibl
 	seedBridgeAPIEvent(t, admin, "default", sessionID, childThreadID, "evt_child_interrupt_final_created", 1,
 		"session.thread_created", `{"type":"session.thread_created"}`)
 	sessionfixture.SeedChildLineageForTest(t, admin, "default", sessionID, childThreadID, "evt_child_interrupt_final_spawn")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
-	scope := sessionfixture.BridgeAPIScope(sessionID, childThreadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, childThreadID, bindingID, 1, runtimeID)
 	seedBridgeAPIOpenDurableTurn(t, admin, scope, turnID)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_threads
 		SET status='running' WHERE workspace_id='default' AND session_id=$1 AND id IN ($2,$3)`,
@@ -307,13 +307,13 @@ func TestPostgreSQLJobRunnerMalformedInterruptAtomicallyTerminatesDurableCustody
 		sessionID = "sesn_malformed_interrupt_terminal"
 		threadID  = "thr_malformed_interrupt_terminal"
 		bindingID = "bind_malformed_interrupt_terminal"
-		podUID    = "pod_malformed_interrupt_terminal"
+		runtimeID = "runtime_malformed_interrupt_terminal"
 		inputID   = "rin_malformed_interrupt_terminal"
 		eventID   = "evt_malformed_interrupt_terminal"
 	)
 	now := time.Now().UTC().Add(-time.Minute)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.interrupt", `{"type":"user.interrupt"}`)
 	seedRuntimeInboxBirthForJob(t, admin, RuntimeJob{
@@ -388,14 +388,14 @@ func TestPostgreSQLJobRunnerFinalInterruptFenceRejectsPostPlanLeaseTakeover(t *t
 		sessionID = "sesn_interrupt_post_plan_takeover"
 		threadID  = "thr_interrupt_post_plan_takeover"
 		bindingID = "bind_interrupt_post_plan_takeover"
-		podUID    = "pod_interrupt_post_plan_takeover"
+		runtimeID = "runtime_interrupt_post_plan_takeover"
 		inputID   = "rin_interrupt_post_plan_takeover"
 		eventID   = "evt_interrupt_post_plan_takeover"
 	)
 	now := time.Now().UTC().Add(-time.Minute)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	seedBridgeAPIOpenDurableTurn(t, admin, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), "evt_interrupt_post_plan_turn")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
+	seedBridgeAPIOpenDurableTurn(t, admin, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID), "evt_interrupt_post_plan_turn")
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 2, "user.interrupt", `{}`)
 	seedRuntimeInboxBirthForJob(t, admin, RuntimeJob{
 		WorkspaceID: "default", SessionID: sessionID, SessionThreadID: threadID,
@@ -528,14 +528,14 @@ func TestJobRunnerFinalAttemptInvalidInterruptUsesExactTerminalOwner(t *testing.
 		sessionID   = "sesn_invalid_final_interrupt"
 		threadID    = "thr_invalid_final_interrupt"
 		bindingID   = "bind_invalid_final_interrupt"
-		podUID      = "pod_invalid_final_interrupt"
+		runtimeID   = "runtime_invalid_final_interrupt"
 		inputID     = "rin_invalid_final_interrupt"
 		eventID     = "evt_invalid_final_interrupt"
 		followerID  = "rin_invalid_final_interrupt_follower"
 		followerEvt = "evt_invalid_final_interrupt_follower"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.interrupt", `{}`)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, followerEvt, 2, "user.message", `{"content":[{"type":"text","text":"wait behind interrupt"}]}`)
@@ -620,12 +620,12 @@ func TestPostgreSQLMalformedInterruptFinalizationRollbackPreservesExactLease(t *
 		sessionID = "sesn_malformed_interrupt_rollback"
 		threadID  = "thr_malformed_interrupt_rollback"
 		bindingID = "bind_malformed_interrupt_rollback"
-		podUID    = "pod_malformed_interrupt_rollback"
+		runtimeID = "runtime_malformed_interrupt_rollback"
 		inputID   = "rin_malformed_interrupt_rollback"
 		eventID   = "evt_malformed_interrupt_rollback"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.interrupt", `{}`)
 	seedRuntimeInboxBirthForJob(t, admin, RuntimeJob{
@@ -672,12 +672,12 @@ func TestPostgreSQLMalformedInterruptResponseLossReplaysTerminalResult(t *testin
 		sessionID = "sesn_malformed_interrupt_replay"
 		threadID  = "thr_malformed_interrupt_replay"
 		bindingID = "bind_malformed_interrupt_replay"
-		podUID    = "pod_malformed_interrupt_replay"
+		runtimeID = "runtime_malformed_interrupt_replay"
 		inputID   = "rin_malformed_interrupt_replay"
 		eventID   = "evt_malformed_interrupt_replay"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.interrupt", `{}`)
 	seedRuntimeInboxBirthForJob(t, admin, RuntimeJob{

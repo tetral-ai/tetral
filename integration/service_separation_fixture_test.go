@@ -64,7 +64,7 @@ func newSeparatePools(t *testing.T, suffix string, mcp bool) *separatePools {
 	}
 	runnerClient := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, installed, nil))
 	bridgeClient := dbconnect.NewClientForTesting(bridgeDB)
-	seedFixtureRuntimeProcess(t, bridgeClient, "pod_separation")
+	seedFixtureRuntimeProcess(t, bridgeClient, "runtime_separation")
 	f.runner = jobrunner.NewJobRunnerRuntimeDeliveryStore(runnerClient, nil, jobrunner.JobRunnerConfig{SessionIdleCleanup: time.Hour})
 	f.bridge = agentruntimebridge.NewPostgreSQLBridgeAPIStore(bridgeClient)
 	f.bridge.RuntimeBindingTokenHMACKey = []byte("test-only-separation-token-signing-key")
@@ -251,7 +251,7 @@ func acquireJobRunnerJobs(ctx context.Context, runner *jobrunner.JobRunner, want
 	return dispatched, nil
 }
 
-func repairRuntimePodLoss(ctx context.Context, store *jobrunner.PostgreSQLRuntimeDeliveryStore, runtimeID string) (int, error) {
+func repairRuntimeLoss(ctx context.Context, store *jobrunner.PostgreSQLRuntimeDeliveryStore, runtimeID string) (int, error) {
 	run := loseRuntime(ctx, store, runtimeID)
 	return run.Repaired, run.Err()
 }

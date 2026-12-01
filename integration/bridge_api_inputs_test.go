@@ -19,7 +19,7 @@ import (
 func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsInterAgentMessageExactlyOnce(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_inter_agent", "thr_bridge_inter_agent_parent")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_inter_agent", "bind_bridge_inter_agent", 1, "pod_uid_inter_agent")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_inter_agent", "bind_bridge_inter_agent", 1, "runtime_inter_agent")
 	const (
 		sourceToolUseEventID = "evt_bridge_inter_agent_send"
 		childThreadID        = "thr_bridge_inter_agent_child"
@@ -30,7 +30,7 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsInterAgentMessageExactlyOnc
 	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, "default", "sesn_bridge_inter_agent", "thr_bridge_inter_agent_parent", sourceToolUseEventID)
 	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.RuntimeBindingTokenHMACKey = []byte("inter-agent-context-test-key-32b")
-	parentScope := sessionfixture.BridgeAPIScope("sesn_bridge_inter_agent", "thr_bridge_inter_agent_parent", "bind_bridge_inter_agent", 1, "pod_uid_inter_agent")
+	parentScope := sessionfixture.BridgeAPIScope("sesn_bridge_inter_agent", "thr_bridge_inter_agent_parent", "bind_bridge_inter_agent", 1, "runtime_inter_agent")
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", "sesn_bridge_inter_agent", "thr_bridge_inter_agent_parent", childThreadID)
 	deliveryID := runtimecontrol.AgentMailDeliveryID(sourceToolUseEventID, childThreadID)
 	now := time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC)
@@ -45,7 +45,7 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsInterAgentMessageExactlyOnc
 	if delivered.GetCommitted() == nil {
 		t.Fatalf("delivery outcome = %+v; want committed", delivered)
 	}
-	childScope := sessionfixture.BridgeAPIScope("sesn_bridge_inter_agent", childThreadID, "bind_bridge_inter_agent", 1, "pod_uid_inter_agent")
+	childScope := sessionfixture.BridgeAPIScope("sesn_bridge_inter_agent", childThreadID, "bind_bridge_inter_agent", 1, "runtime_inter_agent")
 	runtimeInputID := runtimecontrol.CompletionRuntimeInputID(deliveryID)
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	leased, err := leaseJobRunnerJobs(queueStore, "inter-agent-vertical", 1)

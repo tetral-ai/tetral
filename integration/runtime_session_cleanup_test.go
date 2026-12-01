@@ -24,7 +24,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionKeepsResolvingConfirmationA
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_cleanup_confirm", "thr_bridge_cleanup_confirm_main")
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", "sesn_bridge_cleanup_confirm", "thr_bridge_cleanup_confirm_main", "thr_bridge_cleanup_confirm_child")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_cleanup_confirm", "bind_bridge_cleanup_confirm", 7, "pod_uid_cleanup_confirm")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_cleanup_confirm", "bind_bridge_cleanup_confirm", 7, "runtime_cleanup_confirm")
 	seedBridgeAPIPendingApproval(t, admin, "default", "sesn_bridge_cleanup_confirm", "thr_bridge_cleanup_confirm_child", "sevt_cleanup_confirm_wait", 1)
 
 	bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
@@ -32,7 +32,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionKeepsResolvingConfirmationA
 	if _, err := bridgeStore.FinishIdle(context.Background(), bridgeAPIFinishIdleRequest(
 		t,
 		admin,
-		sessionfixture.BridgeAPIScope("sesn_bridge_cleanup_confirm", "thr_bridge_cleanup_confirm_main", "bind_bridge_cleanup_confirm", 7, "pod_uid_cleanup_confirm"),
+		sessionfixture.BridgeAPIScope("sesn_bridge_cleanup_confirm", "thr_bridge_cleanup_confirm_main", "bind_bridge_cleanup_confirm", 7, "runtime_cleanup_confirm"),
 		"evt_bridge_cleanup_confirm_running",
 		`{"type":"end_turn"}`,
 	)); err != nil {
@@ -118,7 +118,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionClaimsOverAMessageEventWith
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_cleanup_preidle", "thr_bridge_cleanup_preidle_main")
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", "sesn_bridge_cleanup_preidle", "thr_bridge_cleanup_preidle_main", "thr_bridge_cleanup_preidle_child")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_cleanup_preidle", "bind_bridge_cleanup_preidle", 7, "pod_uid_cleanup_preidle")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_cleanup_preidle", "bind_bridge_cleanup_preidle", 7, "runtime_cleanup_preidle")
 	seedBridgeAPIUserMessageEvent(t, admin, "default", "sesn_bridge_cleanup_preidle", "thr_bridge_cleanup_preidle_child", "sevt_cleanup_preidle_superseded", 99)
 
 	bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
@@ -126,7 +126,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionClaimsOverAMessageEventWith
 	if _, err := bridgeStore.FinishIdle(context.Background(), bridgeAPIFinishIdleRequest(
 		t,
 		admin,
-		sessionfixture.BridgeAPIScope("sesn_bridge_cleanup_preidle", "thr_bridge_cleanup_preidle_main", "bind_bridge_cleanup_preidle", 7, "pod_uid_cleanup_preidle"),
+		sessionfixture.BridgeAPIScope("sesn_bridge_cleanup_preidle", "thr_bridge_cleanup_preidle_main", "bind_bridge_cleanup_preidle", 7, "runtime_cleanup_preidle"),
 		"evt_bridge_cleanup_preidle_running",
 		`{"type":"end_turn"}`,
 	)); err != nil {
@@ -165,14 +165,14 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionRejectsAChildMessageQueuedI
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_cleanup_child_postidle", "thr_bridge_cleanup_child_postidle_main")
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", "sesn_bridge_cleanup_child_postidle", "thr_bridge_cleanup_child_postidle_main", "thr_bridge_cleanup_child_postidle_child")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_cleanup_child_postidle", "bind_bridge_cleanup_child_postidle", 7, "pod_uid_cleanup_child_postidle")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_cleanup_child_postidle", "bind_bridge_cleanup_child_postidle", 7, "runtime_cleanup_child_postidle")
 
 	bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	bridgeStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 45, 0, time.UTC) }
 	if _, err := bridgeStore.FinishIdle(context.Background(), bridgeAPIFinishIdleRequest(
 		t,
 		admin,
-		sessionfixture.BridgeAPIScope("sesn_bridge_cleanup_child_postidle", "thr_bridge_cleanup_child_postidle_main", "bind_bridge_cleanup_child_postidle", 7, "pod_uid_cleanup_child_postidle"),
+		sessionfixture.BridgeAPIScope("sesn_bridge_cleanup_child_postidle", "thr_bridge_cleanup_child_postidle_main", "bind_bridge_cleanup_child_postidle", 7, "runtime_cleanup_child_postidle"),
 		"evt_bridge_cleanup_child_postidle_running",
 		`{"type":"end_turn"}`,
 	)); err != nil {
@@ -493,16 +493,16 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSet
 		sessionID      = "sesn_cleanup_cold_approval"
 		threadID       = "thr_cleanup_cold_approval"
 		bindingID      = "bind_cleanup_cold_approval"
-		podUID         = "pod_cleanup_cold_approval"
+		runtimeID      = "runtime_cleanup_cold_approval"
 		modelRequestID = "mreq_cleanup_cold_approval"
 		durableTurnID  = "evt_cleanup_cold_approval_running"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 7, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 7, runtimeID)
 	bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	bridgeStore.RuntimeBindingTokenHMACKey = []byte("cleanup-cold-approval-key-32bytes")
 	bridgeStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 45, 0, time.UTC) }
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 7, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 7, runtimeID)
 	seedBridgeAPIOpenDurableTurn(t, admin, scope, durableTurnID)
 	seedBridgeAPIRequestStart(
 		t, bridgeStore, scope, "rwrite_cleanup_cold_approval_start", modelRequestID, "agent_provider_request", 0,
@@ -565,10 +565,10 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSet
 
 	const (
 		recoveryBindingID = "bind_cleanup_cold_approval_recovery"
-		recoveryPodUID    = "pod_cleanup_cold_approval_recovery"
+		recoveryRuntimeID = "runtime_cleanup_cold_approval_recovery"
 	)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, recoveryBindingID, 8, recoveryPodUID)
-	recoveryScope := sessionfixture.BridgeAPIScope(sessionID, threadID, recoveryBindingID, 8, recoveryPodUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, recoveryBindingID, 8, recoveryRuntimeID)
+	recoveryScope := sessionfixture.BridgeAPIScope(sessionID, threadID, recoveryBindingID, 8, recoveryRuntimeID)
 	loaded, err := bridgeStore.LoadContext(context.Background(), &bridgev1.LoadContextRequest{
 		Scope: recoveryScope,
 	})
@@ -624,7 +624,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSet
 			target_runtime_id, created_at, updated_at
 		) VALUES ('default', $1, $2, 'rin_cleanup_cold_approval_deny', 'tool_confirmation', $3,
 			$4, $4, 'accepted', $5, 8, $6, '2026-01-01T00:31:00Z', '2026-01-01T00:31:00Z')`,
-		sessionID, threadID, `["`+confirmationEventID+`"]`, confirmationSequence, recoveryBindingID, recoveryPodUID,
+		sessionID, threadID, `["`+confirmationEventID+`"]`, confirmationSequence, recoveryBindingID, recoveryRuntimeID,
 	); err != nil {
 		t.Fatalf("seed cleanup approval confirmation inbox: %v", err)
 	}
@@ -667,13 +667,13 @@ func seedBridgeCleanupTreeFixture(t *testing.T, runtime *sql.DB, admin *sql.DB, 
 			sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, childThreadID)
 		}
 	}
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_"+sessionID, 7, "pod_uid_"+sessionID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_"+sessionID, 7, "runtime_"+sessionID)
 	bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	bridgeStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 45, 0, time.UTC) }
 	if _, err := bridgeStore.FinishIdle(context.Background(), bridgeAPIFinishIdleRequest(
 		t,
 		admin,
-		sessionfixture.BridgeAPIScope(sessionID, mainThreadID, "bind_"+sessionID, 7, "pod_uid_"+sessionID),
+		sessionfixture.BridgeAPIScope(sessionID, mainThreadID, "bind_"+sessionID, 7, "runtime_"+sessionID),
 		"evt_"+sessionID+"_running",
 		`{"type":"end_turn"}`,
 	)); err != nil {

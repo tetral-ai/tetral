@@ -58,10 +58,10 @@ func TestPostgreSQLAcceptedMessageQueueResidueDoesNotFreezeInterrupt(t *testing.
 		sessionID = "sesn_interrupt_accepted_residue"
 		threadID  = "thr_interrupt_accepted_residue"
 		bindingID = "bind_interrupt_accepted_residue"
-		podUID    = "pod_interrupt_accepted_residue"
+		runtimeID = "runtime_interrupt_accepted_residue"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 
 	client := dbconnect.NewClientForTesting(runtime)
@@ -93,7 +93,7 @@ func TestPostgreSQLAcceptedMessageQueueResidueDoesNotFreezeInterrupt(t *testing.
 		recordingRuntimeCommandSender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}},
 		bridge:                        apiStore,
 	}
-	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(admin), podUID)
+	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(admin), runtimeID)
 	deliveryStore := jobrunner.NewPostgreSQLRuntimeDeliveryStore(client, jobrunner.ProcessTargetResolver{})
 	direct := jobrunner.RuntimeDirectDeliverer{Store: deliveryStore, Sender: sender}
 	if result, err := direct.DeliverRuntimeJob(context.Background(), messageJob); err != nil || result.Status != jobrunner.RuntimeDeliveryAccepted {
@@ -174,11 +174,11 @@ func TestPostgreSQLInterruptBarrierFollowsSessionQueueOrderAcrossThreads(t *test
 		mainID    = "thr_interrupt_queue_order_main"
 		childID   = "thr_interrupt_queue_order_child"
 		bindingID = "bind_interrupt_queue_order"
-		podUID    = "pod_interrupt_queue_order"
+		runtimeID = "runtime_interrupt_queue_order"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainID, childID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, childID, "evt_interrupt_queue_order_child_history", 9,
 		"session.status", `{"type":"session.status"}`)
@@ -225,7 +225,7 @@ func TestPostgreSQLInterruptBarrierFollowsSessionQueueOrderAcrossThreads(t *test
 		recordingRuntimeCommandSender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}},
 		bridge:                        apiStore,
 	}
-	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(admin), podUID)
+	seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(admin), runtimeID)
 	deliveryStore := jobrunner.NewPostgreSQLRuntimeDeliveryStore(client, jobrunner.ProcessTargetResolver{})
 	runner := &jobrunner.JobRunner{
 		Queue:     tetralqueue.NewServer(queue.NewPostgreSQLStore(client), nil),

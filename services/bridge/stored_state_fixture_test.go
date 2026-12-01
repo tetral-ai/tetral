@@ -50,13 +50,13 @@ func newStateFixture(t *testing.T) *stateFixture {
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	workload := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 	sessionID, threadID := createStateSession(t, admin, dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil)))
-	podUID := id.New("pod_")
+	runtimeID := id.New("runtime_")
 	store := newStateBridgeStore(t, workload)
-	client, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(store), podUID)
+	client, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(store), runtimeID)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer sandbox-production-runtime-token")
-	processID := "process_" + podUID
+	processID := "process_" + runtimeID
 	registered, err := client.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: processID, Address: "127.0.0.1:19090", Capacity: 4})
 	if err != nil {
 		t.Fatalf("the Runtime process registers: %v", err)
@@ -67,7 +67,7 @@ func newStateFixture(t *testing.T) *stateFixture {
 	runnerClient := dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil))
 	return &stateFixture{
 		t: t, ctx: ctx, admin: admin, workload: workload, store: store, client: client,
-		scope:  sessionfixture.BridgeAPIScope(sessionID, threadID, "", 0, podUID),
+		scope:  sessionfixture.BridgeAPIScope(sessionID, threadID, "", 0, runtimeID),
 		api:    sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil)))),
 		queue:  queue.NewPostgreSQLStore(runnerClient),
 		runner: jobrunner.NewPostgreSQLRuntimeDeliveryStore(runnerClient, jobrunner.ProcessTargetResolver{}),

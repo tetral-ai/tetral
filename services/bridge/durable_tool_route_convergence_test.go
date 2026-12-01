@@ -28,12 +28,12 @@ func TestPostgreSQLActorEffectsUseExecutableRouteGate(t *testing.T) {
 			parentID := "thr_actor_route_parent_" + suffix
 			childID := "thr_actor_route_child_" + suffix
 			bindingID := "bind_actor_route_" + suffix
-			podUID := "pod_actor_route_" + suffix
+			runtimeID := "runtime_actor_route_" + suffix
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, parentID)
 			sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, parentID, childID)
-			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-			scope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, podUID)
+			scope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, runtimeID)
 			input := fmt.Sprintf(`{"task_name":"task_%s"}`, childID)
 			if toolName == "send_message" {
 				input = fmt.Sprintf(`{"task_name":"task_%s","message":"blocked"}`, childID)
@@ -91,12 +91,12 @@ func TestPostgreSQLActorEffectsRejectExecutableCapabilitySubstitution(t *testing
 			parentID := "thr_actor_capability_parent_" + suffix
 			childID := "thr_actor_capability_child_" + suffix
 			bindingID := "bind_actor_capability_" + suffix
-			podUID := "pod_actor_capability_" + suffix
+			runtimeID := "runtime_actor_capability_" + suffix
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, parentID)
 			sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, parentID, childID)
-			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-			scope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, podUID)
+			scope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, runtimeID)
 			toolUseID := writeDurableOrdinaryToolUseForTest(t, store, scope, "mreq_actor_capability_"+suffix, "call_actor_capability_"+suffix, "list_agents", `{}`)
 			var responseNonNil bool
 			var err error
@@ -157,11 +157,11 @@ func TestPostgreSQLToolSettlementClosesExactRouteAtomically(t *testing.T) {
 			sessionID := "sesn_settlement_route_" + decision
 			threadID := "thr_settlement_route_" + decision
 			bindingID := "bind_settlement_route_" + decision
-			podUID := "pod_settlement_route_" + decision
+			runtimeID := "runtime_settlement_route_" + decision
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-			scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+			scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 			toolUseID := writeDurableOrdinaryToolUseForTest(t, store, scope, "mreq_settlement_route_"+decision, "call_settlement_route_"+decision, "Read", `{"path":"owned.txt"}`)
 			if decision == "deny" {
 				if _, err := admin.ExecContext(context.Background(), `UPDATE session_tool_calls SET decision='deny', status='resolving' WHERE workspace_id='default' AND session_id=$1 AND tool_use_event_id=$2`, sessionID, toolUseID); err != nil {
@@ -252,11 +252,11 @@ func TestPostgreSQLToolSettlementRejectsNonsettleableRoutesWithoutResult(t *test
 			sessionID := "sesn_nonsettleable_" + routeState
 			threadID := "thr_nonsettleable_" + routeState
 			bindingID := "bind_nonsettleable_" + routeState
-			podUID := "pod_nonsettleable_" + routeState
+			runtimeID := "runtime_nonsettleable_" + routeState
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-			scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+			scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 			toolUseID := writeDurableOrdinaryToolUseForTest(t, store, scope, "mreq_nonsettleable_"+routeState, "call_nonsettleable_"+routeState, "Read", `{"path":"owned.txt"}`)
 			switch routeState {
 			case "missing":

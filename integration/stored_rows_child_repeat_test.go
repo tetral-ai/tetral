@@ -24,7 +24,7 @@ func TestARepeatedChildCloseOrResumeFromTheNextBindingIsADuplicate(t *testing.T)
 			t.Fatalf("commit the close = %v, %v", first, err)
 		}
 		closedBy := s.bindingID
-		s.loseThePod()
+		s.loseTheRuntime()
 		if s.observeBinding(); s.bindingID == closedBy {
 			t.Fatalf("the Session is still bound to %s", closedBy)
 		}
@@ -55,7 +55,7 @@ func TestARepeatedChildCloseOrResumeFromTheNextBindingIsADuplicate(t *testing.T)
 			t.Fatalf("resume the child = %v, %v", first, err)
 		}
 		resumedBy := s.bindingID
-		s.loseThePod()
+		s.loseTheRuntime()
 		if s.observeBinding(); s.bindingID == resumedBy {
 			t.Fatalf("the Session is still bound to %s", resumedBy)
 		}

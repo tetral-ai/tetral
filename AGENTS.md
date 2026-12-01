@@ -44,11 +44,7 @@ A change under `cli/` runs the CLI's command only; a change under `protocol/`
 or to the CLI's CI files (its workflows, its cache action and the scripts only
 its CI runs) runs both; any other change runs Engine's.
 
-- Engine: run `make test-affected` and `make lint` before pushing. The root
-  `Dockerfile` builds one image holding every Go service binary, listed one by
-  one so that the image is a declared set; whoever runs the image names the
-  binary, so the image has no default command, and its distroless base carries
-  CA certificates and a non-root user, no shell.
+- Engine: run `make test-affected` and `make lint` before pushing.
 - The CLI: run `python3 scripts/verify-cli.py <profile> --evidence-dir <dir>`
   from the repository root; `--help` lists the profiles and `cli/README.md`
   describes them.

@@ -8,7 +8,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 )
 
-// mcpTools answers POST /v1/client/mcp-tools on any hub pod. The first
+// mcpTools answers POST /v1/client/mcp-tools on any hub process. The first
 // failing check answers, with nothing stored and no ACK:
 //
 //  1. the body: at most protocol.McpToolsJSONBytes read under the

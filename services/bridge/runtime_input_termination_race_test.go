@@ -32,18 +32,18 @@ func runTaskNotificationTerminationRace(t *testing.T, notificationFirst bool) {
 		sessionID = "sesn_notification_termination_race"
 		threadID  = "thr_notification_termination_race"
 		bindingID = "bind_notification_termination_race"
-		podUID    = "pod_notification_termination_race"
+		runtimeID = "runtime_notification_termination_race"
 		taskID    = "task_notification_termination_race"
 		inputID   = "task_notification:task_notification_termination_race"
 		turnID    = "rwrite_notification_termination_race"
 	)
 	now := time.Date(2026, 8, 12, 9, 0, 0, 0, time.UTC)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPINotifiableBackgroundTask(t, admin, "default", sessionID, threadID, bindingID, taskID, "sevt_notification_termination_source")
 	storedResult := `{"status":"completed","stdout":{"text":"done","truncated":false},"stderr":{"text":"","truncated":false}}`
 	settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", storedResult)
-	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inputID, bindingID, podUID)
+	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, inputID, bindingID, runtimeID)
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueue, err := queue.NewTaskNotificationRuntimeInputEnqueueRequest(workspace.DefaultID, sessionID, threadID, taskID, now)
 	if err != nil {
@@ -53,7 +53,7 @@ func runTaskNotificationTerminationRace(t *testing.T, notificationFirst bool) {
 	if err != nil {
 		t.Fatalf("enqueue task notification Queue custody: %v", err)
 	}
-	seedBridgeAPIOpenDurableTurn(t, admin, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), turnID)
+	seedBridgeAPIOpenDurableTurn(t, admin, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID), turnID)
 	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_status (
 		workspace_id,session_id,status,running_since,active_seconds_total,binding_id,binding_generation,created_at,updated_at
 	) VALUES ('default',$1,'running',$3,0,$2,1,$3,$3)
@@ -62,7 +62,7 @@ func runTaskNotificationTerminationRace(t *testing.T, notificationFirst bool) {
 	}
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.Clock = func() time.Time { return now.Add(time.Second) }
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	notificationRequest := sessionfixture.BridgeTaskNotificationRequestForTest(t, scope, inputID)
 	terminationRequest := &bridgev1.CommitRuntimeTerminationRequest{
 		Scope: scope, RuntimeWriteId: turnID,
@@ -181,17 +181,17 @@ func runInputCommitTerminationRace(t *testing.T, commitFirst bool) {
 		sessionID = "sesn_input_termination_race"
 		threadID  = "thr_input_termination_race"
 		bindingID = "bind_input_termination_race"
-		podUID    = "pod_input_termination_race"
+		runtimeID = "runtime_input_termination_race"
 		inputID   = "rin_input_termination_race"
 		eventID   = "evt_input_termination_race"
 		turnID    = "rwrite_input_termination_race"
 	)
 	now := time.Date(2026, 8, 11, 11, 0, 0, 0, time.UTC)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.message", `{"content":[{"type":"text","text":"race input"}]}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, inputID, "messages", `["evt_input_termination_race"]`, "accepted", bindingID, podUID, 1, 1)
-	seedBridgeAPIOpenDurableTurn(t, admin, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), turnID)
+	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, inputID, "messages", `["evt_input_termination_race"]`, "accepted", bindingID, runtimeID, 1, 1)
+	seedBridgeAPIOpenDurableTurn(t, admin, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID), turnID)
 	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_status (
 		workspace_id,session_id,status,running_since,active_seconds_total,binding_id,binding_generation,created_at,updated_at
 	) VALUES ('default',$1,'running',$3,0,$2,1,$3,$3)
@@ -213,7 +213,7 @@ func runInputCommitTerminationRace(t *testing.T, commitFirst bool) {
 
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.Clock = func() time.Time { return now.Add(3 * time.Second) }
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	commitRequest := &bridgev1.CommitInputsRequest{
 		Scope: scope, RuntimeInputId: inputID,
 	}

@@ -257,7 +257,7 @@ class AllowingAuthenticator implements GatewayAuthenticator {
   async authenticate() {
     return {
       ok: true as const,
-      runtimeId: "pod_uid_gateway",
+      runtimeId: "runtime_gateway",
     };
   }
 }

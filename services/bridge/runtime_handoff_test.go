@@ -28,10 +28,10 @@ func handoffFixture(t *testing.T) (*PostgreSQLBridgeAPIStore, *sql.DB, bridgev1.
 	t.Helper()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_handoff", "thr_handoff")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_handoff", "bind_handoff", 1, "pod_handoff")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_handoff", "bind_handoff", 1, "runtime_handoff")
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	rpc := processRegistryRPCWithStore(t, store, "pod_handoff", nil)
-	return store, admin, rpc, &bridgev1.ReleaseRuntimeBindingRequest{WorkspaceId: "default", SessionId: "sesn_handoff", BindingId: "bind_handoff", BindingGeneration: 1, RuntimeProcessId: "process_pod_handoff", OperationId: "release-handoff"}
+	rpc := processRegistryRPCWithStore(t, store, "runtime_handoff", nil)
+	return store, admin, rpc, &bridgev1.ReleaseRuntimeBindingRequest{WorkspaceId: "default", SessionId: "sesn_handoff", BindingId: "bind_handoff", BindingGeneration: 1, RuntimeProcessId: "process_runtime_handoff", OperationId: "release-handoff"}
 }
 func acknowledgeHandoffDrain(t *testing.T, admin *sql.DB, rpc bridgev1.AgentRuntimeBridgeServiceClient, request *bridgev1.ReleaseRuntimeBindingRequest) {
 	t.Helper()
@@ -76,7 +76,7 @@ func TestPostgreSQLRuntimeHandoffCheckpoint(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "uncommitted reviewer":
-				if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,binding_id,binding_generation,target_runtime_id,created_at,updated_at) VALUES('default','sesn_handoff','thr_review','review-input','approval_review','accepted','bind_handoff',1,'pod_handoff',clock_timestamp(),clock_timestamp())`); err != nil {
+				if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,binding_id,binding_generation,target_runtime_id,created_at,updated_at) VALUES('default','sesn_handoff','thr_review','review-input','approval_review','accepted','bind_handoff',1,'runtime_handoff',clock_timestamp(),clock_timestamp())`); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -117,7 +117,7 @@ func TestPostgreSQLRuntimeHandoffCheckpoint(t *testing.T) {
 func TestPostgreSQLRuntimeHandoffResponseLossReplacementReplay(t *testing.T) {
 	store, admin, _, request := handoffFixture(t)
 	committed := make(chan *bridgev1.ReleaseRuntimeBindingResponse, 1)
-	rpc := processRegistryRPCWithStore(t, store, "pod_handoff", func(ctx context.Context, method string, response any) error {
+	rpc := processRegistryRPCWithStore(t, store, "runtime_handoff", func(ctx context.Context, method string, response any) error {
 		if method == bridgev1.AgentRuntimeBridgeService_ReleaseRuntimeBinding_FullMethodName {
 			committed <- proto.Clone(response.(*bridgev1.ReleaseRuntimeBindingResponse)).(*bridgev1.ReleaseRuntimeBindingResponse)
 			<-ctx.Done()
@@ -144,8 +144,8 @@ func TestPostgreSQLRuntimeHandoffResponseLossReplacementReplay(t *testing.T) {
 	if err := <-done; status.Code(err) != codes.Canceled {
 		t.Fatalf("lost ACK status: %v", err)
 	}
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_handoff", "bind_replacement", 2, "pod_replacement")
-	other := processRegistryRPCWithStore(t, store, "pod_handoff", nil)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_handoff", "bind_replacement", 2, "runtime_replacement")
+	other := processRegistryRPCWithStore(t, store, "runtime_handoff", nil)
 	replay, err := other.ReleaseRuntimeBinding(context.Background(), request)
 	if err != nil || !proto.Equal(original, replay) {
 		t.Fatalf("replacement receipt replay=%v error=%v", replay, err)
@@ -191,7 +191,7 @@ func TestPostgreSQLRuntimeHandoffOrdinaryInputCustody(t *testing.T) {
 					if _, err := admin.Exec(`UPDATE queue_jobs SET status='leased',attempt_count=3,lease_token=$2,leased_by='old-runner',leased_at=clock_timestamp(),leased_until=clock_timestamp()+interval '1 hour' WHERE id=$1`, job.ID, "old_"+inputID); err != nil {
 						t.Fatal(err)
 					}
-					if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_runtime_id,mail_delivery_id,mail_source_thread_id,mail_cause,created_at,updated_at) VALUES('default','sesn_handoff',$5,$1,$2,$3,$4,1,1,'bind_handoff',1,'pod_handoff',CASE WHEN $2='agent_mail' THEN 'delivery_'||$1 END,CASE WHEN $2='agent_mail' THEN 'thr_handoff' END,CASE WHEN $2='agent_mail' THEN 'send_message' END,clock_timestamp(),clock_timestamp())`, inputID, kind, custody, string(eventIDs), threadID); err != nil {
+					if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_runtime_id,mail_delivery_id,mail_source_thread_id,mail_cause,created_at,updated_at) VALUES('default','sesn_handoff',$5,$1,$2,$3,$4,1,1,'bind_handoff',1,'runtime_handoff',CASE WHEN $2='agent_mail' THEN 'delivery_'||$1 END,CASE WHEN $2='agent_mail' THEN 'thr_handoff' END,CASE WHEN $2='agent_mail' THEN 'send_message' END,clock_timestamp(),clock_timestamp())`, inputID, kind, custody, string(eventIDs), threadID); err != nil {
 						t.Fatal(err)
 					}
 					var payload string
@@ -201,11 +201,11 @@ func TestPostgreSQLRuntimeHandoffOrdinaryInputCustody(t *testing.T) {
 					facts = append(facts, fact{inputID, job.ID, payload, 3})
 				}
 			}
-			if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_runtime_id,committed_at,created_at,updated_at) VALUES('default','sesn_handoff','thr_handoff','committed_message','messages','committed','["committed_event"]',1,1,'bind_handoff',1,'pod_handoff',clock_timestamp(),clock_timestamp(),clock_timestamp())`); err != nil {
+			if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_runtime_id,committed_at,created_at,updated_at) VALUES('default','sesn_handoff','thr_handoff','committed_message','messages','committed','["committed_event"]',1,1,'bind_handoff',1,'runtime_handoff',clock_timestamp(),clock_timestamp(),clock_timestamp())`); err != nil {
 				t.Fatal(err)
 			}
 			if rollback {
-				if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_runtime_id,created_at,updated_at) VALUES('default','sesn_handoff','thr_handoff','zz_missing_queue','messages','delivering','["event_missing"]',1,1,'bind_handoff',1,'pod_handoff',clock_timestamp(),clock_timestamp())`); err != nil {
+				if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_runtime_id,created_at,updated_at) VALUES('default','sesn_handoff','thr_handoff','zz_missing_queue','messages','delivering','["event_missing"]',1,1,'bind_handoff',1,'runtime_handoff',clock_timestamp(),clock_timestamp())`); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -273,7 +273,7 @@ func TestPostgreSQLRuntimeHandoffDiagnosticsReachProcessSink(t *testing.T) {
 		t.Fatalf("accepting release=%v", err)
 	}
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", "sesn_handoff", "thr_handoff", "thr_diagnostic_child")
-	if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_runtime_id,created_at,updated_at) VALUES('default','sesn_handoff','thr_handoff','input_diagnostic','messages','accepted','["event_diagnostic"]',1,1,'bind_handoff',1,'pod_handoff',clock_timestamp(),clock_timestamp())`); err != nil {
+	if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_runtime_id,created_at,updated_at) VALUES('default','sesn_handoff','thr_handoff','input_diagnostic','messages','accepted','["event_diagnostic"]',1,1,'bind_handoff',1,'runtime_handoff',clock_timestamp(),clock_timestamp())`); err != nil {
 		t.Fatal(err)
 	}
 	acknowledgeHandoffDrain(t, admin, rpc, request)
@@ -355,7 +355,7 @@ func databaseRows(t *testing.T, admin *sql.DB) map[string]string {
 func TestPostgreSQLRuntimeNewerProcessTakesTheRuntimeAndItsSessionsAtItsFirstAcceptingReport(t *testing.T) {
 	_, admin, rpc, _ := handoffFixture(t)
 	ctx := context.Background()
-	older := sessionfixture.BridgeAPIScope("sesn_handoff", "thr_handoff", "bind_handoff", 1, "pod_handoff")
+	older := sessionfixture.BridgeAPIScope("sesn_handoff", "thr_handoff", "bind_handoff", 1, "runtime_handoff")
 	var olderReceipt string
 	if err := admin.QueryRow(`SELECT registration_receipt FROM runtime_processes WHERE runtime_process_id=$1`, older.Binding.RuntimeProcessId).Scan(&olderReceipt); err != nil {
 		t.Fatal(err)
@@ -375,7 +375,7 @@ func TestPostgreSQLRuntimeNewerProcessTakesTheRuntimeAndItsSessionsAtItsFirstAcc
 		t.Fatalf("the older process's first write was answered %v, %v; want committed", first, err)
 	}
 
-	newer, err := rpc.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "process_pod_handoff_newer", Address: "127.0.0.1:19090", Capacity: 4})
+	newer, err := rpc.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "process_runtime_handoff_newer", Address: "127.0.0.1:19090", Capacity: 4})
 	if err != nil {
 		t.Fatal(err)
 	}

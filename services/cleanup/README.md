@@ -463,7 +463,7 @@ Conformance (`integration/runtime_session_cleanup_test.go`):
 `TestPostgreSQLRuntimeDeliveryStoreCleanupSessionReschedulesWhileChildRuns`,
 `...ReschedulesWhenChildStartsBeforeFinalize`,
 `...TreeFenceClassifiesQuiescentAndBusyThreads`,
-`...FinalizesWhenRuntimePodProvenGone`,
+`...FinalizesOnceItsRuntimeIsRetired`,
 `...KeepsResolvingConfirmationAfterClaim`,
 `...ClaimsOverAMessageEventWithoutItsMailboxRow`,
 `...RejectsAChildMessageQueuedInItsMailbox`;

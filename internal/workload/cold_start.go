@@ -44,10 +44,6 @@ func completeProcessColdStart() {
 	}
 }
 
-func BeginColdStart(ctx context.Context, kind, startKind string, phases ...string) *ColdStart {
-	return beginColdStartAt(ctx, CurrentTelemetry(), time.Now(), kind, startKind, phases)
-}
-
 type ReportedPhase struct {
 	Name     string
 	Duration time.Duration
@@ -98,27 +94,6 @@ func beginColdStartAt(ctx context.Context, t *Telemetry, started time.Time, kind
 	c := &ColdStart{telemetry: t, kind: kind, startKind: startKind, phases: phases, external: map[string]bool{}, started: started, phaseStarted: started, durations: make([]time.Duration, len(phases))}
 	c.recordPhaseStarted(ctx)
 	return c
-}
-
-func (c *ColdStart) External(phases ...string) *ColdStart {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for _, phase := range phases {
-		c.external[phase] = true
-	}
-	return c
-}
-
-func (c *ColdStart) Phase() string {
-	if c == nil {
-		return ""
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.finished || c.current >= len(c.phases) {
-		return ""
-	}
-	return c.phases[c.current]
 }
 
 func (c *ColdStart) Advance(ctx context.Context) {

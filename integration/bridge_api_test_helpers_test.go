@@ -234,7 +234,7 @@ func seedBridgeAPIChildFinishIdleFailureFixture(t *testing.T, db *sql.DB, suffix
 	seedBridgeAPIEvent(t, db, "default", sessionID, childThreadID, "evt_bridge_child_created_"+suffix, 1, "session.thread_created",
 		`{"type":"session.thread_created"}`)
 	sessionfixture.SeedChildLineageForTest(t, db, "default", sessionID, childThreadID, "sevt_bridge_child_spawn_"+suffix)
-	seedBridgeAPIRuntimeBinding(t, db, "default", sessionID, "bind_bridge_child_finish_idle_"+suffix, 1, "pod_uid_child_finish_idle_"+suffix)
+	seedBridgeAPIRuntimeBinding(t, db, "default", sessionID, "bind_bridge_child_finish_idle_"+suffix, 1, "runtime_child_finish_idle_"+suffix)
 	if _, err := db.ExecContext(context.Background(),
 		`UPDATE sessions
 		    SET status = 'running'
@@ -257,7 +257,7 @@ func seedBridgeAPIChildFinishIdleFailureFixture(t *testing.T, db *sql.DB, suffix
 			childThreadID,
 			"bind_bridge_child_finish_idle_"+suffix,
 			1,
-			"pod_uid_child_finish_idle_"+suffix,
+			"runtime_child_finish_idle_"+suffix,
 		),
 		"evt_bridge_child_finish_idle_running_"+suffix,
 	)
@@ -269,7 +269,7 @@ func bridgeAPIChildFinishIdleFailureRequest(suffix string) *bridgev1.FinishIdleR
 		"thr_bridge_child_finish_idle_"+suffix,
 		"bind_bridge_child_finish_idle_"+suffix,
 		1,
-		"pod_uid_child_finish_idle_"+suffix,
+		"runtime_child_finish_idle_"+suffix,
 	)
 	durableTurnID := "evt_bridge_child_finish_idle_running_" + suffix
 	return &bridgev1.FinishIdleRequest{
@@ -280,20 +280,20 @@ func bridgeAPIChildFinishIdleFailureRequest(suffix string) *bridgev1.FinishIdleR
 	}
 }
 
-func seedBridgeAPIRuntimeBinding(t *testing.T, db *sql.DB, workspaceID string, sessionID string, bindingID string, generation int64, podUID string) {
+func seedBridgeAPIRuntimeBinding(t *testing.T, db *sql.DB, workspaceID string, sessionID string, bindingID string, generation int64, runtimeID string) {
 	t.Helper()
-	processID := seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(db), podUID)
+	processID := seedFixtureRuntimeProcess(t, dbconnect.NewClientForTesting(db), runtimeID)
 
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_runtime_bindings (
 			workspace_id, session_id, binding_id, binding_generation, runtime_id, runtime_process_id, bound_at, updated_at
 		) VALUES ($1, $2, $3, $4, $5, $6, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		workspaceID, sessionID, bindingID, generation, podUID, processID); err != nil {
+		workspaceID, sessionID, bindingID, generation, runtimeID, processID); err != nil {
 		t.Fatalf("seed runtime binding: %v", err)
 	}
 }
 
-func seedBridgeAPIRuntimeInput(t *testing.T, db *sql.DB, workspaceID string, sessionID string, threadID string, runtimeInputID string, bindingID string, podUID string, eventID string) {
+func seedBridgeAPIRuntimeInput(t *testing.T, db *sql.DB, workspaceID string, sessionID string, threadID string, runtimeInputID string, bindingID string, runtimeID string, eventID string) {
 	t.Helper()
 	seedBridgeAPIEvent(t, db, workspaceID, sessionID, threadID, eventID, 1, "user.message", `{"content":[{"type":"text","text":"hello"}]}`)
 	if _, err := db.ExecContext(context.Background(),
@@ -302,7 +302,7 @@ func seedBridgeAPIRuntimeInput(t *testing.T, db *sql.DB, workspaceID string, ses
 			event_ids_json, sequence_from, sequence_to, status, binding_id, binding_generation,
 			target_runtime_id, created_at, updated_at
 		) VALUES ($1, $2, $3, $4, 'messages', $5, 1, 1, 'delivering', $6, 1, $7, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		workspaceID, sessionID, threadID, runtimeInputID, `["`+eventID+`"]`, bindingID, podUID); err != nil {
+		workspaceID, sessionID, threadID, runtimeInputID, `["`+eventID+`"]`, bindingID, runtimeID); err != nil {
 		t.Fatalf("seed runtime inbox: %v", err)
 	}
 	sessionfixture.FillInboxContentFromEventsForTest(t, db, workspaceID, sessionID, runtimeInputID)

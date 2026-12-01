@@ -23,8 +23,8 @@ import (
 func serveContentBridge(t *testing.T, store bridge.BridgeAPIStore, identities map[string]string, after func(context.Context, string, any) error) replicaBridge {
 	t.Helper()
 	verified := make(map[string]auth.Identity, len(identities))
-	for token, pod := range identities {
-		verified[token] = auth.Identity{Role: roletoken.RoleRuntime, RuntimeID: pod}
+	for token, runtime := range identities {
+		verified[token] = auth.Identity{Role: roletoken.RoleRuntime, RuntimeID: runtime}
 	}
 	return serveContentBridgeIdentities(t, store, verified, after)
 }

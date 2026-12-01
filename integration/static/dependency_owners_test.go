@@ -85,7 +85,6 @@ var dependencyOwners = []dependencyOwner{
 	{dependency: "golang.org/x/text/unicode/norm", owners: []string{"internal/pathvalidation"}, testsToo: true},
 	{dependency: "gopkg.in/yaml.v3", owners: []string{"internal/drive/skillpackage", "internal/testinfra", "integration/transporttest"}},
 	{dependency: "github.com/pdfcpu/pdfcpu", owners: []string{"internal/imagestore/pdfcount"}},
-	{dependency: "k8s.io/", testsToo: true},
 
 	{dependency: "log", exact: true, owners: []string{"internal/workload"}},
 	{dependency: "go.opentelemetry.io/", owners: []string{"internal/workload"}},

@@ -39,14 +39,14 @@ func runTaskNotificationCloseLeaseRace(t *testing.T, admissionFirst bool) {
 		parentID  = "thr_task_close_lease_parent"
 		childID   = "thr_task_close_lease_child"
 		bindingID = "bind_task_close_lease"
-		podUID    = "pod_task_close_lease"
+		runtimeID = "runtime_task_close_lease"
 		taskID    = "task_close_lease"
 		inputID   = "task_notification:task_close_lease"
 	)
 	now := time.Date(2026, 8, 11, 10, 0, 0, 0, time.UTC)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, parentID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, parentID, childID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPINotifiableBackgroundTask(t, admin, "default", sessionID, childID, bindingID, taskID, "evt_task_close_lease_source")
 	settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", `{"task_id":"task_close_lease","source_tool_use_event_id":"evt_task_close_lease_source","status":"completed","stdout":{"text":"done","truncated":false},"stderr":{"text":"","truncated":false}}`)
 	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_inbox (
@@ -73,7 +73,7 @@ func runTaskNotificationCloseLeaseRace(t *testing.T, admissionFirst bool) {
 	}
 
 	closeSource := seedBridgeAPIChildLifecycleToolSource(t, admin, sessionID, parentID, "evt_task_close_lease_close")
-	parentScope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, podUID)
+	parentScope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, runtimeID)
 	apiStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	apiStore.Clock = func() time.Time { return now.Add(2 * time.Second) }
 	admitRequest := &bridgev1.AdmitChildInterruptRequest{
@@ -166,7 +166,7 @@ func runTaskNotificationCloseLeaseRace(t *testing.T, admissionFirst bool) {
 		t.Helper()
 		if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_inbox
 			SET status='accepted',binding_id=$2,binding_generation=1,target_runtime_id=$3
-			WHERE workspace_id='default' AND runtime_input_id=$1`, controlRuntimeInputID, bindingID, podUID); err != nil {
+			WHERE workspace_id='default' AND runtime_input_id=$1`, controlRuntimeInputID, bindingID, runtimeID); err != nil {
 			t.Fatalf("accept child-close control: %v", err)
 		}
 		response, err := apiStore.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{

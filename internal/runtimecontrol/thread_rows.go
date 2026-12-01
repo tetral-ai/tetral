@@ -95,8 +95,6 @@ func ThreadRunIDTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.Runtim
 
 var errRuntimeInputNotDeliverable = status.Error(codes.FailedPrecondition, "runtime input is not deliverable")
 
-func RuntimeInputNotDeliverableError() error { return errRuntimeInputNotDeliverable }
-
 func OpenThreadRunTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, runID string, runtimeInputIDs []string, now time.Time) error {
 	if runID == "" {
 		return status.Error(codes.InvalidArgument, "run id is required")

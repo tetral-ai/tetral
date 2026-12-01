@@ -9,7 +9,7 @@ import type { McpAuthenticator, McpClient, McpConnectorLogger } from "../../src/
 import { InMemoryMcpIdempotencyStore } from "../../src/idempotency.js";
 import type { IdempotencyClaim, IdempotencyKey, McpExecutorPayload, McpIdempotencyContext, McpIdempotencyStore, PendingStoredRunMcpToolResponse } from "../../src/idempotency.js";
 
-const RuntimeId = "runtime-pod-uid";
+const RuntimeId = "runtime-id";
 const BindingTokenKey = "0123456789abcdef0123456789abcdef";
 const executor: McpExecutorPayload = {
   mcpServerName: "github",

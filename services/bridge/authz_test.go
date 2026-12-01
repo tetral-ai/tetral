@@ -89,7 +89,7 @@ func containsAuthMethod(methods []string, method string) bool {
 	return false
 }
 
-func TestRuntimePodChildInterruptRPCsCrossAuthorizedGRPCSurface(t *testing.T) {
+func TestRuntimeChildInterruptRPCsCrossAuthorizedGRPCSurface(t *testing.T) {
 	listener := bufconn.Listen(1024 * 1024)
 	identity := auth.Identity{Role: roletoken.RoleRuntime}
 	server := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, request any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {

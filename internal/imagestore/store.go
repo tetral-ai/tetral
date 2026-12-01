@@ -38,9 +38,6 @@ var mediaTypes = map[string]bool{
 	"text/plain":      true,
 }
 
-// SupportedMediaType reports whether an attachment may have mediaType.
-func SupportedMediaType(mediaType string) bool { return mediaTypes[mediaType] }
-
 // contentHash is the hex SHA-256 of data.
 func contentHash(data []byte) string {
 	sum := sha256.Sum256(data)

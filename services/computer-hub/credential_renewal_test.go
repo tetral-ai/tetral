@@ -118,7 +118,7 @@ func TestAResponseIssuedCredentialIsInUseOnceItConnects(t *testing.T) {
 func TestStreamIssuanceRenewsOnlyAnOnlineConnection(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
 	cli, stream := f.openOnline()
-	notices := f.listen(instance.ConnectionNoticeChannel(hubTestPod))
+	notices := f.listen(instance.ConnectionNoticeChannel(hubTestReplica))
 	credential := f.renewal(cli, stream, "renew-online", `{}`)
 	requireNoEvent(t, stream)
 	if got := notices.within(300 * time.Millisecond); len(got) != 1 || got[0].notice.ConnectionID != stream.connectionID {

@@ -196,7 +196,7 @@ func (s *barrierQueueStore) PruneJobRunnerTerminalJobs(context.Context, queue.Jo
 	return queue.JobRunnerTerminalRetentionResult{}, nil
 }
 
-func TestQueueDrainConfigurationLeavesPodJoinMargin(t *testing.T) {
+func TestQueueDrainConfigurationLeavesProcessJoinMargin(t *testing.T) {
 	cfg, err := ConfigFromEnv(configEnv{})
 	if err != nil || cfg.DrainTimeout != 10*time.Second {
 		t.Fatalf("default Queue drain=%v/%v", cfg.DrainTimeout, err)

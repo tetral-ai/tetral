@@ -75,10 +75,6 @@ func CanonicalRuntimeToolResultOutcome(result *bridgev1.RuntimeContextToolResult
 	}
 }
 
-func RuntimeContextDataJSON(parts []map[string]any) (string, error) {
-	return MarshalJSON(map[string]any{"parts": parts})
-}
-
 func DecodeStoredRuntimeContextParts(raw string) ([]json.RawMessage, error) {
 	stored, err := DecodeRuntimeDeclarationObject(raw)
 	if err != nil || RequireRuntimeObjectFields(stored, []string{"parts"}, []string{"parts"}) != nil {

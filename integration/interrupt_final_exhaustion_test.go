@@ -36,15 +36,15 @@ func runInterruptReceiptExhaustionRace(t *testing.T, receiptFirst bool) {
 		sessionID = "sesn_interrupt_receipt_exhaustion_race"
 		threadID  = "thr_interrupt_receipt_exhaustion_race"
 		bindingID = "bind_interrupt_receipt_exhaustion_race"
-		podUID    = "pod_interrupt_receipt_exhaustion_race"
+		runtimeID = "runtime_interrupt_receipt_exhaustion_race"
 		inputID   = "rin_interrupt_receipt_exhaustion_race"
 		eventID   = "evt_interrupt_receipt_exhaustion_race"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.interrupt", `{"type":"user.interrupt"}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, inputID, "interrupt_control", `["`+eventID+`"]`, "accepted", bindingID, podUID, 1, 1)
+	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, inputID, "interrupt_control", `["`+eventID+`"]`, "accepted", bindingID, runtimeID, 1, 1)
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, inputID, "interrupt_control", eventID, 1, 1, time.Now().UTC().Add(-time.Minute))
 	leased := mustLeaseBridgeQueueJob(t, queueStore, "interrupt-race")
@@ -55,7 +55,7 @@ func runInterruptReceiptExhaustionRace(t *testing.T, receiptFirst bool) {
 	apiStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	commitRequest := &bridgev1.CommitInputsRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), RuntimeInputId: inputID,
+		Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID), RuntimeInputId: inputID,
 		InterruptLeaseRef: sessionfixture.BridgeInterruptLeaseRef(leased),
 	}
 
@@ -148,7 +148,7 @@ func TestPostgreSQLJobRunnerFinalInterruptExhaustionTerminatesSessionAndFollower
 		sessionID      = "sesn_interrupt_final_exhaustion"
 		threadID       = "thr_interrupt_final_exhaustion"
 		bindingID      = "bind_interrupt_final_exhaustion"
-		podUID         = "pod_interrupt_final_exhaustion"
+		runtimeID      = "runtime_interrupt_final_exhaustion"
 		turnID         = "evt_interrupt_final_exhaustion_running"
 		requestID      = "mreq_interrupt_final_exhaustion"
 		toolUseEventID = "evt_interrupt_final_exhaustion_tool"
@@ -169,8 +169,8 @@ func TestPostgreSQLJobRunnerFinalInterruptExhaustionTerminatesSessionAndFollower
 	)
 	now := time.Now().UTC().Add(-time.Minute)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, threadID, siblingID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, threadID, monitorID)
 	sessionfixture.SeedBridgeAPIInternalReviewerThread(t, admin, "default", sessionID, threadID, reviewerID)

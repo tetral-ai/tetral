@@ -6,15 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"go/parser"
-	"go/token"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -424,18 +420,6 @@ func loadPositiveInt(env Env, key string, defaultValue int) (int, error) {
 	return value, nil
 }
 
-func loadRequiredPositiveInt(env Env, key string) (int, error) { //nolint:unused
-	raw := env.Getenv(key)
-	if raw == "" {
-		return 0, workload.NewConfigError(key + " is required")
-	}
-	value, err := strconv.Atoi(raw)
-	if err != nil || value <= 0 {
-		return 0, workload.NewConfigError(fmt.Sprintf("%s must be a positive integer", key))
-	}
-	return value, nil
-}
-
 func loadPositiveInt64(env Env, key string, defaultValue int64) (int64, error) {
 	raw := env.Getenv(key)
 	if raw == "" {
@@ -471,35 +455,6 @@ func ValidateVaultKey(key string) error {
 	}
 	if _, err := hex.DecodeString(key); err != nil {
 		return workload.NewConfigError("ENGINE_VAULT_KEY must be 64 hexadecimal characters (32 bytes); it contains non-hexadecimal characters")
-	}
-	return nil
-}
-
-func AssertNoOldWorkerImports(dir string) error {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, name), nil, parser.ImportsOnly)
-		if err != nil {
-			return err
-		}
-		for _, imported := range file.Imports {
-			value := strings.Trim(imported.Path.Value, `"`)
-			for _, forbidden := range []string{
-				"github.com/tetral-ai/tetral/internal/" + "worker",
-				"github.com/tetral-ai/tetral/internal/" + "workerlaunch",
-			} {
-				if strings.HasPrefix(value, forbidden) {
-					return fmt.Errorf("%s imports removed worker package %s", name, value)
-				}
-			}
-		}
 	}
 	return nil
 }

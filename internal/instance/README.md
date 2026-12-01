@@ -55,7 +55,7 @@ has one writer here, running in its caller's Workspace-scoped transaction
   - Table instance_mcp_tool_lists: one row per instance and local MCP
     server, from the report that last replaced it: its connection_id, seq,
     server_info, tools and error, and reported_at. computer-hub writes it
-    (POST /v1/client/mcp-tools); Bridge reads it (MCPToolLists).
+    (POST /v1/client/mcp-tools).
   - The connection key format: KeyPrefix followed by the unpadded base64url
     encoding of 32 bytes from crypto/rand, KeyLength characters in all.
   - The instance event notice on EventChannel, and the connection notice on
@@ -127,7 +127,7 @@ ReadCredential, ReadInstanceCredential, ShareCredential, LockCredential,
 ListCredentials, LiveCredentialID, PendingRenewals, FindIdempotencyRecord,
 ReadUnendedConnection, LockUnendedConnection, LockLiveConnection, LockLiveConnectionOf,
 LockExpiredConnection (the Cleanup computer phase), ShareOnlineConnection, ReadConnection, FindUpstreamMessage,
-UnreportedInstructions, ReadInstructionPressure, MCPToolLists.
+UnreportedInstructions, ReadInstructionPressure.
 ```
 
 ## Invariants

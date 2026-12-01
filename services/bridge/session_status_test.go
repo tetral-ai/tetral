@@ -31,7 +31,7 @@ type sessionStatusFixture struct {
 	now       time.Time
 	sessionID string
 	bindingID string
-	podUID    string
+	runtimeID string
 }
 
 func newSessionStatusFixture(t *testing.T, sessionID, mainID string) *sessionStatusFixture {
@@ -39,10 +39,10 @@ func newSessionStatusFixture(t *testing.T, sessionID, mainID string) *sessionSta
 	runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	f := &sessionStatusFixture{
 		t: t, admin: admin, now: time.Date(2026, 10, 30, 9, 0, 0, 0, time.UTC),
-		sessionID: sessionID, bindingID: "bind_" + sessionID, podUID: "pod_" + sessionID,
+		sessionID: sessionID, bindingID: "bind_" + sessionID, runtimeID: "runtime_" + sessionID,
 	}
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, f.bindingID, 1, f.podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, f.bindingID, 1, f.runtimeID)
 	if result, err := admin.ExecContext(context.Background(), `UPDATE computers
 		SET association_state='attached', execution_state='waiting', detached_at=NULL
 		WHERE workspace_id='default' AND session_id=$1 AND id=$2 AND kind='cloud'`,
@@ -65,7 +65,7 @@ func newSessionStatusFixture(t *testing.T, sessionID, mainID string) *sessionSta
 }
 
 func (f *sessionStatusFixture) scope(threadID string) *bridgev1.RuntimeScope {
-	return sessionfixture.BridgeAPIScope(f.sessionID, threadID, f.bindingID, 1, f.podUID)
+	return sessionfixture.BridgeAPIScope(f.sessionID, threadID, f.bindingID, 1, f.runtimeID)
 }
 
 func (f *sessionStatusFixture) start(threadID, writeID string) string {

@@ -138,7 +138,7 @@ func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
 	trust := filepath.Join(t.TempDir(), "trust")
 	p.Trust(t, trust, "r1", p.Authority.PEM)
 
-	image := transporttest.Must(testinfra.PinnedBunImage())
+	image := testinfra.PinnedBunImage()
 	config := filepath.Join(t.TempDir(), "bun.json")
 	transporttest.Must(0, transporttest.WriteJSON(config, map[string]string{"url": p.InternalURL, "caPath": "/trust/ca.pem", "serverName": "postgres.transport.test"}))
 	child := transporttest.Must(p.Resources.Run(ctx, testinfra.ContainerSpec{Image: image, Network: p.Network, Mounts: []testinfra.DockerMount{{Source: transporttest.RepositoryRoot(t), Target: "/workspace", ReadOnly: true}, {Source: trust, Target: "/trust", ReadOnly: true}, {Source: wrong, Target: "/wrong.pem", ReadOnly: true}, {Source: config, Target: "/fixture/config.json", ReadOnly: true}}, Ports: []int{8888}, User: "0", Entrypoint: "bun", Command: []string{"/workspace/integration/transporttest/bun/stores.ts", "/fixture/config.json"}}))

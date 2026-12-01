@@ -10,22 +10,22 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 )
 
-func TestRuntimePodLossUsesDurablePrivateRequestKind(t *testing.T) {
+func TestRuntimeLossUsesDurablePrivateRequestKind(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
-		sessionID      = "sesn_compaction_pod_loss"
-		threadID       = "thr_compaction_pod_loss"
-		modelRequestID = "mreq_compaction_pod_loss"
+		sessionID      = "sesn_compaction_runtime_loss"
+		threadID       = "thr_compaction_runtime_loss"
+		modelRequestID = "mreq_compaction_runtime_loss"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_compaction_pod_loss", 1, "pod_compaction_pod_loss")
-	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, "bind_compaction_pod_loss", 1)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_compaction_runtime_loss", 1, "runtime_compaction_runtime_loss")
+	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, "bind_compaction_runtime_loss", 1)
 	if _, err := admin.ExecContext(context.Background(),
 		`INSERT INTO session_events (
 			workspace_id, session_id, session_thread_id, event_id, sequence, type, payload_json,
 			visibility, session_visible, model_request_id, created_at, updated_at
 		) VALUES (
-			'default', $1, $2, 'evt_compaction_pod_loss_start', 1, 'span.model_request_start',
+			'default', $1, $2, 'evt_compaction_runtime_loss_start', 1, 'span.model_request_start',
 			'{"type":"span.model_request_start"}',
 			'internal', false, $3,
 			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
@@ -34,14 +34,14 @@ func TestRuntimePodLossUsesDurablePrivateRequestKind(t *testing.T) {
 	); err != nil {
 		t.Fatalf("seed compaction Request Start: %v", err)
 	}
-	sessionfixture.SeedRunningRequestForTest(t, admin, "default", sessionID, threadID, modelRequestID, "compaction_summary", "evt_compaction_pod_loss_start", 1)
+	sessionfixture.SeedRunningRequestForTest(t, admin, "default", sessionID, threadID, modelRequestID, "compaction_summary", "evt_compaction_runtime_loss_start", 1)
 	binding := runtimecontrol.Binding{
-		BindingID: "bind_compaction_pod_loss", BindingGeneration: 1, RuntimeID: "pod_compaction_pod_loss", RuntimeProcessID: "process_pod_compaction_pod_loss",
+		BindingID: "bind_compaction_runtime_loss", BindingGeneration: 1, RuntimeID: "runtime_compaction_runtime_loss", RuntimeProcessID: "process_runtime_compaction_runtime_loss",
 	}
-	if _, err := runRuntimePodLostRepairTransaction(
+	if _, err := runRuntimeLostRepairTransaction(
 		context.Background(), runtime, sessionID, binding, time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC),
 	); err != nil {
-		t.Fatalf("repair compaction pod loss: %v", err)
+		t.Fatalf("repair compaction runtime loss: %v", err)
 	}
 	var state, errorKind string
 	var providerAttempts, compactionAttempts int64

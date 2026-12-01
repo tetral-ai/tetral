@@ -9,7 +9,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
 
-func TestAPodLossHandsTheInputsBackInTheirMailboxOrder(t *testing.T) {
+func TestARuntimeLossHandsTheInputsBackInTheirMailboxOrder(t *testing.T) {
 	s := newRowsSession(t)
 	first := s.message("first")
 	s.api = sessionevent.NewService(sessionevent.NewPostgreSQLStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, s.workloads, nil))),
@@ -21,7 +21,7 @@ func TestAPodLossHandsTheInputsBackInTheirMailboxOrder(t *testing.T) {
 		t.Fatalf("the rows by their creation time = %s; want the second first", order)
 	}
 
-	s.repairThePod()
+	s.repairTheRuntime()
 	order := s.queryString(`SELECT string_agg(inbox.runtime_input_id, ',' ORDER BY job.queue_partition_sequence)
 		FROM session_runtime_inbox inbox JOIN queue_jobs job ON job.workspace_id=inbox.workspace_id AND job.status='pending'
 		 AND job.dedupe_key='runtime_input:' || inbox.workspace_id || ':' || inbox.session_id || ':' || inbox.runtime_input_id

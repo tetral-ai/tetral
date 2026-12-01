@@ -155,7 +155,7 @@ async function sdk(
 async function serve(request: ProviderRequest, providerStreamer: ProviderRequestStreamer, ready = true, credentialResolver?: ProviderCredentialResolver): Promise<Served> {
   const server = createGatewayGrpcServer(new ProviderGatewayServiceShell({
     authenticator: {
-      authenticate: async () => ({ ok: true, runtimeId: "pod_stream_vectors" }),
+      authenticate: async () => ({ ok: true, runtimeId: "runtime_stream_vectors" }),
     },
     runtimeBindingTokenVerifier: { verify: () => true },
     ready: () => ready,

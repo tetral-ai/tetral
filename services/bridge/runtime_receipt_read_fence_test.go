@@ -14,9 +14,9 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-func receiptJoinedRPC(t *testing.T, store *PostgreSQLBridgeAPIStore, podUID string) (bridgev1.AgentRuntimeBridgeServiceClient, <-chan struct{}) {
+func receiptJoinedRPC(t *testing.T, store *PostgreSQLBridgeAPIStore, runtimeID string) (bridgev1.AgentRuntimeBridgeServiceClient, <-chan struct{}) {
 	t.Helper()
-	identity := auth.Identity{Role: roletoken.RoleRuntime, RuntimeID: podUID}
+	identity := auth.Identity{Role: roletoken.RoleRuntime, RuntimeID: runtimeID}
 	returned := make(chan struct{}, 2)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

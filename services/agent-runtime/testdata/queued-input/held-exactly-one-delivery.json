@@ -21,10 +21,10 @@
         "input_order": "2",
         "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message A\",\"truncated\":false,\"type\":\"text\"}]}]}",
         "runtime_input_id": "rin_0000000000000001",
-        "runtime_process_id": "process_pod_0000000000000005",
+        "runtime_process_id": "process_runtime_0000000000000005",
         "session_id": "sesn_0000000000000006",
         "session_thread_id": "thread_0000000000000007",
-        "target_runtime_id": "pod_0000000000000005",
+        "target_runtime_id": "runtime_0000000000000005",
         "workspace_id": "default"
       },
       "loads": [
@@ -41,13 +41,13 @@
               },
               {
                 "accept_order": "2",
-                "content_bytes": "2846542",
+                "content_bytes": "2846534",
                 "content_json": {
-                  "bytes": 2846542,
+                  "bytes": 2846534,
                   "runs": [
                     "[{\"content\":[{\"type\":\"text\",\"text\":\"",
                     {
-                      "count": 900011,
+                      "count": 900003,
                       "repeat": "B"
                     },
                     {
@@ -56,7 +56,7 @@
                     },
                     "\"}]}]"
                   ],
-                  "sha256": "42221c83e9dc0955f6fd880b212e0208a5b41d7e2c92b282c315e192de79e5b3"
+                  "sha256": "871372a6484854d0d53633031affed65f9a8ea376367c10625a9ef5827572dc2"
                 },
                 "input_kind": "messages",
                 "runtime_input_id": "rin_0000000000000002",
@@ -94,11 +94,11 @@
         "binding_id": "bind_0000000000000004",
         "input_order": "3",
         "messages_json": {
-          "bytes": 4194141,
+          "bytes": 4194133,
           "runs": [
             "{\"messages\":[{\"parts\":[{\"text\":\"",
             {
-              "count": 900011,
+              "count": 900003,
               "repeat": "B"
             },
             {
@@ -107,13 +107,13 @@
             },
             "\",\"truncated\":false,\"type\":\"text\"}]}]}"
           ],
-          "sha256": "5efcff808b135dbea0f8bc9b0e86d94c8e772a97d28f6ffdcba7dba7f4774a81"
+          "sha256": "3776590b909856fe3f0d911350968d0a3b2ca65e86264df9328f78e325bf9f69"
         },
         "runtime_input_id": "rin_0000000000000002",
-        "runtime_process_id": "process_pod_0000000000000005",
+        "runtime_process_id": "process_runtime_0000000000000005",
         "session_id": "sesn_0000000000000006",
         "session_thread_id": "thread_0000000000000007",
-        "target_runtime_id": "pod_0000000000000005",
+        "target_runtime_id": "runtime_0000000000000005",
         "workspace_id": "default"
       }
     },
@@ -124,10 +124,10 @@
         "input_order": "4",
         "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message C\",\"truncated\":false,\"type\":\"text\"}]}]}",
         "runtime_input_id": "rin_0000000000000003",
-        "runtime_process_id": "process_pod_0000000000000005",
+        "runtime_process_id": "process_runtime_0000000000000005",
         "session_id": "sesn_0000000000000006",
         "session_thread_id": "thread_0000000000000007",
-        "target_runtime_id": "pod_0000000000000005",
+        "target_runtime_id": "runtime_0000000000000005",
         "workspace_id": "default"
       }
     }

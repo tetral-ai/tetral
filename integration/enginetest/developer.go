@@ -12,7 +12,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1178,12 +1177,4 @@ func record(operation *apiOperation, status, errorType, event string) {
 	}
 	coverage.seen[string(line)] = true
 	_, _ = coverage.file.Write(append(line, '\n'))
-}
-
-// Target is path with query, when it has any.
-func Target(path string, query url.Values) string {
-	if len(query) == 0 {
-		return path
-	}
-	return path + "?" + query.Encode()
 }

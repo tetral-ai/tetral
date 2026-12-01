@@ -363,7 +363,7 @@ func TestSessionComputerColdStartUsesStoredTimes(t *testing.T) {
 	telemetry := workload.NewTelemetry(workload.TelemetryOptions{Service: ServiceName, Logger: workload.NewLogger(lines, ServiceName, "test", "unit")})
 	t.Cleanup(workload.InstallTelemetry(telemetry))
 	f := newHubFixture(t, 720*time.Hour)
-	other := f.addPod("computer-hub-test-1")
+	other := f.addReplica("computer-hub-test-1")
 	f.cloudComputer("sesn_cold", false)
 	request := f.ensureRequest("sesn_cold")
 	claim := f.claim(request.ID, "worker_1")

@@ -49,7 +49,7 @@ async function composition(sinkFails=false, loseAck=false, clock?: ClockCharges)
   }
  }
  const client=new ObservedClient({logger,monotonicNow:clock?.now,createClient:clock===undefined?undefined:()=>new ObservedSDK({name:'rpc-component-sdk',version:'1'},{}),serverResolver:{async resolve(){return registeredServer('github','work-github');}},credentialResolver:{async resolve(){return {ok:true,mode:'bearer',token:'fixture',tokenHash:'fixture',vaultId:'v',credentialId:'c'};},async refresh(){throw new Error('Unexpected refresh');}},createTransport:input=>new StreamableHTTPClientTransport(peer.url,streamableHTTPTransportOptions(input))});
- service=new McpConnectorServiceShell({monotonicNow:clock?.now,client,idempotencyStore:store,authenticator:{async authenticate({metadata}){return metadata.get('authorization')[0]==='Bearer component-caller'?{ok:true,runtimeId: 'rpc-pod'}:{ok:false,code:'Unauthenticated',message:'caller rejected'};}},runtimeBindingTokenVerifier:createRuntimeBindingTokenVerifier({hmacKey:key}),ready:()=>true,logger});
+ service=new McpConnectorServiceShell({monotonicNow:clock?.now,client,idempotencyStore:store,authenticator:{async authenticate({metadata}){return metadata.get('authorization')[0]==='Bearer component-caller'?{ok:true,runtimeId: 'rpc-runtime'}:{ok:false,code:'Unauthenticated',message:'caller rejected'};}},runtimeBindingTokenVerifier:createRuntimeBindingTokenVerifier({hmacKey:key}),ready:()=>true,logger});
  const server=createMcpConnectorGrpcServer(service);const connectorPort=await server.bind('127.0.0.1:0');rpc=new McpConnectorServiceClient('127.0.0.1:'+connectorPort,credentials.createInsecure());
  const run=(event:string,timeoutMs=5000)=>new Promise<RunMcpToolResponse>((resolve,reject)=>rpc!.runMcpTool(request(event),metadata(),{deadline:new Date(Date.now()+timeoutMs)},(error,response)=>error?reject(error):resolve(response)));
  const start=(event:string,timeoutMs?:number)=>{
@@ -66,7 +66,7 @@ async function composition(sinkFails=false, loseAck=false, clock?: ClockCharges)
 function metadata(){const metadata=new Metadata();metadata.set('authorization','Bearer component-caller');return metadata;}
 function request(toolUseEventId:string):RunMcpToolRequest{
  const identity={workspaceId:'wksp_rpc',sessionId:'sesn_rpc',sessionThreadId:'thrd_rpc',bindingId:'bind_rpc',bindingGeneration:1,runtimeProcessId:'rpc-process'};
- const payload=Buffer.from(JSON.stringify({v:1,workspace_id:identity.workspaceId,session_id:identity.sessionId,session_thread_id:identity.sessionThreadId,binding_id:identity.bindingId,binding_generation:identity.bindingGeneration,runtime_id:'rpc-pod',runtime_process_id:identity.runtimeProcessId,exp:Math.floor(Date.now()/1000)+60})).toString('base64url');
+ const payload=Buffer.from(JSON.stringify({v:1,workspace_id:identity.workspaceId,session_id:identity.sessionId,session_thread_id:identity.sessionThreadId,binding_id:identity.bindingId,binding_generation:identity.bindingGeneration,runtime_id:'rpc-runtime',runtime_process_id:identity.runtimeProcessId,exp:Math.floor(Date.now()/1000)+60})).toString('base64url');
  return {...identity,toolUseEventId,runtimeBindingToken:`rtbt_v1.${payload}.${createHmac('sha256',key).update(payload).digest('base64url')}`};
 }
 

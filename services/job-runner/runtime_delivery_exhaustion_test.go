@@ -96,14 +96,14 @@ func TestPostgreSQLRuntimeDeliveryStoreExhaustionFinalizesDeliveringInbox(t *tes
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_exhaust_delivering", "thr_exhaust_delivering")
 	seedBridgeAPIEvent(t, admin, "default", "sesn_exhaust_delivering", "thr_exhaust_delivering", "evt_exhaust_delivering", 1, "user.message", `{"type":"user.message"}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", "sesn_exhaust_delivering", "thr_exhaust_delivering", "rin_exhaust_delivering", "messages", `["evt_exhaust_delivering"]`, "delivering", "bind_exhaust_delivering", "pod_exhaust_delivering", 1, 1)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_exhaust_delivering", "bind_exhaust_delivering", 1, "pod_exhaust_delivering")
+	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", "sesn_exhaust_delivering", "thr_exhaust_delivering", "rin_exhaust_delivering", "messages", `["evt_exhaust_delivering"]`, "delivering", "bind_exhaust_delivering", "runtime_exhaust_delivering", 1, 1)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_exhaust_delivering", "bind_exhaust_delivering", 1, "runtime_exhaust_delivering")
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	job := exhaustionRuntimeJob("sesn_exhaust_delivering", "thr_exhaust_delivering", "rin_exhaust_delivering", "messages", []string{"evt_exhaust_delivering"})
 	leased := enqueueAndLeaseExhaustionJob(t, queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime)), job, time.Now().UTC())
 	job.JobID, job.LeaseToken, job.PartitionKey, job.DedupeKey = leased.ID, leased.LeaseToken, leased.PartitionKey, leased.DedupeKey
 
-	result, err := store.FinalizeRuntimeDelivery(context.Background(), job, retryableExhaustionResultForBinding("bind_exhaust_delivering", 1, "pod_exhaust_delivering"))
+	result, err := store.FinalizeRuntimeDelivery(context.Background(), job, retryableExhaustionResultForBinding("bind_exhaust_delivering", 1, "runtime_exhaust_delivering"))
 	if err != nil {
 		t.Fatalf("FinalizeRuntimeDelivery: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestPostgreSQLRuntimeDeliveryStoreExhaustionCancelledBeforeTransactionWrite
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_exhaust_cancelled", "thr_exhaust_cancelled")
 	seedBridgeAPIEvent(t, admin, "default", "sesn_exhaust_cancelled", "thr_exhaust_cancelled", "evt_exhaust_cancelled", 1, "user.message", `{"type":"user.message"}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", "sesn_exhaust_cancelled", "thr_exhaust_cancelled", "rin_exhaust_cancelled", "messages", `["evt_exhaust_cancelled"]`, "accepted", "bind_exhaust_cancelled", "pod_exhaust_cancelled", 1, 1)
+	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", "sesn_exhaust_cancelled", "thr_exhaust_cancelled", "rin_exhaust_cancelled", "messages", `["evt_exhaust_cancelled"]`, "accepted", "bind_exhaust_cancelled", "runtime_exhaust_cancelled", 1, 1)
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 	job := exhaustionRuntimeJob("sesn_exhaust_cancelled", "thr_exhaust_cancelled", "rin_exhaust_cancelled", "messages", []string{"evt_exhaust_cancelled"})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -358,7 +358,7 @@ func TestPostgreSQLJobRunnerInvalidRuntimeCustodyDeadLettersQueueWithoutBridgeMu
 					sourceID  = "sevt_invalid_missing_task"
 				)
 				sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-				seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_invalid_missing_task", 1, "pod_invalid_missing_task")
+				seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_invalid_missing_task", 1, "runtime_invalid_missing_task")
 				seedBridgeAPINotifiableBackgroundTask(t, admin, "default", sessionID, threadID, "bind_invalid_missing_task", taskID, sourceID)
 				settleBridgeAPIBackgroundTask(t, admin, sessionID, taskID, "completed", `{"status":"completed","stdout":{"text":"done","truncated":false},"stderr":{"text":"","truncated":false}}`)
 				request, err := queue.NewTaskNotificationRuntimeInputEnqueueRequest(workspace.DefaultID, sessionID, threadID, taskID, now)
@@ -468,12 +468,12 @@ func retryableExhaustionResult() RuntimeDeliveryResult {
 	return RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, Retryable: true, ErrorKind: "runtime_busy", ErrorMessage: "runtime busy"}
 }
 
-func retryableExhaustionResultForBinding(bindingID string, bindingGeneration int64, podUID string) RuntimeDeliveryResult {
+func retryableExhaustionResultForBinding(bindingID string, bindingGeneration int64, runtimeID string) RuntimeDeliveryResult {
 	result := retryableExhaustionResult()
 	result.AttemptedBindingID = bindingID
 	result.AttemptedBindingGeneration = bindingGeneration
-	result.AttemptedTargetRuntimeID = podUID
-	result.AttemptedRuntimeProcessID = "process_" + podUID
+	result.AttemptedTargetRuntimeID = runtimeID
+	result.AttemptedRuntimeProcessID = "process_" + runtimeID
 	return result
 }
 
@@ -728,7 +728,7 @@ func TestAnAgentMailWhoseDeliveriesRunOutStaysWithTheRunThatTookItAndIsDeadLette
 				seedBridgeAPIEvent(t, admin, "default", sessionID, sender, "evt_mail_exhaustion_sent_"+suffix, 1, "agent.thread_message_sent",
 					sessionfixture.BridgeInterAgentSentEventJSON(t, deliveryID, sender, target, "", "sevt_mail_exhaustion_"+suffix, messageJSON))
 				sessionfixture.SeedAgentMailCustody(t, admin, sessionID, target, deliveryID, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
-				seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_"+suffix, 1, "pod_"+suffix)
+				seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_"+suffix, 1, "runtime_"+suffix)
 				store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 				store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC) }
 				job := leaseCompletionMailRuntimeJob(t, runtime)

@@ -192,7 +192,7 @@ func printLoggingViolations(engineRoot string) ([]string, error) {
 			"log":      true,
 			"fmt":      !strings.HasPrefix(rel, "internal/testinfra/"),
 		}
-		tool := strings.HasPrefix(rel, "internal/testinfra/cmd/") || strings.HasPrefix(rel, "internal/release/cmd/") || strings.HasPrefix(rel, "cmd/tetral-server/")
+		tool := strings.HasPrefix(rel, "internal/testinfra/cmd/") || strings.HasPrefix(rel, "cmd/tetral-server/")
 		command := !tool && (strings.Contains(rel, "/cmd/") || strings.HasPrefix(rel, "cmd/") || strings.HasPrefix(rel, "internal/workload/"))
 		fileSet := token.NewFileSet()
 		file, err := parser.ParseFile(fileSet, path, nil, 0)

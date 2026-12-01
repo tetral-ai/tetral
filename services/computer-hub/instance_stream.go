@@ -22,7 +22,7 @@ import (
 const subscriberBuffer = 64
 
 // InstanceEvents fans the instance event notices of EventChannel out to this
-// pod's GET /v1/instances/stream subscribers. Delivery is best effort: a
+// process's GET /v1/instances/stream subscribers. Delivery is best effort: a
 // subscriber receives only the events noticed while it is connected.
 type InstanceEvents struct {
 	database *dbconnect.Client
@@ -171,7 +171,7 @@ func (e *InstanceEvents) deliver(ctx context.Context, payload string) {
 
 // streamInstances answers GET /v1/instances/stream: an SSE response whose
 // events are this Workspace's instance events, until the client leaves, the
-// subscriber falls behind or the pod shuts down.
+// subscriber falls behind or the process shuts down.
 func (h *instanceHandler) streamInstances(w http.ResponseWriter, r *http.Request) {
 	ws := mustPrincipal(r).Workspace.ID
 	subscriber, unsubscribe := h.Events.subscribe(ws)

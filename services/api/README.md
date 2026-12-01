@@ -40,8 +40,7 @@ finish within the service budget, then cancels and joins remaining handlers
 before closing shared-store clients. An event append canceled before commit
 rolls back its event, inbox and Queue writes together. The replica composition
 uses two Auth/API instances over their public HTTP routes and independent
-database observations to exercise these boundaries; cluster routing remains
-deployment validation.
+database observations to exercise these boundaries.
 
 ### Boot requirements
 
@@ -60,7 +59,7 @@ the rest are optional or test-only as noted.
 | `ENGINE_DATA_DIR` | Optional; defaults to `/var/tetral`. Local filesystem state root — control-plane records never live here, so moving it migrates no SQL data. |
 | `ENGINE_VAULT_KEY` | 32-byte hex AES key encrypting vault credential secrets at rest; never carries request authentication. |
 | `TETRAL_AUTH_INTERNAL_PRINCIPAL_PUBLIC_KEY_B64` | Base64-encoded Ed25519 public key used to verify the signed internal principal injected by the auth service. |
-| `TETRAL_API_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE` | Optional; defaults to `500000000`. The per-minute amount of each Workspace's drive upload budget, shared with the computer-hub through `drive_upload_budgets` (`internal/drive`); startup refuses a value below `65536`, the least a request counts. Helm `drives.uploadBudgetBytesPerMinute`. |
+| `TETRAL_API_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE` | Optional; defaults to `500000000`. The per-minute amount of each Workspace's drive upload budget, shared with the computer-hub through `drive_upload_budgets` (`internal/drive`); startup refuses a value below `65536`, the least a request counts. |
 | `ENGINE_PORT` | Optional legacy fallback. Read only when `TETRAL_API_HTTP_ADDR` is unset, and then only for the port half — the listener becomes `:$ENGINE_PORT`. Setting `TETRAL_API_HTTP_ADDR` makes it inert. |
 
 The public API listener binds `:8080` (`TETRAL_API_HTTP_ADDR`); metrics bind

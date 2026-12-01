@@ -86,7 +86,7 @@ observation reads the monotonic clock for its duration. `flush_records`,
 
 | File | Concern |
 | --- | --- |
-| `config.rs` | Diagnostic variables, their defaults and bounds; `OTEL_EXPORTER_OTLP_ENDPOINT` is refused unless it is a whole `http` or `https` URL with a host and, when it names one, a port of at most 65535; a host in brackets must be an IPv6 address and nothing but a port may follow it, as the TypeScript library's `URL` and the chart require |
+| `config.rs` | Diagnostic variables, their defaults and bounds; `OTEL_EXPORTER_OTLP_ENDPOINT` is refused unless it is a whole `http` or `https` URL with a host and, when it names one, a port of at most 65535; a host in brackets must be an IPv6 address and nothing but a port may follow it, as the TypeScript library's `URL` requires |
 | `declarations.rs` | Observability tables and the undeclared-name policy |
 | `fields.rs` | Field values, the allowlist and redaction |
 | `failure.rs` | Cause text and its shaping |
@@ -99,4 +99,4 @@ observation reads the monotonic clock for its duration. `flush_records`,
 | `telemetry.rs` | Options, start, install, flush and shutdown |
 | `time.rs` | Record time |
 | `observability.json` | This library's own events, metric families and span template |
-| `tests/` | The rules shared with the Go and TypeScript libraries, read from the shared tables in `internal/ts-observability/test-support`; the two rows of a gRPC call, a repeated `traceparent` and an undefined status number, are held at a server that receives the call, the Runtime's, in `services/agent-runtime/crates/testkit/tests/pod_grpc_server.rs` |
+| `tests/` | The rules shared with the Go and TypeScript libraries, read from the shared tables in `internal/ts-observability/test-support`; the two rows of a gRPC call, a repeated `traceparent` and an undefined status number, are held at a server that receives the call, the Runtime's, in `services/agent-runtime/crates/testkit/tests/runtime_grpc_server.rs` |

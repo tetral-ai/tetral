@@ -1,7 +1,7 @@
 # entry
 
 The public entry (`cmd/tetral-entry`): the one address users and machines
-connect to. It replaces the cluster's gateway; later stretches move the
+connect to. Later stretches move the
 services behind it inside it.
 
 ## Each request

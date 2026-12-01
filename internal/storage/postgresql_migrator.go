@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	// PostgreSQLSchemaAdvisoryLockID is the cluster-wide session advisory lock
+	// PostgreSQLSchemaAdvisoryLockID is the session advisory lock
 	// held by the sole migration owner while inspecting and applying schema
 	// history. It is exported so deployment/integration tests can prove the
 	// cross-connection serialization contract.

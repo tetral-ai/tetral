@@ -676,8 +676,8 @@ func transientAttachmentDigest(data []byte) string {
 // waiting_external dispositions, success being structurally exclusive with
 // reschedule on the wire). Failed, interrupted, and rescheduled ends consume
 // nothing, so user media re-derives and rides the next attempt or turn. This
-// durable gate and the pod's hot ride disposition express ONE act and must
-// change together; if they diverge, a live pod and a cold re-derivation disagree
+// durable gate and the Runtime's hot ride disposition express ONE act and must
+// change together; if they diverge, a live Runtime and a cold re-derivation disagree
 // about the same ride (media silently spent, or double-ridden).
 func validateTransientAttachmentsForConsumptionTx(
 	ctx context.Context,

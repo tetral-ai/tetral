@@ -73,13 +73,13 @@ func TestPostgreSQLAgentMailPrepareLocksSessionBeforeInbox(t *testing.T) {
 		mainID    = "thrd_agent_mail_lock_order_main"
 		childID   = "thrd_agent_mail_lock_order_child"
 		bindingID = "bind_agent_mail_lock_order"
-		podUID    = "pod_agent_mail_lock_order"
+		runtimeID = "runtime_agent_mail_lock_order"
 		delivery  = "delivery_agent_mail_lock_order"
 	)
 	now := time.Date(2026, 1, 1, 0, 10, 0, 0, time.UTC)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainID, childID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedCompletionMailSentAt(t, admin, sessionID, mainID, childID, delivery, 1, "2026-01-01T00:00:00Z")
 
 	blocker, blockerPID := lockPostgreSQLFinalizationFence(t, admin,

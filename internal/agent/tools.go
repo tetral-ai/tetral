@@ -22,8 +22,6 @@ const (
 
 var coreToolNames = [...]string{"exec_command", "write_stdin", "edit", "view_image"}
 
-func CoreToolNames() []string { return slices.Clone(coreToolNames[:]) }
-
 var permissionPolicyTypes = [...]string{"always_allow", "always_ask", permissionPolicyAuto}
 
 type toolsetEntry struct {

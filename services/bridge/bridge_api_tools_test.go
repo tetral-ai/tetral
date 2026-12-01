@@ -27,16 +27,16 @@ func TestPostgreSQLBridgeAPIStoreApplyPatchInputSplitRoundTrips(t *testing.T) {
 		sessionID       = "sesn_bridge_patch_split"
 		threadID        = "thr_bridge_patch_split"
 		bindingID       = "bind_bridge_patch_split"
-		podUID          = "pod_bridge_patch_split"
+		runtimeID       = "runtime_bridge_patch_split"
 		modelRequestID  = "mreq_bridge_patch_split"
 		modelToolCallID = "call_bridge_patch_split"
 		rawPatch        = "*** Begin Patch\n*** Add File: note.txt\n+hello\n*** End Patch\n"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.RuntimeBindingTokenHMACKey = []byte("bridge-patch-split-key-32-bytes!")
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_bridge_patch_split_start", modelRequestID, "agent_provider_request", 0)
 
 	providerInputJSON, err := json.Marshal(rawPatch)
@@ -197,13 +197,13 @@ func TestCanonicalRunToolInputSharedCrossLanguageVectors(t *testing.T) {
 	}
 }
 
-func TestVerifyRuntimeScopeRejectsRuntimePodUIDMismatchFromIdentity(t *testing.T) {
+func TestVerifyRuntimeScopeRejectsRuntimeIDMismatchFromIdentity(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_scope_identity", "thr_bridge_scope_identity")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_scope_identity", "bind_bridge_scope_identity", 1, "pod_uid_scope_identity")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_scope_identity", "bind_bridge_scope_identity", 1, "runtime_scope_identity")
 
 	client := dbconnect.NewClientForTesting(runtime)
-	scope := sessionfixture.BridgeAPIScope("sesn_bridge_scope_identity", "thr_bridge_scope_identity", "bind_bridge_scope_identity", 1, "pod_uid_scope_identity")
+	scope := sessionfixture.BridgeAPIScope("sesn_bridge_scope_identity", "thr_bridge_scope_identity", "bind_bridge_scope_identity", 1, "runtime_scope_identity")
 	for _, test := range []struct {
 		name     string
 		ctx      context.Context
@@ -215,32 +215,32 @@ func TestVerifyRuntimeScopeRejectsRuntimePodUIDMismatchFromIdentity(t *testing.T
 			wantCode: codes.OK,
 		},
 		{
-			name: "bridge service account without pod uid is not a runtime caller",
+			name: "bridge service account without runtime uid is not a runtime caller",
 			ctx: internalgrpcauth.ContextWithIdentity(context.Background(), internalgrpcauth.Identity{
 				Role: roletoken.RoleBridge,
 			}),
 			wantCode: codes.OK,
 		},
 		{
-			name: "runtime pod with matching tokenreview pod uid",
+			name: "runtime runtime with matching tokenreview runtime uid",
 			ctx: internalgrpcauth.ContextWithIdentity(context.Background(), internalgrpcauth.Identity{
 				Role:      roletoken.RoleRuntime,
-				RuntimeID: "pod_uid_scope_identity",
+				RuntimeID: "runtime_scope_identity",
 			}),
 			wantCode: codes.OK,
 		},
 		{
-			name: "runtime pod without tokenreview pod uid",
+			name: "runtime runtime without tokenreview runtime uid",
 			ctx: internalgrpcauth.ContextWithIdentity(context.Background(), internalgrpcauth.Identity{
 				Role: roletoken.RoleRuntime,
 			}),
 			wantCode: codes.PermissionDenied,
 		},
 		{
-			name: "runtime pod cannot claim another target pod uid",
+			name: "runtime runtime cannot claim another target runtime uid",
 			ctx: internalgrpcauth.ContextWithIdentity(context.Background(), internalgrpcauth.Identity{
 				Role:      roletoken.RoleRuntime,
-				RuntimeID: "pod_uid_other",
+				RuntimeID: "runtime_other",
 			}),
 			wantCode: codes.PermissionDenied,
 		},
@@ -265,14 +265,14 @@ func TestVerifyRuntimeScopeRejectsRuntimePodUIDMismatchFromIdentity(t *testing.T
 func TestVerifyRuntimeScopeRejectsDeletedSessionWithLiveBinding(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_deleted_scope", "thr_bridge_deleted_scope")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_deleted_scope", "bind_bridge_deleted_scope", 1, "pod_uid_deleted_scope")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_deleted_scope", "bind_bridge_deleted_scope", 1, "runtime_deleted_scope")
 	if _, err := admin.ExecContext(context.Background(),
 		`UPDATE sessions SET lifecycle_state = 'deleted' WHERE workspace_id = 'default' AND id = 'sesn_bridge_deleted_scope'`); err != nil {
 		t.Fatalf("delete session: %v", err)
 	}
 
 	client := dbconnect.NewClientForTesting(runtime)
-	scope := sessionfixture.BridgeAPIScope("sesn_bridge_deleted_scope", "thr_bridge_deleted_scope", "bind_bridge_deleted_scope", 1, "pod_uid_deleted_scope")
+	scope := sessionfixture.BridgeAPIScope("sesn_bridge_deleted_scope", "thr_bridge_deleted_scope", "bind_bridge_deleted_scope", 1, "runtime_deleted_scope")
 	err := client.WithWorkspaceTx(context.Background(), "default", "bridge_api.verify_deleted_runtime_scope", func(tx *dbconnect.Tx) error {
 		return verifyRuntimeScopeTx(context.Background(), tx, scope)
 	})

@@ -300,7 +300,7 @@ func TestTheArchiveRefusesASessionThatOwesAnInputAndChangesNothing(t *testing.T)
 		after func(s *rowsSession)
 	}{
 		{name: "a developer's message", kind: "messages", set: func(s *rowsSession) { owedMessage = s.message("one more thing") }, after: func(s *rowsSession) {
-			_, deliverer := s.podBehindTheCommandClient()
+			_, deliverer := s.runtimeBehindTheCommandClient()
 			if result := s.deliver(deliverer, owedMessage); result.Status != jobrunner.RuntimeDeliveryAccepted {
 				s.t.Fatalf("the delivery of the message the archive was refused for = %+v; want it accepted", result)
 			}
@@ -319,8 +319,8 @@ func TestTheArchiveRefusesASessionThatOwesAnInputAndChangesNothing(t *testing.T)
 		}},
 		{name: "a rejection of Engine's own", kind: "rejection", set: func(s *rowsSession) {
 			refused := s.message("a message that the Runtime refuses")
-			pod, deliverer := s.podBehindTheCommandClient()
-			pod.refuseMessages = true
+			fake, deliverer := s.runtimeBehindTheCommandClient()
+			fake.refuseMessages = true
 			s.deliver(deliverer, refused)
 			if got := s.rowState(refused); got != "rejection accepted runtime_command_rejected" {
 				s.t.Fatalf("the row after its delivery = %s; want it the Runtime's rejection", got)
@@ -332,7 +332,7 @@ func TestTheArchiveRefusesASessionThatOwesAnInputAndChangesNothing(t *testing.T)
 			s.idle(s.mainID, run, "end_turn")
 		}},
 		{name: "a queued recovery", kind: "runtime_recovery", set: func(s *rowsSession) {
-			s.openRun(s.mainID, "work through a pod loss")
+			s.openRun(s.mainID, "work through a runtime loss")
 			requestID := id.New("mreq_")
 			s.start(s.mainID, requestID, s.through(s.mainID))
 			if response := s.end(s.mainID, &bridgev1.WriteRequestEndRequest{
@@ -341,7 +341,7 @@ func TestTheArchiveRefusesASessionThatOwesAnInputAndChangesNothing(t *testing.T)
 			}); response.GetCommitted() == nil {
 				s.t.Fatalf("the failed end of the run's request = %v", response)
 			}
-			s.repairThePod()
+			s.repairTheRuntime()
 		}},
 	} {
 		t.Run(owed.name, func(t *testing.T) {
@@ -413,7 +413,7 @@ func (s *rowsSession) releaseByCleanup(sender *recordingRuntimeCommandSender) jo
 }
 
 func TestTheReleaseOfAnArchivedSessionEndsEachTurnThatCannotGoOnAndQueuesNoRecovery(t *testing.T) {
-	for _, release := range []string{"the cleanup after the archive", "the repair of the lost pod"} {
+	for _, release := range []string{"the cleanup after the archive", "the repair of the lost runtime"} {
 		t.Run(release, func(t *testing.T) {
 			s := newRowsSession(t)
 			mainRun, _ := s.openRun(s.mainID, "read a file and ask two workers")
@@ -580,7 +580,7 @@ func TestEachAnswerToTheReleaseClearsTheBindingOnlyAfterTheRuntimeLetTheSessionG
 	t.Run("completed, held before the test lets it through", func(t *testing.T) {
 		s := bound(t, true)
 		cleanupJobID, jobID := s.claimForCleanup()
-		binding, process := s.queryString(`SELECT binding_id FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`), "process_"+s.podUID
+		binding, process := s.queryString(`SELECT binding_id FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`), "process_"+s.runtimeID
 		due := s.cleanupAfter()
 		entered, release := make(chan struct{}), make(chan struct{})
 		runtime := &cleanupAnswers{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{}, answer: func(int) (*agentruntimev1.CleanupSessionResponse, error) {
@@ -860,7 +860,7 @@ func TestEachEventOfTheDeveloperAnswersTheIdleArchivedAndDeletedStates(t *testin
 				lifecycle := s.queryString(`SELECT lifecycle_state FROM sessions WHERE workspace_id='default' AND id=$1`)
 				cleanups := s.count(`SELECT count(*) FROM queue_jobs WHERE kind='session_delete_cleanup' AND payload_json::jsonb->>'session_id'=$1`)
 				if err != nil || lifecycle != "deleted" || cleanups != 1 {
-					t.Fatalf("the deletion = %v; the Session is %s with %d delete cleanup jobs; want deleted with one job that drops it from its pod", err, lifecycle, cleanups)
+					t.Fatalf("the deletion = %v; the Session is %s with %d delete cleanup jobs; want deleted with one job that drops it from its runtime", err, lifecycle, cleanups)
 				}
 			})
 		})

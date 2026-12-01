@@ -12,7 +12,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 )
 
-type runtimePodLostDeliveryFixture struct {
+type runtimeLostDeliveryFixture struct {
 	sessionID      string
 	parentThreadID string
 	childThreadID  string
@@ -23,7 +23,7 @@ type runtimePodLostDeliveryFixture struct {
 	now            time.Time
 }
 
-func seedRuntimePodLostDeliveryFixture(
+func seedRuntimeLostDeliveryFixture(
 	t *testing.T,
 	db *sql.DB,
 	index int,
@@ -34,18 +34,18 @@ func seedRuntimePodLostDeliveryFixture(
 	withTerminal bool,
 	withRequestEnd bool,
 	withOpenRequest bool,
-) runtimePodLostDeliveryFixture {
+) runtimeLostDeliveryFixture {
 	t.Helper()
-	fixture := runtimePodLostDeliveryFixture{
-		sessionID:      fmt.Sprintf("sesn_pod_loss_delivery_%d", index),
-		parentThreadID: fmt.Sprintf("thr_pod_loss_delivery_parent_%d", index),
-		childThreadID:  fmt.Sprintf("thr_pod_loss_delivery_child_%d", index),
-		modelRequestID: fmt.Sprintf("mrq_pod_loss_delivery_%d", index),
-		toolUseEventID: fmt.Sprintf("evt_pod_loss_delivery_tool_%d", index),
-		deliveryID:     fmt.Sprintf("delivery_pod_loss_%d", index),
+	fixture := runtimeLostDeliveryFixture{
+		sessionID:      fmt.Sprintf("sesn_runtime_loss_delivery_%d", index),
+		parentThreadID: fmt.Sprintf("thr_runtime_loss_delivery_parent_%d", index),
+		childThreadID:  fmt.Sprintf("thr_runtime_loss_delivery_child_%d", index),
+		modelRequestID: fmt.Sprintf("mrq_runtime_loss_delivery_%d", index),
+		toolUseEventID: fmt.Sprintf("evt_runtime_loss_delivery_tool_%d", index),
+		deliveryID:     fmt.Sprintf("delivery_runtime_loss_%d", index),
 		now:            time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC),
 	}
-	bindingID := fmt.Sprintf("bind_pod_loss_delivery_%d", index)
+	bindingID := fmt.Sprintf("bind_runtime_loss_delivery_%d", index)
 	fixture.binding = sessionfixture.LostRuntimeBinding(fixture.sessionID, bindingID, int64(index+2))
 	sessionfixture.SeedBridgeAPISession(t, db, "default", fixture.sessionID, fixture.parentThreadID)
 	seedBridgeAPIRuntimeBinding(t, db, "default", fixture.sessionID, bindingID, fixture.binding.BindingGeneration, fixture.binding.RuntimeID)
@@ -62,13 +62,13 @@ func seedRuntimePodLostDeliveryFixture(
 
 	sequence := int64(1)
 	if withOpenRequest || withRequestEnd {
-		seedRuntimePodLostDeliveryEvent(t, db, fixture, fixture.parentThreadID, "evt_start_"+fixture.toolUseEventID, sequence, "span.model_request_start",
+		seedRuntimeLostDeliveryEvent(t, db, fixture, fixture.parentThreadID, "evt_start_"+fixture.toolUseEventID, sequence, "span.model_request_start",
 			`{"type":"span.model_request_start","request_kind":"agent_provider_request"}`,
 			"internal", false)
 		sequence++
 	}
 	toolPayload := fmt.Sprintf(`{"type":"agent.tool_use","name":%q,"input":{"task_name":"worker"},"evaluated_permission":"allow"}`, toolName)
-	seedRuntimePodLostDeliveryEvent(t, db, fixture, fixture.parentThreadID, fixture.toolUseEventID, sequence, "agent.tool_use", toolPayload, "public", true)
+	seedRuntimeLostDeliveryEvent(t, db, fixture, fixture.parentThreadID, fixture.toolUseEventID, sequence, "agent.tool_use", toolPayload, "public", true)
 	sessionfixture.SeedBridgeAPIDurableToolMessage(
 		t,
 		db,
@@ -85,13 +85,13 @@ func seedRuntimePodLostDeliveryFixture(
 	if withSent {
 		messageJSON := sessionfixture.BridgePublicMessageJSONForTest(t, "hello\x00worker")
 		sentPayload := sessionfixture.BridgeInterAgentSentEventJSON(t, fixture.deliveryID, fixture.parentThreadID, fixture.childThreadID, "worker", fixture.toolUseEventID, messageJSON)
-		seedRuntimePodLostDeliveryEvent(t, db, fixture, fixture.parentThreadID, "evt_sent_"+fixture.toolUseEventID, sequence, "agent.thread_message_sent", sentPayload, "public", true)
+		seedRuntimeLostDeliveryEvent(t, db, fixture, fixture.parentThreadID, "evt_sent_"+fixture.toolUseEventID, sequence, "agent.thread_message_sent", sentPayload, "public", true)
 		sessionfixture.SeedAgentMailCustody(t, db, fixture.sessionID, fixture.childThreadID, fixture.deliveryID, fixture.now)
 		sequence++
 		if withReceived {
 			receivedPayload := sessionfixture.BridgeInterAgentMessageJSON(t, fixture.deliveryID, fixture.parentThreadID, fixture.toolUseEventID, messageJSON)
 			receivedEventID := runtimecontrol.StableRuntimeID("agent_mail_received_event", "default", fixture.sessionID, fixture.childThreadID, fixture.deliveryID)
-			seedRuntimePodLostDeliveryEvent(t, db, fixture, fixture.childThreadID, receivedEventID, 1, "agent.thread_message_received", receivedPayload, "public", true)
+			seedRuntimeLostDeliveryEvent(t, db, fixture, fixture.childThreadID, receivedEventID, 1, "agent.thread_message_received", receivedPayload, "public", true)
 			if _, err := db.ExecContext(context.Background(), `UPDATE session_runtime_inbox
 				SET status='accepted', event_ids_json=jsonb_build_array($3::text)::text,
 				    sequence_from=1, sequence_to=1, binding_id=$4, binding_generation=$5,
@@ -105,7 +105,7 @@ func seedRuntimePodLostDeliveryFixture(
 	}
 	if withTerminal {
 		payload := fmt.Sprintf(`{"type":"agent.tool_result","tool_use_id":%q,"content":[{"type":"text","text":"existing terminal"}],"is_error":false}`, fixture.toolUseEventID)
-		seedRuntimePodLostDeliveryEvent(t, db, fixture, fixture.parentThreadID, "evt_result_"+fixture.toolUseEventID, sequence, "agent.tool_result", payload, "public", true)
+		seedRuntimeLostDeliveryEvent(t, db, fixture, fixture.parentThreadID, "evt_result_"+fixture.toolUseEventID, sequence, "agent.tool_result", payload, "public", true)
 		if _, err := db.ExecContext(context.Background(), `UPDATE session_tool_calls
 			SET status='resolved',result_event_id=$5,updated_at=$6
 			WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4`,
@@ -117,12 +117,12 @@ func seedRuntimePodLostDeliveryFixture(
 	}
 	if withRequestEnd {
 		payload := fmt.Sprintf(`{"type":"span.model_request_end","model_request_id":%q,"model_request_start_id":%q,"request_kind":"agent_provider_request","is_error":false,"finish_reason":"stop","usage":{}}`, fixture.modelRequestID, "evt_start_"+fixture.toolUseEventID)
-		seedRuntimePodLostDeliveryEvent(t, db, fixture, fixture.parentThreadID, "evt_end_"+fixture.toolUseEventID, sequence, "span.model_request_end", payload, "internal", false)
+		seedRuntimeLostDeliveryEvent(t, db, fixture, fixture.parentThreadID, "evt_end_"+fixture.toolUseEventID, sequence, "span.model_request_end", payload, "internal", false)
 	}
 	return fixture
 }
 
-func seedRuntimePodLostDeliveryEvent(t *testing.T, db *sql.DB, fixture runtimePodLostDeliveryFixture, threadID string, eventID string, sequence int64, eventType string, payloadJSON string, visibility string, sessionVisible bool) {
+func seedRuntimeLostDeliveryEvent(t *testing.T, db *sql.DB, fixture runtimeLostDeliveryFixture, threadID string, eventID string, sequence int64, eventType string, payloadJSON string, visibility string, sessionVisible bool) {
 	t.Helper()
 	if eventType == "span.model_request_start" {
 		sessionfixture.SeedRunningRequestForTest(t, db, "default", fixture.sessionID, threadID, fixture.modelRequestID, "agent_provider_request", eventID, sequence)
@@ -141,7 +141,7 @@ func seedRuntimePodLostDeliveryEvent(t *testing.T, db *sql.DB, fixture runtimePo
 	}
 }
 
-func runRuntimePodLostRepairTransaction(ctx context.Context, runtime *sql.DB, _ string, binding runtimecontrol.Binding, _ time.Time) (int, error) {
+func runRuntimeLostRepairTransaction(ctx context.Context, runtime *sql.DB, _ string, binding runtimecontrol.Binding, _ time.Time) (int, error) {
 	silent := runtimecontrol.DefaultAuthority()
 	silent.Freshness = time.Nanosecond
 	_, retirement, err := runtimecontrol.RetireOverdueProcess(ctx, dbconnect.NewClientForTesting(runtime), binding.Process(), silent)

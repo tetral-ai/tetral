@@ -19,14 +19,14 @@ func TestPostgreSQLRuntimeHandoffRecoveryExactSourceAndLease(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "session_handoff", "thread_handoff")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "session_handoff", "binding_old", 1, "pod_old")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "session_handoff", "binding_old", 1, "runtime_old")
 	sessionfixture.SeedLostRuntimeStatusFence(t, admin, "session_handoff", "binding_old", 1)
 	seedBridgeAPIEvent(t, admin, "default", "session_handoff", "thread_handoff", "turn-open", 1, "session.status_running", "{}")
 	if _, err := admin.ExecContext(ctx, `UPDATE session_threads SET status='running', run_id='run_handoff'
 		WHERE workspace_id='default' AND session_id='session_handoff' AND id='thread_handoff'`); err != nil {
 		t.Fatal(err)
 	}
-	identity := runtimecontrol.ProcessIdentity{RuntimeID: "pod_old", ID: "process_pod_old"}
+	identity := runtimecontrol.ProcessIdentity{RuntimeID: "runtime_old", ID: "process_runtime_old"}
 	var receipt string
 	if err := admin.QueryRowContext(ctx, `SELECT registration_receipt FROM runtime_processes WHERE runtime_process_id=$1`, identity.ID).Scan(&receipt); err != nil {
 		t.Fatal(err)
@@ -59,13 +59,13 @@ func TestPostgreSQLRuntimeHandoffRecoveryExactSourceAndLease(t *testing.T) {
 	if job.RecoveryHandoffID != released.HandoffId || job.RecoverySourceEventID != "" {
 		t.Fatalf("decoded recovery aliases event: %+v", job)
 	}
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "session_handoff", "binding_new", 2, "pod_new")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "session_handoff", "binding_new", 2, "runtime_new")
 	store := NewPostgreSQLRuntimeDeliveryStore(client, ProcessTargetResolver{})
 	plan, err := store.ActivateRuntimeRecovery(ctx, job)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if plan.RecoverThread == nil || plan.RecoverThread.HandoffId != released.HandoffId || plan.RecoverThread.SourceEventId != "" || plan.RecoverThread.RuntimeProcessId != "process_pod_new" || plan.AttemptedBinding.RuntimeProcessID != "process_pod_new" {
+	if plan.RecoverThread == nil || plan.RecoverThread.HandoffId != released.HandoffId || plan.RecoverThread.SourceEventId != "" || plan.RecoverThread.RuntimeProcessId != "process_runtime_new" || plan.AttemptedBinding.RuntimeProcessID != "process_runtime_new" {
 		t.Fatalf("handoff recovery plan=%+v", plan)
 	}
 	changed := job

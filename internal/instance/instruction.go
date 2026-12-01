@@ -35,7 +35,7 @@ type Instruction struct {
 }
 
 // IssueInstruction stores payload, a Session instruction, as the next
-// instruction of connection and notifies the pod holding its stream, all in
+// instruction of connection and notifies the process holding its stream, all in
 // tx. Its issue_seq adds 1 to the connection's last_issue_seq, and the row
 // lock that update takes lasts until tx ends, so issue sequences follow the
 // commit order of the transactions that issue them. The envelope carries
@@ -88,7 +88,7 @@ func MarkReported(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connec
 
 // MarkFirstSessionReport records the time the connection's first Session
 // report is stored, which lifts the SessionInstructionCap, and notifies the
-// pod holding its stream; later calls change nothing.
+// process holding its stream; later calls change nothing.
 func MarkFirstSessionReport(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connectionID string) error {
 	result, err := tx.Exec(ctx, `UPDATE instance_connections SET first_session_report_at=clock_timestamp()
 		WHERE workspace_id=$1 AND id=$2 AND first_session_report_at IS NULL`, string(ws), connectionID)

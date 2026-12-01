@@ -1,6 +1,6 @@
 # internal/internalgrpc
 
-This package serves and dials Engine's internal gRPC: every in-cluster call
+This package serves and dials Engine's internal gRPC: every call
 between Engine services goes through its server and its dial options.
 
 - The server authenticates each call's workload identity and authorizes its

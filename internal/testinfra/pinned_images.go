@@ -6,41 +6,23 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/tetral-ai/tetral/internal/release"
 )
+
+const bunImage = "docker.io/oven/bun:1.3.14-alpine@sha256:5acc90a93e91ff07bf72aa90a7c9f0fa189765aec90b47bdbf2152d2196383c0"
 
 func PostgreSQLImage() string { return postgresImage }
 func MinIOImage() string      { return minioImage }
 
-func PinnedBunImage() (string, error) {
-	inventory, err := release.LoadBaseInventory()
-	if err != nil {
-		return "", err
-	}
-	for _, entry := range inventory.Entries {
-		if entry.Dockerfile == "services/gateway/Dockerfile" && entry.Stage == "final" {
-			return entry.Reference, nil
-		}
-	}
-	return "", errors.New("production Gateway Bun runtime image is absent from the base inventory")
-}
+func PinnedBunImage() string { return bunImage }
 
 func (m *dependencyManager) preparePinnedImage(ctx context.Context, name string) error {
 	if err := dockerAvailable(ctx); err != nil {
 		return err
 	}
-	var reference string
-	var err error
-	switch name {
-	case "bun-image":
-		reference, err = PinnedBunImage()
-	default:
+	if name != "bun-image" {
 		return errors.New("unknown pinned test image")
 	}
-	if err != nil {
-		return err
-	}
+	reference := bunImage
 	if err := runQuiet(ctx, "docker", "image", "inspect", reference); err != nil {
 		if err := runQuiet(ctx, "docker", "pull", "--platform", "linux/amd64", reference); err != nil {
 			return fmt.Errorf("prepare %s pinned image: %w", name, err)

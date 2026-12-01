@@ -213,7 +213,7 @@ admitted reasoning counters are unchanged.
 
 1. The Runtime accepts `CleanupSession` and clears its hot state (or its incarnation is retired), proving no active run can still resolve a wait;
 2. durable `approval` waits remain for a later confirmation;
-3. the binding's delivering inputs go back to Queue with their jobs and its accepted ones stay as they are, because the Runtime accepts the cleanup only while it holds no accepted input, except the notices the Runtime hands back: the main thread's accepted `replaced` machine notices and each thread's accepted drive sync reports still accepted under the binding go back to `queued` with no binding and one new job each, through `runtimecontrol.HandBackAcceptedNoticeTx`, in the settlement's transaction, whether or not the Runtime still held their thread and called `HandBackThreadInputs` itself; an accepted addition or removal stays as it is (`TestAReleaseHandsBackTheNoticesItsBindingStillOwesWhetherTheirThreadIsResidentOrNot`); when the pod is proven gone, its inputs go back as pod-loss repair hands them back; then the Runtime binding and `session_runtime_status` finalize after those settlements are durable;
+3. the binding's delivering inputs go back to Queue with their jobs and its accepted ones stay as they are, because the Runtime accepts the cleanup only while it holds no accepted input, except the notices the Runtime hands back: the main thread's accepted `replaced` machine notices and each thread's accepted drive sync reports still accepted under the binding go back to `queued` with no binding and one new job each, through `runtimecontrol.HandBackAcceptedNoticeTx`, in the settlement's transaction, whether or not the Runtime still held their thread and called `HandBackThreadInputs` itself; an accepted addition or removal stays as it is (`TestAReleaseHandsBackTheNoticesItsBindingStillOwesWhetherTheirThreadIsResidentOrNot`); when the Runtime is retired, its inputs go back as the loss repair hands them back; then the Runtime binding and `session_runtime_status` finalize after those settlements are durable;
 4. durable `session_threads`, `session_events` and `session_messages` are never deleted by TTL cleanup.
 
 The settlement of a cleanup's answer, `completed` and `duplicate` alike,
@@ -365,7 +365,7 @@ rows, the history of its tasks.
   job is still leased at the hand-back gets no new job: at a retirement a
   delivering one keeps the lease, so its holder prepares it against the next
   binding, and otherwise its job goes back to pending
-  (`TestPostgreSQLRuntimePodLossPreservesActiveQueueCustody`,
+  (`TestPostgreSQLRuntimeLossPreservesActiveQueueCustody`,
   `services/job-runner`). The next binding commits the handed-back row
   from its cold load, and the new job may run before or after that commit:
   when the commit comes first, the new job is acknowledged with no delivery;
@@ -400,7 +400,7 @@ rows, the history of its tasks.
   Cross-owner compositions:
   [completion_mail_test.go](../../integration/completion_mail_test.go),
   [completion_mail_delivery_test.go](../../integration/completion_mail_delivery_test.go),
-  [runtime_pod_lost_delivery_repair_test.go](../../integration/runtime_pod_lost_delivery_repair_test.go).
+  [runtime_lost_delivery_repair_test.go](../../integration/runtime_lost_delivery_repair_test.go).
 
 ### Runtime recovery
 
@@ -554,13 +554,9 @@ Runtime delivery and the attempt record carry the producer's trace ID.
 Owner-local unit and PostgreSQL suites are in this directory; real Bridge and
 Runner compositions are in `integration/`. Bun and Blob fixtures retain their
 declared dependencies. The command tests enforce schema/capacity failure
-before listeners and clients; Kubernetes lifecycle tests prove watch workers
-join before Stop returns.
+before listeners and clients.
 `integration::TestServiceCommandsRefuseABadEnvironmentAndEndOnSIGTERM/job-runner`
-runs the command as the image builds it, in the image's base laid out as its
-Pod: the service-account and store-trust mounts and `KUBERNETES_SERVICE_HOST`
-and `KUBERNETES_SERVICE_PORT` pointing at a stand-in Kubernetes API that answers
-only the Pod and EndpointSlice lists and watches. It becomes ready, is still
+runs the built command. It becomes ready, is still
 running one second after it became ready, and exits 0 within 20 seconds of the
 SIGTERM sent then. Run repository `make test-affected` for the declared owner
 closure and managed dependencies; direct database tests require an
@@ -568,7 +564,7 @@ administrative test DSN and create restricted private clones.
 
 Acquisition and repair controls are `job_runner_slots_test.go` (slot refill,
 release after closure, retry hint and capped backoff, slot gauges),
-`runtime_pod_loss_repair_test.go` (startup, signal and deadline runs; bounded
+`runtime_loss_repair_test.go` (startup, signal and deadline runs; bounded
 pages and mutations), `runtime_binding_discovery_test.go` (the discovery
 functions under the installed role, the Runner's only cross-Workspace reads,
 including a plan check that the page limits a primary-key range scan and probes
@@ -585,7 +581,7 @@ New process/placement/lifecycle controls include `runtime_visibility_test.go`,
 uses the shared `TETRAL_RUNTIME_PROCESS_FRESHNESS_MS` setting (10000), validated
 with the registration/report interval policy consumed by Runtime and Bridge.
 
-`message_parts_test.go` drives Pod-loss repair under the real Job Runner role
+`message_parts_test.go` drives the Runtime-loss repair under the real Job Runner role
 with a statement tracer: it appends exactly the missing call and result facts
 in event order, keeps existing part rows and reasoning counters unchanged,
 preserves numeric input tokens, writes nothing on a repeated repair, creates no

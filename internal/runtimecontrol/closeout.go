@@ -63,8 +63,3 @@ func IsThreadInterruptBarrierStaleError(err error) bool {
 	code, ok := SentinelCode(err)
 	return ok && code == InterruptBarrierStaleCode
 }
-
-func IsModelRequestSealedError(err error) bool {
-	code, ok := SentinelCode(err)
-	return ok && code == ModelRequestSealedCode
-}

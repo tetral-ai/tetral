@@ -150,7 +150,7 @@ func credentialIDs(rows *dbconnect.Rows, err error) ([]string, error) {
 // IssueRenewal creates, after CheckCredentialLimit, a pending credential of
 // connection's instance issued at issuedAt that renews connection: delivered
 // on the stream, without a key until FetchCredential, and replacing the
-// connection's credential. It notifies the pod holding the connection's
+// connection's credential. It notifies the process holding the connection's
 // stream, which writes credential.renew. At the limit it writes nothing.
 func IssueRenewal(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connection Connection, issuedAt, expiresAt time.Time) (Credential, error) {
 	if err := CheckCredentialLimit(ctx, tx, ws, connection.InstanceID, issuedAt); err != nil {

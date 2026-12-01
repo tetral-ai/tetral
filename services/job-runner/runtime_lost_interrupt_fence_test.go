@@ -14,25 +14,25 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-func TestPostgreSQLRuntimePodLossInterruptFenceMatrix(t *testing.T) {
+func TestPostgreSQLRuntimeLossInterruptFenceMatrix(t *testing.T) {
 	for _, role := range []string{"main", "child"} {
 		for _, state := range []string{"accepted_interrupt", "committed_interrupt"} {
 			t.Run(role+"/"+state, func(t *testing.T) {
 				runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 				suffix := role + "_" + state
-				sessionID := "sesn_pod_loss_interrupt_" + suffix
-				mainThreadID := "thrd_pod_loss_interrupt_main_" + suffix
+				sessionID := "sesn_runtime_loss_interrupt_" + suffix
+				mainThreadID := "thrd_runtime_loss_interrupt_main_" + suffix
 				targetThreadID := mainThreadID
 				sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainThreadID)
 				if role == "child" {
-					targetThreadID = "thrd_pod_loss_interrupt_child_" + suffix
+					targetThreadID = "thrd_runtime_loss_interrupt_child_" + suffix
 					sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, targetThreadID)
 				}
-				bindingID := "bind_pod_loss_interrupt_" + suffix
+				bindingID := "bind_runtime_loss_interrupt_" + suffix
 				binding := sessionfixture.LostRuntimeBinding(sessionID, bindingID, 1)
 				seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, binding.RuntimeID)
 				sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
-				requestID := "mreq_pod_loss_interrupt_" + suffix
+				requestID := "mreq_runtime_loss_interrupt_" + suffix
 				startID := "sevt_start_" + suffix
 				seedBridgeAPIEvent(t, admin, "default", sessionID, targetThreadID, startID, 1, "span.model_request_start",
 					`{"type":"span.model_request_start","request_kind":"agent_provider_request"}`)
@@ -56,7 +56,7 @@ func TestPostgreSQLRuntimePodLossInterruptFenceMatrix(t *testing.T) {
 
 				now := time.Date(2026, 1, 1, 0, 0, 4, 0, time.UTC)
 				for attempt := 0; attempt < 2; attempt++ {
-					if _, err := runRuntimePodLostRepairTransaction(context.Background(), runtime, sessionID, binding, now); err != nil {
+					if _, err := runRuntimeLostRepairTransaction(context.Background(), runtime, sessionID, binding, now); err != nil {
 						t.Fatalf("repair attempt %d: %v", attempt+1, err)
 					}
 				}
@@ -96,20 +96,20 @@ func TestPostgreSQLRuntimePodLossInterruptFenceMatrix(t *testing.T) {
 	}
 }
 
-func TestPostgreSQLRuntimePodLossRepairsSiblingWithoutClosingInterruptedThread(t *testing.T) {
+func TestPostgreSQLRuntimeLossRepairsSiblingWithoutClosingInterruptedThread(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
-		sessionID       = "sesn_pod_loss_mixed_interrupt"
-		mainThreadID    = "thrd_pod_loss_mixed_main"
-		interruptedID   = "thrd_pod_loss_mixed_interrupted"
-		siblingID       = "thrd_pod_loss_mixed_sibling"
-		bindingID       = "bind_pod_loss_mixed_interrupt"
-		interruptInput  = "rin_pod_loss_mixed_interrupt"
-		interruptEvent  = "evt_pod_loss_mixed_interrupt"
-		interruptedReq  = "mreq_pod_loss_mixed_interrupted"
-		interruptedTool = "evt_pod_loss_mixed_interrupted_tool"
-		siblingReq      = "mreq_pod_loss_mixed_sibling"
-		siblingTool     = "evt_pod_loss_mixed_sibling_tool"
+		sessionID       = "sesn_runtime_loss_mixed_interrupt"
+		mainThreadID    = "thrd_runtime_loss_mixed_main"
+		interruptedID   = "thrd_runtime_loss_mixed_interrupted"
+		siblingID       = "thrd_runtime_loss_mixed_sibling"
+		bindingID       = "bind_runtime_loss_mixed_interrupt"
+		interruptInput  = "rin_runtime_loss_mixed_interrupt"
+		interruptEvent  = "evt_runtime_loss_mixed_interrupt"
+		interruptedReq  = "mreq_runtime_loss_mixed_interrupted"
+		interruptedTool = "evt_runtime_loss_mixed_interrupted_tool"
+		siblingReq      = "mreq_runtime_loss_mixed_sibling"
+		siblingTool     = "evt_runtime_loss_mixed_sibling_tool"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainThreadID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, interruptedID)
@@ -120,13 +120,13 @@ func TestPostgreSQLRuntimePodLossRepairsSiblingWithoutClosingInterruptedThread(t
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_threads
 		SET status='running' WHERE workspace_id='default' AND session_id=$1 AND id IN ($2,$3)`,
 		sessionID, interruptedID, siblingID); err != nil {
-		t.Fatalf("seed mixed pod-loss Threads: %v", err)
+		t.Fatalf("seed mixed runtime-loss Threads: %v", err)
 	}
 	for _, request := range []struct {
 		threadID, requestID, startID, toolID, callID string
 	}{
-		{interruptedID, interruptedReq, "evt_pod_loss_mixed_interrupted_start", interruptedTool, "call_pod_loss_mixed_interrupted"},
-		{siblingID, siblingReq, "evt_pod_loss_mixed_sibling_start", siblingTool, "call_pod_loss_mixed_sibling"},
+		{interruptedID, interruptedReq, "evt_runtime_loss_mixed_interrupted_start", interruptedTool, "call_runtime_loss_mixed_interrupted"},
+		{siblingID, siblingReq, "evt_runtime_loss_mixed_sibling_start", siblingTool, "call_runtime_loss_mixed_sibling"},
 	} {
 		seedBridgeAPIEvent(t, admin, "default", sessionID, request.threadID, request.startID, 1,
 			"span.model_request_start", `{"type":"span.model_request_start","request_kind":"agent_provider_request"}`)
@@ -134,7 +134,7 @@ func TestPostgreSQLRuntimePodLossRepairsSiblingWithoutClosingInterruptedThread(t
 			SET visibility='internal', session_visible=false, model_request_id=$3
 			WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`,
 			sessionID, request.startID, request.requestID); err != nil {
-			t.Fatalf("seed mixed pod-loss Request Start: %v", err)
+			t.Fatalf("seed mixed runtime-loss Request Start: %v", err)
 		}
 		sessionfixture.SeedRunningRequestForTest(t, admin, "default", sessionID, request.threadID, request.requestID, "agent_provider_request", request.startID, 1)
 		seedBridgeAPIEvent(t, admin, "default", sessionID, request.threadID, request.toolID, 2,
@@ -143,7 +143,7 @@ func TestPostgreSQLRuntimePodLossRepairsSiblingWithoutClosingInterruptedThread(t
 			SET visibility='public', session_visible=true, model_request_id=$3
 			WHERE workspace_id='default' AND session_id=$1 AND event_id=$2`,
 			sessionID, request.toolID, request.requestID); err != nil {
-			t.Fatalf("seed mixed pod-loss Tool Use: %v", err)
+			t.Fatalf("seed mixed runtime-loss Tool Use: %v", err)
 		}
 		sessionfixture.SeedBridgeAPIDurableToolMessage(t, admin, "default", sessionID, request.threadID, request.requestID, request.toolID, request.callID, "Read")
 	}
@@ -157,7 +157,7 @@ func TestPostgreSQLRuntimePodLossRepairsSiblingWithoutClosingInterruptedThread(t
 
 	store := NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), ProcessTargetResolver{})
 	if _, err := retireBindingRuntime(context.Background(), store.Client, binding, runtimecontrol.DefaultAuthority()); err != nil {
-		t.Fatalf("repair mixed pod-loss Threads: %v", err)
+		t.Fatalf("repair mixed runtime-loss Threads: %v", err)
 	}
 	var interruptedEnds, interruptedResults, siblingEnds, siblingResults, bindings int
 	var interruptedStatus, siblingStatus string
@@ -171,11 +171,11 @@ func TestPostgreSQLRuntimePodLossRepairsSiblingWithoutClosingInterruptedThread(t
 		(SELECT status FROM session_threads WHERE workspace_id='default' AND session_id=$1 AND id=$3)`,
 		sessionID, interruptedID, siblingID, interruptedReq, interruptedTool, siblingReq, siblingTool,
 	).Scan(&interruptedEnds, &interruptedResults, &siblingEnds, &siblingResults, &bindings, &interruptedStatus, &siblingStatus); err != nil {
-		t.Fatalf("read mixed pod-loss settlement: %v", err)
+		t.Fatalf("read mixed runtime-loss settlement: %v", err)
 	}
 	if interruptedEnds != 0 || interruptedResults != 0 || siblingEnds != 1 || siblingResults != 0 || bindings != 0 ||
 		interruptedStatus != "running" || siblingStatus != "rescheduling" {
-		t.Fatalf("mixed pod-loss settlement = interrupted end/result/status %d/%d/%s, sibling %d/%d/%s, bindings %d",
+		t.Fatalf("mixed runtime-loss settlement = interrupted end/result/status %d/%d/%s, sibling %d/%d/%s, bindings %d",
 			interruptedEnds, interruptedResults, interruptedStatus, siblingEnds, siblingResults, siblingStatus, bindings)
 	}
 	var interruptQueueStatus string

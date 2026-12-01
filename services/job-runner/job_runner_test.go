@@ -137,10 +137,10 @@ func TestPostgreSQLJobRunnerHeartbeatLossYieldsToReclaimedExactOwner(t *testing.
 		inputID   = "rin_heartbeat_reclaim"
 		eventID   = "evt_heartbeat_reclaim"
 		bindingID = "bind_heartbeat_reclaim"
-		podUID    = "pod_heartbeat_reclaim"
+		runtimeID = "runtime_heartbeat_reclaim"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.message", `{"content":[{"type":"text","text":"reclaim me"}]}`)
 	job := RuntimeJob{
@@ -377,7 +377,7 @@ func TestJobRunnerProcessesLeasedThreadsConcurrently(t *testing.T) {
 
 func TestJobRunnerRetriesTransportFailureWithoutAck(t *testing.T) {
 	queueClient := &recordingQueueClient{leased: []*queuev1.QueueJob{runtimeInputQueueJob()}}
-	deliverer := &recordingDeliverer{err: errors.New("pod unavailable")}
+	deliverer := &recordingDeliverer{err: errors.New("runtime unavailable")}
 
 	runner := &JobRunner{
 		Queue:     queueClient,
@@ -432,7 +432,7 @@ func TestJobRunnerFinalAttemptTransportFailureCommitsBridgeFenceBeforeQueueDeadL
 	job.MaxAttempts = 3
 	queueClient := &recordingQueueClient{leased: []*queuev1.QueueJob{job}, steps: &steps}
 	deliverer := &recordingDeliverer{
-		err: errors.New("pod unavailable"),
+		err: errors.New("runtime unavailable"),
 		finalizeResult: RuntimeDeliveryResult{
 			Status: RuntimeDeliveryRejected, ErrorKind: "runtime_delivery_exhausted",
 		},

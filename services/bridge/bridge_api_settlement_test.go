@@ -17,12 +17,12 @@ func TestWriteRequestEndReturnsOnlyDirectDurableFacts(t *testing.T) {
 		sessionID = "sesn_request_end_facts"
 		threadID  = "sthr_request_end_facts"
 		bindingID = "bind_request_end_facts"
-		podUID    = "pod_request_end_facts"
+		runtimeID = "runtime_request_end_facts"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_start_end", "mreq_end", runtimecontrol.RequestKindAgentProviderRequest, 0)
 	message, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_member_end", ModelRequestId: "mreq_end",

@@ -25,10 +25,10 @@
         "input_order": "2",
         "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message A\",\"truncated\":false,\"type\":\"text\"}]}]}",
         "runtime_input_id": "rin_0000000000000001",
-        "runtime_process_id": "process_pod_0000000000000006",
+        "runtime_process_id": "process_runtime_0000000000000006",
         "session_id": "sesn_0000000000000007",
         "session_thread_id": "thread_0000000000000008",
-        "target_runtime_id": "pod_0000000000000006",
+        "target_runtime_id": "runtime_0000000000000006",
         "workspace_id": "default"
       },
       "loads": [
@@ -45,13 +45,13 @@
               },
               {
                 "accept_order": "2",
-                "content_bytes": "2846543",
+                "content_bytes": "2846535",
                 "content_json": {
-                  "bytes": 2846543,
+                  "bytes": 2846535,
                   "runs": [
                     "[{\"content\":[{\"type\":\"text\",\"text\":\"",
                     {
-                      "count": 900012,
+                      "count": 900004,
                       "repeat": "B"
                     },
                     {
@@ -60,7 +60,7 @@
                     },
                     "\"}]}]"
                   ],
-                  "sha256": "cf0a565991e682fd5877ab22e351fb6a4722df063837cfb4e6f06fab27a561cd"
+                  "sha256": "b0fc91abf60d53a878a75efa99c34c042b2a0f72e9af3aef7a1f7eaa131882f4"
                 },
                 "input_kind": "messages",
                 "runtime_input_id": "rin_0000000000000002",
@@ -102,10 +102,10 @@
         "input_order": "4",
         "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message C\",\"truncated\":false,\"type\":\"text\"}]}]}",
         "runtime_input_id": "rin_0000000000000003",
-        "runtime_process_id": "process_pod_0000000000000006",
+        "runtime_process_id": "process_runtime_0000000000000006",
         "session_id": "sesn_0000000000000007",
         "session_thread_id": "thread_0000000000000008",
-        "target_runtime_id": "pod_0000000000000006",
+        "target_runtime_id": "runtime_0000000000000006",
         "workspace_id": "default"
       }
     },
@@ -116,10 +116,10 @@
         "input_order": "7",
         "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message after the new binding\",\"truncated\":false,\"type\":\"text\"}]}]}",
         "runtime_input_id": "rin_0000000000000004",
-        "runtime_process_id": "process_pod_000000000000000b",
+        "runtime_process_id": "process_runtime_000000000000000b",
         "session_id": "sesn_0000000000000007",
         "session_thread_id": "thread_0000000000000008",
-        "target_runtime_id": "pod_000000000000000b",
+        "target_runtime_id": "runtime_000000000000000b",
         "workspace_id": "default"
       },
       "loads": [

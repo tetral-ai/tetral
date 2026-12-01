@@ -46,7 +46,7 @@ func TestSubagentMailColdLoadAcrossGeneratedGRPCAndPostgreSQL(t *testing.T) {
 		sessionID      = "sesn_actor_production"
 		parentID       = "thr_actor_production_parent"
 		bindingID      = "bind_actor_production"
-		podUID         = "pod_actor_production"
+		runtimeID      = "runtime_actor_production"
 		spawnSourceID  = "evt_actor_production_spawn"
 		spawnRequestID = "mreq_actor_production_spawn"
 		taskName       = "durable-child"
@@ -54,7 +54,7 @@ func TestSubagentMailColdLoadAcrossGeneratedGRPCAndPostgreSQL(t *testing.T) {
 		mailContent    = "inspect the target-owned durable envelope"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, parentID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	sessionfixture.SeedMessageForTest(t, admin, "default", sessionID, parentID, "msg_actor_production_user", 1, "user", `{"text":"safe parent prefix text","type":"text"}`)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, parentID, spawnSourceID, 1, "agent.tool_use",
 		`{"type":"agent.tool_use","name":"spawn_agent","input":{"task_name":"`+taskName+`","agent_type":"worker","fork_turns":"all"},"evaluated_permission":"ask"}`)
@@ -67,7 +67,7 @@ func TestSubagentMailColdLoadAcrossGeneratedGRPCAndPostgreSQL(t *testing.T) {
 	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, "default", sessionID, parentID, spawnSourceID)
 
 	client := startActorProductionBridge(t, runtime)
-	parentScope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, podUID)
+	parentScope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, runtimeID)
 	spawnRequest := &bridgev1.CreateSubagentThreadRequest{
 		Scope: parentScope, SourceToolUseEventId: spawnSourceID, TaskName: taskName, AgentType: "worker", InitialPrompt: "inspect the target-owned durable envelope", ParentMessageSequences: []int64{1},
 	}
@@ -133,7 +133,7 @@ func TestSubagentMailColdLoadAcrossGeneratedGRPCAndPostgreSQL(t *testing.T) {
 		t.Fatalf("replayed child prefix/census = %s children:%d operations:%d events:%d prefixes:%d inbox:%d queue:%d",
 			replayPrefixEntries, children, operations, createdEvents, prefixes, runtimeInputs, queuedJobs)
 	}
-	childScope := sessionfixture.BridgeAPIScope(sessionID, childID, bindingID, 1, podUID)
+	childScope := sessionfixture.BridgeAPIScope(sessionID, childID, bindingID, 1, runtimeID)
 	firstLoaded, err := client.LoadContext(context.Background(), &bridgev1.LoadContextRequest{Scope: childScope})
 	if err != nil {
 		t.Fatalf("cold-load child first provider context: %v", err)
@@ -180,12 +180,12 @@ func TestReviewerTrunkSuccessionAndSidecarReplayAcrossGeneratedGRPCAndPostgreSQL
 		sessionID = "sesn_reviewer_production"
 		parentID  = "thr_reviewer_production_parent"
 		bindingID = "bind_reviewer_production"
-		podUID    = "pod_reviewer_production"
+		runtimeID = "runtime_reviewer_production"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, parentID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	client := startActorProductionBridge(t, runtime)
-	scope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, runtimeID)
 
 	firstRequest := &bridgev1.EnsureApprovalReviewerTrunkRequest{Scope: scope, EnsureOperationId: "ensure_reviewer_manager_1"}
 	first, err := client.EnsureApprovalReviewerTrunk(context.Background(), firstRequest)
@@ -246,7 +246,7 @@ func TestReviewerTrunkSuccessionAndSidecarReplayAcrossGeneratedGRPCAndPostgreSQL
 	if err != nil || admissionReplay.GetDuplicate().GetRuntimeInputId() != reviewInputID {
 		t.Fatalf("replay review-keyed input admission = %#v/%v", admissionReplay, err)
 	}
-	reviewerScope := sessionfixture.BridgeAPIScope(sessionID, sidecarID, bindingID, 1, podUID)
+	reviewerScope := sessionfixture.BridgeAPIScope(sessionID, sidecarID, bindingID, 1, runtimeID)
 	committedInput, err := client.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{
 		Scope: reviewerScope, RuntimeInputId: reviewInputID,
 		ApprovalReviewText: []string{"review the bounded approval evidence"},

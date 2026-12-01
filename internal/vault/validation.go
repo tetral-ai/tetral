@@ -143,7 +143,7 @@ func (v HTTPMCPOAuthValidator) dialValidatedDestination(ctx context.Context, net
 	if err != nil || host == "" || port == "" {
 		return nil, errors.New("credential validation destination is invalid")
 	}
-	if isClusterInternalHost(host) {
+	if isLocalHost(host) {
 		return nil, errors.New("credential validation destination is not public")
 	}
 	addresses, err := v.resolveDestination(ctx, host)
@@ -245,10 +245,9 @@ func isPublicCredentialDestination(address netip.Addr) bool {
 	return true
 }
 
-func isClusterInternalHost(host string) bool {
+func isLocalHost(host string) bool {
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
-	return host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "svc" || strings.HasSuffix(host, ".svc") ||
-		host == "cluster.local" || strings.HasSuffix(host, ".cluster.local")
+	return host == "localhost" || strings.HasSuffix(host, ".localhost")
 }
 
 type mcpOAuthRefreshResult struct {
@@ -493,7 +492,7 @@ func scrubCredentialValidationBody(body []byte, secrets []string) string {
 }
 
 func validateCredentialValidationURL(parsed *url.URL) error {
-	if parsed == nil || parsed.Scheme != "https" || parsed.Opaque != "" || parsed.User != nil || parsed.Hostname() == "" || isClusterInternalHost(parsed.Hostname()) {
+	if parsed == nil || parsed.Scheme != "https" || parsed.Opaque != "" || parsed.User != nil || parsed.Hostname() == "" || isLocalHost(parsed.Hostname()) {
 		return errors.New("credential validation URL is invalid")
 	}
 	if port := parsed.Port(); port != "" {

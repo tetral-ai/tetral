@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/tetral-ai/tetral/internal/release"
 )
 
 const (
@@ -21,15 +19,11 @@ const (
 	EnvTestTransportProbe    = "TETRAL_TEST_TRANSPORT_PROBE"
 	runtimeProgramName       = "tetral-agent-runtime"
 	transportProbeName       = "transport-probe"
-	runtimeProgramCargoHome  = "/cargo-home"
 )
 
 type runtimeProgramBuild struct {
 	root      string
-	cargoHome string
-	image     string
 	toolchain string
-	user      string
 }
 
 func (build runtimeProgramBuild) workspace() string {
@@ -45,58 +39,18 @@ func (build runtimeProgramBuild) probe() string {
 }
 
 func (build runtimeProgramBuild) command() []string {
-	return []string{
-		"docker", "run", "--rm", "--platform", "linux/amd64",
-		"--user", build.user,
-		"--mount", "type=tmpfs,destination=" + runtimeProgramCargoHome + ",tmpfs-mode=1777",
-		"--volume", filepath.Join(build.cargoHome, "registry") + ":" + runtimeProgramCargoHome + "/registry",
-		"--volume", filepath.Join(build.cargoHome, "git") + ":" + runtimeProgramCargoHome + "/git",
-		"--volume", build.root + ":" + build.root,
-		"--workdir", build.workspace(),
-		"--env", "CARGO_HOME=" + runtimeProgramCargoHome,
-		"--env", "RUSTUP_TOOLCHAIN=" + build.toolchain,
-		build.image,
-		"cargo", "build", "--locked", "--release", "--bin", runtimeProgramName, "--bin", transportProbeName,
-	}
+	return []string{"cargo", "build", "--locked", "--release", "--bin", runtimeProgramName, "--bin", transportProbeName}
 }
 
 func newRuntimeProgramBuild(root string) (runtimeProgramBuild, error) {
 	if root == "" {
 		return runtimeProgramBuild{}, errors.New("the Runtime program build requires a repository root")
 	}
-	image, err := runtimeBuildImage()
-	if err != nil {
-		return runtimeProgramBuild{}, err
-	}
 	toolchain, err := runtimeToolchain(root)
 	if err != nil {
 		return runtimeProgramBuild{}, err
 	}
-	cargoHome := os.Getenv("CARGO_HOME")
-	if cargoHome == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return runtimeProgramBuild{}, err
-		}
-		cargoHome = filepath.Join(home, ".cargo")
-	}
-	return runtimeProgramBuild{
-		root: root, cargoHome: cargoHome, image: image, toolchain: toolchain,
-		user: strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()),
-	}, nil
-}
-
-func runtimeBuildImage() (string, error) {
-	inventory, err := release.LoadBaseInventory()
-	if err != nil {
-		return "", err
-	}
-	for _, entry := range inventory.Entries {
-		if entry.Dockerfile == "services/agent-runtime/Dockerfile" && entry.Stage == "build" {
-			return entry.Reference, nil
-		}
-	}
-	return "", errors.New("the Runtime's Rust build image is absent from the base inventory")
+	return runtimeProgramBuild{root: root, toolchain: toolchain}, nil
 }
 
 func runtimeToolchain(root string) (string, error) {
@@ -116,20 +70,12 @@ func runtimeToolchain(root string) (string, error) {
 }
 
 func (m *dependencyManager) buildRuntimeProgram(ctx context.Context) error {
-	if err := dockerAvailable(ctx); err != nil {
-		return err
-	}
 	build, err := newRuntimeProgramBuild(m.root)
 	if err != nil {
 		return err
 	}
-	for _, directory := range []string{"registry", "git"} {
-		if err := os.MkdirAll(filepath.Join(build.cargoHome, directory), 0o750); err != nil {
-			return err
-		}
-	}
 	command := build.command()
-	if err := runQuiet(ctx, command[0], command[1:]...); err != nil {
+	if err := runQuietInDir(ctx, build.workspace(), command[0], command[1:]...); err != nil {
 		return fmt.Errorf("build the Runtime program: %w", err)
 	}
 	for _, built := range []string{build.program(), build.probe()} {
@@ -140,7 +86,7 @@ func (m *dependencyManager) buildRuntimeProgram(ctx context.Context) error {
 	m.environment = append(withoutEnvironmentVariable(withoutEnvironmentVariable(m.environment, EnvTestRuntimeProgram), EnvTestTransportProbe),
 		EnvTestRuntimeProgram+"="+build.program(), EnvTestTransportProbe+"="+build.probe())
 	for _, name := range []string{runtimeProgramDependency, transportProbeDependency} {
-		m.evidence = append(m.evidence, DependencyEvidence{Name: name, Source: "runner-build", Identity: build.image, Version: build.toolchain})
+		m.evidence = append(m.evidence, DependencyEvidence{Name: name, Source: "runner-build", Identity: "cargo build", Version: build.toolchain})
 	}
 	return nil
 }

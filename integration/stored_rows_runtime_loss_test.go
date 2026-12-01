@@ -12,10 +12,10 @@ import (
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
-func (s *rowsSession) loseThePod() {
+func (s *rowsSession) loseTheRuntime() {
 	s.t.Helper()
-	s.repairThePod()
-	s.startNewPod()
+	s.repairTheRuntime()
+	s.startNewRuntime()
 	for s.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_recovery' AND status='pending' AND payload_json::jsonb->>'session_id'=$1`) > 0 {
 		leased := s.leaseRecovery()
 		s.prepare(leased)
@@ -23,7 +23,7 @@ func (s *rowsSession) loseThePod() {
 	}
 }
 
-func (s *rowsSession) repairThePod() {
+func (s *rowsSession) repairTheRuntime() {
 	s.t.Helper()
 	s.runTheRepair()
 	if bindings := s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`); bindings != 0 {
@@ -33,7 +33,7 @@ func (s *rowsSession) repairThePod() {
 
 func (s *rowsSession) runTheRepair() retirementRun {
 	s.t.Helper()
-	run := loseRuntime(s.ctx, s.runner, s.podUID)
+	run := loseRuntime(s.ctx, s.runner, s.runtimeID)
 	if err := run.Err(); err != nil {
 		s.t.Fatalf("the Runtime's retirement: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestAStoredInterruptEndsOnlyTheRunItInterrupted(t *testing.T) {
 	}
 	idles := s.threadEvents(s.mainID, "session.status_idle")
 
-	s.loseThePod()
+	s.loseTheRuntime()
 	if row := s.threadRow(s.mainID); row.Status != "idle" || row.RunID.Valid || row.RunInterrupted || row.StopReason.String != "end_turn" {
 		t.Fatalf("the thread after the first repair = %+v; want idle with end_turn", row)
 	}
@@ -93,7 +93,7 @@ func TestAStoredInterruptEndsOnlyTheRunItInterrupted(t *testing.T) {
 
 	s.openRun(s.mainID, "second")
 	s.start(s.mainID, "mreq_second", 2)
-	s.loseThePod()
+	s.loseTheRuntime()
 	row := s.threadRow(s.mainID)
 	if row.Status != "rescheduling" || !row.RunID.Valid || row.RunInterrupted || row.Attempts != "1/0" || !row.RetryAt {
 		t.Fatalf("the thread after the second repair = %+v; want the new run rescheduled with one attempt", row)
@@ -109,7 +109,7 @@ func TestAStoredInterruptEndsOnlyTheRunItInterrupted(t *testing.T) {
 	}
 }
 
-func TestAPodLossKeepsTheOwedErrorOfATurn(t *testing.T) {
+func TestARuntimeLossKeepsTheOwedErrorOfATurn(t *testing.T) {
 	failTheTurn := func(s *rowsSession, withCall bool) (runID, requestID, toolUseEventID string) {
 		runID, _ = s.openRun(s.mainID, "hello")
 		requestID = id.New("mreq_")
@@ -132,7 +132,7 @@ func TestAPodLossKeepsTheOwedErrorOfATurn(t *testing.T) {
 		if row := s.threadRow(s.mainID); !row.TurnError.Valid || row.Status != "running" {
 			t.Fatalf("the thread before the loss = %+v; want the error owed", row)
 		}
-		s.loseThePod()
+		s.loseTheRuntime()
 		row := s.threadRow(s.mainID)
 		if row.Status != "idle" || row.RunID.Valid || row.TurnError.Valid || row.StopReason.String != "retries_exhausted" || row.Attempts != "0/0" {
 			t.Fatalf("the thread after the repair = %+v; want idle with the stored reason and no attempt", row)
@@ -155,7 +155,7 @@ func TestAPodLossKeepsTheOwedErrorOfATurn(t *testing.T) {
 	t.Run("a call without a result", func(t *testing.T) {
 		s := newRowsSession(t)
 		runID, requestID, toolUseEventID := failTheTurn(s, true)
-		s.loseThePod()
+		s.loseTheRuntime()
 		row := s.threadRow(s.mainID)
 		if !row.TurnError.Valid || row.RunID.String != runID || row.Status != "running" || row.Attempts != "0/0" {
 			t.Fatalf("the thread after the repair = %+v; want the run and its owed error kept", row)
@@ -204,7 +204,7 @@ func TestAPodLossKeepsTheOwedErrorOfATurn(t *testing.T) {
 	})
 }
 
-func TestAPodLossReleasesAnIdleSessionAndRecoversOnlyAThreadThatOwesWork(t *testing.T) {
+func TestARuntimeLossReleasesAnIdleSessionAndRecoversOnlyAThreadThatOwesWork(t *testing.T) {
 	endTheTurn := func(s *rowsSession) {
 		runID, _ := s.openRun(s.mainID, "hello")
 		if response := s.idle(s.mainID, runID, "end_turn"); response.GetCommitted() == nil {
@@ -252,7 +252,7 @@ func TestAPodLossReleasesAnIdleSessionAndRecoversOnlyAThreadThatOwesWork(t *test
 			if c.recovered {
 				return
 			}
-			s.startNewPod()
+			s.startNewRuntime()
 			if deliveredID != "" {
 				var queueStatus string
 				if err := s.admin.QueryRowContext(s.ctx, `SELECT status FROM queue_jobs WHERE workspace_id='default' AND dedupe_key=$1 AND status IN ('pending','leased')`,
@@ -262,8 +262,8 @@ func TestAPodLossReleasesAnIdleSessionAndRecoversOnlyAThreadThatOwesWork(t *test
 				if row := s.mailbox(deliveredID); row != "queued" || queueStatus != queue.StatusPending {
 					t.Fatalf("the delivered input after the repair = row %s, job %s; want queued and pending", row, queueStatus)
 				}
-				if plan := s.acceptByTheRuntime(deliveredID); plan.AttemptedBinding.BindingID == lostBinding || plan.AttemptedBinding.TargetRuntimeID != s.nextPod {
-					t.Fatalf("the handed-back input went to binding %s on %s; want a new binding on %s", plan.AttemptedBinding.BindingID, plan.AttemptedBinding.TargetRuntimeID, s.nextPod)
+				if plan := s.acceptByTheRuntime(deliveredID); plan.AttemptedBinding.BindingID == lostBinding || plan.AttemptedBinding.TargetRuntimeID != s.nextRuntime {
+					t.Fatalf("the handed-back input went to binding %s on %s; want a new binding on %s", plan.AttemptedBinding.BindingID, plan.AttemptedBinding.TargetRuntimeID, s.nextRuntime)
 				}
 				return
 			}
@@ -271,8 +271,8 @@ func TestAPodLossReleasesAnIdleSessionAndRecoversOnlyAThreadThatOwesWork(t *test
 				return
 			}
 			next := s.message("next")
-			if plan := s.acceptByTheRuntime(next); plan.AttemptedBinding.BindingID == lostBinding || plan.AttemptedBinding.TargetRuntimeID != s.nextPod {
-				t.Fatalf("the next message went to binding %s on %s; want a new binding on %s", plan.AttemptedBinding.BindingID, plan.AttemptedBinding.TargetRuntimeID, s.nextPod)
+			if plan := s.acceptByTheRuntime(next); plan.AttemptedBinding.BindingID == lostBinding || plan.AttemptedBinding.TargetRuntimeID != s.nextRuntime {
+				t.Fatalf("the next message went to binding %s on %s; want a new binding on %s", plan.AttemptedBinding.BindingID, plan.AttemptedBinding.TargetRuntimeID, s.nextRuntime)
 			}
 		})
 	}
@@ -286,16 +286,16 @@ func TestTwoReplicasThatDeliverAMessageAndAChildsRecoveryAtOnceBindTheSessionOnc
 	if response := s.idle(s.mainID, mainRun, "end_turn"); response.GetCommitted() == nil {
 		t.Fatalf("the main thread's idle = %v", response)
 	}
-	s.repairThePod()
+	s.repairTheRuntime()
 	recoveries := s.count(`SELECT count(*) FROM queue_jobs WHERE kind='runtime_recovery' AND status='pending' AND payload_json::jsonb->>'session_id'=$1 AND payload_json::jsonb->>'session_thread_id'=$2`, childID)
 	if recoveries != 1 || s.bindings() != 0 {
 		t.Fatalf("after the loss the child has %d recoveries and the Session %d bindings; want one recovery and no binding", recoveries, s.bindings())
 	}
 	message := s.message("are you there")
-	s.startNewPod()
+	s.startNewRuntime()
 	leasedMessage := s.leaseInput(message)
 	leasedRecovery := s.leaseRecovery()
-	pod, replicaA := s.podBehindTheCommandClient()
+	runtime, replicaA := s.runtimeBehindTheCommandClient()
 	secondStore := *s.runner
 	replicaB := jobrunner.RuntimeDirectDeliverer{Store: &secondStore, Sender: replicaA.Sender}
 	var results [2]jobrunner.RuntimeDeliveryResult
@@ -314,7 +314,7 @@ func TestTwoReplicasThatDeliverAMessageAndAChildsRecoveryAtOnceBindTheSessionOnc
 	both.Wait()
 	kinds := map[string]string{}
 	targets := map[string]bool{}
-	for _, command := range pod.received() {
+	for _, command := range runtime.received() {
 		kinds[command.kind] = command.inputID
 		if scoped, ok := command.request.(interface{ GetBindingId() string }); ok {
 			targets[scoped.GetBindingId()] = true
@@ -325,6 +325,6 @@ func TestTwoReplicasThatDeliverAMessageAndAChildsRecoveryAtOnceBindTheSessionOnc
 		t.Fatalf("the two replicas' deliveries = %+v, %v and %+v, %v; want both accepted under one binding", results[0], errs[0], results[1], errs[1])
 	}
 	if s.bindings() != 1 || kinds["messages"] != message || kinds["recovery"] != childID || len(targets) != 1 || !targets[results[0].AttemptedBindingID] {
-		t.Fatalf("the Session has %d bindings and its pod received %v under the bindings %v; want one binding and both deliveries under it", s.bindings(), kinds, targets)
+		t.Fatalf("the Session has %d bindings and its runtime received %v under the bindings %v; want one binding and both deliveries under it", s.bindings(), kinds, targets)
 	}
 }

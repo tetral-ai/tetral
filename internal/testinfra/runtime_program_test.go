@@ -6,15 +6,11 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/tetral-ai/tetral/internal/release"
 )
 
 func TestRuntimeProgramIsBuiltOnceBeforeTheTestsThatDeclareIt(t *testing.T) {
@@ -72,48 +68,6 @@ func TestRuntimeProgramIsBuiltOnceBeforeTheTestsThatDeclareIt(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestRuntimeProgramBuildRunsTheLockedReleaseBuildInTheImagesRustImage(t *testing.T) {
-	root := repositoryRootForTest(t)
-	build, err := newRuntimeProgramBuild(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dockerfile, err := os.ReadFile(filepath.Join(root, "services", "agent-runtime", "Dockerfile"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	inventory, err := release.LoadBaseInventory()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fromLine string
-	for line := range strings.Lines(string(dockerfile)) {
-		if strings.HasPrefix(line, "FROM ") && strings.HasSuffix(strings.TrimSpace(line), " AS build") {
-			fromLine = strings.TrimSpace(line)
-		}
-	}
-	if fromLine != "FROM "+build.image+" AS build" {
-		t.Fatalf("program build image %q is not the Dockerfile's build stage %q", build.image, fromLine)
-	}
-	if !slices.ContainsFunc(inventory.Entries, func(entry release.BaseInventoryEntry) bool { return entry.Reference == build.image }) {
-		t.Fatalf("program build image %q is absent from the base inventory", build.image)
-	}
-	command := strings.Join(build.command(), " ")
-	for _, want := range []string{
-		"--user " + strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()),
-		"--env RUSTUP_TOOLCHAIN=1.100.0",
-		"--workdir " + filepath.Join(root, "services", "agent-runtime"),
-		build.image + " cargo build --locked --release --bin tetral-agent-runtime --bin transport-probe",
-	} {
-		if !strings.Contains(command, want) {
-			t.Fatalf("program build command %q lacks %q", command, want)
-		}
-	}
-	if want := filepath.Join(root, "services", "agent-runtime", "target", "release", "tetral-agent-runtime"); build.program() != want {
-		t.Fatalf("program path = %q; want %q", build.program(), want)
 	}
 }
 

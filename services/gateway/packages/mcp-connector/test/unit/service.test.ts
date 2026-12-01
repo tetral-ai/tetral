@@ -19,7 +19,7 @@ import { canonicalJson } from "../../src/idempotency.js";
 import type { McpExecutorPayload, McpIdempotencyContext, McpIdempotencyStore, PendingStoredRunMcpToolResponse } from "../../src/idempotency.js";
 import type { RuntimeBindingRequestIdentity } from "@tetral/gateway-protocol/src/binding-token.js";
 
-const RuntimeId = "pod_uid_mcp_connector";
+const RuntimeId = "runtime_mcp_connector";
 const BindingTokenKey = "gateway-runtime-binding-token-test-key-32";
 
 describe("McpConnectorServiceShell", () => {
@@ -646,7 +646,7 @@ expect(await observed).toBeInstanceOf(Error);
     const client = new RecordingMcpClient();
     const bridge = new DeadlineClaimBridgeClient();
     const store = new BridgeAPIMcpToolResultIdempotencyStore({
-      address: "bridge.tetral-system.svc.cluster.local:9090",
+      address: "bridge.internal.example:9090",
       roleToken: "role-token",
       client: bridge,
       claimTimeoutMs: 1_234,
@@ -958,7 +958,7 @@ expect(await observed).toBeInstanceOf(Error);
         runtimeBindingToken: signedRuntimeBindingToken({ ...validRunIdentity(), sessionId: "sesn_other" }, RuntimeId),
       }),
       validRunRequest({
-        runtimeBindingToken: signedRuntimeBindingToken(validRunIdentity(), "pod_uid_other"),
+        runtimeBindingToken: signedRuntimeBindingToken(validRunIdentity(), "runtime_other"),
       }),
       validRunRequest({
         runtimeBindingToken: signedRuntimeBindingToken(validRunIdentity(), RuntimeId, "2025-12-31T23:59:59Z"),
@@ -1051,7 +1051,7 @@ function createService(
 
 function bridgeBackedStore(client: RecordingMcpToolResultBridgeClient): BridgeAPIMcpToolResultIdempotencyStore {
   return new BridgeAPIMcpToolResultIdempotencyStore({
-    address: "bridge.tetral-system.svc.cluster.local:9090",
+    address: "bridge.internal.example:9090",
     roleToken: "role-token",
     client,
     sleep: async () => undefined,

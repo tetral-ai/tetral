@@ -29,11 +29,11 @@ func (s *rowsSession) userEntryCount(threadID string) int {
 	return s.count(`SELECT count(*) FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND session_thread_id=$2 AND kind='user'`, threadID)
 }
 
-func TestAnInterruptAcrossAPodLossCancelsOnlyWhatNoRunTook(t *testing.T) {
-	for _, podLost := range []bool{true, false} {
-		name := "the pod lost and repaired"
-		if !podLost {
-			name = "the pod alive and the second input accepted by the Runtime"
+func TestAnInterruptAcrossARuntimeLossCancelsOnlyWhatNoRunTook(t *testing.T) {
+	for _, runtimeLost := range []bool{true, false} {
+		name := "the runtime lost and repaired"
+		if !runtimeLost {
+			name = "the runtime alive and the second input accepted by the Runtime"
 		}
 		t.Run(name, func(t *testing.T) {
 			s := newRowsSession(t)
@@ -41,7 +41,7 @@ func TestAnInterruptAcrossAPodLossCancelsOnlyWhatNoRunTook(t *testing.T) {
 			s.acceptByTheRuntime(first)
 			runID := s.running(s.mainID, first)
 			second := s.message("second")
-			if !podLost {
+			if !runtimeLost {
 				s.acceptByTheRuntime(second)
 			}
 			interrupt := s.interrupt(s.mainID)
@@ -49,8 +49,8 @@ func TestAnInterruptAcrossAPodLossCancelsOnlyWhatNoRunTook(t *testing.T) {
 				t.Fatalf("the thread before the interrupt's delivery = %+v; want its run open", row)
 			}
 
-			if podLost {
-				s.loseThePod()
+			if runtimeLost {
+				s.loseTheRuntime()
 				if got, want := s.inputRows(first, second, interrupt), "[queued run=true job=acknowledged,pending][queued run=false job=pending][queued run=false job=pending]"; got != want {
 					t.Fatalf("the rows after the repair = %s; want %s", got, want)
 				}
@@ -61,7 +61,7 @@ func TestAnInterruptAcrossAPodLossCancelsOnlyWhatNoRunTook(t *testing.T) {
 			if _, found, err := s.runner.ReplayRuntimeDeliveryFinalization(s.ctx, job); err != nil || found {
 				t.Fatalf("Job Runner's replay of the interrupt's job = %t, %v; want the cancellation alone", found, err)
 			}
-			if podLost {
+			if runtimeLost {
 				if got, want := s.inputRows(first, second), "[queued run=true job=acknowledged,pending][cancelled run=false job=cancelled]"; got != want {
 					t.Fatalf("the rows after the Queue's cancellation = %s; want %s", got, want)
 				}
@@ -106,7 +106,7 @@ func TestAnInterruptAcrossAPodLossCancelsOnlyWhatNoRunTook(t *testing.T) {
 			if row := s.threadRow(s.mainID); row.Status != "idle" || row.StopReason.String != "end_turn" || row.RunID.Valid {
 				t.Fatalf("the thread after the idle = %+v; want idle with end_turn", row)
 			}
-			if podLost {
+			if runtimeLost {
 				handedBack := s.leaseInput(first)
 				plan, err := s.runner.PrepareRuntimeCommand(s.ctx, s.runtimeJob(handedBack))
 				if err != nil || plan.AcceptInput != nil {

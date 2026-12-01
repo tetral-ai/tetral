@@ -19,7 +19,7 @@ type heldAnswer struct {
 	release chan struct{}
 }
 
-func (s *rowsSession) holdAnswersOf(pod *fakeRuntimePod, kind string, holds int) []*heldAnswer {
+func (s *rowsSession) holdAnswersOf(runtime *fakeRuntime, kind string, holds int) []*heldAnswer {
 	s.t.Helper()
 	held := make([]*heldAnswer, holds)
 	for index := range held {
@@ -29,8 +29,8 @@ func (s *rowsSession) holdAnswersOf(pod *fakeRuntimePod, kind string, holds int)
 	for _, answer := range held {
 		next <- answer
 	}
-	pod.mu.Lock()
-	pod.gate = func(got string) {
+	runtime.mu.Lock()
+	runtime.gate = func(got string) {
 		if got != kind {
 			return
 		}
@@ -41,7 +41,7 @@ func (s *rowsSession) holdAnswersOf(pod *fakeRuntimePod, kind string, holds int)
 		default:
 		}
 	}
-	pod.mu.Unlock()
+	runtime.mu.Unlock()
 	return held
 }
 
@@ -153,13 +153,13 @@ func TestAWorkerWhoseLeaseIsGonePreparesNothingAndTheHoldersDeliveryEndsAsWithNo
 			}
 			t.Run(name, func(t *testing.T) {
 				s := newRowsSession(t)
-				pod, deliverer := s.podBehindTheCommandClient()
-				s.pod, s.sender = pod, &deliverer
+				runtime, deliverer := s.runtimeBehindTheCommandClient()
+				s.runtime, s.sender = runtime, &deliverer
 				inputID, lease := c.set(s)
-				before := len(pod.received())
+				before := len(runtime.received())
 				first := lease()
 				second := s.takeOverLease(first, lease)
-				held := s.holdAnswersOf(pod, c.kind, map[bool]int{false: 0, true: 1}[twin])
+				held := s.holdAnswersOf(runtime, c.kind, map[bool]int{false: 0, true: 1}[twin])
 
 				secondResult := make(chan jobrunner.RuntimeDeliveryResult, 1)
 				if twin {
@@ -174,7 +174,7 @@ func TestAWorkerWhoseLeaseIsGonePreparesNothingAndTheHoldersDeliveryEndsAsWithNo
 				if err != nil {
 					t.Fatalf("the first worker's delivery: %v", err)
 				}
-				requestsBefore := len(pod.received()) - before
+				requestsBefore := len(runtime.received()) - before
 				if after := s.guardedRows(inputID, second); after != untouched || requestsBefore != map[bool]int{false: 0, true: c.requests}[twin] {
 					t.Fatalf("after the first worker (%s) the rows are %+v with %d requests; want %+v and no request of its own", result.Status, after, requestsBefore, untouched)
 				}
@@ -191,7 +191,7 @@ func TestAWorkerWhoseLeaseIsGonePreparesNothingAndTheHoldersDeliveryEndsAsWithNo
 				if !result.QueueLeaseSettled {
 					s.ack(second)
 				}
-				if requests := len(pod.received()) - before; requests != c.requests || (result.Status != jobrunner.RuntimeDeliveryAccepted && result.Status != jobrunner.RuntimeDeliveryDuplicate) {
+				if requests := len(runtime.received()) - before; requests != c.requests || (result.Status != jobrunner.RuntimeDeliveryAccepted && result.Status != jobrunner.RuntimeDeliveryDuplicate) {
 					t.Fatalf("the second worker's delivery = %s with %d requests; want it to end with %d", result.Status, requests, c.requests)
 				}
 				if ended := s.guardedRows(inputID, second); ended != c.ended {
@@ -203,13 +203,13 @@ func TestAWorkerWhoseLeaseIsGonePreparesNothingAndTheHoldersDeliveryEndsAsWithNo
 
 	t.Run("the cleanup of a deleted Session whose first request left before the lease was lost", func(t *testing.T) {
 		s := newRowsSession(t)
-		pod, deliverer := s.podBehindTheCommandClient()
-		s.pod, s.sender = pod, &deliverer
+		runtime, deliverer := s.runtimeBehindTheCommandClient()
+		s.runtime, s.sender = runtime, &deliverer
 		s.acceptByTheRuntime(s.message("bind the Session"))
 		if _, err := s.sessions.Delete(s.ctx, workspace.DefaultID, s.sessionID); err != nil {
 			t.Fatalf("the deletion of the Session: %v", err)
 		}
-		held := s.holdAnswersOf(pod, "cleanup", 2)
+		held := s.holdAnswersOf(runtime, "cleanup", 2)
 		first := s.leaseDeleteCleanup()
 		firstResult := make(chan jobrunner.RuntimeDeliveryResult, 1)
 		go func() {
@@ -248,7 +248,7 @@ func TestAWorkerWhoseLeaseIsGonePreparesNothingAndTheHoldersDeliveryEndsAsWithNo
 		if ended := s.guardedRows("", second); ended.bindings != 0 || ended.job != "acknowledged -" {
 			t.Fatalf("after the second worker the rows are %+v; want the binding cleared and the job settled once", ended)
 		}
-		if requests := len(pod.received()); requests != 3 {
+		if requests := len(runtime.received()); requests != 3 {
 			t.Fatalf("the Runtime received %d requests; want the binding message and the two workers' cleanups", requests)
 		}
 	})

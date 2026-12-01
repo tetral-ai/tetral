@@ -126,5 +126,5 @@ jobs:
             echo "- platform: \`$PLATFORM\`"
             echo "- selected child: \`$SELECTED_DIGEST\` ($SELECTED_MEDIA)"
             echo
-            echo "Update the owning Dockerfile and internal/release/base_images.json through a normal Merge Gate-protected pull request using the exact mirror digest above."
+            echo "Update the reference that names this image through a normal Merge Gate-protected pull request using the exact mirror digest above."
           } >> "$GITHUB_STEP_SUMMARY"

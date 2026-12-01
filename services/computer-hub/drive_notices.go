@@ -14,16 +14,16 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// Drive change notices. Every pod listens on drive.NoticeChannel on the
+// Drive change notices. Every process listens on drive.NoticeChannel on the
 // LISTEN connection of its connection notices (Run), so it receives both in
 // the commit order of their transactions, and handles them one at a time. A
-// commit's notice selects, among the streams the pod holds in its
+// commit's notice selects, among the streams the process holds in its
 // Workspace, those whose ready declared drives.mount and whose connection
 // has a prepared or closing binding with the drive in its drive set
 // (computer.DriveListeners), and queues drive.changed on each, behind the
 // instructions the notices before it released (offerDrive). A queued,
 // unsent notice of the same drive takes the higher seq and keeps its place.
-// A stream joins this routing when the pod holds it, before connected.
+// A stream joins this routing when the process holds it, before connected.
 //
 // A stream's first pass, and each held stream's next pass each time the
 // LISTEN connection is in place, writes, before any instruction,

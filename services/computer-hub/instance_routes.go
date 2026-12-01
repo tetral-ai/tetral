@@ -24,7 +24,7 @@ import (
 )
 
 // InstanceRoutes is what the instance and request routes need: the serving
-// database client, the settings they apply, the pod's instance and request
+// database client, the settings they apply, the process's instance and request
 // event fan-outs and its metrics.
 type InstanceRoutes struct {
 	Database              *dbconnect.Client

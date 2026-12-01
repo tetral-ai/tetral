@@ -34,7 +34,7 @@ func TestDriveSyncInputLeavesAClosingChildForTheMainThread(t *testing.T) {
 			f := newDriveSyncChild(t)
 			if tc.status != "queued" {
 				if _, err := f.admin.ExecContext(f.ctx, `UPDATE session_runtime_inbox SET status=$2,binding_id=$3,binding_generation=1,target_runtime_id=$4
-					WHERE workspace_id='default' AND runtime_input_id=$1`, f.inputID, tc.status, f.bindingID, f.podUID); err != nil {
+					WHERE workspace_id='default' AND runtime_input_id=$1`, f.inputID, tc.status, f.bindingID, f.runtimeID); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -65,7 +65,7 @@ type driveSyncChild struct {
 	ctx                                 context.Context
 	runtime, admin                      *sql.DB
 	sessionID, mainID, childID, inputID string
-	bindingID, podUID                   string
+	bindingID, runtimeID                string
 	store                               *PostgreSQLBridgeAPIStore
 }
 
@@ -75,14 +75,14 @@ func newDriveSyncChild(t *testing.T) driveSyncChild {
 	t.Helper()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	f := driveSyncChild{ctx: context.Background(), runtime: runtime, admin: admin, sessionID: "sesn_dsync_close", mainID: "thr_dsync_close_main",
-		childID: "thr_dsync_close_child", bindingID: "bind_dsync_close", podUID: "pod_dsync_close"}
+		childID: "thr_dsync_close_child", bindingID: "bind_dsync_close", runtimeID: "runtime_dsync_close"}
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", f.sessionID, f.mainID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", f.sessionID, f.mainID, f.childID)
 	seedBridgeAPIEvent(t, admin, "default", f.sessionID, f.childID, "evt_dsync_close_child_created",
 		sessionfixture.NextBridgeAPIEventSequenceForTest(t, admin, f.sessionID, f.childID), "session.thread_created",
 		`{"type":"session.thread_created"}`)
 	sessionfixture.SeedChildLineageForTest(t, admin, "default", f.sessionID, f.childID, "sevt_dsync_close_spawn")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", f.sessionID, f.bindingID, 1, f.podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", f.sessionID, f.bindingID, 1, f.runtimeID)
 	for _, statement := range []string{
 		`INSERT INTO computers (workspace_id,session_id,id,kind,working_directory,drive_exclude,association_state,execution_state)
 			VALUES ('default','sesn_dsync_close','comp_dsync_close','cloud','/workspace','[]','attached','waiting')`,
@@ -90,7 +90,7 @@ func newDriveSyncChild(t *testing.T) driveSyncChild {
 		`INSERT INTO instance_credentials (workspace_id,instance_id,id,state,key_digest,expires_at,delivery)
 			VALUES ('default','inst_dsync_close','ccred_dsync_close','active',sha256('ccred_dsync_close'::bytea),clock_timestamp()+interval '1 day','response')`,
 		`INSERT INTO instance_connections (workspace_id,instance_id,id,credential_id,hub_replica,connected_at,lease_expires_at,stream_count)
-			VALUES ('default','inst_dsync_close','conn_0000000000000000000000000000d5c1','ccred_dsync_close','pod',clock_timestamp(),clock_timestamp()+interval '45 seconds',1)`,
+			VALUES ('default','inst_dsync_close','conn_0000000000000000000000000000d5c1','ccred_dsync_close','runtime',clock_timestamp(),clock_timestamp()+interval '45 seconds',1)`,
 	} {
 		if _, err := admin.ExecContext(f.ctx, statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)
@@ -144,7 +144,7 @@ func (f driveSyncChild) jobs(t *testing.T) []driveSyncJob {
 
 func closeDriveSyncChild(t *testing.T, f driveSyncChild) {
 	t.Helper()
-	parentScope := sessionfixture.BridgeAPIScope(f.sessionID, f.mainID, f.bindingID, 1, f.podUID)
+	parentScope := sessionfixture.BridgeAPIScope(f.sessionID, f.mainID, f.bindingID, 1, f.runtimeID)
 	controlID := awaitDriveSyncChildClose(t, f)
 	if closed, err := f.store.CloseChildControl(f.ctx, &bridgev1.CloseChildControlRequest{Scope: parentScope, ControlOperationId: controlID}); err != nil || closed.GetCommitted() == nil {
 		t.Fatalf("close the child = %+v, %v; want committed", closed, err)
@@ -153,7 +153,7 @@ func closeDriveSyncChild(t *testing.T, f driveSyncChild) {
 
 func awaitDriveSyncChildClose(t *testing.T, f driveSyncChild) string {
 	t.Helper()
-	parentScope := sessionfixture.BridgeAPIScope(f.sessionID, f.mainID, f.bindingID, 1, f.podUID)
+	parentScope := sessionfixture.BridgeAPIScope(f.sessionID, f.mainID, f.bindingID, 1, f.runtimeID)
 	source := seedBridgeAPIChildLifecycleToolSource(t, f.admin, f.sessionID, f.mainID, "evt_dsync_close")
 	admitted, err := f.store.AdmitChildInterrupt(f.ctx, &bridgev1.AdmitChildInterruptRequest{
 		Scope: parentScope, SourceToolUseEventId: source, TargetChildThreadId: f.childID, Action: bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE,
@@ -174,7 +174,7 @@ func awaitDriveSyncChildClose(t *testing.T, f driveSyncChild) string {
 		t.Fatalf("lease = %+v; want the interrupt control's job", leased)
 	}
 	if _, err := f.admin.ExecContext(f.ctx, `UPDATE session_runtime_inbox SET status='accepted',binding_id=$2,binding_generation=1,target_runtime_id=$3
-		WHERE workspace_id='default' AND runtime_input_id=$1`, controlInputID, f.bindingID, f.podUID); err != nil {
+		WHERE workspace_id='default' AND runtime_input_id=$1`, controlInputID, f.bindingID, f.runtimeID); err != nil {
 		t.Fatal(err)
 	}
 	childScope := runtimecontrol.ScopeForThread(parentScope, f.childID)
@@ -195,7 +195,7 @@ func awaitDriveSyncChildClose(t *testing.T, f driveSyncChild) string {
 
 func terminateDriveSyncChild(t *testing.T, f driveSyncChild) {
 	t.Helper()
-	childScope := sessionfixture.BridgeAPIScope(f.sessionID, f.childID, f.bindingID, 1, f.podUID)
+	childScope := sessionfixture.BridgeAPIScope(f.sessionID, f.childID, f.bindingID, 1, f.runtimeID)
 	seedBridgeAPIOpenDurableTurn(t, f.admin, childScope, "rwrite_dsync_close")
 	if _, err := f.store.CommitRuntimeTermination(f.ctx, &bridgev1.CommitRuntimeTerminationRequest{Scope: childScope, RuntimeWriteId: "rwrite_dsync_close",
 		Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"},
@@ -236,7 +236,7 @@ func (f driveSyncChild) acceptPending(t *testing.T, inputIDs ...string) {
 	t.Helper()
 	client := dbconnect.NewClientForTesting(f.runtime)
 	queueStore := queue.NewPostgreSQLStore(client)
-	binding := runtimecontrol.Binding{BindingID: f.bindingID, BindingGeneration: 1, RuntimeID: f.podUID}
+	binding := runtimecontrol.Binding{BindingID: f.bindingID, BindingGeneration: 1, RuntimeID: f.runtimeID}
 	for range inputIDs {
 		job := mustLeaseBridgeQueueJob(t, queueStore, "drive-sync-delivery")
 		var claim runtimecontrol.InputDeliveryClaim
@@ -306,7 +306,7 @@ func TestAReportOfAChildThatLeavesMovesToTheMainThreadAndTheMainThreadsTerminati
 		t.Fatalf("the main thread's report after the children left is %s; want it unchanged: %s", got, want)
 	}
 
-	mainScope := sessionfixture.BridgeAPIScope(f.sessionID, f.mainID, f.bindingID, 1, f.podUID)
+	mainScope := sessionfixture.BridgeAPIScope(f.sessionID, f.mainID, f.bindingID, 1, f.runtimeID)
 	sessionfixture.SeedBridgeAPIDurableToolMessage(t, f.admin, "default", f.sessionID, f.mainID, "mreq_evt_dsync_close", "evt_dsync_close", "call_evt_dsync_close", "close_agent")
 	seedBridgeAPIOpenDurableTurn(t, f.admin, mainScope, "rwrite_dsync_main")
 	if _, err := f.store.CommitRuntimeTermination(f.ctx, &bridgev1.CommitRuntimeTerminationRequest{Scope: mainScope, RuntimeWriteId: "rwrite_dsync_main",

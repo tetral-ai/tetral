@@ -51,23 +51,3 @@ func ReportMCPToolList(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, i
 	stored, err := result.RowsAffected()
 	return stored == 1, err
 }
-
-// MCPToolLists reads the stored tool lists of instanceID, in byte order of
-// server.
-func MCPToolLists(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, instanceID string) ([]MCPToolList, error) {
-	rows, err := tx.Query(ctx, `SELECT server,connection_id,seq,server_info_json,tools_json,error_json,reported_at FROM instance_mcp_tool_lists
-		WHERE workspace_id=$1 AND instance_id=$2 ORDER BY server COLLATE "C"`, string(ws), instanceID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var lists []MCPToolList
-	for rows.Next() {
-		var list MCPToolList
-		if err := rows.Scan(&list.Server, &list.ConnectionID, &list.Seq, &list.ServerInfoJSON, &list.ToolsJSON, &list.ErrorJSON, &list.ReportedAt); err != nil {
-			return nil, err
-		}
-		lists = append(lists, list)
-	}
-	return lists, rows.Err()
-}

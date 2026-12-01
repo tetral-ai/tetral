@@ -578,7 +578,7 @@ func TestSessionEventIngressDispatchFailureUsesSafeStandardErrorEnvelope(t *test
 	idempotencyKey := "idem_http_secret_raw_key_123"
 	userText := "user text sentinel should not echo"
 	service := &recordingSessionEventHTTPService{
-		err: errors.New(`notify failed to passthrough:///10.0.0.9:9090 runtime-a pod-uid-a https://kubernetes.default.svc resourceVersion=123 {"kind":"Pod"} ` + idempotencyKey + ` ` + userText),
+		err: errors.New(`notify failed to passthrough:///10.0.0.9:9090 runtime-a process-id-a https://bridge.internal.example resourceVersion=123 {"kind":"Process"} ` + idempotencyKey + ` ` + userText),
 	}
 	router := newSessionEventHTTPRouter(service)
 	request := httptest.NewRequest(
@@ -616,10 +616,10 @@ func TestSessionEventIngressDispatchFailureUsesSafeStandardErrorEnvelope(t *test
 		"9090",
 		"passthrough:///",
 		"runtime-a",
-		"pod-uid-a",
-		"kubernetes.default.svc",
+		"process-id-a",
+		"bridge.internal.example",
 		"resourceVersion",
-		`"kind":"Pod"`,
+		`"kind":"Process"`,
 	} {
 		if strings.Contains(recorder.Body.String(), forbidden) {
 			t.Fatalf("response leaked %q: %s", forbidden, recorder.Body.String())

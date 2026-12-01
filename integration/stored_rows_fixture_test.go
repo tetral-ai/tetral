@@ -29,27 +29,27 @@ import (
 )
 
 type rowsSession struct {
-	boundBy    string
-	t          *testing.T
-	ctx        context.Context
-	admin      *sql.DB
-	workloads  *sql.DB
-	store      *agentruntimebridge.PostgreSQLBridgeAPIStore
-	bridge     agentruntimebridge.BridgeAPIServer
-	api        *sessionevent.Service
-	sessions   *session.Service
-	queue      *queue.PostgreSQLQueueStore
-	runner     *jobrunner.PostgreSQLRuntimeDeliveryStore
-	sessionID  string
-	mainID     string
-	bindingID  string
-	podUID     string
-	nextPod    string
-	children   int
-	generation int64
-	writes     int
-	pod        *fakeRuntimePod
-	sender     *jobrunner.RuntimeDirectDeliverer
+	boundBy     string
+	t           *testing.T
+	ctx         context.Context
+	admin       *sql.DB
+	workloads   *sql.DB
+	store       *agentruntimebridge.PostgreSQLBridgeAPIStore
+	bridge      agentruntimebridge.BridgeAPIServer
+	api         *sessionevent.Service
+	sessions    *session.Service
+	queue       *queue.PostgreSQLQueueStore
+	runner      *jobrunner.PostgreSQLRuntimeDeliveryStore
+	sessionID   string
+	mainID      string
+	bindingID   string
+	runtimeID   string
+	nextRuntime string
+	children    int
+	generation  int64
+	writes      int
+	runtime     *fakeRuntime
+	sender      *jobrunner.RuntimeDirectDeliverer
 }
 
 func newRowsSession(t *testing.T) *rowsSession {
@@ -60,10 +60,10 @@ func newRowsSession(t *testing.T) *rowsSession {
 
 func newRowsSessionIn(t *testing.T, admin *sql.DB, workloads *sql.DB) *rowsSession {
 	t.Helper()
-	return newRowsSessionOn(t, admin, workloads, id.New("pod_"))
+	return newRowsSessionOn(t, admin, workloads, id.New("runtime_"))
 }
 
-func newRowsSessionOn(t *testing.T, admin *sql.DB, workloads *sql.DB, podUID string) *rowsSession {
+func newRowsSessionOn(t *testing.T, admin *sql.DB, workloads *sql.DB, runtimeID string) *rowsSession {
 	t.Helper()
 	s := &rowsSession{t: t, ctx: context.Background(), admin: admin, workloads: workloads}
 	s.sessions, s.sessionID, s.mainID = createRowsSession(s.ctx, t, admin, dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil)))
@@ -74,7 +74,7 @@ func newRowsSessionOn(t *testing.T, admin *sql.DB, workloads *sql.DB, podUID str
 	runnerDB := storagetest.OpenRuntimeRoleDBWithTracer(t, workloads, nil)
 	s.queue = queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runnerDB))
 	s.runner = jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runnerDB), s.placement())
-	s.startPod(podUID)
+	s.startRuntime(runtimeID)
 	return s
 }
 
@@ -108,28 +108,28 @@ func (s *rowsSession) placement() jobrunner.ProcessTargetResolver {
 	return jobrunner.ProcessTargetResolver{}
 }
 
-func (s *rowsSession) startNewPod() {
+func (s *rowsSession) startNewRuntime() {
 	s.t.Helper()
-	s.startPod(id.New("pod_"))
+	s.startRuntime(id.New("runtime_"))
 }
 
-func (s *rowsSession) startPod(podUID string) {
+func (s *rowsSession) startRuntime(runtimeID string) {
 	s.t.Helper()
-	ctx := s.runtimeContext(podUID)
-	processID := "process_" + podUID
+	ctx := s.runtimeContext(runtimeID)
+	processID := "process_" + runtimeID
 	registered, err := s.bridge.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: processID, Address: "127.0.0.1:19090", Capacity: 4})
 	if err != nil {
-		s.t.Fatalf("the Runtime process of %s registers: %v", podUID, err)
+		s.t.Fatalf("the Runtime process of %s registers: %v", runtimeID, err)
 	}
 	if _, err := s.bridge.ReportRuntimeProcess(ctx, &bridgev1.ReportRuntimeProcessRequest{RuntimeProcessId: processID, RegistrationReceipt: registered.GetRegistrationReceipt(), Phase: bridgev1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_ACCEPTING}); err != nil {
-		s.t.Fatalf("the Runtime process of %s reports accepting: %v", podUID, err)
+		s.t.Fatalf("the Runtime process of %s reports accepting: %v", runtimeID, err)
 	}
-	reportWhileInTime(s.t, dbconnect.NewClientForTesting(s.admin), runtimecontrol.ProcessIdentity{RuntimeID: podUID, ID: processID})
-	s.nextPod, s.podUID, s.bindingID, s.generation = podUID, podUID, "", 0
+	reportWhileInTime(s.t, dbconnect.NewClientForTesting(s.admin), runtimecontrol.ProcessIdentity{RuntimeID: runtimeID, ID: processID})
+	s.nextRuntime, s.runtimeID, s.bindingID, s.generation = runtimeID, runtimeID, "", 0
 }
 
-func (s *rowsSession) runtimeContext(podUID string) context.Context {
-	return internalgrpcauth.ContextWithIdentity(s.ctx, internalgrpcauth.Identity{Role: roletoken.RoleRuntime, RuntimeID: podUID})
+func (s *rowsSession) runtimeContext(runtimeID string) context.Context {
+	return internalgrpcauth.ContextWithIdentity(s.ctx, internalgrpcauth.Identity{Role: roletoken.RoleRuntime, RuntimeID: runtimeID})
 }
 
 func (s *rowsSession) waitingStatus(inputID string) string {
@@ -143,7 +143,7 @@ func (s *rowsSession) observeBinding() {
 	s.t.Helper()
 	read := func() error {
 		return s.admin.QueryRowContext(s.ctx, `SELECT binding_id, binding_generation, runtime_id FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1`, s.sessionID).
-			Scan(&s.bindingID, &s.generation, &s.podUID)
+			Scan(&s.bindingID, &s.generation, &s.runtimeID)
 	}
 	err := read()
 	if dbconnect.IsNoRows(err) {
@@ -195,7 +195,7 @@ func (s *rowsSession) prepare(leased *queue.Job) jobrunner.RuntimeCommandPlan {
 	if err != nil || plan.AttemptedBinding.BindingID == "" {
 		s.t.Fatalf("Job Runner's delivery of %s = %+v, %v", leased.ID, plan, err)
 	}
-	s.bindingID, s.generation, s.podUID = plan.AttemptedBinding.BindingID, plan.AttemptedBinding.Generation, plan.AttemptedBinding.TargetRuntimeID
+	s.bindingID, s.generation, s.runtimeID = plan.AttemptedBinding.BindingID, plan.AttemptedBinding.Generation, plan.AttemptedBinding.TargetRuntimeID
 	return plan
 }
 
@@ -236,8 +236,8 @@ func (s *rowsSession) tryRelease() (*bridgev1.ReleaseRuntimeBindingResponse, err
 	if s.bindingID == "" {
 		s.observeBinding()
 	}
-	ctx := s.runtimeContext(s.podUID)
-	processID := "process_" + s.podUID
+	ctx := s.runtimeContext(s.runtimeID)
+	processID := "process_" + s.runtimeID
 	registered, err := s.bridge.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: processID, Address: "127.0.0.1:19090", Capacity: 4})
 	if err != nil {
 		s.t.Fatalf("the Runtime process registers again: %v", err)
@@ -305,7 +305,7 @@ func (s *rowsSession) scope(threadID string) *bridgev1.RuntimeScope {
 	if s.bindingID == "" {
 		s.observeBinding()
 	}
-	return sessionfixture.BridgeAPIScope(s.sessionID, threadID, s.bindingID, s.generation, s.podUID)
+	return sessionfixture.BridgeAPIScope(s.sessionID, threadID, s.bindingID, s.generation, s.runtimeID)
 }
 
 func (s *rowsSession) writeID(name string) string {
@@ -498,10 +498,10 @@ func (s *rowsSession) acceptByTheRuntime(inputID string) deliveredCommand {
 func (s *rowsSession) acceptLeasedByTheRuntime(inputID string, leased *queue.Job) deliveredCommand {
 	s.t.Helper()
 	if s.sender == nil {
-		pod, deliverer := s.podBehindTheCommandClient()
-		s.pod, s.sender = pod, &deliverer
+		runtime, deliverer := s.runtimeBehindTheCommandClient()
+		s.runtime, s.sender = runtime, &deliverer
 	}
-	before := len(s.pod.received())
+	before := len(s.runtime.received())
 	result, err := s.sender.DeliverRuntimeJob(s.ctx, s.runtimeJob(leased))
 	if err != nil {
 		s.t.Fatalf("Job Runner's delivery of %s = %+v, %v", inputID, result, err)
@@ -509,14 +509,14 @@ func (s *rowsSession) acceptLeasedByTheRuntime(inputID string, leased *queue.Job
 	if !result.QueueLeaseSettled {
 		s.ack(leased)
 	}
-	received := s.pod.received()
+	received := s.runtime.received()
 	state := s.rowState(inputID)
 	if result.Status != jobrunner.RuntimeDeliveryAccepted || len(received) != before+1 || received[before].inputID != inputID || received[before].kind == "rejection" || !strings.HasSuffix(state, " accepted -") {
 		kinds := make([]string, 0, len(received)-before)
 		for _, command := range received[before:] {
 			kinds = append(kinds, fmt.Sprintf("%s of %s, %d bytes", command.kind, command.inputID, command.bytes))
 		}
-		s.t.Fatalf("Job Runner's delivery of %s = %s, the pod received %v, the row is %s; want its own command accepted by the Runtime", inputID, result.Status, kinds, state)
+		s.t.Fatalf("Job Runner's delivery of %s = %s, the runtime received %v, the row is %s; want its own command accepted by the Runtime", inputID, result.Status, kinds, state)
 	}
 	attempt := jobrunner.RuntimeAttemptedBinding{BindingID: result.AttemptedBindingID, Generation: result.AttemptedBindingGeneration,
 		TargetRuntimeID: result.AttemptedTargetRuntimeID, RuntimeProcessID: result.AttemptedRuntimeProcessID}
@@ -524,7 +524,7 @@ func (s *rowsSession) acceptLeasedByTheRuntime(inputID string, leased *queue.Job
 		s.t.Fatalf("Job Runner's delivery of %s names no binding", inputID)
 	}
 	if attempt.BindingID != s.bindingID {
-		s.bindingID, s.generation, s.podUID = attempt.BindingID, attempt.Generation, attempt.TargetRuntimeID
+		s.bindingID, s.generation, s.runtimeID = attempt.BindingID, attempt.Generation, attempt.TargetRuntimeID
 	}
 	delivered := deliveredCommand{AttemptedBinding: attempt}
 	switch request := received[before].request.(type) {

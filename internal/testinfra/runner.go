@@ -375,11 +375,7 @@ func commandsForSelection(plan Plan, selection Selection, root, outputDir string
 		arguments = append(arguments, packages...)
 		return []commandSpec{{Arguments: arguments, Artifact: "go.jsonl", Kind: "go-json"}}, nil
 	case "runtime":
-		commands := runtimeRustCommands(outputDir)
-		if plan.Profile != ProfileFast {
-			commands = append(commands, commandSpec{Arguments: []string{"./scripts/run-runtime-image-smoke.sh"}})
-		}
-		return commands, nil
+		return runtimeRustCommands(outputDir), nil
 	case "gateway":
 		dir := "services/gateway"
 		testPaths := selection.Tests

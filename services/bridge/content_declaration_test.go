@@ -47,10 +47,10 @@ func newContentDeclarationFixture(t *testing.T) contentDeclarationFixture {
 
 func seedContentDeclarationScope(t *testing.T, admin, runtimeDB *sql.DB, workspaceID string) contentDeclarationFixture {
 	t.Helper()
-	sessionID, threadID, bindingID, podUID := id.New("sesn_"), id.New("thr_"), id.New("bind_"), id.New("pod_")
+	sessionID, threadID, bindingID, runtimeID := id.New("sesn_"), id.New("thr_"), id.New("bind_"), id.New("runtime_")
 	sessionfixture.SeedBridgeAPISession(t, admin, workspaceID, sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, workspaceID, sessionID, bindingID, 1, podUID)
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, workspaceID, sessionID, bindingID, 1, runtimeID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	scope.WorkspaceId = workspaceID
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
@@ -174,7 +174,7 @@ func TestPostgreSQLContentIdentityConflicts(t *testing.T) {
 
 func TestPostgreSQLContentWriteAuthorization(t *testing.T) {
 	for _, eventType := range []string{"agent.message", "agent.thinking"} {
-		for _, variant := range []string{"missing-start", "ended-request", "absent-id-with-receipt", "stale-binding", "wrong-authenticated-pod", "cross-workspace-collision"} {
+		for _, variant := range []string{"missing-start", "ended-request", "absent-id-with-receipt", "stale-binding", "wrong-authenticated-runtime", "cross-workspace-collision"} {
 			t.Run(eventType+"/"+variant, func(t *testing.T) {
 				f := newContentDeclarationFixture(t)
 				if variant != "missing-start" {
@@ -201,8 +201,8 @@ func TestPostgreSQLContentWriteAuthorization(t *testing.T) {
 					request.Scope = proto.Clone(f.scope).(*bridgev1.RuntimeScope)
 					request.Scope.Binding.BindingGeneration++
 					wantStale = true
-				case "wrong-authenticated-pod":
-					ctx = metadata.AppendToOutgoingContext(f.ctx, "authorization", "Bearer sandbox-production-wrong-pod-token")
+				case "wrong-authenticated-runtime":
+					ctx = metadata.AppendToOutgoingContext(f.ctx, "authorization", "Bearer sandbox-production-wrong-runtime-token")
 					wantStale = true
 				case "cross-workspace-collision":
 					other := seedContentDeclarationScope(t, f.admin, storagetest.OpenRuntimeRoleDBWithTracer(t, f.workload, nil), "workspace_content_foreign")

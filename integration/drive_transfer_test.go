@@ -1343,7 +1343,7 @@ func (st *cliStream) executeOf(use string) enginetest.Event {
 // executeAfterRepeat is executeOf after at most one more drive.changed of
 // driveID at seq. A stream that starts after a commit sends the drive's
 // notice at its start, and once more when the commit's own notice reaches
-// the pod after that start; either way before the instructions that follow
+// the hub after that start; either way before the instructions that follow
 // the commit.
 func (st *cliStream) executeAfterRepeat(driveID string, seq int64, use string) enginetest.Event {
 	st.f.t.Helper()
@@ -1391,7 +1391,7 @@ func TestDriveChangedReachesOnlyMountsOfTheDrive(t *testing.T) {
 
 // On one stream, a commit and then a tool.execute admitted after it arrive
 // as drive.changed with the commit's seq before the instruction, also when
-// the stream moves to the other pod between them.
+// the stream moves to the other hub replica between them.
 func TestDriveChangedComesBeforeLaterInstructions(t *testing.T) {
 	f := newMachineTools(t)
 	s := f.session()
@@ -1416,7 +1416,7 @@ func TestDriveChangedComesBeforeLaterInstructions(t *testing.T) {
 	}
 }
 
-// With the pod's routing of a drive commit's notice held, a later
+// With the hub's routing of a drive commit's notice held, a later
 // instruction's notice waits behind it: the stream carries the instruction
 // before the commit, the drive.changed, then the instruction after it.
 func TestHeldDriveNoticeHoldsLaterInstructions(t *testing.T) {
@@ -1441,7 +1441,7 @@ func TestHeldDriveNoticeHoldsLaterInstructions(t *testing.T) {
 	b.stream.finish(i0, "report_first")
 }
 
-// A stream that starts while its pod still holds a drive commit's notice
+// A stream that starts while its hub still holds a drive commit's notice
 // sends, before an instruction committed after that commit, drive.changed
 // with that commit's seq.
 func TestStartingStreamSendsItsDrivesBeforeItsInstructions(t *testing.T) {
@@ -1463,7 +1463,7 @@ func TestStartingStreamSendsItsDrivesBeforeItsInstructions(t *testing.T) {
 	close(routing.release)
 }
 
-// After the pod's LISTEN connection is lost while instructions and a drive
+// After the hub's LISTEN connection is lost while instructions and a drive
 // commit land, every stream holding the drive sends drive.changed with the
 // commit's seq before any of those instructions once LISTEN is back; a
 // bound drive without commits sends none.
@@ -1479,15 +1479,15 @@ func TestLostListenResendsEveryDriveBeforeInstructions(t *testing.T) {
 	desktop := s.preparedWithDrives("desktop", everyTool, drives)
 	s.running()
 
-	podListen := "LISTEN " + instance.ConnectionNoticeChannel("computer-hub-0")
-	for deadline := time.Now().Add(10 * time.Second); f.count(`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND query=$1`, podListen) != 1; {
+	hubListen := "LISTEN " + instance.ConnectionNoticeChannel("computer-hub-0")
+	for deadline := time.Now().Add(10 * time.Second); f.count(`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND query=$1`, hubListen) != 1; {
 		if time.Now().After(deadline) {
-			t.Fatalf("no one connection whose last query is %s", podListen)
+			t.Fatalf("no one connection whose last query is %s", hubListen)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	reconnect := f.hubSQL.pauseOn("LISTEN " + drive.NoticeChannel)
-	f.exec(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND query=$1`, podListen)
+	f.exec(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND query=$1`, hubListen)
 	<-reconnect.reached
 	first, _ := s.admitted(laptop.computerID, "make first")
 	seq := f.apiCommit(team, "while-listen-is-down.txt")

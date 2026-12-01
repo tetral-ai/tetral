@@ -64,11 +64,6 @@ func loadKeycloakLock() (keycloakLock, error) {
 	return lock, nil
 }
 
-func PinnedKeycloakImage() (string, error) {
-	lock, err := loadKeycloakLock()
-	return lock.Image, err
-}
-
 // KeycloakRealmChecksum identifies the public recipe before generated realm
 // names and credentials are injected. No credential or token digest is evidence.
 func KeycloakRealmChecksum() string {

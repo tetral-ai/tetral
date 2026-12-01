@@ -119,7 +119,7 @@ func TestPostgreSQLSeparatePoolsSettlementRecovery(t *testing.T) {
 				return nil
 			}
 			recover := func(ctx context.Context) error {
-				count, err := repairRuntimePodLoss(ctx, f.runner, scope.GetBinding().GetTargetRuntimeId())
+				count, err := repairRuntimeLoss(ctx, f.runner, scope.GetBinding().GetTargetRuntimeId())
 				results <- outcome{owner: "recovery", repaired: count, err: err}
 				return nil
 			}

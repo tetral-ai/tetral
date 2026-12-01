@@ -32,16 +32,16 @@ func TestPostgreSQLReplicaAttachmentReads(t *testing.T) {
 	runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	newBlob := replicaMinIOStores(t)
 	firstBlob, secondBlob := newBlob(), newBlob()
-	const sessionID, threadID, bindingID, podUID = "sesn_replica_attachment", "sthr_replica_attachment", "bind_replica_attachment", "pod_replica_attachment"
+	const sessionID, threadID, bindingID, runtimeID = "sesn_replica_attachment", "sthr_replica_attachment", "bind_replica_attachment", "runtime_replica_attachment"
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 
 	transientStore := bridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
 	transientStore.AttachmentBlobStore = firstBlob
 	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_tool_results(workspace_id,session_id,session_thread_id,tool_use_event_id,tool_kind,normalized_input_hash,tool_name,input_json,ack_status,result_json,model_tool_call_id,execution_state,task_id,created_at,updated_at) VALUES('default',$1,$2,'sevt_replica_transient','machine_tool','fixture-hash','view_image','{}','committed','{"status":"success"}','call_replica_transient','terminal_unconsumed','task_replica_transient',now(),now())`, sessionID, threadID); err != nil {
 		t.Fatal(err)
 	}
-	createBridgeTransientAttachmentForTest(t, admin, transientStore, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), "replica_transient", "sevt_replica_transient", []byte("independent-transient-bytes"))
+	createBridgeTransientAttachmentForTest(t, admin, transientStore, sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID), "replica_transient", "sevt_replica_transient", []byte("independent-transient-bytes"))
 	for _, variant := range []string{"transient"} {
 		t.Run(variant, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)

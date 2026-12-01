@@ -135,7 +135,7 @@ class TakeoverMcpClient implements McpClient {
 	}
 }
 
-const runtimeId = "pod_mcp_production_composition";
+const runtimeId = "runtime_mcp_production_composition";
 const bindingKey = "mcp-production-composition-binding-key";
 const client = new TakeoverMcpClient();
 const idempotencyStore = new BridgeAPIMcpToolResultIdempotencyStore({

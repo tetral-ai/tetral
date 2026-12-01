@@ -8,7 +8,7 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-func TestADeliveryAfterAPodLossRepairsTheLostBindingBeforeItBindsAnotherPod(t *testing.T) {
+func TestADeliveryAfterARuntimeLossRepairsTheLostBindingBeforeItBindsAnotherRuntime(t *testing.T) {
 	s := newRowsSession(t)
 	s.openRun(s.mainID, "build it")
 
@@ -29,16 +29,16 @@ func TestADeliveryAfterAPodLossRepairsTheLostBindingBeforeItBindsAnotherPod(t *t
 	s.start(s.mainID, open, s.through(s.mainID))
 	running := s.call(s.mainID, open, id.New("call_"), "Bash", `{"command":"make"}`, "allow")
 	later := s.message("and test it")
-	lostPod := s.podUID
+	lostRuntime := s.runtimeID
 
-	s.startNewPod()
-	newPod := s.podUID
-	if run := loseRuntime(s.ctx, s.runner, lostPod); run.Err() != nil || run.Repaired != 1 {
+	s.startNewRuntime()
+	newRuntime := s.runtimeID
+	if run := loseRuntime(s.ctx, s.runner, lostRuntime); run.Err() != nil || run.Repaired != 1 {
 		t.Fatalf("the lost Runtime's retirement = %+v, %v; want one Session handed back", run, run.Err())
 	}
 	plan := s.prepare(s.leaseInput(later))
-	if plan.AcceptInput == nil || plan.AcceptInput.GetTargetRuntimeId() != newPod || plan.AttemptedBinding.TargetRuntimeID != newPod {
-		t.Fatalf("the later message's delivery = %+v; want it bound to the new Runtime %s", plan, newPod)
+	if plan.AcceptInput == nil || plan.AcceptInput.GetTargetRuntimeId() != newRuntime || plan.AttemptedBinding.TargetRuntimeID != newRuntime {
+		t.Fatalf("the later message's delivery = %+v; want it bound to the new Runtime %s", plan, newRuntime)
 	}
 	if retired := observeRuntimes(s.ctx, s.runner); retired != 0 {
 		t.Fatalf("an observer pass after the delivery retired %d Runtimes; want none", retired)
@@ -66,10 +66,10 @@ func TestADeliveryAfterAPodLossRepairsTheLostBindingBeforeItBindsAnotherPod(t *t
 	if got := s.inputRows(answer); got != "[queued run=false job=pending]" {
 		t.Fatalf("the child's answer after the repair = %s; want queued with its one job", got)
 	}
-	if got := s.queryString(`SELECT status || '/' || target_runtime_id FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$2`, later); got != "delivering/"+newPod {
-		t.Fatalf("the later message = %s; want delivering to %s", got, newPod)
+	if got := s.queryString(`SELECT status || '/' || target_runtime_id FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$2`, later); got != "delivering/"+newRuntime {
+		t.Fatalf("the later message = %s; want delivering to %s", got, newRuntime)
 	}
-	if remaining := s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1 AND runtime_id=$2`, lostPod); remaining != 0 {
-		t.Fatalf("%d bindings to the lost pod remain", remaining)
+	if remaining := s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1 AND runtime_id=$2`, lostRuntime); remaining != 0 {
+		t.Fatalf("%d bindings to the lost runtime remain", remaining)
 	}
 }

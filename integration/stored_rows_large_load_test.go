@@ -289,7 +289,7 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 	}
 
 	s.unbind()
-	s.startNewPod()
+	s.startNewRuntime()
 	firstJob := s.leaseInput(inputIDs[0])
 	s.prepare(firstJob)
 	second := s.scope(s.mainID)
@@ -306,14 +306,14 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 		s.acceptByTheRuntime(inputID)
 	}
 	var delivered []string
-	for _, command := range s.pod.received() {
+	for _, command := range s.runtime.received() {
 		if command.kind != "messages" {
-			t.Fatalf("the pod received a %s command of %s; want the messages of every row", command.kind, command.inputID)
+			t.Fatalf("the runtime received a %s command of %s; want the messages of every row", command.kind, command.inputID)
 		}
 		delivered = append(delivered, command.texts...)
 	}
 	if !reflect.DeepEqual(delivered, all) {
-		t.Fatalf("the pod received %d messages; want the %d accepted messages in order", len(delivered), len(all))
+		t.Fatalf("the runtime received %d messages; want the %d accepted messages in order", len(delivered), len(all))
 	}
 	runID := s.running(s.mainID, allIDs...)
 	for _, inputID := range allIDs {
@@ -331,7 +331,7 @@ func TestALargeColdLoadReturnsEachAcceptedMessageOnceInParts(t *testing.T) {
 	}
 
 	s.unbind()
-	s.startNewPod()
+	s.startNewRuntime()
 	recovery := s.leaseRecovery()
 	s.prepare(recovery)
 	s.ack(recovery)
@@ -650,26 +650,26 @@ func TestAnInterruptsCommitThatDoesNotFitOneAnswerIsCompletedFromItsStoredReceip
 			if c.large == 68 {
 				continuation := first.GetReceiptContinuation()
 				s.unbind()
-				s.startNewPod()
+				s.startNewRuntime()
 				recovery := s.leaseRecovery()
 				s.prepare(recovery)
 				s.ack(recovery)
-				podB := s.receiptReaderOverGRPC("receipt-runtime-b")
+				runtimeB := s.receiptReaderOverGRPC("receipt-runtime-b")
 				stale, staleErr := reader.grpc.ReadInputContent(reader.ctx, &bridgev1.ReadInputContentRequest{Scope: reader.scope, Continuation: continuation})
-				_, foreignErr := podB.grpc.ReadInputContent(podB.ctx, &bridgev1.ReadInputContentRequest{Scope: podB.scope, Continuation: continuation})
-				repeated := podB.commit(taken.interrupt, taken.leased)
+				_, foreignErr := runtimeB.grpc.ReadInputContent(runtimeB.ctx, &bridgev1.ReadInputContentRequest{Scope: runtimeB.scope, Continuation: continuation})
+				repeated := runtimeB.commit(taken.interrupt, taken.leased)
 				ownFirst := int64(-1)
 				if own := repeated.GetReceiptContinuation(); own != "" {
-					read, err := podB.grpc.ReadInputContent(podB.ctx, &bridgev1.ReadInputContentRequest{Scope: podB.scope, Continuation: own})
+					read, err := runtimeB.grpc.ReadInputContent(runtimeB.ctx, &bridgev1.ReadInputContentRequest{Scope: runtimeB.scope, Continuation: own})
 					if err != nil {
-						t.Fatalf("pod B's read of its own continuation: %v", err)
+						t.Fatalf("runtime B's read of its own continuation: %v", err)
 					}
 					ownFirst = read.GetPage().GetReceipt().GetOffset()
 				}
-				repeatedAnswer, _ := podB.answered(repeated, stored)
+				repeatedAnswer, _ := runtimeB.answered(repeated, stored)
 				got := fmt.Sprintf("A stale=%t %v; B with A's continuation %v; B's repeat %s from byte %d", stale.GetStale() != nil, staleErr, status.Code(foreignErr), repeatedAnswer, ownFirst)
 				if want := "A stale=true <nil>; B with A's continuation FailedPrecondition; B's repeat by reads, 0 over the limit, equal=true from byte 0"; got != want {
-					t.Fatalf("after the Session moved from pod A to pod B: %s; want %s", got, want)
+					t.Fatalf("after the Session moved from runtime A to runtime B: %s; want %s", got, want)
 				}
 			}
 			taken.requireEachEffectOnce(1)

@@ -51,11 +51,11 @@ func TestLoadContextConsumesExactLiveRecoveryLeaseBeforeColdFacts(t *testing.T) 
 		sessionID = "sesn_context_recovery_lease"
 		threadID  = "thr_context_recovery_lease"
 		bindingID = "bind_context_recovery_lease"
-		podUID    = "pod_context_recovery_lease"
+		runtimeID = "runtime_context_recovery_lease"
 		sourceID  = "evt_context_recovery_lease"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, sourceID, 1, "session.status_rescheduled", `{}`)
 	client := dbconnect.NewClientForTesting(runtimeDB)
 	queueStore := queue.NewPostgreSQLStore(client)
@@ -68,7 +68,7 @@ func TestLoadContextConsumesExactLiveRecoveryLeaseBeforeColdFacts(t *testing.T) 
 	}
 	leased := mustLeaseBridgeQueueJob(t, queueStore, "context-loader")
 	request := &bridgev1.LoadContextRequest{
-		Scope:         sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID),
+		Scope:         sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID),
 		SourceEventId: sourceID,
 		RecoveryLeaseRef: &bridgev1.RecoveryLeaseRef{
 			JobId: leased.ID, LeaseToken: leased.LeaseToken,
@@ -98,17 +98,17 @@ func TestLoadContextRejectsMalformedDurableContext(t *testing.T) {
 		sessionID = "sesn_bad_narrow_context"
 		threadID  = "sthr_bad_narrow_context"
 		bindingID = "bind_bad_narrow_context"
-		podUID    = "pod_bad_narrow_context"
+		runtimeID = "runtime_bad_narrow_context"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	sessionfixture.SeedMessageForTest(t, admin, "default", sessionID, threadID, "msg_bad", 1, "user", `{"type":"text","text":"hello"}`, `{"type":"text","text":"world"}`)
 	if _, err := admin.Exec(`DELETE FROM session_message_parts WHERE workspace_id='default' AND message_id='msg_bad' AND part_index=0`); err != nil {
 		t.Fatalf("open a gap in the stored parts: %v", err)
 	}
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
 	store.RuntimeBindingTokenHMACKey = []byte("bad-context-test-signing-key")
-	_, err := store.LoadContext(context.Background(), &bridgev1.LoadContextRequest{Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)})
+	_, err := store.LoadContext(context.Background(), &bridgev1.LoadContextRequest{Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)})
 	if status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("LoadContext error = %v; want FailedPrecondition", err)
 	}

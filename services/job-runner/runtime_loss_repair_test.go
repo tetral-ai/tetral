@@ -18,17 +18,17 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-func TestPostgreSQLRuntimePodLossSweepPreservesActiveToolOwnerAndIsIdempotent(t *testing.T) {
+func TestPostgreSQLRuntimeLossSweepPreservesActiveToolOwnerAndIsIdempotent(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	fixture := seedRuntimePodLostDeliveryFixture(t, admin, 80, "Write", "idle", false, false, false, false, true)
+	fixture := seedRuntimeLostDeliveryFixture(t, admin, 80, "Write", "idle", false, false, false, false, true)
 	store := runtimeRetirementStore(t, runtime, nil)
 
 	repaired, err := retireBoundRuntimes(context.Background(), store)
 	if err != nil || repaired != 1 {
-		t.Fatalf("first pod-loss sweep = %d/%v; want 1/nil", repaired, err)
+		t.Fatalf("first runtime-loss sweep = %d/%v; want 1/nil", repaired, err)
 	}
 	if repaired, err = retireBoundRuntimes(context.Background(), store); err != nil || repaired != 0 {
-		t.Fatalf("second pod-loss sweep = %d/%v; want 0/nil", repaired, err)
+		t.Fatalf("second runtime-loss sweep = %d/%v; want 0/nil", repaired, err)
 	}
 
 	var requestEnds, toolResults, sessionErrors, bindingRows int
@@ -58,24 +58,24 @@ func TestPostgreSQLRuntimePodLossSweepPreservesActiveToolOwnerAndIsIdempotent(t 
 	}
 }
 
-func TestPostgreSQLRuntimePodLossPreservesRequestForExactInterruptOwner(t *testing.T) {
+func TestPostgreSQLRuntimeLossPreservesRequestForExactInterruptOwner(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	fixture := seedRuntimePodLostDeliveryFixture(t, admin, 81, "Write", "idle", false, false, false, false, true)
-	const interruptID = "rin_pod_loss_interrupt_barrier"
-	seedBridgeAPIEvent(t, admin, "default", fixture.sessionID, fixture.parentThreadID, "evt_pod_loss_interrupt_barrier", 3, "user.interrupt", `{}`)
+	fixture := seedRuntimeLostDeliveryFixture(t, admin, 81, "Write", "idle", false, false, false, false, true)
+	const interruptID = "rin_runtime_loss_interrupt_barrier"
+	seedBridgeAPIEvent(t, admin, "default", fixture.sessionID, fixture.parentThreadID, "evt_runtime_loss_interrupt_barrier", 3, "user.interrupt", `{}`)
 	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_inbox (
 		workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,
 		sequence_from,sequence_to,status,created_at,updated_at
-	) VALUES ('default',$1,$2,$3,'interrupt_control','["evt_pod_loss_interrupt_barrier"]',2,2,'queued',clock_timestamp(),clock_timestamp())`,
+	) VALUES ('default',$1,$2,$3,'interrupt_control','["evt_runtime_loss_interrupt_barrier"]',2,2,'queued',clock_timestamp(),clock_timestamp())`,
 		fixture.sessionID, fixture.parentThreadID, interruptID); err != nil {
 		t.Fatalf("seed interrupt barrier Inbox: %v", err)
 	}
-	seedActiveInterruptQueueCustody(t, runtime, fixture.sessionID, fixture.parentThreadID, interruptID, "evt_pod_loss_interrupt_barrier", 2)
+	seedActiveInterruptQueueCustody(t, runtime, fixture.sessionID, fixture.parentThreadID, interruptID, "evt_runtime_loss_interrupt_barrier", 2)
 	store := runtimeRetirementStore(t, runtime, nil)
 
 	repaired, err := retireBoundRuntimes(context.Background(), store)
 	if err != nil || repaired != 1 {
-		t.Fatalf("pod-loss repair under interrupt = %d/%v; want 1/nil", repaired, err)
+		t.Fatalf("runtime-loss repair under interrupt = %d/%v; want 1/nil", repaired, err)
 	}
 	var requestEnds, bindingRows int
 	var interruptStatus string
@@ -92,16 +92,16 @@ func TestPostgreSQLRuntimePodLossPreservesRequestForExactInterruptOwner(t *testi
 		t.Fatalf("read continuing interrupt custody: %v", err)
 	}
 	if requestEnds != 0 || bindingRows != 0 || interruptStatus != "queued" {
-		t.Fatalf("interrupt-owned pod-loss handoff = ends:%d bindings:%d interrupt:%s; want 0/0/queued", requestEnds, bindingRows, interruptStatus)
+		t.Fatalf("interrupt-owned runtime-loss handoff = ends:%d bindings:%d interrupt:%s; want 0/0/queued", requestEnds, bindingRows, interruptStatus)
 	}
 	if retired, err := retireBindingRuntime(context.Background(), store.Client, fixture.binding, runtimecontrol.DefaultAuthority()); err != nil || retired {
 		t.Fatalf("a second retirement of the old process = %t, %v; want nothing", retired, err)
 	}
 }
 
-func TestPostgreSQLRuntimePodLossSweepReleasesAnIdleBindingAndTheNextInputBindsAnotherPod(t *testing.T) {
+func TestPostgreSQLRuntimeLossSweepReleasesAnIdleBindingAndTheNextInputBindsAnotherRuntime(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	candidate := seedRuntimePodLossSweepSession(t, admin, 20, "idle")
+	candidate := seedRuntimeLossSweepSession(t, admin, 20, "idle")
 	store := runtimeRetirementStore(t, runtime, nil)
 	if repaired, err := retireBoundRuntimes(context.Background(), store); err != nil || repaired != 1 {
 		t.Fatalf("idle proactive sweep = %d/%v; want 1/nil", repaired, err)
@@ -121,7 +121,7 @@ func TestPostgreSQLRuntimePodLossSweepReleasesAnIdleBindingAndTheNextInputBindsA
 	}
 
 	seedBridgeAPIEvent(t, admin, "default", candidate.sessionID, candidate.threadID, "evt_idle_rebind_input", 1, "user.message", `{"content":[{"type":"text","text":"continue"}]}`)
-	replacement := "pod-replacement-idle"
+	replacement := "runtime-replacement-idle"
 	registerRuntimeForTest(t, admin, replacement)
 	store.TargetResolver = ProcessTargetResolver{}
 	job := RuntimeJob{
@@ -156,9 +156,9 @@ func TestPostgreSQLRuntimePodLossSweepReleasesAnIdleBindingAndTheNextInputBindsA
 	}
 }
 
-func TestPostgreSQLRuntimePodLossSweepIncludesReschedulingSession(t *testing.T) {
+func TestPostgreSQLRuntimeLossSweepIncludesReschedulingSession(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	candidate := seedRuntimePodLossSweepSession(t, admin, 21, "idle")
+	candidate := seedRuntimeLossSweepSession(t, admin, 21, "idle")
 	if _, err := admin.ExecContext(context.Background(), `UPDATE sessions SET status='rescheduling' WHERE workspace_id='default' AND id=$1`, candidate.sessionID); err != nil {
 		t.Fatalf("mark session rescheduling: %v", err)
 	}
@@ -168,10 +168,10 @@ func TestPostgreSQLRuntimePodLossSweepIncludesReschedulingSession(t *testing.T) 
 	}
 }
 
-func TestPostgreSQLRuntimePodLossSweepIncludesAcceptedInputBeforeRunningStatus(t *testing.T) {
+func TestPostgreSQLRuntimeLossSweepIncludesAcceptedInputBeforeRunningStatus(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	candidate := seedRuntimePodLossSweepSession(t, admin, 23, "idle")
-	const runtimeInputID = "rin_pod_loss_pre_running_accept"
+	candidate := seedRuntimeLossSweepSession(t, admin, 23, "idle")
+	const runtimeInputID = "rin_runtime_loss_pre_running_accept"
 	sessionfixture.SeedBridgeAPIRuntimeInbox(
 		t,
 		admin,
@@ -180,7 +180,7 @@ func TestPostgreSQLRuntimePodLossSweepIncludesAcceptedInputBeforeRunningStatus(t
 		candidate.threadID,
 		runtimeInputID,
 		"messages",
-		`["evt_pod_loss_pre_running_accept"]`,
+		`["evt_runtime_loss_pre_running_accept"]`,
 		"accepted",
 		candidate.binding.BindingID,
 		candidate.binding.RuntimeID,
@@ -215,7 +215,7 @@ func TestPostgreSQLRuntimePodLossSweepIncludesAcceptedInputBeforeRunningStatus(t
 
 func TestPostgreSQLRetirementUnbindsASessionWhoseStatusRowNamesAnotherBindingGeneration(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	candidate := seedRuntimePodLossSweepSession(t, admin, 22, "running")
+	candidate := seedRuntimeLossSweepSession(t, admin, 22, "running")
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_status SET binding_generation=binding_generation+1 WHERE workspace_id='default' AND session_id=$1`, candidate.sessionID); err != nil {
 		t.Fatalf("make runtime status binding stale: %v", err)
 	}
@@ -229,12 +229,12 @@ func TestPostgreSQLRetirementUnbindsASessionWhoseStatusRowNamesAnotherBindingGen
 	}
 }
 
-func TestPostgreSQLRuntimePodLossSweepRacingInputWritesOneCloseout(t *testing.T) {
+func TestPostgreSQLRuntimeLossSweepRacingInputWritesOneCloseout(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	fixture := seedRuntimePodLostDeliveryFixture(t, admin, 212, "Write", "idle", false, false, false, false, true)
-	inputEventID := "evt_pod_loss_racing_input"
+	fixture := seedRuntimeLostDeliveryFixture(t, admin, 212, "Write", "idle", false, false, false, false, true)
+	inputEventID := "evt_runtime_loss_racing_input"
 	seedBridgeAPIEvent(t, admin, "default", fixture.sessionID, fixture.parentThreadID, inputEventID, 3, "user.message", `{"content":[{"type":"text","text":"continue"}]}`)
-	replacement := "pod-race-replacement"
+	replacement := "runtime-race-replacement"
 	registerRuntimeForTest(t, admin, replacement)
 	store := runtimeRetirementStore(t, runtime, nil)
 	type sweepResult struct {
@@ -248,13 +248,13 @@ func TestPostgreSQLRuntimePodLossSweepRacingInputWritesOneCloseout(t *testing.T)
 	sweepResults := make(chan sweepResult, 1)
 	inputResults := make(chan inputResult, 1)
 	job := RuntimeJob{
-		JobID:           "job_pod_loss_racing_input",
-		LeaseToken:      "lease_pod_loss_racing_input",
+		JobID:           "job_runtime_loss_racing_input",
+		LeaseToken:      "lease_runtime_loss_racing_input",
 		Kind:            queue.KindRuntimeInput,
 		WorkspaceID:     "default",
 		SessionID:       fixture.sessionID,
 		SessionThreadID: fixture.parentThreadID,
-		RuntimeInputID:  "rin_pod_loss_racing_input",
+		RuntimeInputID:  "rin_runtime_loss_racing_input",
 		EventIDs:        []string{inputEventID},
 		SequenceFrom:    3,
 		SequenceTo:      3,
@@ -300,17 +300,17 @@ func TestPostgreSQLRuntimePodLossSweepRacingInputWritesOneCloseout(t *testing.T)
 	}
 }
 
-type runtimePodLossSweepSeed struct {
+type runtimeLossSweepSeed struct {
 	sessionID string
 	threadID  string
 	binding   runtimecontrol.Binding
 }
 
-func seedRuntimePodLossSweepSession(t *testing.T, db *sql.DB, index int, runtimeStatus string) runtimePodLossSweepSeed {
+func seedRuntimeLossSweepSession(t *testing.T, db *sql.DB, index int, runtimeStatus string) runtimeLossSweepSeed {
 	t.Helper()
-	sessionID := fmt.Sprintf("sesn_pod_loss_sweep_%03d", index)
-	threadID := fmt.Sprintf("thr_pod_loss_sweep_%03d", index)
-	bindingID := fmt.Sprintf("bind_pod_loss_sweep_%03d", index)
+	sessionID := fmt.Sprintf("sesn_runtime_loss_sweep_%03d", index)
+	threadID := fmt.Sprintf("thr_runtime_loss_sweep_%03d", index)
+	bindingID := fmt.Sprintf("bind_runtime_loss_sweep_%03d", index)
 	runtimeID := fmt.Sprintf("runtime-sweep-%03d", index)
 	sessionfixture.SeedBridgeAPISession(t, db, "default", sessionID, threadID)
 	var bindingGeneration int64
@@ -322,7 +322,7 @@ func seedRuntimePodLossSweepSession(t *testing.T, db *sql.DB, index int, runtime
 	if _, err := db.ExecContext(context.Background(), `UPDATE session_runtime_status SET status=$2 WHERE workspace_id='default' AND session_id=$1`, sessionID, runtimeStatus); err != nil {
 		t.Fatalf("set sweep runtime status: %v", err)
 	}
-	return runtimePodLossSweepSeed{
+	return runtimeLossSweepSeed{
 		sessionID: sessionID,
 		threadID:  threadID,
 		binding: runtimecontrol.Binding{
@@ -332,7 +332,7 @@ func seedRuntimePodLossSweepSession(t *testing.T, db *sql.DB, index int, runtime
 	}
 }
 
-func TestThePodLossRepairHandsBackAnArchivedSessionsAcceptedInputAsTheActiveRepairDoes(t *testing.T) {
+func TestTheRuntimeLossRepairHandsBackAnArchivedSessionsAcceptedInputAsTheActiveRepairDoes(t *testing.T) {
 	repaired := map[string][]machineMessageState{}
 	for _, archived := range []bool{false, true} {
 		name := map[bool]string{false: "active", true: "archived"}[archived]

@@ -186,7 +186,7 @@ row; that is a rule of the code, listed here.
 | `session_runtime_status` | status: `runtimecontrol.RefreshSessionStatusTx` (Bridge, Job Runner), Session creation, Session termination; binding and cleanup columns: Bridge, Job Runner (delivery, retirement repair, Session cleanup), the Cleanup scheduler | Cleanup scheduler, Job Runner, repair, api idle check |
 | `cleanup_schedule_cursor` | Cleanup scheduler (generation acquisition, fenced cycle start, checkpoint, reset); initialization inserts the row | Cleanup scheduler |
 | `session_runtime_bindings` | Job Runner (placement, delivery, retirement repair, Session cleanup); Bridge and Job Runner termination closeout and Bridge handoff release through `internal/runtimecontrol` | Job Runner delivery, reconcile and repair; Bridge receipt fences |
-| `runtime_process_pods`, `runtime_processes` | Bridge process registration, report and promotion | Bridge receipt fences; Job Runner placement and delivery fences |
+| `runtime_identities`, `runtime_processes` | Bridge process registration, report and promotion | Bridge receipt fences; Job Runner placement and delivery fences |
 | `runtime_process_liveness` | Bridge registration (a `NULL` row) and every successful report | Job Runner final loss classification, through its lock-only function |
 | `session_runtime_handoffs`, `session_runtime_handoff_threads` | Bridge handoff release | Bridge replay; Bridge and Job Runner recovery source checks |
 | `session_runtime_inbox` | api input admission; Bridge settlement and child control admission; Job Runner delivery and repair; task notifications | Bridge lifecycle and child control, retirement custody, `internal/childcontrol`, api thread archive, Job Runner Session cleanup |

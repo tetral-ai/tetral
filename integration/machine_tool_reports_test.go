@@ -353,8 +353,8 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 				requireNotification(t, r, r.c.thread, "parked", nil, 0)
 			}
 
-			runtimeID := "pod_machine_tools_next"
-			next, err := enginetest.NewRuntime(r.f.bridgePod(runtimeID), dbconnect.NewClientForTesting(r.f.workloads), runtimeID, "process_machine_tools_next")
+			runtimeID := "runtime_machine_tools_next"
+			next, err := enginetest.NewRuntime(r.f.bridgeReplica(runtimeID), dbconnect.NewClientForTesting(r.f.workloads), runtimeID, "process_machine_tools_next")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -377,20 +377,20 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 				return
 			}
 			input := queue.FormatTaskNotificationRuntimeInputID(r.task)
-			runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+			runtimeSender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
 			runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(queue.NewPostgreSQLStore(r.f.owner), nil),
-				Deliverer: jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(r.f.workloads)), Sender: runtimePod},
+				Deliverer: jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(r.f.workloads)), Sender: runtimeSender},
 				Config:    jobrunner.JobRunnerConfig{LeaseOwner: "machine-tools-notification", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 			if active, err := acquireAndJoinJobRunnerActive(r.f.ctx, runner); err != nil || !active {
 				t.Fatalf("deliver the notification = active %t, %v", active, err)
 			}
-			if len(runtimePod.requests) != 1 {
-				t.Fatalf("Runtime requests = %#v; want one", runtimePod.requests)
+			if len(runtimeSender.requests) != 1 {
+				t.Fatalf("Runtime requests = %#v; want one", runtimeSender.requests)
 			}
-			accepted, ok := runtimePod.requests[0].(*agentruntimev1.AcceptTaskNotificationRequest)
+			accepted, ok := runtimeSender.requests[0].(*agentruntimev1.AcceptTaskNotificationRequest)
 			if !ok || accepted.GetRuntimeInputId() != input || accepted.GetSessionThreadId() != r.c.thread || accepted.GetTargetRuntimeId() != runtimeID ||
 				!strings.Contains(accepted.GetNotificationJson(), `"done"`) {
-				t.Fatalf("Runtime request = %#v; want the notification's completed result for the next Runtime", runtimePod.requests[0])
+				t.Fatalf("Runtime request = %#v; want the notification's completed result for the next Runtime", runtimeSender.requests[0])
 			}
 			requireNotification(t, r, r.c.thread, "accepted", scope, 1)
 			committed, err := next.Bridge.CommitTaskNotificationResult(r.f.ctx, &bridgev1.CommitTaskNotificationResultRequest{RuntimeInputId: input,
@@ -791,9 +791,9 @@ func TestUnmountedDrivesWriteOneMountErrorEach(t *testing.T) {
 	}
 }
 
-func TestAwaitToolCallEndsOnItsNoticeOnAnyBridgePod(t *testing.T) {
+func TestAwaitToolCallEndsOnItsNoticeOnAnyBridgeReplica(t *testing.T) {
 	f := newMachineTools(t)
-	other := f.bridgePod("pod_machine_tools")
+	other := f.bridgeReplica("runtime_machine_tools")
 	s := f.session()
 	computerID, stream := s.preparedUserComputer("laptop")
 	type awaited struct {

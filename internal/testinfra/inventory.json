@@ -8,7 +8,7 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestComputerHubProcessesKeepAConnectionThroughAKilledPod",
+      "name": "TestComputerHubProcessesKeepAConnectionThroughAKilledReplica",
       "dependencies": ["postgresql", "docker"]
     },
     {
@@ -454,7 +454,7 @@
       "kind": "rust-runtime",
       "profiles": ["fast", "affected", "full"],
       "dependencies": ["docker"],
-      "paths": ["services/agent-runtime/**", "internal/ts-observability/**", "internal/rs-observability/**", "scripts/run-runtime-image-smoke.sh", "proto/**"]
+      "paths": ["services/agent-runtime/**", "internal/ts-observability/**", "internal/rs-observability/**", "proto/**"]
     },
     {
       "id": "gateway",

@@ -388,7 +388,7 @@ func TestSessionRuntimeInboxBindingShapeRequiresCompleteDeliveryIdentity(t *test
 	} {
 		prefix := partial.kind + " " + partial.status
 		invalidShapes = append(invalidShapes,
-			shape{name: prefix + " identity without pod", kind: partial.kind, status: partial.status, bindingID: "bind_inbox", generation: int64(1)},
+			shape{name: prefix + " identity without runtime", kind: partial.kind, status: partial.status, bindingID: "bind_inbox", generation: int64(1)},
 			shape{name: prefix + " identity without generation", kind: partial.kind, status: partial.status, bindingID: "bind_inbox", runtimeID: "runtime_inbox"},
 			shape{name: prefix + " identity without binding", kind: partial.kind, status: partial.status, generation: int64(1), runtimeID: "runtime_inbox"},
 		)

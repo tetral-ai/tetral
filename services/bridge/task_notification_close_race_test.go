@@ -30,14 +30,14 @@ func TestPostgreSQLChildControlAdmissionAndParentRequestEndSerializeBothOrders(t
 			parentID := "thr_child_end_parent_" + suffix
 			childID := "thr_child_end_child_" + suffix
 			bindingID := "bind_child_end_" + suffix
-			podUID := "pod_child_end_" + suffix
+			runtimeID := "runtime_child_end_" + suffix
 			modelRequestID := "mreq_child_end_" + suffix
 			sourceID := "evt_child_end_tool_" + suffix
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, parentID)
 			sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, parentID, childID)
-			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-			scope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, podUID)
+			scope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, runtimeID)
 			seedBridgeAPIRequestStart(t, store, scope, "rwrite_child_end_start_"+suffix, modelRequestID, runtimecontrol.RequestKindAgentProviderRequest, 0)
 			seedBridgeAPIChildLifecycleToolSource(t, admin, sessionID, parentID, sourceID)
 

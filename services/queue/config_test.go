@@ -44,7 +44,7 @@ func TestConfigFromEnvRejectsInvalidQueueRetryPolicy(t *testing.T) {
 	}
 }
 
-func TestQueueLifecycleConfigFitsPodApplicationAllocation(t *testing.T) {
+func TestQueueLifecycleConfigFitsProcessApplicationAllocation(t *testing.T) {
 	for _, tc := range []struct {
 		profile, drain, join string
 		valid                bool

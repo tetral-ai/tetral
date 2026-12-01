@@ -328,14 +328,14 @@ func TestAnAnswerWhoseDeliveriesRunOutEndsItsTurnInOneTransaction(t *testing.T) 
 		s.endOnceMore(runtime, answer)
 	})
 
-	t.Run("an answer that a run took before its pod was lost", func(t *testing.T) {
+	t.Run("an answer that a run took before its runtime was lost", func(t *testing.T) {
 		s := newRowsSession(t)
 		_, call := s.waitForApproval(s.mainID, "read the file")
 		answer := s.answerCall(call, "allow")
 		s.acceptByTheRuntime(answer)
 		s.running(s.mainID, answer)
-		s.repairThePod()
-		s.startNewPod()
+		s.repairTheRuntime()
+		s.startNewRuntime()
 		runtime := s.unavailableRuntime()
 		before, callBefore, threadBefore := s.inputRows(answer), s.callRow(call), s.threadRows(s.mainID)
 		errors := s.events("session.error")

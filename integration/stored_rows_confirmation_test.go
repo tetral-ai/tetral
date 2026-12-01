@@ -107,7 +107,7 @@ func TestEachConfirmationOfARequestHasItsOwnRowAndJob(t *testing.T) {
 	}
 }
 
-func TestAPodLossKeepsEveryCallThatWaitsForTheClientAndItsAcceptedAnswer(t *testing.T) {
+func TestARuntimeLossKeepsEveryCallThatWaitsForTheClientAndItsAcceptedAnswer(t *testing.T) {
 	s := newRowsSession(t)
 	answered, waiting := s.waitForTwoApprovals()
 	child := s.child()
@@ -135,7 +135,7 @@ func TestAPodLossKeepsEveryCallThatWaitsForTheClientAndItsAcceptedAnswer(t *test
 	mainBefore, childBefore, resultsBefore := s.threadRows(s.mainID), s.threadRows(child), s.events("agent.tool_result")
 
 	for repair := 1; repair <= 2; repair++ {
-		s.repairThePod()
+		s.repairTheRuntime()
 		if got := s.threadRows(s.mainID); got != mainBefore {
 			t.Fatalf("repair %d changed the main thread's rows:\n%s\nto\n%s", repair, mainBefore, got)
 		}

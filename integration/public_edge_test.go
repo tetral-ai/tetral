@@ -71,7 +71,7 @@ func (edge *publicEdge) ServeHTTP(w http.ResponseWriter, request *http.Request) 
 	edge.requestID++
 	sequence := edge.requestID
 	edge.mu.Unlock()
-	// The chart's edge refuses an escaped slash or backslash before a request
+	// The edge refuses an escaped slash or backslash before a request
 	// ID exists, so it makes the ID of its answer.
 	escaped := strings.ToLower(request.URL.EscapedPath())
 	if strings.Contains(escaped, "%2f") || strings.Contains(escaped, "%5c") {
@@ -141,13 +141,13 @@ func (w publicEdgeFlushWriter) Write(data []byte) (int, error) {
 	return n, err
 }
 
-// writePublicEdgeUnavailable answers as the chart's edge answers a service
+// writePublicEdgeUnavailable answers as the edge answers a service
 // behind it that cannot be reached.
 func writePublicEdgeUnavailable(w http.ResponseWriter, requestID string) {
 	writePublicEdgeError(w, http.StatusServiceUnavailable, "api_error", "a service behind the edge could not be reached", requestID)
 }
 
-// writePublicEdgeError is one of the chart's edge's own answers.
+// writePublicEdgeError is one of the edge's own answers.
 func writePublicEdgeError(w http.ResponseWriter, status int, errorType, message, requestID string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Request-Id", requestID)

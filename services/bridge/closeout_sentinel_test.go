@@ -42,7 +42,7 @@ func TestCloseoutSentinelTaxonomyPreservesGRPCStatus(t *testing.T) {
 
 func TestBridgeAPIServerReturnsClosedStaleResultsForSupersededCloseouts(t *testing.T) {
 	fixture := newCloseoutSentinelFixture(t, "typed_stale")
-	scope := sessionfixture.BridgeAPIScope(fixture.sessionID, fixture.threadID, fixture.bindingID, 1, fixture.podUID)
+	scope := sessionfixture.BridgeAPIScope(fixture.sessionID, fixture.threadID, fixture.bindingID, 1, fixture.runtimeID)
 	modelRequestID := "mreq_" + fixture.sessionID
 	seedBridgeAPIRequestStart(t, fixture.store, scope, "rwrite_start_"+fixture.sessionID, modelRequestID, runtimecontrol.RequestKindAgentProviderRequest, 0)
 	if _, err := fixture.admin.ExecContext(context.Background(),
@@ -80,7 +80,7 @@ func TestBridgeAPIServerReturnsClosedStaleResultsForSupersededCloseouts(t *testi
 
 func TestPostgreSQLRuntimeTerminationRejectsAbsentResidencyRowAtomically(t *testing.T) {
 	fixture := newCloseoutSentinelFixture(t, "termination_absent_residency")
-	scope := sessionfixture.BridgeAPIScope(fixture.sessionID, fixture.threadID, fixture.bindingID, 1, fixture.podUID)
+	scope := sessionfixture.BridgeAPIScope(fixture.sessionID, fixture.threadID, fixture.bindingID, 1, fixture.runtimeID)
 	running, err := fixture.store.WriteEvent(context.Background(), closeoutWriteEventRequest(scope, "rwrite_termination_absent_residency"))
 	if err != nil || running.GetCommitted() == nil {
 		t.Fatalf("open durable Runtime turn = %#v/%v", running, err)
@@ -119,7 +119,7 @@ func TestPostgreSQLRuntimeTerminationRejectsAbsentResidencyRowAtomically(t *test
 func TestBridgeAPIServerKeepsStructuralFailureOutOfStaleUnion(t *testing.T) {
 	fixture := newCloseoutSentinelFixture(t, "structural")
 	response, err := fixture.server.WriteEvent(context.Background(), closeoutWriteEventRequest(
-		sessionfixture.BridgeAPIScope(fixture.sessionID, fixture.threadID, fixture.bindingID, 1, fixture.podUID),
+		sessionfixture.BridgeAPIScope(fixture.sessionID, fixture.threadID, fixture.bindingID, 1, fixture.runtimeID),
 		"",
 	))
 	if response != nil || status.Code(err) != codes.InvalidArgument {
@@ -129,24 +129,24 @@ func TestBridgeAPIServerKeepsStructuralFailureOutOfStaleUnion(t *testing.T) {
 
 func TestBridgeAPIServerMapsInputSettlementScopeSupersessionToTypedStale(t *testing.T) {
 	for _, rpc := range []string{"commit_inputs", "commit_task_notification_result"} {
-		for _, staleKind := range []string{"binding_generation", "pod_uid", "session_deleted"} {
+		for _, staleKind := range []string{"binding_generation", "runtime_id", "session_deleted"} {
 			t.Run(rpc+"/"+staleKind, func(t *testing.T) {
 				fixture := newCloseoutSentinelFixture(t, rpc+"_"+staleKind)
-				scope := sessionfixture.BridgeAPIScope(fixture.sessionID, fixture.threadID, fixture.bindingID, 1, fixture.podUID)
+				scope := sessionfixture.BridgeAPIScope(fixture.sessionID, fixture.threadID, fixture.bindingID, 1, fixture.runtimeID)
 				inputID := "rin_" + fixture.sessionID
 				if rpc == "commit_inputs" {
 					seedBridgeAPIEvent(t, fixture.admin, "default", fixture.sessionID, fixture.threadID, "evt_"+fixture.sessionID, 1, "user.message", `{"content":[{"type":"text","text":"stale"}]}`)
 					sessionfixture.SeedBridgeAPIRuntimeInbox(t, fixture.admin, "default", fixture.sessionID, fixture.threadID, inputID, "messages",
-						`["evt_`+fixture.sessionID+`"]`, "accepted", fixture.bindingID, fixture.podUID, 1, 1)
+						`["evt_`+fixture.sessionID+`"]`, "accepted", fixture.bindingID, fixture.runtimeID, 1, 1)
 				} else {
 					inputID = "task_notification:task_" + fixture.sessionID
-					sessionfixture.SeedBridgeAPITaskNotificationInbox(t, fixture.admin, "default", fixture.sessionID, fixture.threadID, inputID, fixture.bindingID, fixture.podUID)
+					sessionfixture.SeedBridgeAPITaskNotificationInbox(t, fixture.admin, "default", fixture.sessionID, fixture.threadID, inputID, fixture.bindingID, fixture.runtimeID)
 				}
 				switch staleKind {
 				case "binding_generation":
 					scope.Binding.BindingGeneration++
-				case "pod_uid":
-					scope.Binding.TargetRuntimeId = "pod_superseded"
+				case "runtime_id":
+					scope.Binding.TargetRuntimeId = "runtime_superseded"
 				case "session_deleted":
 					if _, err := fixture.admin.ExecContext(context.Background(), `UPDATE sessions SET lifecycle_state='deleted'
 						WHERE workspace_id='default' AND id=$1`, fixture.sessionID); err != nil {
@@ -183,7 +183,7 @@ func TestBridgeAPIServerMapsInputSettlementScopeSupersessionToTypedStale(t *test
 
 func TestBridgeAPIServerDoesNotClassifyMalformedInputSettlementsAsStale(t *testing.T) {
 	fixture := newCloseoutSentinelFixture(t, "input_structural_control")
-	scope := sessionfixture.BridgeAPIScope(fixture.sessionID, fixture.threadID, fixture.bindingID, 2, fixture.podUID)
+	scope := sessionfixture.BridgeAPIScope(fixture.sessionID, fixture.threadID, fixture.bindingID, 2, fixture.runtimeID)
 	if response, err := fixture.server.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{Scope: scope}); response != nil || status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("malformed CommitInputs = %#v/%v; want InvalidArgument", response, err)
 	}
@@ -198,7 +198,7 @@ type closeoutSentinelFixture struct {
 	sessionID string
 	threadID  string
 	bindingID string
-	podUID    string
+	runtimeID string
 	store     *PostgreSQLBridgeAPIStore
 	server    BridgeAPIServer
 }
@@ -210,13 +210,13 @@ func newCloseoutSentinelFixture(t *testing.T, suffix string) closeoutSentinelFix
 	sessionID := "sesn_closeout_" + suffix
 	threadID := "thr_closeout_" + suffix
 	bindingID := "bind_closeout_" + suffix
-	podUID := "pod_uid_closeout_" + suffix
+	runtimeID := "runtime_closeout_" + suffix
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
 	return closeoutSentinelFixture{
 		runtime: runtimeDB, admin: admin, sessionID: sessionID, threadID: threadID,
-		bindingID: bindingID, podUID: podUID, store: store, server: BridgeAPIServer{store: store},
+		bindingID: bindingID, runtimeID: runtimeID, store: store, server: BridgeAPIServer{store: store},
 	}
 }
 

@@ -43,13 +43,13 @@ func TestPostgreSQLMCPConnectorExecutionLostACKAndLeaseTakeover(t *testing.T) {
 		sessionID = "sesn_mcp_production_composition"
 		threadID  = "thr_mcp_production_composition"
 		bindingID = "bind_mcp_production_composition"
-		podUID    = "pod_mcp_production_composition"
+		runtimeID = "runtime_mcp_production_composition"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.RuntimeBindingTokenHMACKey = []byte("mcp-production-context-signing-key")
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	toolUseEventID := writeDurableMCPToolUseForTest(t, store, scope)
 	cancelledToolUse, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_mcp_production_cancelled_use", ModelRequestId: "mreq_mcp_durable_claim",
@@ -111,7 +111,7 @@ func TestPostgreSQLMCPConnectorExecutionLostACKAndLeaseTakeover(t *testing.T) {
 	grpcServer, err := internalgrpc.NewServer(internalgrpc.Config{
 		ServiceName:      "bridge-api-mcp-composition",
 		Listener:         listener,
-		Authenticator:    mcpCompositionBridgeAuthenticator{runtimePodUID: podUID},
+		Authenticator:    mcpCompositionBridgeAuthenticator{runtimeID: runtimeID},
 		MethodAuthorizer: BridgeAPIMethodAuthorizer,
 		Register: func(serverInstance *grpc.Server) {
 			bridgev1.RegisterAgentRuntimeBridgeServiceServer(serverInstance, bridge)
@@ -132,13 +132,13 @@ func TestPostgreSQLMCPConnectorExecutionLostACKAndLeaseTakeover(t *testing.T) {
 	if _, err := bridgeClient.ClaimMcpToolResult(context.Background(), &bridgev1.ClaimMcpToolResultRequest{}); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("unauthenticated MCP production Bridge request error = %v; want Unauthenticated", err)
 	}
-	wrongPodContext := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer mcp-production-wrong-runtime-token")
-	wrongPodSettlement, err := bridgeClient.SettleToolResult(wrongPodContext, &bridgev1.SettleToolResultRequest{
+	wrongRuntimeContext := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer mcp-production-wrong-runtime-token")
+	wrongRuntimeSettlement, err := bridgeClient.SettleToolResult(wrongRuntimeContext, &bridgev1.SettleToolResultRequest{
 		Scope:      scope,
-		Settlement: sessionfixture.BridgeCompletedToolSettlementForTest(toolUseEventID, "wrong pod must not settle"),
+		Settlement: sessionfixture.BridgeCompletedToolSettlementForTest(toolUseEventID, "wrong runtime must not settle"),
 	})
-	if err != nil || wrongPodSettlement.GetStale() == nil {
-		t.Fatalf("wrong-pod MCP production settlement = %+v, %v; want stale without mutation", wrongPodSettlement, err)
+	if err != nil || wrongRuntimeSettlement.GetStale() == nil {
+		t.Fatalf("wrong-runtime MCP production settlement = %+v, %v; want stale without mutation", wrongRuntimeSettlement, err)
 	}
 
 	tokenDir := t.TempDir()
@@ -488,7 +488,7 @@ type mcpConnectorResponseSummary struct {
 }
 
 type mcpCompositionBridgeAuthenticator struct {
-	runtimePodUID string
+	runtimeID string
 }
 
 func (a mcpCompositionBridgeAuthenticator) Authenticate(_ context.Context, token string) (internalgrpcauth.Identity, error) {
@@ -500,12 +500,12 @@ func (a mcpCompositionBridgeAuthenticator) Authenticate(_ context.Context, token
 	case "mcp-production-runtime-token":
 		return internalgrpcauth.Identity{
 			Role:      roletoken.RoleRuntime,
-			RuntimeID: a.runtimePodUID,
+			RuntimeID: a.runtimeID,
 		}, nil
 	case "mcp-production-wrong-runtime-token":
 		return internalgrpcauth.Identity{
 			Role:      roletoken.RoleRuntime,
-			RuntimeID: "pod_mcp_production_wrong",
+			RuntimeID: "runtime_mcp_production_wrong",
 		}, nil
 	default:
 		return internalgrpcauth.Identity{}, status.Error(codes.Unauthenticated, "composition token rejected")

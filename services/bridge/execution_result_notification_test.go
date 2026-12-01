@@ -108,10 +108,10 @@ func seedAwaitExecutionNotificationFixture(t *testing.T, store *PostgreSQLBridge
 	sessionID := "sesn_exec_notify_" + suffix
 	threadID := "thr_exec_notify_" + suffix
 	bindingID := "bind_exec_notify_" + suffix
-	podUID := "pod_exec_notify_" + suffix
+	runtimeID := "runtime_exec_notify_" + suffix
 	sessionfixture.SeedBridgeAPISession(t, admin, workspaceID, sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, workspaceID, sessionID, bindingID, 1, podUID)
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, workspaceID, sessionID, bindingID, 1, runtimeID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	toolUseEventID := writeDurableOrdinaryToolUseForTest(
 		t, store, scope, "mreq_exec_notify_"+suffix, "call_exec_notify_"+suffix,
 		"exec_command", `{"cmd":"printf ok"}`,

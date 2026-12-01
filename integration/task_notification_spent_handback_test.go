@@ -131,8 +131,8 @@ func TestATaskNotificationThatARunTookAndWhoseDeliveriesRanOutIsHandedBackWithIt
 				if !recovered {
 					t.Fatalf("the release's threads = %v; want the child's thread to recover", released.GetThreads())
 				}
-				runtimeID := "pod_machine_tools_next"
-				next, err := enginetest.NewRuntime(b.f.bridgePod(runtimeID), dbconnect.NewClientForTesting(b.f.workloads), runtimeID, "process_machine_tools_next")
+				runtimeID := "runtime_machine_tools_next"
+				next, err := enginetest.NewRuntime(b.f.bridgeReplica(runtimeID), dbconnect.NewClientForTesting(b.f.workloads), runtimeID, "process_machine_tools_next")
 				if err != nil {
 					t.Fatal(err)
 				}

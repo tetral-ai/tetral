@@ -130,15 +130,15 @@ func TestAChildCloseAdmittedBeforeTheAcceptanceOfATaskNotificationLeavesAClaimed
 			b.terminal()
 			b.c.finishIdle()
 			run, control := "", ""
-			runtimePod := &admittingRuntimeCommandSender{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}}
-			runtimePod.beforeAnswer = func() {
+			runtimeSender := &admittingRuntimeCommandSender{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}}
+			runtimeSender.beforeAnswer = func() {
 				if claimed {
 					run = b.claimNotification(t)
 				}
 				control = b.admitStop(t, closeAction)
 			}
-			if dispatched, err := acquireAndJoinJobRunnerJobs(b.f.ctx, b.runner(runtimePod), 1); err != nil || dispatched != 1 || len(runtimePod.requests) != 1 {
-				t.Fatalf("the delivery = %d jobs, %d requests, %v", dispatched, len(runtimePod.requests), err)
+			if dispatched, err := acquireAndJoinJobRunnerJobs(b.f.ctx, b.runner(runtimeSender), 1); err != nil || dispatched != 1 || len(runtimeSender.requests) != 1 {
+				t.Fatalf("the delivery = %d jobs, %d requests, %v", dispatched, len(runtimeSender.requests), err)
 			}
 			recorded := b.notificationState(t)
 			if !claimed {
@@ -175,9 +175,9 @@ func TestEachWriterOfTheDueTimeAddsTheOneSessionIdleTimeWhileAParkedRowWaits(t *
 	b.c.finishIdle()
 	closeAction := bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE
 	control := ""
-	runtimePod := &admittingRuntimeCommandSender{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}}
-	runtimePod.beforeAnswer = func() { control = b.admitStop(t, closeAction) }
-	if dispatched, err := acquireAndJoinJobRunnerJobs(f.ctx, b.runner(runtimePod), 1); err != nil || dispatched != 1 {
+	runtimeSender := &admittingRuntimeCommandSender{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}}
+	runtimeSender.beforeAnswer = func() { control = b.admitStop(t, closeAction) }
+	if dispatched, err := acquireAndJoinJobRunnerJobs(f.ctx, b.runner(runtimeSender), 1); err != nil || dispatched != 1 {
 		t.Fatalf("the notification's delivery during the close = %d, %v", dispatched, err)
 	}
 	b.finishStop(t, closeAction, control)
@@ -393,9 +393,9 @@ func (b childTask) parkNotificationByAClose(t *testing.T) {
 	b.c.finishIdle()
 	closeAction := bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE
 	control := ""
-	runtimePod := &admittingRuntimeCommandSender{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}}
-	runtimePod.beforeAnswer = func() { control = b.admitStop(t, closeAction) }
-	if dispatched, err := acquireAndJoinJobRunnerJobs(f.ctx, b.runner(runtimePod), 1); err != nil || dispatched != 1 {
+	runtimeSender := &admittingRuntimeCommandSender{recordingRuntimeCommandSender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}}
+	runtimeSender.beforeAnswer = func() { control = b.admitStop(t, closeAction) }
+	if dispatched, err := acquireAndJoinJobRunnerJobs(f.ctx, b.runner(runtimeSender), 1); err != nil || dispatched != 1 {
 		t.Fatalf("the notification's delivery during the close = %d, %v", dispatched, err)
 	}
 	b.finishStop(t, closeAction, control)
@@ -532,7 +532,7 @@ func TestAHandBackRepeatedAfterItsAnswerWasLostLeavesTheMachineMessageOneJobAndI
 	}
 }
 
-func TestAParkedRowStaysThroughAFailedTurnAndAPodLossAndIsCancelledByTheMainThreadsTerminationOrTheDeletion(t *testing.T) {
+func TestAParkedRowStaysThroughAFailedTurnAndARuntimeLossAndIsCancelledByTheMainThreadsTerminationOrTheDeletion(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		event  func(t *testing.T, b childTask)
@@ -564,10 +564,10 @@ func TestAParkedRowStaysThroughAFailedTurnAndAPodLossAndIsCancelledByTheMainThre
 				t.Fatalf("the closing write of the failed run = %v, %v", idled, err)
 			}
 		}},
-		{name: "the loss of the pod", ending: "unchanged", event: func(t *testing.T, b childTask) {
+		{name: "the loss of the runtime", ending: "unchanged", event: func(t *testing.T, b childTask) {
 			store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(b.f.workloads))
 			if err := loseRuntime(b.f.ctx, store, b.c.scope.GetBinding().GetTargetRuntimeId()).Err(); err != nil {
-				t.Fatalf("the pod-loss repair: %v", err)
+				t.Fatalf("the runtime-loss repair: %v", err)
 			}
 			if bindings := b.f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, b.s.id); bindings != 0 {
 				t.Fatalf("the repair left %d bindings", bindings)

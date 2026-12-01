@@ -33,14 +33,14 @@ func TestTheLatestRecoveryJobOfAThreadHasAuthorityWhicheverLossOrReleaseQueuedIt
 		name          string
 		first, second func(*rowsSession)
 	}{
-		{"a release, then the loss of the next pod", func(s *rowsSession) { s.release() }, func(s *rowsSession) { s.repairThePod() }},
-		{"a pod loss, then the release of the next pod", func(s *rowsSession) { s.repairThePod() }, func(s *rowsSession) { s.release() }},
+		{"a release, then the loss of the next runtime", func(s *rowsSession) { s.release() }, func(s *rowsSession) { s.repairTheRuntime() }},
+		{"a runtime loss, then the release of the next runtime", func(s *rowsSession) { s.repairTheRuntime() }, func(s *rowsSession) { s.release() }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newRowsSession(t)
 			s.openRun(s.mainID, "hello")
 			c.first(s)
-			s.startNewPod()
+			s.startNewRuntime()
 			s.deliverUnanswered(s.leaseRecovery())
 			c.second(s)
 			jobs := s.recoveryJobs(s.mainID)
@@ -219,10 +219,10 @@ func TestTheReleaseKeepsAnAcceptedAnswerOfEitherDecisionForTheNextBinding(t *tes
 			if after := s.inputRows(answer); after != "[queued run=false job="+spent+"pending]" {
 				t.Fatalf("the answer across the release = %s, then %s; want it queued with one pending job", before, after)
 			}
-			s.startNewPod()
+			s.startNewRuntime()
 			plan := s.acceptByTheRuntime(answer)
-			if plan.AttemptedBinding.TargetRuntimeID != s.nextPod {
-				t.Fatalf("the answer was delivered to %s; want the next pod %s", plan.AttemptedBinding.TargetRuntimeID, s.nextPod)
+			if plan.AttemptedBinding.TargetRuntimeID != s.nextRuntime {
+				t.Fatalf("the answer was delivered to %s; want the next runtime %s", plan.AttemptedBinding.TargetRuntimeID, s.nextRuntime)
 			}
 			runID := s.running(s.mainID, answer)
 			if committed := s.commit(s.mainID, answer); committed.GetCommitted() == nil {

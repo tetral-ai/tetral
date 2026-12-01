@@ -24,18 +24,18 @@ func TestRuntimeDeliveryExhaustionDoesNotProjectMessageOrAdvanceRequestBoundary(
 		sessionID = "sesn_exhaustion_boundary"
 		threadID  = "thr_exhaustion_boundary"
 		bindingID = "bind_exhaustion_boundary"
-		podUID    = "pod_exhaustion_boundary"
+		runtimeID = "runtime_exhaustion_boundary"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPIRuntimeInput(
 		t, admin, "default", sessionID, threadID,
-		"rin_exhaustion_message", bindingID, podUID, "evt_exhaustion_message",
+		"rin_exhaustion_message", bindingID, runtimeID, "evt_exhaustion_message",
 	)
 
 	apiStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	apiStore.RuntimeBindingTokenHMACKey = []byte("bridge-exhaustion-boundary-key!")
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	committed, err := apiStore.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{
 		Scope: scope, RuntimeInputId: "rin_exhaustion_message",
 	})
@@ -54,14 +54,14 @@ func TestRuntimeDeliveryExhaustionDoesNotProjectMessageOrAdvanceRequestBoundary(
 	sessionfixture.SeedBridgeAPIRuntimeInbox(
 		t, admin, "default", sessionID, threadID,
 		"rin_exhaustion_delivery", "messages", `["evt_exhaustion_delivery"]`,
-		"accepted", bindingID, podUID, 2, 2,
+		"accepted", bindingID, runtimeID, 2, 2,
 	)
 	job := exhaustionRuntimeJob(sessionID, threadID, "rin_exhaustion_delivery", "messages", []string{"evt_exhaustion_delivery"})
 	job.SequenceFrom = 2
 	job.SequenceTo = 2
 	job = leasedRuntimeInputJob(t, admin, job)
 	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
-	if _, err := deliveryStore.FinalizeRuntimeDelivery(context.Background(), job, retryableExhaustionResultForBinding(bindingID, 1, podUID)); err != nil {
+	if _, err := deliveryStore.FinalizeRuntimeDelivery(context.Background(), job, retryableExhaustionResultForBinding(bindingID, 1, runtimeID)); err != nil {
 		t.Fatalf("finalize exhausted delivery: %v", err)
 	}
 

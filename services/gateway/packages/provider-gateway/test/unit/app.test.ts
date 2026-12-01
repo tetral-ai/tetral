@@ -219,7 +219,7 @@ function validConfig(): ProviderGatewayConfig {
       statementTimeoutMs: 30_000,
     },
     vaultKeyHex: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-    bridgeApiGrpcAddress: "bridge.tetral-system.svc.cluster.local:9090",
+    bridgeApiGrpcAddress: "bridge.internal.example:9090",
     maxConcurrentTurns: 8,
   };
 }

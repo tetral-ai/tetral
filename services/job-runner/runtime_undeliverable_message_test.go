@@ -36,7 +36,7 @@ func newMessageRowFixture(t *testing.T, name string, text string) *messageRowFix
 	f := &messageRowFixture{t: t, ctx: context.Background(), runtime: runtime, admin: admin,
 		session: "sesn_" + name, thread: "thr_" + name, eventID: "evt_" + name, inputID: "rin_" + name}
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", f.session, f.thread)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", f.session, "bind_"+name, 1, "pod_uid_"+name)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", f.session, "bind_"+name, 1, "runtime_"+name)
 	payload, err := json.Marshal(map[string]any{"type": "user.message", "content": []map[string]any{{"type": "text", "text": text}}})
 	if err != nil {
 		t.Fatal(err)

@@ -20,7 +20,7 @@ type replicaCompletionSample struct {
 	EndNS         int64  `json:"end_ns"`
 	DurationNS    int64  `json:"duration_ns"`
 	BindingID     string `json:"binding_id,omitempty"`
-	PodUID        string `json:"runtime_id,omitempty"`
+	RuntimeID     string `json:"runtime_id,omitempty"`
 	ProcessID     string `json:"process_id,omitempty"`
 	ErrorCode     string `json:"error_code,omitempty"`
 }

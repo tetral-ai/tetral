@@ -76,7 +76,7 @@ func newImageStoreFixture(t *testing.T) *imageStoreFixture {
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	for _, session := range []string{"sesn_image_one", "sesn_image_two"} {
 		sessionfixture.SeedBridgeAPISession(t, admin, "default", session, "thr_"+session)
-		seedBridgeAPIRuntimeBinding(t, admin, "default", session, "bind_"+session, 1, "pod_"+session)
+		seedBridgeAPIRuntimeBinding(t, admin, "default", session, "bind_"+session, 1, "runtime_"+session)
 	}
 	f := &imageStoreFixture{t: t, admin: admin, blobs: imageStoreMinIO(t)}
 	f.bridge = NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)))
@@ -112,7 +112,7 @@ func (f *imageStoreFixture) age(reference imagestore.Reference, age time.Duratio
 func (f *imageStoreFixture) resolve(session, attachmentID string) *bridgev1.ResolveAttachmentResponse {
 	f.t.Helper()
 	response, err := f.bridge.ResolveAttachment(context.Background(), &bridgev1.ResolveAttachmentRequest{
-		Scope:        sessionfixture.BridgeAPIScope(session, "thr_"+session, "bind_"+session, 1, "pod_"+session),
+		Scope:        sessionfixture.BridgeAPIScope(session, "thr_"+session, "bind_"+session, 1, "runtime_"+session),
 		AttachmentId: attachmentID,
 	})
 	if err != nil {

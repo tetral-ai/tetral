@@ -33,7 +33,7 @@ func TestRuntimeRecoveryChildFinalExhaustionSkipsMailAfterParentCloseAdmission(t
 		recoverySource = "evt_child_recovery_parent_closing_source"
 		closeSource    = "evt_child_recovery_parent_closing_close"
 		bindingID      = "bind_child_recovery_parent_closing"
-		podUID         = "pod_child_recovery_parent_closing"
+		runtimeID      = "runtime_child_recovery_parent_closing"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainThreadID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, parentThreadID)
@@ -49,7 +49,7 @@ func TestRuntimeRecoveryChildFinalExhaustionSkipsMailAfterParentCloseAdmission(t
 		t.Fatalf("make close source public: %v", err)
 	}
 	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, "default", sessionID, mainThreadID, closeSource)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE sessions SET status='running' WHERE workspace_id='default' AND id=$1`, sessionID); err != nil {
 		t.Fatalf("seed Session state: %v", err)
@@ -84,7 +84,7 @@ func TestRuntimeRecoveryChildFinalExhaustionSkipsMailAfterParentCloseAdmission(t
 
 	apiStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(client)
 	admitted, err := apiStore.AdmitChildInterrupt(context.Background(), &bridgev1.AdmitChildInterruptRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, mainThreadID, bindingID, 1, podUID), SourceToolUseEventId: closeSource,
+		Scope: sessionfixture.BridgeAPIScope(sessionID, mainThreadID, bindingID, 1, runtimeID), SourceToolUseEventId: closeSource,
 		TargetChildThreadId: parentThreadID, Action: bridgev1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE,
 	})
 	if err != nil || admitted.GetCommitted() == nil {
@@ -145,7 +145,7 @@ func (d manifestCompositionDeliverer) FinalizeMalformedRuntimeInputCustody(ctx c
 func TestPostgreSQLRuntimeDeliveryStoreBuildsTaskNotificationFromBackgroundTask(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_task_delivery", "thr_bridge_task_delivery")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_task_delivery", "bind_bridge_task_delivery", 1, "pod_uid_task_delivery")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_task_delivery", "bind_bridge_task_delivery", 1, "runtime_task_delivery")
 	seedBridgeAPINotifiableBackgroundTask(t, admin, "default", "sesn_bridge_task_delivery", "thr_bridge_task_delivery", "bind_bridge_task_delivery", "task_bridge_delivery", "sevt_tool_delivery")
 	storedResult := fmt.Sprintf(
 		`{"status":"completed","stdout":{"text":%q,"truncated":false,"total_bytes":51200,"total_lines":5000},"stderr":{"text":%q,"truncated":false,"total_bytes":51200,"total_lines":6000},"dispatch_message_id":"must_not_escape"}`,
@@ -167,8 +167,8 @@ func TestPostgreSQLRuntimeDeliveryStoreBuildsTaskNotificationFromBackgroundTask(
 	resolver := &recordingRuntimeTargetResolver{binding: runtimecontrol.Binding{
 		BindingID:         "bind_bridge_task_delivery",
 		BindingGeneration: 1,
-		RuntimeID:         "pod_uid_task_delivery",
-		RuntimeProcessID:  "process_pod_uid_task_delivery",
+		RuntimeID:         "runtime_task_delivery",
+		RuntimeProcessID:  "process_runtime_uid_task_delivery",
 	}}
 	store := jobrunner.NewPostgreSQLRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), resolver)
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 2, 0, 0, time.UTC) }
@@ -266,7 +266,7 @@ func TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndCommitsAFollo
 		messageEventID   = "sevt_bridge_interrupt_replay_successor"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_bridge_interrupt_replay_fence", 1, "pod_uid_interrupt_replay_fence")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_bridge_interrupt_replay_fence", 1, "runtime_interrupt_replay_fence")
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, interruptEventID, 2, "user.interrupt", `{}`)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, messageEventID, 3, "user.message", `{"content":[{"type":"text","text":"new turn"}]}`)
 
@@ -289,7 +289,7 @@ func TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndCommitsAFollo
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_inbox
 		SET status='delivering', binding_id=$2, binding_generation=1, target_runtime_id=$3
 		WHERE workspace_id='default' AND runtime_input_id=$1`,
-		messageJob.RuntimeInputID, "bind_bridge_interrupt_replay_fence", "pod_uid_interrupt_replay_fence"); err != nil {
+		messageJob.RuntimeInputID, "bind_bridge_interrupt_replay_fence", "runtime_interrupt_replay_fence"); err != nil {
 		t.Fatalf("seed preplanned follower Runtime authority: %v", err)
 	}
 
@@ -321,7 +321,7 @@ func TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndCommitsAFollo
 	sender := &receiptGatedInterruptSender{
 		recordingRuntimeCommandSender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}},
 		store:                         apiStore,
-		scope:                         sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_bridge_interrupt_replay_fence", 1, "pod_uid_interrupt_replay_fence"),
+		scope:                         sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_bridge_interrupt_replay_fence", 1, "runtime_interrupt_replay_fence"),
 		inputID:                       interruptJob.RuntimeInputID,
 	}
 	newRunner := func() *jobrunner.JobRunner {

@@ -198,8 +198,7 @@ networks, including after partial fixture startup.
 
 The runner's NATS broker is shared across concurrent package consumers; tests
 may publish and subscribe but must not stop, restart or reconfigure its lifetime.
-Destructive broker cases use `testinfra.NewNATSFixture` with the same pinned image
-and the role permissions of `testinfra.NATSBrokerPolicy`: the publisher may only
+The broker runs with the role permissions of `testinfra.NATSBrokerPolicy`: the publisher may only
 publish `preview.v1.>` and the subscriber may only subscribe to it. Credentials
 stay in files, never in command arguments, URLs or evidence. The broker
 configuration is JSON written with HTML escaping off, which would otherwise
@@ -287,15 +286,7 @@ command in the directory, and cargo-nextest is the one
 `./scripts/install-cargo-nextest.sh` installs. Every `cargo` command of
 Engine runs with `--locked` except `cargo fmt`, which has no such flag;
 `TestEngineCargoCommandsRunWithTheLockedLockfile` reads Engine's Makefile,
-scripts, workflows, Runtime Dockerfile and runner for it. Outside Fast the
-group's last command is `scripts/run-runtime-image-smoke.sh`: it builds the
-image from `services/agent-runtime/Dockerfile` for `linux/amd64`, checks its
-entry and user and starts one container with no setting, which ends with
-the status 1 and, as its last record, `workload.command_failed` of the
-configuration phase, so the group declares the dependency `docker`. The image's build shares only cargo's
-downloads between builds, never compiled output, so no binary of another
-checkout can enter the image; `TestRuntimeImageBuildSharesOnlyTheCargoDownloads`
-reads the Dockerfile for it.
+scripts, workflows and runner for it.
 
 On the 12-CPU workstation above, the group took 105 seconds with an empty
 cargo cache, of which the Rust commands and the image took 46, against 59
@@ -319,9 +310,8 @@ other crates of the workspace to the table of layers in the Runtime's README.
 A Go test that starts the Runtime's program declares the dependency
 `runtime-program` in `internal/testinfra/inventory.json`. The runner then
 builds `tetral-agent-runtime` once, before any test and outside every test's
-time limit, with `cargo build --locked --release` in a container of the
-Dockerfile's Rust build image, with the checkout mounted at its own path and
-the host's cargo registry mounted, and gives the tests the program's path in
+time limit, with `cargo build --locked --release` in the Runtime's workspace,
+and gives the tests the program's path in
 `TETRAL_TEST_RUNTIME_PROGRAM`. The build's time is the dependency's setup time
 in the run's result. A Go test that runs the transport probe of
 `crates/testkit` declares `transport-probe`; the same command in the same

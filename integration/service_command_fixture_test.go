@@ -26,7 +26,7 @@ func observedAttemptScope(job jobrunner.RuntimeJob, attempt jobrunner.RuntimeAtt
 
 func declareReplacementScope(t *testing.T, registrar, client *dbconnect.Client, jobs *queue.PostgreSQLQueueStore, previous *bridgev1.RuntimeScope) *bridgev1.RuntimeScope {
 	t.Helper()
-	seedFixtureRuntimeProcess(t, registrar, "pod_replacement")
+	seedFixtureRuntimeProcess(t, registrar, "runtime_replacement")
 	store := jobrunner.NewJobRunnerRuntimeDeliveryStore(client, nil, jobrunner.JobRunnerConfig{})
 	return bindBySessionHead(t, jobs, store, previous.GetWorkspaceId(), previous.GetSessionId(), previous.GetSessionThreadId())
 }
@@ -36,8 +36,8 @@ func bindBySessionHead(t *testing.T, jobs *queue.PostgreSQLQueueStore, store *jo
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	partition := queue.FormatSessionPartitionKey(workspace.ID(workspaceID), sessionID)
-	runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
-	runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(jobs, nil), Deliverer: jobrunner.RuntimeDirectDeliverer{Store: store, Sender: runtimePod},
+	runtimeSender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(jobs, nil), Deliverer: jobrunner.RuntimeDirectDeliverer{Store: store, Sender: runtimeSender},
 		Config: jobrunner.JobRunnerConfig{LeaseOwner: "session-head-delivery", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 	for {
 		result, err := jobs.LeaseJobRunnerJobs(ctx, queue.LeaseJobRunnerJobsRequest{LeaseOwner: "session-head-delivery", MaxJobs: 10, LeaseDuration: time.Minute})
@@ -58,12 +58,12 @@ func bindBySessionHead(t *testing.T, jobs *queue.PostgreSQLQueueStore, store *jo
 			if err := runIssuedLeaseThroughRunner(ctx, runner, queueJobProto(head), runner.Config); err != nil {
 				t.Fatalf("deliver the Session's first job %s: %v", head.DedupeKey, err)
 			}
-			if len(runtimePod.requests) != 1 {
-				t.Fatalf("the delivery of %s sent %#v; want one command", head.DedupeKey, runtimePod.requests)
+			if len(runtimeSender.requests) != 1 {
+				t.Fatalf("the delivery of %s sent %#v; want one command", head.DedupeKey, runtimeSender.requests)
 			}
-			delivered, ok := runtimePod.requests[0].(enginetest.DeliveredCommand)
+			delivered, ok := runtimeSender.requests[0].(enginetest.DeliveredCommand)
 			if !ok || delivered.GetBindingId() == "" {
-				t.Fatalf("the delivery of %s sent %#v, which names no binding", head.DedupeKey, runtimePod.requests[0])
+				t.Fatalf("the delivery of %s sent %#v, which names no binding", head.DedupeKey, runtimeSender.requests[0])
 			}
 			return &bridgev1.RuntimeScope{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, Binding: &bridgev1.RuntimeBindingRef{
 				BindingId: delivered.GetBindingId(), BindingGeneration: delivered.GetBindingGeneration(), TargetRuntimeId: delivered.GetTargetRuntimeId(), RuntimeProcessId: delivered.GetRuntimeProcessId()}}

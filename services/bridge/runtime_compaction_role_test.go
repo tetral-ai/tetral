@@ -20,11 +20,11 @@ func TestPostgreSQLBridgeCompactionRoleCommitsCheckpointAndConsumesPrefix(t *tes
 		t.Run(name, func(t *testing.T) {
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_compaction_role", "thr_main")
-			seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_compaction_role", "bind_compaction_role", 1, "pod_compaction_role")
+			seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_compaction_role", "bind_compaction_role", 1, "runtime_compaction_role")
 			workload := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil)))
 			ctx := context.Background()
-			scope := sessionfixture.BridgeAPIScope("sesn_compaction_role", "thr_main", "bind_compaction_role", 1, "pod_compaction_role")
+			scope := sessionfixture.BridgeAPIScope("sesn_compaction_role", "thr_main", "bind_compaction_role", 1, "runtime_compaction_role")
 			running, err := store.WriteEvent(ctx, &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: "rw_running", EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`})
 			if err != nil || running.GetCommitted() == nil {
 				t.Fatalf("start turn: %v, %v", running, err)

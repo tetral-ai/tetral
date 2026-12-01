@@ -40,7 +40,7 @@ func WithInstanceRoutes(routes InstanceRoutes) RouterOption {
 }
 
 // WithClientRoutes serves the CLI connection routes over the given database
-// client and the pod's streams.
+// client and the process's streams.
 func WithClientRoutes(routes ClientRoutes) RouterOption {
 	return func(o *routerOptions) { o.clients = &routes }
 }

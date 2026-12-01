@@ -21,8 +21,7 @@ method answers `FAILED_PRECONDITION` while the Runtime is not ready.
 `ApplyRuntimeConfig`, `CleanupSession`, `AcceptInput` and
 `AcceptNonStartingInput` are served; every other command method passes the
 checks of its request and then answers `UNIMPLEMENTED`, until the unit that
-builds its handler. The image `ghcr.io/tetral-ai/agent-runtime` is built from
-`Dockerfile`. The files other services read stand beside the workspace: the
+builds its handler. The files other services read stand beside the workspace: the
 observability table `observability.json`, the Bridge method policy
 `bridge-method-policy.json`, the shared test vectors under `testdata/` and the
 reviewer's prompt assets under `assets/`.

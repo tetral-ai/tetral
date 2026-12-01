@@ -46,9 +46,9 @@ type hubFixture struct {
 	logs      *lockedBuffer
 	events    *InstanceEvents
 
-	streams *Streams
-	clock   *manualClock
-	pods    map[string]*hubPod
+	streams  *Streams
+	clock    *manualClock
+	replicas map[string]*hubReplica
 
 	client   *dbconnect.Client
 	hubDB    *sql.DB
@@ -69,7 +69,7 @@ type hubFixture struct {
 	mu          sync.Mutex
 }
 
-const hubTestPod = "computer-hub-test-0"
+const hubTestReplica = "computer-hub-test-0"
 
 type hubOptions struct {
 	minCLIVersion, recommendedCLIVersion string
@@ -86,7 +86,7 @@ func withStreamMaxAge(maxAge time.Duration) hubOption {
 	return func(o *hubOptions) { o.streamMaxAge = maxAge }
 }
 
-type hubPod struct {
+type hubReplica struct {
 	name     string
 	url      string
 	streams  *Streams
@@ -142,7 +142,7 @@ func newHubFixture(t *testing.T, maxLifetime time.Duration, opts ...hubOption) *
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	t.Cleanup(cancel)
 	_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	f := &hubFixture{t: t, ctx: ctx, admin: admin, ws: workspace.DefaultID, logs: &lockedBuffer{}, pods: map[string]*hubPod{}, settings: settings,
+	f := &hubFixture{t: t, ctx: ctx, admin: admin, ws: workspace.DefaultID, logs: &lockedBuffer{}, replicas: map[string]*hubReplica{}, settings: settings,
 		http: &http.Client{Transport: enginetest.NewDeveloper(t).Transport(http.DefaultTransport)}}
 	if _, err := storagetest.SeedWorkspace(ctx, admin, f.ws, "hub"); err != nil {
 		t.Fatal(err)
@@ -163,19 +163,19 @@ func newHubFixture(t *testing.T, maxLifetime time.Duration, opts ...hubOption) *
 	f.client, f.hubDB, f.owner = dbconnect.NewClientForTesting(hubDB), hubDB, dbconnect.NewClientForTesting(admin)
 	f.events = NewInstanceEvents(f.client, settings.recommendedCLIVersion, f.logger)
 	go func() { _ = f.events.Run(ctx) }()
-	first := f.addPod(hubTestPod)
+	first := f.addReplica(hubTestReplica)
 	f.url, f.streams, f.clock = first.url, first.streams, first.clock
 	f.principal = auth.IndependentKeyPrincipal(workspace.Workspace{ID: f.ws}, "key_hub_test")
 	return f
 }
 
-func (f *hubFixture) addPod(name string) *hubPod {
+func (f *hubFixture) addReplica(name string) *hubReplica {
 	f.t.Helper()
-	pod := &hubPod{name: name, clock: newManualClock(), metrics: newHubMetrics()}
-	pod.streams = NewStreams(f.client, name, f.settings.streamMaxAge, pod.clock, f.logger, pod.metrics)
-	pod.requests = NewRequestEvents(f.client, f.logger)
-	go func() { _ = pod.streams.Run(f.ctx) }()
-	go func() { _ = pod.requests.Run(f.ctx) }()
+	replica := &hubReplica{name: name, clock: newManualClock(), metrics: newHubMetrics()}
+	replica.streams = NewStreams(f.client, name, f.settings.streamMaxAge, replica.clock, f.logger, replica.metrics)
+	replica.requests = NewRequestEvents(f.client, f.logger)
+	go func() { _ = replica.streams.Run(f.ctx) }()
+	go func() { _ = replica.requests.Run(f.ctx) }()
 	router := NewRouter(f.verifier, WithLogger(f.logger), WithInstanceRoutes(InstanceRoutes{
 		Database:              f.client,
 		MaxCredentialLifetime: f.settings.maxLifetime,
@@ -183,21 +183,21 @@ func (f *hubFixture) addPod(name string) *hubPod {
 		RecommendedCLIVersion: f.settings.recommendedCLIVersion,
 		ServerURL:             requestServerURL,
 		Events:                f.events,
-		Requests:              pod.requests,
-		Metrics:               pod.metrics,
-	}), WithClientRoutes(ClientRoutes{Database: f.client, MinCLIVersion: f.settings.minCLIVersion, Streams: pod.streams}))
+		Requests:              replica.requests,
+		Metrics:               replica.metrics,
+	}), WithClientRoutes(ClientRoutes{Database: f.client, MinCLIVersion: f.settings.minCLIVersion, Streams: replica.streams}))
 	server := httptest.NewServer(BuildHTTPHandler(workload.NewReadiness(), router))
 	f.t.Cleanup(server.Close)
-	pod.url = server.URL
-	for _, listening := range []chan struct{}{pod.streams.listening, pod.requests.listening} {
+	replica.url = server.URL
+	for _, listening := range []chan struct{}{replica.streams.listening, replica.requests.listening} {
 		select {
 		case <-listening:
 		case <-time.After(10 * time.Second):
-			f.t.Fatalf("pod %s did not listen within 10 seconds", name)
+			f.t.Fatalf("replica %s did not listen within 10 seconds", name)
 		}
 	}
-	f.pods[name] = pod
-	return pod
+	f.replicas[name] = replica
+	return replica
 }
 
 type hubTracer struct{ f *hubFixture }

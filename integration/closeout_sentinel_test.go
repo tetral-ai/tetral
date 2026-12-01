@@ -23,13 +23,13 @@ import (
 
 func TestPostgreSQLRuntimeTerminationReceiptOwnsReplayAfterUnbinding(t *testing.T) {
 	fixture := newCloseoutSentinelFixture(t, "termination_replay_binding")
-	scope := sessionfixture.BridgeAPIScope(fixture.sessionID, fixture.threadID, fixture.bindingID, 1, fixture.podUID)
+	scope := sessionfixture.BridgeAPIScope(fixture.sessionID, fixture.threadID, fixture.bindingID, 1, fixture.runtimeID)
 	const committedInputID = "rin_termination_replay_binding"
 	seedBridgeAPIEvent(t, fixture.admin, "default", fixture.sessionID, fixture.threadID,
 		"evt_termination_replay_input", 1, "user.message", `{"content":[{"type":"text","text":"settled"}]}`)
 	sessionfixture.SeedBridgeAPIRuntimeInbox(t, fixture.admin, "default", fixture.sessionID, fixture.threadID,
 		committedInputID, "messages", `["evt_termination_replay_input"]`, "accepted",
-		fixture.bindingID, fixture.podUID, 1, 1)
+		fixture.bindingID, fixture.runtimeID, 1, 1)
 	commitInputsRequest := &bridgev1.CommitInputsRequest{Scope: scope, RuntimeInputId: committedInputID}
 	if committed, err := fixture.server.CommitInputs(context.Background(), commitInputsRequest); err != nil || committed.GetCommitted() == nil {
 		t.Fatalf("CommitInputs before termination = %#v/%v; want committed", committed, err)
@@ -206,7 +206,7 @@ type closeoutSentinelFixture struct {
 	sessionID string
 	threadID  string
 	bindingID string
-	podUID    string
+	runtimeID string
 	store     *agentruntimebridge.PostgreSQLBridgeAPIStore
 	server    agentruntimebridge.BridgeAPIServer
 }
@@ -218,13 +218,13 @@ func newCloseoutSentinelFixture(t *testing.T, suffix string) closeoutSentinelFix
 	sessionID := "sesn_closeout_" + suffix
 	threadID := "thr_closeout_" + suffix
 	bindingID := "bind_closeout_" + suffix
-	podUID := "pod_uid_closeout_" + suffix
+	runtimeID := "runtime_closeout_" + suffix
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
 	return closeoutSentinelFixture{
 		runtime: runtimeDB, admin: admin, sessionID: sessionID, threadID: threadID,
-		bindingID: bindingID, podUID: podUID, store: store, server: agentruntimebridge.NewBridgeAPIServer(store),
+		bindingID: bindingID, runtimeID: runtimeID, store: store, server: agentruntimebridge.NewBridgeAPIServer(store),
 	}
 }
 

@@ -632,7 +632,7 @@ func (f *hubFixture) openRequestStream(serverURL, query string) *bufio.Reader {
 
 func TestRequestStreamCarriesItsWorkspacesEvents(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
-	other := f.addPod("computer-hub-test-1")
+	other := f.addReplica("computer-hub-test-1")
 	queries := []string{"", "?environment_id=env_a", "?unknown=env_a"}
 	foreign := f.otherWorkspace("ws_request_stream_other")
 	var streams, foreignStreams []*bufio.Reader
@@ -735,7 +735,7 @@ func TestClaimObservesTheRequestQueueWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.claim(request.ID, "worker_a")
-	metrics := f.pods[hubTestPod].metrics
+	metrics := f.replicas[hubTestReplica].metrics
 	count := metricValue(t, metrics, "computerhub_controller_requests_queue_wait_seconds_count", "")
 	sum := metricValue(t, metrics, "computerhub_controller_requests_queue_wait_seconds_sum", "")
 	if count != 1 || sum < 2 || sum >= 2.5 {
@@ -783,7 +783,7 @@ func TestControllerFailCountsOnceAtTheRequestPressurePoint(t *testing.T) {
 	f.claim(request.ID, "worker_a")
 	f.requestObject(request.ID, "fail")
 	f.requestObject(request.ID, "fail")
-	if failed := metricValue(t, f.pods[hubTestPod].metrics, "computerhub_controller_requests_rejected_total", "failed"); failed != 1 {
+	if failed := metricValue(t, f.replicas[hubTestReplica].metrics, "computerhub_controller_requests_rejected_total", "failed"); failed != 1 {
 		t.Fatalf("computerhub_controller_requests_rejected_total{cause=failed} = %v; want 1", failed)
 	}
 	var started []map[string]any
@@ -808,7 +808,7 @@ func TestFreshClaimEndsAQuietRequestRejectionEpisode(t *testing.T) {
 	t.Cleanup(workload.InstallTelemetry(workload.NewTelemetry(workload.TelemetryOptions{
 		Service: ServiceName, Logger: workload.NewLogger(lines, ServiceName, "test", "unit"),
 	})))
-	metrics := f.pods[hubTestPod].metrics
+	metrics := f.replicas[hubTestReplica].metrics
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	metrics.requests.WithClock(func() time.Time { return now })
 	f.cloudComputer("sesn_claim_admission", false)

@@ -75,24 +75,6 @@ func loadNATSFixture(name string) (NATSFixture, error) {
 	return fixture, nil
 }
 
-func NewNATSFixture(ctx context.Context, root string) (NATSFixture, func(context.Context) error, error) {
-	manager := &dependencyManager{root: root}
-	if err := manager.startNATS(ctx); err != nil {
-		return NATSFixture{}, nil, errors.Join(err, manager.stopBounded())
-	}
-	var descriptor string
-	for _, variable := range manager.environment {
-		if path, ok := strings.CutPrefix(variable, EnvNATSFixture+"="); ok {
-			descriptor = path
-		}
-	}
-	fixture, err := loadNATSFixture(descriptor)
-	if err != nil {
-		return NATSFixture{}, nil, errors.Join(err, manager.stopBounded())
-	}
-	return fixture, manager.stop, nil
-}
-
 const natsImage = "docker.io/nats:2.15.0-alpine@sha256:ac8f88a6494bffc2c2a5289a0ca61cb28a9145c11ba5677cf24265d07f46d8d4"
 
 type NATSPolicy struct {
@@ -119,10 +101,6 @@ func (p NATSPolicy) AuthorizationBlock(publisherUser, publisherPassword, subscri
 		map[string]any{"user": publisherUser, "password": publisherPassword, "permissions": p.PublisherPermissions},
 		map[string]any{"user": subscriberUser, "password": subscriberPassword, "permissions": p.SubscriberPermissions},
 	}})
-}
-
-func (p NATSPolicy) ClientTLSBlock(files NATSFiles) (string, error) {
-	return natsTLSBlock(p.ClientTLS, files)
 }
 
 func (p NATSPolicy) RouteTLSBlock(files NATSFiles) (string, error) {

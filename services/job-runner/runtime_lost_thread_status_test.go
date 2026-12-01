@@ -12,7 +12,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
 )
 
-func TestPodLossPreservesFinishedMainTurnWhileChildRuns(t *testing.T) {
+func TestRuntimeLossPreservesFinishedMainTurnWhileChildRuns(t *testing.T) {
 	for _, tc := range []struct{ name, childID string }{
 		{"child sorts first", "thrd_child"},
 		{"child sorts last", "thrd_zz_child"},
@@ -21,10 +21,10 @@ func TestPodLossPreservesFinishedMainTurnWhileChildRuns(t *testing.T) {
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 			workloads := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 			const (
-				sessionID = "sesn_podloss_child"
-				mainID    = "thrd_podloss_main"
-				bindingID = "bind_podloss"
-				childReq  = "mreq_podloss_child"
+				sessionID = "sesn_runtimeloss_child"
+				mainID    = "thrd_runtimeloss_main"
+				bindingID = "bind_runtimeloss"
+				childReq  = "mreq_runtimeloss_child"
 			)
 			childID := tc.childID
 			ctx := context.Background()

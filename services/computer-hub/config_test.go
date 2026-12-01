@@ -51,7 +51,7 @@ func TestConfigFromEnv(t *testing.T) {
 		{name: "no page token key", change: func(e mapEnv) { delete(e, EnvPageTokenKey) }, reject: EnvPageTokenKey},
 		{name: "page token key of 31 bytes", change: func(e mapEnv) { e[EnvPageTokenKey] = strings.Repeat("ab", 31) }, reject: EnvPageTokenKey},
 		{name: "page token key not hexadecimal", change: func(e mapEnv) { e[EnvPageTokenKey] = strings.Repeat("zz", 32) }, reject: EnvPageTokenKey},
-		{name: "CLI versions and pod name", change: func(e mapEnv) {
+		{name: "CLI versions and replica name", change: func(e mapEnv) {
 			e[EnvMinCLIVersion], e[EnvRecommendedCLIVersion], e[EnvReplica] = "1.0.0", "1.2.0-rc.1+build.5", "computer-hub-7d9f"
 		}, check: func(c Config) bool {
 			return c.MinCLIVersion == "1.0.0" && c.RecommendedCLIVersion == "1.2.0-rc.1+build.5" && c.Replica == "computer-hub-7d9f"
@@ -61,7 +61,7 @@ func TestConfigFromEnv(t *testing.T) {
 		{name: "recommended below minimum by precedence", change: func(e mapEnv) {
 			e[EnvMinCLIVersion], e[EnvRecommendedCLIVersion] = "1.10.0", "1.9.0"
 		}, reject: EnvRecommendedCLIVersion},
-		{name: "no pod name", change: func(e mapEnv) { delete(e, EnvReplica) }, reject: EnvReplica},
+		{name: "no replica name", change: func(e mapEnv) { delete(e, EnvReplica) }, reject: EnvReplica},
 		{name: "no server URL", change: func(e mapEnv) { delete(e, EnvServerURL) }, reject: EnvServerURL},
 		{name: "server URL without a host", change: func(e mapEnv) { e[EnvServerURL] = "https:///v1" }, reject: EnvServerURL},
 		{name: "stream age and drain window", change: func(e mapEnv) { e[EnvStreamMaxAge], e[EnvStreamDrainWindow] = "10m", "15s" }, check: func(c Config) bool {

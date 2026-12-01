@@ -22,13 +22,13 @@ func TestPostgreSQLAtomicSubagentCreationCommitsAndReplaysWholeInitialLineage(t 
 		sessionID = "sesn_atomic_subagent"
 		parentID  = "thr_atomic_subagent_parent"
 		bindingID = "bind_atomic_subagent"
-		podUID    = "pod_atomic_subagent"
+		runtimeID = "runtime_atomic_subagent"
 		prompt    = "perform the opening delegated task"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, parentID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
-	scope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, runtimeID)
 	toolUseID := writeDurableOrdinaryToolUseForTest(t, store, scope, "mreq_atomic_subagent", "call_atomic_subagent", "spawn_agent",
 		`{"task_name":"provider-owned-name","agent_type":"general","fork_turns":"none","prompt":"provider-owned-prompt"}`)
 	request := &bridgev1.CreateSubagentThreadRequest{
@@ -62,12 +62,12 @@ func TestPostgreSQLAtomicSubagentCreationRollsBackEveryOwnedFact(t *testing.T) {
 		sessionID = "sesn_atomic_subagent_rollback"
 		parentID  = "thr_atomic_subagent_rollback_parent"
 		bindingID = "bind_atomic_subagent_rollback"
-		podUID    = "pod_atomic_subagent_rollback"
+		runtimeID = "runtime_atomic_subagent_rollback"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, parentID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
-	scope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, parentID, bindingID, 1, runtimeID)
 	toolUseID := writeDurableOrdinaryToolUseForTest(t, store, scope, "mreq_atomic_subagent_rollback", "call_atomic_subagent_rollback", "spawn_agent",
 		`{"task_name":"rollback-worker","prompt":"rollback opening"}`)
 	if _, err := admin.ExecContext(context.Background(), `CREATE FUNCTION fail_atomic_subagent_queue() RETURNS trigger AS $$

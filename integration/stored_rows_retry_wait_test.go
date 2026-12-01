@@ -48,7 +48,7 @@ func TestTheWaitBeforeARetryIsTheProvidersTimeOrTheDoubledDelayAndAtMostTwoMinut
 	}
 
 	s.start(s.mainID, id.New("mreq_"), s.through(s.mainID))
-	s.repairThePod()
+	s.repairTheRuntime()
 	if row := s.threadRow(s.mainID); row.Attempts != "3/0" {
 		t.Fatalf("the thread after the repair of the third attempt = %+v; want three attempts counted", row)
 	}

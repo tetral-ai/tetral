@@ -63,20 +63,20 @@ type recordedLoad struct {
 }
 
 type replayRecorder struct {
-	s      *rowsSession
-	mu     sync.Mutex
-	loaded map[string]bool
-	loads  []recordedLoad
-	vector replayVector
-	pod    *fakeRuntimePod
-	sender jobrunner.RuntimeDirectDeliverer
+	s       *rowsSession
+	mu      sync.Mutex
+	loaded  map[string]bool
+	loads   []recordedLoad
+	vector  replayVector
+	runtime *fakeRuntime
+	sender  jobrunner.RuntimeDirectDeliverer
 }
 
 func (s *rowsSession) recordReplay() *replayRecorder {
 	s.t.Helper()
-	pod, sender := s.podBehindTheCommandClient()
-	r := &replayRecorder{s: s, loaded: map[string]bool{}, pod: pod, sender: sender}
-	pod.beforeAnswer = r.loadOnFirstCommand
+	runtime, sender := s.runtimeBehindTheCommandClient()
+	r := &replayRecorder{s: s, loaded: map[string]bool{}, runtime: runtime, sender: sender}
+	runtime.beforeAnswer = r.loadOnFirstCommand
 	return r
 }
 
@@ -124,7 +124,7 @@ func (r *replayRecorder) name(role, inputID string) {
 
 func (r *replayRecorder) deliver(leased *queue.Job) (jobrunner.RuntimeDeliveryResult, *agentruntimev1.AcceptInputRequest) {
 	r.s.t.Helper()
-	before := len(r.pod.received())
+	before := len(r.runtime.received())
 	r.mu.Lock()
 	loadsBefore := len(r.loads)
 	r.mu.Unlock()
@@ -136,7 +136,7 @@ func (r *replayRecorder) deliver(leased *queue.Job) (jobrunner.RuntimeDeliveryRe
 	if !result.QueueLeaseSettled {
 		r.s.ack(leased)
 	}
-	received := r.pod.received()[before:]
+	received := r.runtime.received()[before:]
 	r.mu.Lock()
 	loads := r.loads[loadsBefore:]
 	r.mu.Unlock()
@@ -506,8 +506,8 @@ func (s *rowsSession) commandSizedMessage(letter byte, target int) message {
 	}
 	shape := runtimecontrol.MessageCommandShape{
 		WorkspaceIDBytes: len(workspace.DefaultID), SessionIDBytes: len(s.sessionID), SessionThreadIDBytes: len(s.mainID),
-		BindingIDBytes: len("bind_0123456789abcdef"), BindingGeneration: 1, TargetRuntimeIDBytes: len(s.nextPod),
-		RuntimeProcessIDBytes: len("process_" + s.nextPod), RuntimeInputIDBytes: runtimeInputIDBytes, InputOrder: 1,
+		BindingIDBytes: len("bind_0123456789abcdef"), BindingGeneration: 1, TargetRuntimeIDBytes: len(s.nextRuntime),
+		RuntimeProcessIDBytes: len("process_" + s.nextRuntime), RuntimeInputIDBytes: runtimeInputIDBytes, InputOrder: 1,
 	}
 	bare := messagesBytes(message{})
 	perBlock := messagesBytes(message{empty: 1}) - bare
@@ -693,7 +693,7 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 		if _, err := replay.sender.DeliverRuntimeJob(s.ctx, s.runtimeJob(heldB)); err != nil {
 			t.Fatalf("the repeat of B's delivery: %v", err)
 		}
-		if len(replay.pod.received()) != 1 {
+		if len(replay.runtime.received()) != 1 {
 			t.Fatal("the repeat of B's delivery sent a command")
 		}
 		s.requireEndedForItsSize(rows[1], digest)
@@ -713,7 +713,7 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 		s.requireHistory("message A", "message C")
 
 		s.release()
-		s.startNewPod()
+		s.startNewRuntime()
 		laterEvents, later := api.post(message{text: "message after the new binding"})
 		replay.name("D", later[0])
 		replay.deliver(s.leaseInput(later[0]))
@@ -835,8 +835,8 @@ func TestAMessageEndedForItsSizeLeavesTheSessionAsAnyOwedInputThatEnds(t *testin
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newRowsSession(t)
-			pod, deliverer := s.podBehindTheCommandClient()
-			s.pod, s.sender = pod, &deliverer
+			runtime, deliverer := s.runtimeBehindTheCommandClient()
+			s.runtime, s.sender = runtime, &deliverer
 			if c.bound {
 				s.bindWithAnEarlierTurn()
 			}
@@ -849,9 +849,9 @@ func TestAMessageEndedForItsSizeLeavesTheSessionAsAnyOwedInputThatEnds(t *testin
 			if owed := s.cleanupAfter(); owed.Valid {
 				t.Fatalf("with B accepted the due time is %v; want none while B is owed", owed.Time)
 			}
-			before := len(pod.received())
-			if result, err := deliverer.DeliverRuntimeJob(s.ctx, s.runtimeJob(s.leaseInput(rows[0]))); err != nil || len(pod.received()) != before {
-				t.Fatalf("the delivery of B = %+v, %v with %d requests; want no command", result, err, len(pod.received())-before)
+			before := len(runtime.received())
+			if result, err := deliverer.DeliverRuntimeJob(s.ctx, s.runtimeJob(s.leaseInput(rows[0]))); err != nil || len(runtime.received()) != before {
+				t.Fatalf("the delivery of B = %+v, %v with %d requests; want no command", result, err, len(runtime.received())-before)
 			}
 			s.requireEndedForItsSize(rows[0], s.contentDigest(rows[0]))
 			due := s.cleanupAfter()

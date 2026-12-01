@@ -212,7 +212,7 @@ func largeTexts(count int) []string {
 	return texts
 }
 
-type podCommand struct {
+type runtimeCommand struct {
 	inputID string
 	kind    string
 	bytes   int
@@ -220,25 +220,25 @@ type podCommand struct {
 	request proto.Message
 }
 
-type fakeRuntimePod struct {
+type fakeRuntime struct {
 	agentruntimev1.UnimplementedAgentRuntimeServiceServer
 	mu             sync.Mutex
-	commands       []podCommand
+	commands       []runtimeCommand
 	refuseMessages bool
 	beforeAnswer   func(*agentruntimev1.AcceptInputRequest)
 	gate           func(kind string)
 }
 
-func (p *fakeRuntimePod) record(kind string, request interface {
+func (p *fakeRuntime) record(kind string, request interface {
 	proto.Message
 	GetRuntimeInputId() string
 }) {
 	p.recordAs(kind, request.GetRuntimeInputId(), request)
 }
 
-func (p *fakeRuntimePod) recordAs(kind, inputID string, request proto.Message) {
+func (p *fakeRuntime) recordAs(kind, inputID string, request proto.Message) {
 	p.mu.Lock()
-	p.commands = append(p.commands, podCommand{inputID: inputID, kind: kind, bytes: proto.Size(request), request: request})
+	p.commands = append(p.commands, runtimeCommand{inputID: inputID, kind: kind, bytes: proto.Size(request), request: request})
 	gate := p.gate
 	p.mu.Unlock()
 	if gate != nil {
@@ -246,18 +246,18 @@ func (p *fakeRuntimePod) recordAs(kind, inputID string, request proto.Message) {
 	}
 }
 
-func (p *fakeRuntimePod) ApplyRuntimeConfig(_ context.Context, request *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
+func (p *fakeRuntime) ApplyRuntimeConfig(_ context.Context, request *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
 	p.recordAs("runtime_config", "", request)
 	return &agentruntimev1.ApplyRuntimeConfigResponse{Outcome: &agentruntimev1.ApplyRuntimeConfigResponse_Applied{Applied: &agentruntimev1.ApplyRuntimeConfigApplied{}}}, nil
 }
 
-func (p *fakeRuntimePod) CleanupSession(_ context.Context, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
+func (p *fakeRuntime) CleanupSession(_ context.Context, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
 	p.recordAs("cleanup", "", request)
 	return &agentruntimev1.CleanupSessionResponse{Outcome: &agentruntimev1.CleanupSessionResponse_Completed{Completed: &agentruntimev1.CleanupSessionCompleted{}}}, nil
 }
 
-func (p *fakeRuntimePod) AcceptInput(_ context.Context, request *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error) {
-	command := podCommand{inputID: request.GetRuntimeInputId(), kind: "rejection", bytes: proto.Size(request), request: request}
+func (p *fakeRuntime) AcceptInput(_ context.Context, request *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error) {
+	command := runtimeCommand{inputID: request.GetRuntimeInputId(), kind: "rejection", bytes: proto.Size(request), request: request}
 	if request.GetRejection() == nil {
 		command.kind = "messages"
 		var delivery struct {
@@ -293,48 +293,48 @@ func (p *fakeRuntimePod) AcceptInput(_ context.Context, request *agentruntimev1.
 	return &agentruntimev1.AcceptInputResponse{Outcome: &agentruntimev1.AcceptInputResponse_Accepted{Accepted: &agentruntimev1.AcceptInputAccepted{}}}, nil
 }
 
-func (p *fakeRuntimePod) AcceptAgentMail(_ context.Context, request *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error) {
+func (p *fakeRuntime) AcceptAgentMail(_ context.Context, request *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error) {
 	p.record("mail", request)
 	return &agentruntimev1.AcceptAgentMailResponse{Outcome: &agentruntimev1.AcceptAgentMailResponse_Accepted{Accepted: &agentruntimev1.AcceptAgentMailAccepted{}}}, nil
 }
 
-func (p *fakeRuntimePod) AcceptTaskNotification(_ context.Context, request *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {
+func (p *fakeRuntime) AcceptTaskNotification(_ context.Context, request *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {
 	p.record("task_notification", request)
 	return &agentruntimev1.AcceptTaskNotificationResponse{Outcome: &agentruntimev1.AcceptTaskNotificationResponse_Accepted{Accepted: &agentruntimev1.AcceptTaskNotificationAccepted{}}}, nil
 }
 
-func (p *fakeRuntimePod) AcceptNonStartingInput(_ context.Context, request *agentruntimev1.AcceptNonStartingInputRequest) (*agentruntimev1.AcceptNonStartingInputResponse, error) {
+func (p *fakeRuntime) AcceptNonStartingInput(_ context.Context, request *agentruntimev1.AcceptNonStartingInputRequest) (*agentruntimev1.AcceptNonStartingInputResponse, error) {
 	p.record("non_starting", request)
 	return &agentruntimev1.AcceptNonStartingInputResponse{Outcome: &agentruntimev1.AcceptNonStartingInputResponse_Accepted{Accepted: &agentruntimev1.AcceptNonStartingInputAccepted{}}}, nil
 }
 
-func (p *fakeRuntimePod) ResolveToolConfirmation(_ context.Context, request *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error) {
+func (p *fakeRuntime) ResolveToolConfirmation(_ context.Context, request *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error) {
 	p.record("tool_confirmation", request)
 	return &agentruntimev1.ResolveToolConfirmationResponse{Outcome: &agentruntimev1.ResolveToolConfirmationResponse_Accepted{Accepted: &agentruntimev1.ResolveToolConfirmationAccepted{}}}, nil
 }
 
-func (p *fakeRuntimePod) RecoverThread(_ context.Context, request *agentruntimev1.RecoverThreadRequest) (*agentruntimev1.RecoverThreadResponse, error) {
+func (p *fakeRuntime) RecoverThread(_ context.Context, request *agentruntimev1.RecoverThreadRequest) (*agentruntimev1.RecoverThreadResponse, error) {
 	p.mu.Lock()
-	p.commands = append(p.commands, podCommand{inputID: request.GetSessionThreadId(), kind: "recovery", bytes: proto.Size(request), request: request})
+	p.commands = append(p.commands, runtimeCommand{inputID: request.GetSessionThreadId(), kind: "recovery", bytes: proto.Size(request), request: request})
 	p.mu.Unlock()
 	return &agentruntimev1.RecoverThreadResponse{Outcome: &agentruntimev1.RecoverThreadResponse_Accepted{Accepted: &agentruntimev1.RecoverThreadAccepted{}}}, nil
 }
 
-func (p *fakeRuntimePod) received() []podCommand {
+func (p *fakeRuntime) received() []runtimeCommand {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append([]podCommand(nil), p.commands...)
+	return append([]runtimeCommand(nil), p.commands...)
 }
 
-func (s *rowsSession) podBehindTheCommandClient() (*fakeRuntimePod, jobrunner.RuntimeDirectDeliverer) {
+func (s *rowsSession) runtimeBehindTheCommandClient() (*fakeRuntime, jobrunner.RuntimeDirectDeliverer) {
 	s.t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	pod := &fakeRuntimePod{}
+	runtime := &fakeRuntime{}
 	server := grpc.NewServer(grpc.MaxRecvMsgSize(2 * sessionrpc.MaxRuntimeCommandGRPCMessageBytes))
-	agentruntimev1.RegisterAgentRuntimeServiceServer(server, pod)
+	agentruntimev1.RegisterAgentRuntimeServiceServer(server, runtime)
 	served := make(chan struct{})
 	go func() { defer close(served); _ = server.Serve(listener) }()
 	client := jobrunner.NewRuntimeCommandClient(signedJobRunnerCredentials(s.t), grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -343,7 +343,7 @@ func (s *rowsSession) podBehindTheCommandClient() (*fakeRuntimePod, jobrunner.Ru
 			return dialer.DialContext(ctx, "tcp", listener.Addr().String())
 		}))
 	s.t.Cleanup(func() { _ = client.Close(); server.Stop(); <-served })
-	return pod, jobrunner.RuntimeDirectDeliverer{Store: s.runner, Sender: client}
+	return runtime, jobrunner.RuntimeDirectDeliverer{Store: s.runner, Sender: client}
 }
 
 func (s *rowsSession) deliver(deliverer jobrunner.RuntimeDirectDeliverer, inputID string) jobrunner.RuntimeDeliveryResult {
@@ -426,14 +426,14 @@ func TestARequestOfMessagesLargerThanOneAnswerIsStoredInRowsThatLoadWholeThrough
 			}
 			s.loadsEveryMessageOnce("before any delivery", inputIDs, texts, kinds, "queued")
 
-			pod, deliverer := s.podBehindTheCommandClient()
+			runtime, deliverer := s.runtimeBehindTheCommandClient()
 			for index, row := range rows {
 				result := s.deliver(deliverer, row.inputID)
-				received := pod.received()
+				received := runtime.received()
 				command := received[len(received)-1]
 				state := s.rowState(row.inputID)
 				if len(received) != index+1 || command.inputID != row.inputID || command.kind != "messages" || fmt.Sprint(command.texts) != fmt.Sprint(row.texts) {
-					t.Fatalf("the pod received %d commands, the last a %s command of %s; want one command of %s with its %d messages in order", len(received), command.kind, command.inputID, row.inputID, len(row.texts))
+					t.Fatalf("the runtime received %d commands, the last a %s command of %s; want one command of %s with its %d messages in order", len(received), command.kind, command.inputID, row.inputID, len(row.texts))
 				}
 				if command.bytes > sessionrpc.MaxRuntimeCommandGRPCMessageBytes || state != "messages accepted -" || result.Status != jobrunner.RuntimeDeliveryAccepted {
 					t.Fatalf("the row %s: a command of %d bytes, the row %s, delivery %s; want one delivery, accepted", row.inputID, command.bytes, state, result.Status)
@@ -489,17 +489,17 @@ func TestTheMessagesAfterThe512thOfARequestStartTheirOwnRowAndReachTheHistoryWhe
 		t.Fatalf("no row of the request starts at its event %d; the rows hold %v messages", queue.MaxRuntimeInputEventRefsPerJob+1, counts)
 	}
 
-	pod, deliverer := s.podBehindTheCommandClient()
+	runtime, deliverer := s.runtimeBehindTheCommandClient()
 	var inputIDs []string
 	for _, row := range rows {
 		s.deliver(deliverer, row.inputID)
 		inputIDs = append(inputIDs, row.inputID)
 	}
 	var kinds []string
-	for _, command := range pod.received() {
+	for _, command := range runtime.received() {
 		kinds = append(kinds, fmt.Sprintf("%s %d", command.kind, command.bytes))
 	}
-	t.Logf("the pod received the commands %v", kinds)
+	t.Logf("the runtime received the commands %v", kinds)
 	s.running(s.mainID, inputIDs...)
 	for _, inputID := range inputIDs {
 		if committed := s.commit(s.mainID, inputID); committed.GetCommitted() == nil {
@@ -555,7 +555,7 @@ func TestTheRowsOfOneRequestAreCancelledCommittedAndHandedBackInTheirAcceptOrder
 			t.Fatalf("the request's rows = %v; want two", rows)
 		}
 		accepted, queued := rows[0], rows[1]
-		_, deliverer := s.podBehindTheCommandClient()
+		_, deliverer := s.runtimeBehindTheCommandClient()
 		s.deliver(deliverer, accepted)
 		if got := s.rowState(accepted); got != "messages accepted -" {
 			t.Fatalf("the first row after its delivery = %s", got)
@@ -598,14 +598,14 @@ func TestTheRowsOfOneRequestAreCancelledCommittedAndHandedBackInTheirAcceptOrder
 		for _, row := range rows {
 			s.overwriteEvents(row, `{"type":"user.message","content":[{"type":"text","text":"overwritten"}]}`)
 		}
-		pod, deliverer := s.podBehindTheCommandClient()
+		runtime, deliverer := s.runtimeBehindTheCommandClient()
 		for _, row := range rows {
 			s.deliver(deliverer, row)
 		}
-		received := pod.received()
+		received := runtime.received()
 		if len(received) != 2 || received[0].kind != "messages" || received[1].kind != "messages" ||
 			fmt.Sprint(received[0].texts) != fmt.Sprint(texts[:4]) || fmt.Sprint(received[1].texts) != fmt.Sprint(texts[4:]) {
-			t.Fatalf("the pod received %d commands; want each row's messages, in order, as stored", len(received))
+			t.Fatalf("the runtime received %d commands; want each row's messages, in order, as stored", len(received))
 		}
 		s.running(s.mainID, rows...)
 		for _, row := range rows {
@@ -623,21 +623,21 @@ func TestTheRowsOfOneRequestAreCancelledCommittedAndHandedBackInTheirAcceptOrder
 		}
 	})
 
-	t.Run("a pod loss hands every row of the request back in its accept order", func(t *testing.T) {
+	t.Run("a runtime loss hands every row of the request back in its accept order", func(t *testing.T) {
 		s := newRowsSession(t)
 		s.raisedLimits(messages)
 		rows := s.accept(textEvents(largeTexts(messages))...)
 		if len(rows) != 2 {
 			t.Fatalf("the request's rows = %v; want two", rows)
 		}
-		_, deliverer := s.podBehindTheCommandClient()
+		_, deliverer := s.runtimeBehindTheCommandClient()
 		for _, row := range rows {
 			s.deliver(deliverer, row)
 		}
 		if got := s.rowState(rows[0]) + " / " + s.rowState(rows[1]); got != "messages accepted - / messages accepted -" {
 			t.Fatalf("the rows after their deliveries = %s", got)
 		}
-		s.repairThePod()
+		s.repairTheRuntime()
 		if got := s.inputRows(rows...); got != "[queued run=false job=acknowledged,pending][queued run=false job=acknowledged,pending]" {
 			t.Fatalf("the rows after the hand-back = %s", got)
 		}

@@ -101,15 +101,15 @@ func TestAThreadKeepsOnePromptAndEachNoticeIsAppendedOnceFromTheStateItWasComput
 		sessionID = "sesn_thread_prompt"
 		threadID  = "thrd_thread_prompt"
 		bindingID = "bind_thread_prompt"
-		podUID    = "pod_thread_prompt"
+		runtimeID = "runtime_thread_prompt"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	server := NewBridgeAPIServer(store)
 	ctx := context.Background()
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
-	stale := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 2, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
+	stale := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 2, runtimeID)
 	version := func(v int64) *int64 { return &v }
 
 	store1 := &bridgev1.StoreThreadPromptRequest{Scope: scope, SystemSegmentsJson: `["first"]`, ToolDefinitionsJson: `[{"name":"a"}]`, AnnouncedStateJson: `{"generation":1}`}
@@ -235,15 +235,15 @@ func TestAMachineMessageIsCommittedOnlyByTheMainThreadsNoticeAndNoHandBackMovesI
 		mainID    = "thrd_notice_commit_main"
 		childID   = "thrd_notice_commit_child"
 		bindingID = "bind_notice_commit"
-		podUID    = "pod_notice_commit"
+		runtimeID = "runtime_notice_commit"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainID, childID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	server := NewBridgeAPIServer(NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime)))
 	ctx := context.Background()
-	mainScope := sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 1, podUID)
-	childScope := sessionfixture.BridgeAPIScope(sessionID, childID, bindingID, 1, podUID)
+	mainScope := sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 1, runtimeID)
+	childScope := sessionfixture.BridgeAPIScope(sessionID, childID, bindingID, 1, runtimeID)
 	for _, scope := range []*bridgev1.RuntimeScope{mainScope, childScope} {
 		if stored, err := server.StoreThreadPrompt(ctx, &bridgev1.StoreThreadPromptRequest{Scope: scope, SystemSegmentsJson: `[]`, ToolDefinitionsJson: `[]`, AnnouncedStateJson: `{}`}); err != nil || stored.GetStored() == nil {
 			t.Fatalf("store the prompt of %s = %v, %v", scope.GetSessionThreadId(), stored, err)
@@ -285,8 +285,8 @@ func TestAMachineMessageIsCommittedOnlyByTheMainThreadsNoticeAndNoHandBackMovesI
 	committed := inboxRow(t, admin, committedID)
 
 	client := dbconnect.NewClientForTesting(runtime)
-	binding := runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, RuntimeID: podUID}
-	if err := client.WithWorkspaceTx(ctx, "default", "test.pod_loss_hand_back", func(tx *dbconnect.Tx) error {
+	binding := runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, RuntimeID: runtimeID}
+	if err := client.WithWorkspaceTx(ctx, "default", "test.runtime_loss_hand_back", func(tx *dbconnect.Tx) error {
 		_, err := runtimecontrol.HandBackRuntimeInputsTx(ctx, tx, "default", sessionID, binding, time.Now().UTC())
 		return err
 	}); err != nil {
@@ -307,16 +307,16 @@ func TestALeavingThreadHandsBackOnlyItsOwnAcceptedRows(t *testing.T) {
 		mainID    = "thrd_thread_hand_back_main"
 		childID   = "thrd_thread_hand_back_child"
 		bindingID = "bind_thread_hand_back"
-		podUID    = "pod_thread_hand_back"
+		runtimeID = "runtime_thread_hand_back"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainID, childID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	server := NewBridgeAPIServer(NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime)))
 	ctx := context.Background()
-	mainScope := sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 1, podUID)
-	childScope := sessionfixture.BridgeAPIScope(sessionID, childID, bindingID, 1, podUID)
-	staleScope := sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 2, podUID)
+	mainScope := sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 1, runtimeID)
+	childScope := sessionfixture.BridgeAPIScope(sessionID, childID, bindingID, 1, runtimeID)
+	staleScope := sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 2, runtimeID)
 	if stored, err := server.StoreThreadPrompt(ctx, &bridgev1.StoreThreadPromptRequest{Scope: mainScope, SystemSegmentsJson: `[]`, ToolDefinitionsJson: `[]`, AnnouncedStateJson: `{}`}); err != nil || stored.GetStored() == nil {
 		t.Fatalf("store the main thread's prompt = %v, %v", stored, err)
 	}
@@ -330,7 +330,7 @@ func TestALeavingThreadHandsBackOnlyItsOwnAcceptedRows(t *testing.T) {
 	otherBindingID := acceptedMachineMessage(t, runtime, mainID, staleScope, "mmsg_hand_back_other_binding")
 	const messagesID = "rin_hand_back_messages"
 	seedBridgeAPIEvent(t, admin, "default", sessionID, mainID, "evt_hand_back_messages", 1, "user.message", `{"type":"user.message","content":[{"type":"text","text":"hello"}]}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, mainID, messagesID, "messages", `["evt_hand_back_messages"]`, "accepted", bindingID, podUID, 1, 1)
+	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, mainID, messagesID, "messages", `["evt_hand_back_messages"]`, "accepted", bindingID, runtimeID, 1, 1)
 	before := map[string]string{handedID: inboxRow(t, admin, handedID), committedID: inboxRow(t, admin, committedID)}
 	untouched := map[string]string{otherBindingID: inboxRow(t, admin, otherBindingID), messagesID: inboxRow(t, admin, messagesID)}
 

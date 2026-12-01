@@ -610,10 +610,10 @@ func TestTheConfigJobOfAnUnboundSessionCompletesWithNoRequestAndNoBinding(t *tes
 	team := f.createDrive()
 	status, body := f.developer(http.MethodPost, "/v1/sessions/"+sessionID+"/drives", driveBody(team, "read_only"))
 	requireBindingBody(t, status, body, http.StatusCreated, team, "read_only")
-	runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
-	f.deliverThrough(sessionID, queue.FormatRuntimeConfigUpdateDedupeKey(f.ws, sessionID, "2"), runtimePod)
-	if len(runtimePod.requests) != 0 {
-		t.Fatalf("Runtime requests of the unbound Session's config job = %#v; want none", runtimePod.requests)
+	runtimeSender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	f.deliverThrough(sessionID, queue.FormatRuntimeConfigUpdateDedupeKey(f.ws, sessionID, "2"), runtimeSender)
+	if len(runtimeSender.requests) != 0 {
+		t.Fatalf("Runtime requests of the unbound Session's config job = %#v; want none", runtimeSender.requests)
 	}
 	if bindings := f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, sessionID); bindings != 0 {
 		t.Fatalf("the config job left %d bindings; want none", bindings)
@@ -632,10 +632,10 @@ func TestEachChangeReachesTheColdLoadAndTheHotUpdateAsOneText(t *testing.T) {
 	reached := func(change string, holds func(config map[string]any) bool) {
 		t.Helper()
 		generation := s.configGeneration()
-		runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
-		f.deliverThrough(s.id, queue.FormatRuntimeConfigUpdateDedupeKey(f.ws, s.id, strconv.FormatInt(generation, 10)), runtimePod)
+		runtimeSender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+		f.deliverThrough(s.id, queue.FormatRuntimeConfigUpdateDedupeKey(f.ws, s.id, strconv.FormatInt(generation, 10)), runtimeSender)
 		var applied []*agentruntimev1.ApplyRuntimeConfigRequest
-		for _, request := range runtimePod.requests {
+		for _, request := range runtimeSender.requests {
 			if config, ok := request.(*agentruntimev1.ApplyRuntimeConfigRequest); ok {
 				applied = append(applied, config)
 			}
@@ -724,9 +724,9 @@ func TestTheConfigJobOfASessionArchivedAndReleasedAfterItsChangeCompletesWithNoR
 	if bindings := f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, s.id); bindings != 0 {
 		t.Fatalf("the archived Session keeps %d bindings; want it released", bindings)
 	}
-	runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
-	f.deliverThrough(s.id, queue.FormatRuntimeConfigUpdateDedupeKey(f.ws, s.id, strconv.FormatInt(s.configGeneration(), 10)), runtimePod)
-	if len(runtimePod.requests) != 0 || f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, s.id) != 0 {
-		t.Fatalf("the config job of the released Session sent %#v; want no request and no binding", runtimePod.requests)
+	runtimeSender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	f.deliverThrough(s.id, queue.FormatRuntimeConfigUpdateDedupeKey(f.ws, s.id, strconv.FormatInt(s.configGeneration(), 10)), runtimeSender)
+	if len(runtimeSender.requests) != 0 || f.count(`SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1`, s.id) != 0 {
+		t.Fatalf("the config job of the released Session sent %#v; want no request and no binding", runtimeSender.requests)
 	}
 }

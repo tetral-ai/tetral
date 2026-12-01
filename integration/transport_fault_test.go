@@ -82,10 +82,10 @@ func serveTransportMCPExternal(t *testing.T) *transportMCPExternal {
 func seedTransportMCP(t *testing.T, runtimeDB, admin *sql.DB) (*bridge.PostgreSQLBridgeAPIStore, *bridgev1.RuntimeScope, string) {
 	t.Helper()
 	seedMCPFamilySession(t, admin, "sesn_transport_mcp", "thr_transport_mcp", "claude")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_transport_mcp", "bind_transport_mcp", 1, "pod_transport")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_transport_mcp", "bind_transport_mcp", 1, "runtime_transport")
 	store := bridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
 	store.RuntimeBindingTokenHMACKey = []byte("replica-handoff-shared-token-signing-key")
-	scope := sessionfixture.BridgeAPIScope("sesn_transport_mcp", "thr_transport_mcp", "bind_transport_mcp", 1, "pod_transport")
+	scope := sessionfixture.BridgeAPIScope("sesn_transport_mcp", "thr_transport_mcp", "bind_transport_mcp", 1, "runtime_transport")
 	seedBridgeAPIOpenDurableTurn(t, admin, scope, "turn_transport_mcp")
 	seedBridgeAPIRequestStart(t, store, scope, "start_transport_mcp", "request_transport_mcp", "agent_provider_request", 0)
 	serverName := "github"

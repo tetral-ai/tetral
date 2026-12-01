@@ -506,15 +506,15 @@ func TestPostgreSQLRuntimeScopeTransactionsLockBindingAndProcessOnce(t *testing.
 		sessionID = "sesn_single_process_lock"
 		threadID  = "thr_single_process_lock"
 		bindingID = "bind_single_process_lock"
-		podUID    = "pod_single_process_lock"
+		runtimeID = "runtime_single_process_lock"
 		request   = "mreq_single_process_lock"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	tracer := &scopeLockTracer{}
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, runtime, tracer)))
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC) }
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	ctx := context.Background()
 	once := []scopeLocks{{process: 1, binding: 1}}
 	verified := func(name string, want []scopeLocks, call func() error) {
@@ -642,10 +642,10 @@ func TestPostgreSQLRuntimeScopeTransactionsLockBindingAndProcessOnce(t *testing.
 		return outcome(len(response.GetCompleted().GetChildren()) > 0, response)
 	})
 
-	const idleSessionID, idleThreadID, idleBindingID, idlePodUID, idleTurn = "sesn_single_lock_idle", "thr_single_lock_idle", "bind_single_lock_idle", "pod_single_lock_idle", "evt_single_lock_idle_turn"
+	const idleSessionID, idleThreadID, idleBindingID, idleRuntimeID, idleTurn = "sesn_single_lock_idle", "thr_single_lock_idle", "bind_single_lock_idle", "runtime_single_lock_idle", "evt_single_lock_idle_turn"
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", idleSessionID, idleThreadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", idleSessionID, idleBindingID, 1, idlePodUID)
-	idleScope := sessionfixture.BridgeAPIScope(idleSessionID, idleThreadID, idleBindingID, 1, idlePodUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", idleSessionID, idleBindingID, 1, idleRuntimeID)
+	idleScope := sessionfixture.BridgeAPIScope(idleSessionID, idleThreadID, idleBindingID, 1, idleRuntimeID)
 	seedBridgeAPIOpenDurableTurn(t, admin, idleScope, idleTurn)
 	verified("FinishIdle", []scopeLocks{{1, 1}}, func() error {
 		response, err := store.FinishIdle(context.Background(), &bridgev1.FinishIdleRequest{Scope: idleScope, RunId: idleTurn, StopReason: &bridgev1.IdleStopReason{Type: "end_turn"}})
@@ -655,7 +655,7 @@ func TestPostgreSQLRuntimeScopeTransactionsLockBindingAndProcessOnce(t *testing.
 		return outcome(response.GetCommitted() != nil, response)
 	})
 
-	identity := runtimecontrol.ProcessIdentity{RuntimeID: podUID, ID: "process_single_lock_replacement"}
+	identity := runtimecontrol.ProcessIdentity{RuntimeID: runtimeID, ID: "process_single_lock_replacement"}
 	replacement, err := runtimecontrol.RegisterProcess(ctx, dbconnect.NewClientForTesting(admin), identity, runtimecontrol.Registration{Address: "127.0.0.1:1", Capacity: 64})
 	if err != nil {
 		t.Fatal(err)

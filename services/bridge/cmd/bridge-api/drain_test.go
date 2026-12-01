@@ -60,7 +60,7 @@ func (m bridgeEnvMap) Getenv(key string) string { return m[key] }
 type bridgeDrainAuthenticator struct{}
 
 func (bridgeDrainAuthenticator) Authenticate(context.Context, string) (grpcauth.Identity, error) {
-	return grpcauth.Identity{Role: roletoken.RoleRuntime, RuntimeID: "drain-pod"}, nil
+	return grpcauth.Identity{Role: roletoken.RoleRuntime, RuntimeID: "drain-runtime"}, nil
 }
 
 func TestBridgeCommandForcedJoinPreservesListenerAndPool(t *testing.T) {

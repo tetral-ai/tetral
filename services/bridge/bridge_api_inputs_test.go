@@ -51,13 +51,13 @@ func TestPostgreSQLWriteRequestEndAtomicallyCommitsActiveRunInterrupt(t *testing
 		sessionID      = "sesn_atomic_active_interrupt"
 		threadID       = "thr_atomic_active_interrupt"
 		bindingID      = "bind_atomic_active_interrupt"
-		podUID         = "pod_atomic_active_interrupt"
+		runtimeID      = "runtime_atomic_active_interrupt"
 		modelRequestID = "mreq_atomic_active_interrupt"
 		interruptID    = "rin_atomic_active_interrupt"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	seedBridgeAPIOpenDurableTurn(t, admin, scope, "evt_atomic_active_run")
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_atomic_active_start", modelRequestID, runtimecontrol.RequestKindAgentProviderRequest, 0)
@@ -69,7 +69,7 @@ func TestPostgreSQLWriteRequestEndAtomicallyCommitsActiveRunInterrupt(t *testing
 	}
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "evt_atomic_active_interrupt", interruptSequence, "user.interrupt", `{}`)
 	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, interruptID, "interrupt_control",
-		`["evt_atomic_active_interrupt"]`, "accepted", bindingID, podUID, interruptSequence, interruptSequence)
+		`["evt_atomic_active_interrupt"]`, "accepted", bindingID, runtimeID, interruptSequence, interruptSequence)
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, threadID, interruptID, "interrupt_control", "evt_atomic_active_interrupt", interruptSequence, queue.DefaultMaxAttempts, time.Now().UTC())
 	interruptLease := mustLeaseBridgeQueueJob(t, queueStore, "atomic-active-interrupt")
@@ -107,15 +107,15 @@ func TestPostgreSQLInterruptCommitCancelsTheAcceptedInputsTheRuntimeDrops(t *tes
 		mainID      = "thr_interrupt_drops_main"
 		childID     = "thr_interrupt_drops_child"
 		bindingID   = "bind_interrupt_drops"
-		podUID      = "pod_interrupt_drops"
+		runtimeID   = "runtime_interrupt_drops"
 		interruptID = "rin_interrupt_drops_interrupt"
 		eventID     = "evt_interrupt_drops_interrupt"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainID, childID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	inbox := func(threadID, runtimeInputID, kind, status string, sequence int64) {
-		sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, kind, `[]`, status, bindingID, podUID, sequence, sequence)
+		sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, kind, `[]`, status, bindingID, runtimeID, sequence, sequence)
 	}
 	inbox(childID, "rin_drops_message", "messages", "accepted", 1)
 	inbox(childID, "rin_drops_rejection", "rejection", "accepted", 2)
@@ -125,20 +125,20 @@ func TestPostgreSQLInterruptCommitCancelsTheAcceptedInputsTheRuntimeDrops(t *tes
 		event_ids_json, status, binding_id, binding_generation, target_runtime_id, mail_delivery_id, mail_source_thread_id, mail_cause, created_at, updated_at)
 		VALUES ('default', $1, $2, 'task_notification:task_drops', 'task_notification', '[]', 'accepted', $3, 1, $4, NULL, NULL, NULL, now(), now()),
 		       ('default', $1, $2, 'agent_mail:mail_drops', 'agent_mail', '[]', 'accepted', $3, 1, $4, 'mail_drops', $5, 'send_message', now(), now())`,
-		sessionID, childID, bindingID, podUID, mainID); err != nil {
+		sessionID, childID, bindingID, runtimeID, mainID); err != nil {
 		t.Fatal(err)
 	}
 
 	seedBridgeAPIEvent(t, admin, "default", sessionID, childID, eventID, 4, "user.interrupt", `{}`)
 	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, childID, interruptID, "interrupt_control",
-		`["`+eventID+`"]`, "accepted", bindingID, podUID, 4, 4)
+		`["`+eventID+`"]`, "accepted", bindingID, runtimeID, 4, 4)
 	inbox(childID, "rin_drops_after_fence", "messages", "accepted", 5)
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	enqueueInterruptExhaustionJob(t, queueStore, sessionID, childID, interruptID, "interrupt_control", eventID, 4, queue.DefaultMaxAttempts, time.Now().UTC())
 	interruptLease := mustLeaseBridgeQueueJob(t, queueStore, "interrupt-drops-accepted")
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	committed, err := store.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{
-		Scope: sessionfixture.BridgeAPIScope(sessionID, childID, bindingID, 1, podUID), RuntimeInputId: interruptID,
+		Scope: sessionfixture.BridgeAPIScope(sessionID, childID, bindingID, 1, runtimeID), RuntimeInputId: interruptID,
 		InterruptLeaseRef: sessionfixture.BridgeInterruptLeaseRef(interruptLease),
 	})
 	if err != nil || committed.GetCommitted().GetInterrupt() == nil {
@@ -175,8 +175,8 @@ func TestPostgreSQLInterruptCommitCancelsTheAcceptedInputsTheRuntimeDrops(t *tes
 func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsAcceptedMessage(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_commit", "thr_bridge_commit")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_commit", "bind_bridge_commit", 1, "pod_uid_commit")
-	seedBridgeAPIRuntimeInput(t, admin, "default", "sesn_bridge_commit", "thr_bridge_commit", "rin_bridge_commit", "bind_bridge_commit", "pod_uid_commit", "evt_bridge_commit")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_commit", "bind_bridge_commit", 1, "runtime_commit")
+	seedBridgeAPIRuntimeInput(t, admin, "default", "sesn_bridge_commit", "thr_bridge_commit", "rin_bridge_commit", "bind_bridge_commit", "runtime_commit", "evt_bridge_commit")
 	initialStreamPosition := sessionfixture.SeedBridgeAPIStreamChange(t, admin, "default", "sesn_bridge_commit", "thr_bridge_commit", "evt_bridge_commit", 1, "public", true)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_events SET insert_stream_position=$1 WHERE event_id='evt_bridge_commit'`, initialStreamPosition); err != nil {
 		t.Fatalf("seed first-revision insert position: %v", err)
@@ -187,7 +187,7 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsAcceptedMessage(t *testing.
 	var declarationLogs bytes.Buffer
 	store.Logger = workloadtest.Logger(t, &declarationLogs, ServiceNameBridgeAPI, "")
 	request := &bridgev1.CommitInputsRequest{
-		Scope:          sessionfixture.BridgeAPIScope("sesn_bridge_commit", "thr_bridge_commit", "bind_bridge_commit", 1, "pod_uid_commit"),
+		Scope:          sessionfixture.BridgeAPIScope("sesn_bridge_commit", "thr_bridge_commit", "bind_bridge_commit", 1, "runtime_commit"),
 		RuntimeInputId: "rin_bridge_commit",
 	}
 	response, err := store.CommitInputs(context.Background(), request)
@@ -232,7 +232,7 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsAcceptedMessage(t *testing.
 	) {
 		t.Fatalf("CommitInputs lost-ACK replay = %#v; want identical durable delta", replay)
 	}
-	replacementIdentity := runtimecontrol.ProcessIdentity{RuntimeID: "pod_uid_commit_replacement", ID: "process_pod_uid_commit_replacement"}
+	replacementIdentity := runtimecontrol.ProcessIdentity{RuntimeID: "runtime_commit_replacement", ID: "process_runtime_uid_commit_replacement"}
 	registeredReplacement, err := runtimecontrol.RegisterProcess(context.Background(), dbconnect.NewClientForTesting(admin), replacementIdentity, runtimecontrol.Registration{Address: "127.0.0.1:1", Capacity: 64})
 	if err != nil {
 		t.Fatal(err)
@@ -244,8 +244,8 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsAcceptedMessage(t *testing.
 		`UPDATE session_runtime_bindings
 		    SET binding_id = 'bind_bridge_commit_replacement',
 		        binding_generation = 2,
-		        runtime_id = 'pod_uid_commit_replacement',
- runtime_process_id='process_pod_uid_commit_replacement',
+		        runtime_id = 'runtime_commit_replacement',
+ runtime_process_id='process_runtime_uid_commit_replacement',
 		        updated_at = '2026-01-01T00:00:01Z'
 		  WHERE workspace_id = 'default'
 		    AND session_id = 'sesn_bridge_commit'`,
@@ -326,12 +326,12 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsAcceptedMessage(t *testing.
 func TestPostgreSQLBridgeAPIStoreCommitInputsFencesRuntimeInboxBinding(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_commit_fence", "thr_bridge_commit_fence")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_commit_fence", "bind_bridge_commit_fence", 1, "pod_uid_commit_fence")
-	seedBridgeAPIRuntimeInput(t, admin, "default", "sesn_bridge_commit_fence", "thr_bridge_commit_fence", "rin_bridge_commit_fence", "bind_bridge_commit_fence", "pod_uid_other", "evt_bridge_commit_fence")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_commit_fence", "bind_bridge_commit_fence", 1, "runtime_commit_fence")
+	seedBridgeAPIRuntimeInput(t, admin, "default", "sesn_bridge_commit_fence", "thr_bridge_commit_fence", "rin_bridge_commit_fence", "bind_bridge_commit_fence", "runtime_other", "evt_bridge_commit_fence")
 
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	_, err := store.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{
-		Scope:          sessionfixture.BridgeAPIScope("sesn_bridge_commit_fence", "thr_bridge_commit_fence", "bind_bridge_commit_fence", 1, "pod_uid_commit_fence"),
+		Scope:          sessionfixture.BridgeAPIScope("sesn_bridge_commit_fence", "thr_bridge_commit_fence", "bind_bridge_commit_fence", 1, "runtime_commit_fence"),
 		RuntimeInputId: "rin_bridge_commit_fence",
 	})
 	if status.Code(err) != codes.FailedPrecondition {
@@ -355,15 +355,15 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsFencesRuntimeInboxBinding(t *testin
 func TestPostgreSQLBridgeAPIStoreCommitInputsRejectsToolConfirmationAsMessage(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_commit_confirmation_message", "thr_bridge_commit_confirmation_message")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_commit_confirmation_message", "bind_bridge_commit_confirmation_message", 1, "pod_uid_commit_confirmation_message")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_commit_confirmation_message", "bind_bridge_commit_confirmation_message", 1, "runtime_commit_confirmation_message")
 	seedBridgeAPIPendingApproval(t, admin, "default", "sesn_bridge_commit_confirmation_message", "thr_bridge_commit_confirmation_message", "evt_bridge_message_tool", 1)
 	sessionfixture.SetBridgeAPIPendingApprovalStatus(t, admin, "default", "sesn_bridge_commit_confirmation_message", "thr_bridge_commit_confirmation_message", "evt_bridge_message_tool", "resolving")
 	seedBridgeAPIEvent(t, admin, "default", "sesn_bridge_commit_confirmation_message", "thr_bridge_commit_confirmation_message", "evt_bridge_confirmation_as_message", 2, "user.tool_confirmation", `{"type":"user.tool_confirmation","tool_use_id":"evt_bridge_message_tool","result":"allow"}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", "sesn_bridge_commit_confirmation_message", "thr_bridge_commit_confirmation_message", "rin_bridge_confirmation_as_message", "messages", `["evt_bridge_confirmation_as_message"]`, "accepted", "bind_bridge_commit_confirmation_message", "pod_uid_commit_confirmation_message", 2, 2)
+	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", "sesn_bridge_commit_confirmation_message", "thr_bridge_commit_confirmation_message", "rin_bridge_confirmation_as_message", "messages", `["evt_bridge_confirmation_as_message"]`, "accepted", "bind_bridge_commit_confirmation_message", "runtime_commit_confirmation_message", 2, 2)
 
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	_, err := store.CommitInputs(context.Background(), &bridgev1.CommitInputsRequest{
-		Scope:          sessionfixture.BridgeAPIScope("sesn_bridge_commit_confirmation_message", "thr_bridge_commit_confirmation_message", "bind_bridge_commit_confirmation_message", 1, "pod_uid_commit_confirmation_message"),
+		Scope:          sessionfixture.BridgeAPIScope("sesn_bridge_commit_confirmation_message", "thr_bridge_commit_confirmation_message", "bind_bridge_commit_confirmation_message", 1, "runtime_commit_confirmation_message"),
 		RuntimeInputId: "rin_bridge_confirmation_as_message",
 	})
 	if status.Code(err) != codes.FailedPrecondition {
@@ -399,10 +399,10 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsRejectsToolConfirmationAsMessage(t 
 func TestPostgreSQLBridgeAPIStoreCommitInputsRecordsGeneratedPendingApprovalDecision(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_generated_confirm", "thr_bridge_generated_confirm")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_generated_confirm", "bind_bridge_generated_confirm", 1, "pod_uid_generated_confirm")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_generated_confirm", "bind_bridge_generated_confirm", 1, "runtime_generated_confirm")
 
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	scope := sessionfixture.BridgeAPIScope("sesn_bridge_generated_confirm", "thr_bridge_generated_confirm", "bind_bridge_generated_confirm", 1, "pod_uid_generated_confirm")
+	scope := sessionfixture.BridgeAPIScope("sesn_bridge_generated_confirm", "thr_bridge_generated_confirm", "bind_bridge_generated_confirm", 1, "runtime_generated_confirm")
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_bridge_generated_start", "mreq_bridge_generated_tool_use", "agent_provider_request", 0)
 	toolUse, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope:          scope,
@@ -421,10 +421,10 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsRecordsGeneratedPendingApprovalDeci
 	}
 	sessionfixture.SetBridgeAPIPendingApprovalStatus(t, admin, "default", "sesn_bridge_generated_confirm", "thr_bridge_generated_confirm", toolUseEventID, "resolving")
 	seedBridgeAPIEvent(t, admin, "default", "sesn_bridge_generated_confirm", "thr_bridge_generated_confirm", "evt_bridge_generated_confirm", 3, "user.tool_confirmation", `{"type":"user.tool_confirmation","tool_use_id":"`+toolUseEventID+`","result":"allow"}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", "sesn_bridge_generated_confirm", "thr_bridge_generated_confirm", "rin_bridge_generated_confirm", "tool_confirmation", `["evt_bridge_generated_confirm"]`, "accepted", "bind_bridge_generated_confirm", "pod_uid_generated_confirm", 3, 3)
+	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", "sesn_bridge_generated_confirm", "thr_bridge_generated_confirm", "rin_bridge_generated_confirm", "tool_confirmation", `["evt_bridge_generated_confirm"]`, "accepted", "bind_bridge_generated_confirm", "runtime_generated_confirm", 3, 3)
 
 	request := &bridgev1.CommitInputsRequest{
-		Scope:          sessionfixture.BridgeAPIScope("sesn_bridge_generated_confirm", "thr_bridge_generated_confirm", "bind_bridge_generated_confirm", 1, "pod_uid_generated_confirm"),
+		Scope:          sessionfixture.BridgeAPIScope("sesn_bridge_generated_confirm", "thr_bridge_generated_confirm", "bind_bridge_generated_confirm", 1, "runtime_generated_confirm"),
 		RuntimeInputId: "rin_bridge_generated_confirm",
 	}
 	response, err := store.CommitInputs(context.Background(), request)
@@ -476,17 +476,17 @@ func TestPostgreSQLBridgeAPIStoreCompletionCommitReplayProjectsOnce(t *testing.T
 		childID   = "thr_bridge_completion_push_first_child"
 		delivery  = "delivery_bridge_completion_push_first"
 		bindingID = "bind_bridge_completion_push_first"
-		podUID    = "pod_bridge_completion_push_first"
+		runtimeID = "runtime_bridge_completion_push_first"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainID, childID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	messageJSON := sessionfixture.BridgePublicMessageJSONForTest(t, completionMailEnvelope("main", "task_"+childID, "push-first body"))
 	request := bridgeAgentMailCommitRequestForTest(
 		t,
 		admin,
-		sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 1, podUID),
+		sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 1, runtimeID),
 		runtimecontrol.CompletionRuntimeInputID(delivery),
 		delivery,
 		childID,
@@ -539,17 +539,17 @@ func TestPostgreSQLBridgeAPIStoreConcurrentCompletionCommitCreatesOneReceipt(t *
 		childID   = "thr_bridge_completion_race_child"
 		delivery  = "delivery_bridge_completion_race"
 		bindingID = "bind_bridge_completion_race"
-		podUID    = "pod_bridge_completion_race"
+		runtimeID = "runtime_bridge_completion_race"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainID, childID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	messageJSON := sessionfixture.BridgePublicMessageJSONForTest(t, completionMailEnvelope("main", "task_"+childID, "racing completion"))
 	request := bridgeAgentMailCommitRequestForTest(
 		t,
 		admin,
-		sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 1, podUID),
+		sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 1, runtimeID),
 		runtimecontrol.CompletionRuntimeInputID(delivery),
 		delivery,
 		childID,
@@ -618,13 +618,13 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsCompletionMailOnMainExactly
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainThreadID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, childID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_bridge_completion_main", 1, "pod_uid_completion_main")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_bridge_completion_main", 1, "runtime_completion_main")
 
 	messageJSON := sessionfixture.BridgePublicMessageJSONForTest(t, completionMailEnvelope("main", "task_"+childID, "do\x00ne"))
 	request := bridgeAgentMailCommitRequestForTest(
 		t,
 		admin,
-		sessionfixture.BridgeAPIScope(sessionID, mainThreadID, "bind_bridge_completion_main", 1, "pod_uid_completion_main"),
+		sessionfixture.BridgeAPIScope(sessionID, mainThreadID, "bind_bridge_completion_main", 1, "runtime_completion_main"),
 		"agent_mail:delivery_bridge_completion_main",
 		"delivery_bridge_completion_main",
 		childID,
@@ -696,30 +696,30 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsReviewerAndRejectionDrafts(
 			reviewerID = "thr_bridge_reviewer_input"
 			reviewID   = "arvw_bridge_reviewer_input"
 			bindingID  = "bind_bridge_reviewer_input"
-			podUID     = "pod_bridge_reviewer_input"
+			runtimeID  = "runtime_bridge_reviewer_input"
 		)
 		sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 		sessionfixture.SeedBridgeAPIInternalReviewerThread(t, admin, "default", sessionID, mainID, reviewerID)
-		seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+		seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 		store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 		store.RuntimeBindingTokenHMACKey = []byte("reviewer-context-test-key-32byte")
 		var rejectionLogs bytes.Buffer
 		store.Logger = workloadtest.Logger(t, &rejectionLogs, ServiceNameBridgeAPI, "")
 		admitted, err := store.AdmitApprovalReviewInput(context.Background(), &bridgev1.AdmitApprovalReviewInputRequest{
-			Scope: sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 1, podUID), ReviewerThreadId: reviewerID, ReviewId: reviewID,
+			Scope: sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 1, runtimeID), ReviewerThreadId: reviewerID, ReviewId: reviewID,
 		})
 		if err != nil || admitted.GetCommitted().GetRuntimeInputId() == "" {
 			t.Fatalf("AdmitApprovalReviewInput = %#v/%v; want committed custody", admitted, err)
 		}
 		inputID := admitted.GetCommitted().GetRuntimeInputId()
 		admissionReplay, err := store.AdmitApprovalReviewInput(context.Background(), &bridgev1.AdmitApprovalReviewInputRequest{
-			Scope: sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 1, podUID), ReviewerThreadId: reviewerID, ReviewId: reviewID,
+			Scope: sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 1, runtimeID), ReviewerThreadId: reviewerID, ReviewId: reviewID,
 		})
 		if err != nil || admissionReplay.GetDuplicate().GetRuntimeInputId() != inputID {
 			t.Fatalf("approval review admission replay = %#v/%v; want duplicate %q", admissionReplay, err, inputID)
 		}
 		request := &bridgev1.CommitInputsRequest{
-			Scope: sessionfixture.BridgeAPIScope(sessionID, reviewerID, bindingID, 1, podUID), RuntimeInputId: inputID,
+			Scope: sessionfixture.BridgeAPIScope(sessionID, reviewerID, bindingID, 1, runtimeID), RuntimeInputId: inputID,
 			ApprovalReviewText: []string{"review this action"},
 		}
 		response, err := store.CommitInputs(context.Background(), request)
@@ -772,7 +772,7 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsReviewerAndRejectionDrafts(
 		rejectionLogs.Reset()
 		wrongCaller := internalgrpcauth.ContextWithIdentity(context.Background(), internalgrpcauth.Identity{
 			Role:      roletoken.RoleRuntime,
-			RuntimeID: "pod_bridge_reviewer_input_other",
+			RuntimeID: "runtime_bridge_reviewer_input_other",
 		})
 		if _, err := store.CommitInputs(wrongCaller, request); status.Code(err) != codes.PermissionDenied {
 			t.Fatalf("reviewer input wrong-caller err = %v; want PermissionDenied", err)
@@ -787,13 +787,13 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsReviewerAndRejectionDrafts(
 		}
 		rejectionLogs.Reset()
 		wrongTarget := proto.Clone(request).(*bridgev1.CommitInputsRequest)
-		wrongTarget.Scope = sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 1, podUID)
+		wrongTarget.Scope = sessionfixture.BridgeAPIScope(sessionID, mainID, bindingID, 1, runtimeID)
 		wrongTarget.RuntimeInputId = "rin_bridge_reviewer_wrong_target"
 		if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_inbox (
 			workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,status,
 			binding_id,binding_generation,target_runtime_id,created_at,updated_at
 		) VALUES ('default',$1,$2,$3,'approval_review','[]','accepted',$4,1,$5,now(),now())`,
-			sessionID, mainID, wrongTarget.GetRuntimeInputId(), bindingID, podUID,
+			sessionID, mainID, wrongTarget.GetRuntimeInputId(), bindingID, runtimeID,
 		); err != nil {
 			t.Fatalf("seed invalid reviewer Inbox target: %v", err)
 		}
@@ -840,15 +840,15 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsReviewerAndRejectionDrafts(
 			eventID2  = "evt_bridge_rejection_2"
 			inputID   = "rin_bridge_rejection"
 			bindingID = "bind_bridge_rejection"
-			podUID    = "pod_bridge_rejection"
+			runtimeID = "runtime_bridge_rejection"
 		)
 		sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-		seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+		seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 		seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID1, 1, "user.message", `{"type":"user.message","content":[{"type":"text","text":"oversized one"}]}`)
 		seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID2, 2, "user.message", `{"type":"user.message","content":[{"type":"text","text":"oversized two"}]}`)
-		sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, inputID, "rejection", `["`+eventID1+`","`+eventID2+`"]`, "accepted", bindingID, podUID, 1, 2)
+		sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, inputID, "rejection", `["`+eventID1+`","`+eventID2+`"]`, "accepted", bindingID, runtimeID, 1, 2)
 		request := &bridgev1.CommitInputsRequest{
-			Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID), RuntimeInputId: inputID,
+			Scope: sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID), RuntimeInputId: inputID,
 		}
 		response, err := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime)).CommitInputs(context.Background(), request)
 		if err != nil {
@@ -895,12 +895,12 @@ func TestAdmitAgentMailDeliveryRejectsApprovalReviewerTarget(t *testing.T) {
 		sourceID   = "thr_bridge_completion_reviewer_receipt_source"
 		reviewerID = "thr_bridge_completion_reviewer_receipt_target"
 		bindingID  = "bind_bridge_completion_reviewer_receipt"
-		podUID     = "pod_bridge_completion_reviewer_receipt"
+		runtimeID  = "runtime_bridge_completion_reviewer_receipt"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainID, sourceID)
 	sessionfixture.SeedBridgeAPIInternalReviewerThread(t, admin, "default", sessionID, mainID, reviewerID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	client := dbconnect.NewClientForTesting(runtime)
 	err := client.WithWorkspaceTx(context.Background(), "default", "test.reject_reviewer_agent_mail", func(tx *dbconnect.Tx) error {
 		binding, err := runtimecontrol.ReadRuntimeBindingForDeliveryTx(context.Background(), tx, "default", sessionID)
@@ -910,7 +910,7 @@ func TestAdmitAgentMailDeliveryRejectsApprovalReviewerTarget(t *testing.T) {
 		_, err = runtimecontrol.AdmitAgentMailDeliveryTx(
 			context.Background(),
 			tx,
-			sessionfixture.BridgeAPIScope(sessionID, reviewerID, bindingID, 1, podUID),
+			sessionfixture.BridgeAPIScope(sessionID, reviewerID, bindingID, 1, runtimeID),
 			runtimecontrol.StoredAgentMailEnvelope{
 				DeliveryID:        "delivery_reviewer_rejected",
 				SourceThreadID:    sourceID,

@@ -102,7 +102,7 @@ func (f *hubFixture) openSlow(rate, stopAfter int64) (*enginetest.CLI, *testStre
 
 // issueBacklog issues edits tool.execute edits of size bytes of new content
 // on connectionID in one transaction. 16 MB in all is many times what the
-// sockets between the pod and a stopped reader hold.
+// sockets between the replica and a stopped reader hold.
 func (f *hubFixture) issueBacklog(connectionID string, edits, size int) []string {
 	f.t.Helper()
 	payload := protocol.ExecutePayload{
@@ -134,14 +134,14 @@ func (f *hubFixture) issueBacklog(connectionID string, edits, size int) []string
 	return messageIDs
 }
 
-// streamClosedAt waits until pod holds no stream and returns when it saw
+// streamClosedAt waits until replica holds no stream and returns when it saw
 // that.
-func (f *hubFixture) streamClosedAt(pod *hubPod, within time.Duration) time.Time {
+func (f *hubFixture) streamClosedAt(replica *hubReplica, within time.Duration) time.Time {
 	f.t.Helper()
 	deadline := time.Now().Add(within)
-	for metricValue(f.t, pod.metrics, "computerhub_open_streams", "") != 0 {
+	for metricValue(f.t, replica.metrics, "computerhub_open_streams", "") != 0 {
 		if time.Now().After(deadline) {
-			f.t.Fatalf("the pod still holds its stream after %v", within)
+			f.t.Fatalf("the replica still holds its stream after %v", within)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -150,8 +150,8 @@ func (f *hubFixture) streamClosedAt(pod *hubPod, within time.Duration) time.Time
 
 func TestStreamWritesWaitForSlowReadersButNotForStoppedOnes(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
-	a := f.pods[hubTestPod]
-	b := f.addPod(secondPod)
+	a := f.replicas[hubTestReplica]
+	b := f.addReplica(secondReplica)
 	const rate = 1 << 20
 
 	t.Run("a backlog read slowly for more than 10 seconds arrives whole on one stream", func(t *testing.T) {
@@ -175,7 +175,7 @@ func TestStreamWritesWaitForSlowReadersButNotForStoppedOnes(t *testing.T) {
 		backlog := f.issueBacklog(stream.connectionID, 4, 4_000_000)
 		<-body.stopped
 		last := *body.last.Load()
-		// The pod's socket takes bytes in batches as the reader frees space,
+		// The replica's socket takes bytes in batches as the reader frees space,
 		// so its last progress precedes the reader's last byte by up to the
 		// time of one batch, under a second at this rate, and follows no
 		// later than that read.
@@ -229,12 +229,12 @@ func TestStreamWritesWaitForSlowReadersButNotForStoppedOnes(t *testing.T) {
 
 func TestABacklogReadForMoreThan45SecondsKeepsItsConnection(t *testing.T) {
 	f := newHubFixture(t, 720*time.Hour)
-	a := f.pods[hubTestPod]
+	a := f.replicas[hubTestReplica]
 	cli, stream, _ := f.openSlow(320<<10, 0)
 	started := time.Now()
 	backlog := f.issueBacklog(stream.connectionID, 16, 1_000_000)
 	// The reader takes about 49 seconds; the heartbeats due 15 and 30
-	// seconds in fall due while the pod still writes the backlog.
+	// seconds in fall due while the replica still writes the backlog.
 	for _, due := range []time.Duration{15 * time.Second, 30 * time.Second} {
 		time.AfterFunc(due, func() { a.clock.Advance(HeartbeatInterval) })
 	}

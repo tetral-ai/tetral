@@ -193,16 +193,16 @@ func newMachineTools(t testing.TB, options ...machineToolsOption) *machineTools 
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, pod := range []string{"computer-hub-0", "computer-hub-1"} {
+	for _, replica := range []string{"computer-hub-0", "computer-hub-1"} {
 		if f.hubBinary != "" {
-			f.hubs = append(f.hubs, f.startHubProcess(pod))
+			f.hubs = append(f.hubs, f.startHubProcess(replica))
 			continue
 		}
-		f.hubs = append(f.hubs, f.startHub(hubDB, verifier, pod))
+		f.hubs = append(f.hubs, f.startHub(hubDB, verifier, replica))
 	}
 
-	runtimeID := "pod_machine_tools"
-	client := f.bridgePod(runtimeID)
+	runtimeID := "runtime_machine_tools"
+	client := f.bridgeReplica(runtimeID)
 	if f.runtime, err = enginetest.NewRuntime(client, runner, runtimeID, "process_machine_tools"); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func newMachineTools(t testing.TB, options ...machineToolsOption) *machineTools 
 	return f
 }
 
-func (f *machineTools) bridgePod(podUID string) bridgev1.AgentRuntimeBridgeServiceClient {
+func (f *machineTools) bridgeReplica(runtimeID string) bridgev1.AgentRuntimeBridgeServiceClient {
 	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(f.bridgeDB)
 	store.RuntimeBindingTokenHMACKey = []byte("test-only-machine-tool-token-key")
 	if f.sessionIdle > 0 {
@@ -223,18 +223,18 @@ func (f *machineTools) bridgePod(podUID string) bridgev1.AgentRuntimeBridgeServi
 		store.ProviderRescheduleBudget, store.CompactionRescheduleBudget = f.budgets[0], f.budgets[1]
 	}
 	go func() { _ = store.RunExecutionResultListener(f.ctx) }()
-	return startMachineToolBridge(f.t, store, podUID)
+	return startMachineToolBridge(f.t, store, runtimeID)
 }
 
-func (f *machineTools) startHub(database *dbconnect.Client, verifier *auth.InternalPrincipalVerifier, pod string) string {
+func (f *machineTools) startHub(database *dbconnect.Client, verifier *auth.InternalPrincipalVerifier, replica string) string {
 	events := computerhub.NewInstanceEvents(database, computerhub.DefaultCLIVersion, nil)
 	requests := computerhub.NewRequestEvents(database, nil)
-	streams := computerhub.NewStreams(database, pod, computerhub.DefaultStreamMaxAge, f.streamClock, nil, nil)
+	streams := computerhub.NewStreams(database, replica, computerhub.DefaultStreamMaxAge, f.streamClock, nil, nil)
 	drives, err := drive.NewService(database, largeBlobSink{f.blobs, &f.droppedBlobs}, "")
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	uploads, err := drive.NewUploadBudget(database, f.uploadBudget, workload.NewRegistry(pod))
+	uploads, err := drive.NewUploadBudget(database, f.uploadBudget, workload.NewRegistry(replica))
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func (f *machineTools) startHub(database *dbconnect.Client, verifier *auth.Inter
 	return server.URL
 }
 
-func startMachineToolBridge(t testing.TB, store agentruntimebridge.BridgeAPIStore, podUID string) bridgev1.AgentRuntimeBridgeServiceClient {
+func startMachineToolBridge(t testing.TB, store agentruntimebridge.BridgeAPIStore, runtimeID string) bridgev1.AgentRuntimeBridgeServiceClient {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -271,7 +271,7 @@ func startMachineToolBridge(t testing.TB, store agentruntimebridge.BridgeAPIStor
 	server, err := internalgrpc.NewServer(internalgrpc.Config{
 		ServiceName:      agentruntimebridge.ServiceNameBridgeAPI,
 		Listener:         listener,
-		Authenticator:    machineToolIdentity{podUID: podUID},
+		Authenticator:    machineToolIdentity{runtimeID: runtimeID},
 		MethodAuthorizer: agentruntimebridge.BridgeAPIMethodAuthorizer,
 		Register:         func(s *grpc.Server) { agentruntimebridge.RegisterBridgeAPI(s, store) },
 		ServerOptions:    []grpc.ServerOption{grpc.MaxRecvMsgSize(sessionrpc.MaxBridgeAPIGRPCMessageBytes), grpc.MaxSendMsgSize(sessionrpc.MaxBridgeAPIGRPCMessageBytes)},
@@ -293,13 +293,13 @@ func startMachineToolBridge(t testing.TB, store agentruntimebridge.BridgeAPIStor
 	return bridgev1.NewAgentRuntimeBridgeServiceClient(conn)
 }
 
-type machineToolIdentity struct{ podUID string }
+type machineToolIdentity struct{ runtimeID string }
 
 func (a machineToolIdentity) Authenticate(_ context.Context, token string) (internalgrpcauth.Identity, error) {
 	if token != machineToolRuntimeToken {
 		return internalgrpcauth.Identity{}, status.Error(codes.Unauthenticated, "unknown token")
 	}
-	return internalgrpcauth.Identity{Role: roletoken.RoleRuntime, RuntimeID: a.podUID}, nil
+	return internalgrpcauth.Identity{Role: roletoken.RoleRuntime, RuntimeID: a.runtimeID}, nil
 }
 
 type toolSession struct {
@@ -1114,10 +1114,10 @@ func (s *toolSession) takeConfigAfter(before int64) {
 	if generation == before {
 		return
 	}
-	runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
-	s.f.deliverThrough(s.id, queue.FormatRuntimeConfigUpdateDedupeKey(s.f.ws, s.id, strconv.FormatInt(generation, 10)), runtimePod)
+	runtimeSender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	s.f.deliverThrough(s.id, queue.FormatRuntimeConfigUpdateDedupeKey(s.f.ws, s.id, strconv.FormatInt(generation, 10)), runtimeSender)
 	var applied []*agentruntimev1.ApplyRuntimeConfigRequest
-	for _, request := range runtimePod.requests {
+	for _, request := range runtimeSender.requests {
 		if config, ok := request.(*agentruntimev1.ApplyRuntimeConfigRequest); ok {
 			applied = append(applied, config)
 		}
@@ -1192,14 +1192,14 @@ func (f *machineTools) bindByHead(runtime *enginetest.Runtime, sessionID, thread
 
 func (f *machineTools) bindByDelivery(runtime *enginetest.Runtime, sessionID, threadID, dedupe string) *bridgev1.RuntimeScope {
 	f.t.Helper()
-	runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
-	f.deliverThroughRuntime(runtime, sessionID, dedupe, runtimePod)
-	if len(runtimePod.requests) == 0 {
+	runtimeSender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
+	f.deliverThroughRuntime(runtime, sessionID, dedupe, runtimeSender)
+	if len(runtimeSender.requests) == 0 {
 		f.t.Fatalf("the delivery of %s sent the Runtime nothing", dedupe)
 	}
-	delivered, ok := runtimePod.requests[len(runtimePod.requests)-1].(enginetest.DeliveredCommand)
+	delivered, ok := runtimeSender.requests[len(runtimeSender.requests)-1].(enginetest.DeliveredCommand)
 	if !ok {
-		f.t.Fatalf("the delivery of %s sent %#v, which names no binding", dedupe, runtimePod.requests[len(runtimePod.requests)-1])
+		f.t.Fatalf("the delivery of %s sent %#v, which names no binding", dedupe, runtimeSender.requests[len(runtimeSender.requests)-1])
 	}
 	scope, err := runtime.Bind(f.ctx, delivered, threadID)
 	if err != nil {

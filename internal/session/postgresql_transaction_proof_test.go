@@ -161,7 +161,7 @@ func TestPostgreSQLSessionUpdateAgentToolsRejectsUnsettledRuntimeInbox(t *testin
 				inboxStatus,
 				now,
 				"bind_tools_inbox_"+inboxStatus,
-				"pod_tools_inbox_"+inboxStatus,
+				"runtime_tools_inbox_"+inboxStatus,
 			); err != nil {
 				t.Fatalf("seed %s runtime inbox: %v", inboxStatus, err)
 			}

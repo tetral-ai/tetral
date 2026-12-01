@@ -45,7 +45,7 @@ fn a_record_keeps_a_scalar_value_and_writes_a_formatted_value_as_redacted() {
     ));
     {
         let _installed = telemetry.install_scoped();
-        tracing::info!(component = "pod", "process.accepting");
+        tracing::info!(component = "runtime", "process.accepting");
         tracing::info!(component = ?Nested, "process.accepting");
         tracing::info!(component = %Shown, "process.accepting");
     }
@@ -60,7 +60,7 @@ fn a_record_keeps_a_scalar_value_and_writes_a_formatted_value_as_redacted() {
         (written, leaked),
         (
             vec![
-                json!(["process.accepting", "pod"]),
+                json!(["process.accepting", "runtime"]),
                 json!(["process.accepting", "[REDACTED]"]),
                 json!(["process.accepting", "[REDACTED]"]),
             ],
@@ -82,7 +82,7 @@ fn an_exported_span_keeps_a_scalar_attribute_and_exports_a_formatted_one_as_reda
         let (telemetry, _lines) = recording(options);
         {
             let _installed = telemetry.install_scoped();
-            drop(tracing::info_span!("scalar", component = "pod"));
+            drop(tracing::info_span!("scalar", component = "runtime"));
             drop(tracing::info_span!("structured", component = ?Nested));
         }
         telemetry.shutdown(BUDGET);
@@ -97,7 +97,7 @@ fn an_exported_span_keeps_a_scalar_attribute_and_exports_a_formatted_one_as_reda
         assert_eq!(
             exported,
             vec![
-                ("scalar".to_owned(), Some("pod".to_owned())),
+                ("scalar".to_owned(), Some("runtime".to_owned())),
                 ("structured".to_owned(), Some("[REDACTED]".to_owned())),
             ]
         );

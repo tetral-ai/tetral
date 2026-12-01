@@ -16,7 +16,7 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-func startSandboxProductionBoundaryBridgeClient(t *testing.T, server bridgev1.AgentRuntimeBridgeServiceServer, runtimePodUID string) (bridgev1.AgentRuntimeBridgeServiceClient, string) {
+func startSandboxProductionBoundaryBridgeClient(t *testing.T, server bridgev1.AgentRuntimeBridgeServiceServer, runtimeID string) (bridgev1.AgentRuntimeBridgeServiceClient, string) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -25,7 +25,7 @@ func startSandboxProductionBoundaryBridgeClient(t *testing.T, server bridgev1.Ag
 	grpcServer, err := internalgrpc.NewServer(internalgrpc.Config{
 		ServiceName:      "bridge-api-composition",
 		Listener:         listener,
-		Authenticator:    sandboxCompositionAuthenticator{runtimePodUID: runtimePodUID},
+		Authenticator:    sandboxCompositionAuthenticator{runtimeID: runtimeID},
 		MethodAuthorizer: BridgeAPIMethodAuthorizer,
 		Register: func(serverInstance *grpc.Server) {
 			bridgev1.RegisterAgentRuntimeBridgeServiceServer(serverInstance, server)
@@ -48,19 +48,19 @@ func startSandboxProductionBoundaryBridgeClient(t *testing.T, server bridgev1.Ag
 }
 
 type sandboxCompositionAuthenticator struct {
-	runtimePodUID string
+	runtimeID string
 }
 
 func (a sandboxCompositionAuthenticator) Authenticate(_ context.Context, token string) (internalgrpcauth.Identity, error) {
 	identity := internalgrpcauth.Identity{
 		Role:      roletoken.RoleRuntime,
-		RuntimeID: a.runtimePodUID,
+		RuntimeID: a.runtimeID,
 	}
 	switch token {
 	case "sandbox-production-runtime-token":
 		return identity, nil
-	case "sandbox-production-wrong-pod-token":
-		identity.RuntimeID = "pod_sandbox_production_wrong"
+	case "sandbox-production-wrong-runtime-token":
+		identity.RuntimeID = "runtime_sandbox_production_wrong"
 		return identity, nil
 	default:
 		return internalgrpcauth.Identity{}, status.Error(codes.Unauthenticated, "composition token rejected")

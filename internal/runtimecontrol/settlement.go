@@ -2,11 +2,7 @@ package runtimecontrol
 
 import (
 	"context"
-	"database/sql"
 	"time"
-
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
@@ -66,23 +62,4 @@ func ModelRequestEndExistsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID 
 		return "", false, err
 	}
 	return state, state != ModelRequestOpen, nil
-}
-
-func ToolResultForToolUseExistsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string, sessionThreadID string, toolUseEventType string, toolUseEventID string) (string, bool, error) {
-	if toolUseEventType != "agent.tool_use" && toolUseEventType != "agent.mcp_tool_use" {
-		return "", false, status.Error(codes.FailedPrecondition, "tool use family is invalid")
-	}
-	var resultEventID sql.NullString
-	err := tx.QueryRow(ctx,
-		`SELECT result_event_id FROM session_tool_calls
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND tool_use_event_id = $4`,
-		workspaceID, sessionID, sessionThreadID, toolUseEventID,
-	).Scan(&resultEventID)
-	if dbconnect.IsNoRows(err) || (err == nil && !resultEventID.Valid) {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	return resultEventID.String, true, nil
 }

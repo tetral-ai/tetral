@@ -14,12 +14,12 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-func TestPostgreSQLPodLossAfterRetryStartReschedulesTheRetry(t *testing.T) {
+func TestPostgreSQLRuntimeLossAfterRetryStartReschedulesTheRetry(t *testing.T) {
 	runtimeDB, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
-		sessionID   = "sesn_consumed_reschedule_pod_loss"
-		threadID    = "sthr_consumed_reschedule_pod_loss"
-		bindingID   = "bind_consumed_reschedule_pod_loss"
+		sessionID   = "sesn_consumed_reschedule_runtime_loss"
+		threadID    = "sthr_consumed_reschedule_runtime_loss"
+		bindingID   = "bind_consumed_reschedule_runtime_loss"
 		originalID  = "mreq_consumed_reschedule_original"
 		retryID     = "mreq_consumed_reschedule_retry"
 		durableTurn = "evt_consumed_reschedule_turn"
@@ -45,8 +45,8 @@ func TestPostgreSQLPodLossAfterRetryStartReschedulesTheRetry(t *testing.T) {
 		t.Fatalf("commit original reschedule: response=%#v err=%v", ended, err)
 	}
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_consumed_reschedule_retry_start", retryID, runtimecontrol.RequestKindAgentProviderRequest, 0)
-	if _, err := runRuntimePodLostRepairTransaction(context.Background(), runtimeDB, sessionID, binding, acceptedAt.Add(2*time.Second)); err != nil {
-		t.Fatalf("repair pod loss after retry start: %v", err)
+	if _, err := runRuntimeLostRepairTransaction(context.Background(), runtimeDB, sessionID, binding, acceptedAt.Add(2*time.Second)); err != nil {
+		t.Fatalf("repair runtime loss after retry start: %v", err)
 	}
 	var sessionStatus, threadStatus, runtimeStatus string
 	var providerAttempts int64
@@ -62,7 +62,7 @@ func TestPostgreSQLPodLossAfterRetryStartReschedulesTheRetry(t *testing.T) {
 		t.Fatalf("read the repaired retry: %v", err)
 	}
 	if sessionStatus != "rescheduling" || threadStatus != "rescheduling" || runtimeStatus != "running" || providerAttempts != 2 || retryEnds != 1 {
-		t.Fatalf("pod loss of the retry: session/thread/runtime/attempts/retry ends = %s/%s/%s/%d/%d; want the retry failed, a second attempt rescheduled and the Session running",
+		t.Fatalf("runtime loss of the retry: session/thread/runtime/attempts/retry ends = %s/%s/%s/%d/%d; want the retry failed, a second attempt rescheduled and the Session running",
 			sessionStatus, threadStatus, runtimeStatus, providerAttempts, retryEnds)
 	}
 	var bindings int

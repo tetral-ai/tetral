@@ -29,7 +29,7 @@ func (s *rowsSession) runnerWithRescheduleBudget(budget string) (*jobrunner.Post
 	if err != nil || cfg.ProviderRescheduleBudget != 1 {
 		s.t.Fatalf("Job Runner's config with the budget %s = %+v, %v", budget, cfg.ProviderRescheduleBudget, err)
 	}
-	seedFixtureRuntimeProcess(s.t, dbconnect.NewClientForTesting(s.admin), "pod_next")
+	seedFixtureRuntimeProcess(s.t, dbconnect.NewClientForTesting(s.admin), "runtime_next")
 	store := jobrunner.NewJobRunnerRuntimeDeliveryStore(dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(s.t, s.workloads, nil)), nil, cfg)
 	return store, cfg.Authority()
 }
@@ -77,7 +77,7 @@ func (s *rowsSession) failWithRetry(threadID string) {
 	}
 }
 
-func TestThePodLossRepairRecoversEachThreadWithOwedWork(t *testing.T) {
+func TestTheRuntimeLossRepairRecoversEachThreadWithOwedWork(t *testing.T) {
 	for _, spent := range []bool{false, true} {
 		t.Run(fmt.Sprintf("budget spent=%t", spent), func(t *testing.T) {
 			s := newRowsSession(t)
@@ -86,7 +86,7 @@ func TestThePodLossRepairRecoversEachThreadWithOwedWork(t *testing.T) {
 			repair := func() {
 				t.Helper()
 				s.runner, s.ctx = runner, runtimecontrol.ContextWithAuthority(fixtureCtx, authority)
-				s.repairThePod()
+				s.repairTheRuntime()
 				s.runner, s.ctx = fixture, fixtureCtx
 			}
 			s.openRun(s.mainID, "hello")
@@ -143,7 +143,7 @@ func TestThePodLossRepairRecoversEachThreadWithOwedWork(t *testing.T) {
 				return
 			}
 
-			s.startNewPod()
+			s.startNewRuntime()
 			s.deliverUnanswered(s.leaseRecovery())
 			repair()
 			jobs := s.recoveryJobs(s.mainID)

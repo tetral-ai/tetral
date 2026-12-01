@@ -15,7 +15,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-func TestPostgreSQLRuntimePodLossPreservesActiveQueueCustody(t *testing.T) {
+func TestPostgreSQLRuntimeLossPreservesActiveQueueCustody(t *testing.T) {
 	for _, test := range []struct {
 		name            string
 		inputKind       string
@@ -34,29 +34,29 @@ func TestPostgreSQLRuntimePodLossPreservesActiveQueueCustody(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 			const (
-				sessionID      = "sesn_pod_loss_queue_active"
-				threadID       = "thr_pod_loss_queue_active"
-				runtimeInputID = "rin_pod_loss_queue_active"
-				bindingID      = "bind_pod_loss_queue_active"
-				podUID         = "pod_pod_loss_queue_active"
-				jobID          = "qjob_pod_loss_active"
+				sessionID      = "sesn_runtime_loss_queue_active"
+				threadID       = "thr_runtime_loss_queue_active"
+				runtimeInputID = "rin_runtime_loss_queue_active"
+				bindingID      = "bind_runtime_loss_queue_active"
+				runtimeID      = "runtime_loss_queue_active"
+				jobID          = "qjob_runtime_loss_active"
 			)
 			now := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 			eventType := "user.message"
 			if test.inputKind == "interrupt_control" {
 				eventType = "user.interrupt"
 			}
-			seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "evt_pod_loss_queue_active", 1, eventType, `{"type":"`+eventType+`"}`)
-			sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, test.inputKind, `["evt_pod_loss_queue_active"]`, test.inboxStatus, bindingID, podUID, 1, 1)
+			seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "evt_runtime_loss_queue_active", 1, eventType, `{"type":"`+eventType+`"}`)
+			sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, test.inputKind, `["evt_runtime_loss_queue_active"]`, test.inboxStatus, bindingID, runtimeID, 1, 1)
 
 			queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 			request, err := runtimecontrol.RuntimeInputEnqueueRequest("default", sessionID, runtimecontrol.AcceptedRuntimeInput{
 				SessionThreadID: threadID,
 				RuntimeInputID:  runtimeInputID,
 				InputKind:       test.inputKind,
-				EventIDsJSON:    `["evt_pod_loss_queue_active"]`,
+				EventIDsJSON:    `["evt_runtime_loss_queue_active"]`,
 				SequenceFrom:    sql.NullInt64{Int64: 1, Valid: true},
 				SequenceTo:      sql.NullInt64{Int64: 1, Valid: true},
 			}, now)
@@ -87,7 +87,7 @@ func TestPostgreSQLRuntimePodLossPreservesActiveQueueCustody(t *testing.T) {
 				}
 			}
 
-			handedOff := handOffLostRuntimeInputsForTest(t, runtime, sessionID, bindingID, podUID, now.Add(2*time.Second))
+			handedOff := handOffLostRuntimeInputsForTest(t, runtime, sessionID, bindingID, runtimeID, now.Add(2*time.Second))
 			if handedOff != test.wantHandedOff {
 				t.Fatalf("handed off inputs = %d; want %d", handedOff, test.wantHandedOff)
 			}
@@ -126,7 +126,7 @@ func TestPostgreSQLRuntimePodLossPreservesActiveQueueCustody(t *testing.T) {
 				}
 			}
 			if test.name == "accepted leased" {
-				staleAttempt := retryableExhaustionResultForBinding(bindingID, 1, podUID)
+				staleAttempt := retryableExhaustionResultForBinding(bindingID, 1, runtimeID)
 				deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime))
 				if finalized, err := deliveryStore.FinalizeRuntimeDelivery(context.Background(), leasedRuntimeJob, staleAttempt); err != nil || finalized.Status != RuntimeDeliveryAuthorityLost {
 					t.Fatalf("stale finalization = %+v, %v; want its authority lost", finalized, err)
@@ -150,14 +150,14 @@ func TestPostgreSQLRuntimePodLossPreservesActiveQueueCustody(t *testing.T) {
 			if jobCount != 1 {
 				t.Fatalf("Queue lineage jobs = %d; want original job only", jobCount)
 			}
-			if second := handOffLostRuntimeInputsForTest(t, runtime, sessionID, bindingID, podUID, now.Add(3*time.Second)); second != 0 {
+			if second := handOffLostRuntimeInputsForTest(t, runtime, sessionID, bindingID, runtimeID, now.Add(3*time.Second)); second != 0 {
 				t.Fatalf("repeated handoff = %d; want idempotent zero", second)
 			}
 		})
 	}
 }
 
-func TestPostgreSQLRuntimePodLossLeavesExhaustedInterruptForCurrentLeaseTerminalization(t *testing.T) {
+func TestPostgreSQLRuntimeLossLeavesExhaustedInterruptForCurrentLeaseTerminalization(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
 		sessionID      = "sesn_lost_interrupt_barrier"
@@ -165,15 +165,15 @@ func TestPostgreSQLRuntimePodLossLeavesExhaustedInterruptForCurrentLeaseTerminal
 		runtimeInputID = "rin_lost_interrupt_barrier"
 		eventID        = "evt_lost_interrupt_barrier"
 		oldBindingID   = "bind_lost_interrupt_old"
-		oldPodUID      = "pod_lost_interrupt_old"
+		oldRuntimeID   = "runtime_lost_interrupt_old"
 		jobID          = "qjob_lost_interrupt"
 	)
 	now := time.Date(2026, 8, 10, 12, 30, 0, 0, time.UTC)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, oldBindingID, 1, oldPodUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, oldBindingID, 1, oldRuntimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, oldBindingID, 1)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.interrupt", `{}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, "interrupt_control", `["evt_lost_interrupt_barrier"]`, "delivering", oldBindingID, oldPodUID, 1, 1)
+	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, "interrupt_control", `["evt_lost_interrupt_barrier"]`, "delivering", oldBindingID, oldRuntimeID, 1, 1)
 
 	queueStore := queue.NewPostgreSQLStoreWithRetryPolicy(dbconnect.NewClientForTesting(runtime), queue.RetryPolicy{
 		BaseDelay: time.Second, MaxDelay: time.Second, MaxAttempts: 2,
@@ -204,7 +204,7 @@ func TestPostgreSQLRuntimePodLossLeavesExhaustedInterruptForCurrentLeaseTerminal
 		t.Fatalf("retain exhausted interrupt = %t/%v", ok, err)
 	}
 
-	if handedOff := handOffLostRuntimeInputsForTest(t, runtime, sessionID, oldBindingID, oldPodUID, now.Add(5*time.Second)); handedOff != 1 {
+	if handedOff := handOffLostRuntimeInputsForTest(t, runtime, sessionID, oldBindingID, oldRuntimeID, now.Add(5*time.Second)); handedOff != 1 {
 		t.Fatalf("proven-loss handoff = %d; want 1", handedOff)
 	}
 	var inboxStatus, queueStatus string
@@ -241,25 +241,25 @@ func TestPostgreSQLRuntimePodLossLeavesExhaustedInterruptForCurrentLeaseTerminal
 	}
 }
 
-func TestPostgreSQLRuntimePodLossReplacesOnlyAcknowledgedQueueCustody(t *testing.T) {
+func TestPostgreSQLRuntimeLossReplacesOnlyAcknowledgedQueueCustody(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const (
-		sessionID      = "sesn_pod_loss_queue_acked"
-		threadID       = "thr_pod_loss_queue_acked"
-		runtimeInputID = "rin_pod_loss_queue_acked"
-		bindingID      = "bind_pod_loss_queue_acked"
-		podUID         = "pod_pod_loss_queue_acked"
-		originalJobID  = "qjob_pod_loss_acked"
+		sessionID      = "sesn_runtime_loss_queue_acked"
+		threadID       = "thr_runtime_loss_queue_acked"
+		runtimeInputID = "rin_runtime_loss_queue_acked"
+		bindingID      = "bind_runtime_loss_queue_acked"
+		runtimeID      = "runtime_loss_queue_acked"
+		originalJobID  = "qjob_runtime_loss_acked"
 	)
 	now := time.Date(2026, 8, 10, 13, 0, 0, 0, time.UTC)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, "messages", `["evt_pod_loss_queue_acked"]`, "accepted", bindingID, podUID, 1, 1)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
+	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, "messages", `["evt_runtime_loss_queue_acked"]`, "accepted", bindingID, runtimeID, 1, 1)
 
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	request, err := runtimecontrol.RuntimeInputEnqueueRequest("default", sessionID, runtimecontrol.AcceptedRuntimeInput{
 		SessionThreadID: threadID, RuntimeInputID: runtimeInputID, InputKind: "messages",
-		EventIDsJSON: `["evt_pod_loss_queue_acked"]`, SequenceFrom: sql.NullInt64{Int64: 1, Valid: true}, SequenceTo: sql.NullInt64{Int64: 1, Valid: true},
+		EventIDsJSON: `["evt_runtime_loss_queue_acked"]`, SequenceFrom: sql.NullInt64{Int64: 1, Valid: true}, SequenceTo: sql.NullInt64{Int64: 1, Valid: true},
 	}, now)
 	if err != nil {
 		t.Fatalf("build original Queue request: %v", err)
@@ -281,7 +281,7 @@ func TestPostgreSQLRuntimePodLossReplacesOnlyAcknowledgedQueueCustody(t *testing
 		t.Fatalf("ACK original Queue job = %t, %v; want true, nil", updated, err)
 	}
 
-	if handedOff := handOffLostRuntimeInputsForTest(t, runtime, sessionID, bindingID, podUID, now.Add(3*time.Second)); handedOff != 1 {
+	if handedOff := handOffLostRuntimeInputsForTest(t, runtime, sessionID, bindingID, runtimeID, now.Add(3*time.Second)); handedOff != 1 {
 		t.Fatalf("handed off inputs = %d; want 1", handedOff)
 	}
 	var replacementID, replacementStatus, inboxStatus string
@@ -301,7 +301,7 @@ func TestPostgreSQLRuntimePodLossReplacesOnlyAcknowledgedQueueCustody(t *testing
 	if replacementID == originalJobID || replacementStatus != queue.StatusPending || inboxStatus != "queued" || lineageCount != 2 {
 		t.Fatalf("replacement custody = id %q status %q inbox %q lineage %d; want new pending/queued lineage 2", replacementID, replacementStatus, inboxStatus, lineageCount)
 	}
-	if second := handOffLostRuntimeInputsForTest(t, runtime, sessionID, bindingID, podUID, now.Add(4*time.Second)); second != 0 {
+	if second := handOffLostRuntimeInputsForTest(t, runtime, sessionID, bindingID, runtimeID, now.Add(4*time.Second)); second != 0 {
 		t.Fatalf("repeated replacement handoff = %d; want zero", second)
 	}
 	if err := admin.QueryRowContext(context.Background(), `SELECT count(*) FROM queue_jobs
@@ -320,7 +320,7 @@ func TestPostgreSQLRuntimeDeliveryAcknowledgesReclaimedJobAlreadyAcceptedByLiveB
 		threadID       = "thr_reclaimed_live_binding"
 		runtimeInputID = "rin_reclaimed_live_binding"
 		bindingID      = "bind_reclaimed_live_binding"
-		podUID         = "pod_reclaimed_live_binding"
+		runtimeID      = "runtime_reclaimed_live_binding"
 		jobID          = "qjob_reclaimed_live"
 	)
 	now := time.Date(2026, 8, 10, 13, 30, 0, 0, time.UTC)
@@ -331,9 +331,9 @@ func TestPostgreSQLRuntimeDeliveryAcknowledgesReclaimedJobAlreadyAcceptedByLiveB
 		WHERE workspace_id='default' AND id=$1`, sessionID); err != nil {
 		t.Fatalf("seed MCP toolset configuration: %v", err)
 	}
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "evt_reclaimed_live_binding", 1, "user.message", `{"content":[{"type":"text","text":"accepted"}]}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, "messages", `["evt_reclaimed_live_binding"]`, "accepted", bindingID, podUID, 1, 1)
+	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, "messages", `["evt_reclaimed_live_binding"]`, "accepted", bindingID, runtimeID, 1, 1)
 
 	queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(runtime))
 	request, err := runtimecontrol.RuntimeInputEnqueueRequest("default", sessionID, runtimecontrol.AcceptedRuntimeInput{
@@ -385,7 +385,7 @@ func TestPostgreSQLRuntimeDeliveryAcknowledgesReclaimedJobAlreadyAcceptedByLiveB
 	}
 }
 
-func TestPostgreSQLRuntimePodLossRejectsADeliveringInputWithoutQueueCustodyThatNoRunTookAndHandsBackOneARunTookWithANewJob(t *testing.T) {
+func TestPostgreSQLRuntimeLossRejectsADeliveringInputWithoutQueueCustodyThatNoRunTookAndHandsBackOneARunTookWithANewJob(t *testing.T) {
 	for _, claimed := range []bool{false, true} {
 		name := "no run took the input"
 		if claimed {
@@ -394,16 +394,16 @@ func TestPostgreSQLRuntimePodLossRejectsADeliveringInputWithoutQueueCustodyThatN
 		t.Run(name, func(t *testing.T) {
 			runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 			const (
-				sessionID      = "sesn_pod_loss_queue_missing"
-				threadID       = "thr_pod_loss_queue_missing"
-				runtimeInputID = "rin_pod_loss_queue_missing"
-				bindingID      = "bind_pod_loss_queue_missing"
-				podUID         = "pod_pod_loss_queue_missing"
-				runID          = "sevt_pod_loss_queue_missing_run"
+				sessionID      = "sesn_runtime_loss_queue_missing"
+				threadID       = "thr_runtime_loss_queue_missing"
+				runtimeInputID = "rin_runtime_loss_queue_missing"
+				bindingID      = "bind_runtime_loss_queue_missing"
+				runtimeID      = "runtime_loss_queue_missing"
+				runID          = "sevt_runtime_loss_queue_missing_run"
 			)
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-			sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, "messages", `["evt_pod_loss_queue_missing"]`, "delivering", bindingID, podUID, 1, 1)
+			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
+			sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, "messages", `["evt_runtime_loss_queue_missing"]`, "delivering", bindingID, runtimeID, 1, 1)
 			if claimed {
 				if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_inbox SET run_id=$2 WHERE workspace_id='default' AND runtime_input_id=$1`, runtimeInputID, runID); err != nil {
 					t.Fatal(err)
@@ -412,10 +412,10 @@ func TestPostgreSQLRuntimePodLossRejectsADeliveringInputWithoutQueueCustodyThatN
 
 			client := dbconnect.NewClientForTesting(runtime)
 			handedOff := 0
-			err := client.WithWorkspaceTx(context.Background(), "default", "test.runtime_pod_loss_missing_queue_custody", func(tx *dbconnect.Tx) error {
+			err := client.WithWorkspaceTx(context.Background(), "default", "test.runtime_loss_missing_queue_custody", func(tx *dbconnect.Tx) error {
 				var err error
 				handedOff, err = runtimecontrol.HandBackRuntimeInputsTx(context.Background(), tx, "default", sessionID,
-					runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, RuntimeID: podUID},
+					runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, RuntimeID: runtimeID},
 					time.Date(2026, 8, 10, 14, 0, 0, 0, time.UTC))
 				return err
 			})
@@ -446,14 +446,14 @@ func TestPostgreSQLRuntimePodLossRejectsADeliveringInputWithoutQueueCustodyThatN
 	}
 }
 
-func handOffLostRuntimeInputsForTest(t *testing.T, runtime *sql.DB, sessionID string, bindingID string, podUID string, now time.Time) int {
+func handOffLostRuntimeInputsForTest(t *testing.T, runtime *sql.DB, sessionID string, bindingID string, runtimeID string, now time.Time) int {
 	t.Helper()
 	client := dbconnect.NewClientForTesting(runtime)
 	handedOff := 0
-	if err := client.WithWorkspaceTx(context.Background(), "default", "test.runtime_pod_loss_queue_custody", func(tx *dbconnect.Tx) error {
+	if err := client.WithWorkspaceTx(context.Background(), "default", "test.runtime_loss_queue_custody", func(tx *dbconnect.Tx) error {
 		var err error
 		handedOff, err = runtimecontrol.HandBackRuntimeInputsTx(context.Background(), tx, "default", sessionID,
-			runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, RuntimeID: podUID}, now)
+			runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, RuntimeID: runtimeID}, now)
 		return err
 	}); err != nil {
 		t.Fatalf("hand off lost Runtime inputs: %v", err)

@@ -71,10 +71,10 @@ func TestPostgreSQLSessionDeleteRevokesPausedRuntimeWorkerBeforeDurableEffects(t
 		inputID   = "rin_delete_paused_worker"
 		eventID   = "evt_delete_paused_worker"
 		bindingID = "bind_delete_paused_worker"
-		podUID    = "pod_delete_paused_worker"
+		runtimeID = "runtime_delete_paused_worker"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE sessions SET status='idle' WHERE workspace_id='default' AND id=$1`, sessionID); err != nil {
 		t.Fatalf("mark paused-worker Session idle: %v", err)

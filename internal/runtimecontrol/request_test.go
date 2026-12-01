@@ -7,9 +7,9 @@ import (
 )
 
 func TestScopeForThreadPreservesIndependentProcessCustody(t *testing.T) {
-	parent := &bridgev1.RuntimeScope{WorkspaceId: "workspace", SessionId: "session", SessionThreadId: "parent", Binding: &bridgev1.RuntimeBindingRef{BindingId: "binding", BindingGeneration: 9, TargetRuntimeId: "pod", RuntimeProcessId: "boot"}}
+	parent := &bridgev1.RuntimeScope{WorkspaceId: "workspace", SessionId: "session", SessionThreadId: "parent", Binding: &bridgev1.RuntimeBindingRef{BindingId: "binding", BindingGeneration: 9, TargetRuntimeId: "runtime", RuntimeProcessId: "boot"}}
 	child := ScopeForThread(parent, "reviewer")
-	if child.WorkspaceId != parent.WorkspaceId || child.SessionId != parent.SessionId || child.SessionThreadId != "reviewer" || child.Binding.BindingId != "binding" || child.Binding.BindingGeneration != 9 || child.Binding.TargetRuntimeId != "pod" || child.Binding.RuntimeProcessId != "boot" {
+	if child.WorkspaceId != parent.WorkspaceId || child.SessionId != parent.SessionId || child.SessionThreadId != "reviewer" || child.Binding.BindingId != "binding" || child.Binding.BindingGeneration != 9 || child.Binding.TargetRuntimeId != "runtime" || child.Binding.RuntimeProcessId != "boot" {
 		t.Fatalf("child lost custody: %v", child)
 	}
 

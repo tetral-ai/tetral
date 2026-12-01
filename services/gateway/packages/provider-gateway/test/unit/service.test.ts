@@ -31,7 +31,7 @@ import type { GatewayCredentialStore, PlatformCredentialPool } from "../../src/p
 import type { PreviewRequestProducer } from "../../src/providers/preview-publisher.js";
 import type { EncryptedPlatformProviderKeyRow, PlatformHostedProviderId, PlatformKeySelectionOptions, ProviderFailureClassification } from "../../src/providers/pool.js";
 
-const RuntimeId = "pod_uid_gateway_service";
+const RuntimeId = "runtime_gateway_service";
 const BindingTokenKey = "gateway-runtime-binding-token-test-key-32";
 const CredentialMasterKeyHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const approvalReviewerOutputSchemaJson = await readFile(
@@ -1793,7 +1793,7 @@ describe("ProviderGatewayServiceShell", () => {
     expect(recovered.map((event) => event.type)).toEqual([ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH]);
   });
 
-  test("rejects runtime binding tokens that do not match request fields and caller pod UID", async () => {
+  test("rejects runtime binding tokens that do not match request fields and caller runtime UID", async () => {
     const request = validProviderRequest();
     const service = createService(
       new RecordingAuthenticator(),
@@ -1810,7 +1810,7 @@ describe("ProviderGatewayServiceShell", () => {
     }, metadata())), status.PERMISSION_DENIED);
     await expectGrpcCode(collectEvents(service.streamProviderRequest({
       ...request,
-      runtimeBindingToken: signedRuntimeBindingToken(request, "pod_uid_other"),
+      runtimeBindingToken: signedRuntimeBindingToken(request, "runtime_other"),
     }, metadata())), status.PERMISSION_DENIED);
     await expectGrpcCode(collectEvents(service.streamProviderRequest({
       ...request,

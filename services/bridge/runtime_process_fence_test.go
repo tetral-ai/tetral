@@ -47,12 +47,12 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 		sessionID = "sesn_retired_fence"
 		threadID  = "thr_retired_fence"
 		bindingID = "bind_retired_fence"
-		podUID    = "pod_retired_fence"
+		runtimeID = "runtime_retired_fence"
 		request   = "mreq_retired_fence"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	running, err := store.WriteEvent(ctx, closeoutWriteEventRequest(scope, "rwrite_retired_fence_running"))
 	if err != nil || running.GetCommitted() == nil {
 		t.Fatalf("open the durable turn = %v/%v", running, err)
@@ -60,7 +60,7 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_retired_fence_start", request, "agent_provider_request", 0)
 	const closingChild = "thr_retired_fence_child"
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, threadID, closingChild)
-	closeControl := awaitDriveSyncChildClose(t, driveSyncChild{ctx: ctx, runtime: runtime, admin: admin, sessionID: sessionID, mainID: threadID, childID: closingChild, bindingID: bindingID, podUID: podUID, store: store})
+	closeControl := awaitDriveSyncChildClose(t, driveSyncChild{ctx: ctx, runtime: runtime, admin: admin, sessionID: sessionID, mainID: threadID, childID: closingChild, bindingID: bindingID, runtimeID: runtimeID, store: store})
 	declare := func(callID string, declaration *bridgev1.RuntimeToolDeclaration) string {
 		t.Helper()
 		response, err := store.WriteEvent(ctx, &bridgev1.WriteEventRequest{Scope: scope, RuntimeWriteId: "rwrite_" + callID, ModelRequestId: request, ToolDeclaration: declaration})
@@ -105,9 +105,9 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 		held, err := store.ClaimMcpToolResult(ctx, &bridgev1.ClaimMcpToolResultRequest{Scope: scope, ToolUseEventId: tool, ClaimId: claim})
 		must("hold the MCP claim "+claim, held.GetAcquired() != nil, held, err)
 	}
-	idleScope := sessionfixture.BridgeAPIScope("sesn_retired_fence_idle", "thr_retired_fence_idle", "bind_retired_fence_idle", 1, podUID)
+	idleScope := sessionfixture.BridgeAPIScope("sesn_retired_fence_idle", "thr_retired_fence_idle", "bind_retired_fence_idle", 1, runtimeID)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", idleScope.SessionId, idleScope.SessionThreadId)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", idleScope.SessionId, idleScope.Binding.BindingId, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", idleScope.SessionId, idleScope.Binding.BindingId, 1, runtimeID)
 	seedBridgeAPIOpenDurableTurn(t, admin, idleScope, "evt_retired_fence_idle_turn")
 	const task = "task_retired_fence"
 	stdinTool := "evt_retired_fence_stdin"
@@ -117,10 +117,10 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 	seedBridgeAPIBackgroundTask(t, admin, "default", sessionID, threadID, bindingID, task, "evt_retired_fence_task_source")
 	inputSequence := sessionfixture.NextBridgeAPIEventSequenceForTest(t, admin, sessionID, threadID)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, "evt_retired_fence_input", inputSequence, "user.message", `{"content":[{"type":"text","text":"input"}]}`)
-	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, "rin_retired_fence", "messages", `["evt_retired_fence_input"]`, "accepted", bindingID, podUID, inputSequence, inputSequence)
+	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, "rin_retired_fence", "messages", `["evt_retired_fence_input"]`, "accepted", bindingID, runtimeID, inputSequence, inputSequence)
 	seedBridgeAPINotifiableBackgroundTask(t, admin, "default", sessionID, threadID, bindingID, "task_retired_fence_notify", "evt_retired_fence_notify_source")
 	settleBridgeAPIBackgroundTask(t, admin, sessionID, "task_retired_fence_notify", "expired", `{"task_id":"task_retired_fence_notify","source_tool_use_event_id":"evt_retired_fence_notify_source","status":"expired","stdout":{"text":"","truncated":false},"stderr":{"text":"","truncated":false},"exit_code":null}`)
-	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, "task_notification:task_retired_fence_notify", bindingID, podUID)
+	sessionfixture.SeedBridgeAPITaskNotificationInbox(t, admin, "default", sessionID, threadID, "task_notification:task_retired_fence_notify", bindingID, runtimeID)
 
 	continuation, err := store.inputContentContinuation(scope, nil, []string{"rin_retired_fence"})
 	if err != nil {
@@ -157,7 +157,7 @@ func TestPostgreSQLRetiredProcessIsRefusedNewWork(t *testing.T) {
 		"CommitRuntimeTermination":      &bridgev1.CommitRuntimeTerminationRequest{Scope: scope, RuntimeWriteId: running.GetCommitted().GetEventId(), Failure: &bridgev1.RuntimeFailure{Type: "runtime", Code: "runtime_invalid_sequence", Message: "Runtime operation failed.", Reason: "runtime_contract_validation"}},
 	}
 
-	identity := runtimecontrol.ProcessIdentity{RuntimeID: podUID, ID: "process_retired_fence_replacement"}
+	identity := runtimecontrol.ProcessIdentity{RuntimeID: runtimeID, ID: "process_retired_fence_replacement"}
 	replacement, err := runtimecontrol.RegisterProcess(ctx, dbconnect.NewClientForTesting(admin), identity, runtimecontrol.Registration{Address: "127.0.0.1:1", Capacity: 64})
 	if err != nil {
 		t.Fatal(err)

@@ -30,13 +30,13 @@ func TestPostgreSQLMCPErrorSettlementPreservesAnActiveClaim(t *testing.T) {
 		sessionID = "sesn_mcp_in_flight_error"
 		threadID  = "thr_mcp_in_flight_error"
 		bindingID = "bind_mcp_in_flight_error"
-		podUID    = "pod_mcp_in_flight_error"
+		runtimeID = "runtime_mcp_in_flight_error"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.RuntimeBindingTokenHMACKey = []byte("mcp-in-flight-error-signing-key")
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	toolUseEventID := writeDurableMCPToolUseForTest(t, store, scope)
 	claim, err := store.ClaimMcpToolResult(context.Background(), &bridgev1.ClaimMcpToolResultRequest{
 		Scope: scope, ToolUseEventId: toolUseEventID, ClaimId: "claim_mcp_in_flight_error",
@@ -100,9 +100,9 @@ func TestPostgreSQLMCPUncertaintySettlesWithoutResultAlias(t *testing.T) {
 		modelRequest = "mreq_mcp_uncertain_without_result_alias"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_mcp_uncertain", 1, "pod_mcp_uncertain")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_mcp_uncertain", 1, "runtime_mcp_uncertain")
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_mcp_uncertain", 1, "pod_mcp_uncertain")
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_mcp_uncertain", 1, "runtime_mcp_uncertain")
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_mcp_uncertain_start", modelRequest, "agent_provider_request", 0)
 	toolUse, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope: scope, RuntimeWriteId: "rwrite_mcp_uncertain_use", ModelRequestId: modelRequest,
@@ -133,11 +133,11 @@ func TestPostgreSQLMCPUncertaintySettlesWithoutResultAlias(t *testing.T) {
 func TestPostgreSQLBridgeAPIStoreMCPToolResultDurableReplay(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_mcp_tool", "thr_bridge_mcp_tool")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_mcp_tool", "bind_bridge_mcp_tool", 1, "pod_uid_mcp_tool")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_mcp_tool", "bind_bridge_mcp_tool", 1, "runtime_mcp_tool")
 
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC) }
-	scope := sessionfixture.BridgeAPIScope("sesn_bridge_mcp_tool", "thr_bridge_mcp_tool", "bind_bridge_mcp_tool", 1, "pod_uid_mcp_tool")
+	scope := sessionfixture.BridgeAPIScope("sesn_bridge_mcp_tool", "thr_bridge_mcp_tool", "bind_bridge_mcp_tool", 1, "runtime_mcp_tool")
 	toolUseEventID := writeDurableMCPToolUseForTest(t, store, scope)
 	claim := &bridgev1.ClaimMcpToolResultRequest{
 		Scope: scope, ToolUseEventId: toolUseEventID, ClaimId: "claim_mcp_tool",
@@ -214,7 +214,7 @@ func TestPostgreSQLBridgeAPIStoreMCPToolResultDurableReplay(t *testing.T) {
 		t.Fatalf("stored MCP result = kind %q tool %q json %q claim %q owner %+v expires %+v", toolKind, toolName, storedResult, claimStatus, claimOwner, claimExpires)
 	}
 
-	replacementIdentity := runtimecontrol.ProcessIdentity{RuntimeID: "pod_uid_mcp_tool_replacement", ID: "process_pod_uid_mcp_tool_replacement"}
+	replacementIdentity := runtimecontrol.ProcessIdentity{RuntimeID: "runtime_mcp_tool_replacement", ID: "process_runtime_uid_mcp_tool_replacement"}
 	registeredReplacement, err := runtimecontrol.RegisterProcess(context.Background(), dbconnect.NewClientForTesting(admin), replacementIdentity, runtimecontrol.Registration{Address: "127.0.0.1:1", Capacity: 64})
 	if err != nil {
 		t.Fatal(err)
@@ -226,8 +226,8 @@ func TestPostgreSQLBridgeAPIStoreMCPToolResultDurableReplay(t *testing.T) {
 		`UPDATE session_runtime_bindings
 		    SET binding_id = 'bind_bridge_mcp_tool_replacement',
 		        binding_generation = 2,
-		        runtime_id = 'pod_uid_mcp_tool_replacement',
- runtime_process_id='process_pod_uid_mcp_tool_replacement',
+		        runtime_id = 'runtime_mcp_tool_replacement',
+ runtime_process_id='process_runtime_uid_mcp_tool_replacement',
 		        updated_at = '2026-01-01T00:00:31Z'
 		  WHERE workspace_id = 'default' AND session_id = 'sesn_bridge_mcp_tool'`,
 	); err != nil {
@@ -252,7 +252,7 @@ func TestPostgreSQLBridgeAPIStoreMCPToolResultIdentityIncludesThread(t *testing.
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainID, childID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_bridge_mcp_thread_identity", 1, "pod_uid_mcp_thread_identity")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_bridge_mcp_thread_identity", 1, "runtime_mcp_thread_identity")
 
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC) }
@@ -261,7 +261,7 @@ func TestPostgreSQLBridgeAPIStoreMCPToolResultIdentityIncludesThread(t *testing.
 		childID: `{"response":{"status":1,"result_text":"child","attachments":[]},"content_items":1,"refresh_triggered":false}`,
 	}
 	for threadID, resultJSON := range results {
-		scope := sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_bridge_mcp_thread_identity", 1, "pod_uid_mcp_thread_identity")
+		scope := sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_bridge_mcp_thread_identity", 1, "runtime_mcp_thread_identity")
 		toolUseEventID := writeDurableMCPToolUseInRequestForTest(t, store, scope, "mreq_mcp_durable_claim_"+threadID)
 		claim := &bridgev1.ClaimMcpToolResultRequest{
 			Scope: scope, ToolUseEventId: toolUseEventID, ClaimId: "claim_" + threadID,
@@ -299,13 +299,13 @@ func TestPostgreSQLBridgeAPIStoreMCPToolResultIdentityIncludesThread(t *testing.
 func TestPostgreSQLBridgeAPIStoreMCPToolResultCommitsInlineMediaAsRefsOnly(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_mcp_media", "thr_bridge_mcp_media")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_mcp_media", "bind_bridge_mcp_media", 1, "pod_uid_mcp_media")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_mcp_media", "bind_bridge_mcp_media", 1, "runtime_mcp_media")
 
 	blobStore := blob.NewFakeBlobStore()
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.AttachmentBlobStore = blobStore
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC) }
-	scope := sessionfixture.BridgeAPIScope("sesn_bridge_mcp_media", "thr_bridge_mcp_media", "bind_bridge_mcp_media", 1, "pod_uid_mcp_media")
+	scope := sessionfixture.BridgeAPIScope("sesn_bridge_mcp_media", "thr_bridge_mcp_media", "bind_bridge_mcp_media", 1, "runtime_mcp_media")
 	seedBridgeAPIRequestStart(t, store, scope, "rwrite_mcp_media_start", "mreq_mcp_media", "agent_provider_request", 0)
 	toolUse, err := store.WriteEvent(context.Background(), &bridgev1.WriteEventRequest{
 		Scope:          scope,
@@ -557,10 +557,10 @@ func TestPostgreSQLMCPMediaCommitRaceCleansTheDefinitiveReplayBlob(t *testing.T)
 		sessionID = "sesn_mcp_media_commit_race"
 		threadID  = "thr_mcp_media_commit_race"
 		bindingID = "bind_mcp_media_commit_race"
-		podUID    = "pod_mcp_media_commit_race"
+		runtimeID = "runtime_mcp_media_commit_race"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	blobStore := &commitBarrierBlobStore{
 		FakeBlobStore: blob.NewFakeBlobStore(),
 		puts:          make(chan string, 2),
@@ -568,7 +568,7 @@ func TestPostgreSQLMCPMediaCommitRaceCleansTheDefinitiveReplayBlob(t *testing.T)
 	}
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.AttachmentBlobStore = blobStore
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	toolUseEventID := writeDurableMCPToolUseForTest(t, store, scope)
 	claimID := "claim_mcp_media_commit_race"
 	claimed, err := store.ClaimMcpToolResult(context.Background(), &bridgev1.ClaimMcpToolResultRequest{
@@ -649,7 +649,7 @@ func TestPostgreSQLMCPMediaCommitRaceCleansTheDefinitiveReplayBlob(t *testing.T)
 func TestPostgreSQLBridgeAPIStoreMCPToolResultPreservesBlobWhenCommitOutcomeIsUnknown(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_mcp_commit_unknown", "thr_bridge_mcp_commit_unknown")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_mcp_commit_unknown", "bind_bridge_mcp_commit_unknown", 1, "pod_uid_mcp_commit_unknown")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_mcp_commit_unknown", "bind_bridge_mcp_commit_unknown", 1, "runtime_mcp_commit_unknown")
 
 	if _, err := admin.ExecContext(context.Background(), `CREATE TABLE mcp_commit_probe (
 		attachment_ref TEXT PRIMARY KEY
@@ -673,7 +673,7 @@ func TestPostgreSQLBridgeAPIStoreMCPToolResultPreservesBlobWhenCommitOutcomeIsUn
 	blobStore := blob.NewFakeBlobStore()
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.AttachmentBlobStore = blobStore
-	scope := sessionfixture.BridgeAPIScope("sesn_bridge_mcp_commit_unknown", "thr_bridge_mcp_commit_unknown", "bind_bridge_mcp_commit_unknown", 1, "pod_uid_mcp_commit_unknown")
+	scope := sessionfixture.BridgeAPIScope("sesn_bridge_mcp_commit_unknown", "thr_bridge_mcp_commit_unknown", "bind_bridge_mcp_commit_unknown", 1, "runtime_mcp_commit_unknown")
 	toolUseEventID := writeDurableMCPToolUseForTest(t, store, scope)
 	claimID := "claim_mcp_commit_unknown"
 	claimed, err := store.ClaimMcpToolResult(context.Background(), &bridgev1.ClaimMcpToolResultRequest{
@@ -714,7 +714,7 @@ func TestPostgreSQLBridgeAPIStoreMCPToolResultPreservesBlobWhenCommitOutcomeIsUn
 func TestPostgreSQLBridgeAPIStoreMCPToolResultConcurrentClaimLease(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_mcp_claim_race", "thr_bridge_mcp_claim_race")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_mcp_claim_race", "bind_bridge_mcp_claim_race", 1, "pod_uid_mcp_claim_race")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_mcp_claim_race", "bind_bridge_mcp_claim_race", 1, "runtime_mcp_claim_race")
 
 	base := time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC)
 	newStore := func() *PostgreSQLBridgeAPIStore {
@@ -722,7 +722,7 @@ func TestPostgreSQLBridgeAPIStoreMCPToolResultConcurrentClaimLease(t *testing.T)
 		store.Clock = func() time.Time { return base }
 		return store
 	}
-	scope := sessionfixture.BridgeAPIScope("sesn_bridge_mcp_claim_race", "thr_bridge_mcp_claim_race", "bind_bridge_mcp_claim_race", 1, "pod_uid_mcp_claim_race")
+	scope := sessionfixture.BridgeAPIScope("sesn_bridge_mcp_claim_race", "thr_bridge_mcp_claim_race", "bind_bridge_mcp_claim_race", 1, "runtime_mcp_claim_race")
 	toolUseEventID := writeDurableMCPToolUseForTest(t, newStore(), scope)
 	claim := func(claimID string) *bridgev1.ClaimMcpToolResultRequest {
 		return &bridgev1.ClaimMcpToolResultRequest{Scope: scope, ToolUseEventId: toolUseEventID, ClaimId: claimID}
@@ -805,7 +805,7 @@ func TestPostgreSQLBridgeAPIStoreMCPClaimEnforcesDurablePermissionHandoff(t *tes
 			modelRequestID := "mreq_mcp_permission_" + suffix
 			modelToolCallID := "call_mcp_permission_" + suffix
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_mcp_permission_"+suffix, 1, "pod_mcp_permission_"+suffix)
+			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_mcp_permission_"+suffix, 1, "runtime_mcp_permission_"+suffix)
 			seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, toolUseID, 1, "agent.mcp_tool_use",
 				`{"name":"github_search","mcp_server_name":"github","input":{"query":"tetral"},"evaluated_permission":"`+testCase.evaluatedPermission+`"}`)
 			if _, err := admin.ExecContext(context.Background(),
@@ -834,7 +834,7 @@ func TestPostgreSQLBridgeAPIStoreMCPClaimEnforcesDurablePermissionHandoff(t *tes
 
 			store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 			claimed, err := store.ClaimMcpToolResult(context.Background(), &bridgev1.ClaimMcpToolResultRequest{
-				Scope:          sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_mcp_permission_"+suffix, 1, "pod_mcp_permission_"+suffix),
+				Scope:          sessionfixture.BridgeAPIScope(sessionID, threadID, "bind_mcp_permission_"+suffix, 1, "runtime_mcp_permission_"+suffix),
 				ToolUseEventId: toolUseID,
 				ClaimId:        "claim_mcp_permission_" + suffix,
 			})
@@ -861,12 +861,12 @@ func TestPostgreSQLBridgeAPIStoreMCPClaimEnforcesDurablePermissionHandoff(t *tes
 func TestPostgreSQLBridgeAPIStoreMCPToolResultClaimLease(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_bridge_mcp_lease", "thr_bridge_mcp_lease")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_mcp_lease", "bind_bridge_mcp_lease", 1, "pod_uid_mcp_lease")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_bridge_mcp_lease", "bind_bridge_mcp_lease", 1, "runtime_mcp_lease")
 
 	base := time.Date(2026, 1, 1, 0, 0, 30, 0, time.UTC)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	store.Clock = func() time.Time { return base }
-	scope := sessionfixture.BridgeAPIScope("sesn_bridge_mcp_lease", "thr_bridge_mcp_lease", "bind_bridge_mcp_lease", 1, "pod_uid_mcp_lease")
+	scope := sessionfixture.BridgeAPIScope("sesn_bridge_mcp_lease", "thr_bridge_mcp_lease", "bind_bridge_mcp_lease", 1, "runtime_mcp_lease")
 	toolUseEventID := writeDurableMCPToolUseForTest(t, store, scope)
 	firstClaim := &bridgev1.ClaimMcpToolResultRequest{
 		Scope: scope, ToolUseEventId: toolUseEventID, ClaimId: "claim_mcp_lease_first",
@@ -918,14 +918,14 @@ func TestPostgreSQLBridgeAPIStoreExpiredMCPClaimTakeoverRevalidatesRoute(t *test
 		sessionID = "sesn_mcp_takeover_route"
 		threadID  = "thr_mcp_takeover_route"
 		bindingID = "bind_mcp_takeover_route"
-		podUID    = "pod_mcp_takeover_route"
+		runtimeID = "runtime_mcp_takeover_route"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	store.Clock = func() time.Time { return now }
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	toolUseEventID := writeDurableMCPToolUseForTest(t, store, scope)
 
 	firstClaim := &bridgev1.ClaimMcpToolResultRequest{
@@ -967,12 +967,12 @@ func TestPostgreSQLBridgeAPIStoreMCPOperationsReturnTypedStaleCustody(t *testing
 		sessionID = "sesn_mcp_typed_stale"
 		threadID  = "thr_mcp_typed_stale"
 		bindingID = "bind_mcp_typed_stale"
-		podUID    = "pod_mcp_typed_stale"
+		runtimeID = "runtime_mcp_typed_stale"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	stale := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 2, podUID)
+	stale := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 2, runtimeID)
 
 	claimed, err := store.ClaimMcpToolResult(context.Background(), &bridgev1.ClaimMcpToolResultRequest{Scope: stale, ToolUseEventId: "evt_mcp", ClaimId: "claim_stale"})
 	if err != nil || claimed.GetStale() == nil {
@@ -992,14 +992,14 @@ func TestPostgreSQLBridgeAPIStoreMCPClaimUsesDurableToolFactsAndFencesTakeover(t
 		sessionID = "sesn_mcp_durable_claim"
 		threadID  = "thr_mcp_durable_claim"
 		bindingID = "bind_mcp_durable_claim"
-		podUID    = "pod_mcp_durable_claim"
+		runtimeID = "runtime_mcp_durable_claim"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	store.Clock = func() time.Time { return now }
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	toolUseEventID := writeDurableMCPToolUseForTest(t, store, scope)
 
 	firstClaim := &bridgev1.ClaimMcpToolResultRequest{
@@ -1081,12 +1081,12 @@ func TestPostgreSQLBridgeAPIStoreMCPRelinquishReleasesOnlyExactClaimAndReplays(t
 		sessionID = "sesn_mcp_relinquish"
 		threadID  = "thr_mcp_relinquish"
 		bindingID = "bind_mcp_relinquish"
-		podUID    = "pod_mcp_relinquish"
+		runtimeID = "runtime_mcp_relinquish"
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
-	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
+	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, runtimeID)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID)
+	scope := sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, runtimeID)
 	toolUseEventID := writeDurableMCPToolUseForTest(t, store, scope)
 
 	firstClaim := &bridgev1.ClaimMcpToolResultRequest{Scope: scope, ToolUseEventId: toolUseEventID, ClaimId: "claim_relinquish_first"}
@@ -1153,9 +1153,9 @@ func TestPostgreSQLBridgeAPIStoreMCPRelinquishReleasesOnlyExactClaimAndReplays(t
 func TestPostgreSQLBridgeAPIStoreMCPClaimRejectsNonAuthoritativeTarget(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "sesn_mcp_target", "thr_mcp_target")
-	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_mcp_target", "bind_mcp_target", 1, "pod_mcp_target")
+	seedBridgeAPIRuntimeBinding(t, admin, "default", "sesn_mcp_target", "bind_mcp_target", 1, "runtime_mcp_target")
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
-	scope := sessionfixture.BridgeAPIScope("sesn_mcp_target", "thr_mcp_target", "bind_mcp_target", 1, "pod_mcp_target")
+	scope := sessionfixture.BridgeAPIScope("sesn_mcp_target", "thr_mcp_target", "bind_mcp_target", 1, "runtime_mcp_target")
 	if _, err := store.ClaimMcpToolResult(context.Background(), &bridgev1.ClaimMcpToolResultRequest{
 		Scope: scope, ToolUseEventId: "evt_missing_mcp_target", ClaimId: "claim_missing_mcp_target",
 	}); status.Code(err) != codes.FailedPrecondition {

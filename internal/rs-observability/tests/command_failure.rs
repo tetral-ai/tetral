@@ -13,7 +13,7 @@ const EMPTY_TABLE: &str =
     r#"{"service": "command-test", "events": {}, "operations": {}, "metrics": {}, "spans": {}}"#;
 
 #[derive(Debug, thiserror::Error)]
-#[error("TETRAL_RUNTIME_POD_UID is required")]
+#[error("TETRAL_RUNTIME_ID is required")]
 struct MissingSetting;
 
 #[test]
@@ -56,7 +56,7 @@ fn a_failed_command_writes_the_typescript_librarys_record_with_its_phase_and_cau
             "error.class": "process_error",
             "error.code": "configuration",
             "error.message_safe": "workload command failed",
-            "error.message": "TETRAL_RUNTIME_POD_UID is required",
+            "error.message": "TETRAL_RUNTIME_ID is required",
             "log.type": "app",
             "service.name": "command-test",
             "deployment.environment": "local",

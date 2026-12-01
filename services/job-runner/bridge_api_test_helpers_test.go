@@ -141,9 +141,9 @@ func bridgeAcceptedMessageDeliveryPayload(t *testing.T, runtime *sql.DB, workspa
 	return payloadJSON
 }
 
-func seedBridgeAPIRuntimeBinding(t *testing.T, db *sql.DB, workspaceID string, sessionID string, bindingID string, generation int64, podUID string) {
+func seedBridgeAPIRuntimeBinding(t *testing.T, db *sql.DB, workspaceID string, sessionID string, bindingID string, generation int64, runtimeID string) {
 	t.Helper()
-	processIdentity := runtimecontrol.ProcessIdentity{RuntimeID: podUID, ID: "process_" + podUID}
+	processIdentity := runtimecontrol.ProcessIdentity{RuntimeID: runtimeID, ID: "process_" + runtimeID}
 	registered, err := runtimecontrol.RegisterProcess(context.Background(), dbconnect.NewClientForTesting(db), processIdentity, runtimecontrol.Registration{Address: "127.0.0.1:1", Capacity: 64})
 	if err != nil {
 		t.Fatalf("register fixture Runtime process: %v", err)
@@ -156,7 +156,7 @@ func seedBridgeAPIRuntimeBinding(t *testing.T, db *sql.DB, workspaceID string, s
 		`INSERT INTO session_runtime_bindings (
 			workspace_id, session_id, binding_id, binding_generation, runtime_id, runtime_process_id, bound_at, updated_at
 		) VALUES ($1, $2, $3, $4, $5, $6, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		workspaceID, sessionID, bindingID, generation, podUID, processIdentity.ID); err != nil {
+		workspaceID, sessionID, bindingID, generation, runtimeID, processIdentity.ID); err != nil {
 		t.Fatalf("seed runtime binding: %v", err)
 	}
 }

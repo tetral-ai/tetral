@@ -28,7 +28,7 @@ describe("Gateway config", () => {
       expect([config.config.roleToken, config.config.rolePublicKey]).toEqual([testRoleKeys.token("provider-gateway"), testRoleKeys.publicKey]);
       expect(config.config.databaseUrl).toBe("postgres://gateway-readonly.example/tetral");
       expect(config.config.vaultKeyHex).toBe("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
-      expect(config.config.bridgeApiGrpcAddress).toBe("bridge.tetral-system.svc.cluster.local:9090");
+      expect(config.config.bridgeApiGrpcAddress).toBe("bridge.internal.example:9090");
       expect(config.config.maxConcurrentTurns).toBe(8);
       expect(config.config.databasePool).toEqual({
         max: 10,
@@ -132,6 +132,6 @@ function validEnv(): Record<string, string> {
     TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: "gateway-runtime-binding-token-test-key-32",
     TETRAL_DATABASE_URL: "postgres://gateway-readonly.example/tetral",
     ENGINE_VAULT_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-    TETRAL_BRIDGE_API_GRPC_ADDR: "bridge.tetral-system.svc.cluster.local:9090",
+    TETRAL_BRIDGE_API_GRPC_ADDR: "bridge.internal.example:9090",
   };
 }

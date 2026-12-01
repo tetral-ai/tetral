@@ -2261,7 +2261,7 @@ func TestCancelInterruptFencedMessagesUsesCanonicalFollowerIdentity(t *testing.T
 		) VALUES ('default',$1,$2,$3,$4,'[]',$5,$5,$6,
 			CASE WHEN $6='delivering' THEN 'bind_interrupt_followers' END,
 			CASE WHEN $6='delivering' THEN 1 END,
-			CASE WHEN $6='delivering' THEN 'pod_interrupt_followers' END,$7,$7)`,
+			CASE WHEN $6='delivering' THEN 'runtime_interrupt_followers' END,$7,$7)`,
 			sessionID, threadID, follower.id, follower.inboxKind, follower.sequence, follower.status, now); err != nil {
 			t.Fatalf("seed follower Inbox %s: %v", follower.id, err)
 		}
