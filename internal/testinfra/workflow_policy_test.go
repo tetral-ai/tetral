@@ -103,20 +103,14 @@ func TestVerificationWorkflowPolicy(t *testing.T) {
 		name, file string
 		change     change
 		want       string
-		// goShards, when set, replaces the inventory's go_shards with that
-		// many shards for the edited workflow. An empty want accepts the
-		// edited workflow.
+
 		goShards int
 	}{
-		{"pull request Go shard without Helm", pullRequest, set("false", evidence("go-race", "go", "with", "needs-helm")...), "go Race does not prepare its integration host", 0},
-		{"main Go shard without Helm", main, set("false", evidence("go-race", "go", "with", "needs-helm")...), "complete integration-ready shards go_shards lists", 0},
 		{"pull request Go Race follows one more go_shard", pullRequest, oneMoreShard, "", len(committed.GoShards) + 1},
 		{"main Go Race follows one more go_shard", main, oneMoreShard, "", len(committed.GoShards) + 1},
 		{"pull request Go shard count differs from its matrix size", pullRequest, set("4", evidence("go-race", "go", "with", "shard-count")...), "go Race shard count does not match its matrix cardinality", 0},
 		{"main Go Race runs fewer shards than go_shards", main, oneShardFewer, "main Go Race does not own the", 0},
 		{"main Go shard count is not go_shards'", main, set("4", evidence("go-race", "go", "with", "shard-count")...), "main Go Race does not own the", 0},
-		{"pull request deployment without Bun", pullRequest, set("false", evidence("deployment-protocol", "deployment", "with", "needs-bun")...), "deployment verification does not install Bun", 0},
-		{"main deployment without Bun", main, set("false", "jobs", "verification", "strategy", "matrix", "include", "group=deployment", "needs_bun"), `main verification group "deployment"`, 0},
 		{"pull request Runtime without Rust", pullRequest, remove(evidence(firstJob, "runtime", "with", "needs-rust")...), "do not install the Runtime's Rust tools", 0},
 		{"pull request security without Rust", pullRequest, set("false", evidence(firstJob, "security", "with", "needs-rust")...), "do not install the Runtime's Rust tools", 0},
 		{"main Runtime without Rust", main, set("false", "jobs", "verification", "strategy", "matrix", "include", "group=runtime", "needs_rust"), `main verification group "runtime"`, 0},
@@ -125,7 +119,7 @@ func TestVerificationWorkflowPolicy(t *testing.T) {
 		{"shared job's evidence step without its run limit", pullRequest, remove(evidence(firstJob, "runtime", "with", "time-limit-minutes")...), "must set time-limit-minutes and a timeout-minutes at least 3 minutes above it", 0},
 		{"shared job's evidence step with a timeout at its run limit", pullRequest, set("9", evidence(firstJob, "runtime", "timeout-minutes")...), "must set time-limit-minutes and a timeout-minutes at least 3 minutes above it", 0},
 		{"Go Race limit without room for the integration watchdog", pullRequest, set("42", "jobs", "go-race", "timeout-minutes"), "go Race timeout-minutes must be at least the integration slice's 35-minute watchdog plus 8 minutes", 0},
-		{"shared job limit below its steps' limits", pullRequest, set("20", "jobs", "deployment-protocol", "timeout-minutes"), `job "deployment-protocol" timeout-minutes must be at least its evidence steps'`, 0},
+		{"shared job limit below its steps' limits", pullRequest, set("20", "jobs", firstJob, "timeout-minutes"), `job "` + firstJob + `" timeout-minutes must be at least its evidence steps'`, 0},
 		{"group removed from its job", pullRequest, remove(evidence(firstJob, "runtime")...), "workflow producers do not match the PR producer inventory", 0},
 		{"producers swapped between jobs", pullRequest, all(
 			set("gateway", evidence(firstJob, "security", "with", "producer")...),
@@ -140,7 +134,7 @@ func TestVerificationWorkflowPolicy(t *testing.T) {
 		{"a job's condition written as an expression", pullRequest, set("${{ needs.decide.outputs.engine == 'true' }}", "jobs", "provider-gateway", "if"), "", 0},
 		{"a job with another name", pullRequest, set("Gateway", "jobs", "provider-gateway", "name"), "", 0},
 		{"Go Race shards under a name their readers do not find", pullRequest, set("Race ${{ matrix.shard }}", "jobs", "go-race", "name"), "go Race shards are not named as their readers find them", 0},
-		{"Merge Gate does not wait for a job", pullRequest, remove("jobs", "merge-gate", "needs", "=deployment-protocol"), "merge Gate does not need every other job of the workflow", 0},
+		{"Merge Gate does not wait for a job", pullRequest, remove("jobs", "merge-gate", "needs", "=protocol"), "merge Gate does not need every other job of the workflow", 0},
 		{"Merge Gate does not wait for the deciding job", pullRequest, remove("jobs", "merge-gate", "needs", "=decide"), "merge Gate does not need every other job of the workflow", 0},
 		{"Merge Gate skipped when a job fails", pullRequest, remove("jobs", "merge-gate", "if"), "merge Gate is not unconditional", 0},
 		{"Merge Gate under another name", pullRequest, set("Gate", "jobs", "merge-gate", "name"), "merge Gate is missing or misnamed", 0},
@@ -186,14 +180,13 @@ func TestCoveragePrerequisitesIncludeProductionTransportImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, dependency := range []string{"postgresql", "minio", "nats", "bun-workspaces", "docker", "envoy", "bun-image"} {
+	for _, dependency := range []string{"postgresql", "minio", "nats", "bun-workspaces", "docker", "bun-image"} {
 		if !contains(plan.Dependencies, dependency) {
 			t.Errorf("coverage omitted %s", dependency)
 		}
 	}
 }
 
-// workflowEdit is a seeded defect: a change of one parsed file below .github.
 type workflowEdit struct {
 	file   string
 	change func(t *testing.T, workflow *workflowYAMLNode)
@@ -219,7 +212,6 @@ func appendIn(file, text string, path ...string) workflowEdit {
 	return workflowEdit{file, func(t *testing.T, workflow *workflowYAMLNode) { yamlAppend(t, workflow, text, path...) }}
 }
 
-// editedWorkflows copies the repository's .github tree and applies the edits.
 func editedWorkflows(t *testing.T, edits []workflowEdit) string {
 	t.Helper()
 	fixture := t.TempDir()
@@ -319,7 +311,7 @@ func TestGoBuildCacheWorkflowPolicy(t *testing.T) {
 	cacheStep := func(uses string) workflowEdit {
 		return appendIn(scheduled, "{uses: "+uses+"@55cc8345863c7cc4c66a329aec7e433d2d1c52a9, with: {path: x, key: y}}", "jobs", "coverage", "steps")
 	}
-	// The buf install moves in front of the step that computes the cache key.
+
 	bufFirst := workflowEdit{action, func(t *testing.T, workflow *workflowYAMLNode) {
 		steps := yamlAt(t, workflow, "runs", "steps")
 		buf := yamlAt(t, steps, "run^=go install github.com/bufbuild/buf/")
@@ -354,7 +346,6 @@ func TestGoBuildCacheWorkflowPolicy(t *testing.T) {
 		{name: "consumer keeps setup-go's cache", edit: removeIn(action, "runs", "steps", setupGo, "with", "cache"), want: "beside the Go build cache"},
 		{name: "consumer restores after buf is installed", edit: bufFirst, want: "installs buf before"},
 		{name: "pull request Go Race without the cache", edit: removeIn(pull, "jobs", "go-race", "steps", "with.group=go", "with", "go-cache"), want: `job "go-race" does not restore the Go build cache`},
-		{name: "second Go build cache restore in one job", edit: setIn(pull, "true", "jobs", "deployment-protocol", "steps", "with.group=protocol", "with", "go-cache"), want: `job "deployment-protocol" restores a Go cache again in evidence step`},
 		{name: "later evidence step restores setup-go's cache", edit: removeIn(pull, "jobs", sharedJob, "steps", "with.group=runtime", "with", "go-cache"), want: `job "` + sharedJob + `" restores a Go cache again in evidence step`},
 		{name: "main Go Race restores with write access", edit: removeIn(main, "jobs", "go-race", "cache-mode"), want: "with write access"},
 		{name: "pull request workflow may write", edit: removeIn(pull, "cache-mode"), want: "pull-request-verification.yml runs on pull requests without cache-mode read"},

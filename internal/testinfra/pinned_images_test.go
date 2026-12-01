@@ -23,7 +23,7 @@ func TestPinnedTransportImagesRunCanonicalRuntimes(t *testing.T) {
 		}
 	})
 	for _, tc := range []struct{ name, executable string }{
-		{"envoy", "/usr/local/bin/envoy"}, {"bun-image", "/usr/local/bin/bun"},
+		{"bun-image", "/usr/local/bin/bun"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := manager.preparePinnedImage(ctx, tc.name); err != nil {
@@ -42,7 +42,7 @@ func TestPinnedTransportImagesRunCanonicalRuntimes(t *testing.T) {
 				t.Fatalf("canonical runtime omitted version: %v", err)
 			}
 			if tc.name == "bun-image" {
-				// The production image tag and executed version must agree.
+
 				if !strings.Contains(identity, ":"+strings.TrimSpace(version)+"-") {
 					t.Fatalf("Bun executable version %q differs from canonical image %s", version, identity)
 				}

@@ -87,10 +87,6 @@ jobs:
             echo "Side ${side^^} runs $count Go Race shards"
           done
 
-  # The one benchmark job that writes the Actions cache. It runs the
-  # dispatched revision's build script on side A's commit and saves into this
-  # branch's scope, so B restores it by restore key as a pull request restores
-  # main's entry. Never on main, whose scope only the Go Build Cache writes.
   produce:
     name: Produce the Go build cache for A
     if: ${{ inputs.produce-cache && github.ref != 'refs/heads/main' }}
@@ -172,7 +168,6 @@ jobs:
           artifact-prefix: bench-a
           shard-index: ${{ matrix.shard }}
           shard-count: ${{ needs.resolve.outputs.a-shard-count }}
-          needs-helm: 'true'
           needs-bun: 'true'
           needs-buf: 'true'
           needs-go-test-host: 'true'
@@ -205,7 +200,6 @@ jobs:
           artifact-prefix: bench-b
           shard-index: ${{ matrix.shard }}
           shard-count: ${{ needs.resolve.outputs.b-shard-count }}
-          needs-helm: 'true'
           needs-bun: 'true'
           needs-buf: 'true'
           needs-go-test-host: 'true'

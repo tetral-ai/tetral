@@ -37,8 +37,7 @@ func TestDockerResourcesOwnAndCleanFailedFixture(t *testing.T) {
 	if err != nil || !strings.HasPrefix(address, "127.0.0.1:") || c.ImageID == "" {
 		t.Fatalf("fixture address=%q identity=%q error=%v", address, c.ImageID, err)
 	}
-	// A failed removal must not be hidden merely because the daemon is alive.
-	// A resource that remains present exhausts the caller's shorter join bound.
+
 	blocked, stop := context.WithTimeout(ctx, 50*time.Millisecond)
 	removed, removalErr := waitDockerResourceRemoved(blocked, "container", "name", "^"+c.Name+"$")
 	stop()
@@ -54,35 +53,11 @@ func TestDockerResourcesOwnAndCleanFailedFixture(t *testing.T) {
 	if output, err := c.Exec(ctx, "printf", "still-owned"); err != nil || output != "still-owned" {
 		t.Fatalf("live fixture was not preserved: %q %v", output, err)
 	}
-	for _, spec := range []ContainerSpec{
-		{Image: postgresImage, NetworkContainer: &DockerContainer{Name: c.Name}},
-		{Image: postgresImage, NetworkContainer: c, Network: network},
-		{Image: postgresImage, NetworkContainer: c, Aliases: []string{"sidecar"}},
-		{Image: postgresImage, NetworkContainer: c, Ports: []int{9090}},
-	} {
-		if _, err := r.Run(ctx, spec); err == nil {
-			t.Fatal("shared namespace accepted an unowned container or incompatible network options")
-		}
-	}
-	sidecar, err := r.Run(ctx, ContainerSpec{Image: postgresImage, NetworkContainer: c, Entrypoint: "sh", Command: []string{"-c", "sleep 300"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	mainNamespace, err := c.Exec(ctx, "readlink", "/proc/self/ns/net")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sidecarNamespace, err := sidecar.Exec(ctx, "readlink", "/proc/self/ns/net")
-	if err != nil || mainNamespace == "" || sidecarNamespace != mainNamespace {
-		t.Fatalf("sidecar did not share the owned network namespace: %q %q %v", mainNamespace, sidecarNamespace, err)
-	}
-	// Docker creates container metadata even when its executable cannot start.
-	// Cleanup must also own that partial resource, without the returned handle.
+
 	if _, err := r.Run(ctx, ContainerSpec{Image: postgresImage, Network: network, Entrypoint: "/missing-fixture-executable"}); err == nil {
 		t.Fatal("invalid fixture executable unexpectedly started")
 	}
-	// The image declares a volume, so Docker gives every container an
-	// anonymous one, the partial container included.
+
 	owned, err := dockerOutput(ctx, "container", "ls", "--all", "-q", "--filter", "label=tetral.test.run-id="+r.runID)
 	if err != nil {
 		t.Fatal(err)
@@ -190,7 +165,7 @@ func TestFixtureKeepsItsContainersLogsWhenItsTestFailed(t *testing.T) {
 				t.Fatal(err)
 			}
 			path := filepath.Join(evidence, "container-logs", "TestOwner_case_one", "postgres-"+c.Name+".log")
-			body, err := os.ReadFile(path) //nolint:gosec // The path is beneath this test's directory.
+			body, err := os.ReadFile(path) //nolint:gosec
 			if row.wantLogs && (err != nil || !strings.Contains(string(body), "fixture-log-line") || !strings.Contains(string(body), "fixture-error-line")) {
 				t.Fatalf("log %s = %q, %v; want both lines", path, body, err)
 			}

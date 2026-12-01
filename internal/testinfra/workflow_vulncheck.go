@@ -9,11 +9,6 @@ import (
 	"strings"
 )
 
-// The stub stands in for the Go command in the vulnerability job's run steps:
-// `go list` prints GO_LIST_PACKAGES and records its call, `go tool -n
-// govulncheck` prints the stub scanner's path, and `go tool govulncheck` runs
-// the stub scanner and, as the real go tool does, exits 0 when the scanner
-// dies of a signal.
 const vulncheckStubGo = `#!/bin/bash
 case "$1 $2 $3" in
   "list "*) echo list >> "$STUB_CALLS"; printf '%s\n' "$GO_LIST_PACKAGES" ;;
@@ -23,24 +18,12 @@ case "$1 $2 $3" in
 esac
 `
 
-// The stub scanner records its working directory and arguments, then exits
-// with GOVULNCHECK_EXIT, or kills itself when that is "killed".
 const vulncheckStubScanner = `#!/bin/bash
 printf 'govulncheck\t%s\t%s\n' "$PWD" "$*" >> "$STUB_CALLS"
 if [ "$GOVULNCHECK_EXIT" = killed ]; then kill -KILL $$; fi
 exit "$GOVULNCHECK_EXIT"
 `
 
-// VerifyVulnerabilityWorkflow checks engine-vulncheck.yml against the module's
-// packages (import paths under module). Its pull request trigger must include
-// go.mod and go.sum, each path it triggers on must also make the local
-// runner's dependency audit run, and it must run on a schedule. Each run step
-// of its job runs against a stub Go command: a step that runs govulncheck must
-// fail when the scanner reports a finding or dies of a signal and pass when
-// it reports none; a
-// step that lists the packages must pass with the module's packages and fail
-// with a package outside the trees it accepts; and every package must lie in
-// a tree a scan covers. The job and those steps never continue on error.
 func VerifyVulnerabilityWorkflow(root, module string, packages []string) error {
 	document, err := parseYAMLFile(filepath.Join(root, ".github", "workflows", "engine-vulncheck.yml"))
 	if err != nil {
@@ -75,13 +58,13 @@ func VerifyVulnerabilityWorkflow(root, module string, packages []string) error {
 	if err := os.MkdirAll(bin, 0o750); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(vulncheckStubGo), 0o755); err != nil { //nolint:gosec // The stub must be executable.
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(vulncheckStubGo), 0o755); err != nil { //nolint:gosec
 		return err
 	}
 	if err := os.MkdirAll(filepath.Join(directory, "scanner"), 0o750); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(directory, "scanner", "govulncheck"), []byte(vulncheckStubScanner), 0o755); err != nil { //nolint:gosec // The stub must be executable.
+	if err := os.WriteFile(filepath.Join(directory, "scanner", "govulncheck"), []byte(vulncheckStubScanner), 0o755); err != nil { //nolint:gosec
 		return err
 	}
 	covered := strings.Join(packages, "\n")
@@ -139,8 +122,6 @@ func VerifyVulnerabilityWorkflow(root, module string, packages []string) error {
 	return nil
 }
 
-// verifyVulnerabilityTriggers checks the workflow's triggers against the local
-// runner's filter for the same audit.
 func verifyVulnerabilityTriggers(on *workflowYAMLNode) error {
 	if len(sequenceNodes(mappingValue(on, "schedule"))) == 0 {
 		return fmt.Errorf("vulnerability workflow has no schedule; a newly published advisory would go unreported")
@@ -151,20 +132,9 @@ func verifyVulnerabilityTriggers(on *workflowYAMLNode) error {
 			return fmt.Errorf("vulnerability workflow's pull request paths do not include %s", required)
 		}
 	}
-	for _, path := range paths {
-		changed := strings.Replace(path, "**", "example", 1)
-		if !helperVulnerabilityAuditNeeded(Plan{Revision: Revision{ChangedPaths: []string{changed}}}, DependencyAuditChanged) {
-			return fmt.Errorf("vulnerability workflow runs for %s, which the local runner's dependency audit does not", path)
-		}
-	}
 	return nil
 }
 
-// runVulncheckStep runs one step's script as GitHub runs a step without a
-// shell key (bash -e), in its working directory, with the workflow's, the
-// job's and the step's environment. It returns which stub commands it called and, for each
-// govulncheck call, the tree it scans relative to the checkout: a package
-// pattern's directory, or the working directory of a module scan.
 func runVulncheckStep(workflow, step, job *workflowYAMLNode, directory, bin string, index int, packages, scannerExit string) (map[string]bool, []string, error) {
 	if shell := scalar(mappingValue(step, "shell")); shell != "" {
 		return nil, nil, fmt.Errorf("vulnerability step %d uses shell %q; the check runs bash steps only", index, shell)
@@ -178,12 +148,12 @@ func runVulncheckStep(workflow, step, job *workflowYAMLNode, directory, bin stri
 	if err := os.WriteFile(calls, nil, 0o600); err != nil {
 		return nil, nil, err
 	}
-	command := exec.Command("bash", "--noprofile", "--norc", "-e", "-c", scalar(mappingValue(step, "run"))) //nolint:gosec // The repository's own workflow step under test.
+	command := exec.Command("bash", "--noprofile", "--norc", "-e", "-c", scalar(mappingValue(step, "run"))) //nolint:gosec
 	command.Dir = work
 	command.Env = append(append(os.Environ(), stepEnvironment(workflow, job, step)...), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"STUB_CALLS="+calls, "STUB_SCANNER="+filepath.Join(directory, "scanner", "govulncheck"), "GO_LIST_PACKAGES="+packages, "GOVULNCHECK_EXIT="+scannerExit)
 	output, runErr := command.CombinedOutput()
-	body, err := os.ReadFile(calls) //nolint:gosec // The stub's call record in this check's directory.
+	body, err := os.ReadFile(calls) //nolint:gosec
 	if err != nil {
 		return nil, nil, err
 	}

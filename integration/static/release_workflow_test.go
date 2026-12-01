@@ -66,17 +66,12 @@ func TestReleaseCLIDoesNotDependOnDatabaseRuntime(t *testing.T) {
 	}
 }
 
-// The workflows that publish release artifacts start only by hand, are
-// never cancelled half way, and hold write authority only in the jobs that
-// run in the protected release environment. The release's build makes a
-// linux/amd64 image from the recipe alone, with no build arguments and no
-// latest tag.
 func TestReleaseWorkflowsHoldWriteAuthorityOnlyInTheReleaseEnvironment(t *testing.T) {
 	root := finalArchitectureEngineRoot(t)
 	for _, file := range []string{"engine-release.yml", "mirror-base-images.yml"} {
 		t.Run(file, func(t *testing.T) {
 			path := filepath.Join(root, ".github", "workflows", file)
-			body, err := os.ReadFile(path) //nolint:gosec // Repository-owned workflow under test.
+			body, err := os.ReadFile(path) //nolint:gosec
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,11 +113,7 @@ func TestReleaseWorkflowsHoldWriteAuthorityOnlyInTheReleaseEnvironment(t *testin
 func TestReleaseSurfacesContainNoMovingOrUnnumberedIdentity(t *testing.T) {
 	root := finalArchitectureEngineRoot(t)
 	paths := []string{
-		"README.md", "docs/bootstrap.md", "deploy/helm/tetral/README.md", "deploy/helm/tetral/Chart.yaml",
-		"deploy/helm/tetral/values.yaml", "deploy/kubernetes", "services/api/k8s", "services/auth/k8s",
-		"services/bridge/k8s", "services/cleanup/k8s", "services/event-stream/k8s", "services/gateway/k8s",
-		"services/git-proxy/k8s", "services/queue/k8s", "services/agent-runtime/k8s",
-		"services/job-runner/k8s", "services/web-connector/k8s",
+		"README.md", "compose.yaml",
 	}
 	for _, relative := range paths {
 		info, err := os.Stat(filepath.Join(root, relative))
@@ -171,7 +162,7 @@ func TestReleaseSurfaceIdentityValidationAppliesToAnyOwnedRepository(t *testing.
 
 func checkReleaseSurface(t *testing.T, path string) {
 	t.Helper()
-	body, err := os.ReadFile(path) //nolint:gosec // Repository-owned release surface under test.
+	body, err := os.ReadFile(path) //nolint:gosec
 	if err != nil {
 		t.Fatal(err)
 	}

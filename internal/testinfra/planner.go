@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -347,15 +346,6 @@ func affectedSelections(ctx context.Context, root string, inventory Inventory, r
 			selected[id] = group
 		}
 	}
-	integrationInput := integrationInputChange(revision.ChangedPaths)
-	brokerPolicy := slices.ContainsFunc(revision.ChangedPaths, natsBrokerPolicyInput)
-	if integrationInput {
-		group, ok := inventory.Group("go")
-		if !ok {
-			return nil, fmt.Errorf("integration input evidence group %q is missing", "go")
-		}
-		selected["go"] = group
-	}
 	var groups []Group
 	for _, group := range selected {
 		groups = append(groups, group)
@@ -367,11 +357,6 @@ func affectedSelections(ctx context.Context, root string, inventory Inventory, r
 			paths := append([]string(nil), revision.ChangedPaths...)
 			if serviceContract {
 				paths = append(paths, "services/bridge", "services/job-runner", "integration")
-			} else if integrationInput {
-				paths = append(paths, "integration")
-			}
-			if brokerPolicy {
-				paths = append(paths, "internal/testinfra")
 			}
 			if authContract {
 				paths = append(paths, "internal/auth", "services/auth", "internal/httpapi", "internal/eventstream", "services/event-stream", "integration")
@@ -385,8 +370,6 @@ func affectedSelections(ctx context.Context, root string, inventory Inventory, r
 			selections[index].Reason = "changed Go owners and repository-local reverse dependencies"
 			if serviceContract {
 				selections[index].Reason = "shared service contract, Go owners, Bun fixture consumers, cross-service compositions and reverse dependencies"
-			} else if integrationInput {
-				selections[index].Reason = "rendered, executed or projected input consumed by integration and broker fixture compositions"
 			}
 			if authContract && !serviceContract {
 				selections[index].Reason = "authentication contract, public actor/protocol consumers and repository-local reverse dependencies"
@@ -414,10 +397,8 @@ func separatedServiceContractChange(paths []string) bool {
 			"internal/runtimeconfig", "internal/runtimecontrol",
 			"internal/schemaidentity",
 			"internal/internalgrpc", "internal/transportsecurity", "internal/dbconnect", "internal/blob", "internal/ts-dbconnect",
-			"services/queue", "internal/kubernetes",
-			"deploy/istio",
+			"services/queue", "internal/roletoken", "internal/launcher", "cmd/tetral-server",
 			"services/bridge", "services/job-runner",
-			"services/agent-runtime/k8s", "services/gateway/k8s",
 			"services/agent-runtime/proto",
 			"services/gateway/packages/provider-gateway", "services/gateway/packages/mcp-connector",
 			"services/gateway/packages/protocol", "services/gateway/proto",
@@ -434,30 +415,11 @@ func separatedServiceContractChange(paths []string) bool {
 			strings.HasPrefix(path, "integration/transport") ||
 			path == "integration/protected_store_test.go" ||
 			path == "integration/protected_object_store_test.go" ||
-			path == "internal/storage/postgresql_runtime_schema.go" ||
-			path == "deploy/dependencies.lock.json" {
+			path == "internal/storage/postgresql_runtime_schema.go" {
 			return true
 		}
 	}
 	return false
-}
-
-func integrationInputChange(paths []string) bool {
-	for _, path := range paths {
-		for _, prefix := range []string{"deploy/helm/tetral/", "deploy/envoy-gateway/"} {
-			if strings.HasPrefix(path, prefix) {
-				return true
-			}
-		}
-		if natsBrokerPolicyInput(path) {
-			return true
-		}
-	}
-	return false
-}
-
-func natsBrokerPolicyInput(path string) bool {
-	return path == "deploy/nats/values.yaml" || path == "deploy/nats/values-hardened.yaml"
 }
 
 func selectionsForGroups(groups []Group, reason string) []Selection {

@@ -24,9 +24,9 @@ func TestSeparatedServiceAffectedSelectionIncludesBothOwnersAndConsumers(t *test
 		"internal/blob/s3.go",
 		"internal/ts-dbconnect/src/index.ts",
 		"services/queue/run.go",
-		"internal/kubernetes/watcher_cache.go",
-		"deploy/istio/routing.json",
-		"deploy/dependencies.lock.json",
+		"internal/roletoken/roletoken.go",
+		"internal/launcher/run.go",
+		"cmd/tetral-server/main.go",
 		"integration/protected_store_test.go",
 		"integration/protected_object_store_test.go",
 		"integration/transport_fault_test.go",
@@ -37,23 +37,17 @@ func TestSeparatedServiceAffectedSelectionIncludesBothOwnersAndConsumers(t *test
 		"integration/replica_public_api_test.go",
 		"integration/replica_public_faults_test.go",
 		"services/gateway/packages/provider-gateway/test/fixtures/replica-attachments.ts",
-		"internal/runtimecontrol/control.go",
+		"internal/runtimecontrol/binding.go",
 		"internal/internalgrpc/auth/config.go",
 		"services/bridge/api.go",
 		"services/bridge/cmd/bridge-api/main.go",
 		"services/job-runner/runtime_delivery.go",
 		"services/job-runner/cmd/job-runner/main.go",
-		"services/bridge/k8s/deployment.yaml",
-		"services/job-runner/k8s/deployment.yaml",
-		"services/agent-runtime/k8s/deployment.yaml",
-		"services/gateway/k8s/provider-gateway/configmap.yaml",
-		"services/gateway/k8s/mcp-connector/configmap.yaml",
 		"services/agent-runtime/proto/tetral/agent_runtime/v1/agent_runtime.proto",
 		"services/gateway/packages/provider-gateway/src/config.ts",
-		"services/gateway/packages/mcp-connector/src/auth.ts",
+		"services/gateway/packages/protocol/src/role-token.ts",
 		"services/gateway/packages/protocol/src/binding-token.ts",
 		"services/gateway/proto/tetral/provider_gateway/v1/provider_gateway.proto",
-		"integration/testdata/service-identity.ts",
 	} {
 		t.Run(changed, func(t *testing.T) {
 			revision := Revision{ChangedPaths: []string{changed}}
@@ -78,11 +72,6 @@ func TestSeparatedServiceAffectedSelectionIncludesBothOwnersAndConsumers(t *test
 					t.Errorf("%s omitted %s: %v", changed, owner, groups["go"].Packages)
 				}
 			}
-			if strings.Contains(changed, "/k8s/") {
-				if _, ok := groups["deployment"]; !ok {
-					t.Error("service-owned manifest omitted deployment evidence")
-				}
-			}
 			if strings.Contains(changed, "/proto/") {
 				if _, ok := groups["protocol"]; !ok {
 					t.Error("service-owned protocol omitted generation and compatibility evidence")
@@ -98,7 +87,7 @@ func TestIntegrationInputSelectionIncludesIntegrationPackage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, changed := range []string{"deploy/helm/tetral/values.yaml", "integration/testdata/public-streaming-publisher.ts"} {
+	for _, changed := range []string{"integration/testdata/public-streaming-publisher.ts"} {
 		t.Run(changed, func(t *testing.T) {
 			revision := Revision{ChangedPaths: []string{changed}}
 			selections, err := affectedSelections(t.Context(), root, inventory, &revision)
@@ -115,60 +104,7 @@ func TestIntegrationInputSelectionIncludesIntegrationPackage(t *testing.T) {
 			if !slices.Contains(groups["go"].Packages, "github.com/tetral-ai/tetral/integration") {
 				t.Errorf("%s omitted the integration package: %v", changed, groups["go"].Packages)
 			}
-			if _, ok := groups["deployment"]; strings.HasPrefix(changed, "deploy/") && !ok {
-				t.Errorf("%s omitted deployment evidence", changed)
-			}
 		})
-	}
-}
-
-func TestSeparatedServiceManifestSelectionExecutesRawAndHelmInvariants(t *testing.T) {
-	inventory, err := LoadInventory()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, changed := range []string{
-		"services/bridge/k8s/deployment.yaml",
-		"services/job-runner/k8s/deployment.yaml",
-		"services/gateway/k8s/provider-gateway/deployment.yaml",
-		"services/gateway/k8s/mcp-connector/deployment.yaml",
-		"services/web-connector/k8s/deployment.yaml",
-	} {
-		found := false
-		for _, group := range inventory.MatchPath(changed) {
-			found = found || group.ID == "deployment"
-		}
-		if !found {
-			t.Errorf("%s omitted deployment evidence", changed)
-		}
-	}
-	root := repositoryRootForTest(t)
-	lock, err := loadEdgeDependencyLock(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	commands, err := commandsForSelection(Plan{}, Selection{Group: "deployment"}, root, t.TempDir(), DependencyAuditChanged)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var raw, rendered, issuer, lint bool
-	helper := 0
-	for _, command := range commands {
-		if len(command.Arguments) >= 2 && slices.Equal(command.Arguments[:2], []string{"go", "test"}) {
-			raw = raw || slices.Contains(command.Arguments, "./deploy/kubernetes")
-			rendered = rendered || slices.Contains(command.Arguments, "./deploy/helm")
-			issuer = issuer || slices.Contains(command.Arguments, "./deploy/istio")
-			if command.WorkingDir == "integration/envoy-gateway-secret-helper" {
-				helper++
-				if !slices.Equal(command.Environment, []string{"GOTOOLCHAIN=" + lock.Gateway.SecretHelper.Toolchain}) {
-					t.Fatalf("secret helper tests toolchain environment=%v want the locked %s", command.Environment, lock.Gateway.SecretHelper.Toolchain)
-				}
-			}
-		}
-		lint = lint || slices.Equal(command.Arguments, []string{"helm", "lint", "deploy/helm/tetral"})
-	}
-	if !raw || !rendered || !issuer || !lint || helper != 1 {
-		t.Fatalf("deployment execution raw=%v rendered=%v issuer=%v lint=%v helper=%d; all are required once", raw, rendered, issuer, lint, helper)
 	}
 }
 

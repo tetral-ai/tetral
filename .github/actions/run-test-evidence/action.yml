@@ -31,10 +31,6 @@ inputs:
     description: Install the Runtime's pinned Rust toolchain, cargo-nextest and cargo-deny, and restore the Runtime cargo cache read-only
     required: false
     default: 'false'
-  needs-helm:
-    description: Install Helm for deployment verification
-    required: false
-    default: 'false'
   needs-lint:
     description: Install golangci-lint without running it outside the evidence runner
     required: false
@@ -96,11 +92,6 @@ runs:
         echo "started-ns=$(date +%s%N)" >> "$GITHUB_OUTPUT"
         echo "disk-free=$(df --output=avail -B1 "$HOME" | tail -n 1 | tr -d ' ')" >> "$GITHUB_OUTPUT"
 
-    # The newest entry for this commit, else for this go.sum, else for this
-    # compiler, else for this Go version; Go recompiles whatever is stale. The
-    # entry extracts to about 8.4 GB beside the archive, so a runner with less
-    # than 25 GB free, or whose free disk could not be measured, compiles cold
-    # instead.
     - name: Restore the Go build cache
       id: go-cache
       if: inputs.go-cache == 'true' && fromJSON(steps.go-cache-before.outputs.disk-free || '0') >= 25000000000
@@ -173,12 +164,6 @@ runs:
       with:
         bun-version-file: services/gateway/package.json
 
-    - name: Set up Helm
-      if: inputs.needs-helm == 'true'
-      uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310 # v5.0.1
-      with:
-        version: v4.2.0
-
     - name: Install buf
       if: inputs.needs-buf == 'true'
       shell: bash
@@ -226,9 +211,6 @@ runs:
         if [[ '${{ inputs.group }}' != 'all' ]]; then
           group_args=(--groups '${{ inputs.group }}')
         fi
-        # At the limit tetral-test gets SIGINT, stops its command, writes its
-        # result and exits, so the upload below still runs; a step
-        # timeout-minutes would cancel the upload too.
         limit=()
         if [[ -n "$TIME_LIMIT_MINUTES" ]]; then
           limit=(timeout --verbose --signal=INT --kill-after=1m "${TIME_LIMIT_MINUTES}m")

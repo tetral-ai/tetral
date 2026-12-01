@@ -10,9 +10,6 @@ import (
 //go:embed pr_producers.json
 var prProducersJSON []byte
 
-// PRProducerInventory lists the results Merge Gate requires. GoShards names
-// the producers that run the Go selection's shards, which Merge Gate checks
-// together as one partition.
 type PRProducerInventory struct {
 	Producers []string
 	GoShards  []string
@@ -45,14 +42,12 @@ func LoadPRProducers() (PRProducerInventory, error) {
 	return PRProducerInventory{Producers: slices.Clone(document.Producers), GoShards: slices.Clone(document.GoShards)}, nil
 }
 
-// PRProducerJobs maps each producer to the only job Merge Gate accepts its
-// result from.
 func PRProducerJobs(inventory PRProducerInventory) map[string]string {
 	jobs := map[string]string{
 		"repository": "repository-security-runtime", "security": "repository-security-runtime",
 		"runtime":   "repository-security-runtime",
 		"go-static": "go-static-analysis", "gateway": "provider-gateway",
-		"deployment": "deployment-protocol", "protocol": "deployment-protocol",
+		"protocol": "protocol",
 	}
 	for _, shard := range inventory.GoShards {
 		jobs[shard] = "go-race"

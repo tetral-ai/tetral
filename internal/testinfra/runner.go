@@ -108,8 +108,7 @@ func Execute(ctx context.Context, plan Plan, options RunOptions) (Result, error)
 
 	if runErr != nil {
 		dependencies.saveLogs(options.OutputDir)
-		// A test process ended by its timeout or a signal leaves its
-		// fixtures' containers behind.
+
 		orphanCtx, cancelOrphans := context.WithTimeout(context.Background(), dependencyStopTimeout)
 		_ = cleanupOrphanedDependencyContainers(orphanCtx)
 		cancelOrphans()
@@ -138,7 +137,6 @@ func Execute(ctx context.Context, plan Plan, options RunOptions) (Result, error)
 	return result, runErr
 }
 
-// resultDirectory is where a run started at startedAt writes its result.
 func resultDirectory(options RunOptions, startedAt time.Time) string {
 	if options.OutputDir == "" {
 		return filepath.Join(options.Root, ".test-results", startedAt.Format("20060102T150405.000000000Z"))
@@ -149,9 +147,6 @@ func resultDirectory(options RunOptions, startedAt time.Time) string {
 	return options.OutputDir
 }
 
-// PlanFailed writes the result of a run whose plan could not be built, as
-// Execute writes one, with a plan step that failed with planErr; a plan step
-// that ctx stopped fails with what stopped it.
 func PlanFailed(ctx context.Context, profile Profile, options RunOptions, startedAt time.Time, planErr error) (Result, error) {
 	finished := time.Now().UTC()
 	step := StepResult{Group: "plan", WorkingDir: options.Root, Status: "apparatus-failed", StartedAt: startedAt.UTC(), FinishedAt: finished, Elapsed: finished.Sub(startedAt), FirstFailure: planErr.Error()}
@@ -188,8 +183,6 @@ func executionEnvelopeFromEnvironment() ExecutionEnvelope {
 	}
 }
 
-// The evidence action exports its Go build cache restore when its step restores
-// that cache; other steps record none.
 func goCacheRestoreFromEnvironment() *GoCacheRestore {
 	key := os.Getenv("TETRAL_CI_GO_CACHE_KEY")
 	if key == "" {
@@ -212,14 +205,12 @@ func goCacheRestoreFromEnvironment() *GoCacheRestore {
 	case restore.MatchedKey == "":
 		restore.Match = "miss"
 	case strings.EqualFold(restore.MatchedKey, key):
-		// actions/cache matches keys case-insensitively.
+
 		restore.Match = "exact"
 	}
 	return restore
 }
 
-// Hosted runners of one image differ in CPU model, which changes test speed
-// between jobs of the same run; benchmark comparisons report it per job.
 func hostCPUModel() string {
 	body, err := os.ReadFile("/proc/cpuinfo")
 	if err != nil {
@@ -234,8 +225,6 @@ func hostCPUModel() string {
 	return ""
 }
 
-// GitHub-hosted runner images export ImageOS and ImageVersion to every
-// process; other environments leave the identity empty.
 func hostedRunnerImage(imageOS, imageVersion string) string {
 	if imageVersion == "" {
 		return ""
@@ -329,15 +318,12 @@ func executeGoSelections(ctx context.Context, plan Plan, selections []Selection,
 	return results, runErr
 }
 
-// apiCoverageFile is the file, in a result directory, that the Go tests of
-// the run append what they checked against Engine's OpenAPI file to.
 const apiCoverageFile = "api-coverage.jsonl"
 
 type commandSpec struct {
 	Arguments  []string
 	WorkingDir string
-	// Environment entries replace same-named variables of the isolated
-	// process environment for this command only.
+
 	Environment       []string
 	Artifact          string
 	Kind              string
@@ -351,15 +337,8 @@ type commandSpec struct {
 
 const descendantRegistryEnv = "TETRAL_TEST_DESCENDANT_REGISTRY"
 
-// shardedIntegrationWatchdogMinutes bounds the integration package's slice in
-// a sharded run: more than twice the slowest slice measured, and far enough
-// below the Go Race job's limit that Go names the hung test before the job
-// ends with the result unwritten.
 const shardedIntegrationWatchdogMinutes = 35
 
-// wholeIntegrationPackageTimeout bounds a command that runs the integration
-// package whole, in one binary: a local Race run and report-only coverage.
-// Tests hold it to twice the package's Race total in go_shard_weights.json.
 const wholeIntegrationPackageTimeout = "-timeout=80m"
 
 func goPackageTimeout(plan Plan, packages []string) string {
@@ -425,22 +404,6 @@ func commandsForSelection(plan Plan, selection Selection, root, outputDir string
 			{Arguments: []string{"buf", "lint"}},
 			{Arguments: []string{"go", "test", "./integration/static", "-run", "Test.*BufGenerationFreshness", "-count=1"}},
 		}, nil
-	case "deployment":
-		lock, err := loadEdgeDependencyLock(root)
-		if err != nil {
-			return nil, err
-		}
-		toolchain := lock.Gateway.SecretHelper.Toolchain
-		if toolchain == "" {
-			return nil, errors.New("edge dependency lock names no SecretType helper toolchain")
-		}
-		return []commandSpec{
-			{Arguments: []string{"go", "test", "-count=1", "./deploy/kubernetes", "./deploy/helm", "./deploy/istio", "./deploy/nats"}},
-			{Arguments: []string{"helm", "lint", "deploy/helm/tetral"}},
-			// The nested SecretType helper module is outside the root package
-			// listing; its tests run with the toolchain the lock selects.
-			{Arguments: []string{"go", "test", "-mod=readonly", "-count=1", "./..."}, WorkingDir: "integration/envoy-gateway-secret-helper", Environment: []string{"GOTOOLCHAIN=" + toolchain}},
-		}, nil
 	case "security":
 		commands := []commandSpec{
 			{Arguments: []string{"bun", "install", "--frozen-lockfile"}, WorkingDir: "services/gateway"},
@@ -450,9 +413,6 @@ func commandsForSelection(plan Plan, selection Selection, root, outputDir string
 				commandSpec{Arguments: []string{"./scripts/run-bun-audit.sh", "services/gateway"}},
 				commandSpec{Arguments: []string{"cargo", "deny", "--locked", "check"}, WorkingDir: runtimeWorkspace},
 			)
-		}
-		if helperVulnerabilityAuditNeeded(plan, dependencyAuditMode) {
-			commands = append(commands, commandSpec{Arguments: []string{"python3", "scripts/check-envoy-secret-helper.py"}})
 		}
 		return append(commands, commandSpec{Arguments: []string{"go", "test", "./integration/static", "-run", "Test.*Secret|Test.*Redact|Test.*Import|Test.*Boundary|Test.*Log", "-count=1"}}), nil
 	case "coverage":
@@ -464,21 +424,6 @@ func commandsForSelection(plan Plan, selection Selection, root, outputDir string
 	default:
 		return nil, fmt.Errorf("unknown evidence group %q", selection.Group)
 	}
-}
-
-func helperVulnerabilityAuditNeeded(plan Plan, mode DependencyAuditMode) bool {
-	if mode == DependencyAuditAlways {
-		return true
-	}
-	if mode == DependencyAuditNever {
-		return false
-	}
-	for _, path := range plan.Revision.ChangedPaths {
-		if strings.HasPrefix(path, "integration/envoy-gateway-secret-helper/") || path == "scripts/check-envoy-secret-helper.py" || path == "deploy/dependencies.lock.json" || path == "go.mod" || path == "go.sum" || path == ".github/workflows/engine-vulncheck.yml" || path == "internal/testinfra/runner.go" {
-			return true
-		}
-	}
-	return false
 }
 
 func runDependencyAudit(plan Plan, mode DependencyAuditMode) bool {
@@ -553,8 +498,7 @@ func runStep(ctx context.Context, root, group string, spec commandSpec, dependen
 	}
 	descendantRegistry := filepath.Join(outputDir, "descendants-"+sanitizeArtifact(group)+"-"+fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(spec.Arguments, "\x00"))))[:12]+".txt")
 	environment = append(withoutEnvironmentVariable(environment, descendantRegistryEnv), descendantRegistryEnv+"="+descendantRegistry)
-	// Only this runner reports into the job summary; a test that drives a
-	// failing step of its own must not add that step to the real job's summary.
+
 	environment = withoutEnvironmentVariable(environment, stepSummaryEnv)
 	for _, entry := range spec.Environment {
 		name, _, _ := strings.Cut(entry, "=")
@@ -576,14 +520,14 @@ func runStep(ctx context.Context, root, group string, spec commandSpec, dependen
 		logName = sanitizeArtifact(group) + "-" + fmt.Sprintf("%x", digest[:6]) + ".log"
 	}
 	logPath := filepath.Join(outputDir, logName)
-	// Output paths are derived from the runner-owned result directory and closed inventory.
+
 	//nolint:gosec
 	file, err := os.Create(logPath)
 	if err != nil {
 		return step, err
 	}
 	var output io.Writer = file
-	// Commands are selected from the runner's closed evidence inventory; no shell is used.
+
 	//nolint:gosec
 	command := exec.Command(spec.Arguments[0], spec.Arguments[1:]...)
 	command.Dir = workingDir
@@ -638,8 +582,7 @@ func runStep(ctx context.Context, root, group string, spec commandSpec, dependen
 	step.FirstFailure = firstFailure
 	err = reconcileProcessAndReport(processErr, reportErr, spec.Kind != "")
 	if ctx.Err() != nil {
-		// The run ended the command, so its report is cut short wherever it
-		// stopped; why it ended is the failure.
+
 		err = stoppedBy(ctx)
 		step.FirstFailure = err.Error()
 	}
@@ -664,14 +607,12 @@ func runStep(ctx context.Context, root, group string, spec commandSpec, dependen
 	return step, nil
 }
 
-// stoppedBy is why ctx ended a command: the signal that stopped the run, or
-// its limit.
 func stoppedBy(ctx context.Context) error {
 	return context.Cause(ctx)
 }
 
 func terminateRegisteredDescendants(path string) error {
-	// The path is the runner-owned descendant registry for this step.
+
 	//nolint:gosec
 	body, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -696,10 +637,7 @@ func terminateRegisteredDescendants(path string) error {
 		}
 		descendants = append(descendants, registeredDescendant{pid: pid, identity: parts[1]})
 	}
-	// PostgreSQL capability cleanup runs before descendant cleanup. Give a
-	// cooperative process a short bounded window to observe that revocation and
-	// exit; a process that remains alive is killed and reported as apparatus
-	// leakage.
+
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		live := false
@@ -753,7 +691,7 @@ func invalidReport(format string, arguments ...any) error {
 }
 
 func inspectGoJSON(path string, rejectSkip bool, expectedPackages, expectedRunnables []string) (string, error) {
-	// The path is a runner-owned structured result artifact.
+
 	//nolint:gosec
 	file, err := os.Open(path)
 	if err != nil {
@@ -872,7 +810,7 @@ type junitDetail struct {
 }
 
 func inspectJUnit(path string, rejectSkip bool, expectedFiles []string) (string, error) {
-	// The path is a runner-owned structured result artifact.
+
 	//nolint:gosec
 	body, err := os.ReadFile(path)
 	if err != nil {
@@ -1060,7 +998,7 @@ func gatewayTestFiles(root string, profile Profile) ([]string, []Exclusion, erro
 	var selected []string
 	var excluded []Exclusion
 	for _, file := range all {
-		// Files are enumerated beneath the repository-owned Gateway test root.
+
 		//nolint:gosec
 		body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
 		if err != nil {

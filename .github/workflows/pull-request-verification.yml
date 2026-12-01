@@ -29,8 +29,6 @@ env:
   TETRAL_CI_PULL_REQUEST: ${{ github.event.pull_request.number }}
 
 jobs:
-  # Merge Gate is a required check, so the workflow starts on every pull
-  # request and this job decides whether Engine's jobs run.
   decide:
     name: Decide What Runs
     runs-on: ubuntu-latest
@@ -148,7 +146,6 @@ jobs:
           artifact-prefix: pr-evidence
           shard-index: ${{ matrix.shard }}
           shard-count: '5'
-          needs-helm: 'true'
           needs-bun: 'true'
           needs-buf: 'true'
           needs-go-test-host: 'true'
@@ -174,31 +171,19 @@ jobs:
           artifact-prefix: pr-evidence
           needs-bun: 'true'
 
-  deployment-protocol:
-    name: Deployment and Protocol
+  protocol:
+    name: Protocol
     needs: decide
     if: needs.decide.outputs.engine == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 12
     steps:
       - name: Check out the exact test revision
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify Kubernetes and Helm definitions
-        timeout-minutes: 18
-        uses: ./.github/actions/run-test-evidence
-        with:
-          group: deployment
-          producer: deployment
-          artifact-prefix: pr-evidence
-          needs-bun: 'true'
-          needs-helm: 'true'
-          time-limit-minutes: 15
-          go-cache: 'true'
       - name: Verify protocol contracts
-        if: ${{ !cancelled() }}
         timeout-minutes: 9
         uses: ./.github/actions/run-test-evidence
         with:
@@ -218,7 +203,7 @@ jobs:
       - go-static-analysis
       - go-race
       - provider-gateway
-      - deployment-protocol
+      - protocol
     runs-on: ubuntu-latest
     timeout-minutes: 3
     env:

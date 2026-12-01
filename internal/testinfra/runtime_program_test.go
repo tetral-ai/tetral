@@ -190,10 +190,10 @@ func TestRuntimeProgramFromTheRunnerWritesItsConfiguredIdentityAndEndsABadDiagno
 	}
 	const problem = "TETRAL_LOG_LEVEL is invalid"
 	want := []map[string]any{
-		identity("cold_start.phase_started", map[string]any{"level": "INFO", "cold_start.kind": "service_pod", "cold_start.phase": "config", "operation": "cold_start"}),
+		identity("cold_start.phase_started", map[string]any{"level": "INFO", "cold_start.kind": "service", "cold_start.phase": "config", "operation": "cold_start"}),
 		identity("startup_failed", map[string]any{"level": "ERROR", "component": "agent-runtime", "event.kind": "startup_failed", "kind": "config_error", "message": problem, "operation": "startup",
 			"startup.cause_category": "configuration", "startup.config_problem": problem, "error.class": "config_error", "error.code": "config_error", "error.message_safe": "configuration invalid", "error.message": problem}),
-		identity("cold_start.completed", map[string]any{"level": "INFO", "cold_start.kind": "service_pod", "cold_start.start_kind": "new", "outcome": "config_error", "config_ms": true, "dependencies_ms": true, "ready_ms": true, "operation": "cold_start"}),
+		identity("cold_start.completed", map[string]any{"level": "INFO", "cold_start.kind": "service", "cold_start.start_kind": "new", "outcome": "config_error", "config_ms": true, "dependencies_ms": true, "ready_ms": true, "operation": "cold_start"}),
 		identity("workload.command_failed", map[string]any{"level": "ERROR", "event.kind": "workload.command_failed", "operation": "workload.lifecycle", "component": "workload", "phase": "configuration",
 			"error.class": "process_error", "error.code": "configuration", "error.message_safe": "workload command failed", "error.message": problem}),
 	}

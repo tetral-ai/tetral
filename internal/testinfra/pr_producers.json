@@ -11,7 +11,6 @@
     "runtime",
     "gateway",
     "protocol",
-    "deployment",
     "security"
   ],
   "go_shards": [

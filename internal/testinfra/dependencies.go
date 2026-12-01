@@ -54,7 +54,6 @@ type dependencyStarters struct {
 	keycloak   func(context.Context, *dependencyManager) error
 	docker     func(context.Context) error
 	image      func(context.Context, *dependencyManager, string) error
-	tool       func(context.Context, *dependencyManager) error
 	program    func(context.Context, *dependencyManager) error
 }
 
@@ -64,7 +63,6 @@ var productionDependencyStarters = dependencyStarters{
 	nats:       func(ctx context.Context, manager *dependencyManager) error { return manager.startNATS(ctx) },
 	keycloak:   func(ctx context.Context, manager *dependencyManager) error { return manager.startKeycloak(ctx) },
 	docker:     dockerAvailable,
-	tool:       func(ctx context.Context, manager *dependencyManager) error { return manager.prepareEGCTL(ctx) },
 	image: func(ctx context.Context, manager *dependencyManager, name string) error {
 		return manager.preparePinnedImage(ctx, name)
 	},
@@ -114,7 +112,7 @@ func startDependenciesWith(ctx context.Context, dependencies, environment []stri
 
 func startDependenciesWithRoot(ctx context.Context, dependencies, environment []string, starters dependencyStarters, root, evidence string) (*dependencyManager, error) {
 	manager := &dependencyManager{environment: environment, root: root}
-	backgroundStarters := map[string]func(context.Context, *dependencyManager) error{"keycloak": starters.keycloak, "egctl": starters.tool}
+	backgroundStarters := map[string]func(context.Context, *dependencyManager) error{"keycloak": starters.keycloak}
 	caller := ctx
 	ctx, cancel := context.WithCancel(caller)
 	defer cancel()
@@ -215,7 +213,7 @@ func (m *dependencyManager) startSerialDependency(ctx context.Context, dependenc
 		}
 		m.environment = append(withoutEnvironmentVariable(m.environment, "TETRAL_TEST_DOCKER_AVAILABLE"), "TETRAL_TEST_DOCKER_AVAILABLE=1")
 		m.evidence = append(m.evidence, DependencyEvidence{Name: "docker", Source: "host-daemon", Identity: "available"})
-	case "envoy", "edge-envoy", "bun-image":
+	case "bun-image":
 		if starters.image == nil {
 			return fmt.Errorf("pinned image dependency starter is unavailable")
 		}

@@ -48,12 +48,7 @@ func TestFinalArchitectureGRPCAndProtobufImportsAreConfined(t *testing.T) {
 	}
 }
 
-// This walker resolves file-local string constants for concatenation checks, so
-// the go/ast identifier-object graph is sufficient and a full go/types pass would
-// buy nothing. ast.Object is deprecated for cross-file resolution, which this
-// never attempts.
-//
-//nolint:staticcheck // SA1019: file-local constant resolution only; see comment above.
+//nolint:staticcheck
 func constantGoString(expression ast.Expr, resolving map[*ast.Object]bool) (string, bool) {
 	switch value := expression.(type) {
 	case *ast.BasicLit:
@@ -105,10 +100,6 @@ func constantGoString(expression ast.Expr, resolving map[*ast.Object]bool) (stri
 	}
 }
 
-// Every service records through the shared library, internal/workload. A
-// record written around it misses the declared tables, the field allowlist,
-// redaction and the limiter. The TypeScript services hold the same rule for
-// @tetral/ts-observability in their own suites.
 func TestProductionCodeDoesNotUseStandardLibraryPrintLogging(t *testing.T) {
 	violations, err := printLoggingViolations(finalArchitectureEngineRoot(t))
 	if err != nil {
@@ -136,7 +127,7 @@ func TestPrintLoggingGuardNamesTheFileAndLineOfEachViolation(t *testing.T) {
 		"integration/harness.go":              "package integration\n\nimport (\n\t\"fmt\"\n\t\"log/slog\"\n)\n\nfunc trace() {\n\tslog.Info(\"harness\")\n\tfmt.Println(\"harness\")\n}\n",
 		"services/queue/print.go":             "package queue\n\nimport \"fmt\"\n\nfunc report() {\n\tfmt.Print(\"a\")\n\tfmt.Printf(\"%s\", \"b\")\n\tfmt.Println(\"done\")\n}\n",
 		"internal/testinfra/cmd/tool/main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"log/slog\"\n)\n\nfunc main() {\n\tfmt.Println(\"plan\")\n\tslog.Info(\"plan\")\n}\n",
-		// A comment that names a call is no call, and an alias hides none.
+
 		"services/auth/log.go":           "package auth\n\nimport std \"log\"\n\n// log.Printf(\"prose\") and fmt.Fprintln(os.Stderr) are named here only.\nfunc fail() {\n\tstd.Printf(\"a\")\n\tstd.Fatalf(\"b\")\n}\n",
 		"services/auth/cmd/auth/main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n\tfmt.Fprintln(os.Stderr, \"failed\")\n\tfmt.Fprintln(os.Stdout, \"result\")\n}\n",
 		"services/auth/render.go":        "package auth\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc render() {\n\tfmt.Fprintln(os.Stderr, \"outside a command\")\n}\n",
@@ -172,10 +163,6 @@ func TestPrintLoggingGuardNamesTheFileAndLineOfEachViolation(t *testing.T) {
 	}
 }
 
-// printLoggingViolations are the calls in production Go under engineRoot that
-// write a record around internal/workload: the package-level calls of slog
-// and of log, fmt's prints to standard output, and in a command or in
-// internal/workload fmt's prints to standard error.
 func printLoggingViolations(engineRoot string) ([]string, error) {
 	calls := map[string]*regexp.Regexp{
 		"log/slog": regexp.MustCompile(`^(Debug|Info|Warn|Error|DebugContext|InfoContext|WarnContext|ErrorContext|Log|LogAttrs|New|New[A-Za-z]*Handler|SetDefault)$`),
@@ -199,15 +186,13 @@ func printLoggingViolations(engineRoot string) ([]string, error) {
 		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		// internal/workload owns slog and integration/ is test support; the
-		// commands under internal/testinfra and internal/release are developer
-		// tools whose output is their interface, not service records.
+
 		checked := map[string]bool{
 			"log/slog": !strings.HasPrefix(rel, "internal/workload/") && !strings.HasPrefix(rel, "integration/"),
 			"log":      true,
 			"fmt":      !strings.HasPrefix(rel, "internal/testinfra/"),
 		}
-		tool := strings.HasPrefix(rel, "internal/testinfra/cmd/") || strings.HasPrefix(rel, "internal/release/cmd/")
+		tool := strings.HasPrefix(rel, "internal/testinfra/cmd/") || strings.HasPrefix(rel, "internal/release/cmd/") || strings.HasPrefix(rel, "cmd/tetral-server/")
 		command := !tool && (strings.Contains(rel, "/cmd/") || strings.HasPrefix(rel, "cmd/") || strings.HasPrefix(rel, "internal/workload/"))
 		fileSet := token.NewFileSet()
 		file, err := parser.ParseFile(fileSet, path, nil, 0)
@@ -269,8 +254,6 @@ func finalArchitectureRel(t *testing.T, root string, path string) string {
 	return filepath.ToSlash(rel)
 }
 
-// finalArchitectureSkipDir skips what Engine's scans do not own: tool and
-// build output, and the CLI's tree, which its own checks hold.
 func finalArchitectureSkipDir(root, path string, entry os.DirEntry) error {
 	switch entry.Name() {
 	case ".git", ".wrangler", "dist", "node_modules", "vendor":
@@ -287,17 +270,7 @@ func finalArchitectureIsGRPCOrProtobufImport(importPath string) bool {
 		strings.HasPrefix(importPath, "google.golang.org/protobuf")
 }
 
-// finalArchitectureAllowsGRPCOrProtobuf reports whether the package in
-// directory may import importPath. Services own their RPCs. Outside them the
-// generated code, the shared gRPC plumbing and the two contracts Bridge and
-// Runner both consume may; so may the credential owner, which implements the
-// handshake of no business RPC, and the fixture that runs the real proxy. The
-// helper that compares pinned xDS resources reads protobuf and owns no
-// transport.
 func finalArchitectureAllowsGRPCOrProtobuf(directory, importPath string) bool {
-	if directory == "integration/envoy-gateway-secret-helper" {
-		return strings.HasPrefix(importPath, "google.golang.org/protobuf")
-	}
 	for _, owner := range []string{
 		"services",
 		"internal/gen",

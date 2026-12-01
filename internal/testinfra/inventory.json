@@ -8,41 +8,6 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLEnvoyGatewayTLSLifecycle",
-      "dependencies": ["postgresql", "docker", "edge-envoy", "egctl", "minio", "nats", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLEnvoyGatewayAuthority",
-      "dependencies": ["postgresql", "docker", "edge-envoy", "egctl", "minio", "nats", "bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEnvoyGatewayTranslatedProtocol",
-      "dependencies": ["postgresql", "docker", "edge-envoy", "egctl"]
-    },
-
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLEnvoyGatewayPublicParity",
-      "dependencies": ["postgresql", "docker", "edge-envoy", "egctl", "minio", "nats", "bun-workspaces", "keycloak"]
-    },    {
-      "package": "github.com/tetral-ai/tetral/deploy/helm",
-      "name": "TestConfigurationOperationalProjectionUsesOwningParsers",
-      "dependencies": ["bun-workspaces"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/internal/testinfra",
-      "name": "TestPinnedEdgeEnvoyRuntimeAndTranslator",
-      "dependencies": ["docker", "edge-envoy", "egctl"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLManagedInitialization",
-      "dependencies": ["postgresql", "docker"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
       "name": "TestComputerHubProcessesKeepAConnectionThroughAKilledPod",
       "dependencies": ["postgresql", "docker"]
     },
@@ -88,11 +53,6 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/internal/auth",
-      "name": "TestAuthorityResolverBootstrapRotationBindsSelectedDigest",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/internal/auth",
       "name": "TestAuthorityResolverPolicyMutationBeforeIssuanceRejectsStaleAuthority",
       "dependencies": ["postgresql"]
     },
@@ -129,11 +89,6 @@
     {
       "package": "github.com/tetral-ai/tetral/internal/auth",
       "name": "TestAuthTokenPrunerConcurrentReplicas",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/internal/auth",
-      "name": "TestAuthTokenPrunerRoleIsolation",
       "dependencies": ["postgresql"]
     },
     {
@@ -194,7 +149,7 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/services/job-runner",
-      "name": "TestPostgreSQLInstalledJobRunnerPodLossRecordsTerminalUsage",
+      "name": "TestPostgreSQLRuntimeRetirementRecordsTerminalUsageAtomically",
       "dependencies": ["postgresql"]
     },
     {
@@ -235,21 +190,6 @@
     {
       "package": "github.com/tetral-ai/tetral/services/bridge",
       "name": "TestPostgreSQLContentWriteReplay",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLReplicaPlacementPromotionRaces",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/job-runner",
-      "name": "TestPostgreSQLRuntimePlacementVectorsAndFiniteDraws",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/job-runner",
-      "name": "TestPostgreSQLRuntimePlacementDiagnosticReasons",
       "dependencies": ["postgresql"]
     },
     {
@@ -303,23 +243,8 @@
       "dependencies": ["postgresql", "bun-workspaces"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestPostgreSQLReplicaPlacementBinding",
-      "dependencies": ["postgresql"]
-    },
-    {
       "package": "github.com/tetral-ai/tetral/services/job-runner",
-      "name": "TestPostgreSQLRuntimePlacementP2C",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/job-runner",
-      "name": "TestPostgreSQLRuntimeFinalLossClassificationOrdersWithLivenessReports",
-      "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/services/job-runner",
-      "name": "TestPostgreSQLRuntimePromotedReplacementRetainsLossAuthority",
+      "name": "TestPostgreSQLRuntimePromotedReplacementHandsBackTheOldProcessSessions",
       "dependencies": ["postgresql"]
     },
     {
@@ -363,11 +288,6 @@
       "dependencies": ["transport-probe", "bun-workspaces"]
     },
     {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestRuntimeSettingsAreNamedByTheInventorysRuntimeFamiliesWithTheirDefaults",
-      "dependencies": ["transport-probe"]
-    },
-    {
       "package": "github.com/tetral-ai/tetral/internal/testinfra",
       "name": "TestRuntimeProgramFromTheRunnerEndsWithTheFailureOfItsConfiguration",
       "dependencies": ["runtime-program"]
@@ -380,7 +300,7 @@
     {
       "package": "github.com/tetral-ai/tetral/internal/testinfra",
       "name": "TestPinnedTransportImagesRunCanonicalRuntimes",
-      "dependencies": ["docker", "envoy", "bun-image"]
+      "dependencies": ["docker", "bun-image"]
     },
     {
       "package": "github.com/tetral-ai/tetral/internal/testinfra",
@@ -416,11 +336,6 @@
       "package": "github.com/tetral-ai/tetral/integration",
       "name": "TestPostgreSQLSeparatedOwnersResourceLifecycle",
       "dependencies": ["postgresql"]
-    },
-    {
-      "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestSeparatedServiceWorkloadAuthentication",
-      "dependencies": ["postgresql", "bun-workspaces"]
     }
   ],
   "groups": [
@@ -473,20 +388,12 @@
       "paths": ["proto/**", "services/*/proto/**", "buf.gen.yaml", "buf.yaml", "services/*/buf.gen.yaml", "scripts/install-rust-proto-plugins.sh"]
     },
     {
-      "id": "deployment",
-      "owner": "deploy",
-      "kind": "deployment",
-      "profiles": ["affected", "full"],
-      "dependencies": ["bun-workspaces"],
-      "paths": ["deploy/**", "services/*/k8s/**", "integration/envoy-gateway-secret-helper/**"]
-    },
-    {
       "id": "security",
       "owner": "repository",
       "kind": "dependency-security",
       "profiles": ["full"],
       "dependencies": [],
-      "paths": ["go.mod", "go.sum", "**/package.json", "**/bun.lock", "integration/static/**", "integration/envoy-gateway-secret-helper/**", "scripts/check-envoy-secret-helper.py", "services/agent-runtime/Cargo.lock", "services/agent-runtime/Cargo.toml", "services/agent-runtime/crates/*/Cargo.toml", "internal/rs-observability/Cargo.toml", "services/agent-runtime/deny.toml", "scripts/install-cargo-deny.sh"]
+      "paths": ["go.mod", "go.sum", "**/package.json", "**/bun.lock", "integration/static/**", "services/agent-runtime/Cargo.lock", "services/agent-runtime/Cargo.toml", "services/agent-runtime/crates/*/Cargo.toml", "internal/rs-observability/Cargo.toml", "services/agent-runtime/deny.toml", "scripts/install-cargo-deny.sh"]
     }
   ],
   "other_product_paths": ["cli/**"],

@@ -13,8 +13,6 @@ import (
 	"strings"
 )
 
-// The names other code finds these jobs by: the gate reads its own check, and
-// the health and benchmark readers find the gate and the Go Race shards.
 const (
 	decidingJobID       = "decide"
 	mergeGateJobID      = "merge-gate"
@@ -27,10 +25,9 @@ const (
 	pinnedSetupBunAction        = "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6"
 	evidenceAction              = "./.github/actions/run-test-evidence"
 	followOnEvidenceCondition   = "${{ !cancelled() }}"
-	evidenceStepBackstopMinutes = 3 // setup before the run, the 1 min kill-after and the upload
+	evidenceStepBackstopMinutes = 3
 	sharedJobOverheadMinutes    = 3
-	// The Go Race job's setup (2 min at the time of writing), the integration
-	// slice's build, Go's report of the hung test and the upload of the result.
+
 	goRaceWatchdogRoomMinutes = 8
 )
 
@@ -104,9 +101,6 @@ func verifyPullRequestWorkflow(root string, inventory PRProducerInventory) error
 	if err != nil {
 		return err
 	}
-	if !evidence.groupInputEquals("deployment", "needs-bun", "true") {
-		return fmt.Errorf("deployment verification does not install Bun for the owning configuration parsers")
-	}
 	if !evidence.groupInputEquals("security", "dependency-audit", string(DependencyAuditChanged)) {
 		return fmt.Errorf("pull request dependency security does not audit changed dependency graphs")
 	}
@@ -140,7 +134,6 @@ func verifyPullRequestWorkflow(root string, inventory PRProducerInventory) error
 	return nil
 }
 
-// jobNeeds reads a job's needs, written as one name or as a list.
 func jobNeeds(job *workflowYAMLNode) []string {
 	needs := mappingValue(job, "needs")
 	if needs != nil && needs.Kind == workflowYAMLScalar {
@@ -149,7 +142,6 @@ func jobNeeds(job *workflowYAMLNode) []string {
 	return sequenceScalars(needs)
 }
 
-// workflowExpression is an if condition without the optional ${{ }} around it.
 func workflowExpression(condition string) string {
 	condition = strings.TrimSpace(condition)
 	if strings.HasPrefix(condition, "${{") && strings.HasSuffix(condition, "}}") {
@@ -158,9 +150,6 @@ func workflowExpression(condition string) string {
 	return condition
 }
 
-// ciFlowCall runs a step's script under bash with a stub go and returns the
-// tetral-ci-flow command it runs and that command's arguments; ok is false
-// unless the script makes one go call, go run of tetral-ci-flow.
 func ciFlowCall(script string, environment []string) (command string, arguments []string, ok bool) {
 	calls, err := recordGoCalls(script, environment)
 	if err != nil || len(calls) != 1 || len(calls[0]) == 0 || calls[0][0] != "run" {
@@ -178,8 +167,6 @@ func ciFlowCall(script string, environment []string) (command string, arguments 
 	return arguments[program+1], arguments[program+2:], true
 }
 
-// stepEnvironment is the workflow's, the job's and then the step's env, as
-// GitHub sets them for the step.
 func stepEnvironment(workflow, job, step *workflowYAMLNode) []string {
 	var environment []string
 	for _, owner := range []*workflowYAMLNode{workflow, job, step} {
@@ -191,8 +178,6 @@ func stepEnvironment(workflow, job, step *workflowYAMLNode) []string {
 	return environment
 }
 
-// recordGoCalls runs script under bash -e with a stub go that records each
-// call's arguments, and the extra environment, and returns the calls in order.
 func recordGoCalls(script string, environment []string) ([][]string, error) {
 	directory, err := os.MkdirTemp("", "go-calls-")
 	if err != nil {
@@ -203,17 +188,17 @@ func recordGoCalls(script string, environment []string) ([][]string, error) {
 printf '%s\0' "$@" >> "$GO_CALLS"
 printf '\n' >> "$GO_CALLS"
 `
-	if err := os.WriteFile(filepath.Join(directory, "go"), []byte(stub), 0o755); err != nil { //nolint:gosec // The stub go must be executable.
+	if err := os.WriteFile(filepath.Join(directory, "go"), []byte(stub), 0o755); err != nil { //nolint:gosec
 		return nil, err
 	}
 	record := filepath.Join(directory, "calls")
-	command := exec.Command("bash", "--noprofile", "--norc", "-e", "-c", script) //nolint:gosec // The repository's own step under test.
+	command := exec.Command("bash", "--noprofile", "--norc", "-e", "-c", script) //nolint:gosec
 	command.Dir = directory
 	command.Env = append(append(os.Environ(), environment...), "PATH="+directory+string(os.PathListSeparator)+os.Getenv("PATH"), "GO_CALLS="+record)
 	if output, err := command.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("%w: %s", err, output)
 	}
-	body, err := os.ReadFile(record) //nolint:gosec // The stub's record in this call's directory.
+	body, err := os.ReadFile(record) //nolint:gosec
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
@@ -226,14 +211,10 @@ printf '\n' >> "$GO_CALLS"
 	return calls, nil
 }
 
-// goBoolFlags are the go command's build and test flags that take no
-// separate value.
 var goBoolFlags = map[string]bool{"a": true, "artifacts": true, "asan": true, "benchmem": true, "buildvcs": true, "c": true,
 	"cover": true, "failfast": true, "fullpath": true, "json": true, "linkshared": true, "modcacherw": true, "msan": true, "n": true,
 	"race": true, "short": true, "trimpath": true, "v": true, "work": true, "x": true}
 
-// goPositionals returns the indexes of the arguments that are neither flags
-// nor a flag's separate value, as the go command reads them.
 func goPositionals(arguments []string) []int {
 	var positionals []int
 	for index := 0; index < len(arguments); index++ {
@@ -279,14 +260,13 @@ func verifyMainBranchWorkflow(root string, inventory PRProducerInventory) error 
 	if scalar(mappingValue(mappingValue(verification, "strategy"), "fail-fast")) != "false" {
 		return fmt.Errorf("main verification matrix is not fail-independent")
 	}
-	// Main runs each of the pull request's evidence groups but Go Race once, with
-	// the same producer and the same prerequisites.
+
 	pullRequest, err := parseYAMLFile(filepath.Join(root, ".github", "workflows", "pull-request-verification.yml"))
 	if err != nil {
 		return err
 	}
 	type matrixEntry struct {
-		producer, bun, buf, rust, helm, lint string
+		producer, bun, buf, rust, lint string
 	}
 	orFalse := func(value string) string {
 		if value == "" {
@@ -303,7 +283,7 @@ func verifyMainBranchWorkflow(root string, inventory PRProducerInventory) error 
 		for _, step := range evidenceSteps(pullRequestJobs.Content[index+1]) {
 			inputs := stepInputs(step)
 			wantGroups[inputs["group"]] = matrixEntry{producer: inputs["producer"], bun: orFalse(inputs["needs-bun"]),
-				buf: orFalse(inputs["needs-buf"]), rust: orFalse(inputs["needs-rust"]), helm: orFalse(inputs["needs-helm"]), lint: orFalse(inputs["needs-lint"])}
+				buf: orFalse(inputs["needs-buf"]), rust: orFalse(inputs["needs-rust"]), lint: orFalse(inputs["needs-lint"])}
 		}
 	}
 	include := mappingValue(mappingValue(mappingValue(verification, "strategy"), "matrix"), "include")
@@ -313,7 +293,7 @@ func verifyMainBranchWorkflow(root string, inventory PRProducerInventory) error 
 		got := matrixEntry{
 			producer: scalar(mappingValue(entry, "producer")),
 			bun:      scalar(mappingValue(entry, "needs_bun")), buf: scalar(mappingValue(entry, "needs_buf")), rust: scalar(mappingValue(entry, "needs_rust")),
-			helm: scalar(mappingValue(entry, "needs_helm")), lint: scalar(mappingValue(entry, "needs_lint")),
+			lint: scalar(mappingValue(entry, "needs_lint")),
 		}
 		if group == "" || got.producer == "" || gotGroups[group].producer != "" {
 			return fmt.Errorf("main verification matrix contains an invalid or duplicate evidence group %q", group)
@@ -333,7 +313,6 @@ func verifyMainBranchWorkflow(root string, inventory PRProducerInventory) error 
 		!jobEvidenceInputEquals(verification, "needs-bun", "${{ matrix.needs_bun }}") ||
 		!jobEvidenceInputEquals(verification, "needs-buf", "${{ matrix.needs_buf }}") ||
 		!jobEvidenceInputEquals(verification, "needs-rust", "${{ matrix.needs_rust }}") ||
-		!jobEvidenceInputEquals(verification, "needs-helm", "${{ matrix.needs_helm }}") ||
 		!jobEvidenceInputEquals(verification, "needs-lint", "${{ matrix.needs_lint }}") ||
 		!jobEvidenceInputEquals(verification, "dependency-audit", string(DependencyAuditNever)) {
 		return fmt.Errorf("main verification matrix does not preserve evidence identity or offline audit policy")
@@ -376,8 +355,7 @@ func VerifyScheduledWorkflow(root string) error {
 	for _, schedule := range sequenceNodes(schedules) {
 		crons = append(crons, scalar(mappingValue(schedule, "cron")))
 	}
-	// A daily cron leaves day of month and day of week open; a weekly one names
-	// a day of the week.
+
 	var daily, weekly []string
 	for _, cron := range crons {
 		fields := strings.Fields(cron)
@@ -427,10 +405,6 @@ func VerifyScheduledWorkflow(root string) error {
 	return nil
 }
 
-// VerifyBenchmarkWorkflow keeps CI Benchmark a read-only measurement whose two
-// sides run Pull Request Verification's Go Race evidence on their own commits,
-// each with its commit's go_shards. Its only cache writer is the guarded
-// produce job.
 func VerifyBenchmarkWorkflow(root string) error {
 	document, err := parseYAMLFile(filepath.Join(root, ".github", "workflows", "ci-benchmark.yml"))
 	if err != nil {
@@ -457,8 +431,7 @@ func VerifyBenchmarkWorkflow(root string) error {
 			return fmt.Errorf("benchmark job %q overrides the workflow permissions", jobID)
 		}
 		if jobID == "produce" {
-			// The produce job writes side A's Go build cache entry into the
-			// dispatched branch's scope, never into main's.
+
 			if !sameStrings(expressionTerms(job, "&&"), []string{"inputs.produce-cache", "github.ref != 'refs/heads/main'"}) || scalar(mappingValue(job, "cache-mode")) != "write" {
 				return fmt.Errorf("benchmark produce job must write the cache only when produce-cache is set off main")
 			}
@@ -470,8 +443,7 @@ func VerifyBenchmarkWorkflow(root string) error {
 		}
 		for _, step := range sequenceNodes(mappingValue(job, "steps")) {
 			uses := scalar(mappingValue(step, "uses"))
-			// A local action must come from the job's own checkout: "$/" would
-			// resolve to the running commit and run side B's action for side A.
+
 			if uses != "" && !strings.Contains(uses, "@") && !strings.HasPrefix(uses, "./") {
 				return fmt.Errorf("benchmark job %q uses local action %q outside its checkout", jobID, uses)
 			}
@@ -538,26 +510,16 @@ const (
 	goBuildCacheRestoreKeys = "${{ steps.go-cache-key.outputs.modules-prefix }}\n${{ steps.go-cache-key.outputs.compiler-prefix }}\n${{ steps.go-cache-key.outputs.toolchain-prefix }}\n"
 	goBuildCacheMiss        = "steps.lookup.outputs.cache-hit != 'true'"
 	goBuildCacheInput       = "inputs.go-cache == 'true'"
-	// The restore is skipped on a runner with less than 25 GB free disk, or
-	// when the measurement failed.
+
 	goBuildCacheRestoreGuard = goBuildCacheInput + " && fromJSON(steps.go-cache-before.outputs.disk-free || '0') >= 25000000000"
 )
 
-// goBuildCacheWriter names a job allowed to save to the Actions cache, the
-// commit it checks out (empty: the triggering one) and its build step's
-// environment.
 type goBuildCacheWriter struct {
 	file, job string
 	ref       string
 	buildEnv  map[string]string
 }
 
-// VerifyGoBuildCacheWorkflows keeps the Go build cache main-owned. Only the Go
-// Build Cache job on main and CI Benchmark's guarded produce job save it, each
-// after a lookup of the exact key; every
-// consumer restores the same paths under the same key read-only; a pull
-// request job restores a Go cache in its first evidence step only; pull request
-// workflows only read the Actions cache; and no other job can write it.
 func VerifyGoBuildCacheWorkflows(root string) error {
 	workflows := filepath.Join(root, ".github", "workflows")
 	action, err := parseYAMLFile(filepath.Join(root, ".github", "actions", "run-test-evidence", "action.yml"))
@@ -619,7 +581,6 @@ func VerifyGoBuildCacheWorkflows(root string) error {
 		readOnly  bool
 	}{
 		{file: "pull-request-verification.yml", job: "go-race"},
-		{file: "pull-request-verification.yml", job: "deployment-protocol"},
 		{file: "main-branch-verification.yml", job: "go-race", readOnly: true},
 	}
 	for _, consumer := range consumers {
@@ -635,8 +596,7 @@ func VerifyGoBuildCacheWorkflows(root string) error {
 			return fmt.Errorf("%s job %q restores the Go build cache with write access", consumer.file, consumer.job)
 		}
 	}
-	// A second restore in one job fails to extract over the read-only module
-	// cache the first one left.
+
 	pullRequest, err := parseYAMLFile(filepath.Join(workflows, "pull-request-verification.yml"))
 	if err != nil {
 		return err
@@ -684,10 +644,6 @@ func verifyGoBuildCacheProducer(workflow, job *workflowYAMLNode) error {
 	return nil
 }
 
-// verifyGoBuildCacheWriterSteps requires exactly: checkout of the writer's
-// commit without persisted credentials, setup-go without its own cache, the
-// key step, a lookup of the exact key, then the build and the save
-// only on a miss.
 func verifyGoBuildCacheWriterSteps(job *workflowYAMLNode, writer goBuildCacheWriter, paths string) error {
 	steps := sequenceNodes(mappingValue(job, "steps"))
 	if len(steps) != 6 {
@@ -695,8 +651,7 @@ func verifyGoBuildCacheWriterSteps(job *workflowYAMLNode, writer goBuildCacheWri
 	}
 	checkout, setup, key, lookup, build, save := steps[0], steps[1], steps[2], steps[3], steps[4], steps[5]
 	lookupInputs, saveInputs := mappingValue(lookup, "with"), mappingValue(save, "with")
-	// Entries match on a hash of the path list as written, so any difference
-	// from the consumers' list makes every restore miss.
+
 	if scalar(mappingValue(lookupInputs, "path")) != paths || scalar(mappingValue(saveInputs, "path")) != paths {
 		return fmt.Errorf("cache writer paths differ from the evidence action's restore paths")
 	}
@@ -731,10 +686,6 @@ func verifyGoBuildCacheWriterSteps(job *workflowYAMLNode, writer goBuildCacheWri
 	return nil
 }
 
-// verifyActionsCacheWriters scans every workflow and composite action: only
-// the listed writer jobs may save to the Actions cache or hold write-capable
-// cache access, nothing uses actions/cache (whose post step saves), and every
-// workflow a pull request triggers reads the cache only.
 func verifyActionsCacheWriters(root string, writers []goBuildCacheWriter) error {
 	writeCapable := func(mode *workflowYAMLNode) bool {
 		return mode != nil && scalar(mode) != "read" && scalar(mode) != "none"
@@ -832,7 +783,6 @@ func stepInputs(step *workflowYAMLNode) map[string]string {
 	return inputs
 }
 
-// evidenceStepInputs reads the job's first evidence step only.
 func evidenceStepInputs(job *workflowYAMLNode) map[string]string {
 	steps := evidenceSteps(job)
 	if len(steps) == 0 {
@@ -861,18 +811,13 @@ func goShardMatrix(inventory PRProducerInventory) []string {
 }
 
 func goRacePreparesIntegrationHost(job *workflowYAMLNode) bool {
-	return jobEvidenceInputEquals(job, "needs-go-test-host", "true") &&
-		jobEvidenceInputEquals(job, "needs-helm", "true")
+	return jobEvidenceInputEquals(job, "needs-go-test-host", "true")
 }
 
-// runsOnDispatchOrSchedule says the job's if lets exactly a manual run and the
-// cron's scheduled run start it.
 func runsOnDispatchOrSchedule(job *workflowYAMLNode, cron string) bool {
 	return sameStrings(expressionTerms(job, "||"), []string{"github.event_name == 'workflow_dispatch'", "github.event.schedule == '" + cron + "'"})
 }
 
-// expressionTerms splits a job's condition at an operator that joins all of
-// its terms; the terms' order and spacing carry no meaning.
 func expressionTerms(job *workflowYAMLNode, operator string) []string {
 	var terms []string
 	for _, term := range strings.Split(workflowExpression(scalar(mappingValue(job, "if"))), operator) {
@@ -881,18 +826,12 @@ func expressionTerms(job *workflowYAMLNode, operator string) []string {
 	return terms
 }
 
-// Both benchmark sides start together once produce succeeded or was skipped;
-// after a failed or cancelled produce, B would measure a cache miss.
 var benchmarkSideGuard = []string{
 	"!cancelled()",
 	"needs.resolve.result == 'success'",
 	`contains(fromJSON('["success","skipped"]'), needs.produce.result)`,
 }
 
-// benchmarkShardsReadEachCommit runs the resolve job's shards step with a git
-// that answers each side's commit with that commit's go_shards, in a checkout
-// whose go_shards match neither side. Each side's outputs must count its own
-// commit's shards, and a commit that lists none must fail the step.
 func benchmarkShardsReadEachCommit(step *workflowYAMLNode) error {
 	if step == nil {
 		return fmt.Errorf("no step with id shards")
@@ -917,7 +856,7 @@ esac
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 			return err
 		}
-		if err := os.WriteFile(path, []byte(body), 0o755); err != nil { //nolint:gosec // The stub git must be executable.
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil { //nolint:gosec
 			return err
 		}
 	}
@@ -927,7 +866,7 @@ esac
 		if err := os.WriteFile(output, nil, 0o600); err != nil {
 			return nil, err
 		}
-		command := exec.Command("bash", "-c", scalar(mappingValue(step, "run"))) //nolint:gosec // The repository's own workflow step under test.
+		command := exec.Command("bash", "-c", scalar(mappingValue(step, "run"))) //nolint:gosec
 		command.Dir = checkout
 		command.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "GITHUB_OUTPUT="+output,
 			`BASE_PRODUCERS={"go_shards": ["go-0", "go-1"]}`, "HEAD_PRODUCERS="+head)
@@ -942,7 +881,7 @@ esac
 		if out, err := command.CombinedOutput(); err != nil {
 			return nil, fmt.Errorf("%w: %s", err, out)
 		}
-		body, err := os.ReadFile(output) //nolint:gosec // The step's output file in this function's directory.
+		body, err := os.ReadFile(output) //nolint:gosec
 		if err != nil {
 			return nil, err
 		}
@@ -983,10 +922,6 @@ func readOnlyPermissions(permissions *workflowYAMLNode, names []string) bool {
 	return true
 }
 
-// VerifyWorkflowSkeletons holds the verification workflows' triggers, the names
-// the shard-weight and health readers find two of them by, and that no two
-// workflows can evaluate to one concurrency group, which would cancel or queue
-// one behind the other.
 func VerifyWorkflowSkeletons(root string) error {
 	for _, item := range []struct{ file, name, trigger string }{
 		{"pull-request-verification.yml", verificationWorkflowPR, "pull_request"},
@@ -1011,8 +946,7 @@ func VerifyWorkflowSkeletons(root string) error {
 	if err != nil {
 		return err
 	}
-	// A group's text before its first expression is fixed; when neither
-	// workflow's fixed text starts the other's, their groups always differ.
+
 	fixed := map[string]string{}
 	for _, file := range files {
 		document, err := parseYAMLFile(file)
@@ -1138,8 +1072,6 @@ func readPullRequestEvidence(jobs *workflowYAMLNode, inventory PRProducerInvento
 	return evidence, nil
 }
 
-// A hanging group's run stops at time-limit-minutes and still uploads its
-// result; the step and job timeouts are only backstops above it.
 func verifySharedJobLimits(jobID string, job *workflowYAMLNode, steps []*workflowYAMLNode) error {
 	sum := 0
 	for _, step := range steps {
@@ -1156,7 +1088,6 @@ func verifySharedJobLimits(jobID string, job *workflowYAMLNode, steps []*workflo
 	return nil
 }
 
-// groupInputEquals is false when no evidence step runs the group.
 func (evidence pullRequestEvidence) groupInputEquals(group, name, value string) bool {
 	for _, inputs := range evidence.groups[group] {
 		if inputs[name] != value {
@@ -1167,7 +1098,7 @@ func (evidence pullRequestEvidence) groupInputEquals(group, name, value string) 
 }
 
 func parseYAMLFile(path string) (*workflowYAMLNode, error) {
-	// The path is a repository-owned workflow selected by the policy owner.
+
 	//nolint:gosec
 	body, err := os.ReadFile(path)
 	if err != nil {

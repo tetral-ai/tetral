@@ -20,33 +20,9 @@
       "elapsed_ms": 12396,
       "overhead_ms": 914
     },
-    "github.com/tetral-ai/tetral/cmd/tetral-bootstrap": {
-      "elapsed_ms": 2200,
-      "overhead_ms": 1060
-    },
-    "github.com/tetral-ai/tetral/cmd/tetral-db-prepare": {
-      "elapsed_ms": 8684,
-      "overhead_ms": 949
-    },
     "github.com/tetral-ai/tetral/database": {
       "elapsed_ms": 9648,
       "overhead_ms": 1096
-    },
-    "github.com/tetral-ai/tetral/deploy/helm": {
-      "elapsed_ms": 53244,
-      "overhead_ms": 5253
-    },
-    "github.com/tetral-ai/tetral/deploy/istio": {
-      "elapsed_ms": 2415,
-      "overhead_ms": 282
-    },
-    "github.com/tetral-ai/tetral/deploy/kubernetes": {
-      "elapsed_ms": 7469,
-      "overhead_ms": 343
-    },
-    "github.com/tetral-ai/tetral/deploy/nats": {
-      "elapsed_ms": 1497,
-      "overhead_ms": 287
     },
     "github.com/tetral-ai/tetral/integration": {
       "elapsed_ms": 1840423,
@@ -571,14 +547,6 @@
     "github.com/tetral-ai/tetral/internal/internalgrpc/auth": {
       "elapsed_ms": 1137,
       "overhead_ms": 2351
-    },
-    "github.com/tetral-ai/tetral/internal/kubernetes": {
-      "elapsed_ms": 4444,
-      "overhead_ms": 2265
-    },
-    "github.com/tetral-ai/tetral/internal/kubernetes/kubernetest": {
-      "elapsed_ms": 1011,
-      "overhead_ms": 1980
     },
     "github.com/tetral-ai/tetral/internal/pathvalidation": {
       "elapsed_ms": 0,
@@ -1159,10 +1127,6 @@
     "github.com/tetral-ai/tetral/services/job-runner/cmd/job-runner": {
       "elapsed_ms": 2504,
       "overhead_ms": 2551
-    },
-    "github.com/tetral-ai/tetral/services/job-runner/jobrunnertest": {
-      "elapsed_ms": 0,
-      "overhead_ms": 290
     },
     "github.com/tetral-ai/tetral/services/queue": {
       "elapsed_ms": 1904,

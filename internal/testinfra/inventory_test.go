@@ -48,7 +48,6 @@ func TestInventoryMapsRepresentativeOwnersAndCrossBoundaryRelations(t *testing.T
 		"services/agent-runtime/README.md":               {"repository", "runtime"},
 		"services/gateway/packages/schema/src/verify.ts": {"gateway", "repository"},
 		"proto/tetral/bridge/v1/bridge.proto":            {"gateway", "protocol", "runtime"},
-		"deploy/helm/tetral/Chart.yaml":                  {"deployment"},
 		"cli/Cargo.lock":                                 {},
 		"cli/crates/protocol/src/lib.rs":                 {},
 		"cli/README.md":                                  {},
@@ -82,8 +81,6 @@ func TestInventoryMapsRepresentativeOwnersAndCrossBoundaryRelations(t *testing.T
 	}
 }
 
-// The CLI's tree is verified by the CLI's own command: a change there selects
-// no Engine group and is not an unknown path that falls back to Full.
 func TestCLIChangesSelectNoEngineGroup(t *testing.T) {
 	inventory, err := LoadInventory()
 	if err != nil {

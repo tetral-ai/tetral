@@ -23,7 +23,7 @@ by what it really touches, never by its directory or its name:
 
 - Layer 1 touches nothing outside the test process.
 - Layer 2 has exactly one real component of ours, real local infrastructure
-  (PostgreSQL, MinIO, NATS, Docker, Envoy, Keycloak) and stand-ins for the
+  (PostgreSQL, MinIO, NATS, Docker, Keycloak) and stand-ins for the
   rest.
 - Layer 3 has two or more components of one product over their deployed
   interfaces. The CLI is one component and has no layer 3.
@@ -71,9 +71,7 @@ The tools are those `AGENTS.md` lists. Bun must be the version the workspaces'
 `packageManager` fields name, 1.3.14: download the archive for the machine
 (`bun-linux-x64.zip`, `bun-darwin-aarch64.zip`, …) and `SHASUMS256.txt` from
 `https://github.com/oven-sh/bun/releases/tag/bun-v1.3.14`, check the archive
-against it, and put its `bun` first on PATH. Use the helm version CI installs,
-v4.2.0: `https://get.helm.sh/helm-v4.2.0-<os>-<arch>.tar.gz` (for example
-`linux-amd64`) with its `.sha256sum` file beside it.
+against it, and put its `bun` first on PATH.
 
 `make vulncheck` is the complete symbol-level dependency vulnerability scan.
 It is CI's check: `.github/workflows/engine-vulncheck.yml` runs the scan split
@@ -165,29 +163,14 @@ declarations and context loading, and the `integration/content_*` tests and
 the content-lifecycle driver under the Provider Gateway `test/fixtures/`
 directory. Each selects the durable Go compositions and the Runtime and
 Gateway groups, even when the changed fixture has no Go import edge.
-Service-owned `k8s/` changes select deployment evidence, including the raw
-manifest invariants, Helm rendering tests and Helm lint. Deployment evidence
-also runs the tests of the nested `integration/envoy-gateway-secret-helper`
-module with the Go toolchain that `deploy/dependencies.lock.json` selects; the
-root package listing excludes nested modules, so no Go profile reaches them,
-and a change confined to that module selects deployment evidence. Helm chart
-changes under `deploy/helm/tetral/` also select the integration package,
-because its direct Runtime TLS and Envoy Gateway compositions render that
-chart. Changes under `deploy/envoy-gateway/` likewise select the integration
-package, because the Envoy Gateway translation reads its GatewayClass. Changes to
-`deploy/nats/values.yaml` or `values-hardened.yaml` select the integration and
-`internal/testinfra` packages, because the runner's broker and the integration
-TLS cluster project their client policy from those values. Unknown ownership
+Unknown ownership
 continues to select Full. Service-owned `proto/` changes also select protocol
 generation and compatibility checks.
 
 The runner starts the selected dependencies before the first step and records
-each one's identity and setup time. Keycloak and egctl, which mostly wait on a
-JVM start or on a download and a helper build, start in the background while
-the others start one after another; setup ends when all are ready. The egctl
-archive download makes up to three attempts when the connection fails or the
-server answers 5xx or 429; any other status, or an archive that differs from
-its locked checksum, fails setup at once. The first
+each one's identity and setup time. Keycloak, which mostly waits on a JVM
+start, starts in the background while the others start one after another;
+setup ends when all are ready. The first
 failure cancels every start, waits for all of them and then removes what they
 created, including a container whose dispatch was still in flight; when the
 caller stopped setup, its cancellation is reported as the cause. The runner's
@@ -202,9 +185,13 @@ its write-ahead log, and the checkpoint each dropped test database requests no
 longer waits for the disk. Its evidence records these settings. A database
 named by `TETRAL_TEST_DATABASE_URL` keeps its own settings.
 
-Local transport fixtures use pinned Envoy and Bun images and own their Docker
+Local transport fixtures use the pinned Bun image and own their Docker
 containers and networks. PID and process-start labels protect live owners from
-orphan cleanup. Concurrent collectors join an already-started removal for at
+orphan cleanup. A container records its name before Docker is asked to create
+it, because a cancelled request can lose a create that succeeded; removal takes
+the anonymous volumes an image's `VOLUME` gives each container with it. A
+published port Docker chose can change across a stop and start, so a fixture
+whose clients keep an endpoint reserves its ports with `HostPorts` first. Concurrent collectors join an already-started removal for at
 most two seconds, clipped by the caller's deadline; a resource still present or
 an unavailable daemon remains a cleanup failure. Containers close before their
 networks, including after partial fixture startup.
@@ -212,7 +199,11 @@ networks, including after partial fixture startup.
 The runner's NATS broker is shared across concurrent package consumers; tests
 may publish and subscribe but must not stop, restart or reconfigure its lifetime.
 Destructive broker cases use `testinfra.NewNATSFixture` with the same pinned image
-and the role permissions projected from the NATS release values. Register its
+and the role permissions of `testinfra.NATSBrokerPolicy`: the publisher may only
+publish `preview.v1.>` and the subscriber may only subscribe to it. Credentials
+stay in files, never in command arguments, URLs or evidence. The broker
+configuration is JSON written with HTML escaping off, which would otherwise
+turn the subject wildcard `>` into a `\u` escape. Register its
 cleanup before clients so they join first; cleanup removes even a stopped broker
 and its private credential files, including after partial startup, without
 changing the shared descriptor or environment.
@@ -241,7 +232,7 @@ retirement; the fixture test independently verifies JWT signatures and claims
 against observed JWKS. Realm close deletes its IdP state and credential files;
 native dependency teardown removes the container, trust material and admin
 credentials. This fixture proof supports the Auth compositions without
-claiming their business behavior or later Kubernetes issuer routing.
+claiming their business behavior.
 
 Each invocation prints its Selection Plan and writes structured evidence below
 `.test-results/`. When a step fails, the runner also prints an excerpt of that
@@ -251,7 +242,7 @@ pass (a skipped test counts as not passing where the step rejects skips).
 Under GitHub Actions the same excerpt goes to the job summary; the complete
 diagnostic stays in the evidence artifact. Every other command the runner and
 its fixtures run (`go list`, `git`, `gh`, `docker` and the setup commands such as
-the Bun workspace installs, image pulls and the egctl SecretType helper build)
+the Bun workspace installs and image pulls)
 fails with an error that names the program and its subcommand and ends with up
 to the last 20 lines it wrote to standard error, so a failed plan or setup shows
 its own cause in the console and in `result.json`.
@@ -470,7 +461,7 @@ The readable CI topology is:
   | Go Static Analysis | `go-static` | 6.5 min |
   | Provider Gateway | `gateway` | 5 min |
   | Repository, Security and Runtime | `repository`, `security`, `runtime` | 4 min |
-  | Deployment and Protocol | `deployment`, `protocol` | 9 min |
+  | Protocol | `protocol` | 3 min |
   | Merge Gate | reconciles the results | under 1 min |
 
   The Go Race jobs, one per `go_shards` entry of
@@ -578,7 +569,7 @@ The readable CI topology is:
 - **Main Branch Verification**: Engine's evidence owners run independently on
   the exact merged commit; a push that changes only the CLI's tree runs none of
   them, and a run started by hand runs them all. Go Race runs the same shards; repository, static,
-  Runtime, Gateway, protocol, deployment, image, and security evidence run in
+  Runtime, Gateway, protocol, image, and security evidence run in
   parallel. A push to main does not collect coverage.
 - **Scheduled Verification**: bounded repetitions of named concurrency owners
   each week; daily compatibility and repository-health checks; a separate
@@ -787,17 +778,47 @@ provenance. A sub-path action such as `actions/cache/restore` runs code of its
 repository, so it is listed under that repository (`actions/cache`) and every
 sub-path of one repository uses the same SHA.
 
+Facts the runner and the workflow checks rest on:
+
+- A test process its timeout or a signal ends leaves its fixtures' containers
+  behind, so the runner collects them by their owner labels afterwards.
+- Only the runner writes the job summary; a test that drives a failing step of
+  its own must not add that step to the real job's summary.
+- After a step, the runner revokes the step's PostgreSQL clone capability
+  before it reaps descendants, and gives a cooperative process a short window
+  to see the revocation and exit; one still alive is killed and reported as
+  apparatus leakage.
+- GitHub-hosted runner images export `ImageOS` and `ImageVersion`; elsewhere the
+  runner identity is empty. Hosted runners of one image differ in CPU model, so
+  benchmark comparisons report the model per job.
+- `actions/cache` matches keys case-insensitively.
+- A step with no `shell` key runs as `bash -e`; the workflow checks run step
+  scripts the same way, with the workflow's, the job's and the step's `env` in
+  that order.
+- A group's run stops at `time-limit-minutes` and still uploads its result;
+  the step and job timeouts are backstops above it. The sharded integration
+  watchdog is twice the slowest measured slice and far enough below the Go
+  Race job's limit that Go names a hung test before the job ends.
+- A local action of a CI Benchmark side comes from that side's own checkout:
+  `$/` would resolve to the running commit and run side B's action for side A.
+  Both sides start once `produce` succeeded or was skipped; after a failed
+  `produce`, side B would measure a cache miss.
+- Two workflows' concurrency groups differ when neither group's text before
+  its first expression starts the other's; equal groups would cancel or queue
+  one run behind the other.
+
 ### Go build cache
 
-Go Race jobs and the Deployment and Protocol job restore one Go build cache
+Go Race jobs restore one Go build cache
 entry, read-only, instead of setup-go's own cache: the build cache, the module
 cache and installed tools (`~/.cache/go-build`, `~/go/pkg/mod`, `~/go/bin`).
 Its key is
-`go-race-v1-Linux-<Go version>-cc<gcc fingerprint>-<go.sum hashes>-<commit>`,
+`go-race-v1-Linux-<Go version>-cc<gcc fingerprint>-<go.sum hash>-<commit>`,
 computed by `scripts/go-build-cache-key.sh` for every job that reads or
 writes the entry.
-A job restores the entry of its own commit, else the newest one for its
-`go.sum` files, else for its compiler, else for its Go version, and Go
+The `go.sum` part is the value GitHub's `hashFiles` gives for the file: the
+SHA-256 of its SHA-256 digest. A job restores the entry of its own commit, else
+the newest one for its `go.sum`, else for its compiler, else for its Go version, and Go
 recompiles whatever differs. The entry extracts to about 8.4 GB, so a job with
 less than 25 GB of free disk before the restore, or whose free disk could not
 be measured, skips it and compiles cold.
@@ -813,8 +834,7 @@ download the archive again and cannot extract over the read-only module cache.
 
 Only the **Go Build Cache** workflow (`.github/workflows/go-build-cache.yml`)
 writes these entries in main's scope. It runs `scripts/build-go-cache.sh`,
-which compiles every package's race test build and vet, the pinned SecretType
-helper (as the runner's egctl dependency builds it), buf and the repository
+which compiles every package's race test build and vet, buf and the repository
 runner, each with the flags, environment and directory of the build it warms,
 since a difference in any of them makes that build miss. It runs from the root
 of the checkout and executes nothing it builds: `-exec /bin/true` never starts

@@ -15,11 +15,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
-	"gopkg.in/yaml.v3"
 )
 
-// EnvNATSFixture names a run-owned descriptor. Credentials stay in files rather
-// than test command arguments, URLs or evidence records.
 const EnvNATSFixture = "TETRAL_TEST_NATS_CONFIG"
 
 type NATSRole struct {
@@ -34,9 +31,6 @@ type NATSFiles struct {
 	KeyPath  string `json:"key_path,omitempty"`
 }
 
-// NATSFixture gives integration owners the real broker identity and the same
-// mounted-file interface used by production clients. Container remains stable
-// across a stop/start fault; no queued previews are recovered by this fixture.
 type NATSFixture struct {
 	Servers    []string `json:"servers"`
 	Publisher  NATSRole `json:"publisher"`
@@ -55,7 +49,7 @@ func LoadNATSFixture() (NATSFixture, error) {
 
 func loadNATSFixture(name string) (NATSFixture, error) {
 	var fixture NATSFixture
-	// The runner owns the fixture path and never publishes its file contents.
+
 	//nolint:gosec
 	data, err := os.ReadFile(name)
 	if err != nil {
@@ -81,10 +75,6 @@ func loadNATSFixture(name string) (NATSFixture, error) {
 	return fixture, nil
 }
 
-// NewNATSFixture owns a separate broker for tests that interrupt its lifetime.
-// It uses the runner's pinned starter and never changes the shared descriptor or
-// process environment. Register close immediately; it removes even a stopped
-// broker and its credential directory after all of the test's clients join.
 func NewNATSFixture(ctx context.Context, root string) (NATSFixture, func(context.Context) error, error) {
 	manager := &dependencyManager{root: root}
 	if err := manager.startNATS(ctx); err != nil {
@@ -103,48 +93,8 @@ func NewNATSFixture(ctx context.Context, root string) (NATSFixture, func(context
 	return fixture, manager.stop, nil
 }
 
-// PinnedNATSImage shares the deployment lock with local broker compositions.
-func PinnedNATSImage(root string) (string, error) {
-	//nolint:gosec // root is the repository-owned source checkout.
-	data, err := os.ReadFile(filepath.Join(root, "deploy", "dependencies.lock.json"))
-	if err != nil {
-		return "", err
-	}
-	var lock struct {
-		Schema string `json:"schema"`
-		NATS   struct {
-			Images []struct {
-				Component, Reference string
-				Digest               string `json:"top_level_digest"`
-			} `json:"images"`
-		} `json:"nats"`
-	}
-	if err := json.Unmarshal(data, &lock); err != nil {
-		return "", err
-	}
-	if lock.Schema != "tetral.deployment-dependencies/v1" {
-		return "", errors.New("unsupported deployment dependency lock")
-	}
-	var image string
-	for _, entry := range lock.NATS.Images {
-		if entry.Component != "server" {
-			continue
-		}
-		if image != "" || len(entry.Digest) != len("sha256:")+64 || !strings.HasPrefix(entry.Digest, "sha256:") || !strings.HasSuffix(entry.Reference, "@"+entry.Digest) {
-			return "", errors.New("invalid or duplicate pinned NATS image")
-		}
-		image = entry.Reference
-	}
-	if image == "" {
-		return "", errors.New("pinned NATS image is absent")
-	}
-	return image, nil
-}
+const natsImage = "docker.io/nats:2.15.0-alpine@sha256:ac8f88a6494bffc2c2a5289a0ca61cb28a9145c11ba5677cf24265d07f46d8d4"
 
-// NATSPolicy is the broker policy that local fixtures share with the production
-// NATS release: the client roles' subject permissions, the payload ceiling and
-// the hardened listener and route TLS options. Fixtures keep their own
-// credentials, certificate files, listeners and routes.
 type NATSPolicy struct {
 	PublisherPermissions  map[string]any
 	SubscriberPermissions map[string]any
@@ -153,92 +103,17 @@ type NATSPolicy struct {
 	RouteTLS              map[string]any
 }
 
-// natsReleaseRoles maps each release user placeholder to its fixture role and
-// the password placeholder that must accompany it.
-var natsReleaseRoles = map[string]struct{ role, password string }{
-	"<< $NATS_PUBLISHER_USER >>":  {role: "publisher", password: "<< $NATS_PUBLISHER_PASSWORD >>"},   //nolint:gosec // G101: release placeholder name, not a credential.
-	"<< $NATS_SUBSCRIBER_USER >>": {role: "subscriber", password: "<< $NATS_SUBSCRIBER_PASSWORD >>"}, //nolint:gosec // G101: release placeholder name, not a credential.
+func NATSBrokerPolicy() NATSPolicy {
+	previews, deny := []any{"preview.v1.>"}, map[string]any{"deny": []any{">"}}
+	return NATSPolicy{
+		PublisherPermissions:  map[string]any{"publish": previews, "subscribe": deny},
+		SubscriberPermissions: map[string]any{"publish": deny, "subscribe": previews},
+		MaxPayload:            1 << 20,
+		ClientTLS:             map[string]any{"verify": true, "handshake_first": true, "min_version": "1.2"},
+		RouteTLS:              map[string]any{"verify": true, "min_version": "1.2"},
+	}
 }
 
-type natsReleaseTLS struct {
-	Enabled bool           `yaml:"enabled"`
-	Merge   map[string]any `yaml:"merge"`
-}
-
-// NATSBrokerPolicy projects the policy from the release values under
-// deploy/nats: values.yaml supplies the client users' permissions and
-// max_payload, and values-hardened.yaml the client and route TLS options. The
-// live ACL and TLS tests therefore run the deployed policy rather than a copy.
-// A missing, renamed, duplicated or additional client user, or an absent
-// setting, fails the projection instead of starting a broker with another
-// policy.
-func NATSBrokerPolicy(root string) (NATSPolicy, error) {
-	var policy NATSPolicy
-	var base struct {
-		Config struct {
-			Merge struct {
-				MaxPayload    int            `yaml:"max_payload"`
-				Authorization map[string]any `yaml:"authorization"`
-			} `yaml:"merge"`
-		} `yaml:"config"`
-	}
-	if err := readNATSReleaseValues(root, "values.yaml", &base); err != nil {
-		return policy, err
-	}
-	users, ok := base.Config.Merge.Authorization["users"].([]any)
-	if !ok || len(base.Config.Merge.Authorization) != 1 || len(users) != len(natsReleaseRoles) {
-		return policy, errors.New("NATS release authorization must declare exactly the publisher and subscriber users")
-	}
-	permissions := map[string]map[string]any{}
-	for _, entry := range users {
-		user, _ := entry.(map[string]any)
-		placeholder, _ := user["user"].(string)
-		role, known := natsReleaseRoles[placeholder]
-		grants, _ := user["permissions"].(map[string]any)
-		if !known || len(user) != 3 || user["password"] != role.password || len(grants) == 0 || permissions[role.role] != nil {
-			return policy, errors.New("NATS release user must pair one role's user and password placeholders with its permissions")
-		}
-		permissions[role.role] = grants
-	}
-	policy.PublisherPermissions, policy.SubscriberPermissions = permissions["publisher"], permissions["subscriber"]
-	if policy.MaxPayload = base.Config.Merge.MaxPayload; policy.MaxPayload <= 0 {
-		return policy, errors.New("NATS release max_payload must be a positive byte count")
-	}
-	var hardened struct {
-		Config struct {
-			NATS struct {
-				TLS natsReleaseTLS `yaml:"tls"`
-			} `yaml:"nats"`
-			Cluster struct {
-				TLS natsReleaseTLS `yaml:"tls"`
-			} `yaml:"cluster"`
-		} `yaml:"config"`
-	}
-	if err := readNATSReleaseValues(root, "values-hardened.yaml", &hardened); err != nil {
-		return policy, err
-	}
-	client, route := hardened.Config.NATS.TLS, hardened.Config.Cluster.TLS
-	if !client.Enabled || len(client.Merge) == 0 || !route.Enabled || len(route.Merge) == 0 {
-		return policy, errors.New("NATS hardened release must enable client and route TLS with explicit options")
-	}
-	policy.ClientTLS, policy.RouteTLS = client.Merge, route.Merge
-	return policy, nil
-}
-
-func readNATSReleaseValues(root, name string, destination any) error {
-	//nolint:gosec // root is the repository-owned source checkout.
-	data, err := os.ReadFile(filepath.Join(root, "deploy", "nats", name))
-	if err != nil {
-		return err
-	}
-	if err := yaml.Unmarshal(data, destination); err != nil {
-		return fmt.Errorf("NATS release %s is invalid: %w", name, err)
-	}
-	return nil
-}
-
-// AuthorizationBlock returns the broker authorization value that grants the
-// fixture's role credentials the release's subject permissions.
 func (p NATSPolicy) AuthorizationBlock(publisherUser, publisherPassword, subscriberUser, subscriberPassword string) (string, error) {
 	return natsConfigValue(map[string]any{"users": []any{
 		map[string]any{"user": publisherUser, "password": publisherPassword, "permissions": p.PublisherPermissions},
@@ -246,14 +121,10 @@ func (p NATSPolicy) AuthorizationBlock(publisherUser, publisherPassword, subscri
 	}})
 }
 
-// ClientTLSBlock returns the client listener TLS value: the release's options
-// with the fixture's mounted trust and certificate files.
 func (p NATSPolicy) ClientTLSBlock(files NATSFiles) (string, error) {
 	return natsTLSBlock(p.ClientTLS, files)
 }
 
-// RouteTLSBlock returns the route TLS value: the release's options with the
-// fixture's mounted trust and certificate files.
 func (p NATSPolicy) RouteTLSBlock(files NATSFiles) (string, error) {
 	return natsTLSBlock(p.RouteTLS, files)
 }
@@ -265,9 +136,6 @@ func natsTLSBlock(options map[string]any, files NATSFiles) (string, error) {
 	return natsConfigValue(block)
 }
 
-// natsConfigValue encodes a value as JSON, which NATS configuration accepts.
-// Go's default HTML escaping would replace the subject wildcard ">" with a JSON
-// \u escape, so it is disabled to keep wildcards literal for the NATS parser.
 func natsConfigValue(value any) (string, error) {
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
@@ -288,10 +156,7 @@ func (m *dependencyManager) startNATS(ctx context.Context) error {
 	if err := m.ensureRunID(); err != nil {
 		return err
 	}
-	image, err := PinnedNATSImage(m.root)
-	if err != nil {
-		return err
-	}
+
 	directory, err := os.MkdirTemp("", "tetral-test-nats-")
 	if err != nil {
 		return err
@@ -305,19 +170,14 @@ func (m *dependencyManager) startNATS(ctx context.Context) error {
 			return err
 		}
 	}
-	fixture := NATSFixture{Image: image, Publisher: NATSRole{UserPath: filepath.Join(directory, "publisher.user"), PasswordPath: filepath.Join(directory, "publisher.password")}, Subscriber: NATSRole{UserPath: filepath.Join(directory, "subscriber.user"), PasswordPath: filepath.Join(directory, "subscriber.password")}}
+	fixture := NATSFixture{Image: natsImage, Publisher: NATSRole{UserPath: filepath.Join(directory, "publisher.user"), PasswordPath: filepath.Join(directory, "publisher.password")}, Subscriber: NATSRole{UserPath: filepath.Join(directory, "subscriber.user"), PasswordPath: filepath.Join(directory, "subscriber.password")}}
 	for i, path := range []string{fixture.Publisher.UserPath, fixture.Publisher.PasswordPath, fixture.Subscriber.UserPath, fixture.Subscriber.PasswordPath} {
 		if err := os.WriteFile(path, []byte(credentials[i]), 0600); err != nil {
 			return err
 		}
 	}
-	// The role permissions and payload ceiling come from the production
-	// release values, so the ACL proofs run the deployed policy. No JetStream
-	// state is needed for best-effort preview fan-out.
-	policy, err := NATSBrokerPolicy(m.root)
-	if err != nil {
-		return err
-	}
+
+	policy := NATSBrokerPolicy()
 	authorization, err := policy.AuthorizationBlock(credentials[0], credentials[1], credentials[2], credentials[3])
 	if err != nil {
 		return err
@@ -331,9 +191,9 @@ func (m *dependencyManager) startNATS(ctx context.Context) error {
 		return err
 	}
 	var port string
-	err = m.publishContainer(ctx, "nats", name, image, []int{4222, 8222}, func(bindings map[int]int) []string {
+	err = m.publishContainer(ctx, "nats", name, natsImage, []int{4222, 8222}, func(bindings map[int]int) []string {
 		arguments := append([]string{"run", "-d", "--name", name}, dependencyContainerLabels("nats", m.runID)...)
-		return append(arguments, "-p", "127.0.0.1:"+strconv.Itoa(bindings[4222])+":4222", "-p", "127.0.0.1:"+strconv.Itoa(bindings[8222])+":8222", "-v", directory+":/fixture:ro", image, "-c", "/fixture/nats.conf")
+		return append(arguments, "-p", "127.0.0.1:"+strconv.Itoa(bindings[4222])+":4222", "-p", "127.0.0.1:"+strconv.Itoa(bindings[8222])+":8222", "-v", directory+":/fixture:ro", natsImage, "-c", "/fixture/nats.conf")
 	}, func(bindings map[int]int) error {
 		published, err := dockerPort(ctx, name, "4222/tcp")
 		if err != nil {
@@ -371,7 +231,7 @@ func (m *dependencyManager) startNATS(ctx context.Context) error {
 		return err
 	}
 	m.environment = append(withoutEnvironmentVariable(m.environment, EnvNATSFixture), EnvNATSFixture+"="+path)
-	identity, err := dockerImageDigest(ctx, image)
+	identity, err := dockerImageDigest(ctx, natsImage)
 	if err != nil {
 		return err
 	}

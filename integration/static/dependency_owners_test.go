@@ -1,5 +1,3 @@
-// Layer 1: the module's imports, read with go list as a tool, against the owner
-// rules.
 package static
 
 import (
@@ -14,17 +12,13 @@ import (
 	"testing"
 )
 
-// enginePackage is a package of one of Engine's Go modules as the go tool
-// lists it, named by its directory under the repository root.
 type enginePackage struct {
 	Directory  string
 	Production []string
 	Tests      []string
 }
 
-// engineModules are the directories of Engine's Go modules: the repository's
-// own and the Envoy Gateway secret helper's.
-var engineModules = []string{".", "integration/envoy-gateway-secret-helper"}
+var engineModules = []string{"."}
 
 func enginePackages(t *testing.T) []enginePackage {
 	t.Helper()
@@ -69,9 +63,6 @@ func enginePackages(t *testing.T) []enginePackage {
 	return packages
 }
 
-// dependencyOwner names the packages that may import a dependency. The
-// packages below an owner may as well. Test files are bound only where
-// testsToo says so, and then testOwners may import it from their tests.
 type dependencyOwner struct {
 	dependency string
 	exact      bool
@@ -87,20 +78,15 @@ func (rule dependencyOwner) matches(imported string) bool {
 	return strings.HasPrefix(imported, rule.dependency)
 }
 
-// The first rule that matches an import decides it.
 var dependencyOwners = []dependencyOwner{
-	// Object storage is reached through the BlobStore interface.
+
 	{dependency: "github.com/aws/aws-sdk-go", owners: []string{"internal/blob"}, testsToo: true},
 	{dependency: "github.com/aws/smithy-go", owners: []string{"internal/blob"}, testsToo: true},
 	{dependency: "golang.org/x/text/unicode/norm", owners: []string{"internal/pathvalidation"}, testsToo: true},
 	{dependency: "gopkg.in/yaml.v3", owners: []string{"internal/drive/skillpackage", "internal/testinfra", "integration/transporttest"}},
 	{dependency: "github.com/pdfcpu/pdfcpu", owners: []string{"internal/imagestore/pdfcount"}},
-	// The Envoy translator test builds one extension policy input.
-	{dependency: "k8s.io/apimachinery/pkg/apis/meta/v1/unstructured", exact: true, owners: []string{"internal/kubernetes", "internal/internalgrpc/auth"},
-		testsToo: true, testOwners: []string{"integration/envoy-gateway-secret-helper"}},
-	{dependency: "k8s.io/", owners: []string{"internal/kubernetes", "internal/internalgrpc/auth"}, testsToo: true},
-	// net/http wants a *log.Logger for its server's ErrorLog; every other
-	// record is written through log/slog.
+	{dependency: "k8s.io/", testsToo: true},
+
 	{dependency: "log", exact: true, owners: []string{"internal/workload"}},
 	{dependency: "go.opentelemetry.io/", owners: []string{"internal/workload"}},
 	{dependency: "github.com/Azure/"},
@@ -119,22 +105,18 @@ var dependencyOwners = []dependencyOwner{
 	{dependency: "github.com/hashicorp/go-retryablehttp"},
 }
 
-// The event stream reads the ledger and serves it. It imports no package
-// that writes events, queues jobs, or reaches a Runtime.
 var eventStreamBoundary = []dependencyOwner{
 	{dependency: "github.com/tetral-ai/tetral/internal/sessionevent", exact: true},
 	{dependency: "github.com/tetral-ai/tetral/internal/queue"},
-	{dependency: "github.com/tetral-ai/tetral/internal/kubernetes"},
 	{dependency: "github.com/tetral-ai/tetral/services/bridge"},
 	{dependency: "github.com/tetral-ai/tetral/services/job-runner"},
 }
 
-// packageBoundaries are imports a package's production code never has.
 var packageBoundaries = map[string][]dependencyOwner{
 	"internal/eventstream":                   eventStreamBoundary,
 	"services/event-stream":                  eventStreamBoundary,
 	"services/event-stream/cmd/event-stream": eventStreamBoundary,
-	// Admission neither dispatches over gRPC nor logs keys or event content.
+
 	"internal/sessionevent": {
 		{dependency: "github.com/tetral-ai/tetral/internal/internalgrpc"},
 		{dependency: "log", exact: true},

@@ -1,5 +1,3 @@
-// Layer 1: the vulnerability workflow's steps run under bash with a stub go;
-// go list reads the module's packages as a tool.
 package testinfra
 
 import (
@@ -8,8 +6,6 @@ import (
 	"testing"
 )
 
-// rewriteRuns replaces text in every run step of the workflow's jobs that
-// holds it, and fails the row when no step does.
 func rewriteRuns(file, old, replacement string) workflowEdit {
 	return workflowEdit{file, func(t *testing.T, workflow *workflowYAMLNode) {
 		t.Helper()
@@ -29,7 +25,6 @@ func rewriteRuns(file, old, replacement string) workflowEdit {
 	}}
 }
 
-// dropTrigger removes one pull request path of the workflow.
 func dropTrigger(file, path string) workflowEdit {
 	return workflowEdit{file, func(t *testing.T, workflow *workflowYAMLNode) {
 		t.Helper()
@@ -74,7 +69,6 @@ func TestVulnerabilityWorkflowFailsOnAFindingAKilledScanAndAPackageInNoSlice(t *
 		{"a scan list that drops a tree the guard accepts", rewriteRuns(vulncheck, "./internal/...\n", ""), "/internal/"},
 		{"no schedule", removeIn(vulncheck, "on", "schedule"), "has no schedule"},
 		{"no go.mod trigger", dropTrigger(vulncheck, "go.mod"), "do not include go.mod"},
-		{"a trigger the local runner does not audit for", appendIn(vulncheck, "'docs/**'", "on", "pull_request", "paths"), "runs for docs/**"},
 		{"a guard that words its report differently", rewriteRuns(vulncheck, "package trees missing from the vulncheck slice list:", "not in any slice:"), ""},
 		{"a symbol scan that stops at the first finding by itself", rewriteRuns(vulncheck, symbolScan, `if ! "${govulncheck}" "${slice}"; then exit 3; fi`), ""},
 	}

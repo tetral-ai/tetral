@@ -120,8 +120,7 @@ func TestNextRunnerRemovesDependencyContainerOwnedByDeadProcess(t *testing.T) {
 		postgresImage, "sh", "-c", "sleep 300"); err != nil {
 		t.Fatal(err)
 	}
-	// Full runs independent package processes. Their orphan collectors may
-	// observe the same dead owner and overlap Docker's in-progress removal.
+
 	start := make(chan struct{})
 	results := make(chan error, 8)
 	for range cap(results) {
@@ -168,7 +167,7 @@ func TestDependencyThatNeverBecameReadyKeepsItsLog(t *testing.T) {
 		t.Fatal("a dependency that never became ready started")
 	}
 	path := filepath.Join(evidence, "dependency-logs", "postgresql-"+name+".log")
-	body, err := os.ReadFile(path) //nolint:gosec // The path is beneath this test's directory.
+	body, err := os.ReadFile(path) //nolint:gosec
 	if err != nil || !strings.Contains(string(body), "dependency-cause") {
 		t.Fatalf("log %s = %q, %v; want the container's own line", path, body, err)
 	}
@@ -177,22 +176,19 @@ func TestDependencyThatNeverBecameReadyKeepsItsLog(t *testing.T) {
 	}
 }
 
-// The injected starters create real run-owned containers and wait on each
-// other's progress, so a Keycloak or egctl start that ran in the serial order
-// would block until the deadline instead of passing.
-func TestDependencyStartupRunsKeycloakAndEGCTLInBackground(t *testing.T) {
+func TestDependencyStartupRunsKeycloakInBackground(t *testing.T) {
 	if os.Getenv("TETRAL_TEST_DOCKER_AVAILABLE") == "" {
 		t.Skip("requires runner-owned Docker dependency")
 	}
 	type proof struct {
 		kind string
-		// serialRunning closes once the first serial starter has done its part.
+
 		serialRunning     chan struct{}
 		backgroundStarted chan struct{}
 		backgroundDone    chan struct{}
 		natsCalls         atomic.Int32
 		observed          sync.Map
-		// stopCaller cancels the context the caller passed to startup.
+
 		stopCaller context.CancelCauseFunc
 	}
 	wait := func(ctx context.Context, channel <-chan struct{}) error {
@@ -220,10 +216,9 @@ func TestDependencyStartupRunsKeycloakAndEGCTLInBackground(t *testing.T) {
 		m.evidence = append(m.evidence, DependencyEvidence{Name: dependency, Source: "proof"})
 		return nil
 	}
-	// envoy and nats start in order and keycloak and egctl in the background;
-	// nats, when reached, starts a container.
+
 	type behaviors struct {
-		envoy, keycloak, egctl func(context.Context, *dependencyManager, *proof) error
+		image, keycloak func(context.Context, *dependencyManager, *proof) error
 	}
 	injected := errors.New("injected starter failure")
 	callerStopped := errors.New("caller stopped")
@@ -231,24 +226,19 @@ func TestDependencyStartupRunsKeycloakAndEGCTLInBackground(t *testing.T) {
 		name      string
 		behaviors behaviors
 		wantErr   error
-		// containers counts the proof's containers once startup returned.
+
 		containers int
 		check      func(*testing.T, *dependencyManager, *proof)
 	}{
 		{
-			name: "keycloak and egctl start beside the serial starters, whose live containers a sibling's orphan cleanup keeps",
+			name: "keycloak starts beside the serial starters, whose live containers a sibling's orphan cleanup keeps",
 			behaviors: behaviors{
-				envoy: func(ctx context.Context, m *dependencyManager, p *proof) error {
-					if err := startRecorded(ctx, m, p, "envoy"); err != nil {
+				image: func(ctx context.Context, m *dependencyManager, p *proof) error {
+					if err := startRecorded(ctx, m, p, "bun-image"); err != nil {
 						return err
 					}
 					close(p.serialRunning)
-					for range 2 {
-						if err := wait(ctx, p.backgroundStarted); err != nil {
-							return err
-						}
-					}
-					return nil
+					return wait(ctx, p.backgroundStarted)
 				},
 				keycloak: func(ctx context.Context, m *dependencyManager, p *proof) error {
 					if err := wait(ctx, p.serialRunning); err != nil {
@@ -259,18 +249,10 @@ func TestDependencyStartupRunsKeycloakAndEGCTLInBackground(t *testing.T) {
 					}
 					return startRecorded(ctx, m, p, "keycloak")
 				},
-				egctl: func(ctx context.Context, m *dependencyManager, p *proof) error {
-					if err := wait(ctx, p.serialRunning); err != nil {
-						return err
-					}
-					m.environment = append(m.environment, "PROOF_EGCTL=1")
-					m.evidence = append(m.evidence, DependencyEvidence{Name: "egctl", Source: "proof"})
-					return nil
-				},
 			},
 			containers: 3,
 			check: func(t *testing.T, manager *dependencyManager, _ *proof) {
-				for _, dependency := range []string{"egctl", "envoy", "keycloak", "nats"} {
+				for _, dependency := range []string{"bun-image", "keycloak", "nats"} {
 					found := slices.IndexFunc(manager.evidence, func(item DependencyEvidence) bool { return item.Name == dependency })
 					if found < 0 || manager.evidence[found].SetupElapsed <= 0 {
 						t.Fatalf("evidence %+v lacks %s with its setup time", manager.evidence, dependency)
@@ -287,7 +269,7 @@ func TestDependencyStartupRunsKeycloakAndEGCTLInBackground(t *testing.T) {
 		{
 			name: "a failing serial starter cancels the background ones and removes what they start after it",
 			behaviors: behaviors{
-				envoy: func(ctx context.Context, m *dependencyManager, p *proof) error {
+				image: func(ctx context.Context, m *dependencyManager, p *proof) error {
 					close(p.serialRunning)
 					if err := wait(ctx, p.backgroundStarted); err != nil {
 						return err
@@ -297,14 +279,10 @@ func TestDependencyStartupRunsKeycloakAndEGCTLInBackground(t *testing.T) {
 				keycloak: func(ctx context.Context, m *dependencyManager, p *proof) error {
 					<-ctx.Done()
 					p.observed.Store("keycloak", ctx.Err())
-					// The daemon can still create a container whose dispatch began before the cancellation.
+
 					if err := startContainer(context.WithoutCancel(ctx), m, p, "keycloak"); err != nil {
 						return err
 					}
-					return ctx.Err()
-				},
-				egctl: func(ctx context.Context, _ *dependencyManager, _ *proof) error {
-					<-ctx.Done()
 					return ctx.Err()
 				},
 			},
@@ -318,13 +296,13 @@ func TestDependencyStartupRunsKeycloakAndEGCTLInBackground(t *testing.T) {
 		{
 			name: "a failing background starter cancels the serial one and removes its container",
 			behaviors: behaviors{
-				envoy: func(ctx context.Context, m *dependencyManager, p *proof) error {
-					if err := startContainer(ctx, m, p, "envoy"); err != nil {
+				image: func(ctx context.Context, m *dependencyManager, p *proof) error {
+					if err := startContainer(ctx, m, p, "bun-image"); err != nil {
 						return err
 					}
 					close(p.serialRunning)
 					<-ctx.Done()
-					p.observed.Store("envoy", ctx.Err())
+					p.observed.Store("bun-image", ctx.Err())
 					return ctx.Err()
 				},
 				keycloak: func(ctx context.Context, _ *dependencyManager, p *proof) error {
@@ -333,14 +311,10 @@ func TestDependencyStartupRunsKeycloakAndEGCTLInBackground(t *testing.T) {
 					}
 					return injected
 				},
-				egctl: func(ctx context.Context, _ *dependencyManager, _ *proof) error {
-					<-ctx.Done()
-					return ctx.Err()
-				},
 			},
 			wantErr: injected,
 			check: func(t *testing.T, _ *dependencyManager, p *proof) {
-				if observed, _ := p.observed.Load("envoy"); observed != context.Canceled {
+				if observed, _ := p.observed.Load("bun-image"); observed != context.Canceled {
 					t.Fatalf("serial starter observed %v; want the cancellation", observed)
 				}
 				if calls := p.natsCalls.Load(); calls != 0 {
@@ -351,7 +325,7 @@ func TestDependencyStartupRunsKeycloakAndEGCTLInBackground(t *testing.T) {
 		{
 			name: "a caller that stops startup is reported as the cause, not a starter's symptom",
 			behaviors: behaviors{
-				envoy: func(ctx context.Context, _ *dependencyManager, p *proof) error {
+				image: func(ctx context.Context, _ *dependencyManager, p *proof) error {
 					close(p.serialRunning)
 					p.stopCaller(callerStopped)
 					<-ctx.Done()
@@ -360,10 +334,6 @@ func TestDependencyStartupRunsKeycloakAndEGCTLInBackground(t *testing.T) {
 				keycloak: func(ctx context.Context, _ *dependencyManager, _ *proof) error {
 					<-ctx.Done()
 					return errors.New("keycloak did not become ready")
-				},
-				egctl: func(ctx context.Context, _ *dependencyManager, _ *proof) error {
-					<-ctx.Done()
-					return ctx.Err()
 				},
 			},
 			wantErr: callerStopped,
@@ -401,9 +371,8 @@ func TestDependencyStartupRunsKeycloakAndEGCTLInBackground(t *testing.T) {
 			}
 			starters := dependencyStarters{
 				keycloak: tracked(tc.behaviors.keycloak, true),
-				tool:     tracked(tc.behaviors.egctl, true),
 				image: func(ctx context.Context, m *dependencyManager, _ string) error {
-					return tracked(tc.behaviors.envoy, false)(ctx, m)
+					return tracked(tc.behaviors.image, false)(ctx, m)
 				},
 				nats: tracked(func(ctx context.Context, m *dependencyManager, p *proof) error {
 					p.natsCalls.Add(1)
@@ -415,12 +384,9 @@ func TestDependencyStartupRunsKeycloakAndEGCTLInBackground(t *testing.T) {
 			ctx, stop := context.WithCancelCause(deadline)
 			defer stop(nil)
 			p.stopCaller = stop
-			manager, err := startDependenciesWith(ctx, []string{"egctl", "envoy", "keycloak", "nats"}, []string{"INHERITED=1"}, starters)
-			// Both background starters run in every row; one that outlived
-			// startup would show what it leaves behind.
-			for range 2 {
-				_ = wait(deadline, p.backgroundDone)
-			}
+			manager, err := startDependenciesWith(ctx, []string{"bun-image", "keycloak", "nats"}, []string{"INHERITED=1"}, starters)
+
+			_ = wait(deadline, p.backgroundDone)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("startup error = %v; want %v", err, tc.wantErr)
 			}
