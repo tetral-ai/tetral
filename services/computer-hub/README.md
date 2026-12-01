@@ -17,8 +17,8 @@ and their reports, and the Session errors a report writes),
 `internal/runtimecontrol` (tool reports and drive sync reports, with the
 settlements and inputs they write), `internal/drive` (a binding's drive
 transfer: content uploads, machine commits, lists and downloads), and runs
-the steps of `internal/hubflow` that span packages. It connects to PostgreSQL as the
-serving role `computer_hub` and holds the blob store open through
+the steps of `internal/hubflow` that span packages. It connects to PostgreSQL with the
+one database account and holds the blob store open through
 `internal/blob` for drive content and images.
 
 ## Design rules

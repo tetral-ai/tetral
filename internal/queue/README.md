@@ -25,7 +25,7 @@ each partition's last admission sequence, which orders the jobs admitted to it.
   statuses it moves a job from; `internal/runtimecontrol` calls them in its
   own transaction when it settles a mailbox row with its job. The deletion of
   expired terminal jobs is one of them: `PruneJobRunnerTerminalJobs`, which
-  Queue's maintenance (`services/queue`) calls, runs the migration-owned SQL
+  Queue's maintenance (`services/queue`) calls, runs the account-owned SQL
   function `public.tetral_prune_job_runner_jobs`, and that function deletes only
   `acknowledged`, `cancelled` and `dead_lettered` jobs of the five Job Runner
   kinds past their retention.

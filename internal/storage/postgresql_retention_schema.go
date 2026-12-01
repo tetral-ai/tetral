@@ -34,9 +34,7 @@ func jobRunnerTerminalRetentionIndex(status, column string) string {
 	return fmt.Sprintf(`CREATE INDEX idx_queue_jobs_job_runner_%s_retention ON queue_jobs(%s, id) WHERE status = '%s' AND kind IN (%s)`, status, column, status, jobRunnerKindSQLList)
 }
 
-func retentionMaintenancePredicate(table string) string {
-	return fmt.Sprintf("current_setting('tetral.retention_maintenance', true) = 'true' AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.%s'::regclass)", table)
-}
+const retentionMaintenancePredicate = "current_setting('tetral.retention_maintenance', true) = 'true'"
 
 var retentionMaintenanceCommands = []struct {
 	table    string
@@ -286,7 +284,7 @@ func postgresqlRetentionIndexSteps() []postgresqlSchemaStep {
 func postgresqlRetentionMaintenanceSteps() []postgresqlSchemaStep {
 	var steps []postgresqlSchemaStep
 	for _, entry := range retentionMaintenanceCommands {
-		predicate := retentionMaintenancePredicate(entry.table)
+		predicate := retentionMaintenancePredicate
 		for _, command := range entry.commands {
 			name := "retention_maintenance_" + strings.ToLower(command)
 			var clauses string

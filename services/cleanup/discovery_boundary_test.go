@@ -72,7 +72,7 @@ func TestCleanupDiscoveryFunctionBoundary(t *testing.T) {
 		}
 	})
 
-	t.Run("DirectReadsAndSpoofedFlag", func(t *testing.T) {
+	t.Run("DirectReadsAndTheFlagAfterTheFunction", func(t *testing.T) {
 		tx, err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -87,12 +87,6 @@ func TestCleanupDiscoveryFunctionBoundary(t *testing.T) {
 		}
 		if count := visible(); count != 0 {
 			t.Fatalf("direct global SELECT saw %d rows", count)
-		}
-		if _, err := tx.ExecContext(ctx, `SELECT set_config('tetral.cleanup_discovery', 'true', true)`); err != nil {
-			t.Fatal(err)
-		}
-		if count := visible(); count != 0 {
-			t.Fatalf("spoofed discovery flag saw %d rows", count)
 		}
 		var returned int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM public.tetral_cleanup_due_sessions($1, NULL, NULL, 100)`, cutoff).Scan(&returned); err != nil || returned != 3 {
@@ -157,24 +151,15 @@ func TestCleanupDiscoveryFunctionBoundary(t *testing.T) {
 		}
 	})
 
-	t.Run("FunctionOwnershipAndCatalogPosture", func(t *testing.T) {
-		var ownerMatches, definer, fixedPath, publicExecute bool
-		if err := admin.QueryRow(`SELECT pg_get_userbyid(p.proowner) = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.session_runtime_status'::regclass),
-			       p.prosecdef, COALESCE('search_path=pg_catalog' = ANY(p.proconfig), false),
+	t.Run("CatalogPosture", func(t *testing.T) {
+		var definer, fixedPath, publicExecute bool
+		if err := admin.QueryRow(`SELECT p.prosecdef, COALESCE('search_path=pg_catalog' = ANY(p.proconfig), false),
 			       EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE')
-			  FROM pg_proc p WHERE p.oid = 'public.tetral_cleanup_due_sessions(timestamptz,timestamptz,text,integer)'::regprocedure`).Scan(&ownerMatches, &definer, &fixedPath, &publicExecute); err != nil {
+			  FROM pg_proc p WHERE p.oid = 'public.tetral_cleanup_due_sessions(timestamptz,timestamptz,text,integer)'::regprocedure`).Scan(&definer, &fixedPath, &publicExecute); err != nil {
 			t.Fatal(err)
 		}
-		if !ownerMatches || !definer || !fixedPath || publicExecute {
-			t.Fatalf("function owner=table owner %t definer %t fixed path %t public %t", ownerMatches, definer, fixedPath, publicExecute)
-		}
-
-		//nolint:gosec
-		if _, err := admin.Exec(`ALTER FUNCTION public.tetral_cleanup_due_sessions(timestamptz,timestamptz,text,integer) OWNER TO ` + pgx.Identifier{cleanupRole}.Sanitize()); err != nil {
-			t.Fatal(err)
-		}
-		if got := discoverAs(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), cutoff, nil, nil, 100); got != "" {
-			t.Fatalf("wrongly owned function discovered %q", got)
+		if !definer || !fixedPath || publicExecute {
+			t.Fatalf("function definer %t fixed path %t public %t", definer, fixedPath, publicExecute)
 		}
 	})
 }

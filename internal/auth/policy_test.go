@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
@@ -104,7 +103,7 @@ func TestAuthPolicyImportAtomicNoopAndTerminalGrants(t *testing.T) {
 	if _, err := db.Exec(`UPDATE auth_workspace_grants SET enabled=true,revoked_at=NULL WHERE id=$1`, g.ID); err == nil {
 		t.Fatal("SQL bypass resurrected terminal grant")
 	}
-	// Disable plus replacement is also atomic when the new ID sorts first.
+
 	replacement.Enabled = false
 	next := replacement
 	next.ID = "aaa_policy_replacement"
@@ -127,21 +126,12 @@ func TestAuthPolicyImportAtomicNoopAndTerminalGrants(t *testing.T) {
 	if revision != 2 {
 		t.Fatalf("removed root revision=%d", revision)
 	}
-	// Recreating a retained root can never restore an old security revision.
+
 	changes = apply(PolicyDocument{FederationRules: d.FederationRules, Identities: d.Identities})
 	for _, change := range changes {
 		if change.Revision != 3 {
 			t.Fatalf("root recreation restored revision: %v", change)
 		}
-	}
-}
-
-func TestAuthPolicyServingConnectionCannotAdminister(t *testing.T) {
-	runtime, _ := storagetest.NewPostgreSQLDBWithAdmin(t)
-	_, err := NewPolicyStore(runtime).Apply(context.Background(), policyFixture())
-	var denied *PermissionError
-	if !errors.As(err, &denied) {
-		t.Fatalf("serving admin result=%T %v", err, err)
 	}
 }
 

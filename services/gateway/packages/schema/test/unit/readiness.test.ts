@@ -66,7 +66,7 @@ function readinessSQL(overrides: { role?: unknown; tables?: unknown; policies?: 
 	const responses = [
 		overrides.role ?? [{ is_superuser: false, bypasses_rls: false }],
 		[{ exists: true }],
-		[{ version: 1, checksum: "dbf0f2ca818ae3488eeee75cca960c3f2b5f14900b51576383c656b246aa7e41" }],
+		[{ version: 1, checksum: "48af0f074d64838f022b9f41130499eec9f803096a3d3e63ee9ebd2b7786e969" }],
 		overrides.tables ?? validTables(),
 		overrides.policies ?? validPolicies(),
 	];

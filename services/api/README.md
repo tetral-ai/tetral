@@ -66,9 +66,9 @@ the rest are optional or test-only as noted.
 The public API listener binds `:8080` (`TETRAL_API_HTTP_ADDR`); metrics bind
 `:8081` (`TETRAL_API_METRICS_ADDR`); the two addresses must differ.
 
-Startup verifies the installed schema and the restricted serving role before
-opening the public listener. It never migrates schema or installs roles, and
-receives no administrative or migration-owner credential. An unprepared,
+Startup verifies the installed schema and that the database account is
+neither a superuser nor `BYPASSRLS` before opening the public listener. It
+never migrates schema. An unprepared,
 outdated, or incompatible database stops startup with a safe `startup.failed`
 log; it does not trigger a repair.
 

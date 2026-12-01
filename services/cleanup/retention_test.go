@@ -380,45 +380,20 @@ func TestRetentionFunctionsSecurityBoundary(t *testing.T) {
 		}
 	})
 
-	t.Run("FunctionOwnershipAndCatalogPosture", func(t *testing.T) {
-		for _, function := range []struct{ signature, table string }{
-			{"public.tetral_prune_event_idempotency(timestamptz,timestamptz,text,text,bytea,integer)", "public.session_event_idempotency_keys"},
-			{"public.tetral_prune_event_changes(timestamptz,timestamptz,text,text,bigint,integer)", "public.session_event_stream_changes"},
-		} {
-			var ownerMatches, definer, fixedPath, publicExecute bool
-			if err := admin.QueryRow(`SELECT pg_get_userbyid(p.proowner) = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = $2::regclass),
-				       p.prosecdef, COALESCE('search_path=pg_catalog' = ANY(p.proconfig), false),
-				       EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE')
-				  FROM pg_proc p WHERE p.oid = $1::regprocedure`, function.signature, function.table).Scan(&ownerMatches, &definer, &fixedPath, &publicExecute); err != nil {
-				t.Fatal(err)
-			}
-			if !ownerMatches || !definer || !fixedPath || publicExecute {
-				t.Fatalf("%s owner=table owner %t definer %t fixed path %t public %t", function.signature, ownerMatches, definer, fixedPath, publicExecute)
-			}
-		}
-
-		seedFeedChange(t, admin, feedRow{ws: "ws_boundary", session: "sesn_boundary", event: "evt_owner", changedAt: old})
-		apiRole := roleName(storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil))
+	t.Run("CatalogPosture", func(t *testing.T) {
 		for _, signature := range []string{
 			"public.tetral_prune_event_idempotency(timestamptz,timestamptz,text,text,bytea,integer)",
 			"public.tetral_prune_event_changes(timestamptz,timestamptz,text,text,bigint,integer)",
 		} {
-			//nolint:gosec
-			if _, err := admin.Exec(`ALTER FUNCTION ` + signature + ` OWNER TO ` + pgx.Identifier{apiRole}.Sanitize()); err != nil {
+			var definer, fixedPath, publicExecute bool
+			if err := admin.QueryRow(`SELECT p.prosecdef, COALESCE('search_path=pg_catalog' = ANY(p.proconfig), false),
+				       EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE')
+				  FROM pg_proc p WHERE p.oid = $1::regprocedure`, signature).Scan(&definer, &fixedPath, &publicExecute); err != nil {
 				t.Fatal(err)
 			}
-		}
-		if page := pruneReceiptsAs(t, storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil), cutoff, nil, 256); page.examined != 0 {
-			t.Fatalf("non-owner definer examined %d receipts", page.examined)
-		}
-
-		var examined int
-		err := storagetest.OpenRuntimeRoleDBWithTracer(t, w, nil).QueryRow(`SELECT examined_count FROM public.tetral_prune_event_changes($1, NULL, NULL, NULL, NULL, 256)`, cutoff).Scan(&examined)
-		if (err == nil && examined != 0) || (err != nil && sqlState(err) != "42501") {
-			t.Fatalf("non-owner change pruner = %d/%v", examined, err)
-		}
-		if receiptCount(t, admin) != 1 || changeCount(t, admin) != 2 {
-			t.Fatalf("non-owner definers deleted rows: receipts %d changes %d", receiptCount(t, admin), changeCount(t, admin))
+			if !definer || !fixedPath || publicExecute {
+				t.Fatalf("%s definer %t fixed path %t public %t", signature, definer, fixedPath, publicExecute)
+			}
 		}
 	})
 }

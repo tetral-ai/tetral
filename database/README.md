@@ -30,9 +30,10 @@ sets its purpose flag with `set_config(..., true)` when it starts and clears it
 before every return; an error inside the function aborts the statement, and a
 savepoint rollback restores the setting with it. So the flag never outlives the
 call, neither in the caller's transaction nor on its pooled connection. A
-policy that admits rows for a purpose requires the flag and that `current_user`
-is the table owner; with one account the owner check holds for every caller,
-so clearing the flag is what keeps it from leaking. A statement after the call,
+policy that admits rows for a purpose requires only the flag, so clearing the
+flag is what keeps it from leaking; no database check stops code that shares
+the account from setting a flag outside its function, so a new place that sets
+one is reviewed in the schema SQL. A statement after the call,
 in the same transaction, sees only the Workspace it set. (A function's own
 `SET` clause would scope the flag by itself, but PostgreSQL lets only a
 superuser, or a role a superuser granted `SET` on the parameter, put a custom
@@ -53,32 +54,31 @@ Cleanup scheduling has one non-tenant table, `cleanup_schedule_cursor`: a
 singleton row, inserted by initialization, holding the elected scheduler's
 owner generation and its position in the current discovery cycle. Only Cleanup reads and updates it; a missing row is an invariant failure, never
 recreated by a scheduler. Cleanup's cross-Workspace scheduling read is the
-migration-owned security-definer
+account-owned security-definer
 `public.tetral_cleanup_due_sessions(timestamptz,timestamptz,text,integer)`,
 which has a fixed search path, qualified objects and revoked public execution.
 It sets `tetral.cleanup_discovery`, and the SELECT-only `cleanup_discovery`
-policy on `session_runtime_status` admits a row only when that flag is set and
-`current_user` is the table owner. The function returns Workspace, Session and
+policy on `session_runtime_status` admits a row only when that flag is set. The function returns Workspace, Session and
 due time, never Session content.
 
 The daily drive cleanup discovers drives the same way:
 `public.tetral_cleanup_drive_page(text,text,integer)` sets
 `tetral.cleanup_drive_discovery`, which the SELECT-only
-`cleanup_drive_discovery` policy on `drives` checks with the table owner, and
+`cleanup_drive_discovery` policy on `drives` checks, and
 returns Workspace and drive IDs only, deleted drives included. Every per-drive
 step then runs in that drive's Workspace-scoped transactions. After the drives,
 `public.tetral_cleanup_due_blob_workspaces(text,integer)` sets
-`tetral.cleanup_due_blob_discovery` for the owner-checked
+`tetral.cleanup_due_blob_discovery` for the
 `cleanup_due_blob_discovery` policy on `drive_blob_cleanup` and returns the
 IDs of the Workspaces holding a due entry, including those that no longer have
 a drive.
 
 The computer phase discovers the same way:
 `public.tetral_cleanup_expired_connections(timestamptz,integer)` sets
-`tetral.cleanup_connection_discovery` for the owner-checked
+`tetral.cleanup_connection_discovery` for the
 `cleanup_connection_discovery` policy on `instance_connections`, and
 `public.tetral_cleanup_due_requests(timestamptz,timestamptz,integer)` sets
-`tetral.cleanup_request_discovery` for the owner-checked
+`tetral.cleanup_request_discovery` for the
 `cleanup_request_discovery` policy on `computer_requests`. Each returns
 Workspace and row IDs only; every end, return and expiry then runs in that
 row's Workspace-scoped transaction.
@@ -95,8 +95,8 @@ limit it clamps to 0..256; none accepts a table, role, duration or SQL text.
 Each returns only counts, the last examined key (Cleanup) or a bounded
 `NULL`-timestamp count (Queue), and `more_remaining` from one indexed
 `LIMIT 1` probe for another eligible row, never content. The
-owner-checked `retention_maintenance_select`, `_insert`, `_update` and
-`_delete` policies require the flag and `current_user` equal to the table owner
+`retention_maintenance_select`, `_insert`, `_update` and
+`_delete` policies require the flag
 and grant exactly: SELECT/UPDATE/DELETE on `session_event_idempotency_keys`,
 `session_event_stream_changes` and `queue_jobs` (UPDATE is needed for
 `FOR UPDATE`); SELECT/INSERT/UPDATE on `session_event_feed_retention`; SELECT on
@@ -144,25 +144,23 @@ writes these four tables and only inserts protocol errors. API also updates
 the connection issue sequence and inserts preparation instructions when Session
 creation or computer addition attaches an online user instance.
 The hub's instruction pressure gauges read across Workspaces through the
-migration-owned security-definer
+account-owned security-definer
 `public.tetral_computer_hub_instruction_pressure()`, which only
 Computer Hub calls. It sets `tetral.instruction_pressure`, and the
 SELECT-only `instruction_pressure` policies on `instance_connections` and
-`connection_instructions` admit a row only when that flag is set and
-`current_user` is the table owner; it returns the two counts and the age of
+`connection_instructions` admit a row only when that flag is set; it returns the two counts and the age of
 the oldest queued instruction by the database clock, and nothing else. Its
 request pressure gauges read the same way through
 `public.tetral_computer_hub_request_pressure()`, which only Computer Hub
-calls: it sets `tetral.request_pressure` for the owner-checked
+calls: it sets `tetral.request_pressure` for the
 SELECT-only `request_pressure` policy on `computer_requests` and returns the
 pending and claimed counts and the age of the oldest pending request.
 Auth resolves a connection key before it knows the Workspace through the
-migration-owned security-definer
+account-owned security-definer
 `public.tetral_auth_lookup_connection_key(bytea)`, which only Auth calls,
 with a fixed search path, a qualified table and revoked public execution. It
 sets `tetral.auth_lookup`, and the SELECT-only `auth_lookup` policy on
-`instance_credentials` admits a row only when that flag is set and
-`current_user` is the table owner. The function returns the Workspace, instance
+`instance_credentials` admits a row only when that flag is set. The function returns the Workspace, instance
 and credential IDs that hold the exact digest, whatever the credential's state,
 and nothing else.
 

@@ -197,10 +197,10 @@ AS $$ BEGIN
 END $$`
 
 func instructionPressurePolicy(table string) string {
-	return `CREATE POLICY instruction_pressure ON ` + table + ` FOR SELECT USING (current_setting('tetral.instruction_pressure', true) = 'true' AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.` + table + `'::regclass))`
+	return `CREATE POLICY instruction_pressure ON ` + table + ` FOR SELECT USING (current_setting('tetral.instruction_pressure', true) = 'true')`
 }
 
-const postgresqlInstanceCredentialsAuthLookupPredicate = `current_setting('tetral.auth_lookup', true) = 'true' AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.instance_credentials'::regclass)`
+const postgresqlInstanceCredentialsAuthLookupPredicate = `current_setting('tetral.auth_lookup', true) = 'true'`
 
 func postgresqlInstanceTableSteps() []postgresqlSchemaStep {
 	return []postgresqlSchemaStep{

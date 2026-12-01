@@ -11,8 +11,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// PolicyDocument is an explicit administrative change set. Omission preserves
-// existing rows; removals and revocations retain their durable revision facts.
 type PolicyDocument struct {
 	FederationRules       []FederationRule  `json:"federation_rules,omitempty"`
 	Identities            []IdentityBinding `json:"identities,omitempty"`
@@ -43,7 +41,6 @@ type TokenReference struct {
 	WorkspaceID workspace.ID `json:"workspace_id"`
 }
 
-// PolicyChange contains only sanitized administrative identifiers and revisions.
 type PolicyChange struct {
 	Kind     string `json:"kind"`
 	ID       string `json:"id"`
@@ -130,9 +127,6 @@ func validatePolicyDocument(d PolicyDocument) error {
 	return nil
 }
 
-// Apply validates the whole change set before writes, serializes administrative
-// imports, and commits every change in one bounded transaction. It requires the
-// installation owner connection; serving credentials cannot administer policy.
 func (s *PolicyStore) Apply(ctx context.Context, document PolicyDocument) ([]PolicyChange, error) {
 	if err := validatePolicyDocument(document); err != nil {
 		return nil, err
@@ -144,14 +138,6 @@ func (s *PolicyStore) Apply(ctx context.Context, document PolicyDocument) ([]Pol
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var owner bool
-	err = tx.QueryRowContext(ctx, `SELECT r.rolsuper OR current_user=pg_get_userbyid(c.relowner) FROM pg_roles r,pg_class c WHERE r.rolname=current_user AND c.oid='public.auth_federation_rules'::regclass`).Scan(&owner)
-	if err != nil {
-		return nil, err
-	}
-	if !owner {
-		return nil, &PermissionError{}
-	}
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('tetral.auth.policy',0)),set_config('tetral.auth_lookup','true',true)`); err != nil {
 		return nil, err
 	}
@@ -161,7 +147,7 @@ func (s *PolicyStore) Apply(ctx context.Context, document PolicyDocument) ([]Pol
 	if err = validatePolicyReferences(ctx, tx, document); err != nil {
 		return nil, err
 	}
-	// Stable root ordering matches admission: rules, identities, then grants.
+
 	rules := append([]FederationRule(nil), document.FederationRules...)
 	sort.Slice(rules, func(i, j int) bool { return rules[i].ID < rules[j].ID })
 	identities := append([]IdentityBinding(nil), document.Identities...)
@@ -257,8 +243,6 @@ func (s *PolicyStore) Apply(ctx context.Context, document PolicyDocument) ([]Pol
 	return changes, nil
 }
 
-// Lock every existing affected root before validating or writing. A mixed
-// update/removal import cannot acquire a rule lock after holding a grant lock.
 func lockPolicyRoots(ctx context.Context, tx *sql.Tx, d PolicyDocument) error {
 	rules := append([]string(nil), d.RemoveFederationRules...)
 	for _, r := range d.FederationRules {
@@ -283,7 +267,7 @@ func lockPolicyRoots(ctx context.Context, tx *sql.Tx, d PolicyDocument) error {
 		if err != nil {
 			return err
 		}
-		//nolint:gosec // G202: table is one of the three fixed policy root constants above.
+		//nolint:gosec
 		rows, err := tx.QueryContext(ctx, `SELECT id FROM `+group.table+` WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb)) ORDER BY id FOR UPDATE`, encoded)
 		if err != nil {
 			return err
@@ -398,8 +382,6 @@ func validatePolicyReferences(ctx context.Context, tx *sql.Tx, d PolicyDocument)
 	return nil
 }
 
-// DecodePolicyDocument bounds administrative input independently of the serving
-// token endpoint, and rejects unknown, duplicate and case-equivalent fields.
 func DecodePolicyDocument(input []byte) (PolicyDocument, error) {
 	var d PolicyDocument
 	if len(input) > 1024*1024 {

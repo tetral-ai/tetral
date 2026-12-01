@@ -1187,7 +1187,7 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 	}
 
 	for _, table := range []string{"api_keys", "auth_workspace_grants", "auth_access_tokens"} {
-		predicate := fmt.Sprintf("current_setting('tetral.auth_lookup', true) = 'true' AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.%s'::regclass)", table)
+		predicate := "current_setting('tetral.auth_lookup', true) = 'true'"
 		steps = append(steps,
 			postgresqlSchemaStep{name: "rls_policy_auth_lookup_drop_" + table, ddl: "DROP POLICY IF EXISTS auth_lookup ON " + table},
 			postgresqlSchemaStep{name: "rls_policy_auth_lookup_" + table, ddl: fmt.Sprintf("CREATE POLICY auth_lookup ON %s FOR ALL USING (%s) WITH CHECK (%s)", table, predicate, predicate)},

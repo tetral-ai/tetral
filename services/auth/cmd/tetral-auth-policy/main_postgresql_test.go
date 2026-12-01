@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/url"
 	"os"
 	"os/exec"
@@ -40,7 +39,7 @@ func TestPostgreSQLAuthPolicyCommand(t *testing.T) {
 		output, err := command.CombinedOutput()
 
 		t.Logf("protected policy command assertions:\n%s", output)
-		if err != nil || !bytes.Contains(output, []byte("policy_command_assertion=protected_admin_noop_serving_denied")) {
+		if err != nil || !bytes.Contains(output, []byte("policy_command_assertion=protected_import_then_noop")) {
 			t.Fatal("protected administrative command proof did not complete")
 		}
 		return
@@ -56,11 +55,11 @@ func TestPostgreSQLAuthPolicyCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	administrativeURL := storagetest.AdminDatabaseURL(t, admin)
+	accountURL := storagetest.RuntimeDatabaseURL(t, workload)
 	getenv := func(name string) string {
 		switch name {
-		case "TETRAL_DATABASE_ADMIN_URL":
-			return administrativeURL
+		case "TETRAL_DATABASE_URL":
+			return accountURL
 		case "TETRAL_DATABASE_TLS_CA_PATH":
 			return os.Getenv("TETRAL_POLICY_COMMAND_TEST_CA")
 		case "TETRAL_DATABASE_TLS_SERVER_NAME":
@@ -87,22 +86,12 @@ func TestPostgreSQLAuthPolicyCommand(t *testing.T) {
 			t.Fatal("command emitted policy or connection material")
 		}
 	}
-	administrativeURL = storagetest.RuntimeDatabaseURL(t, storagetest.OpenRuntimeRoleDBWithTracer(t, workload, nil))
-	var output bytes.Buffer
-	err = run(context.Background(), getenv, bytes.NewReader(input), &output)
-	var denied *auth.PermissionError
-	if !errors.As(err, &denied) {
-		t.Fatalf("serving policy command did not reach permission denial: %T", err)
-	}
-	if output.Len() != 0 {
-		t.Fatal("denied administrative import emitted changes")
-	}
 	var count int
 	if err := admin.QueryRow(`SELECT count(*) FROM auth_workspace_grants WHERE id='grant_command' AND revision=1`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	if count != 1 {
-		t.Fatal("serving-role denial changed existing policy")
+		t.Fatal("the repeated import changed the stored grant")
 	}
-	t.Log("policy_command_assertion=protected_admin_noop_serving_denied")
+	t.Log("policy_command_assertion=protected_import_then_noop")
 }

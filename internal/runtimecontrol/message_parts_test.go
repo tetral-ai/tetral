@@ -3,6 +3,7 @@ package runtimecontrol_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,7 +24,7 @@ func requireSQLState(t *testing.T, name string, err error, code string) {
 	}
 }
 
-func TestPostgreSQLAssistantPartsAreAppendOnlyForServingRoles(t *testing.T) {
+func TestPostgreSQLAssistantPartsAreAppendOnlyForTheServingAccount(t *testing.T) {
 	for _, workload := range []string{"bridge", "job_runner"} {
 		t.Run(workload, func(t *testing.T) {
 			ctx := context.Background()
@@ -79,10 +80,19 @@ func TestPostgreSQLAssistantPartsAreAppendOnlyForServingRoles(t *testing.T) {
 					return err
 				})
 			}
-			requireSQLState(t, "UPDATE part", statement("update",
-				`UPDATE session_message_parts SET data_json = data_json WHERE workspace_id='default' AND message_id=$1`, messageID), "42501")
-			requireSQLState(t, "DELETE part", statement("delete",
-				`DELETE FROM session_message_parts WHERE workspace_id='default' AND message_id=$1`, messageID), "42501")
+			for name, query := range map[string]string{
+				"UPDATE": `UPDATE session_message_parts SET data_json = data_json WHERE workspace_id='default' AND message_id=$1`,
+				"DELETE": `DELETE FROM session_message_parts WHERE workspace_id='default' AND message_id=$1`,
+			} {
+				var changed bool
+				if err := client.WithWorkspaceTx(ctx, "default", "runtimecontrol.test_parts_"+strings.ToLower(name), func(tx *dbconnect.Tx) error {
+					result, err := tx.Exec(ctx, query, messageID)
+					changed = err == nil && runtimecontrol.RowsAffected(result)
+					return err
+				}); err != nil || changed {
+					t.Fatalf("%s of a stored part by the serving account: changed %t, %v; want no row changed", name, changed, err)
+				}
+			}
 			insert := `INSERT INTO session_message_parts (
 				workspace_id, session_id, session_thread_id, message_id, part_index, part_kind, data_json
 			) VALUES ($1, $2, $3, $4, $5, 'text', '{"type":"text","text":"x"}')`

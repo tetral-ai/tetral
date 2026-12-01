@@ -129,84 +129,84 @@
       "table": "session_runtime_status",
       "name": "cleanup_discovery",
       "command": "SELECT",
-      "using": "((current_setting('tetral.cleanup_discovery'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_runtime_status'::regclass)::oid))))",
+      "using": "(current_setting('tetral.cleanup_discovery'::text, true) = 'true'::text)",
       "check": ""
     },
     {
       "table": "drives",
       "name": "cleanup_drive_discovery",
       "command": "SELECT",
-      "using": "((current_setting('tetral.cleanup_drive_discovery'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('drives'::regclass)::oid))))",
+      "using": "(current_setting('tetral.cleanup_drive_discovery'::text, true) = 'true'::text)",
       "check": ""
     },
     {
       "table": "drive_blob_cleanup",
       "name": "cleanup_due_blob_discovery",
       "command": "SELECT",
-      "using": "((current_setting('tetral.cleanup_due_blob_discovery'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('drive_blob_cleanup'::regclass)::oid))))",
+      "using": "(current_setting('tetral.cleanup_due_blob_discovery'::text, true) = 'true'::text)",
       "check": ""
     },
     {
       "table": "instance_connections",
       "name": "cleanup_connection_discovery",
       "command": "SELECT",
-      "using": "((current_setting('tetral.cleanup_connection_discovery'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('instance_connections'::regclass)::oid))))",
+      "using": "(current_setting('tetral.cleanup_connection_discovery'::text, true) = 'true'::text)",
       "check": ""
     },
     {
       "table": "computer_requests",
       "name": "cleanup_request_discovery",
       "command": "SELECT",
-      "using": "((current_setting('tetral.cleanup_request_discovery'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('computer_requests'::regclass)::oid))))",
+      "using": "(current_setting('tetral.cleanup_request_discovery'::text, true) = 'true'::text)",
       "check": ""
     },
     {
       "table": "api_keys",
       "name": "auth_lookup",
       "command": "ALL",
-      "using": "((current_setting('tetral.auth_lookup'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('api_keys'::regclass)::oid))))",
-      "check": "((current_setting('tetral.auth_lookup'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('api_keys'::regclass)::oid))))"
+      "using": "(current_setting('tetral.auth_lookup'::text, true) = 'true'::text)",
+      "check": "(current_setting('tetral.auth_lookup'::text, true) = 'true'::text)"
     },
     {
       "table": "auth_workspace_grants",
       "name": "auth_lookup",
       "command": "ALL",
-      "using": "((current_setting('tetral.auth_lookup'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('auth_workspace_grants'::regclass)::oid))))",
-      "check": "((current_setting('tetral.auth_lookup'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('auth_workspace_grants'::regclass)::oid))))"
+      "using": "(current_setting('tetral.auth_lookup'::text, true) = 'true'::text)",
+      "check": "(current_setting('tetral.auth_lookup'::text, true) = 'true'::text)"
     },
     {
       "table": "auth_access_tokens",
       "name": "auth_lookup",
       "command": "ALL",
-      "using": "((current_setting('tetral.auth_lookup'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('auth_access_tokens'::regclass)::oid))))",
-      "check": "((current_setting('tetral.auth_lookup'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('auth_access_tokens'::regclass)::oid))))"
+      "using": "(current_setting('tetral.auth_lookup'::text, true) = 'true'::text)",
+      "check": "(current_setting('tetral.auth_lookup'::text, true) = 'true'::text)"
     },
     {
       "table": "instance_credentials",
       "name": "auth_lookup",
       "command": "SELECT",
-      "using": "((current_setting('tetral.auth_lookup'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('instance_credentials'::regclass)::oid))))",
+      "using": "(current_setting('tetral.auth_lookup'::text, true) = 'true'::text)",
       "check": ""
     },
     {
       "table": "instance_connections",
       "name": "instruction_pressure",
       "command": "SELECT",
-      "using": "((current_setting('tetral.instruction_pressure'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('instance_connections'::regclass)::oid))))",
+      "using": "(current_setting('tetral.instruction_pressure'::text, true) = 'true'::text)",
       "check": ""
     },
     {
       "table": "connection_instructions",
       "name": "instruction_pressure",
       "command": "SELECT",
-      "using": "((current_setting('tetral.instruction_pressure'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('connection_instructions'::regclass)::oid))))",
+      "using": "(current_setting('tetral.instruction_pressure'::text, true) = 'true'::text)",
       "check": ""
     },
     {
       "table": "computer_requests",
       "name": "request_pressure",
       "command": "SELECT",
-      "using": "((current_setting('tetral.request_pressure'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('computer_requests'::regclass)::oid))))",
+      "using": "(current_setting('tetral.request_pressure'::text, true) = 'true'::text)",
       "check": ""
     },
     {
@@ -220,49 +220,49 @@
       "table": "session_event_idempotency_keys",
       "name": "retention_maintenance_select",
       "command": "SELECT",
-      "using": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_event_idempotency_keys'::regclass)::oid))))",
+      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
       "check": ""
     },
     {
       "table": "session_event_idempotency_keys",
       "name": "retention_maintenance_update",
       "command": "UPDATE",
-      "using": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_event_idempotency_keys'::regclass)::oid))))",
-      "check": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_event_idempotency_keys'::regclass)::oid))))"
+      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
+      "check": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)"
     },
     {
       "table": "session_event_idempotency_keys",
       "name": "retention_maintenance_delete",
       "command": "DELETE",
-      "using": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_event_idempotency_keys'::regclass)::oid))))",
+      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
       "check": ""
     },
     {
       "table": "session_event_stream_changes",
       "name": "retention_maintenance_select",
       "command": "SELECT",
-      "using": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_event_stream_changes'::regclass)::oid))))",
+      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
       "check": ""
     },
     {
       "table": "session_event_stream_changes",
       "name": "retention_maintenance_update",
       "command": "UPDATE",
-      "using": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_event_stream_changes'::regclass)::oid))))",
-      "check": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_event_stream_changes'::regclass)::oid))))"
+      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
+      "check": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)"
     },
     {
       "table": "session_event_stream_changes",
       "name": "retention_maintenance_delete",
       "command": "DELETE",
-      "using": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_event_stream_changes'::regclass)::oid))))",
+      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
       "check": ""
     },
     {
       "table": "session_event_feed_retention",
       "name": "retention_maintenance_select",
       "command": "SELECT",
-      "using": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_event_feed_retention'::regclass)::oid))))",
+      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
       "check": ""
     },
     {
@@ -270,48 +270,48 @@
       "name": "retention_maintenance_insert",
       "command": "INSERT",
       "using": "",
-      "check": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_event_feed_retention'::regclass)::oid))))"
+      "check": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)"
     },
     {
       "table": "session_event_feed_retention",
       "name": "retention_maintenance_update",
       "command": "UPDATE",
-      "using": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_event_feed_retention'::regclass)::oid))))",
-      "check": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_event_feed_retention'::regclass)::oid))))"
+      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
+      "check": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)"
     },
     {
       "table": "session_events",
       "name": "retention_maintenance_select",
       "command": "SELECT",
-      "using": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_events'::regclass)::oid))))",
+      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
       "check": ""
     },
     {
       "table": "session_threads",
       "name": "retention_maintenance_select",
       "command": "SELECT",
-      "using": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('session_threads'::regclass)::oid))))",
+      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
       "check": ""
     },
     {
       "table": "queue_jobs",
       "name": "retention_maintenance_select",
       "command": "SELECT",
-      "using": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('queue_jobs'::regclass)::oid))))",
+      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
       "check": ""
     },
     {
       "table": "queue_jobs",
       "name": "retention_maintenance_update",
       "command": "UPDATE",
-      "using": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('queue_jobs'::regclass)::oid))))",
-      "check": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('queue_jobs'::regclass)::oid))))"
+      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
+      "check": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)"
     },
     {
       "table": "queue_jobs",
       "name": "retention_maintenance_delete",
       "command": "DELETE",
-      "using": "((current_setting('tetral.retention_maintenance'::text, true) = 'true'::text) AND (CURRENT_USER = ( SELECT pg_get_userbyid(pg_class.relowner) AS pg_get_userbyid\n   FROM pg_class\n  WHERE (pg_class.oid = ('queue_jobs'::regclass)::oid))))",
+      "using": "(current_setting('tetral.retention_maintenance'::text, true) = 'true'::text)",
       "check": ""
     }
   ]

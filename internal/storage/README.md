@@ -22,7 +22,7 @@ committed fact.
 | `postgresql_computer_schema.go` | computer, request, binding, lost-change and computer idempotency tables; the machine message and drive sync report tables; the request pressure function and the `request_pressure` policy |
 | `postgresql_drive_schema.go` | drive, file, version, change, content, blob cleanup, usage, upload budget, Session drive binding and binding drive set tables |
 | `postgresql_cleanup_schema.go` | the Cleanup scheduling cursor and due index; the due-Session, drive page, due-blob Workspace, expired connection and due request discovery policies and functions |
-| `postgresql_retention_schema.go` | feed retention metadata, age and head indexes, owner-checked retention policies and functions |
+| `postgresql_retention_schema.go` | feed retention metadata, age and head indexes, flag-checked retention policies and functions |
 | `postgresql_migrator.go` | version checksums, baseline steps, `MigrateSchema` and `VerifySchema` |
 | `postgresql_migration_logging.go` | safe transaction diagnostics |
 | `postgresql_database.go` | `OpenPostgreSQLDatabase` and `OpenPostgreSQLDatabaseFromEnv` |

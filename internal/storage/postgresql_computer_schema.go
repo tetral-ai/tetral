@@ -142,7 +142,7 @@ func postgresqlComputerTableSteps() []postgresqlSchemaStep {
 
 func postgresqlComputerFunctionSteps() []postgresqlSchemaStep {
 	return []postgresqlSchemaStep{
-		{"rls_policy_request_pressure_computer_requests", `CREATE POLICY request_pressure ON computer_requests FOR SELECT USING (current_setting('tetral.request_pressure', true) = 'true' AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.computer_requests'::regclass))`},
+		{"rls_policy_request_pressure_computer_requests", `CREATE POLICY request_pressure ON computer_requests FOR SELECT USING (current_setting('tetral.request_pressure', true) = 'true')`},
 		{"create_computer_hub_request_pressure", createPostgreSQLComputerHubRequestPressure},
 		{"revoke_computer_hub_request_pressure_public", `REVOKE ALL ON FUNCTION public.tetral_computer_hub_request_pressure() FROM PUBLIC`},
 	}

@@ -252,11 +252,11 @@ A pass in which at least one state's 256-row page was full while
 logs the number of such states as `target.count`; exactly 256 eligible rows do
 not count;
 sustained terminal volume above 256 rows per state per tick accumulates a
-backlog. The function is owned by the migration role, runs with
+backlog. The function is owned by the one database account, runs with
 `search_path = pg_catalog`, sets the transaction-local flag
-`tetral.retention_maintenance` that the owner-checked `retention_maintenance_*`
-policies on `queue_jobs` require together with `current_user` being the table
-owner, has PUBLIC execution revoked and is executable only by Queue. Terminal
+`tetral.retention_maintenance` that the `retention_maintenance_*`
+policies on `queue_jobs` require, clears it before it returns, has PUBLIC
+execution revoked and has Queue as its only caller. Terminal
 deletion emits no notification.
 
 The serving process owns this loop together with its RPC and HTTP listeners

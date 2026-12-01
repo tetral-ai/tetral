@@ -19,7 +19,7 @@ const createPostgreSQLRuntimeStatusCleanupGlobalDueIndex = `CREATE INDEX idx_ses
 
 const createPostgreSQLCleanupDiscoveryPolicy = `CREATE POLICY cleanup_discovery ON session_runtime_status
  FOR SELECT
- USING (current_setting('tetral.cleanup_discovery', true) = 'true' AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.session_runtime_status'::regclass))`
+ USING (current_setting('tetral.cleanup_discovery', true) = 'true')`
 
 const cleanupDueSessionsSelect = `SELECT s.workspace_id, s.session_id, s.cleanup_after
    FROM public.session_runtime_status s
@@ -59,7 +59,7 @@ END $$`
 
 const createPostgreSQLCleanupDriveDiscoveryPolicy = `CREATE POLICY cleanup_drive_discovery ON drives
  FOR SELECT
- USING (current_setting('tetral.cleanup_drive_discovery', true) = 'true' AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.drives'::regclass))`
+ USING (current_setting('tetral.cleanup_drive_discovery', true) = 'true')`
 
 const createPostgreSQLCleanupDrivePageFunction = `CREATE FUNCTION public.tetral_cleanup_drive_page(text, text, integer)
 RETURNS TABLE(workspace_id text, drive_id text)
@@ -85,7 +85,7 @@ END $$`
 
 const createPostgreSQLCleanupDueBlobDiscoveryPolicy = `CREATE POLICY cleanup_due_blob_discovery ON drive_blob_cleanup
  FOR SELECT
- USING (current_setting('tetral.cleanup_due_blob_discovery', true) = 'true' AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.drive_blob_cleanup'::regclass))`
+ USING (current_setting('tetral.cleanup_due_blob_discovery', true) = 'true')`
 
 const createPostgreSQLCleanupDueBlobWorkspacesFunction = `CREATE FUNCTION public.tetral_cleanup_due_blob_workspaces(text, integer)
 RETURNS TABLE(workspace_id text)
@@ -110,7 +110,7 @@ END $$`
 
 const createPostgreSQLCleanupConnectionDiscoveryPolicy = `CREATE POLICY cleanup_connection_discovery ON instance_connections
  FOR SELECT
- USING (current_setting('tetral.cleanup_connection_discovery', true) = 'true' AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.instance_connections'::regclass))`
+ USING (current_setting('tetral.cleanup_connection_discovery', true) = 'true')`
 
 const createPostgreSQLCleanupExpiredConnectionsFunction = `CREATE FUNCTION public.tetral_cleanup_expired_connections(timestamptz, integer)
 RETURNS TABLE(workspace_id text, connection_id text)
@@ -126,7 +126,7 @@ END $$`
 
 const createPostgreSQLCleanupRequestDiscoveryPolicy = `CREATE POLICY cleanup_request_discovery ON computer_requests
  FOR SELECT
- USING (current_setting('tetral.cleanup_request_discovery', true) = 'true' AND current_user = (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.computer_requests'::regclass))`
+ USING (current_setting('tetral.cleanup_request_discovery', true) = 'true')`
 
 const createPostgreSQLCleanupDueRequestsFunction = `CREATE FUNCTION public.tetral_cleanup_due_requests(timestamptz, timestamptz, integer)
 RETURNS TABLE(workspace_id text, request_id text)

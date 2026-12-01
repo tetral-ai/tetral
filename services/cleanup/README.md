@@ -137,13 +137,13 @@ cleanup_job_id IS NULL AND binding_id IS NOT NULL` (`internal/storage`,
 for term; any change to the predicate must move the index in lockstep or
 discovery loses its ordered index range. There is no workspace-table scan.
 
-The function is `SECURITY DEFINER`, owned by the migration role like its
-table, with `search_path = pg_catalog` and schema-qualified objects; PUBLIC
-execution is revoked and only Cleanup may execute it. It sets the
-transaction-local flag `tetral.cleanup_discovery`, and the SELECT-only
-`cleanup_discovery` policy on `session_runtime_status` requires that flag
-**and** `current_user` equal to the table owner, so Cleanup setting the flag
-itself gains no cross-workspace read.
+The function is `SECURITY DEFINER`, owned like its table by the one database
+account, with `search_path = pg_catalog` and schema-qualified objects; PUBLIC
+execution is revoked and Cleanup is its only caller. It sets the
+transaction-local flag `tetral.cleanup_discovery`, which the SELECT-only
+`cleanup_discovery` policy on `session_runtime_status` requires, and clears it
+before it returns, so the flag never outlives the call
+([One account](../../database/README.md#one-account)).
 
 ### Scheduling phase
 
@@ -253,13 +253,12 @@ takes no Session arbitration either; only the first watermark INSERT for a
 feed takes the foreign-key `KEY SHARE` locks on its Session and Thread rows,
 bounded by the 2 s transaction deadline.
 
-The functions are owned by the migration role like their tables, run with
-`search_path = pg_catalog` and schema-qualified objects, set the
-transaction-local flag `tetral.retention_maintenance`, and have PUBLIC
-execution revoked; only Cleanup may execute them. The `retention_maintenance_*`
-policies admit rows only when that flag is set **and** `current_user` is the
-table owner, so a serving role that sets the flag itself gains nothing.
-Cleanup has no direct grant on receipts, changes or feed metadata.
+The functions are owned like their tables by the one database account, run
+with `search_path = pg_catalog` and schema-qualified objects, set the
+transaction-local flag `tetral.retention_maintenance`, clear it before they
+return, and have PUBLIC execution revoked; Cleanup is their only caller. The
+`retention_maintenance_*` policies admit rows only while that flag is set
+([One account](../../database/README.md#one-account)).
 
 ### The tree fence (role-blind busy check)
 
@@ -355,7 +354,7 @@ Conformance: `TestIdempotencyRetentionFunctionPagesAtTheExactCutoff`,
 `TestRetentionPhaseDoesNotRevisitASkippedLockedRow`,
 `TestRetentionFunctionsSecurityBoundary`,
 `TestRetentionPruningReadsTheAgeIndexes`,
-`TestCleanupRunsEveryPhaseInOrderAndReturnsJoinedErrorsAfterExport`.
+`TestCleanupPhasesRunInOrderAndReturnJoinedErrors`.
 
 ### Computer phase (`computer_phase.go`)
 
@@ -364,8 +363,8 @@ limits are checked at the start of every tick, under its own 45 s context. It
 reads the database clock once and finds due rows across Workspaces through two
 Cleanup-only `SECURITY DEFINER` functions. Each caps its cutoffs at its own
 clock, clamps its limit to 1..256, returns identities only, oldest first, and
-reads under a transaction-local flag that only the table owner's policy
-honours, like the retention functions:
+reads under a transaction-local flag that it clears before it returns, like
+the retention functions:
 
 | Function | Returns |
 |----------|---------|
@@ -410,7 +409,7 @@ writes nothing; each row in its own Workspace transaction with its writer's
 recheck; one database clock per run for all cutoffs.
 
 Conformance: `integration/cleanup_computer_phase_test.go`,
-`TestCleanupRunsEveryPhaseInOrderAndReturnsJoinedErrorsAfterExport`.
+`TestCleanupPhasesRunInOrderAndReturnJoinedErrors`.
 
 ### Daily drive cleanup (`drives.go`)
 
@@ -419,7 +418,7 @@ tick loop, so a long drive run never delays a phase. It pages through every
 drive of every Workspace, deleted ones included, in `(workspace_id, drive_id)`
 order, 100 per page, through
 `public.tetral_cleanup_drive_page(text, text, integer)`, which returns
-identifiers only and sets `tetral.cleanup_drive_discovery` for the owner-checked
+identifiers only and sets `tetral.cleanup_drive_discovery` for the
 `cleanup_drive_discovery` policy on `drives`. Each drive is then one
 Workspace-scoped transaction under its drive lock
 (`internal/drive.Cleaner.CleanDrive`): the versions and change records
@@ -507,12 +506,12 @@ An argument, or an invalid integer or duration, is a startup error
 
 | Suite | Proves |
 |-------|--------|
-| `scheduler_test.go` | with the installed Cleanup role: global discovery order across workspaces; markers stamped and one deduped job enqueued with database time read after arbitration; generation fencing of a replaced owner's checkpoint, cycle start, end-of-cycle reset and next claim; only the phase's own deadline counts as success; a 1000-candidate failing prefix crossed across ticks with pages of one and equal due times; a stop between claim and checkpoint repeated without duplicates; pages capped at 100; generation overflow and a missing cursor row as errors; the workload stays within its read/write boundary; metrics counters stay safe |
-| `retention_test.go` | with the installed Cleanup role: receipt pages in key order across workspaces, the exact cutoff included and a microsecond younger kept, the cutoff cap, limit clamp and argument validation; change pruning advances only eligible feed watermarks, never backward, and rolls back with its deletion; overlapping pruners skip each other's pages; a held Session parent times the batch out atomically; exactly 2,560 eligible rows do not count budget exhaustion while 2,561 count it once, and a skipped locked row is not revisited; the `more_remaining` probe on each page; denied direct access, other-workload execution, spoofed flags, search-path shadowing and non-owner definers; both age indexes serve the locked page under its Limit and the `LIMIT 1` probe |
-| `cmd/tetral-cleanup/main_test.go` | the four phases run in order, a failed receipt batch does not skip change retention, errors return after the metrics export, and cancellation skips the remaining phase; the argument `drives` runs the drive cleanup, and a failed drive is logged, the next drive and the due blobs are still processed and the run fails; any other argument fails before the database opens |
-| `drives_test.go` | with the installed Cleanup role and one run: removed versions, change records and content deleted and the newest removed record stored, `stored_bytes` counting each named content once while usage counts current files, a write over `max_bytes` by `stored_bytes` alone accepted; unnamed content kept until 24 hours after its upload; a deleted drive in another Workspace leaving no row or blob; due blob entries deleted, one with a missing blob included, and one not yet due kept |
-| `discovery_boundary_test.go` | the discovery function's real-role pages and continuation boundaries, argument validation, denied direct and spoofed reads, other workloads' denied execution, search-path shadowing, cursor privileges and CHECK, owner-checked policy and catalog posture; the generic plan of both discovery statements reads the global due index under its Limit |
-| `integration/cleanup_computer_phase_test.go` | with the installed Cleanup role and the phase run directly: a connection whose lease passed ends with its calls settled or ended and its running command `unknown_outcome` with one notification, and a second run changes nothing; a connection never ready goes offline and one renewed after discovery stays online; claims and pending requests past their limits return to pending or expire, counted once, while ones a second short of them are untouched |
+| `scheduler_test.go` | with the serving account: global discovery order across workspaces; markers stamped and one deduped job enqueued with database time read after arbitration; generation fencing of a replaced owner's checkpoint, cycle start, end-of-cycle reset and next claim; only the phase's own deadline counts as success; a 1000-candidate failing prefix crossed across ticks with pages of one and equal due times; a stop between claim and checkpoint repeated without duplicates; pages capped at 100; generation overflow and a missing cursor row as errors; the workload stays within its read/write boundary; metrics counters stay safe |
+| `retention_test.go` | with the serving account: receipt pages in key order across workspaces, the exact cutoff included and a microsecond younger kept, the cutoff cap, limit clamp and argument validation; change pruning advances only eligible feed watermarks, never backward, and rolls back with its deletion; overlapping pruners skip each other's pages; a held Session parent times the batch out atomically; exactly 2,560 eligible rows do not count budget exhaustion while 2,561 count it once, and a skipped locked row is not revisited; the `more_remaining` probe on each page; denied direct access, other-workload execution, spoofed flags, search-path shadowing and non-owner definers; both age indexes serve the locked page under its Limit and the `LIMIT 1` probe |
+| `cmd/tetral-cleanup/main_test.go` | the four phases run in order, a failed receipt batch does not skip change retention, errors are returned joined, and cancellation skips the remaining phase; a drive pass logs a failed drive and still processes the next drive and the due blobs |
+| `drives_test.go` | with the serving account and one run: removed versions, change records and content deleted and the newest removed record stored, `stored_bytes` counting each named content once while usage counts current files, a write over `max_bytes` by `stored_bytes` alone accepted; unnamed content kept until 24 hours after its upload; a deleted drive in another Workspace leaving no row or blob; due blob entries deleted, one with a missing blob included, and one not yet due kept |
+| `discovery_boundary_test.go` | the discovery function's pages and continuation boundaries, argument validation, a direct read that sees nothing before the call and nothing outside its Workspace after it, search-path shadowing, the cursor's CHECK, and the function's catalog posture (definer, fixed search path, no PUBLIC execution); the generic plan of both discovery statements reads the global due index under its Limit |
+| `integration/cleanup_computer_phase_test.go` | with the serving account and the phase run directly: a connection whose lease passed ends with its calls settled or ended and its running command `unknown_outcome` with one notification, and a second run changes nothing; a connection never ready goes offline and one renewed after discovery stays online; claims and pending requests past their limits return to pending or expire, counted once, while ones a second short of them are untouched |
 | `integration/runtime_session_cleanup_test.go` | the executor contract this scheduler depends on: role-blind tree fence and reschedule-at-both-points, stale-job ACK, Runtime settlement before finalization, stream-fence input rejection |
 
 If a PR changes the due predicate, the scheduling phase or its cursor, the
