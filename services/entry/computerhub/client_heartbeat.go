@@ -3,8 +3,8 @@ package computerhub
 import (
 	"net/http"
 
-	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/instance"
+	"github.com/tetral-ai/tetral/internal/hubstore"
+
 	"github.com/tetral-ai/tetral/internal/protocol"
 )
 
@@ -27,41 +27,8 @@ func (h *clientHandler) heartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fingerprint := fingerprintOf(body)
-	var answer clientAnswer
-	err = h.clientTx(ctx, id.workspace, "computer_hub.client_heartbeat", func(tx *dbconnect.Tx) error {
-		granted, err := authorize(ctx, tx, id, false, false, "")
-		if err != nil {
-			return err
-		}
-		connection, credential, err := lockGrantedConnection(ctx, tx, id, granted, heartbeat.ConnectionID)
-		if err != nil {
-			return err
-		}
-		_, found, err := replayOf(ctx, tx, connection, instance.RouteHeartbeat, heartbeat.MessageID, fingerprint)
-		if err != nil {
-			return err
-		}
-		if found {
-			answer = grantAcknowledge(connection.ID, heartbeat.MessageID, connection.Heartbeat.ValidForMS)
-			return nil
-		}
-		switch {
-		case connection.ReadyAcceptedAt == nil:
-			return refuse(protocol.ErrorInvalidMessage, "a heartbeat before the connection's ready was accepted")
-		case heartbeat.RequestMessageID != instance.HeartbeatMessageID(connection.ID, heartbeat.HeartbeatSeq):
-			return refuse(protocol.ErrorInvalidMessage, "request_message_id does not name the heartbeat of this heartbeat_seq")
-		case connection.Heartbeat != nil && heartbeat.HeartbeatSeq <= connection.Heartbeat.Seq:
-			return refuse(protocol.ErrorInvalidMessage, "heartbeat_seq is not above the last accepted heartbeat's")
-		}
-		leaseExpiresAt, validForMS, err := grantFor(credential, granted.now)
-		if err != nil {
-			return err
-		}
-		answer = grantAcknowledge(connection.ID, heartbeat.MessageID, validForMS)
-		return instance.AcceptHeartbeat(ctx, tx, id.workspace, connection, instance.HeartbeatRecord{
-			MessageID: heartbeat.MessageID, Fingerprint: fingerprint, Seq: heartbeat.HeartbeatSeq, At: granted.now, ValidForMS: validForMS,
-		}, leaseExpiresAt)
-	})
+	var answer hubstore.ClientAnswer
+	answer, err = h.store().Heartbeat(ctx, id, heartbeat, fingerprint)
 	if err != nil {
 		writeClientFailure(w, r, err)
 		return

@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/hubstore"
+
 	"github.com/jackc/pgx/v5/stdlib"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
@@ -281,7 +283,7 @@ func TestRetryAfterIsTheLeaseLeftInMillisecondsRoundedUp(t *testing.T) {
 		{time.Millisecond + 100*time.Nanosecond, 2},
 		{44_999*time.Millisecond + 500*time.Microsecond, 45_000},
 	} {
-		if got := retryAfterMS(now.Add(tc.left), now); got != tc.want {
+		if got := hubstore.RetryAfterMS(now.Add(tc.left), now); got != tc.want {
 			t.Errorf("retry_after_ms with %v left = %d; want %d", tc.left, got, tc.want)
 		}
 	}

@@ -3,7 +3,6 @@ package computerhub
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -11,13 +10,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/tetral-ai/tetral/internal/computer"
-	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/hubstore"
+
 	"github.com/tetral-ai/tetral/internal/imagestore"
-	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
-	"github.com/tetral-ai/tetral/internal/storage"
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
@@ -77,9 +74,9 @@ func (h *clientHandler) toolStatus(w http.ResponseWriter, r *http.Request) {
 	if media, ok := report.Image(); ok {
 		data, _ := base64.StdEncoding.DecodeString(media.DataBase64) // the decoder checked it
 		if detected := http.DetectContentType(data); detected != media.Mime {
-			imageErr = refuse(protocol.ErrorInvalidMessage, "the image content is "+detected+", not "+media.Mime)
+			imageErr = hubstore.Refuse(protocol.ErrorInvalidMessage, "the image content is "+detected+", not "+media.Mime)
 		} else {
-			uploaded, err := imagestore.Upload(ctx, h.Database, h.Blobs, id.workspace, media.Mime, data)
+			uploaded, err := imagestore.Upload(ctx, h.Database, h.Blobs, id.Workspace, media.Mime, data)
 			if err != nil {
 				writeClientFailure(w, r, err)
 				return
@@ -88,82 +85,12 @@ func (h *clientHandler) toolStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var (
-		answer clientAnswer
+		answer hubstore.ClientAnswer
 		stored runtimecontrol.StoredReport
 		stores bool
 	)
 	settleStart := time.Now()
-	err = h.clientTx(ctx, id.workspace, "computer_hub.client_tool_status", func(tx *dbconnect.Tx) error {
-		stored, stores = runtimecontrol.StoredReport{}, false
-		if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, string(id.workspace), address.SessionID); err != nil {
-			return err
-		}
-		granted, err := authorize(ctx, tx, id, false, false, "")
-		if err != nil {
-			return err
-		}
-		// FOR UPDATE: a copy of the report in flight waits here and then
-		// finds the first one's replay record.
-		connection, err := instance.LockLiveConnection(ctx, tx, id.workspace, id.instanceID, address.ConnectionID, granted.now, true)
-		if err != nil {
-			return err
-		}
-		if entry, found, err := replayOf(ctx, tx, connection, instance.RouteToolStatus, address.MessageID, fingerprint); found || err != nil {
-			answer = clientAnswer{status: entry.Status, body: entry.Body}
-			return err
-		}
-		record, found, err := runtimecontrol.ReportedDispatchTx(ctx, tx, id.workspace, report.Status)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return refuse(protocol.ErrorUnknownInstruction, "the report answers no instruction issued on this connection")
-		}
-		tool, err := record.InstructionTool()
-		if err != nil {
-			return err
-		}
-		limit := protocol.OrdinaryToolStatusJSONBytes
-		if tool == protocol.ToolViewImage {
-			limit = protocol.MediaToolStatusJSONBytes
-		}
-		if report.Size > limit {
-			return refuse(protocol.ErrorRequestTooLarge, "the report exceeds the limit of its instruction's tool")
-		}
-		if helper := report.Helper(); helper.Set && helper.Value.Tool != tool {
-			return refuse(protocol.ErrorInvalidMessage, "the result is of tool "+helper.Value.Tool+", the instruction of "+tool)
-		}
-		if imageErr != nil {
-			return imageErr
-		}
-		saved := report
-		if upload != nil {
-			reference, err := imagestore.Store(ctx, tx, id.workspace, *upload, record.SessionID, record.SessionThreadID)
-			if err != nil {
-				return err
-			}
-			encoded, err := json.Marshal(reference)
-			if err != nil {
-				return err
-			}
-			if saved, err = report.WithAttachment(encoded); err != nil {
-				return err
-			}
-		}
-		stored, err = runtimecontrol.StoreToolReportTx(ctx, tx, runtimecontrol.ToolReport{
-			Status: report.Status, Body: string(saved.Body()), Result: string(saved.ResultJSON()),
-		}, record, granted.now)
-		if err != nil {
-			return err
-		}
-		if err := computer.WriteSessionErrors(ctx, tx, id.workspace, address.SessionID, granted.now, computer.ToolReportErrors(stored)); err != nil {
-			return err
-		}
-		answer, stores = acknowledge(connection.ID, address.MessageID), true
-		return instance.SaveUpstreamMessage(ctx, tx, id.workspace, connection.ID, address.MessageID, instance.LedgerEntry{
-			Route: instance.RouteToolStatus, Fingerprint: fingerprint, Status: answer.status, Body: answer.body,
-		})
-	})
+	answer, stored, stores, err = h.store().ReportToolStatus(ctx, id, address, fingerprint, report, imageErr, upload)
 	if err != nil {
 		writeClientFailure(w, r, err)
 		return
@@ -179,7 +106,7 @@ func (h *clientHandler) toolStatus(w http.ResponseWriter, r *http.Request) {
 // that ends before its Content-Length, or passes a deadline, answers 400
 // invalid_message.
 func readReportBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
-	tooLarge := refuse(protocol.ErrorRequestTooLarge, "the request body exceeds its limit of "+strconv.FormatInt(limit, 10)+" bytes")
+	tooLarge := hubstore.Refuse(protocol.ErrorRequestTooLarge, "the request body exceeds its limit of "+strconv.FormatInt(limit, 10)+" bytes")
 	if r.ContentLength > limit {
 		return nil, tooLarge
 	}
@@ -197,7 +124,7 @@ func readReportBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte
 		return nil, err
 	}
 	if err != nil {
-		return nil, refuse(protocol.ErrorInvalidMessage, "the request body could not be read")
+		return nil, hubstore.Refuse(protocol.ErrorInvalidMessage, "the request body could not be read")
 	}
 	if int64(len(body)) > limit {
 		return nil, tooLarge
@@ -227,14 +154,14 @@ func (p *progressReader) Read(b []byte) (int, error) {
 // observeToolReport records, after the commit, a stored report's log record
 // and spans: tool.report_rejected for a logged rejection, and the spans of
 // runtimecontrol.RecordToolSpans.
-func (h *clientHandler) observeToolReport(ctx context.Context, id clientIdentity, report protocol.ReceivedToolStatus, stored runtimecontrol.StoredReport,
+func (h *clientHandler) observeToolReport(ctx context.Context, id hubstore.ClientIdentity, report protocol.ReceivedToolStatus, stored runtimecontrol.StoredReport,
 	received, settleStart, settleEnd time.Time) {
 	address := report.Status.Address()
 	execution, _ := report.Status.(protocol.ExecutionReport)
 	if stored.LogRejection {
 		// The CLI's own message is the rejection's only text and is not recorded.
 		workload.WriteFailure(ctx, h.logger, "tool.report_rejected", execution.Error.Value.Code, workload.NoCause,
-			slog.String("instance.id", id.instanceID),
+			slog.String("instance.id", id.InstanceID),
 			slog.String("connection.id", address.ConnectionID),
 			slog.String("session.id", address.SessionID),
 			slog.String("task.id", address.TaskID))

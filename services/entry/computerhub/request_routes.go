@@ -1,17 +1,17 @@
 package computerhub
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/hubstore"
+
 	"github.com/go-chi/chi/v5"
 
+	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/computer"
-	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/httpapi"
-	"github.com/tetral-ai/tetral/internal/hubflow"
 	"github.com/tetral-ai/tetral/internal/instance"
 )
 
@@ -51,21 +51,13 @@ func (h *instanceHandler) listRequests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := listResponse[computer.RequestObject]{Data: []computer.RequestObject{}}
-	err = h.Database.WithWorkspaceReadOnlyTx(ctx, string(ws), "computer_hub.instance_requests_list", func(tx *dbconnect.Tx) error {
-		rows, err := computer.ListPendingRequests(ctx, tx, ws, page.after, page.limit+1)
-		if err != nil {
-			return err
-		}
-		more := len(rows) > page.limit
-		rows = rows[:min(len(rows), page.limit)]
-		for _, row := range rows {
-			response.Data = append(response.Data, row.Object())
-		}
+	objects, last, more, err := h.store().ListPendingRequests(ctx, ws, page.after, page.limit)
+	if err == nil {
+		response.Data = append(response.Data, objects...)
 		if more {
-			response.NextPage = nextPage(h.PageTokenKey, binding, rows[len(rows)-1].StorageSequence, true)
+			response.NextPage = nextPage(h.PageTokenKey, binding, last, true)
 		}
-		return nil
-	})
+	}
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -81,7 +73,7 @@ func (h *instanceHandler) claimRequest(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	fields, err := decodeObject(body, "worker_id")
+	fields, err := hubstore.DecodeObject(body, "worker_id")
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -91,12 +83,9 @@ func (h *instanceHandler) claimRequest(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, &httpapi.ValidationError{Message: "worker_id must be a nonempty string"})
 		return
 	}
+	requestID := chi.URLParam(r, "request_id")
 	var claim computer.Claim
-	err = h.Database.WithWorkspaceTx(ctx, string(ws), "computer_hub.instance_requests_claim", func(tx *dbconnect.Tx) error {
-		var err error
-		claim, err = computer.ClaimRequest(ctx, tx, ws, chi.URLParam(r, "request_id"), workerID, h.MaxCredentialLifetime)
-		return err
-	})
+	claim, err = h.store().ClaimRequest(ctx, ws, requestID, workerID)
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -122,61 +111,31 @@ func (h *instanceHandler) claimRequest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *instanceHandler) releaseRequest(w http.ResponseWriter, r *http.Request) {
-	h.endClaim(w, r, "computer_hub.instance_requests_release", computer.RequestPending, func(tx *dbconnect.Tx, requestID string, locks hubflow.SessionLocks) (string, error) {
-		return hubflow.ReturnRequestToPending(r.Context(), tx, mustPrincipal(r).Workspace.ID, requestID, locks)
-	}, nil)
+	ctx, principal := r.Context(), mustPrincipal(r)
+	result, err := h.store().ReleaseRequest(ctx, principal.Workspace.ID, chi.URLParam(r, "request_id"))
+	h.answerClaimEnd(w, r, principal, result, err, false)
 }
 
 func (h *instanceHandler) failRequest(w http.ResponseWriter, r *http.Request) {
-	var ended computer.Ended
-	h.endClaim(w, r, "computer_hub.instance_requests_fail", computer.RequestFailed, func(tx *dbconnect.Tx, requestID string, locks hubflow.SessionLocks) (string, error) {
-		var err error
-		ended, err = hubflow.FailRequest(r.Context(), tx, mustPrincipal(r).Workspace.ID, requestID, false, locks)
-		return ended.Revoked, err
-	}, func(ctx context.Context) { computer.RecordRequestEnded(ctx, ended) })
+	ctx, principal := r.Context(), mustPrincipal(r)
+	result, err := h.store().FailRequest(ctx, principal.Workspace.ID, chi.URLParam(r, "request_id"))
+	h.answerClaimEnd(w, r, principal, result, err, true)
 }
 
-func (h *instanceHandler) endClaim(w http.ResponseWriter, r *http.Request, operation, unchanged string, end func(*dbconnect.Tx, string, hubflow.SessionLocks) (string, error), committed func(context.Context)) {
-	ctx, principal := r.Context(), mustPrincipal(r)
-	ws, requestID := principal.Workspace.ID, chi.URLParam(r, "request_id")
-	var request computer.Request
-	var revoked string
-	var ended bool
-	err := hubflow.RetryLockSetChange(func() error {
-		return h.Database.WithWorkspaceTx(ctx, string(ws), operation, func(tx *dbconnect.Tx) error {
-			current, locks, err := hubflow.LockRequest(ctx, tx, ws, requestID)
-			if err != nil {
-				return err
-			}
-			revoked, ended = "", false
-			switch current.State {
-			case unchanged:
-				request = current
-				return nil
-			case computer.RequestClaimed:
-			default:
-				return &computer.RequestNotClaimedError{}
-			}
-			if revoked, err = end(tx, requestID, locks); err != nil {
-				return err
-			}
-			ended = true
-			request, err = computer.ReadRequest(ctx, tx, ws, requestID)
-			return err
-		})
-	})
+func (h *instanceHandler) answerClaimEnd(w http.ResponseWriter, r *http.Request, principal auth.Principal, result hubstore.ClaimEnd, err error, failed bool) {
+	ctx := r.Context()
 	if err != nil {
 		h.writeError(w, r, err)
 		return
 	}
-	if revoked != "" {
-		instance.AuditCredentialOperation(ctx, h.logger, actorOf(principal), *request.InstanceID, revoked, instance.AuditRevoke)
+	if result.Revoked != "" {
+		instance.AuditCredentialOperation(ctx, h.logger, actorOf(principal), *result.Request.InstanceID, result.Revoked, instance.AuditRevoke)
 	}
-	if ended && request.State == computer.RequestFailed {
+	if result.Ended && result.Request.State == computer.RequestFailed {
 		h.Metrics.requestFailed(ctx)
 	}
-	if ended && committed != nil {
-		committed(ctx)
+	if result.Ended && failed {
+		computer.RecordRequestEnded(ctx, result.Failed)
 	}
-	httpapi.WriteJSON(w, r, http.StatusOK, request.Object())
+	httpapi.WriteJSON(w, r, http.StatusOK, result.Request.Object())
 }

@@ -5,10 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 
-	"github.com/tetral-ai/tetral/internal/computer"
-	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
-	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/workload"
 	"github.com/tetral-ai/tetral/internal/workspace"
@@ -30,7 +27,7 @@ import (
 // drive.changed with the last_seq of every live drive with a commit in its
 // connection's prepared or closing bindings' drive sets, read after the
 // pass's instructions, so none of them comes before a commit whose notice
-// was lost or not handled yet (resentDrives). A selection that fails asks
+// was lost or not handled yet (hubstore.ResentDrives). A selection that fails asks
 // the streams it chose among for the same.
 
 // driveNotice is a drive.changed queued on a stream. after is the stream's
@@ -64,11 +61,7 @@ func (s *Streams) driveNotice(ctx context.Context, payload string) {
 	var listeners []string
 	routeCtx, cancel := context.WithTimeout(ctx, passDeadline)
 	defer cancel()
-	err := s.database.WithWorkspaceReadOnlyTx(routeCtx, string(ws), "computer_hub.drive_notice_route", func(tx *dbconnect.Tx) error {
-		var err error
-		listeners, err = computer.DriveListeners(routeCtx, tx, ws, notice.DriveID, connections)
-		return err
-	})
+	listeners, err := s.store().DriveListeners(routeCtx, ws, notice, connections)
 	if err != nil {
 		if ctx.Err() != nil {
 			return
@@ -139,21 +132,6 @@ func releasedNotices(notices []driveNotice, upTo int64) (released, kept []driveN
 		}
 	}
 	return released, kept
-}
-
-// resentDrives is drive.changed with the last_seq of every live drive with a
-// commit in the drive sets of connection's prepared or closing bindings, when
-// its ready declared drives.mount.
-func resentDrives(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connection instance.Connection) ([]protocol.DriveChangedPayload, error) {
-	capabilities, err := protocol.DecodeCapabilities(connection.Capabilities)
-	if err != nil || !capabilities.Drives.Mount {
-		return nil, nil
-	}
-	drives, err := computer.ConnectionDrives(ctx, tx, ws, connection.ID)
-	if err != nil {
-		return nil, err
-	}
-	return drive.LastSeqs(ctx, tx, ws, drives)
 }
 
 // uncovered is notices without those whose seq a resent notice of the same

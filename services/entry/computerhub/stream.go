@@ -337,17 +337,6 @@ func (s *Streams) serve(ctx context.Context, w http.ResponseWriter, stream *clie
 	}
 }
 
-func disconnectCode(connection instance.Connection) (protocol.ErrorCode, bool) {
-	switch *connection.EndCause {
-	case instance.EndRevoked:
-		return protocol.ErrorCredentialRevoked, true
-	case instance.EndDeregistered:
-		return protocol.ErrorInstanceUnavailable, true
-	default:
-		return "", false
-	}
-}
-
 type sseWriter struct {
 	w            http.ResponseWriter
 	controller   *http.ResponseController

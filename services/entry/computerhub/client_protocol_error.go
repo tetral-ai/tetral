@@ -4,8 +4,8 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/instance"
+	"github.com/tetral-ai/tetral/internal/hubstore"
+
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/workload"
 )
@@ -28,39 +28,10 @@ func (h *clientHandler) protocolError(w http.ResponseWriter, r *http.Request) {
 	}
 	fingerprint := fingerprintOf(body)
 	var (
-		answer   clientAnswer
+		answer   hubstore.ClientAnswer
 		recorded bool
 	)
-	err = h.clientTx(ctx, id.workspace, "computer_hub.client_protocol_error", func(tx *dbconnect.Tx) error {
-		recorded = false
-		granted, err := authorize(ctx, tx, id, false, false, "")
-		if err != nil {
-			return err
-		}
-		// FOR UPDATE: a copy of the report in flight waits here and then
-		// finds the first one's replay record.
-		connection, err := instance.LockLiveConnection(ctx, tx, id.workspace, id.instanceID, report.ConnectionID, granted.now, true)
-		if err != nil {
-			return err
-		}
-		if entry, found, err := replayOf(ctx, tx, connection, instance.RouteProtocolError, report.MessageID, fingerprint); found || err != nil {
-			answer = clientAnswer{status: entry.Status, body: entry.Body}
-			return err
-		}
-		var requestMessageID *string
-		if report.RequestMessageID.Set {
-			requestMessageID = &report.RequestMessageID.Value
-		}
-		if err := instance.RecordProtocolError(ctx, tx, id.workspace, connection.ID, instance.ProtocolErrorRecord{
-			MessageID: report.MessageID, Code: report.Error.Code, Message: report.Error.Message, RequestMessageID: requestMessageID, At: granted.now,
-		}); err != nil {
-			return err
-		}
-		answer, recorded = acknowledge(connection.ID, report.MessageID), true
-		return instance.SaveUpstreamMessage(ctx, tx, id.workspace, connection.ID, report.MessageID, instance.LedgerEntry{
-			Route: instance.RouteProtocolError, Fingerprint: fingerprint, Status: answer.status, Body: answer.body,
-		})
-	})
+	answer, recorded, err = h.store().ReportProtocolError(ctx, id, report, fingerprint)
 	if err != nil {
 		writeClientFailure(w, r, err)
 		return

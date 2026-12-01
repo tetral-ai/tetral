@@ -5,22 +5,13 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/hubstore"
+
 	"github.com/tetral-ai/tetral/internal/computer"
-	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/hubflow"
 	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/workload"
-)
-
-// readyOutcome is what a ready did: accepted or refused for the first time,
-// or nothing new (a replay).
-type readyOutcome int
-
-const (
-	readyReplayed readyOutcome = iota
-	readyAccepted
-	readyRefused
 )
 
 // ready answers POST /v1/client/ready on the live connection. A replay
@@ -45,57 +36,12 @@ func (h *clientHandler) ready(w http.ResponseWriter, r *http.Request) {
 	}
 	fingerprint := fingerprintOf(body)
 	var (
-		answer      clientAnswer
-		outcome     readyOutcome
+		answer      hubstore.ClientAnswer
+		outcome     hubstore.ReadyOutcome
 		transitions hubflow.ReadyTransitions
 		acceptedAt  time.Time
 	)
-	err = h.clientTx(ctx, id.workspace, "computer_hub.client_ready", func(tx *dbconnect.Tx) error {
-		answer, outcome = clientAnswer{}, readyReplayed
-		transitions = hubflow.ReadyTransitions{}
-		acceptedAt = time.Time{}
-		locks, err := hubflow.LockReadySessions(ctx, tx, id.workspace, id.instanceID, ready.LostChanges.Value)
-		if err != nil {
-			return err
-		}
-		granted, err := authorize(ctx, tx, id, false, true, "")
-		if err != nil {
-			return err
-		}
-		connection, credential, err := lockGrantedConnection(ctx, tx, id, granted, ready.ConnectionID)
-		if err != nil {
-			return err
-		}
-		_, found, err := replayOf(ctx, tx, connection, instance.RouteReady, ready.MessageID, fingerprint)
-		if err != nil {
-			return err
-		}
-		if found {
-			answer = readyAnswer(connection)
-			return nil
-		}
-		if connection.ReadyAnswered() {
-			return refuse(protocol.ErrorInvalidMessage, "the connection's ready was already answered")
-		}
-		if instance.VersionBelow(ready.CLIVersion, h.MinCLIVersion) {
-			message := "CLI " + ready.CLIVersion + " is older than the minimum supported version " + h.MinCLIVersion
-			answer, outcome = errorAnswer(protocol.ErrorCLIUpgradeRequired, message), readyRefused
-			return instance.RefuseReady(ctx, tx, id.workspace, connection, instance.ReadyRefusal{
-				MessageID: ready.MessageID, Fingerprint: fingerprint, Code: instance.RefusedCLIUpgradeRequired, Message: message, CLIVersion: ready.CLIVersion,
-			})
-		}
-		leaseExpiresAt, validForMS, err := grantFor(credential, granted.now)
-		if err != nil {
-			return err
-		}
-		answer, outcome = grantAcknowledge(connection.ID, ready.MessageID, validForMS), readyAccepted
-		acceptedAt = granted.now
-		transitions, err = hubflow.AcceptReady(ctx, tx, id.workspace, connection, instance.ReadyAcceptance{
-			MessageID: ready.MessageID, Fingerprint: fingerprint, AcceptedAt: granted.now, LeaseExpiresAt: leaseExpiresAt, ValidForMS: validForMS,
-			OS: ready.OS, Arch: ready.Arch, CLIVersion: ready.CLIVersion, Capabilities: protocol.Encode(ready.Capabilities),
-		}, ready.LostChanges.Value, locks)
-		return err
-	})
+	answer, outcome, transitions, acceptedAt, err = h.store().Ready(ctx, id, ready, fingerprint)
 	if err != nil {
 		writeClientFailure(w, r, err)
 		return
@@ -112,31 +58,23 @@ func (h *clientHandler) ready(w http.ResponseWriter, r *http.Request) {
 		computer.RecordPreparationStarted(ctx, binding)
 	}
 	h.logSkippedLostChanges(ctx, ready.ConnectionID, ready.MessageID, "", "", transitions.SkippedLostChanges)
-	if ready.Startup.Set && outcome != readyReplayed {
+	if ready.Startup.Set && outcome != hubstore.ReadyReplayed {
 		recordCLIColdStart(ctx, received, ready.Startup.Value, outcome)
 	}
 	writeClientAnswer(w, answer)
-}
-
-// readyAnswer is the answer the connection's recorded ready got.
-func readyAnswer(connection instance.Connection) clientAnswer {
-	if connection.ReadyValidForMS != nil {
-		return grantAcknowledge(connection.ID, *connection.ReadyMessageID, *connection.ReadyValidForMS)
-	}
-	return errorAnswer(protocol.ErrorCode(*connection.RefusedCode), *connection.RefusedMessage)
 }
 
 // recordCLIColdStart records the CLI cold start a first answered ready
 // reports: the CLI's config, connect and ready phases and register, the hub's
 // time from receiving the ready to answering it. A refused ready ends the
 // cold start with the refusal's code and observes nothing.
-func recordCLIColdStart(ctx context.Context, received time.Time, startup protocol.ReadyStartup, outcome readyOutcome) {
+func recordCLIColdStart(ctx context.Context, received time.Time, startup protocol.ReadyStartup, outcome hubstore.ReadyOutcome) {
 	coldStart := workload.BeginReportedColdStart(ctx, "cli", "new", received, []workload.ReportedPhase{
 		{Name: "config", Duration: time.Duration(startup.ConfigMS) * time.Millisecond},
 		{Name: "connect", Duration: time.Duration(startup.ConnectMS) * time.Millisecond},
 		{Name: "ready", Duration: time.Duration(startup.ReadyMS) * time.Millisecond},
 	}, "register")
-	if outcome == readyRefused {
+	if outcome == hubstore.ReadyRefused {
 		coldStart.Fail(ctx, instance.RefusedCLIUpgradeRequired)
 		return
 	}

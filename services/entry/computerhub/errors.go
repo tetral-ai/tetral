@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/tetral-ai/tetral/internal/hubstore"
+
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/protocol"
@@ -11,11 +13,11 @@ import (
 
 // Every /v1/client/* failure answers the client error body: a code of the
 // client error table and a displayable message that never holds a
-// credential (errorAnswer). Management routes answer the API envelope
+// credential (hubstore.ErrorAnswer). Management routes answer the API envelope
 // through httpapi.WriteError.
 
 func writeCredentialInvalid(w http.ResponseWriter) {
-	writeClientAnswer(w, errorAnswer(protocol.ErrorCredentialInvalid, "the connection key does not authenticate this request"))
+	writeClientAnswer(w, hubstore.ErrorAnswer(protocol.ErrorCredentialInvalid, "the connection key does not authenticate this request"))
 }
 
 // writeClientPrincipalError answers a failed internal principal check on a
@@ -32,7 +34,7 @@ func writeClientPrincipalError(w http.ResponseWriter, r *http.Request, err error
 }
 
 func writeClientNotFound(w http.ResponseWriter, _ *http.Request) {
-	writeClientAnswer(w, errorAnswer(protocol.ErrorNotFound, "no client endpoint has this method and path"))
+	writeClientAnswer(w, hubstore.ErrorAnswer(protocol.ErrorNotFound, "no client endpoint has this method and path"))
 }
 
 func writeManagementNotFound(w http.ResponseWriter, r *http.Request) {

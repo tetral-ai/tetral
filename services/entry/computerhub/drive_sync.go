@@ -3,12 +3,9 @@ package computerhub
 import (
 	"net/http"
 
-	"github.com/tetral-ai/tetral/internal/computer"
-	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/instance"
+	"github.com/tetral-ai/tetral/internal/hubstore"
+
 	"github.com/tetral-ai/tetral/internal/protocol"
-	"github.com/tetral-ai/tetral/internal/runtimecontrol"
-	"github.com/tetral-ai/tetral/internal/storage"
 )
 
 // driveSync answers POST /v1/client/drive-sync on the live connection. The
@@ -43,50 +40,8 @@ func (h *clientHandler) driveSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fingerprint := fingerprintOf(body)
-	var answer clientAnswer
-	err = h.clientTx(ctx, id.workspace, "computer_hub.client_drive_sync", func(tx *dbconnect.Tx) error {
-		if err := storage.AcquireSessionRuntimeMutationLock(ctx, tx, string(id.workspace), report.SessionID); err != nil {
-			return err
-		}
-		granted, err := authorize(ctx, tx, id, false, false, "")
-		if err != nil {
-			return err
-		}
-		// FOR UPDATE: a copy of the report in flight waits here and then
-		// finds the first one's replay record.
-		connection, err := instance.LockLiveConnection(ctx, tx, id.workspace, id.instanceID, report.ConnectionID, granted.now, true)
-		if err != nil {
-			return err
-		}
-		if entry, found, err := replayOf(ctx, tx, connection, instance.RouteDriveSync, report.MessageID, fingerprint); found || err != nil {
-			answer = clientAnswer{status: entry.Status, body: entry.Body}
-			return err
-		}
-		computerID, found, err := computer.IssuedBindingComputer(ctx, tx, id.workspace, connection.ID, report.SessionID, report.BindingID)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return refuse(protocol.ErrorUnknownInstruction, "the binding_id names no binding issued on this connection for the Session")
-		}
-		threadID, found, err := runtimecontrol.DriveSyncThreadTx(ctx, tx, id.workspace, report.SessionID, report.TaskID.Value)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return refuse(protocol.ErrorUnknownInstruction, "the task_id names no task issued for the Session")
-		}
-		if err := runtimecontrol.StoreDriveSyncReportTx(ctx, tx, id.workspace, runtimecontrol.DriveSyncReport{
-			SessionID: report.SessionID, ConnectionID: connection.ID, MessageID: report.MessageID, BindingID: report.BindingID,
-			ComputerID: computerID, TaskID: report.TaskID.Value, DriveSyncJSON: string(protocol.Encode(report.DriveSync)),
-		}, threadID, granted.now); err != nil {
-			return err
-		}
-		answer = acknowledge(connection.ID, report.MessageID)
-		return instance.SaveUpstreamMessage(ctx, tx, id.workspace, connection.ID, report.MessageID, instance.LedgerEntry{
-			Route: instance.RouteDriveSync, Fingerprint: fingerprint, Status: answer.status, Body: answer.body,
-		})
-	})
+	var answer hubstore.ClientAnswer
+	answer, err = h.store().ReportDriveSync(ctx, id, report, fingerprint)
 	if err != nil {
 		writeClientFailure(w, r, err)
 		return

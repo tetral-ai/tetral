@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/tetral-ai/tetral/internal/hubstore"
+
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/instance"
@@ -109,11 +111,7 @@ func (m *hubMetrics) requestFailed(ctx context.Context) {
 func requestPressure(database *dbconnect.Client) workload.MetricsCollector {
 	return func(ctx context.Context) ([]workload.Metric, error) {
 		var pressure computer.RequestPressure
-		err := database.WithTx(ctx, "computer_hub.request_pressure", nil, func(tx *dbconnect.Tx) error {
-			var err error
-			pressure, err = computer.ReadRequestPressure(ctx, tx)
-			return err
-		})
+		pressure, err := (&hubstore.Store{Database: database}).RequestPressure(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -132,11 +130,7 @@ func requestPressure(database *dbconnect.Client) workload.MetricsCollector {
 func instructionPressure(database *dbconnect.Client) workload.MetricsCollector {
 	return func(ctx context.Context) ([]workload.Metric, error) {
 		var pressure instance.InstructionPressure
-		err := database.WithTx(ctx, "computer_hub.instruction_pressure", nil, func(tx *dbconnect.Tx) error {
-			var err error
-			pressure, err = instance.ReadInstructionPressure(ctx, tx)
-			return err
-		})
+		pressure, err := (&hubstore.Store{Database: database}).InstructionPressure(ctx)
 		if err != nil {
 			return nil, err
 		}

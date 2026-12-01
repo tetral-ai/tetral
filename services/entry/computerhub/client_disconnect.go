@@ -3,9 +3,8 @@ package computerhub
 import (
 	"net/http"
 
-	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/hubflow"
-	"github.com/tetral-ai/tetral/internal/instance"
+	"github.com/tetral-ai/tetral/internal/hubstore"
+
 	"github.com/tetral-ai/tetral/internal/protocol"
 )
 
@@ -26,31 +25,8 @@ func (h *clientHandler) disconnect(w http.ResponseWriter, r *http.Request) {
 		writeClientFailure(w, r, err)
 		return
 	}
-	var answer clientAnswer
-	err = h.clientTx(ctx, id.workspace, "computer_hub.client_disconnect", func(tx *dbconnect.Tx) error {
-		locks, err := hubflow.LockConnectionSessions(ctx, tx, id.workspace, id.instanceID, request.ConnectionID)
-		if err != nil {
-			return err
-		}
-		granted, err := authorize(ctx, tx, id, false, true, "")
-		if err != nil {
-			return err
-		}
-		connection, err := instance.LockLiveConnection(ctx, tx, id.workspace, id.instanceID, request.ConnectionID, granted.now, true)
-		if err != nil {
-			return err
-		}
-		// No disconnect is ever recorded, so any record of its message_id
-		// is another message's.
-		if _, found, err := instance.FindUpstreamMessage(ctx, tx, id.workspace, connection, request.MessageID); err != nil || found {
-			if err == nil {
-				err = refuse(protocol.ErrorMessageConflict, "the message_id was used on this connection with different content")
-			}
-			return err
-		}
-		answer = acknowledge(connection.ID, request.MessageID)
-		return hubflow.EndConnection(ctx, tx, id.workspace, connection, instance.EndDisconnected, locks)
-	})
+	var answer hubstore.ClientAnswer
+	answer, err = h.store().Disconnect(ctx, id, request)
 	if err != nil {
 		writeClientFailure(w, r, err)
 		return

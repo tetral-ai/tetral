@@ -2,16 +2,13 @@ package computerhub
 
 import (
 	"context"
-	"errors"
 	"math"
 	"time"
 
-	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/workload"
-	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
 type streamState struct {
@@ -89,80 +86,41 @@ func (s *Streams) deliver(ctx context.Context, state *streamState) passOutcome {
 	default:
 	}
 	t := stream.take()
-	bound, all := t.bound, t.all
-	var chosen choice
+	all := t.all
+	unmarked := make([]string, 0, len(state.unmarked))
+	for messageID := range state.unmarked {
+		unmarked = append(unmarked, messageID)
+	}
 	txCtx, cancel := context.WithTimeout(ctx, passDeadline)
-	err := s.database.WithWorkspaceTx(txCtx, string(stream.workspace), "computer_hub.instruction_write", func(tx *dbconnect.Tx) error {
-
-		chosen = choice{kept: t.notices, resend: t.resend}
-		connection, current, credential, err := shareRows(txCtx, tx, stream.workspace, stream.connection)
-		if err != nil {
-			return err
-		}
-		if connection.EndedAt != nil {
-			chosen.ended = true
-			chosen.disconnect, _ = disconnectCode(connection)
-			return nil
-		}
-		if connection.HubReplica != s.replica || connection.StreamCount != stream.count {
-			chosen.moved = true
-			return nil
-		}
-		if connection.CredentialID != credential.ID {
-			return errCredentialMoved
-		}
-		if all {
-			bound = max(bound, connection.LastIssueSeq)
-			stream.raise(bound)
-		}
-		state.accepted = state.accepted || connection.ReadyAcceptedAt != nil
-		now, err := instance.Now(txCtx, tx)
-		if err != nil || !writable(connection, current, credential, now) {
-			return err
-		}
-		renewals, err := instance.PendingRenewals(txCtx, tx, stream.workspace, connection.InstanceID, stream.connection, now)
-		if err != nil {
-			return err
-		}
-		for _, credentialID := range renewals {
+	pass, err := s.store().InstructionPass(txCtx, stream.workspace, stream.connection, stream.count, t.bound, all, t.resend, unmarked)
+	if pass.Raised {
+		stream.raise(pass.Bound)
+	}
+	state.accepted = state.accepted || pass.Accepted
+	chosen := choice{kept: t.notices, resend: t.resend, ended: pass.Ended, disconnect: pass.Disconnect, moved: pass.Moved}
+	if err == nil && pass.Writable {
+		for _, credentialID := range pass.Renewals {
 			if !state.written[renewMessageID(credentialID)] {
 				chosen.renewals = append(chosen.renewals, credentialID)
 			}
 		}
-		upTo := bound
-		if connection.FirstSessionReportAt == nil {
-			upTo = min(upTo, instance.SessionInstructionCap)
-		}
-		instructions, err := instance.UnreportedInstructions(txCtx, tx, stream.workspace, stream.connection, upTo)
-		if err != nil {
-			return err
-		}
-		for _, instruction := range instructions {
+		for _, instruction := range pass.Instructions {
 			if !state.written[instruction.MessageID] {
 				chosen.instructions = append(chosen.instructions, instruction)
 			}
 		}
-		chosen.notices, chosen.kept = releasedNotices(t.notices, upTo)
+		chosen.notices, chosen.kept = releasedNotices(t.notices, pass.UpTo)
 		if t.resend {
-
-			if chosen.resent, err = resentDrives(txCtx, tx, stream.workspace, connection); err != nil {
-				return err
-			}
+			chosen.resent = pass.Resent
 			chosen.notices, chosen.kept, chosen.resend = uncovered(chosen.notices, chosen.resent), uncovered(chosen.kept, chosen.resent), false
 		}
-
-		for messageID, metadata := range state.unmarked {
-			first, queued, err := instance.MarkWritten(txCtx, tx, stream.workspace, stream.connection, messageID)
-			if err != nil {
-				return err
-			}
-			chosen.marked = append(chosen.marked, messageID)
-			if first {
-				chosen.firsts = append(chosen.firsts, firstWrite{instruction: metadata, queued: queued})
+		for _, marked := range pass.Marked {
+			chosen.marked = append(chosen.marked, marked.MessageID)
+			if marked.First {
+				chosen.firsts = append(chosen.firsts, firstWrite{instruction: state.unmarked[marked.MessageID], queued: marked.Queued})
 			}
 		}
-		return nil
-	})
+	}
 	cancel()
 	if err != nil {
 
@@ -269,11 +227,7 @@ func (s *Streams) watch(ctx context.Context, state *streamState) func() {
 
 func (s *Streams) endedOrMoved(ctx context.Context, stream *clientStream) string {
 	var connection instance.Connection
-	err := s.database.WithWorkspaceReadOnlyTx(ctx, string(stream.workspace), "computer_hub.stream_watch", func(tx *dbconnect.Tx) error {
-		var err error
-		connection, err = instance.ReadConnection(ctx, tx, stream.workspace, stream.connection)
-		return err
-	})
+	connection, err := s.store().ReadConnection(ctx, stream.workspace, stream.connection)
 	switch {
 	case err != nil:
 		return ""
@@ -283,36 +237,6 @@ func (s *Streams) endedOrMoved(ctx context.Context, stream *clientStream) string
 		return endMoved
 	}
 	return ""
-}
-
-var errCredentialMoved = errors.New("computer-hub: the connection's credential changed during the transaction")
-
-func shareRows(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connectionID string) (instance.Connection, instance.Instance, instance.Credential, error) {
-	unlocked, err := instance.ReadConnection(ctx, tx, ws, connectionID)
-	if err != nil {
-		return instance.Connection{}, instance.Instance{}, instance.Credential{}, err
-	}
-	current, err := instance.ShareInstance(ctx, tx, ws, unlocked.InstanceID)
-	if err != nil {
-		return instance.Connection{}, instance.Instance{}, instance.Credential{}, err
-	}
-	credential, err := instance.ShareCredential(ctx, tx, ws, unlocked.InstanceID, unlocked.CredentialID)
-	if err != nil {
-		return instance.Connection{}, instance.Instance{}, instance.Credential{}, err
-	}
-	connection, err := instance.ShareConnection(ctx, tx, ws, connectionID)
-	return connection, current, credential, err
-}
-
-func writable(connection instance.Connection, current instance.Instance, credential instance.Credential, now time.Time) bool {
-	if !connection.Live(now) || connection.ReadyAcceptedAt == nil || current.RegistrationState == instance.RegistrationDeregistered {
-		return false
-	}
-	switch instance.CredentialState(credential, now) {
-	case instance.CredentialRevoked, instance.CredentialExpired:
-		return false
-	}
-	return true
 }
 
 func renewMessageID(credentialID string) string { return "renew_" + credentialID }

@@ -139,18 +139,7 @@ func (e *InstanceEvents) deliver(ctx context.Context, payload string) {
 		return
 	}
 	var object instance.InstanceObject
-	err := e.database.WithWorkspaceReadOnlyTx(ctx, string(ws), "computer_hub.instance_events_read", func(tx *dbconnect.Tx) error {
-		row, err := instance.ReadInstance(ctx, tx, ws, notice.InstanceID)
-		if err != nil {
-			return err
-		}
-		now, err := instance.Now(ctx, tx)
-		if err != nil {
-			return err
-		}
-		object, err = instance.ReadObject(ctx, tx, ws, row, e.recommendedCLI, now)
-		return err
-	})
+	object, err := e.store().ReadNoticedInstance(ctx, ws, notice)
 	if err != nil {
 		return
 	}

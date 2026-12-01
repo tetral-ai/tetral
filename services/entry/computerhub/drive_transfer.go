@@ -10,18 +10,18 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/tetral-ai/tetral/internal/hubstore"
+
 	"github.com/go-chi/chi/v5"
 
 	"github.com/tetral-ai/tetral/internal/computer"
-	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/drive"
-	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
 // The drive transfer routes serve a binding's drives to its CLI. After the
-// principal is verified at the edge and authorize passes, each request runs
+// principal is verified at the edge and hubstore.Authorize passes, each request runs
 // these checks in order, and the first failing one answers:
 //
 //  1. shape: path parameters, query, headers and a commit's body
@@ -37,8 +37,8 @@ import (
 //     Workspace's upload budget (429 rate_limited with Retry-After).
 //
 // A commit's body is read first through a 16 MiB bound, and a longer one
-// answers 413 request_too_large once authorize passes, before check 1.
-// authorize and checks 1 to 4 run in one transaction (checkTransfer); the
+// answers 413 request_too_large once hubstore.Authorize passes, before check 1.
+// hubstore.Authorize and checks 1 to 4 run in one transaction (checkTransfer); the
 // read or write that follows runs in internal/drive's own transactions, and
 // no total write deadline bounds a listing or a download.
 const (
@@ -48,55 +48,11 @@ const (
 	routeDriveCommits = "/v1/client/drives/{drive_id}/commits"
 )
 
-// transferRequest is what checkTransfer checks: the request's drive,
-// connection and binding, whether it writes, and its shape failure, or the
-// 413 of a commit body past its bound, which it answers once authorize
-// passes.
-type transferRequest struct {
-	driveID      string
-	connectionID string
-	bindingID    string
-	write        bool
-	refusal      error
-}
-
 // checkTransfer authorizes the request and runs checks 1 to 4, and returns
 // the binding it names.
-func (h *clientHandler) checkTransfer(ctx context.Context, id clientIdentity, request transferRequest) (computer.Binding, error) {
+func (h *clientHandler) checkTransfer(ctx context.Context, id hubstore.ClientIdentity, request hubstore.TransferRequest) (computer.Binding, error) {
 	var binding computer.Binding
-	err := h.clientTx(ctx, id.workspace, "computer_hub.drive_transfer_check", func(tx *dbconnect.Tx) error {
-		granted, err := authorize(ctx, tx, id, false, false, "")
-		if err != nil {
-			return err
-		}
-		if request.refusal != nil {
-			return request.refusal
-		}
-		connection, err := instance.LockLiveConnection(ctx, tx, id.workspace, id.instanceID, request.connectionID, granted.now, false)
-		if err != nil {
-			return err
-		}
-		var found bool
-		if binding, found, err = computer.TransferBinding(ctx, tx, id.workspace, connection.ID, request.bindingID); err != nil {
-			return err
-		}
-		if !found {
-			return refuse(protocol.ErrorStaleBinding, "binding_id names no prepared or closing binding of this connection")
-		}
-		drives, err := drive.BindingDriveSet(ctx, tx, id.workspace, binding.BindingID)
-		if err != nil {
-			return err
-		}
-		for _, bound := range drives {
-			if bound.DriveID == request.driveID && (!request.write || bound.Access == drive.AccessReadWrite) {
-				return nil
-			}
-		}
-		if request.write {
-			return refuse(protocol.ErrorDriveAccessDenied, "the binding's drive set does not give read_write access to this drive")
-		}
-		return refuse(protocol.ErrorDriveAccessDenied, "the binding's drive set does not include this drive")
-	})
+	binding, err := h.store().CheckTransfer(ctx, id, request)
 	return binding, err
 }
 
@@ -117,11 +73,11 @@ func firstFailure(errs ...error) error {
 func writeTransferFailure(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, drive.ErrDriveNotFound):
-		writeClientAnswer(w, errorAnswer(protocol.ErrorDriveAccessDenied, "the drive no longer exists"))
+		writeClientAnswer(w, hubstore.ErrorAnswer(protocol.ErrorDriveAccessDenied, "the drive no longer exists"))
 	case errors.Is(err, drive.ErrCursorExpired):
-		writeClientAnswer(w, errorAnswer(protocol.ErrorDriveCursorExpired, "the cursor is older than the drive's oldest listed change"))
+		writeClientAnswer(w, hubstore.ErrorAnswer(protocol.ErrorDriveCursorExpired, "the cursor is older than the drive's oldest listed change"))
 	case errors.Is(err, drive.ErrNotFound):
-		writeClientAnswer(w, errorAnswer(protocol.ErrorContentNotFound, "no kept version of this drive names this content"))
+		writeClientAnswer(w, hubstore.ErrorAnswer(protocol.ErrorContentNotFound, "no kept version of this drive names this content"))
 	default:
 		writeClientFailure(w, r, err)
 	}
@@ -132,17 +88,17 @@ func (h *clientHandler) listDriveFiles(w http.ResponseWriter, r *http.Request) {
 	ctx, id := r.Context(), identityOf(r)
 	params, paramsErr := protocol.DecodeDrivePathParams(map[string]string{"drive_id": chi.URLParam(r, "drive_id")})
 	query, queryErr := protocol.DecodeListFilesQuery(r.URL.Query())
-	if _, err := h.checkTransfer(ctx, id, transferRequest{driveID: params.DriveID, connectionID: query.ConnectionID, bindingID: query.BindingID,
-		refusal: firstFailure(paramsErr, queryErr)}); err != nil {
+	if _, err := h.checkTransfer(ctx, id, hubstore.TransferRequest{DriveID: params.DriveID, ConnectionID: query.ConnectionID, BindingID: query.BindingID,
+		Refusal: firstFailure(paramsErr, queryErr)}); err != nil {
 		writeClientFailure(w, r, err)
 		return
 	}
-	page, err := h.Drives.TransferFiles(ctx, id.workspace, params.DriveID, query.AfterPath)
+	page, err := h.Drives.TransferFiles(ctx, id.Workspace, params.DriveID, query.AfterPath)
 	if err != nil {
 		writeTransferFailure(w, r, err)
 		return
 	}
-	writeClientAnswer(w, clientAnswer{status: http.StatusOK, body: protocol.Encode(page)})
+	writeClientAnswer(w, hubstore.ClientAnswer{Status: http.StatusOK, Body: protocol.Encode(page)})
 }
 
 // listDriveChanges answers GET /v1/client/drives/{drive_id}/changes.
@@ -150,17 +106,17 @@ func (h *clientHandler) listDriveChanges(w http.ResponseWriter, r *http.Request)
 	ctx, id := r.Context(), identityOf(r)
 	params, paramsErr := protocol.DecodeDrivePathParams(map[string]string{"drive_id": chi.URLParam(r, "drive_id")})
 	query, queryErr := protocol.DecodeListChangesQuery(r.URL.Query())
-	if _, err := h.checkTransfer(ctx, id, transferRequest{driveID: params.DriveID, connectionID: query.ConnectionID, bindingID: query.BindingID,
-		refusal: firstFailure(paramsErr, queryErr)}); err != nil {
+	if _, err := h.checkTransfer(ctx, id, hubstore.TransferRequest{DriveID: params.DriveID, ConnectionID: query.ConnectionID, BindingID: query.BindingID,
+		Refusal: firstFailure(paramsErr, queryErr)}); err != nil {
 		writeClientFailure(w, r, err)
 		return
 	}
-	page, err := h.Drives.TransferChanges(ctx, id.workspace, params.DriveID, query.AfterSeq, query.AfterIndex)
+	page, err := h.Drives.TransferChanges(ctx, id.Workspace, params.DriveID, query.AfterSeq, query.AfterIndex)
 	if err != nil {
 		writeTransferFailure(w, r, err)
 		return
 	}
-	writeClientAnswer(w, clientAnswer{status: http.StatusOK, body: protocol.Encode(page)})
+	writeClientAnswer(w, hubstore.ClientAnswer{Status: http.StatusOK, Body: protocol.Encode(page)})
 }
 
 // refusedTransfer is what an upload's or a commit's refusal record names:
@@ -253,8 +209,8 @@ func (h *clientHandler) uploadDriveContent(w http.ResponseWriter, r *http.Reques
 	if paramsErr == nil && queryErr == nil && headersErr == nil {
 		refused.driveID, refused.connectionID, refused.bindingID = params.DriveID, query.ConnectionID, query.BindingID
 	}
-	if _, err := h.checkTransfer(ctx, id, transferRequest{driveID: params.DriveID, connectionID: query.ConnectionID, bindingID: query.BindingID, write: true,
-		refusal: firstFailure(paramsErr, queryErr, headersErr)}); err != nil {
+	if _, err := h.checkTransfer(ctx, id, hubstore.TransferRequest{DriveID: params.DriveID, ConnectionID: query.ConnectionID, BindingID: query.BindingID, Write: true,
+		Refusal: firstFailure(paramsErr, queryErr, headersErr)}); err != nil {
 		writeClientFailure(w, r, err)
 		return
 	}
@@ -262,26 +218,26 @@ func (h *clientHandler) uploadDriveContent(w http.ResponseWriter, r *http.Reques
 		writeClientFailure(w, r, err)
 		return
 	}
-	if err := h.Uploads.Take(ctx, id.workspace, headers.ContentLength.Value); err != nil {
+	if err := h.Uploads.Take(ctx, id.Workspace, headers.ContentLength.Value); err != nil {
 		var spent *drive.UploadRefusedError
 		if !errors.As(err, &spent) {
 			writeClientFailure(w, r, err)
 			return
 		}
 		w.Header().Set("Retry-After", strconv.Itoa(spent.RetryAfterSeconds))
-		writeClientAnswer(w, errorAnswer(protocol.ErrorRateLimited, "the Workspace's upload budget is spent; retry after "+strconv.Itoa(spent.RetryAfterSeconds)+" seconds"))
+		writeClientAnswer(w, hubstore.ErrorAnswer(protocol.ErrorRateLimited, "the Workspace's upload budget is spent; retry after "+strconv.Itoa(spent.RetryAfterSeconds)+" seconds"))
 		return
 	}
-	content, err := h.Drives.PutContent(ctx, id.workspace, params.DriveID, r.Body, headers.ContentLength.Value, params.SHA256)
+	content, err := h.Drives.PutContent(ctx, id.Workspace, params.DriveID, r.Body, headers.ContentLength.Value, params.SHA256)
 	switch {
 	case errors.Is(err, drive.ErrContentHashMismatch):
-		writeClientAnswer(w, errorAnswer(protocol.ErrorContentHashMismatch, "the body's SHA-256 is not the URL's"))
+		writeClientAnswer(w, hubstore.ErrorAnswer(protocol.ErrorContentHashMismatch, "the body's SHA-256 is not the URL's"))
 		return
 	case err != nil:
 		writeTransferFailure(w, r, err)
 		return
 	}
-	writeClientAnswer(w, clientAnswer{status: http.StatusOK, body: protocol.Encode(protocol.UploadContentResponse{ContentSHA256: content.SHA256, SizeBytes: content.SizeBytes})})
+	writeClientAnswer(w, hubstore.ClientAnswer{Status: http.StatusOK, Body: protocol.Encode(protocol.UploadContentResponse{ContentSHA256: content.SHA256, SizeBytes: content.SizeBytes})})
 }
 
 // downloadDriveContent answers GET /v1/client/drives/{drive_id}/content/{sha256}
@@ -291,12 +247,12 @@ func (h *clientHandler) downloadDriveContent(w http.ResponseWriter, r *http.Requ
 	params, paramsErr := contentParams(r)
 	query, queryErr := protocol.DecodeCommonQuery(r.URL.Query())
 	headers, headersErr := protocol.DecodeDownloadContentRequestHeaders(r.Header)
-	if _, err := h.checkTransfer(ctx, id, transferRequest{driveID: params.DriveID, connectionID: query.ConnectionID, bindingID: query.BindingID,
-		refusal: firstFailure(paramsErr, queryErr, headersErr)}); err != nil {
+	if _, err := h.checkTransfer(ctx, id, hubstore.TransferRequest{DriveID: params.DriveID, ConnectionID: query.ConnectionID, BindingID: query.BindingID,
+		Refusal: firstFailure(paramsErr, queryErr, headersErr)}); err != nil {
 		writeClientFailure(w, r, err)
 		return
 	}
-	held, err := h.Drives.FindContent(ctx, id.workspace, params.DriveID, params.SHA256)
+	held, err := h.Drives.FindContent(ctx, id.Workspace, params.DriveID, params.SHA256)
 	if err != nil {
 		writeTransferFailure(w, r, err)
 		return
@@ -305,7 +261,7 @@ func (h *clientHandler) downloadDriveContent(w http.ResponseWriter, r *http.Requ
 	if headers.Range.Set {
 		var ok bool
 		if first, last, ok = headers.Range.Value.Answer(held.SizeBytes); !ok {
-			writeClientAnswer(w, errorAnswer(protocol.ErrorRangeNotSatisfiable, "the range selects no byte of the content"))
+			writeClientAnswer(w, hubstore.ErrorAnswer(protocol.ErrorRangeNotSatisfiable, "the range selects no byte of the content"))
 			return
 		}
 		status = http.StatusPartialContent
@@ -337,21 +293,21 @@ func (h *clientHandler) commitDriveChanges(w http.ResponseWriter, r *http.Reques
 		var err error
 		if body, err = io.ReadAll(io.LimitReader(r.Body, protocol.CommitRequestMaxJSONBytes+1)); err != nil {
 			refused.failed = err
-			writeClientAnswer(w, errorAnswer(protocol.ErrorInvalidMessage, "the request body could not be read"))
+			writeClientAnswer(w, hubstore.ErrorAnswer(protocol.ErrorInvalidMessage, "the request body could not be read"))
 			return
 		}
 	}
 	var refusal error
 	request, bodyErr := protocol.DecodeCommitRequest(body)
 	if r.ContentLength > protocol.CommitRequestMaxJSONBytes || len(body) > protocol.CommitRequestMaxJSONBytes {
-		refusal = refuse(protocol.ErrorRequestTooLarge, "the commit body exceeds 16 MiB")
+		refusal = hubstore.Refuse(protocol.ErrorRequestTooLarge, "the commit body exceeds 16 MiB")
 	} else {
 		refusal = firstFailure(paramsErr, bodyErr)
 	}
 	if refusal == nil {
 		refused.driveID, refused.connectionID, refused.bindingID = params.DriveID, request.ConnectionID, request.BindingID
 	}
-	binding, err := h.checkTransfer(ctx, id, transferRequest{driveID: params.DriveID, connectionID: request.ConnectionID, bindingID: request.BindingID, write: true, refusal: refusal})
+	binding, err := h.checkTransfer(ctx, id, hubstore.TransferRequest{DriveID: params.DriveID, ConnectionID: request.ConnectionID, BindingID: request.BindingID, Write: true, Refusal: refusal})
 	if err == nil {
 		err = protocol.CheckCommitChanges(request)
 	}
@@ -359,19 +315,19 @@ func (h *clientHandler) commitDriveChanges(w http.ResponseWriter, r *http.Reques
 		writeClientFailure(w, r, err)
 		return
 	}
-	result, err := h.Drives.Commit(ctx, id.workspace, params.DriveID, drive.Writer{Kind: drive.WriterSession, ID: binding.SessionID, ComputerID: binding.ComputerID},
+	result, err := h.Drives.Commit(ctx, id.Workspace, params.DriveID, drive.Writer{Kind: drive.WriterSession, ID: binding.SessionID, ComputerID: binding.ComputerID},
 		drive.ModeMachine, commitChanges(request.Changes))
 	var missing *drive.ContentMissingError
 	switch {
 	case errors.As(err, &missing):
-		writeClientAnswer(w, clientAnswer{status: http.StatusConflict, body: protocol.Encode(protocol.ErrorBody{Code: protocol.ErrorContentMissing,
+		writeClientAnswer(w, hubstore.ClientAnswer{Status: http.StatusConflict, Body: protocol.Encode(protocol.ErrorBody{Code: protocol.ErrorContentMissing,
 			Message: "the drive does not hold the content of a write", MissingSHA256: protocol.Some(missing.MissingSHA256)})})
 		return
 	case err != nil:
 		writeTransferFailure(w, r, err)
 		return
 	}
-	writeClientAnswer(w, clientAnswer{status: http.StatusOK, body: protocol.Encode(commitResponse(result))})
+	writeClientAnswer(w, hubstore.ClientAnswer{Status: http.StatusOK, Body: protocol.Encode(commitResponse(result))})
 }
 
 // commitChanges maps a commit's changes to drive changes in request order.

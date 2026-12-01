@@ -2,11 +2,11 @@ package computerhub
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
+	"github.com/tetral-ai/tetral/internal/hubstore"
+
 	"github.com/tetral-ai/tetral/internal/auth"
-	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/instance"
 	"github.com/tetral-ai/tetral/internal/protocol"
 )
@@ -38,36 +38,14 @@ func (h *clientHandler) credential(w http.ResponseWriter, r *http.Request) {
 		fetched instance.Credential
 		key     instance.ConnectionKey
 	)
-	err = h.clientTx(ctx, id.workspace, "computer_hub.client_credential", func(tx *dbconnect.Tx) error {
-		granted, err := authorize(ctx, tx, id, false, false, request.CredentialID)
-		if err != nil {
-			return err
-		}
-		connection, err := instance.LockLiveConnection(ctx, tx, id.workspace, id.instanceID, request.ConnectionID, granted.now, false)
-		if err != nil {
-			return err
-		}
-		_, replayed, err := replayOf(ctx, tx, connection, instance.RouteCredential, request.MessageID, fingerprint)
-		if err != nil {
-			return err
-		}
-		fetched, key, err = instance.FetchCredential(ctx, tx, id.workspace, id.instanceID, request.CredentialID, connection.ID, granted.now)
-		if errors.Is(err, instance.ErrNotFound) {
-			return refuse(protocol.ErrorNotFound, "no pending credential to fetch")
-		}
-		if err != nil || replayed {
-			return err
-		}
-		return instance.SaveUpstreamMessage(ctx, tx, id.workspace, connection.ID, request.MessageID,
-			instance.LedgerEntry{Route: instance.RouteCredential, Fingerprint: fingerprint, Status: http.StatusOK, Body: []byte{}})
-	})
+	fetched, key, err = h.store().FetchCredential(ctx, id, request, fingerprint)
 	if err != nil {
 		writeClientFailure(w, r, err)
 		return
 	}
-	instance.AuditCredentialOperation(ctx, h.logger, clientActor(ctx), id.instanceID, fetched.ID, instance.AuditFetch)
+	instance.AuditCredentialOperation(ctx, h.logger, clientActor(ctx), id.InstanceID, fetched.ID, instance.AuditFetch)
 	w.Header().Set("Cache-Control", "no-store")
-	writeClientAnswer(w, clientAnswer{status: http.StatusOK, body: protocol.Encode(protocol.CredentialResponse{
+	writeClientAnswer(w, hubstore.ClientAnswer{Status: http.StatusOK, Body: protocol.Encode(protocol.CredentialResponse{
 		CredentialID: fetched.ID, ConnectionKey: key.Reveal(), ExpiresAt: instance.FormatTime(fetched.ExpiresAt),
 	})})
 }
@@ -75,14 +53,14 @@ func (h *clientHandler) credential(w http.ResponseWriter, r *http.Request) {
 // auditActivation writes the audit records of an activation the events
 // request committed: activated, and the credential it revoked when there is
 // one.
-func (h *clientHandler) auditActivation(ctx context.Context, id clientIdentity, activated string, revoked []string) {
+func (h *clientHandler) auditActivation(ctx context.Context, id hubstore.ClientIdentity, activated string, revoked []string) {
 	if activated == "" {
 		return
 	}
 	actor := clientActor(ctx)
-	instance.AuditCredentialOperation(ctx, h.logger, actor, id.instanceID, activated, instance.AuditActivate)
+	instance.AuditCredentialOperation(ctx, h.logger, actor, id.InstanceID, activated, instance.AuditActivate)
 	for _, credentialID := range revoked {
-		instance.AuditCredentialOperation(ctx, h.logger, actor, id.instanceID, credentialID, instance.AuditRevoke)
+		instance.AuditCredentialOperation(ctx, h.logger, actor, id.InstanceID, credentialID, instance.AuditRevoke)
 	}
 }
 

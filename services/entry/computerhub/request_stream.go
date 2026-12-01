@@ -115,11 +115,7 @@ func (e *RequestEvents) deliver(ctx context.Context, payload string) {
 		return
 	}
 	var request computer.Request
-	err := e.database.WithWorkspaceReadOnlyTx(ctx, string(ws), "computer_hub.request_events_read", func(tx *dbconnect.Tx) error {
-		var err error
-		request, err = computer.ReadRequest(ctx, tx, ws, notice.RequestID)
-		return err
-	})
+	request, err := e.store().ReadRequest(ctx, ws, notice)
 	if err != nil {
 		return
 	}
