@@ -220,6 +220,9 @@ of Neon (`storage_controller`, `control_plane`, `test_runner`) and Temporal
   run by the commands in [integration](../integration/README.md).
 - Computer Hub carries a replica identity and notifies its other replicas by a
   PostgreSQL notification; with one entry process it notifies itself.
+- provider-gateway and mcp-connector are two processes, though both are
+  TypeScript and neither runs code that is not trusted. By the rule above they
+  are one process; that merge is not made yet.
 - No encryption between the processes.
 - One database engine.
 
