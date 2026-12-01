@@ -332,8 +332,13 @@ rows, the history of its tasks.
   can prepare against the replacement Runtime; a pending job becomes due
   immediately. Interrupt control and agent mail instead reset their jobs to
   pending under their existing recovery rules. `runtimecontrol/input_custody.go`
-  owns this hand-back; uncommitted approval reviewers keep their dependency
-  closeout owner.
+  owns this hand-back. An approval review is not handed back: in the same
+  transaction the reviewer thread's loss repair
+  (`runtimecontrol/loss_repair.go`) cancels that thread's accepted or
+  delivering reviews of exactly the lost binding, so the next review is a first
+  one (`TestPostgreSQLRuntimeAReviewOfALostBindingEndsAtTheRetirementAndTheNextBindingHandsOffItsReviewer`).
+  A review row otherwise ends by its reviewer's commit, an interrupt of the
+  parent thread or the Session's termination.
 - **Agent-mail custody.** Child creation atomically persists the child, context
   prefix, first mail, Inbox row, Queue job, and spawn receipt. First and later
   mail then share one delivery path: `CommitInputs` makes the Message durable,

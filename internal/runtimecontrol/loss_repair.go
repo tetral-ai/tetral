@@ -205,6 +205,16 @@ func writeLostRuntimeRescheduledTx(ctx context.Context, tx *dbconnect.Tx, scope 
 }
 
 func repairLostReviewerThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, thread ThreadRow, state string, now time.Time) error {
+	if _, err := tx.Exec(ctx,
+		`UPDATE session_runtime_inbox SET status = 'cancelled', updated_at = $7
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
+		    AND input_kind = 'approval_review' AND status IN ('accepted', 'delivering')
+		    AND binding_id = $4 AND binding_generation = $5 AND target_runtime_id = $6`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
+		scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetRuntimeId(), now,
+	); err != nil {
+		return err
+	}
 	if state == ThreadRunStopPending || state == ThreadWaitStopPending {
 		return nil
 	}
