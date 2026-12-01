@@ -73,7 +73,7 @@ func newEngineChainOn(t *testing.T, bin, databaseURL string, admin *sql.DB, init
 func freePortBlock(t *testing.T) int {
 	t.Helper()
 	for attempt := 0; attempt < 200; attempt++ {
-		base := 20000 + rand.IntN(40000) //nolint:gosec
+		base := 10000 + rand.IntN(22000) //nolint:gosec
 		free := true
 		for offset := 0; offset < enginePortSpan && free; offset++ {
 			listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(base+offset)))

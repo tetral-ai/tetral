@@ -145,8 +145,9 @@ func newUploadFixture(t *testing.T) *uploadFixture {
 	sessionfixture.SeedRuntimeAPISession(t, admin, "default", "sesn_race", "thr_race")
 	roles := storagetest.OpenRuntimeRoleDBWithTracer(t, admin, nil)
 
-	storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil).SetMaxOpenConns(64)
-	return &uploadFixture{t: t, ctx: context.Background(), admin: admin, writer: dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil)),
+	writer := storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil)
+	writer.SetMaxOpenConns(64)
+	return &uploadFixture{t: t, ctx: context.Background(), admin: admin, writer: dbconnect.NewClientForTesting(writer),
 		collector: dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, roles, nil)), blobs: minioStore(t)}
 }
 
