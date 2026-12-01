@@ -13,7 +13,12 @@ scheduling, receipt retention, then change retention (below). Every
 `TETRAL_CLEANUP_DRIVES_INTERVAL` (default 24h), in its own loop so a long
 drive run never delays a tick, it runs the daily drive cleanup
 ([below](#daily-drive-cleanup-drivesgo)). Both run once at start and then on
-their interval (`Resident`). Scheduling
+their interval (`Resident`); each pass follows only its own loop's tick
+(`TestResidentRunsEachPassAtStartAndThenOnlyOnItsOwnTick`), and the built
+program cleans work seeded after its first passes
+(`TestResidentCleanupCleansWorkSeededAfterItsFirstPassesOnItsOwnTicks` in
+`integration`). `tetral-server start` passes no interval, so a local install
+runs the defaults. Scheduling
 discovers sessions, across all workspaces, that have sat idle past their
 cleanup deadline, and enqueues one `cleanup_session` queue job per due
 session. It **produces** cleanup work and never **executes** it —
