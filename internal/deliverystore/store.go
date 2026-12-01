@@ -105,6 +105,9 @@ func (s *PostgreSQLStore) prepareRuntimeCommand(ctx context.Context, owed OwedWo
 		if err := requireOwedTx(ctx, tx, owed); err != nil {
 			return err
 		}
+		if err := requireNextInOrderTx(ctx, tx, owed); err != nil {
+			return err
+		}
 		if owed.Kind == KindSessionDeleteCleanup {
 			deletePlan, err := s.prepareSessionDeleteCleanupCommandTx(ctx, tx, owed)
 			if err != nil {
@@ -585,7 +588,7 @@ func (s *PostgreSQLStore) PrepareRuntimeInputRejection(ctx context.Context, owed
 		return nil
 	})
 	if converted && err == nil {
-		workload.RecordInternalError(ctx, "input_rejected", fmt.Errorf("input %s: %s: %s", owed.RuntimeInputID, result.ErrorKind, result.ErrorMessage), owed.WorkspaceID, owed.SessionID, owed.SessionThreadID)
+		workload.RecordInternalError(ctx, "input_rejected", fmt.Errorf("%s: %s", result.ErrorKind, result.ErrorMessage), owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, slog.String("runtime.input.id", owed.RuntimeInputID), slog.Int("delivery.tries", int(owed.Tries)), slog.Int("delivery.max_tries", int(owed.MaxTries)))
 	}
 	return converted, err
 }
@@ -634,7 +637,7 @@ func (s *PostgreSQLStore) FinalizeRuntimeDelivery(ctx context.Context, owed Owed
 			finalized = replayed
 			return nil
 		}
-		if result.Status != RuntimeDeliveryBarrierStale && owed.InputKind != "interrupt_control" {
+		if owed.InputKind != "interrupt_control" {
 			current, err := stillThisDecisions(ctx, tx, owed)
 			if err != nil {
 				return err
@@ -852,7 +855,7 @@ func (s *PostgreSQLStore) finalizeRuntimeRecoveryDelivery(
 		if err != nil {
 			return err
 		}
-		workload.RecordInternalError(ctx, "recovery_exhausted", fmt.Errorf("%d of %d tries used", owed.Tries, owed.MaxTries), owed.WorkspaceID, owed.SessionID, owed.SessionThreadID)
+		runtimecontrol.RecordInternalErrorTx(ctx, tx, "recovery_exhausted", errTriesUsedUp, owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, slog.Int("delivery.tries", int(owed.Tries)), slog.Int("delivery.max_tries", int(owed.MaxTries)))
 		failure := runtimecontrol.RuntimeTerminationFailure{
 			Type: "runtime", Code: "runtime_recovery_exhausted",
 			Message: workload.InternalErrorMessage,
@@ -976,7 +979,7 @@ func finalizeInterruptDeliveryTerminalTx(
 	if turnID != nil {
 		runtimeWriteID = *turnID
 	}
-	workload.RecordInternalError(ctx, "interrupt_exhausted", fmt.Errorf("input %s: %d of %d tries used", owed.RuntimeInputID, owed.Tries, owed.MaxTries), owed.WorkspaceID, owed.SessionID, owed.SessionThreadID)
+	runtimecontrol.RecordInternalErrorTx(ctx, tx, "interrupt_exhausted", errTriesUsedUp, owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, slog.String("runtime.input.id", owed.RuntimeInputID), slog.Int("delivery.tries", int(owed.Tries)), slog.Int("delivery.max_tries", int(owed.MaxTries)))
 	failure := runtimecontrol.RuntimeTerminationFailure{
 		Type: "runtime", Code: "runtime_persistence_exhausted",
 		Message: workload.InternalErrorMessage,
@@ -1256,7 +1259,7 @@ func finalizeSubagentAgentMailFailureTx(
 	if err != nil {
 		return RuntimeDeliveryResult{}, err
 	}
-	workload.RecordInternalError(ctx, "subagent_mail_exhausted", fmt.Errorf("input %s: %d of %d tries used", owed.RuntimeInputID, owed.Tries, owed.MaxTries), owed.WorkspaceID, owed.SessionID, owed.SessionThreadID)
+	runtimecontrol.RecordInternalErrorTx(ctx, tx, "subagent_mail_exhausted", errTriesUsedUp, owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, slog.String("runtime.input.id", owed.RuntimeInputID), slog.Int("delivery.tries", int(owed.Tries)), slog.Int("delivery.max_tries", int(owed.MaxTries)))
 	failure := runtimecontrol.RuntimeTerminationFailure{
 		Type: "runtime", Code: "runtime_persistence_exhausted",
 		Message: workload.InternalErrorMessage,
@@ -1454,7 +1457,7 @@ func lockExhaustedInputTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) 
 func insertRuntimeDeliveryExhaustionEventWithThreadScopeTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork, threadScope runtimecontrol.ThreadMutationScope, now time.Time) error {
 	scope := runtimecontrol.SessionScope(owed.WorkspaceID, owed.SessionID, owed.SessionThreadID)
 	visibility, sessionVisible := threadScope.PublicProjection("session.error")
-	workload.RecordInternalError(ctx, "delivery_exhausted", fmt.Errorf("input %s: %d of %d tries used", owed.RuntimeInputID, owed.Tries, owed.MaxTries), owed.WorkspaceID, owed.SessionID, owed.SessionThreadID)
+	runtimecontrol.RecordInternalErrorTx(ctx, tx, "delivery_exhausted", errTriesUsedUp, owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, slog.String("runtime.input.id", owed.RuntimeInputID), slog.Int("delivery.tries", int(owed.Tries)), slog.Int("delivery.max_tries", int(owed.MaxTries)))
 	payloadJSON, err := runtimeDeliveryExhaustionPayloadJSON(workload.InternalErrorMessage)
 	if err != nil {
 		return err
@@ -1985,6 +1988,7 @@ func (s *PostgreSQLStore) prepareAgentMailCommandTx(
 		runtimeScopeForOwedWork(owed, binding),
 		envelope,
 		binding,
+		owed.CallID,
 		now,
 	)
 	if err != nil {
@@ -2065,18 +2069,18 @@ func (s *PostgreSQLStore) prepareTaskNotificationCommandTx(ctx context.Context, 
 		return nil, RuntimeCommandPlan{}, err
 	}
 	return &RuntimeTaskNotificationPlan{
-			TaskID:               taskID,
-			SourceToolUseEventID: sourceToolUseEventID,
-			ResultJSON:           payloadJSON,
-		}, RuntimeCommandPlan{
-			Target:           runtimecontrol.RuntimeTargetOf(binding),
-			AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetRuntimeID: binding.RuntimeID, RuntimeProcessID: binding.RuntimeProcessID},
-			AcceptTask: &agentruntimev1.AcceptTaskNotificationRequest{
-				WorkspaceId: owed.WorkspaceID, SessionId: owed.SessionID, SessionThreadId: owed.SessionThreadID,
-				BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: binding.RuntimeID,
-				RuntimeInputId: owed.RuntimeInputID, InputOrder: owed.SequenceTo, NotificationJson: payloadJSON,
-			},
-		}, nil
+		TaskID:               taskID,
+		SourceToolUseEventID: sourceToolUseEventID,
+		ResultJSON:           payloadJSON,
+	}, RuntimeCommandPlan{
+		Target:           runtimecontrol.RuntimeTargetOf(binding),
+		AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetRuntimeID: binding.RuntimeID, RuntimeProcessID: binding.RuntimeProcessID},
+		AcceptTask: &agentruntimev1.AcceptTaskNotificationRequest{
+			WorkspaceId: owed.WorkspaceID, SessionId: owed.SessionID, SessionThreadId: owed.SessionThreadID,
+			BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: binding.RuntimeID,
+			RuntimeInputId: owed.RuntimeInputID, InputOrder: owed.SequenceTo, NotificationJson: payloadJSON,
+		},
+	}, nil
 }
 
 func settleCurrentBindingAcceptedRuntimeInputTx(

@@ -479,7 +479,7 @@ func (s *PostgreSQLStore) DeliverInterAgentMail(ctx context.Context, request *ag
 			return err
 		}
 		if !targetInterrupted {
-			if _, err := runtimecontrol.AdmitAgentMailDeliveryTx(ctx, tx, targetScope, envelope, binding, now); err != nil {
+			if _, err := runtimecontrol.AdmitAgentMailDeliveryTx(ctx, tx, targetScope, envelope, binding, "", now); err != nil {
 				return err
 			}
 		}

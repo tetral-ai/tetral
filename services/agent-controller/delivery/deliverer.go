@@ -277,6 +277,13 @@ type RuntimeDirectDeliverer struct {
 }
 
 func (d RuntimeDirectDeliverer) FinalizeRuntimeDelivery(ctx context.Context, owed deliverystore.OwedWork, result deliverystore.RuntimeDeliveryResult) (deliverystore.RuntimeDeliveryResult, error) {
+	if owed.Kind == deliverystore.KindSessionDeleteCleanup {
+		cleanup, ok := d.Store.(SessionDeleteCleanupFinalizer)
+		if !ok || cleanup == nil {
+			return deliverystore.RuntimeDeliveryResult{}, errors.New("cleanup finalizer is unavailable")
+		}
+		return cleanup.FinalizeSessionDeleteCleanup(ctx, owed)
+	}
 	finalizer, ok := d.Store.(RuntimeDeliveryFinalizationStore)
 	if !ok || finalizer == nil {
 		return deliverystore.RuntimeDeliveryResult{}, errors.New("runtime delivery finalizer is unavailable")
@@ -303,7 +310,7 @@ func (d RuntimeDirectDeliverer) Deliver(ctx context.Context, owed deliverystore.
 	}
 	plan, err := d.Store.PrepareRuntimeCommand(ctx, owed)
 	if err != nil {
-		return deliverystore.RuntimeDeliveryResultFromPrepareError(err), nil
+		return nothingDecided(err), nil
 	}
 	if plan.SettledAccepted {
 		return deliverystore.RuntimeDeliveryResult{Status: deliverystore.RuntimeDeliveryAccepted, Settled: plan.Settled}, nil
@@ -340,7 +347,7 @@ func (d RuntimeDirectDeliverer) Deliver(ctx context.Context, owed deliverystore.
 		}
 		plan, err = activator.ActivateRuntimeRecovery(ctx, owed)
 		if err != nil {
-			return deliverystore.RuntimeDeliveryResultFromPrepareError(err), nil
+			return nothingDecided(err), nil
 		}
 		if plan.StaleAccepted || plan.DeliveryAuthorityLost {
 			resultStatus := deliverystore.RuntimeDeliveryDuplicate
@@ -424,6 +431,14 @@ func (d RuntimeDirectDeliverer) Deliver(ctx context.Context, owed deliverystore.
 		return finalizer.FinalizeSessionDeleteCleanup(ctx, owed)
 	}
 	return result, nil
+}
+
+func nothingDecided(err error) deliverystore.RuntimeDeliveryResult {
+	result := deliverystore.RuntimeDeliveryResultFromPrepareError(err)
+	if result.Status == deliverystore.RuntimeDeliveryBarrierStale {
+		result.Waiting = true
+	}
+	return result
 }
 
 func runtimeDeliveryResultWithAttemptedBinding(

@@ -103,9 +103,20 @@ func (r *Rows) Close() error {
 }
 
 type Tx struct {
-	tx        *sql.Tx
-	client    *Client
-	operation string
+	tx          *sql.Tx
+	client      *Client
+	operation   string
+	afterCommit []func()
+}
+
+func (tx *Tx) AfterCommit(then func()) {
+	tx.afterCommit = append(tx.afterCommit, then)
+}
+
+func (tx *Tx) committed() {
+	for _, then := range tx.afterCommit {
+		then()
+	}
 }
 
 func NewTxForTesting(sqlTx *sql.Tx, client *Client, operation string) *Tx {
@@ -320,6 +331,7 @@ func (c *Client) WithTx(ctx context.Context, operation string, opts *sql.TxOptio
 		return c.classifyRuntimeError(operation, err)
 	}
 	committed = true
+	wrapped.committed()
 	return refusal
 }
 
@@ -506,6 +518,7 @@ func (c *Client) withWorkspaceTx(ctx context.Context, workspaceID string, operat
 		return c.classifyRuntimeError(operation, err)
 	}
 	committed = true
+	wrapped.committed()
 	return refusal
 }
 

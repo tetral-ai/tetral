@@ -329,6 +329,7 @@ func AdmitAgentMailDeliveryTx(
 	targetScope *agentcontrollerv1.RuntimeScope,
 	envelope StoredAgentMailEnvelope,
 	binding Binding,
+	callID string,
 	now time.Time,
 ) (admittedAgentMailDelivery, error) {
 	threadScope, err := LockThreadMutationTx(ctx, tx, targetScope)
@@ -456,7 +457,7 @@ func AdmitAgentMailDeliveryTx(
 			SequenceFrom:    receivedSequence,
 			SequenceTo:      receivedSequence,
 		}
-		if err := claimAgentMailInboxDeliveryTx(ctx, tx, owed, binding, now); err != nil {
+		if err := claimAgentMailInboxDeliveryTx(ctx, tx, owed, binding, callID, now); err != nil {
 			return admittedAgentMailDelivery{}, err
 		}
 	}
@@ -472,6 +473,7 @@ func claimAgentMailInboxDeliveryTx(
 	tx *dbconnect.Tx,
 	owed InputIdentity,
 	binding Binding,
+	callID string,
 	now time.Time,
 ) error {
 	if len(owed.EventIDs) != 1 || owed.SequenceFrom <= 0 || owed.SequenceTo != owed.SequenceFrom {
@@ -484,7 +486,9 @@ func claimAgentMailInboxDeliveryTx(
 	result, err := tx.Exec(ctx, `UPDATE session_runtime_inbox
 		SET event_ids_json=$5,sequence_from=$6,sequence_to=$6,
 		    status='delivering',
-		    binding_id=$7,binding_generation=$8,target_runtime_id=$9,updated_at=$10
+		    binding_id=$7,binding_generation=$8,target_runtime_id=$9,updated_at=$10,
+		    delivery_tries=delivery_tries + CASE WHEN $11::text = '' THEN 0 ELSE 1 END,
+		    delivery_call_id=COALESCE(NULLIF($11::text, ''), delivery_call_id)
 		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND runtime_input_id=$4
 		  AND input_kind='agent_mail'
 		  AND (
@@ -497,7 +501,7 @@ func claimAgentMailInboxDeliveryTx(
 		  )`,
 		owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, owed.RuntimeInputID,
 		string(eventIDsJSON), owed.SequenceFrom, binding.BindingID, binding.BindingGeneration,
-		binding.RuntimeID, now,
+		binding.RuntimeID, now, callID,
 	)
 	if err != nil {
 		return err

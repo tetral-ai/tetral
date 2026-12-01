@@ -142,8 +142,10 @@ func run(ctx context.Context, env runtimeapi.Env) error {
 	if err != nil {
 		return startupFailure(workload.StartupFailureCauseDependencyReadiness, err)
 	}
-	ctx = runtimecontrol.ContextWithAuthority(ctx, read.shared.Authority())
-	resourceCtx = runtimecontrol.ContextWithAuthority(resourceCtx, read.shared.Authority())
+	authority := read.shared.Authority()
+	authority.ControllerIncarnation = incarnation
+	ctx = runtimecontrol.ContextWithAuthority(ctx, authority)
+	resourceCtx = runtimecontrol.ContextWithAuthority(resourceCtx, authority)
 
 	runtimeClient := runtimes.NewCommandClient(read.role)
 	runtimeClient.Policy = read.delivery.CommandPolicy
@@ -246,7 +248,7 @@ func run(ctx context.Context, env runtimeapi.Env) error {
 		ServerOptions: append([]grpc.ServerOption{
 			grpc.MaxRecvMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes),
 			grpc.MaxSendMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes),
-		}, runtimeapi.AuthorityServerOptions(read.shared.Authority())...),
+		}, runtimeapi.AuthorityServerOptions(authority)...),
 		DBStatsProvider:   database.Client,
 		MetricsCollectors: map[string]workload.MetricsCollector{"upkeep": metrics.Collector(), "delivery": controller.Metrics.Collector()},
 		RunWorkload:       runWorkload,

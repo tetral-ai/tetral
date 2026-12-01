@@ -48,7 +48,7 @@ func WriteReleaseThreadStepsTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 		switch facts.State() {
 		case ThreadClosingDue:
 		case ThreadContinuationDue:
-			workload.RecordInternalError(ctx, "released_before_continuation", errors.New("the Session was released with a continuation due"), workspaceID, sessionID, threadID)
+			RecordInternalErrorTx(ctx, tx, "released_before_continuation", errors.New("the Session was released with a continuation due"), workspaceID, sessionID, threadID)
 			if err := StoreTurnErrorTx(ctx, tx, scope, SessionError{Type: "unknown_error", Message: workload.InternalErrorMessage, RetryStatus: "exhausted"}, StopReasonRetriesExhausted, now); err != nil {
 				return err
 			}

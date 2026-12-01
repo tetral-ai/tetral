@@ -45,7 +45,7 @@ that folder, not the source.
 go test ./integration -count=1 -timeout 20m -run 'TestEngineChain' -v
 ```
 
-All of them take about three minutes; the ten of the public side
+All of them take about three and a half minutes; the ten of the public side
 (`K1`, `K2`, `K3`, `K8`, `K9`, `K11`) and the gateway's about half a minute. Without
 `TETRAL_TEST_ENGINE_BIN` the tests skip. The two database tests of `K1` start
 a PostgreSQL of their own in Docker, the second with `docker compose` under a
@@ -79,10 +79,44 @@ yourself.
 | `TestEngineChainAnIdleSessionIsArchivedWhileItsMessageWaitsAndTheMessageIsVoided` | `engine_chain_archive_test.go` | a Session that shows idle is archived though no Runtime has taken its message; the message is voided and no Runtime gets it later |
 | `TestEngineChainAnIdleThreadIsArchivedWhileItsMessageWaitsAndTheMessageIsVoided` | `engine_chain_archive_test.go` | the same for a thread's archive |
 | `TestEngineChainAnIdleSessionIsArchivedWhileARuntimeHoldsItsMessageAndTheRuntimesCommitIsRefused` | `engine_chain_archive_test.go` | the same while a Runtime holds the message: the Runtime's commit of it is refused and the Session's binding is released (about a minute, the release's cycle) |
+| `TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings` | `engine_chain_controller_test.go` | a second Agent Controller started beside the first: the first exits, and a silent Runtime is not retired by the first's shorter freshness time |
+| `TestEngineChainANoticeThatSpentItsTriesBeforeItsSessionLostItsRuntimeIsDeliveredAtTheNextBinding` | `engine_chain_notice_test.go` | a notice with its tries used up and no binding is delivered when the Session is bound again, with no error |
+| `TestEngineChainAnInternalFailureOfARequestIsRecordedAndCountedOnceForTheOperator` | `engine_chain_operator_signal_test.go` | a request that fails inside answers `internal error` and leaves one operator's record and one count |
+| `TestEngineChainAnErrorWhoseTransactionRolledBackIsNotCountedAndACommittedOneIsCountedOnce` | `engine_chain_operator_signal_test.go` | *(controller played)* an ending whose transaction rolls back is neither recorded nor counted; the committed one once, with the input and its tries as fields |
+| `TestEngineChainAMessageWhoseTurnPassedBeforeItsDecisionIsNotSent` | `engine_chain_decisions_test.go` | *(controller played)* a message read as owed, then overtaken by an interrupt or a configuration change, is refused at its decision and its row is untouched |
+| `TestEngineChainADeletionWhoseRuntimeRefusesItsCleanupIsFinishedOnlyWithItsBindingAndImageGone` | `engine_chain_decisions_test.go` | *(controller played)* a cleanup the Runtime refuses for good, or fails, is finished only after the binding and the image are gone |
+| `TestEngineChainALateAnswerOfAReplacedControllerLeavesTheLaterDecisionsCall` | `engine_chain_decisions_test.go` | *(controller played)* an earlier controller's late answer changes nothing of the call a later controller decided |
+| `TestEngineChainMailDecidedByTheControllerNamesItsCallAndIsDecidedAgainAndAccepted` | `engine_chain_decisions_test.go` | *(controller played)* a mail's decision names its call and counts a try; it can be decided again and accepted |
+| `TestEngineChainAnInterruptIsSentWhileAConfigurationCallIsOut` | `engine_chain_decisions_test.go` | *(controller played)* an interrupt is sent while the Session's configuration call has not returned |
+| `TestEngineChainAThreadsNextInputIsSentWhileAnotherThreadsCallIsOut` | `engine_chain_decisions_test.go` | *(controller played)* a thread's next message is sent while another thread's call has not returned |
 | `TestEngineChainOneGatewayProcessServesItsTwoPartsAndStopsClean` | `engine_chain_gateway_test.go` | one gateway process serves each part at its own address to a Runtime's token only, gives one metrics text, and stops at once while a caller still holds its channels |
 
 The paths no test drives yet, and the check that would prove each, are listed
 in [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).
+
+## A test that plays the controller
+
+Some orders of events cannot be made with real processes: a request that
+arrives between the controller's read and its decision, a Runtime that answers
+what the real Runtime does not answer yet, a transaction that rolls back. For
+these, a test builds the state through the public address with the four
+processes, then ends the Agent Controller process and takes its place
+(`c.playController()`): it registers the next incarnation and calls the real
+`deliverystore` and the real `delivery.Controller` on the same database, step
+by step, with a Runtime of its own behind `delivery.RuntimeCommandSender`
+where an answer has to be held or chosen. Nothing of the store or of the
+controller is replaced. Such a test has about ten seconds after it ended the
+controller: the real Runtime's reports are no longer taken, and it is retired
+for silence after that.
+
+| What a test does | With |
+| --- | --- |
+| end the Agent Controller and take its place | `controller := c.playController()` |
+| read what a Session is owed | `controller.owed(session)` |
+| one decision, one storing | `controller.store.PrepareRuntimeCommand(…)`, `MarkRuntimeInputAccepted(…)`, `FinalizeRuntimeDelivery(…)` |
+| run the real controller loop against a Runtime of the test | `controller.run(sender)` |
+| a second controller of real processes | `c.startController(grpcOffset, httpOffset, settings…)` |
+| one input's row | `c.inputRow(session, input)`: `status/call/tries` |
 
 ## The fixture
 
@@ -140,11 +174,16 @@ Rules that keep these tests worth having:
 1. **Through the public address and the rows.** A test sends what a developer
    sends and reads what the database holds. It does not call a package's
    function to put the system into a state, and it does not assert on a text
-   meant for a person.
+   meant for a person. The exception is a state only a Runtime's run can
+   make and the Runtime does not make yet (a child thread, mail between
+   threads): a test that plays the controller writes it with the producer's
+   own function.
 2. **One path, named by what it proves.** The name is a sentence; the test
    fails for one reason.
 3. **Real processes.** Nothing is replaced by a double. A fault is made the
-   way it happens: a process is killed, stopped or started again.
+   way it happens: a process is killed, stopped or started again. Where the
+   order of two events must be exact, the test plays the controller (above)
+   and nothing else.
 4. **Wait for a state, never for a time.** `c.eventually` with a limit; no
    sleep.
 5. **When the path was in the table of unproven paths**, remove its line from

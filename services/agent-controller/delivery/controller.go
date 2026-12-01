@@ -40,7 +40,7 @@ type Controller struct {
 	Metrics     *Metrics
 
 	mu      sync.Mutex
-	active  map[[2]string]bool
+	active  map[[2]string]chan struct{}
 	pauses  map[string]pause
 	workers sync.WaitGroup
 	slots   chan struct{}
@@ -72,12 +72,19 @@ func (c *Controller) Run(ctx context.Context, wake *dbnotify.WakeSignal) error {
 	if interval <= 0 {
 		interval = defaultScanInterval
 	}
-	c.active = map[[2]string]bool{}
+	c.active = map[[2]string]chan struct{}{}
 	c.pauses = map[string]pause{}
 	c.slots = make(chan struct{}, maxSessions)
 	c.failed = make(chan error, 1)
 	if c.Observer != nil {
-		go c.Observer.Run(ctx)
+		go func() {
+			if err := c.Observer.Run(ctx); err != nil {
+				select {
+				case c.failed <- err:
+				default:
+				}
+			}
+		}()
 	}
 	defer c.workers.Wait()
 	for {
@@ -134,11 +141,16 @@ func (c *Controller) scan(ctx context.Context) error {
 
 func (c *Controller) start(ctx context.Context, session [2]string) bool {
 	c.mu.Lock()
-	if c.active[session] {
+	if again, working := c.active[session]; working {
 		c.mu.Unlock()
+		select {
+		case again <- struct{}{}:
+		default:
+		}
 		return true
 	}
-	c.active[session] = true
+	again := make(chan struct{}, 1)
+	c.active[session] = again
 	c.mu.Unlock()
 	select {
 	case c.slots <- struct{}{}:
@@ -157,7 +169,7 @@ func (c *Controller) start(ctx context.Context, session [2]string) bool {
 			delete(c.active, session)
 			c.mu.Unlock()
 		}()
-		if err := c.work(ctx, session[0], session[1]); err != nil && ctx.Err() == nil {
+		if err := c.work(ctx, session[0], session[1], again); err != nil && ctx.Err() == nil {
 			if errors.Is(err, runtimecontrol.ErrControllerReplaced) {
 				select {
 				case c.failed <- err:
@@ -172,66 +184,85 @@ func (c *Controller) start(ctx context.Context, session [2]string) bool {
 	return true
 }
 
-func (c *Controller) work(ctx context.Context, workspaceID, sessionID string) error {
+func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, again <-chan struct{}) error {
+	type finished struct {
+		owed    deliverystore.OwedWork
+		lane    string
+		outcome stepOutcome
+		err     error
+	}
+	prefix := workspaceID + "/" + sessionID + "/"
 	settled := map[string]bool{}
-	for ctx.Err() == nil {
-		owedWork, err := c.Store.ReadOwedWork(ctx, workspaceID, sessionID, c.Incarnation)
-		if err != nil {
-			return err
-		}
-		now := time.Now()
-		var runnable []deliverystore.OwedWork
-		for _, owed := range owedWork {
-			key := workspaceID + "/" + sessionID + "/" + owed.Key()
-			if settled[key] {
-				c.pauseFor(key, owed.Tries)
-				c.fail(ctx, "delivery.settled_work_still_owed", "settled_work_still_owed", errors.New("work was read as owed after its settlement was stored"), owedAttrs(owed)...)
-				delete(settled, key)
-				continue
+	inFlight := map[string]bool{}
+	done := make(chan finished)
+	var failure error
+	for {
+		if failure == nil && ctx.Err() == nil {
+			owedWork, err := c.Store.ReadOwedWork(ctx, workspaceID, sessionID, c.Incarnation)
+			if err != nil {
+				failure = err
 			}
-			if c.pausedUntil(key).After(now) {
-				continue
+			now := time.Now()
+			sessionWide := false
+			for _, owed := range owedWork {
+				sessionWide = sessionWide || owed.SessionScope()
 			}
-			runnable = append(runnable, owed)
-		}
-		c.forgetPauses(workspaceID+"/"+sessionID+"/", owedWork)
-		if len(runnable) == 0 {
-			return nil
-		}
-		if runnable[0].SessionScope() {
-			runnable = runnable[:1]
-		}
-		outcomes := make([]stepOutcome, len(runnable))
-		errs := make([]error, len(runnable))
-		var steps sync.WaitGroup
-		for index, owed := range runnable {
-			steps.Add(1)
-			go func() {
-				defer steps.Done()
-				outcomes[index], errs[index] = c.step(ctx, owed)
-			}()
-		}
-		steps.Wait()
-		for index, owed := range runnable {
-			key := workspaceID + "/" + sessionID + "/" + owed.Key()
-			if errors.Is(errs[index], runtimecontrol.ErrControllerReplaced) {
-				return errs[index]
+			for _, owed := range owedWork {
+				key := prefix + owed.Key()
+				lane := owed.SessionThreadID
+				if owed.SessionScope() {
+					lane = ""
+				}
+				if inFlight[lane] {
+					continue
+				}
+				if settled[key] {
+					c.pauseFor(key, owed.Tries)
+					c.fail(ctx, "delivery.settled_work_still_owed", "settled_work_still_owed", errors.New("work was read as owed after its settlement was stored"), owedAttrs(owed)...)
+					delete(settled, key)
+					continue
+				}
+				if c.pausedUntil(key).After(now) {
+					continue
+				}
+				if sessionWide && !owed.SessionScope() && owed.InputKind != "interrupt_control" {
+					continue
+				}
+				inFlight[lane] = true
+				go func() {
+					outcome, err := c.step(ctx, owed)
+					done <- finished{owed: owed, lane: lane, outcome: outcome, err: err}
+				}()
 			}
+			if err == nil {
+				c.forgetPauses(prefix, owedWork)
+			}
+		}
+		if len(inFlight) == 0 {
+			return failure
+		}
+		select {
+		case <-again:
+			continue
+		case step := <-done:
+			delete(inFlight, step.lane)
+			key := prefix + step.owed.Key()
 			switch {
-			case errs[index] != nil:
+			case errors.Is(step.err, runtimecontrol.ErrControllerReplaced):
+				failure = step.err
+			case step.err != nil:
 				c.Metrics.observe(outcomeFailed)
-				c.pauseFor(key, owed.Tries)
-				c.fail(ctx, "delivery.step.failed", "delivery_step_failed", errs[index], owedAttrs(owed)...)
-			case outcomes[index] == stepDone:
+				c.pauseFor(key, step.owed.Tries)
+				c.fail(ctx, "delivery.step.failed", "delivery_step_failed", step.err, owedAttrs(step.owed)...)
+			case step.outcome == stepDone:
 				c.Metrics.observe(outcomeDone)
 				settled[key] = true
 			default:
 				c.Metrics.observe(outcomePaused)
-				c.pauseFor(key, owed.Tries)
+				c.pauseFor(key, step.owed.Tries)
 			}
 		}
 	}
-	return nil
 }
 
 func (c *Controller) step(ctx context.Context, owed deliverystore.OwedWork) (stepOutcome, error) {
@@ -292,6 +323,10 @@ func (c *Controller) step(ctx context.Context, owed deliverystore.OwedWork) (ste
 	}
 	kind := valueOrDefault(result.ErrorKind, "none")
 	if runtimeDeliveryRequiresFinalization(owed, result) {
+		if owed.Kind == deliverystore.KindSessionDeleteCleanup {
+			c.Metrics.observe(outcomeRefusedForGood)
+			c.fail(ctx, "delivery.refused_for_good", "delivery_refused_for_good", errors.New(kind), owedAttrs(owed)...)
+		}
 		finalized, err := c.Deliverer.FinalizeRuntimeDelivery(ctx, owed, result)
 		if err != nil {
 			return stepPaused, err
@@ -337,7 +372,7 @@ func runtimeDeliveryRequiresFinalization(owed deliverystore.OwedWork, result del
 	if owed.Kind == deliverystore.KindRuntimeInput {
 		return owed.InputKind != "interrupt_control"
 	}
-	return owed.Kind == deliverystore.KindRuntimeRecovery
+	return owed.Kind == deliverystore.KindRuntimeRecovery || owed.Kind == deliverystore.KindSessionDeleteCleanup
 }
 
 func shouldWaitRuntimeConfigResult(owed deliverystore.OwedWork, result deliverystore.RuntimeDeliveryResult) bool {

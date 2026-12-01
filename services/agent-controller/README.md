@@ -49,13 +49,19 @@ PostgreSQL implementation of each is a shared package:
 
 Each start registers a later number in the one-row table
 `agent_controller_incarnation` (`runtimecontrol.RegisterControllerIncarnation`).
-Every decision of `delivery` and every idle release of `upkeep` checks that
-number in the transaction that commits it; a process that finds a later number
-has been replaced: it changes no stored field, writes
-`agent_controller.replaced` and exits (`runtimecontrol.ErrControllerReplaced`).
-So two controllers can overlap for a moment at a restart and only the later
-one writes. `runtimeapi` does not check the number: a Runtime's write is
-authorised by the Session's current binding, whichever controller serves it.
+Every decision of `delivery`, every idle release of `upkeep` and every
+retirement of a Runtime for silence checks that number in the transaction
+that commits it; a process that finds a later number has been replaced: it
+changes no stored field, writes `agent_controller.replaced` and exits
+(`runtimecontrol.ErrControllerReplaced`). The observer of `runtimes` reads the
+number at each look, every 2 s, so a replaced controller exits also when
+nothing is owed. So two controllers can overlap for a moment at a restart and
+only the later one writes, and a Runtime is retired by the settings of the
+controller in charge alone
+(`TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings`).
+`runtimeapi` checks the number only where a Runtime's report would retire its
+own overdue incarnation; every other write of a Runtime is authorised by the
+Session's current binding, whichever controller serves it.
 
 ## Start and stop
 
@@ -143,15 +149,20 @@ One table declares every record the process may write
 writes it. A failure is written through `workload.WriteFailure` with a code
 declared under its event.
 
-**An internal failure that ends something for a developer** is recorded where
-the outcome is decided, by `workload.RecordInternalError`: the record
+**An internal failure that ends something for a developer** is recorded
+once, after the transaction that stores its outcome has committed
+(`runtimecontrol.RecordInternalErrorTx`, which hands
+`workload.RecordInternalError` to the transaction's `AfterCommit`): a
+transaction that rolls back records and counts nothing. The record is
 `session.internal_error` with the workspace, Session and thread, the cause as
-a fixed code and the cause's text, and the counter
-`tetral_session_internal_errors_total{cause}`. The developer receives
-`internal error` and nothing else. The codes: `delivery_exhausted`,
+a fixed code, and as fields of their own the input (`runtime.input.id`) and
+its tries (`delivery.tries`, `delivery.max_tries`) where there is one; the
+counter is `tetral_session_internal_errors_total{cause}`. The developer
+receives `internal error` and nothing else. The codes: `delivery_exhausted`,
 `input_rejected`, `interrupt_exhausted`, `recovery_exhausted`,
 `released_before_continuation`, `runtime_lost`, `runtime_terminated`,
-`subagent_mail_exhausted`.
+`subagent_mail_exhausted`, and, written by the public entry for a request it
+answers `500`, `request_failed` (with `request.id` and `http.route`).
 
 `delivery` writes one `delivery.step` record for each look at owed work and
 counts `tetral_agent_controller_delivery_steps_total{outcome}`

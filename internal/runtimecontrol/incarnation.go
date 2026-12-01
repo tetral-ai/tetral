@@ -17,6 +17,19 @@ func RegisterControllerIncarnation(ctx context.Context, client *dbconnect.Client
 	return incarnation, err
 }
 
+func RequireControllerIncarnation(ctx context.Context, client *dbconnect.Client, incarnation int64) error {
+	var current int64
+	if err := client.QueryRow(ctx, "controller.read_incarnation",
+		`SELECT incarnation FROM agent_controller_incarnation WHERE singleton`,
+	).Scan(&current); err != nil {
+		return err
+	}
+	if current != incarnation {
+		return ErrControllerReplaced
+	}
+	return nil
+}
+
 func RequireControllerIncarnationTx(ctx context.Context, tx *dbconnect.Tx, incarnation int64) error {
 	var current int64
 	if err := tx.QueryRow(ctx, `SELECT incarnation FROM agent_controller_incarnation WHERE singleton FOR SHARE`).Scan(&current); err != nil {

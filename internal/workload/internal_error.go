@@ -14,16 +14,16 @@ var internalErrors = struct {
 	byCause map[string]int64
 }{byCause: map[string]int64{}}
 
-func RecordInternalError(ctx context.Context, code string, cause error, workspaceID, sessionID, threadID string) {
+func RecordInternalError(ctx context.Context, code string, cause error, workspaceID, sessionID, threadID string, fields ...any) {
 	internalErrors.Lock()
 	internalErrors.byCause[code]++
 	internalErrors.Unlock()
 	defer func() { _ = recover() }()
-	WriteFailure(ctx, slog.Default(), "session.internal_error", code, CauseOf(cause),
+	WriteFailure(ctx, slog.Default(), "session.internal_error", code, CauseOf(cause), append([]any{
 		slog.String("workspace.id", workspaceID),
 		slog.String("session.id", sessionID),
 		slog.String("thread.id", threadID),
-	)
+	}, fields...)...)
 }
 
 func InternalErrorMetrics() MetricsCollector {

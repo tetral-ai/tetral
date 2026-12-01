@@ -366,7 +366,7 @@ func appendRuntimeTerminationErrorTx(ctx context.Context, tx *dbconnect.Tx, scop
 		return runtimeTerminationEventFact{}, err
 	}
 	if failure.Type != "provider" && failure.Code != "runtime_recovery_exhausted" && failure.Code != "runtime_persistence_exhausted" {
-		workload.RecordInternalError(ctx, "runtime_terminated", fmt.Errorf("%s: %s", failure.Code, failure.Message), scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId())
+		RecordInternalErrorTx(ctx, tx, "runtime_terminated", fmt.Errorf("%s: %s", failure.Code, failure.Message), scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId())
 	}
 	payloadJSON, err := publicRuntimeTerminationError(failure).PayloadJSON()
 	if err != nil {

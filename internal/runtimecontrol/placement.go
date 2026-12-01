@@ -7,6 +7,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/runtimeinput"
 )
 
 func RuntimeUnavailable(kind string) error {
@@ -140,6 +141,14 @@ func bindSessionTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID
 	if _, err := tx.Exec(ctx,
 		`UPDATE session_runtime_status SET binding_id=$3, binding_generation=$4, updated_at=$5 WHERE workspace_id=$1 AND session_id=$2`,
 		workspaceID, sessionID, binding.BindingID, binding.BindingGeneration, now,
+	); err != nil {
+		return Binding{}, err
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE session_runtime_inbox SET delivery_tries = 0, updated_at = $3
+		  WHERE workspace_id = $1 AND session_id = $2 AND status = 'queued' AND binding_id IS NULL
+		    AND input_kind = ANY($4::text[]) AND delivery_tries >= $5`,
+		workspaceID, sessionID, now, runtimeinput.NonStartingKinds(), runtimeinput.MaxDeliveryTries,
 	); err != nil {
 		return Binding{}, err
 	}

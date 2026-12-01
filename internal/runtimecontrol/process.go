@@ -295,6 +295,9 @@ func ReportProcess(ctx context.Context, client *dbconnect.Client, identity Proce
 			return err
 		}
 		if process.Current && authority.overdue(reportedAt, now) {
+			if err := RequireControllerIncarnationTx(ctx, tx, authority.ControllerIncarnation); err != nil {
+				return err
+			}
 			if _, err := RetireProcessTx(ctx, tx, identity, authority, now); err != nil {
 				return err
 			}

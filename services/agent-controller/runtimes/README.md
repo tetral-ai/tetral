@@ -46,6 +46,9 @@ retired with no traffic and no successor, an idle one included. Each
 retirement writes `runtimes.process.retired` with the Runtime, the incarnation
 and the numbers of Sessions and inputs handed back; a failed look writes
 `runtimes.observer.failed`. An incarnation in time is never retired by it.
+Before each look the observer reads the controller's incarnation, and the
+retiring transaction checks it again: a replaced controller retires nothing
+by its own freshness setting and ends.
 
 ## Placement
 

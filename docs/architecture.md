@@ -172,11 +172,13 @@ timing.
 - The measure is the reference API (Claude Managed Agents). Where it documents
   what a request answers in a state, Engine answers the same.
 
-**The cause goes to the operator.** At the place where such an outcome is
-decided, the process writes one declared record, `session.internal_error`,
-with the workspace, the Session, the thread, the cause as a fixed code and the
-cause's text, and counts `tetral_session_internal_errors_total{cause}`
-(`workload.RecordInternalError`). The codes are listed in
+**The cause goes to the operator.** For each such outcome the process writes
+one declared record, `session.internal_error`, with the workspace, the
+Session, the thread and the cause as a fixed code, and counts
+`tetral_session_internal_errors_total{cause}`
+(`workload.RecordInternalError`). Both are written once the outcome is
+stored: an outcome whose transaction rolls back leaves neither. The entry
+writes them for every request it answers `500`. The codes are listed in
 [Agent Controller's README](../services/agent-controller/README.md#records-and-metrics).
 Something that is allowed to be lost leaves a record when it is lost.
 

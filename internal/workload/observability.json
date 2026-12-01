@@ -311,10 +311,15 @@
       "log_type": "app",
       "audience": "operators",
       "fields": {
+        "delivery.max_tries": "integer",
+        "delivery.tries": "integer",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
         "error.message_safe": "string",
+        "http.route": "string",
+        "request.id": "string",
+        "runtime.input.id": "string",
         "session.id": "string",
         "thread.id": "string",
         "workspace.id": "string"
@@ -343,6 +348,11 @@
         "released_before_continuation": {
           "class": "session_error",
           "message_safe": "a Session was released before its turn continued",
+          "cause": true
+        },
+        "request_failed": {
+          "class": "session_error",
+          "message_safe": "an API request failed inside the Engine",
           "cause": true
         },
         "runtime_lost": {
@@ -941,6 +951,7 @@
           "interrupt_exhausted",
           "recovery_exhausted",
           "released_before_continuation",
+          "request_failed",
           "runtime_lost",
           "runtime_terminated",
           "subagent_mail_exhausted"

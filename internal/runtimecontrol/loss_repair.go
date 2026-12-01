@@ -163,7 +163,7 @@ func repairLostOpenRequestTx(
 	if attempt.Admitted {
 		return writeLostRuntimeRescheduledTx(ctx, tx, scope, thread, sessionIdle, now)
 	}
-	workload.RecordInternalError(ctx, "runtime_lost", errors.New("the turn could not be rescheduled after its Runtime was lost"), scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId())
+	RecordInternalErrorTx(ctx, tx, "runtime_lost", errors.New("the turn could not be rescheduled after its Runtime was lost"), scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId())
 	if err := StoreTurnErrorTx(ctx, tx, scope, SessionError{
 		Type: "unknown_error", Message: workload.InternalErrorMessage, RetryStatus: RetryStatusExhausted,
 	}, StopReasonRetriesExhausted, now); err != nil {

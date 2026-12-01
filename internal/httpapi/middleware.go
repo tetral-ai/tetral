@@ -126,6 +126,12 @@ func RequestLogMiddleware(logger *slog.Logger, options ...RequestLogOption) func
 					fields[i] = attr
 				}
 				workload.WriteFailure(ctx, logger, "http.request.failed", "server_error", workload.CauseOf(failure.cause(tracker.status)), fields...)
+				var sessionID, threadID string
+				if routed := chi.RouteContext(r.Context()); routed != nil {
+					sessionID, threadID = routed.URLParam("session_id"), routed.URLParam("thread_id")
+				}
+				workload.RecordInternalError(ctx, "request_failed", failure.cause(tracker.status), auth.AdmittedWorkspaceIDFromContext(ctx), sessionID, threadID,
+					slog.String("request.id", RequestIDFromContext(r.Context())), slog.String("http.route", route))
 			}
 			span.SetName(method + " " + route)
 			span.SetString("http.route", route)

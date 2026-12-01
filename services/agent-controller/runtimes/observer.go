@@ -2,6 +2,7 @@ package runtimes
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -18,33 +19,46 @@ type Observer struct {
 	after    func(time.Duration) <-chan time.Time
 }
 
-func (o *Observer) Run(ctx context.Context) {
+func (o *Observer) Run(ctx context.Context) error {
 	if o == nil || o.Client == nil || o.Interval <= 0 {
-		return
+		return nil
 	}
 	after := o.after
 	if after == nil {
 		after = time.After
 	}
 	for {
-		o.Observe(ctx)
+		if _, err := o.Observe(ctx); errors.Is(err, runtimecontrol.ErrControllerReplaced) {
+			return err
+		}
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-after(o.Interval):
 		}
 	}
 }
 
-func (o *Observer) Observe(ctx context.Context) int {
-	overdue, err := runtimecontrol.OverdueProcesses(ctx, o.Client, runtimecontrol.AuthorityFrom(ctx))
+func (o *Observer) Observe(ctx context.Context) (int, error) {
+	authority := runtimecontrol.AuthorityFrom(ctx)
+	if err := runtimecontrol.RequireControllerIncarnation(ctx, o.Client, authority.ControllerIncarnation); err != nil {
+		if errors.Is(err, runtimecontrol.ErrControllerReplaced) {
+			return 0, err
+		}
+		o.failed(ctx, err)
+		return 0, nil
+	}
+	overdue, err := runtimecontrol.OverdueProcesses(ctx, o.Client, authority)
 	if err != nil {
 		o.failed(ctx, err)
-		return 0
+		return 0, nil
 	}
 	retired := 0
 	for _, identity := range overdue {
-		done, retirement, err := runtimecontrol.RetireOverdueProcess(ctx, o.Client, identity, runtimecontrol.AuthorityFrom(ctx))
+		done, retirement, err := runtimecontrol.RetireOverdueProcess(ctx, o.Client, identity, authority)
+		if errors.Is(err, runtimecontrol.ErrControllerReplaced) {
+			return retired, err
+		}
 		if err != nil {
 			o.failed(ctx, err)
 			continue
@@ -64,7 +78,7 @@ func (o *Observer) Observe(ctx context.Context) int {
 			}
 		}
 	}
-	return retired
+	return retired, nil
 }
 
 func (o *Observer) failed(ctx context.Context, err error) {

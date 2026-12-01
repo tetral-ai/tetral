@@ -22,6 +22,7 @@ const (
 
 var (
 	errOwedWorkGone = errors.New("the owed work is no longer this decision's")
+	errTriesUsedUp  = errors.New("the delivery tries were used up")
 )
 
 type OwedWork struct {
@@ -173,6 +174,19 @@ func requireOwedTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) error {
 	return nil
 }
 
+func requireNextInOrderTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) error {
+	work, err := ReadOwedWorkTx(ctx, tx, owed.WorkspaceID, owed.SessionID, owed.Incarnation)
+	if err != nil {
+		return err
+	}
+	for _, next := range work {
+		if next.Key() == owed.Key() {
+			return nil
+		}
+	}
+	return errOwedWorkGone
+}
+
 func requireCallTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) error {
 	current, err := callCurrentTx(ctx, tx, owed)
 	if err != nil {
@@ -295,6 +309,9 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 		if err := json.Unmarshal([]byte(eventIDsJSON), &input.EventIDs); err != nil {
 			return nil, errors.Join(err, inputRows.Close())
 		}
+		if input.InputKind == "agent_mail" {
+			input.EventIDs, input.SequenceFrom, input.SequenceTo = nil, 0, 0
+		}
 		input.CommittedInterrupt = status != "queued" && status != "delivering" && status != "accepted"
 		if recovering[input.SessionThreadID] || taken[input.SessionThreadID] {
 			continue
@@ -378,8 +395,12 @@ func settleOwedTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork, now time
 		return runtimecontrol.RowsAffected(result), nil
 	case KindSessionDeleteCleanup:
 		result, err := tx.Exec(ctx,
-			`UPDATE sessions SET delete_cleanup_finished_at = $4
-			  WHERE workspace_id = $1 AND id = $2 AND delete_cleanup_id = $3 AND delete_cleanup_finished_at IS NULL`,
+			`UPDATE sessions session SET delete_cleanup_finished_at = $4
+			  WHERE session.workspace_id = $1 AND session.id = $2 AND session.delete_cleanup_id = $3 AND session.delete_cleanup_finished_at IS NULL
+			    AND NOT EXISTS (SELECT 1 FROM session_runtime_bindings binding
+			                     WHERE binding.workspace_id = session.workspace_id AND binding.session_id = session.id)
+			    AND NOT EXISTS (SELECT 1 FROM session_attachments attachment
+			                     WHERE attachment.workspace_id = session.workspace_id AND attachment.session_id = session.id)`,
 			owed.WorkspaceID, owed.SessionID, owed.DeleteCleanupID, now)
 		if err != nil {
 			return false, err

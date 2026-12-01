@@ -14,9 +14,10 @@ type RescheduleBudgets struct {
 }
 
 type Authority struct {
-	Freshness   time.Duration
-	Budgets     RescheduleBudgets
-	SessionIdle time.Duration
+	Freshness             time.Duration
+	Budgets               RescheduleBudgets
+	SessionIdle           time.Duration
+	ControllerIncarnation int64
 }
 
 func DefaultAuthority() Authority {
@@ -125,6 +126,9 @@ func RetireOverdueProcess(ctx context.Context, client *dbconnect.Client, identit
 	var retired bool
 	var retirement Retirement
 	err := client.WithTx(ctx, "runtimecontrol.retire_overdue_process", nil, func(tx *dbconnect.Tx) error {
+		if err := RequireControllerIncarnationTx(ctx, tx, authority.ControllerIncarnation); err != nil {
+			return err
+		}
 		if err := tx.QueryRow(ctx, `SELECT 1 FROM runtime_identities WHERE runtime_id=$1 FOR UPDATE`, identity.RuntimeID).Scan(new(int)); err != nil {
 			return err
 		}
