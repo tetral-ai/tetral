@@ -37,7 +37,13 @@ The folder store keeps the same contract as S3: `Put` stages the bytes in a
 file beside the target and links it into place, so a second `Put` of a key
 answers `*DuplicateKeyError` and keeps the stored object; a content length
 other than the declared size stores nothing. A key is a relative slash path
-that names no parent directory.
+that names no parent directory. One behaviour suite holds both stores to the
+same results: two writers racing for one key, a write cut off part-way and
+then retried, read, size, delete and a missing key
+(`TestTheFolderStoreKeepsOneWinnerNoHalfFileAndItsObjectsAcrossAReopen`,
+`TestTheS3StoreBehavesAsTheFolderStore`, which runs against the MinIO
+fixture). Over a plain-HTTP endpoint a `Put` body that cannot seek fails; the
+protected store dials HTTPS only.
 `ParseDeleteTimeoutMS` is the delete bound's parser, shared with commands that
 compose their configuration themselves.
 

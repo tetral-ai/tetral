@@ -107,6 +107,11 @@
       "dependencies": ["postgresql"]
     },
     {
+      "package": "github.com/tetral-ai/tetral/internal/blob",
+      "name": "TestTheS3StoreBehavesAsTheFolderStore",
+      "dependencies": ["minio"]
+    },
+    {
       "package": "github.com/tetral-ai/tetral/internal/httpapi",
       "name": "TestPublicAuthorizationSessionDeletionPreservesLifecycle",
       "dependencies": ["postgresql"]
