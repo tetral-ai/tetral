@@ -56,12 +56,14 @@ changes no stored field, writes `agent_controller.replaced` and exits
 (`runtimecontrol.ErrControllerReplaced`). The observer of `runtimes` reads the
 number at each look, every 2 s, so a replaced controller exits also when
 nothing is owed. So two controllers can overlap for a moment at a restart and
-only the later one writes, and a Runtime is retired by the settings of the
-controller in charge alone
-(`TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings`).
-`runtimeapi` checks the number only where a Runtime's report would retire its
-own overdue incarnation; every other write of a Runtime is authorised by the
-Session's current binding, whichever controller serves it.
+only the later one writes, and a Runtime is retired, and its report taken, by
+the settings of the controller in charge alone
+(`TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings`,
+`TestEngineChainAReplacedControllerRenewsNoRuntimeByItsOwnSettings`).
+`runtimeapi` checks the number wherever it decides whether a Runtime is in
+time: at each report, which a replaced controller refuses without moving the
+Runtime's time, and at each write of a Runtime, which is otherwise authorised
+by the Session's current binding.
 
 ## Start and stop
 

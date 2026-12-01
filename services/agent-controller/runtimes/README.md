@@ -18,7 +18,10 @@ that transaction. Every report moves `runtime_process_liveness.reported_at`.
 by the database clock read after it, whether an incarnation may still act: one
 whose last report is older than the freshness limit (10 s by default, equal
 still in time) is overdue. A report, a write by the Runtime, a placement and
-the observer all decide this way. A report that finds its incarnation overdue
+the observer all decide this way, and each requires in its transaction that
+the deciding controller is the one in charge: a replaced controller, whose
+freshness limit may differ, neither renews nor retires an incarnation and
+takes no write. A report that finds its incarnation overdue
 retires it and is refused in one transaction (`dbconnect.CommitThenRefuse`); a
 write, a delivery or a placement that finds one overdue rolls back, retires it
 in a transaction of its own and is refused only after that commits

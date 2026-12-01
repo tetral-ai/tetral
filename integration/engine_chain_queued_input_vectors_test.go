@@ -15,6 +15,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	"github.com/tetral-ai/tetral/internal/testvector"
+	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 )
 
 type sizedMessage struct {
@@ -139,6 +140,33 @@ func (q *queuedInputs) undelivered(row string) {
 	q.vector.Steps = append(q.vector.Steps, replayStep{Undelivered: row})
 }
 
+func (q *queuedInputs) undeliveredBefore(tooLarge, before, after string) {
+	q.c.t.Helper()
+	q.runtime.mu.Lock()
+	q.runtime.onArrival = func(request *agentruntimev1.AcceptInputRequest) string {
+		if request.GetRuntimeInputId() != after {
+			return ""
+		}
+		var state string
+		if err := q.c.admin.QueryRow(`SELECT status || ' ' || coalesce(rejection_reason_code, '-') FROM session_runtime_inbox WHERE session_id=$1 AND runtime_input_id=$2`, q.session, tooLarge).Scan(&state); err != nil {
+			return err.Error()
+		}
+		return state
+	}
+	q.runtime.mu.Unlock()
+	q.delivered("A", before)
+	command := q.runtime.next("the command of C")
+	if command.request.GetRuntimeInputId() != after || command.seen != "dead_lettered runtime_command_payload_too_large" {
+		q.c.t.Fatalf("after A the played Runtime was sent %s while the row of B was %q; want C, sent only after B ended for its size", command.request.GetRuntimeInputId(), command.seen)
+	}
+	q.undelivered(tooLarge)
+	q.vector.record(q.c.t, command)
+	q.c.eventually("the acceptance of C stored", 30*time.Second, func() (bool, string) {
+		state := q.rowState(after)
+		return state == "messages accepted -", state
+	})
+}
+
 func (q *queuedInputs) commandSized(letter byte, target int) sizedMessage {
 	t := q.c.t
 	t.Helper()
@@ -260,12 +288,7 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 		q.vector.name("A", rows[0])
 		q.vector.name("B", rows[1])
 		q.vector.name("C", rows[2])
-		q.delivered("A", rows[0])
-		q.delivered("C", rows[2])
-		last := q.vector.Steps[len(q.vector.Steps)-1]
-		q.vector.Steps = q.vector.Steps[:len(q.vector.Steps)-1]
-		q.undelivered(rows[1])
-		q.vector.Steps = append(q.vector.Steps, last)
+		q.undeliveredBefore(rows[1], rows[0], rows[2])
 		q.runtime.runAndIdle(q.session, rows[0], rows[2])
 		q.onlyUndelivered(events[1])
 		q.pin("in-memory")
@@ -280,12 +303,7 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 		q.vector.name("A", rows[0])
 		q.vector.name("B", rows[1])
 		q.vector.name("C", rows[2])
-		q.delivered("A", rows[0])
-		q.delivered("C", rows[2])
-		last := q.vector.Steps[len(q.vector.Steps)-1]
-		q.vector.Steps = q.vector.Steps[:len(q.vector.Steps)-1]
-		q.undelivered(rows[1])
-		q.vector.Steps = append(q.vector.Steps, last)
+		q.undeliveredBefore(rows[1], rows[0], rows[2])
 		q.runtime.runAndIdle(q.session, rows[0], rows[2])
 
 		q.runtime.drain()

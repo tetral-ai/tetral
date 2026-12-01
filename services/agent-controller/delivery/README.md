@@ -35,8 +35,13 @@ The decision and the storing are told apart by guards in
 the work is still owed (`requireOwedTx`) and that it is still the next in
 order (`requireNextInOrderTx`, which reads the Session's owed work again with
 `ReadOwedWorkTx`): a message read as owed before an interrupt of its thread or
-a configuration change of its Session arrived is not sent ahead of it. A
-storing requires that the row still carries this call's identity
+a configuration change of its Session arrived is not sent ahead of it, and a
+recovery, whose decision is two transactions, is checked in both. Work whose
+tries are used up by the time of its decision is not decided. An ending for
+used-up tries, which sends nothing, is stored only if the rows read again
+under the lock still list the work with its tries used up
+(`triesStillUsedUpTx`): a row handed back since it was read is left as it is.
+A storing requires that the row still carries this call's identity
 (`requireCallTx`). An answer that arrives for a call the row no longer names
 changes nothing, whatever the answer says: a Runtime's late answer that an
 interrupt came first is held to the same guard.
@@ -51,14 +56,19 @@ the periodic scan alone finds the work.
 
 At most `TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS` Sessions are worked on
 at once, one worker for each, and a Session is never worked on twice at the
-same time. Within a Session (`Controller.work`):
+same time. A Session found while every place is taken waits for one in its own
+worker; the scan never waits, so it goes on waking the Sessions already at
+work
+(`TestEngineChainAnInterruptReachesItsSessionWhileEveryPlaceIsTakenAndAnotherSessionWaitsForOne`).
+Within a Session (`Controller.work`):
 
 - each thread has at most one call out, and the threads do not wait for each
   other: when one thread's call returns, the Session's owed work is read
   again and that thread's next piece goes, while another thread's call is
   still out;
 - while a configuration change is owed, only it and interrupts go; an
-  interrupt goes also while the configuration's call is out;
+  interrupt goes also while the configuration's call is out, and a recovery
+  does not;
 - a deletion's cleanup goes alone;
 - a scan that finds the Session owed again while its worker waits for a call
   makes the worker read again.
@@ -74,25 +84,31 @@ restarted controller starts without pauses. A pause uses no try.
 1. nothing for a terminated Session; for a deleted one only its cleanup;
 2. a configuration change, when the Session is bound and its configuration is
    later than the binding's; while it is owed, no input of the Session except
-   an interrupt goes;
+   an interrupt goes, and no recovery is listed;
 3. for each thread, a recovery before anything else of that thread;
 4. then that thread's interrupts, before its other inputs;
 5. then the first other input of the thread in the order it was accepted.
 
 Left out of the list: an input marked refused under the present binding; an
 input a run holds whose tries are used up (the run's commit or its interrupt
-ends it); an input that starts no run while the Session has no binding (a
-Session is not placed for a notice, except a computer's addition or removal).
+ends it); an input that starts no run while the Session has no binding and
+none of its tries is spent (a Session is not placed for a notice, except a
+computer's addition or removal).
 
 ## A deletion's cleanup
 
 The Runtime that holds the deleted Session is told (`CleanupSession`); then
 the binding is cleared and the Session's stored images are released
 (`FinalizeSessionDeleteCleanup`); then the finish mark is written. A refusal
-for good by the Runtime, or an internal error of it, does not hold the
-deletion: the Runtime was told, so the record `delivery.refused_for_good` is
-written and the same clearing follows. A refusal that says to try again
-leaves the cleanup owed. The statement that writes the finish mark writes it
+for good in the Runtime's answer does not hold the deletion: the Runtime was
+told, so the record `delivery.refused_for_good` is written and the same
+clearing follows. A refusal that says to try again leaves the cleanup owed.
+So does a call that ends in a gRPC error, whatever its code: such an error can
+arise before the request is sent, and a Runtime that was never told still
+holds the Session's place. The cleanup is then sent again, until the Runtime
+answers or is retired
+(`TestEngineChainACleanupWhoseCallNeverReachedTheRuntimeStaysOwedAndTheRuntimesPlaceIsFreedByItsAnswer`).
+The statement that writes the finish mark writes it
 only for a Session with no binding and no stored image
 (`TestEngineChainADeletionWhoseRuntimeRefusesItsCleanupIsFinishedOnlyWithItsBindingAndImageGone`).
 
@@ -124,9 +140,13 @@ Each committed decision to send is one try, counted on the row. The limit is
   Runtime's own producer moved to `delivering` names no call and has no try
   spent until the controller decides it.
 - A notice (a machine message that is not an addition or removal, a drive
-  report) waits while its Session has no binding. When the Session is bound
-  again, a notice whose tries were used up starts again at zero
-  (`bindSessionTx`), so the new binding gets its full count.
+  report) waits while its Session has no binding. One with tries spent that
+  the scan finds while its Session has no binding is settled there, once: its
+  count starts again at zero (`ReturnUnboundInputTx`; such work is marked
+  `OwedWork.StartsAgain` and is never ended for its count). One whose Session
+  is bound before any scan reads it keeps its count: a notice behind an
+  earlier input of its thread, which binds the Session first
+  (`TestEngineChainAnUnboundNoticesSpentCountStartsAgainAtTheScanAndIsKeptWhenItsSessionIsBoundFirst`).
 - An input a Runtime refuses for good that can be told to the model becomes a
   rejection: the same row with the kind `rejection`, its try given back, and
   it is delivered as that (`RejectDeliveringInputTx`).

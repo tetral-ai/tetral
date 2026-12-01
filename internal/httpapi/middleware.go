@@ -87,10 +87,7 @@ func RequestLogMiddleware(logger *slog.Logger, options ...RequestLogOption) func
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			request := r.Method + " " + r.URL.Path
-			if opts.quiet[request] || quietPath(r.URL.Path) {
-				next.ServeHTTP(w, r)
-				return
-			}
+			quiet := opts.quiet[request] || quietPath(r.URL.Path)
 			tracker := &statusTrackingWriter{ResponseWriter: w, status: http.StatusOK}
 			start := time.Now()
 			failure := &requestFailure{}
@@ -99,14 +96,17 @@ func RequestLogMiddleware(logger *slog.Logger, options ...RequestLogOption) func
 			ctx = auth.WithAuditRecorder(ctx, authLogRecorder{logger: logger})
 			method := workload.HTTPMethodLabel(r.Method)
 			var span *workload.Span
-			if !opts.untraced[request] {
+			if !quiet && !opts.untraced[request] {
 				ctx, span = workload.StartRequestSpan(ctx, method, r.Header.Get("traceparent"))
 				span.SetString("http.request.method", method)
 			}
 			next.ServeHTTP(tracker, r.WithContext(ctx))
+			if quiet && tracker.status < http.StatusInternalServerError {
+				return
+			}
 			duration := time.Since(start)
 			route := matchedRoute(r)
-			if opts.metrics != nil {
+			if opts.metrics != nil && !quiet {
 				opts.metrics.ObserveHTTPRoute(route, r.Method, tracker.status, duration, opts.long[r.Method+" "+route])
 			}
 			attrs := []slog.Attr{
@@ -119,7 +119,9 @@ func RequestLogMiddleware(logger *slog.Logger, options ...RequestLogOption) func
 			if workspaceID := auth.AdmittedWorkspaceIDFromContext(ctx); workspaceID != "" {
 				attrs = append(attrs, slog.String("workspace.id", workspaceID))
 			}
-			logger.LogAttrs(ctx, slog.LevelInfo, "http.request.completed", attrs...)
+			if !quiet {
+				logger.LogAttrs(ctx, slog.LevelInfo, "http.request.completed", attrs...)
+			}
 			if tracker.status >= http.StatusInternalServerError {
 				fields := make([]any, len(attrs))
 				for i, attr := range attrs {

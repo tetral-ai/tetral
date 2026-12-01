@@ -45,14 +45,15 @@ that folder, not the source.
 go test ./integration -count=1 -timeout 20m -run 'TestEngineChain' -v
 ```
 
-All of them take about three and a half minutes; the ten of the public side
+All of them take about four and a half minutes; the ten of the public side
 (`K1`, `K2`, `K3`, `K8`, `K9`, `K11`) and the gateway's about half a minute. Without
 `TETRAL_TEST_ENGINE_BIN` the tests skip. The two database tests of `K1` start
 a PostgreSQL of their own in Docker, the second with `docker compose` under a
 project name of its own.
 
 Each test uses a home folder of its own under the test's temporary directory
-and a free block of 50 ports, so tests of one run do not meet, and nothing
+and a free block of 50 ports between 10000 and 32049, below the ports the
+system gives to outgoing connections, so tests of one run do not meet, and nothing
 touches `.tetral-server/` or the ports 7700 to 7799 of a system you run
 yourself.
 
@@ -79,18 +80,25 @@ yourself.
 | `TestEngineChainAnIdleSessionIsArchivedWhileItsMessageWaitsAndTheMessageIsVoided` | `engine_chain_archive_test.go` | a Session that shows idle is archived though no Runtime has taken its message; the message is voided and no Runtime gets it later |
 | `TestEngineChainAnIdleThreadIsArchivedWhileItsMessageWaitsAndTheMessageIsVoided` | `engine_chain_archive_test.go` | the same for a thread's archive |
 | `TestEngineChainAnIdleSessionIsArchivedWhileARuntimeHoldsItsMessageAndTheRuntimesCommitIsRefused` | `engine_chain_archive_test.go` | the same while a Runtime holds the message: the Runtime's commit of it is refused and the Session's binding is released (about a minute, the release's cycle) |
+| `TestEngineChainAThreadArchiveAndARuntimesCommitAtTheSameTimeBothEndWithNoInternalError` | `engine_chain_archive_test.go` | a thread's archive and the Runtime's commit of that thread's message, held until both wait for a lock: the commit is stored, the archive answers 200 or 409, and no internal error is recorded |
 | `TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings` | `engine_chain_controller_test.go` | a second Agent Controller started beside the first: the first exits, and a silent Runtime is not retired by the first's shorter freshness time |
-| `TestEngineChainANoticeThatSpentItsTriesBeforeItsSessionLostItsRuntimeIsDeliveredAtTheNextBinding` | `engine_chain_notice_test.go` | a notice with its tries used up and no binding is delivered when the Session is bound again, with no error |
+| `TestEngineChainAReplacedControllerRenewsNoRuntimeByItsOwnSettings` | `engine_chain_controller_test.go` | a replaced Agent Controller with a longer freshness time, still running: a Runtime's report to it is refused and moves no time, and the Agent Controller in charge retires the Runtime by its own shorter time |
+| `TestEngineChainAnUnboundNoticesSpentCountStartsAgainAtTheScanAndIsKeptWhenItsSessionIsBoundFirst` | `engine_chain_notice_test.go` | *(controller played)* at nine and at ten of ten tries spent: a notice the scan finds with no binding starts again at zero and is accepted under the next binding with no error; one whose Session was bound before any scan keeps its count and ends at the limit |
+| `TestEngineChainANoticeHandedBackAfterItsLimitWasReadIsNotEndedAndStartsAgain` | `engine_chain_notice_test.go` | *(controller played)* a notice read at its limit, then handed back by its Runtime's retirement, is not ended by the earlier reading; the scan starts its count again |
 | `TestEngineChainAnInternalFailureOfARequestIsRecordedAndCountedOnceForTheOperator` | `engine_chain_operator_signal_test.go` | a request that fails inside answers `internal error` and leaves one operator's record and one count |
 | `TestEngineChainAnErrorWhoseTransactionRolledBackIsNotCountedAndACommittedOneIsCountedOnce` | `engine_chain_operator_signal_test.go` | *(controller played)* an ending whose transaction rolls back is neither recorded nor counted; the committed one once, with the input and its tries as fields |
+| `TestEngineChainAQuietRoutesInternalFailureIsRecordedAndCountedAndItsSuccessLeavesNoRecord` | `engine_chain_operator_signal_test.go` | a machine's heartbeat that fails inside answers 500 and leaves one operator's record and one count; one that succeeds leaves no record |
 | `TestEngineChainAMessageWhoseTurnPassedBeforeItsDecisionIsNotSent` | `engine_chain_decisions_test.go` | *(controller played)* a message read as owed, then overtaken by an interrupt or a configuration change, is refused at its decision and its row is untouched |
-| `TestEngineChainADeletionWhoseRuntimeRefusesItsCleanupIsFinishedOnlyWithItsBindingAndImageGone` | `engine_chain_decisions_test.go` | *(controller played)* a cleanup the Runtime refuses for good, or fails, is finished only after the binding and the image are gone |
+| `TestEngineChainADeletionWhoseRuntimeRefusesItsCleanupIsFinishedOnlyWithItsBindingAndImageGone` | `engine_chain_decisions_test.go` | *(controller played)* a cleanup the Runtime refuses for good is finished only after the binding and the image are gone |
+| `TestEngineChainACleanupWhoseCallNeverReachedTheRuntimeStaysOwedAndTheRuntimesPlaceIsFreedByItsAnswer` | `engine_chain_decisions_test.go` | *(controller played, real Runtime of capacity one)* a cleanup call that ends in a gRPC error before it is sent leaves the cleanup owed and the binding kept; the next call reaches the Runtime, its answer finishes the cleanup, and the Runtime accepts another Session's message |
 | `TestEngineChainALateAnswerOfAReplacedControllerLeavesTheLaterDecisionsCall` | `engine_chain_decisions_test.go` | *(controller played)* an earlier controller's late answer changes nothing of the call a later controller decided |
 | `TestEngineChainMailDecidedByTheControllerNamesItsCallAndIsDecidedAgainAndAccepted` | `engine_chain_decisions_test.go` | *(controller played)* a mail's decision names its call and counts a try; it can be decided again and accepted |
 | `TestEngineChainAnInterruptIsSentWhileAConfigurationCallIsOut` | `engine_chain_decisions_test.go` | *(controller played)* an interrupt is sent while the Session's configuration call has not returned |
 | `TestEngineChainAThreadsNextInputIsSentWhileAnotherThreadsCallIsOut` | `engine_chain_decisions_test.go` | *(controller played)* a thread's next message is sent while another thread's call has not returned |
+| `TestEngineChainARecoveryReadBeforeAConfigurationChangeIsNotSentWhileTheConfigurationCallIsOut` | `engine_chain_decisions_test.go` | *(controller played)* a recovery read as owed before a configuration change is not listed while the configuration is owed, and its decision made while the configuration call is out sends nothing and uses no try |
+| `TestEngineChainAnInterruptReachesItsSessionWhileEveryPlaceIsTakenAndAnotherSessionWaitsForOne` | `engine_chain_decisions_test.go` | *(controller played, one Session at a time)* with the one place taken by a Session whose configuration call is out and another Session waiting for it, an interrupt of the first is sent before the configuration returns |
 | `TestEachSessionsMachineTableCarriesItsOwnComputersFacts` | `engine_chain_vectors_test.go` | each Session's machine table and machine messages hold its own computers' facts; pins `machine-table/two-sessions-one-device.json` for the Runtime's tests |
-| `TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAroundItArriveInOrder` | `engine_chain_queued_input_vectors_test.go` | *(Runtime played)* a message whose command is exactly one delivery is sent, one byte more ends undelivered with no error, and the messages around it arrive in order; pins the three `queued-input` vectors for the Runtime's tests |
+| `TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAroundItArriveInOrder` | `engine_chain_queued_input_vectors_test.go` | *(Runtime played)* a message whose command is exactly one delivery is sent, one byte more ends undelivered with no error, its row read as ended at the moment the next message's command arrives, and the messages around it arrive in order; pins the three `queued-input` vectors for the Runtime's tests |
 | `TestEngineChainOneGatewayProcessServesItsTwoPartsAndStopsClean` | `engine_chain_gateway_test.go` | one gateway process serves each part at its own address to a Runtime's token only, gives one metrics text, and stops at once while a caller still holds its channels |
 
 The paths no test drives yet, and the check that would prove each, are listed

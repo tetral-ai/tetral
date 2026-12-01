@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"database/sql"
 	"fmt"
 	"net"
 	"net/http"
@@ -14,9 +15,10 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/launcher"
 	"github.com/tetral-ai/tetral/internal/roletoken"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
-func (c *engineChain) startController(grpcOffset, httpOffset int, settings ...string) {
+func (c *engineChain) startController(grpcOffset, httpOffset int, settings ...string) int {
 	c.t.Helper()
 	home := launcher.Home{Dir: c.home}
 	stored, err := home.ReadSettings()
@@ -67,6 +69,7 @@ func (c *engineChain) startController(grpcOffset, httpOffset int, settings ...st
 		_ = answer.Body.Close()
 		return answer.StatusCode == http.StatusOK, answer.Status
 	})
+	return cmd.Process.Pid
 }
 
 func TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings(t *testing.T) {
@@ -102,5 +105,56 @@ func TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings(
 	}
 	if state := c.inputs(session); state != "inbox=accepted owed=0 errors=0 messages=1" {
 		t.Fatalf("after 15s of silence: %s", state)
+	}
+}
+
+func TestEngineChainAReplacedControllerRenewsNoRuntimeByItsOwnSettings(t *testing.T) {
+	c := newEngineChain(t)
+	c.init()
+	key := c.createWorkspace("first")
+	c.start()
+	session := c.createSession(key, c.createAgent(key, "agent"))
+	c.sendMessage(key, session, "a message the Runtime holds")
+	held := c.awaitAccepted(session, 1, "runtime-1")
+	var receipt string
+	if err := c.admin.QueryRow(`SELECT registration_receipt FROM runtime_processes WHERE runtime_process_id=$1`, held.processID).Scan(&receipt); err != nil {
+		t.Fatal(err)
+	}
+	reportedAt := func() time.Time {
+		var at sql.NullTime
+		if err := c.admin.QueryRow(`SELECT reported_at FROM runtime_process_liveness WHERE runtime_process_id=$1`, held.processID).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at.Time
+	}
+
+	c.kill("agent-controller")
+	patient := c.startController(10, 11, "TETRAL_RUNTIME_PROCESS_FRESHNESS_MS=60000", "TETRAL_RUNTIME_PROCESS_REPORT_INTERVAL_MS=50000")
+	c.eventually("the Runtime's report renewed by the patient Agent Controller", 20*time.Second, func() (bool, string) {
+		return time.Since(reportedAt()) < 3*time.Second && !c.processRetired(held.processID), "not renewed"
+	})
+
+	c.startController(46, 47, "TETRAL_RUNTIME_PROCESS_FRESHNESS_MS=4500")
+	last := reportedAt()
+	runtimeAPI, asRuntime := c.runtimeAPIAs("runtime-1")
+	_, err := runtimeAPI.ReportRuntimeProcess(asRuntime, &agentcontrollerv1.ReportRuntimeProcessRequest{RuntimeProcessId: held.processID, RegistrationReceipt: receipt,
+		Phase: agentcontrollerv1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_ACCEPTING})
+	if err == nil || !processAlive(patient) {
+		t.Fatalf("a report to the replaced Agent Controller: %v, the controller alive %v; want the report refused by a controller still running", err, processAlive(patient))
+	}
+	if now := reportedAt(); !now.Equal(last) {
+		t.Fatalf("the replaced Agent Controller moved the Runtime's last report from %s to %s", last, now)
+	}
+	c.eventually("the Runtime retired by the Agent Controller in charge", 20*time.Second, func() (bool, string) {
+		if now := reportedAt(); !now.Equal(last) {
+			t.Fatalf("the Runtime's last report moved from %s to %s after its controller was replaced", last, now)
+		}
+		return c.processRetired(held.processID), "not retired"
+	})
+	if silent := time.Since(last); silent > 12*time.Second {
+		t.Fatalf("the Runtime was retired %s after its last report; the Agent Controller in charge allows 4.5s", silent.Round(time.Millisecond))
+	}
+	if state := c.inputs(session); state != "inbox=queued owed=1 errors=0 messages=1" {
+		t.Fatalf("after the retirement: %s; want the input handed back", state)
 	}
 }

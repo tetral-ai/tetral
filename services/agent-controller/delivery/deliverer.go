@@ -374,6 +374,9 @@ func (d RuntimeDirectDeliverer) Deliver(ctx context.Context, owed deliverystore.
 		}, nil
 	}
 	result, err := sendPlan(ctx, plan, d.Sender)
+	if err != nil && owed.Kind == deliverystore.KindSessionDeleteCleanup {
+		return runtimeDeliveryResultWithAttemptedBinding(deliverystore.RuntimeDeliveryResult{}, plan.AttemptedBinding), err
+	}
 	if err != nil {
 		result, deliveryErr := runtimeDeliveryResultFromSendError(err)
 		result = runtimeDeliveryResultWithAttemptedBinding(result, plan.AttemptedBinding)

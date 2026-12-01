@@ -3,6 +3,7 @@ package integration
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"image/png"
 	"net/http"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,8 +21,12 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/deliverystore"
+	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/launcher"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/services/agent-controller/delivery"
+	"github.com/tetral-ai/tetral/services/agent-controller/runtimes"
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 )
 
@@ -60,6 +66,9 @@ func (p *playedController) register() int64 {
 		p.c.t.Fatal(err)
 	}
 	p.incarnation = incarnation
+	authority := runtimecontrol.DefaultAuthority()
+	authority.ControllerIncarnation = incarnation
+	p.ctx = runtimecontrol.ContextWithAuthority(p.ctx, authority)
 	return incarnation
 }
 
@@ -72,9 +81,12 @@ func (p *playedController) owed(session string) []deliverystore.OwedWork {
 	return work
 }
 
-func (p *playedController) run(sender delivery.RuntimeCommandSender) <-chan error {
+func (p *playedController) run(sender delivery.RuntimeCommandSender, sessionsAtOnce ...int) <-chan error {
 	worker := delivery.Controller{Store: p.store, Deliverer: delivery.RuntimeDirectDeliverer{Store: p.store, Sender: sender},
 		Metrics: &delivery.Metrics{}, Config: delivery.Config{ScanInterval: 10 * time.Millisecond}, Incarnation: p.incarnation}
+	for _, limit := range sessionsAtOnce {
+		worker.Config.MaxSessions = limit
+	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	ended, done := make(chan error, 1), make(chan struct{})
 	go func() {
@@ -178,62 +190,114 @@ func (r *refusingRuntime) AcceptInput(ctx context.Context, _ runtimecontrol.Runt
 }
 
 func TestEngineChainADeletionWhoseRuntimeRefusesItsCleanupIsFinishedOnlyWithItsBindingAndImageGone(t *testing.T) {
-	refusals := map[string]func() (*agentruntimev1.CleanupSessionResponse, error){
-		"a refusal for good": func() (*agentruntimev1.CleanupSessionResponse, error) {
-			return &agentruntimev1.CleanupSessionResponse{Outcome: &agentruntimev1.CleanupSessionResponse_Rejected{Rejected: &agentruntimev1.CleanupSessionRejected{
-				Reason: agentruntimev1.CleanupSessionFailure_CLEANUP_SESSION_FAILURE_CLEANUP_FAILED, Retryable: false}}}, nil
-		},
-		"an internal error": func() (*agentruntimev1.CleanupSessionResponse, error) {
-			return nil, status.Error(codes.Internal, "the Runtime failed")
-		},
+	c := newEngineChain(t)
+	c.init()
+	key := c.createWorkspace("first")
+	c.start()
+	session := c.createSession(key, c.createAgent(key, "agent"))
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
 	}
-	for name, cleanup := range refusals {
-		t.Run(name, func(t *testing.T) {
-			c := newEngineChain(t)
-			c.init()
-			key := c.createWorkspace("first")
-			c.start()
-			session := c.createSession(key, c.createAgent(key, "agent"))
-			var picture bytes.Buffer
-			if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
-				t.Fatal(err)
-			}
-			sent := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(key), map[string]any{"events": []any{map[string]any{
-				"type": "user.message", "content": []any{map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": base64.StdEncoding.EncodeToString(picture.Bytes())}}},
-			}}})
-			if sent.status != http.StatusOK {
-				t.Fatalf("send the image: %d %s", sent.status, sent.body)
-			}
-			c.awaitAccepted(session, 1, "runtime-1")
-			held := func() string {
-				var finished bool
-				var bindings, attachments int
-				if err := c.admin.QueryRow(`SELECT delete_cleanup_finished_at IS NOT NULL,
-					(SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1),
-					(SELECT count(*) FROM session_attachments WHERE session_id=$1) FROM sessions WHERE id=$1`, session).Scan(&finished, &bindings, &attachments); err != nil {
-					t.Fatal(err)
-				}
-				return fmt.Sprintf("finished=%v bindings=%d attachments=%d", finished, bindings, attachments)
-			}
-			controller := c.playController()
-			if answer := c.call(http.MethodDelete, "/v1/sessions/"+session, apiKey(key), nil); answer.status != http.StatusOK {
-				t.Fatalf("delete = %d %s", answer.status, answer.body)
-			}
-			if state := held(); state != "finished=false bindings=1 attachments=1" {
-				t.Fatalf("after the deletion and before its cleanup: %s", state)
-			}
-
-			controller.run(&refusingRuntime{cleanup: cleanup})
-
-			c.eventually("the deletion's cleanup finished", 20*time.Second, func() (bool, string) {
-				state := held()
-				if state == "finished=true bindings=1 attachments=1" || state == "finished=true bindings=0 attachments=1" || state == "finished=true bindings=1 attachments=0" {
-					t.Fatalf("the cleanup was marked finished with something still attached: %s", state)
-				}
-				return state == "finished=true bindings=0 attachments=0", state
-			})
-		})
+	sent := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(key), map[string]any{"events": []any{map[string]any{
+		"type": "user.message", "content": []any{map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": base64.StdEncoding.EncodeToString(picture.Bytes())}}},
+	}}})
+	if sent.status != http.StatusOK {
+		t.Fatalf("send the image: %d %s", sent.status, sent.body)
 	}
+	c.awaitAccepted(session, 1, "runtime-1")
+	controller := c.playController()
+	if answer := c.call(http.MethodDelete, "/v1/sessions/"+session, apiKey(key), nil); answer.status != http.StatusOK {
+		t.Fatalf("delete = %d %s", answer.status, answer.body)
+	}
+	if state := c.cleanupOf(session); state != "finished=false bindings=1 attachments=1" {
+		t.Fatalf("after the deletion and before its cleanup: %s", state)
+	}
+
+	controller.run(&refusingRuntime{cleanup: func() (*agentruntimev1.CleanupSessionResponse, error) {
+		return &agentruntimev1.CleanupSessionResponse{Outcome: &agentruntimev1.CleanupSessionResponse_Rejected{Rejected: &agentruntimev1.CleanupSessionRejected{
+			Reason: agentruntimev1.CleanupSessionFailure_CLEANUP_SESSION_FAILURE_CLEANUP_FAILED, Retryable: false}}}, nil
+	}})
+
+	c.eventually("the deletion's cleanup finished", 20*time.Second, func() (bool, string) {
+		state := c.cleanupOf(session)
+		if state == "finished=true bindings=1 attachments=1" || state == "finished=true bindings=0 attachments=1" || state == "finished=true bindings=1 attachments=0" {
+			t.Fatalf("the cleanup was marked finished with something still attached: %s", state)
+		}
+		return state == "finished=true bindings=0 attachments=0", state
+	})
+}
+
+func (c *engineChain) cleanupOf(session string) string {
+	c.t.Helper()
+	var finished bool
+	var bindings, attachments int
+	if err := c.admin.QueryRow(`SELECT delete_cleanup_finished_at IS NOT NULL,
+		(SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1),
+		(SELECT count(*) FROM session_attachments WHERE session_id=$1) FROM sessions WHERE id=$1`, session).Scan(&finished, &bindings, &attachments); err != nil {
+		c.t.Fatal(err)
+	}
+	return fmt.Sprintf("finished=%v bindings=%d attachments=%d", finished, bindings, attachments)
+}
+
+type roleTokenEnv string
+
+func (token roleTokenEnv) Getenv(string) string { return string(token) }
+
+type firstCleanupNeverSent struct {
+	*runtimes.CommandClient
+	calls atomic.Int32
+}
+
+func (s *firstCleanupNeverSent) CleanupSession(ctx context.Context, target runtimecontrol.RuntimeTarget, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
+	if s.calls.Add(1) == 1 {
+		return nil, status.Error(codes.Internal, "grpc: error while marshaling: the request was never sent")
+	}
+	return s.CommandClient.CleanupSession(ctx, target, request)
+}
+
+func TestEngineChainACleanupWhoseCallNeverReachedTheRuntimeStaysOwedAndTheRuntimesPlaceIsFreedByItsAnswer(t *testing.T) {
+	c := newEngineChain(t)
+	c.init()
+	c.setCapacity("runtime-1", 1)
+	key := c.createWorkspace("first")
+	c.start()
+	agent := c.createAgent(key, "agent")
+	deleted := c.createSession(key, agent)
+	c.sendMessage(key, deleted, "a message that takes the Runtime's one place")
+	c.awaitAccepted(deleted, 1, "runtime-1")
+	controller := c.playController()
+	if answer := c.call(http.MethodDelete, "/v1/sessions/"+deleted, apiKey(key), nil); answer.status != http.StatusOK {
+		t.Fatalf("delete = %d %s", answer.status, answer.body)
+	}
+	secrets, err := launcher.Home{Dir: c.home}.ReadSecrets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := roletoken.Sign(secrets.RolePrivateKey, roletoken.RoleAgentController)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentials, err := internalgrpcauth.CredentialsFromEnv(roleTokenEnv(token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := &firstCleanupNeverSent{CommandClient: runtimes.NewCommandClient(credentials)}
+	defer func() { _ = runtime.Close() }()
+
+	controller.run(runtime)
+
+	c.eventually("the cleanup finished by the Runtime's own answer", 30*time.Second, func() (bool, string) {
+		state, calls := c.cleanupOf(deleted), runtime.calls.Load()
+		if calls < 2 && state != "finished=false bindings=1 attachments=0" {
+			t.Fatalf("after %d cleanup calls, none of which reached the Runtime: %s; want the cleanup still owed and the binding kept", calls, state)
+		}
+		return calls >= 2 && state == "finished=true bindings=0 attachments=0", fmt.Sprintf("%s after %d calls", state, calls)
+	})
+	c.startController(10, 11)
+	next := c.createSession(key, agent)
+	c.sendMessage(key, next, "a message for the place the cleanup freed")
+	c.awaitAccepted(next, 1, "runtime-1")
 }
 
 func TestEngineChainALateAnswerOfAReplacedControllerLeavesTheLaterDecisionsCall(t *testing.T) {
@@ -392,6 +456,13 @@ func (r *holdingRuntime) Interrupt(ctx context.Context, _ runtimecontrol.Runtime
 	return nil, status.Error(codes.Unavailable, "the test's Runtime answers no interrupt")
 }
 
+func (r *holdingRuntime) RecoverThread(ctx context.Context, _ runtimecontrol.RuntimeTarget, _ *agentruntimev1.RecoverThreadRequest) (*agentruntimev1.RecoverThreadResponse, error) {
+	if err := r.answer(ctx, "recovery"); err != nil {
+		return nil, err
+	}
+	return &agentruntimev1.RecoverThreadResponse{Outcome: &agentruntimev1.RecoverThreadResponse_Accepted{Accepted: &agentruntimev1.RecoverThreadAccepted{}}}, nil
+}
+
 func (r *holdingRuntime) ApplyRuntimeConfig(ctx context.Context, _ runtimecontrol.RuntimeTarget, _ *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
 	if err := r.answer(ctx, "configuration"); err != nil {
 		return nil, err
@@ -469,4 +540,105 @@ func TestEngineChainAThreadsNextInputIsSentWhileAnotherThreadsCallIsOut(t *testi
 	if err := c.admin.QueryRow(`SELECT status FROM session_runtime_inbox WHERE session_id=$1 AND input_kind='interrupt_control'`, session).Scan(&interrupt); err != nil || interrupt != "delivering" {
 		t.Fatalf("the child's interrupt while its call is out: %s, %v; want delivering", interrupt, err)
 	}
+}
+
+func TestEngineChainARecoveryReadBeforeAConfigurationChangeIsNotSentWhileTheConfigurationCallIsOut(t *testing.T) {
+	c := newEngineChain(t)
+	c.init()
+	key := c.createWorkspace("first")
+	c.start()
+	session := c.createSession(key, c.createAgent(key, "agent"))
+	c.sendMessage(key, session, "a first message that binds the Session")
+	c.awaitAccepted(session, 1, "runtime-1")
+	controller := c.playController()
+	owner, thread := c.workspaceOf(session), c.mainThread(session)
+	if err := controller.client.WithWorkspaceTx(controller.ctx, owner, "test.owe_recovery", func(tx *dbconnect.Tx) error {
+		_, err := runtimecontrol.OweThreadRecoveryTx(controller.ctx, tx, owner, session, thread, "evt_that_was_lost", "", time.Now().UTC())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	read := controller.owed(session)
+	if len(read) != 1 || read[0].Kind != deliverystore.KindRuntimeRecovery {
+		t.Fatalf("owed before the configuration change: %+v; want the one recovery", read)
+	}
+	recovery := read[0]
+	recovery.CallID = "call_of_the_recovery"
+	if answer := c.call(http.MethodPost, "/v1/sessions/"+session, apiKey(key), map[string]any{"agent": map[string]any{"mcp_servers": []any{map[string]any{"type": "url", "name": "github", "url": "https://api.githubcopilot.com/mcp/"}}}}); answer.status != http.StatusOK {
+		t.Fatalf("configuration change = %d %s", answer.status, answer.body)
+	}
+	now := controller.owed(session)
+	if len(now) != 1 || now[0].Kind != deliverystore.KindRuntimeConfigUpdate {
+		t.Fatalf("owed after the configuration change: %+v; want the configuration alone, the recovery waiting", now)
+	}
+	configuration := now[0]
+	configuration.CallID = "call_of_the_configuration"
+	runtime := &holdingRuntime{arrived: make(chan string), release: make(chan struct{}), holds: "configuration"}
+	deliverer := delivery.RuntimeDirectDeliverer{Store: controller.store, Sender: runtime}
+	ctx, cancel := context.WithCancel(controller.ctx)
+	configured := make(chan struct{})
+	go func() {
+		defer close(configured)
+		_, _ = deliverer.Deliver(ctx, configuration)
+	}()
+	defer func() {
+		cancel()
+		<-configured
+	}()
+	runtime.await(t, "configuration")
+
+	decided := make(chan error, 1)
+	go func() {
+		_, err := deliverer.Deliver(ctx, recovery)
+		decided <- err
+	}()
+
+	select {
+	case sent := <-runtime.arrived:
+		t.Fatalf("the Runtime was sent the %s while its configuration call was out", sent)
+	case err := <-decided:
+		if err != nil {
+			t.Fatalf("the recovery's decision: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the recovery's decision did not return")
+	}
+	var tries int
+	var recoveryCall, configurationCall sql.NullString
+	if err := c.admin.QueryRow(`SELECT thread.recovery_tries, thread.recovery_call_id, binding.config_call_id
+		FROM session_threads thread JOIN session_runtime_bindings binding USING (workspace_id, session_id)
+		WHERE thread.session_id=$1 AND thread.id=$2`, session, thread).Scan(&tries, &recoveryCall, &configurationCall); err != nil {
+		t.Fatal(err)
+	}
+	if tries != 0 || recoveryCall.Valid || configurationCall.String != configuration.CallID {
+		t.Fatalf("the recovery has %d tries and the call %q while the binding names the configuration call %q; want no try, no call, and %s", tries, recoveryCall.String, configurationCall.String, configuration.CallID)
+	}
+}
+
+func TestEngineChainAnInterruptReachesItsSessionWhileEveryPlaceIsTakenAndAnotherSessionWaitsForOne(t *testing.T) {
+	c := newEngineChain(t)
+	c.init()
+	key := c.createWorkspace("first")
+	c.start()
+	agent := c.createAgent(key, "agent")
+	working := c.createSession(key, agent)
+	c.sendMessage(key, working, "a first message that binds the Session")
+	c.awaitAccepted(working, 1, "runtime-1")
+	waiting := c.createSession(key, agent)
+	controller := c.playController()
+	if answer := c.call(http.MethodPost, "/v1/sessions/"+working, apiKey(key), map[string]any{"agent": map[string]any{"mcp_servers": []any{map[string]any{"type": "url", "name": "github", "url": "https://api.githubcopilot.com/mcp/"}}}}); answer.status != http.StatusOK {
+		t.Fatalf("configuration change = %d %s", answer.status, answer.body)
+	}
+	runtime := &holdingRuntime{arrived: make(chan string), release: make(chan struct{}), holds: "configuration"}
+	defer close(runtime.release)
+	controller.run(runtime, 1)
+	runtime.await(t, "configuration")
+	c.sendMessage(key, waiting, "a message of a Session that waits for the one place")
+	time.Sleep(500 * time.Millisecond)
+
+	if answer := c.call(http.MethodPost, "/v1/sessions/"+working+"/events", apiKey(key), map[string]any{"events": []any{map[string]any{"type": "user.interrupt"}}}); answer.status != http.StatusOK {
+		t.Fatalf("interrupt = %d %s", answer.status, answer.body)
+	}
+
+	runtime.await(t, "interrupt")
 }

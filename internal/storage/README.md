@@ -57,8 +57,9 @@ committed fact.
   `idx_session_runtime_inbox_owed`, `idx_session_threads_owed` and
   `idx_sessions_delete_cleanup_owed` serve
   `public.tetral_delivery_due_sessions`, which returns the Sessions with an
-  owed input, a recovery or an interrupted run, a configuration later than
-  their binding's, or an unfinished deletion cleanup, in
+  owed input (a notice of a Session with no binding only once a try of it is
+  spent), a recovery or an interrupted run, a configuration later than their
+  binding's, or an unfinished deletion cleanup, in
   `(workspace_id, session_id)` order.
 - The global due index serves discovery in `(cleanup_after, session_id)` order;
   its predicate repeats the due predicate, and Session IDs are globally unique,

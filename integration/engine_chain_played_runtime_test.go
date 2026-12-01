@@ -31,6 +31,7 @@ type recordedLoad struct {
 type recordedCommand struct {
 	request *agentruntimev1.AcceptInputRequest
 	loads   []recordedLoad
+	seen    string
 }
 
 type playedRuntime struct {
@@ -42,10 +43,11 @@ type playedRuntime struct {
 	as       context.Context
 	commands chan recordedCommand
 
-	mu       sync.Mutex
-	loaded   map[string]bool
-	draining bool
-	report   func() error
+	mu        sync.Mutex
+	loaded    map[string]bool
+	draining  bool
+	report    func() error
+	onArrival func(*agentruntimev1.AcceptInputRequest) string
 }
 
 func (c *engineChain) playRuntime() *playedRuntime {
@@ -136,7 +138,11 @@ func (r *playedRuntime) AcceptInput(_ context.Context, request *agentruntimev1.A
 	r.mu.Lock()
 	first := !r.loaded[request.GetBindingId()]
 	r.loaded[request.GetBindingId()] = true
+	onArrival := r.onArrival
 	r.mu.Unlock()
+	if onArrival != nil {
+		command.seen = onArrival(request)
+	}
 	if first {
 		load, err := r.load(r.scope(request.GetWorkspaceId(), request.GetSessionId(), request.GetSessionThreadId(), request.GetBindingId(), request.GetBindingGeneration()))
 		if err != nil {

@@ -47,6 +47,7 @@ type OwedWork struct {
 	MaxTries              int32
 	HeldByRun             bool
 	CommittedInterrupt    bool
+	StartsAgain           bool
 }
 
 func (owed OwedWork) Key() string {
@@ -174,17 +175,33 @@ func requireOwedTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) error {
 	return nil
 }
 
-func requireNextInOrderTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) error {
+func nextInOrderTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (OwedWork, bool, error) {
 	work, err := ReadOwedWorkTx(ctx, tx, owed.WorkspaceID, owed.SessionID, owed.Incarnation)
 	if err != nil {
-		return err
+		return OwedWork{}, false, err
 	}
 	for _, next := range work {
 		if next.Key() == owed.Key() {
-			return nil
+			return next, true, nil
 		}
 	}
-	return errOwedWorkGone
+	return OwedWork{}, false, nil
+}
+
+func requireNextInOrderTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) error {
+	next, found, err := nextInOrderTx(ctx, tx, owed)
+	if err != nil {
+		return err
+	}
+	if !found || next.TriesUsedUp() {
+		return errOwedWorkGone
+	}
+	return nil
+}
+
+func triesStillUsedUpTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (bool, error) {
+	next, found, err := nextInOrderTx(ctx, tx, owed)
+	return found && next.TriesUsedUp(), err
 }
 
 func requireCallTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) error {
@@ -269,6 +286,9 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 			continue
 		}
 		recovering[threadID] = true
+		if configOwed {
+			continue
+		}
 		recovery := base
 		recovery.Kind, recovery.SessionThreadID = KindRuntimeRecovery, threadID
 		recovery.RecoveryID, recovery.RecoverySourceEventID, recovery.RecoveryHandoffID = recoveryID.String, sourceEventID.String, handoffID.String
@@ -326,7 +346,10 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 			continue
 		}
 		if runtimeinput.IsNonStarting(input.InputKind) && !bound && change != "added" && change != "removed" {
-			continue
+			if input.Tries == 0 {
+				continue
+			}
+			input.StartsAgain = true
 		}
 		if configOwed && input.InputKind != "interrupt_control" {
 			continue
@@ -411,7 +434,7 @@ func settleOwedTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork, now time
 }
 
 func (owed OwedWork) TriesUsedUp() bool {
-	if owed.MaxTries <= 0 {
+	if owed.MaxTries <= 0 || owed.StartsAgain {
 		return false
 	}
 	switch owed.Kind {

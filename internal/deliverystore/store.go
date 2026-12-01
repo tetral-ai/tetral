@@ -623,7 +623,7 @@ func (s *PostgreSQLStore) FinalizeRuntimeDelivery(ctx context.Context, owed Owed
 	nothingSent := result.ErrorKind == RuntimeDeliveryExhaustedResult().ErrorKind
 	stillThisDecisions := callCurrentTx
 	if nothingSent {
-		stillThisDecisions = stillOwedTx
+		stillThisDecisions = triesStillUsedUpTx
 	}
 	err := s.Client.WithWorkspaceTx(ctx, owed.WorkspaceID, "delivery.finalize_runtime_delivery", func(tx *dbconnect.Tx) error {
 		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, owed.WorkspaceID, owed.SessionID); err != nil {
@@ -1662,6 +1662,11 @@ func validateRuntimeRecoveryAuthorityTx(ctx context.Context, tx *dbconnect.Tx, o
 	if !live {
 		return false, false, nil
 	}
+	if err := requireNextInOrderTx(ctx, tx, owed); errors.Is(err, errOwedWorkGone) {
+		return false, false, nil
+	} else if err != nil {
+		return false, false, err
+	}
 	found, err := runtimecontrol.VerifyOwedRecoveryTx(ctx, tx, owed.WorkspaceID, owed.SessionID, owed.SessionThreadID,
 		runtimecontrol.OwedRecovery{RecoveryID: owed.RecoveryID, SourceEventID: owed.RecoverySourceEventID, HandoffID: owed.RecoveryHandoffID})
 	if err != nil {
@@ -2068,11 +2073,8 @@ func (s *PostgreSQLStore) prepareTaskNotificationCommandTx(ctx context.Context, 
 	if err := claimRuntimeInboxDeliveryTx(ctx, tx, owed, binding, now); err != nil {
 		return nil, RuntimeCommandPlan{}, err
 	}
-	return &RuntimeTaskNotificationPlan{
-		TaskID:               taskID,
-		SourceToolUseEventID: sourceToolUseEventID,
-		ResultJSON:           payloadJSON,
-	}, RuntimeCommandPlan{
+	notification := &RuntimeTaskNotificationPlan{TaskID: taskID, SourceToolUseEventID: sourceToolUseEventID, ResultJSON: payloadJSON}
+	return notification, RuntimeCommandPlan{
 		Target:           runtimecontrol.RuntimeTargetOf(binding),
 		AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetRuntimeID: binding.RuntimeID, RuntimeProcessID: binding.RuntimeProcessID},
 		AcceptTask: &agentruntimev1.AcceptTaskNotificationRequest{

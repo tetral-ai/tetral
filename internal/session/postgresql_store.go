@@ -1194,6 +1194,27 @@ func (t *postgresqlTransaction) ArchiveThread(ctx context.Context, sessionID str
 	if archivedAt.IsZero() {
 		archivedAt = storage.Now()
 	}
+	rawTx, err := t.rawDBTx()
+	if err != nil {
+		return nil, err
+	}
+	if err := storage.AcquireSessionRuntimeMutationLock(ctx, rawTx, string(t.workspaceID), sessionID); err != nil {
+		return nil, err
+	}
+	var mainThreadID, runtimeStatus string
+	if err := t.tx.QueryRowScanner(ctx,
+		`SELECT s.main_thread_id, rs.status
+		   FROM sessions s
+		   JOIN session_runtime_status rs
+		     ON rs.workspace_id = s.workspace_id
+		    AND rs.session_id = s.id
+		  WHERE s.workspace_id = $1
+		    AND s.id = $2
+		  FOR UPDATE OF s, rs`,
+		string(t.workspaceID), sessionID,
+	).Scan(&mainThreadID, &runtimeStatus); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
 	thread, err := t.lockPublicThreadForArchive(ctx, sessionID, threadID)
 	if err != nil {
 		return nil, err
@@ -1201,15 +1222,11 @@ func (t *postgresqlTransaction) ArchiveThread(ctx context.Context, sessionID str
 	if thread.ArchivedAt != nil {
 		return thread, nil
 	}
-	if err := t.rejectActivePrimaryThreadArchive(ctx, sessionID, threadID); err != nil {
-		return nil, err
+	if threadID == mainThreadID && runtimeStatus != "idle" {
+		return nil, &ConflictError{Message: "the primary session thread can be archived only while the session is idle", InvalidRequest: true}
 	}
 	if thread.Status == ThreadStatusRunning || thread.Status == ThreadStatusRescheduling {
 		return nil, &ConflictError{Message: "session thread must be idle to be archived", InvalidRequest: true}
-	}
-	rawTx, err := t.rawDBTx()
-	if err != nil {
-		return nil, err
 	}
 	if err := runtimecontrol.CloseOutArchivedThreadApprovalsTx(ctx, rawTx, string(t.workspaceID), sessionID, threadID, archivedAt); err != nil {
 		return nil, err
@@ -1221,28 +1238,6 @@ func (t *postgresqlTransaction) ArchiveThread(ctx context.Context, sessionID str
 		return nil, err
 	}
 	return t.GetThread(ctx, sessionID, threadID)
-}
-
-func (t *postgresqlTransaction) rejectActivePrimaryThreadArchive(ctx context.Context, sessionID string, threadID string) error {
-	var mainThreadID string
-	var runtimeStatus string
-	if err := t.tx.QueryRowScanner(ctx,
-		`SELECT s.main_thread_id, rs.status
-		   FROM sessions s
-		   JOIN session_runtime_status rs
-		     ON rs.workspace_id = s.workspace_id
-		    AND rs.session_id = s.id
-		  WHERE s.workspace_id = $1
-		    AND s.id = $2
-		  FOR UPDATE OF s, rs`,
-		string(t.workspaceID), sessionID,
-	).Scan(&mainThreadID, &runtimeStatus); err != nil {
-		return err
-	}
-	if threadID == mainThreadID && runtimeStatus != "idle" {
-		return &ConflictError{Message: "the primary session thread can be archived only while the session is idle", InvalidRequest: true}
-	}
-	return nil
 }
 
 func (t *postgresqlTransaction) lockPublicThreadForArchive(ctx context.Context, sessionID string, threadID string) (*Thread, error) {

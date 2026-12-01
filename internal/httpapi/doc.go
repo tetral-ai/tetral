@@ -8,9 +8,10 @@
 //     or query; one http_server_request_duration_seconds sample, or a stream
 //     sample for a route that WithLongRoutes names; and a server span that
 //     starts a new trace, an incoming traceparent becoming only a link of it.
-//     Health checks and /metrics are never recorded (quietPath);
-//     WithQuietRequests and WithUntracedRequests name the other requests that
-//     observe nothing or start no span.
+//     Health checks and /metrics (quietPath) and the requests
+//     WithQuietRequests names leave no record, sample or span when they
+//     succeed; one answered 500 leaves the failure's records like any other
+//     request. WithUntracedRequests names the requests that start no span.
 //   - RequestIDMiddleware gives each request one req_ ID, written to the
 //     request-id header and carried as request.id by the request's record and
 //     its authentication audit record.

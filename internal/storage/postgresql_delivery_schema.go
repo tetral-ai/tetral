@@ -39,7 +39,8 @@ AS $$ BEGIN
                        WHERE b.workspace_id = i.workspace_id AND b.session_id = i.session_id)
            OR EXISTS (SELECT 1 FROM public.session_machine_messages m
                        WHERE m.workspace_id = i.workspace_id AND m.session_id = i.session_id
-                         AND m.runtime_input_id = i.runtime_input_id AND m.change IN ('added', 'removed')))
+                         AND m.runtime_input_id = i.runtime_input_id AND m.change IN ('added', 'removed'))
+           OR i.delivery_tries > 0)
    UNION
    SELECT t.workspace_id, t.session_id FROM public.session_threads t
      JOIN public.sessions s ON s.workspace_id = t.workspace_id AND s.id = t.session_id

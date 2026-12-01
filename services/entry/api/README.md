@@ -337,6 +337,12 @@ approval-reviewer threads are never returned. Thread status is one of `running`,
 | already archived | idempotent — returns the current archived thread DTO |
 | missing or invisible | `404 not_found_error` |
 
+A thread's archive takes the Session's lock before the thread's row, the order
+a Runtime's writes take them in, so an archive and a Runtime's commit of that
+thread's input at the same moment are stored one after the other and neither
+ends in an internal error
+(`TestEngineChainAThreadArchiveAndARuntimesCommitAtTheSameTimeBothEndWithNoInternalError`).
+
 Once the primary thread is archived its input lane is closed: `user.message`
 admission targeting an archived `main_thread_id` is rejected at the session
 admission fence.

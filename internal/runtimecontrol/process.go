@@ -154,6 +154,9 @@ const (
 )
 
 func ProcessStandingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity, authority Authority) (Process, ProcessStanding, error) {
+	if err := RequireControllerIncarnationTx(ctx, tx, authority.ControllerIncarnation); err != nil {
+		return Process{}, ProcessNotWriting, err
+	}
 	process, err := LockProcessTx(ctx, tx, identity)
 	if err != nil {
 		return Process{}, ProcessNotWriting, err
@@ -295,9 +298,6 @@ func ReportProcess(ctx context.Context, client *dbconnect.Client, identity Proce
 			return err
 		}
 		if process.Current && authority.overdue(reportedAt, now) {
-			if err := RequireControllerIncarnationTx(ctx, tx, authority.ControllerIncarnation); err != nil {
-				return err
-			}
 			if _, err := RetireProcessTx(ctx, tx, identity, authority, now); err != nil {
 				return err
 			}
@@ -371,6 +371,9 @@ func renewInTimeProcess(ctx context.Context, client *dbconnect.Client, identity 
 	var result ReportedProcess
 	renewed := false
 	err := client.WithTx(ctx, "runtimecontrol.renew_process", nil, func(tx *dbconnect.Tx) error {
+		if err := RequireControllerIncarnationTx(ctx, tx, authority.ControllerIncarnation); err != nil {
+			return err
+		}
 		process, found, err := readProcessTx(ctx, tx, identity, "FOR SHARE")
 		if err != nil || !found || process.RetiredAt.Valid || !process.Current || process.Phase != phase {
 			return err

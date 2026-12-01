@@ -162,7 +162,7 @@ func HandBackOwedNoticesTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, s
 
 func ReturnUnboundInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, runtimeInputID string, now time.Time) error {
 	_, _, err := requeueInputUnboundTx(ctx, tx, unboundRequeue{WorkspaceID: workspaceID, SessionID: sessionID, RuntimeInputID: runtimeInputID,
-		From: []string{"delivering"}, Now: now, Tries: resetTries})
+		From: []string{"queued", "delivering"}, InputKinds: runtimeinput.NonStartingKinds(), Now: now, Tries: resetTries})
 	return err
 }
 

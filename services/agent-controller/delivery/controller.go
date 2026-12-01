@@ -128,9 +128,10 @@ func (c *Controller) scan(ctx context.Context) error {
 			return err
 		}
 		for _, session := range page {
-			if !c.start(ctx, session) {
-				return ctx.Err()
-			}
+			c.start(ctx, session)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		if len(page) < discoveryPageSize {
 			return nil
@@ -139,7 +140,7 @@ func (c *Controller) scan(ctx context.Context) error {
 	}
 }
 
-func (c *Controller) start(ctx context.Context, session [2]string) bool {
+func (c *Controller) start(ctx context.Context, session [2]string) {
 	c.mu.Lock()
 	if again, working := c.active[session]; working {
 		c.mu.Unlock()
@@ -147,28 +148,25 @@ func (c *Controller) start(ctx context.Context, session [2]string) bool {
 		case again <- struct{}{}:
 		default:
 		}
-		return true
+		return
 	}
 	again := make(chan struct{}, 1)
 	c.active[session] = again
 	c.mu.Unlock()
-	select {
-	case c.slots <- struct{}{}:
-	case <-ctx.Done():
-		c.mu.Lock()
-		delete(c.active, session)
-		c.mu.Unlock()
-		return false
-	}
 	c.workers.Add(1)
 	go func() {
 		defer c.workers.Done()
 		defer func() {
-			<-c.slots
 			c.mu.Lock()
 			delete(c.active, session)
 			c.mu.Unlock()
 		}()
+		select {
+		case c.slots <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		defer func() { <-c.slots }()
 		if err := c.work(ctx, session[0], session[1], again); err != nil && ctx.Err() == nil {
 			if errors.Is(err, runtimecontrol.ErrControllerReplaced) {
 				select {
@@ -181,7 +179,6 @@ func (c *Controller) start(ctx context.Context, session [2]string) bool {
 				slog.String("workspace.id", session[0]), slog.String("session.id", session[1]))
 		}
 	}()
-	return true
 }
 
 func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, again <-chan struct{}) error {
