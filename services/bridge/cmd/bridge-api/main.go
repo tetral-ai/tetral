@@ -12,9 +12,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
-	grpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
-	"github.com/tetral-ai/tetral/internal/transportsecurity"
 	"github.com/tetral-ai/tetral/internal/workload"
 	agentruntimebridge "github.com/tetral-ai/tetral/services/bridge"
 
@@ -24,13 +22,10 @@ import (
 var runWorkload = workload.Run
 var runInternalGRPC = internalgrpc.Run
 var openDatabase = func(ctx context.Context, _ string, dsn string) (dbconnect.OpenResult, error) {
-	return dbconnect.OpenProtectedDSN(ctx, dsn, os.Getenv("TETRAL_DATABASE_TLS_CA_PATH"), os.Getenv("TETRAL_DATABASE_TLS_SERVER_NAME"))
+	return dbconnect.OpenDSN(ctx, dsn, os.Getenv("TETRAL_DATABASE_TLS_CA_PATH"), os.Getenv("TETRAL_DATABASE_TLS_SERVER_NAME"))
 }
-var newBlobStore = blob.NewProtectedS3BlobStore
+var newBlobStore = blob.Open
 var verifySchema = func(ctx context.Context, client *dbconnect.Client) error { return client.VerifySchema(ctx) }
-var newTokenReviewClient func(envReader) (grpcauth.TokenReviewClient, error) = func(env envReader) (grpcauth.TokenReviewClient, error) {
-	return grpcauth.NewTokenReviewClientFromEnv(env)
-}
 var listenTCP = net.Listen
 
 type envReader interface {
@@ -75,18 +70,13 @@ func run(ctx context.Context, env envReader) error {
 	if err := verifySchema(ctx, database.Client); err != nil {
 		return workload.LogStartupFailure(logger, agentruntimebridge.ServiceNameBridgeAPI, workload.WithStartupFailureCause(workload.StartupFailureCauseSchema, err))
 	}
-	// Workspace isolation is enforced by row-level policies that a superuser or
-	// BYPASSRLS role silently defeats. Bridge is the widest writer in the
-	// system, so it refuses to serve on a role that would bypass them.
+
 	if err := database.Client.VerifyRuntimeRole(ctx); err != nil {
 		return workload.LogStartupFailure(logger, agentruntimebridge.ServiceNameBridgeAPI, workload.WithStartupFailureCause(workload.StartupFailureCauseDependencyReadiness, err))
 	}
 	tokenKey, err := agentruntimebridge.RuntimeBindingTokenHMACKeyFromEnv(env)
 	if err != nil {
 		return workload.LogStartupFailure(logger, agentruntimebridge.ServiceNameBridgeAPI, workload.WithStartupFailureCause(workload.StartupFailureCauseConfiguration, err))
-	}
-	if err := transportsecurity.WaitForRoutingProxy(ctx, env.Getenv(transportsecurity.EnvRoutingProxyRequired) == "true"); err != nil {
-		return workload.LogStartupFailure(logger, agentruntimebridge.ServiceNameBridgeAPI, err)
 	}
 	blobConfig, err := blob.LoadConfig()
 	if err != nil {
@@ -113,8 +103,7 @@ func run(ctx context.Context, env envReader) error {
 		Blobs:           blobStore,
 	})
 	coldStart.Advance(ctx)
-	// One process-local LISTEN connection feeds AwaitToolCall waiters
-	// their wake hints; initial readiness and reconnect trigger catch-up reads.
+
 	executionResultListenerCtx, cancelExecutionResultListener := context.WithCancel(resourceCtx)
 	executionResultListenerDone := make(chan struct{})
 	defer func() {
@@ -146,16 +135,14 @@ func run(ctx context.Context, env envReader) error {
 		GRPCListenDefault: ":9090",
 		Register:          func(server *grpc.Server) { agentruntimebridge.RegisterBridgeAPI(server, store) },
 		MethodAuthorizer:  agentruntimebridge.BridgeAPIMethodAuthorizer,
-		// UPDATE-WITH: internal/sessionrpc/bounds.go
-		// (MaxBridgeAPIGRPCMessageBytes).
-		ServerOptions: []grpc.ServerOption{
+
+		ServerOptions: append([]grpc.ServerOption{
 			grpc.MaxRecvMsgSize(sessionrpc.MaxBridgeAPIGRPCMessageBytes),
 			grpc.MaxSendMsgSize(sessionrpc.MaxBridgeAPIGRPCMessageBytes),
-		},
-		DBStatsProvider:      database.Client,
-		RunWorkload:          runWorkload,
-		RunInternalGRPC:      runInternalGRPC,
-		NewTokenReviewClient: func() (grpcauth.TokenReviewClient, error) { return newTokenReviewClient(env) },
-		Listen:               listenTCP,
+		}, agentruntimebridge.AuthorityServerOptions(bridgeConfig.Authority())...),
+		DBStatsProvider: database.Client,
+		RunWorkload:     runWorkload,
+		RunInternalGRPC: runInternalGRPC,
+		Listen:          listenTCP,
 	})
 }

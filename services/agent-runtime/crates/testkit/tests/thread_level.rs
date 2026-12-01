@@ -355,7 +355,7 @@ fn the_draft_of_each_loaded_message_row_is_job_runners_command_and_its_widest_me
                 SessionThreadId(command.session_thread_id.clone()),
                 BindingId(command.binding_id.clone()),
                 BindingGeneration(command.binding_generation),
-                PodUid(command.target_pod_uid.clone()),
+                PodUid(command.target_runtime_id.clone()),
                 RuntimeProcessId(command.runtime_process_id.clone()),
             );
             let scope = LoadScope {
@@ -398,7 +398,7 @@ mod command_pod;
 use command_pod::*;
 use std::time::Duration;
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
+use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 
 use tetral_runtime_core::session::{
     RegistrySettings, SessionCapacity, SessionEnd, ThreadReadiness,
@@ -490,7 +490,7 @@ async fn thread_handle(pod: &Pod, session: &str, thread: &str) -> Option<ThreadH
         binding: Some(bridge::RuntimeBindingRef {
             binding_id: binding(session),
             binding_generation: BINDING_GENERATION,
-            target_pod_uid: POD_UID.to_owned(),
+            target_runtime_id: POD_UID.to_owned(),
             runtime_process_id: PROCESS.to_owned(),
         }),
     };
@@ -1071,7 +1071,7 @@ fn non_starting_request(
         session_thread_id: thread.to_owned(),
         binding_id: binding(session),
         binding_generation: BINDING_GENERATION,
-        target_pod_uid: POD_UID.to_owned(),
+        target_runtime_id: POD_UID.to_owned(),
         runtime_input_id: input.to_owned(),
         input_order: 1,
         runtime_process_id: PROCESS.to_owned(),
@@ -1193,7 +1193,7 @@ fn a_machine_removal_accepted_while_its_session_loads_is_in_effect_once_the_sess
                 request.set_timeout(Duration::from_millis(250));
                 request
                     .extensions_mut()
-                    .insert(tetral_runtime_pod::grpc_server::RequestScope { spawner });
+                    .insert(tetral_runtime_server::grpc_server::RequestScope { spawner });
                 commands
                     .accept_non_starting_input(request)
                     .await
@@ -1887,7 +1887,7 @@ macro_rules! fenced {
             session_thread_id: "sthr_f".to_owned(),
             binding_id: binding("sesn_f"),
             binding_generation: $generation,
-            target_pod_uid: POD_UID.to_owned(),
+            target_runtime_id: POD_UID.to_owned(),
             runtime_process_id: PROCESS.to_owned(),
             $($field: $value,)*
             ..pod::$request::default()
@@ -2111,7 +2111,7 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
             let commands = std::sync::Arc::clone(&pod.commands);
             let spawner = scope.spawner();
             let mut handler = Box::pin(async move {
-                let scoped = tetral_runtime_pod::grpc_server::RequestScope { spawner };
+                let scoped = tetral_runtime_server::grpc_server::RequestScope { spawner };
                 match late {
                     LateRequest::Ordinary | LateRequest::SameSource => {
                         let mut request = tonic::Request::new(input_request(
@@ -2369,9 +2369,9 @@ fn a_control_request_of_another_binding_reaches_no_session_and_the_checks_keep_t
         let mut other_pod =
             input_request("sesn_f", "sthr_f", "rin_f2", &messages_command(&["hello"]));
         other_pod.binding_generation = BINDING_GENERATION + 1;
-        other_pod.target_pod_uid = "pod-uid-other".to_owned();
+        other_pod.target_runtime_id = "pod-uid-other".to_owned();
         let mut other_process = other_pod.clone();
-        other_process.target_pod_uid = POD_UID.to_owned();
+        other_process.target_runtime_id = POD_UID.to_owned();
         other_process.runtime_process_id = "process-other".to_owned();
         let earlier_checks = (
             rejection!(
@@ -2485,7 +2485,7 @@ async fn replay(
             let serving = start_as(
                 recorded,
                 registry_settings(),
-                &command.target_pod_uid,
+                &command.target_runtime_id,
                 &command.runtime_process_id,
             );
             pod = Some((serving, binding));
@@ -2881,7 +2881,7 @@ fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles
         };
         let root = tetral_runtime_kernel::Scope::root();
         let (calls, _bridge) = tetral_runtime_testkit::fake_bridge::fake_bridge(
-            tetral_runtime_pod::config::bridge_method_policies(),
+            tetral_runtime_server::config::bridge_method_policies(),
         );
         let stored = decoded(thread_load("sthr_q", "main"));
         let (handle, commands) = start_thread(
@@ -2939,7 +2939,7 @@ fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles
             .collect();
         drop(task);
         let (calls, _bridge) = tetral_runtime_testkit::fake_bridge::fake_bridge(
-            tetral_runtime_pod::config::bridge_method_policies(),
+            tetral_runtime_server::config::bridge_method_policies(),
         );
         let (closing, commands) = start_thread(
             calls,
@@ -3159,7 +3159,7 @@ fn a_deletion_admitted_during_an_expired_release_ends_its_residency_at_once_and_
         ));
         request
             .extensions_mut()
-            .insert(tetral_runtime_pod::grpc_server::RequestScope {
+            .insert(tetral_runtime_server::grpc_server::RequestScope {
                 spawner: waiter_scope.spawner(),
             });
         let commands = std::sync::Arc::clone(&pod.commands);
@@ -3382,7 +3382,7 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
             ));
             request
                 .extensions_mut()
-                .insert(tetral_runtime_pod::grpc_server::RequestScope {
+                .insert(tetral_runtime_server::grpc_server::RequestScope {
                     spawner: delivery_scope.spawner(),
                 });
             let mut handler = std::pin::pin!(pod.commands.accept_input(request));
@@ -3730,7 +3730,7 @@ fn a_non_starting_input_that_its_session_has_not_taken_by_its_deadline_is_refuse
             request.set_timeout(Duration::from_millis(250));
             request
                 .extensions_mut()
-                .insert(tetral_runtime_pod::grpc_server::RequestScope {
+                .insert(tetral_runtime_server::grpc_server::RequestScope {
                     spawner: scope.spawner(),
                 });
             request
@@ -3910,7 +3910,7 @@ async fn thread_steps(steps: &[ThreadStep]) -> (Vec<String>, Option<Vec<String>>
     use tetral_runtime_core::thread::task::start_thread;
     let root = tetral_runtime_kernel::Scope::root();
     let (calls, _bridge) = tetral_runtime_testkit::fake_bridge::fake_bridge(
-        tetral_runtime_pod::config::bridge_method_policies(),
+        tetral_runtime_server::config::bridge_method_policies(),
     );
     let (handle, commands) = start_thread(
         calls,
@@ -4084,7 +4084,7 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
             ));
             request
                 .extensions_mut()
-                .insert(tetral_runtime_pod::grpc_server::RequestScope {
+                .insert(tetral_runtime_server::grpc_server::RequestScope {
                     spawner: delivery_scope.spawner(),
                 });
             let mut handler = std::pin::pin!(pod.commands.accept_input(request));
@@ -4216,7 +4216,7 @@ fn each_command_still_queued_at_a_thread_task_that_panics_ends_unanswered_and_a_
     run(TestClock::RealOnOneThread, async {
         let root = tetral_runtime_kernel::Scope::root();
         let (calls, mut bridge) = tetral_runtime_testkit::fake_bridge::fake_bridge(
-            tetral_runtime_pod::config::bridge_method_policies(),
+            tetral_runtime_server::config::bridge_method_policies(),
         );
         let mut load = thread_load("sthr_x", "main");
         load.inputs.push(bridge::LoadedInput {

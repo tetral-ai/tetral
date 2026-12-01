@@ -4,20 +4,8 @@ import { ServiceLifecycleDefaults } from "@tetral/gateway-protocol/src/service-l
 import { openPostgresSQLOwner } from "@tetral/ts-dbconnect";
 import { beginServiceColdStart, completeServiceColdStart, createDiagnosticStreamSink, createTelemetry, diagnosticMetricsText, endServiceColdStartPhase, failServiceColdStart, failServiceColdStartAtConfig, installTelemetry, processFailureLogRecord, processShutdownFailureLogRecord, registerProcessSignalHandlers, runProcessEntry } from "@tetral/ts-observability";
 import type { Telemetry } from "@tetral/ts-observability";
-/**
- * @packageDocumentation
- *
- * Composes the MCP connector process from configuration, schema access,
- * workload authentication, Bridge clients, the MCP SDK client, and its gRPC
- * and operations listeners. Startup keeps readiness false until prerequisite
- * material is validated and both listeners are bound; shutdown withdraws
- * readiness before stopping listeners, cached MCP clients, and SQL access.
- * The Bun executable entry point and startup tests call this module, which in
- * turn wires the package's config, auth, service, server, logging, and metrics
- * modules together with Gateway protocol and schema helpers.
- */
 
-import { authenticateMcpCaller, KubernetesTokenReviewClient, validateKubernetesTokenReviewReviewerMaterial } from "./auth.js";
+import { RoleTokenVerifier } from "@tetral/gateway-protocol/src/role-token.js";
 import { BridgeAPIMcpToolResultIdempotencyStore } from "./bridge-client.js";
 import { McpSDKClient } from "./client.js";
 import { loadMcpConnectorConfigFromProcessEnv } from "./config.js";
@@ -37,15 +25,8 @@ import type { ProcessFailurePhase } from "@tetral/ts-observability";
 import type { McpConnectorLogRecord, McpConnectorLogger } from "./logger.js";
 import type { McpConnectorGrpcServer } from "./server.js";
 
-/**
- * Starts the MCP connector process and keeps it alive until the supplied wait
- * operation settles.
- *
- * Production uses process environment configuration and concrete MCP, Bridge,
- * TokenReview, and SQL dependencies. Optional collaborators expose the same
- * composition boundary to startup tests. The process becomes ready only after
- * schema and reviewer-material checks pass and both listeners bind.
- */
+const McpMethods: ReadonlySet<string> = new Set(["/tetral.provider_gateway.v1.McpConnectorService/RunMcpTool"]);
+
 export async function runMcpConnectorCommand(options: {
   readonly processBoundary?: ExecutableProcessBoundary;
   readonly bindAddress?: string | undefined;
@@ -56,7 +37,6 @@ export async function runMcpConnectorCommand(options: {
   readonly sqlFactory?: ((options: Bun.SQL.PostgresOrMySQLOptions) => SchemaSQL & { readonly close?: (options?: { readonly timeout?: number }) => Promise<void> }) | undefined;
   readonly schemaVerifier?: ((sql: SchemaSQL) => Promise<void>) | undefined;
   readonly logger?: McpConnectorLogger | undefined;
-  readonly reviewerMaterialValidator?: typeof validateKubernetesTokenReviewReviewerMaterial | undefined;
   readonly serverFactory?: ((service: McpConnectorServiceShell) => McpConnectorGrpcServer) | undefined;
   readonly httpServerFactory?: ((
     address: string,
@@ -70,7 +50,7 @@ export async function runMcpConnectorCommand(options: {
   const registerDiagnosticCleanup = (owner: object): void => {
     if (diagnosticOwners.includes(owner)) return;
     diagnosticOwners.push(owner);
-    try { if ("flush" in owner && typeof owner.flush === "function") diagnosticReleases.push(owner.flush.bind(owner)); } catch { /* best effort */ }
+    try { if ("flush" in owner && typeof owner.flush === "function") diagnosticReleases.push(owner.flush.bind(owner)); } catch {}
   };
   let logger: McpConnectorLogger | undefined;
   let telemetry: Telemetry | undefined;
@@ -79,7 +59,7 @@ export async function runMcpConnectorCommand(options: {
     try {
       logger?.error(record);
     } catch {
-      /* observability does not own lifecycle */
+
     }
   };
   let drainTimeoutMs: number = ServiceLifecycleDefaults.drainTimeoutMs,
@@ -119,7 +99,7 @@ export async function runMcpConnectorCommand(options: {
         disarmExit?.();
         await telemetry?.shutdown();
         restoreTelemetry?.();
-        for (const release of diagnosticReleases) { try { release(); } catch { /* best effort */ } }
+        for (const release of diagnosticReleases) { try { release(); } catch {} }
         diagnosticSink?.close();
       }
       if (failed) throw firstFailure;
@@ -182,7 +162,7 @@ export async function runMcpConnectorCommand(options: {
             if (failed) logger?.error({ ...record, ...semanticErrorFields({ errorCode: "operation_failed", cause: causeOf(event.error ?? "a replaced database pool did not close") }) });
             else logger?.info(record);
           } catch {
-            /* sink failure cannot alter SQL generation custody */
+
           }
         },
         ...(config.config.databaseTLS !== undefined
@@ -247,15 +227,11 @@ export async function runMcpConnectorCommand(options: {
         close: () =>
           client.closeAll(shutdownDeadline ?? new Date(Date.now() + 5000)),
       });
-    const tokenReviewClient = new KubernetesTokenReviewClient({
-      apiServerUrl: config.config.kubernetesApiServerUrl,
-      reviewerTokenPath: config.config.tokenReviewReviewerTokenPath,
-      apiServerCaCertPath: config.config.kubernetesApiCaCertPath,
-    });
+    const roles = new RoleTokenVerifier(config.config.rolePublicKey);
     const idempotencyStore = new BridgeAPIMcpToolResultIdempotencyStore({
       logger,
       address: config.config.bridgeApiGrpcAddress,
-      tokenPath: config.config.bridgeTokenPath,
+      roleToken: config.config.roleToken,
       claimTimeoutMs: config.config.bridgePolicies.claimMcpToolResult,
       commitTimeoutMs: config.config.bridgePolicies.commitMcpToolResult,
       relinquishTimeoutMs: config.config.bridgePolicies.relinquishMcpToolResult,
@@ -276,16 +252,7 @@ export async function runMcpConnectorCommand(options: {
       executionTimeoutMs: config.config.clientPolicies.executionTimeoutMs,
       activeSessionCount: () => typeof client.connectionCount === "function" ? client.connectionCount() : 0,
       authenticator: {
-        authenticate: async ({ metadata, method }) =>
-          await authenticateMcpCaller({
-            metadata,
-            method,
-            tokenReviewClient,
-            allowedRuntimePod: {
-              namespace: config.config.allowedRuntimePod.namespace,
-              name: config.config.allowedRuntimePod.serviceAccount,
-            },
-          }),
+        authenticate: ({ metadata, method }) => roles.runtimeCaller(metadata, method, McpMethods),
       },
     });
     const server = (options.serverFactory ?? createMcpConnectorGrpcServer)(
@@ -296,10 +263,6 @@ export async function runMcpConnectorCommand(options: {
       close: () => server.shutdown(shutdownDeadline),
     });
     let httpServer: ReturnType<typeof createMcpConnectorHttpServer> | undefined;
-    await (options.reviewerMaterialValidator ?? validateKubernetesTokenReviewReviewerMaterial)({
-      reviewerTokenPath: config.config.tokenReviewReviewerTokenPath,
-      apiServerCaCertPath: config.config.kubernetesApiCaCertPath,
-    });
     endServiceColdStartPhase("dependencies");
     phase = "listener";
     await server.bind(options.bindAddress ?? config.config.grpcBindAddress);

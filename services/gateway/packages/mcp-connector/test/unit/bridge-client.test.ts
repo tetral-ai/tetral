@@ -471,7 +471,7 @@ function mcpContext(): McpIdempotencyContext {
     bindingId: "bind_1",
     bindingGeneration: 1,
     runtimeProcessId: "process-test",
-    runtimePodUid: "pod_1",
+    runtimeId: "pod_1",
   };
 }
 
@@ -486,7 +486,7 @@ function relinquishRequest(): RelinquishMcpToolResultRequest {
         bindingId: context.bindingId,
         bindingGeneration: context.bindingGeneration,
         runtimeProcessId: context.runtimeProcessId,
-        targetPodUid: context.runtimePodUid,
+        targetRuntimeId: context.runtimeId,
       },
     },
     toolUseEventId: key.toolUseEventId,
@@ -505,7 +505,7 @@ function claimRequest(): ClaimMcpToolResultRequest {
         bindingId: context.bindingId,
         bindingGeneration: context.bindingGeneration,
         runtimeProcessId: context.runtimeProcessId,
-        targetPodUid: context.runtimePodUid,
+        targetRuntimeId: context.runtimeId,
       },
     },
     toolUseEventId: key.toolUseEventId,

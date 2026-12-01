@@ -776,7 +776,7 @@ type RecoverThreadRequest struct {
 	SessionThreadId   string                 `protobuf:"bytes,3,opt,name=session_thread_id,json=sessionThreadId,proto3" json:"session_thread_id,omitempty"`
 	BindingId         string                 `protobuf:"bytes,4,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
 	BindingGeneration int64                  `protobuf:"varint,5,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
-	TargetPodUid      string                 `protobuf:"bytes,6,opt,name=target_pod_uid,json=targetPodUid,proto3" json:"target_pod_uid,omitempty"`
+	TargetRuntimeId   string                 `protobuf:"bytes,6,opt,name=target_runtime_id,json=targetRuntimeId,proto3" json:"target_runtime_id,omitempty"`
 	SourceEventId     string                 `protobuf:"bytes,7,opt,name=source_event_id,json=sourceEventId,proto3" json:"source_event_id,omitempty"`
 	RecoveryLeaseRef  *RecoveryLeaseRef      `protobuf:"bytes,9,opt,name=recovery_lease_ref,json=recoveryLeaseRef,proto3" json:"recovery_lease_ref,omitempty"`
 	RuntimeProcessId  string                 `protobuf:"bytes,11,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
@@ -850,9 +850,9 @@ func (x *RecoverThreadRequest) GetBindingGeneration() int64 {
 	return 0
 }
 
-func (x *RecoverThreadRequest) GetTargetPodUid() string {
+func (x *RecoverThreadRequest) GetTargetRuntimeId() string {
 	if x != nil {
-		return x.TargetPodUid
+		return x.TargetRuntimeId
 	}
 	return ""
 }
@@ -1182,7 +1182,7 @@ type AcceptInputRequest struct {
 	SessionThreadId   string                 `protobuf:"bytes,3,opt,name=session_thread_id,json=sessionThreadId,proto3" json:"session_thread_id,omitempty"`
 	BindingId         string                 `protobuf:"bytes,4,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
 	BindingGeneration int64                  `protobuf:"varint,5,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
-	TargetPodUid      string                 `protobuf:"bytes,6,opt,name=target_pod_uid,json=targetPodUid,proto3" json:"target_pod_uid,omitempty"`
+	TargetRuntimeId   string                 `protobuf:"bytes,6,opt,name=target_runtime_id,json=targetRuntimeId,proto3" json:"target_runtime_id,omitempty"`
 	RuntimeInputId    string                 `protobuf:"bytes,7,opt,name=runtime_input_id,json=runtimeInputId,proto3" json:"runtime_input_id,omitempty"`
 	InputOrder        int64                  `protobuf:"varint,8,opt,name=input_order,json=inputOrder,proto3" json:"input_order,omitempty"`
 	// Types that are valid to be assigned to Content:
@@ -1260,9 +1260,9 @@ func (x *AcceptInputRequest) GetBindingGeneration() int64 {
 	return 0
 }
 
-func (x *AcceptInputRequest) GetTargetPodUid() string {
+func (x *AcceptInputRequest) GetTargetRuntimeId() string {
 	if x != nil {
-		return x.TargetPodUid
+		return x.TargetRuntimeId
 	}
 	return ""
 }
@@ -1602,7 +1602,7 @@ type AcceptAgentMailRequest struct {
 	SessionThreadId   string                 `protobuf:"bytes,3,opt,name=session_thread_id,json=sessionThreadId,proto3" json:"session_thread_id,omitempty"`
 	BindingId         string                 `protobuf:"bytes,4,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
 	BindingGeneration int64                  `protobuf:"varint,5,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
-	TargetPodUid      string                 `protobuf:"bytes,6,opt,name=target_pod_uid,json=targetPodUid,proto3" json:"target_pod_uid,omitempty"`
+	TargetRuntimeId   string                 `protobuf:"bytes,6,opt,name=target_runtime_id,json=targetRuntimeId,proto3" json:"target_runtime_id,omitempty"`
 	RuntimeInputId    string                 `protobuf:"bytes,7,opt,name=runtime_input_id,json=runtimeInputId,proto3" json:"runtime_input_id,omitempty"`
 	DeliveryId        string                 `protobuf:"bytes,8,opt,name=delivery_id,json=deliveryId,proto3" json:"delivery_id,omitempty"`
 	Content           string                 `protobuf:"bytes,9,opt,name=content,proto3" json:"content,omitempty"`
@@ -1676,9 +1676,9 @@ func (x *AcceptAgentMailRequest) GetBindingGeneration() int64 {
 	return 0
 }
 
-func (x *AcceptAgentMailRequest) GetTargetPodUid() string {
+func (x *AcceptAgentMailRequest) GetTargetRuntimeId() string {
 	if x != nil {
-		return x.TargetPodUid
+		return x.TargetRuntimeId
 	}
 	return ""
 }
@@ -1940,7 +1940,7 @@ type AcceptTaskNotificationRequest struct {
 	SessionThreadId   string                 `protobuf:"bytes,3,opt,name=session_thread_id,json=sessionThreadId,proto3" json:"session_thread_id,omitempty"`
 	BindingId         string                 `protobuf:"bytes,4,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
 	BindingGeneration int64                  `protobuf:"varint,5,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
-	TargetPodUid      string                 `protobuf:"bytes,6,opt,name=target_pod_uid,json=targetPodUid,proto3" json:"target_pod_uid,omitempty"`
+	TargetRuntimeId   string                 `protobuf:"bytes,6,opt,name=target_runtime_id,json=targetRuntimeId,proto3" json:"target_runtime_id,omitempty"`
 	RuntimeInputId    string                 `protobuf:"bytes,7,opt,name=runtime_input_id,json=runtimeInputId,proto3" json:"runtime_input_id,omitempty"`
 	InputOrder        int64                  `protobuf:"varint,8,opt,name=input_order,json=inputOrder,proto3" json:"input_order,omitempty"`
 	NotificationJson  string                 `protobuf:"bytes,9,opt,name=notification_json,json=notificationJson,proto3" json:"notification_json,omitempty"`
@@ -2014,9 +2014,9 @@ func (x *AcceptTaskNotificationRequest) GetBindingGeneration() int64 {
 	return 0
 }
 
-func (x *AcceptTaskNotificationRequest) GetTargetPodUid() string {
+func (x *AcceptTaskNotificationRequest) GetTargetRuntimeId() string {
 	if x != nil {
-		return x.TargetPodUid
+		return x.TargetRuntimeId
 	}
 	return ""
 }
@@ -2278,7 +2278,7 @@ type AcceptNonStartingInputRequest struct {
 	SessionThreadId   string                 `protobuf:"bytes,3,opt,name=session_thread_id,json=sessionThreadId,proto3" json:"session_thread_id,omitempty"`
 	BindingId         string                 `protobuf:"bytes,4,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
 	BindingGeneration int64                  `protobuf:"varint,5,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
-	TargetPodUid      string                 `protobuf:"bytes,6,opt,name=target_pod_uid,json=targetPodUid,proto3" json:"target_pod_uid,omitempty"`
+	TargetRuntimeId   string                 `protobuf:"bytes,6,opt,name=target_runtime_id,json=targetRuntimeId,proto3" json:"target_runtime_id,omitempty"`
 	RuntimeInputId    string                 `protobuf:"bytes,7,opt,name=runtime_input_id,json=runtimeInputId,proto3" json:"runtime_input_id,omitempty"`
 	InputOrder        int64                  `protobuf:"varint,8,opt,name=input_order,json=inputOrder,proto3" json:"input_order,omitempty"`
 	RuntimeProcessId  string                 `protobuf:"bytes,9,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
@@ -2353,9 +2353,9 @@ func (x *AcceptNonStartingInputRequest) GetBindingGeneration() int64 {
 	return 0
 }
 
-func (x *AcceptNonStartingInputRequest) GetTargetPodUid() string {
+func (x *AcceptNonStartingInputRequest) GetTargetRuntimeId() string {
 	if x != nil {
-		return x.TargetPodUid
+		return x.TargetRuntimeId
 	}
 	return ""
 }
@@ -2624,7 +2624,7 @@ type InterruptRequest struct {
 	SessionThreadId   string                 `protobuf:"bytes,3,opt,name=session_thread_id,json=sessionThreadId,proto3" json:"session_thread_id,omitempty"`
 	BindingId         string                 `protobuf:"bytes,4,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
 	BindingGeneration int64                  `protobuf:"varint,5,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
-	TargetPodUid      string                 `protobuf:"bytes,6,opt,name=target_pod_uid,json=targetPodUid,proto3" json:"target_pod_uid,omitempty"`
+	TargetRuntimeId   string                 `protobuf:"bytes,6,opt,name=target_runtime_id,json=targetRuntimeId,proto3" json:"target_runtime_id,omitempty"`
 	RuntimeInputId    string                 `protobuf:"bytes,7,opt,name=runtime_input_id,json=runtimeInputId,proto3" json:"runtime_input_id,omitempty"`
 	Origin            InterruptOrigin        `protobuf:"varint,9,opt,name=origin,proto3,enum=tetral.agent_runtime.v1.InterruptOrigin" json:"origin,omitempty"`
 	InterruptLeaseRef *InterruptLeaseRef     `protobuf:"bytes,10,opt,name=interrupt_lease_ref,json=interruptLeaseRef,proto3" json:"interrupt_lease_ref,omitempty"`
@@ -2698,9 +2698,9 @@ func (x *InterruptRequest) GetBindingGeneration() int64 {
 	return 0
 }
 
-func (x *InterruptRequest) GetTargetPodUid() string {
+func (x *InterruptRequest) GetTargetRuntimeId() string {
 	if x != nil {
-		return x.TargetPodUid
+		return x.TargetRuntimeId
 	}
 	return ""
 }
@@ -3030,7 +3030,7 @@ type ResolveToolConfirmationRequest struct {
 	SessionThreadId   string                   `protobuf:"bytes,3,opt,name=session_thread_id,json=sessionThreadId,proto3" json:"session_thread_id,omitempty"`
 	BindingId         string                   `protobuf:"bytes,4,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
 	BindingGeneration int64                    `protobuf:"varint,5,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
-	TargetPodUid      string                   `protobuf:"bytes,6,opt,name=target_pod_uid,json=targetPodUid,proto3" json:"target_pod_uid,omitempty"`
+	TargetRuntimeId   string                   `protobuf:"bytes,6,opt,name=target_runtime_id,json=targetRuntimeId,proto3" json:"target_runtime_id,omitempty"`
 	RuntimeInputId    string                   `protobuf:"bytes,7,opt,name=runtime_input_id,json=runtimeInputId,proto3" json:"runtime_input_id,omitempty"`
 	ToolUseEventId    string                   `protobuf:"bytes,8,opt,name=tool_use_event_id,json=toolUseEventId,proto3" json:"tool_use_event_id,omitempty"`
 	Decision          ToolConfirmationDecision `protobuf:"varint,9,opt,name=decision,proto3,enum=tetral.agent_runtime.v1.ToolConfirmationDecision" json:"decision,omitempty"`
@@ -3105,9 +3105,9 @@ func (x *ResolveToolConfirmationRequest) GetBindingGeneration() int64 {
 	return 0
 }
 
-func (x *ResolveToolConfirmationRequest) GetTargetPodUid() string {
+func (x *ResolveToolConfirmationRequest) GetTargetRuntimeId() string {
 	if x != nil {
-		return x.TargetPodUid
+		return x.TargetRuntimeId
 	}
 	return ""
 }
@@ -3427,7 +3427,7 @@ type ApplyRuntimeConfigRequest struct {
 	SessionId         string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	BindingId         string                 `protobuf:"bytes,3,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
 	BindingGeneration int64                  `protobuf:"varint,4,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
-	TargetPodUid      string                 `protobuf:"bytes,5,opt,name=target_pod_uid,json=targetPodUid,proto3" json:"target_pod_uid,omitempty"`
+	TargetRuntimeId   string                 `protobuf:"bytes,5,opt,name=target_runtime_id,json=targetRuntimeId,proto3" json:"target_runtime_id,omitempty"`
 	// Types that are valid to be assigned to Config:
 	//
 	//	*ApplyRuntimeConfigRequest_SessionConfig
@@ -3495,9 +3495,9 @@ func (x *ApplyRuntimeConfigRequest) GetBindingGeneration() int64 {
 	return 0
 }
 
-func (x *ApplyRuntimeConfigRequest) GetTargetPodUid() string {
+func (x *ApplyRuntimeConfigRequest) GetTargetRuntimeId() string {
 	if x != nil {
-		return x.TargetPodUid
+		return x.TargetRuntimeId
 	}
 	return ""
 }
@@ -3867,7 +3867,7 @@ type CleanupSessionRequest struct {
 	SessionId          string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	BindingId          string                 `protobuf:"bytes,3,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
 	BindingGeneration  int64                  `protobuf:"varint,4,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
-	TargetPodUid       string                 `protobuf:"bytes,5,opt,name=target_pod_uid,json=targetPodUid,proto3" json:"target_pod_uid,omitempty"`
+	TargetRuntimeId    string                 `protobuf:"bytes,5,opt,name=target_runtime_id,json=targetRuntimeId,proto3" json:"target_runtime_id,omitempty"`
 	CleanupOperationId string                 `protobuf:"bytes,6,opt,name=cleanup_operation_id,json=cleanupOperationId,proto3" json:"cleanup_operation_id,omitempty"`
 	Reason             CleanupSessionReason   `protobuf:"varint,7,opt,name=reason,proto3,enum=tetral.agent_runtime.v1.CleanupSessionReason" json:"reason,omitempty"`
 	RuntimeProcessId   string                 `protobuf:"bytes,8,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
@@ -3933,9 +3933,9 @@ func (x *CleanupSessionRequest) GetBindingGeneration() int64 {
 	return 0
 }
 
-func (x *CleanupSessionRequest) GetTargetPodUid() string {
+func (x *CleanupSessionRequest) GetTargetRuntimeId() string {
 	if x != nil {
-		return x.TargetPodUid
+		return x.TargetRuntimeId
 	}
 	return ""
 }
@@ -4187,7 +4187,7 @@ var File_tetral_agent_runtime_v1_agent_runtime_proto protoreflect.FileDescriptor
 
 const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\n" +
-	"+tetral/agent_runtime/v1/agent_runtime.proto\x12\x17tetral.agent_runtime.v1\"\xdb\x03\n" +
+	"+tetral/agent_runtime/v1/agent_runtime.proto\x12\x17tetral.agent_runtime.v1\"\xe1\x03\n" +
 	"\x14RecoverThreadRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
@@ -4195,8 +4195,8 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x11session_thread_id\x18\x03 \x01(\tR\x0fsessionThreadId\x12\x1d\n" +
 	"\n" +
 	"binding_id\x18\x04 \x01(\tR\tbindingId\x12-\n" +
-	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12$\n" +
-	"\x0etarget_pod_uid\x18\x06 \x01(\tR\ftargetPodUid\x12&\n" +
+	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12*\n" +
+	"\x11target_runtime_id\x18\x06 \x01(\tR\x0ftargetRuntimeId\x12&\n" +
 	"\x0fsource_event_id\x18\a \x01(\tR\rsourceEventId\x12W\n" +
 	"\x12recovery_lease_ref\x18\t \x01(\v2).tetral.agent_runtime.v1.RecoveryLeaseRefR\x10recoveryLeaseRef\x12,\n" +
 	"\x12runtime_process_id\x18\v \x01(\tR\x10runtimeProcessId\x12\x1d\n" +
@@ -4219,7 +4219,7 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x16RecoverThreadDuplicate\"|\n" +
 	"\x15RecoverThreadRejected\x12E\n" +
 	"\x06reason\x18\x01 \x01(\x0e2-.tetral.agent_runtime.v1.RecoverThreadFailureR\x06reason\x12\x1c\n" +
-	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xf0\x03\n" +
+	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xf6\x03\n" +
 	"\x12AcceptInputRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
@@ -4227,8 +4227,8 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x11session_thread_id\x18\x03 \x01(\tR\x0fsessionThreadId\x12\x1d\n" +
 	"\n" +
 	"binding_id\x18\x04 \x01(\tR\tbindingId\x12-\n" +
-	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12$\n" +
-	"\x0etarget_pod_uid\x18\x06 \x01(\tR\ftargetPodUid\x12(\n" +
+	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12*\n" +
+	"\x11target_runtime_id\x18\x06 \x01(\tR\x0ftargetRuntimeId\x12(\n" +
 	"\x10runtime_input_id\x18\a \x01(\tR\x0eruntimeInputId\x12\x1f\n" +
 	"\vinput_order\x18\b \x01(\x03R\n" +
 	"inputOrder\x12%\n" +
@@ -4248,7 +4248,7 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x14AcceptInputDuplicate\"x\n" +
 	"\x13AcceptInputRejected\x12C\n" +
 	"\x06reason\x18\x01 \x01(\x0e2+.tetral.agent_runtime.v1.AcceptInputFailureR\x06reason\x12\x1c\n" +
-	"\tretryable\x18\x02 \x01(\bR\tretryable\"\x8d\x03\n" +
+	"\tretryable\x18\x02 \x01(\bR\tretryable\"\x93\x03\n" +
 	"\x16AcceptAgentMailRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
@@ -4256,8 +4256,8 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x11session_thread_id\x18\x03 \x01(\tR\x0fsessionThreadId\x12\x1d\n" +
 	"\n" +
 	"binding_id\x18\x04 \x01(\tR\tbindingId\x12-\n" +
-	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12$\n" +
-	"\x0etarget_pod_uid\x18\x06 \x01(\tR\ftargetPodUid\x12(\n" +
+	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12*\n" +
+	"\x11target_runtime_id\x18\x06 \x01(\tR\x0ftargetRuntimeId\x12(\n" +
 	"\x10runtime_input_id\x18\a \x01(\tR\x0eruntimeInputId\x12\x1f\n" +
 	"\vdelivery_id\x18\b \x01(\tR\n" +
 	"deliveryId\x12\x18\n" +
@@ -4273,7 +4273,7 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x18AcceptAgentMailDuplicate\"\x80\x01\n" +
 	"\x17AcceptAgentMailRejected\x12G\n" +
 	"\x06reason\x18\x01 \x01(\x0e2/.tetral.agent_runtime.v1.AcceptAgentMailFailureR\x06reason\x12\x1c\n" +
-	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xa7\x03\n" +
+	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xad\x03\n" +
 	"\x1dAcceptTaskNotificationRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
@@ -4281,8 +4281,8 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x11session_thread_id\x18\x03 \x01(\tR\x0fsessionThreadId\x12\x1d\n" +
 	"\n" +
 	"binding_id\x18\x04 \x01(\tR\tbindingId\x12-\n" +
-	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12$\n" +
-	"\x0etarget_pod_uid\x18\x06 \x01(\tR\ftargetPodUid\x12(\n" +
+	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12*\n" +
+	"\x11target_runtime_id\x18\x06 \x01(\tR\x0ftargetRuntimeId\x12(\n" +
 	"\x10runtime_input_id\x18\a \x01(\tR\x0eruntimeInputId\x12\x1f\n" +
 	"\vinput_order\x18\b \x01(\x03R\n" +
 	"inputOrder\x12+\n" +
@@ -4298,7 +4298,7 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x1fAcceptTaskNotificationDuplicate\"\x8e\x01\n" +
 	"\x1eAcceptTaskNotificationRejected\x12N\n" +
 	"\x06reason\x18\x01 \x01(\x0e26.tetral.agent_runtime.v1.AcceptTaskNotificationFailureR\x06reason\x12\x1c\n" +
-	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xbc\x03\n" +
+	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xc2\x03\n" +
 	"\x1dAcceptNonStartingInputRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
@@ -4306,8 +4306,8 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x11session_thread_id\x18\x03 \x01(\tR\x0fsessionThreadId\x12\x1d\n" +
 	"\n" +
 	"binding_id\x18\x04 \x01(\tR\tbindingId\x12-\n" +
-	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12$\n" +
-	"\x0etarget_pod_uid\x18\x06 \x01(\tR\ftargetPodUid\x12(\n" +
+	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12*\n" +
+	"\x11target_runtime_id\x18\x06 \x01(\tR\x0ftargetRuntimeId\x12(\n" +
 	"\x10runtime_input_id\x18\a \x01(\tR\x0eruntimeInputId\x12\x1f\n" +
 	"\vinput_order\x18\b \x01(\x03R\n" +
 	"inputOrder\x12,\n" +
@@ -4325,7 +4325,7 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x1fAcceptNonStartingInputDuplicate\"\x8e\x01\n" +
 	"\x1eAcceptNonStartingInputRejected\x12N\n" +
 	"\x06reason\x18\x01 \x01(\x0e26.tetral.agent_runtime.v1.AcceptNonStartingInputFailureR\x06reason\x12\x1c\n" +
-	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xfd\x03\n" +
+	"\tretryable\x18\x02 \x01(\bR\tretryable\"\x83\x04\n" +
 	"\x10InterruptRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
@@ -4333,8 +4333,8 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x11session_thread_id\x18\x03 \x01(\tR\x0fsessionThreadId\x12\x1d\n" +
 	"\n" +
 	"binding_id\x18\x04 \x01(\tR\tbindingId\x12-\n" +
-	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12$\n" +
-	"\x0etarget_pod_uid\x18\x06 \x01(\tR\ftargetPodUid\x12(\n" +
+	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12*\n" +
+	"\x11target_runtime_id\x18\x06 \x01(\tR\x0ftargetRuntimeId\x12(\n" +
 	"\x10runtime_input_id\x18\a \x01(\tR\x0eruntimeInputId\x12@\n" +
 	"\x06origin\x18\t \x01(\x0e2(.tetral.agent_runtime.v1.InterruptOriginR\x06origin\x12Z\n" +
 	"\x13interrupt_lease_ref\x18\n" +
@@ -4356,7 +4356,7 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x12InterruptDuplicate\"t\n" +
 	"\x11InterruptRejected\x12A\n" +
 	"\x06reason\x18\x01 \x01(\x0e2).tetral.agent_runtime.v1.InterruptFailureR\x06reason\x12\x1c\n" +
-	"\tretryable\x18\x02 \x01(\bR\tretryable\"\x8d\x04\n" +
+	"\tretryable\x18\x02 \x01(\bR\tretryable\"\x93\x04\n" +
 	"\x1eResolveToolConfirmationRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
@@ -4364,8 +4364,8 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x11session_thread_id\x18\x03 \x01(\tR\x0fsessionThreadId\x12\x1d\n" +
 	"\n" +
 	"binding_id\x18\x04 \x01(\tR\tbindingId\x12-\n" +
-	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12$\n" +
-	"\x0etarget_pod_uid\x18\x06 \x01(\tR\ftargetPodUid\x12(\n" +
+	"\x12binding_generation\x18\x05 \x01(\x03R\x11bindingGeneration\x12*\n" +
+	"\x11target_runtime_id\x18\x06 \x01(\tR\x0ftargetRuntimeId\x12(\n" +
 	"\x10runtime_input_id\x18\a \x01(\tR\x0eruntimeInputId\x12)\n" +
 	"\x11tool_use_event_id\x18\b \x01(\tR\x0etoolUseEventId\x12M\n" +
 	"\bdecision\x18\t \x01(\x0e21.tetral.agent_runtime.v1.ToolConfirmationDecisionR\bdecision\x12&\n" +
@@ -4384,15 +4384,15 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x1cResolveToolConfirmationStale\"\x90\x01\n" +
 	"\x1fResolveToolConfirmationRejected\x12O\n" +
 	"\x06reason\x18\x01 \x01(\x0e27.tetral.agent_runtime.v1.ResolveToolConfirmationFailureR\x06reason\x12\x1c\n" +
-	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xf5\x02\n" +
+	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xfb\x02\n" +
 	"\x19ApplyRuntimeConfigRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x1d\n" +
 	"\n" +
 	"binding_id\x18\x03 \x01(\tR\tbindingId\x12-\n" +
-	"\x12binding_generation\x18\x04 \x01(\x03R\x11bindingGeneration\x12$\n" +
-	"\x0etarget_pod_uid\x18\x05 \x01(\tR\ftargetPodUid\x12V\n" +
+	"\x12binding_generation\x18\x04 \x01(\x03R\x11bindingGeneration\x12*\n" +
+	"\x11target_runtime_id\x18\x05 \x01(\tR\x0ftargetRuntimeId\x12V\n" +
 	"\x0esession_config\x18\x06 \x01(\v2-.tetral.agent_runtime.v1.RuntimeSessionConfigH\x00R\rsessionConfig\x12,\n" +
 	"\x12runtime_process_id\x18\b \x01(\tR\x10runtimeProcessIdB\b\n" +
 	"\x06configJ\x04\b\a\x10\bR\fmcp_manifest\"Y\n" +
@@ -4412,15 +4412,15 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x1dApplyRuntimeConfigNoResidency\"\x86\x01\n" +
 	"\x1aApplyRuntimeConfigRejected\x12J\n" +
 	"\x06reason\x18\x01 \x01(\x0e22.tetral.agent_runtime.v1.ApplyRuntimeConfigFailureR\x06reason\x12\x1c\n" +
-	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xf4\x02\n" +
+	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xfa\x02\n" +
 	"\x15CleanupSessionRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x1d\n" +
 	"\n" +
 	"binding_id\x18\x03 \x01(\tR\tbindingId\x12-\n" +
-	"\x12binding_generation\x18\x04 \x01(\x03R\x11bindingGeneration\x12$\n" +
-	"\x0etarget_pod_uid\x18\x05 \x01(\tR\ftargetPodUid\x120\n" +
+	"\x12binding_generation\x18\x04 \x01(\x03R\x11bindingGeneration\x12*\n" +
+	"\x11target_runtime_id\x18\x05 \x01(\tR\x0ftargetRuntimeId\x120\n" +
 	"\x14cleanup_operation_id\x18\x06 \x01(\tR\x12cleanupOperationId\x12E\n" +
 	"\x06reason\x18\a \x01(\x0e2-.tetral.agent_runtime.v1.CleanupSessionReasonR\x06reason\x12,\n" +
 	"\x12runtime_process_id\x18\b \x01(\tR\x10runtimeProcessId\"\x96\x02\n" +
@@ -4522,8 +4522,8 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"-CLEANUP_SESSION_FAILURE_SELECTED_POD_MISMATCH\x10\x01\x12,\n" +
 	"(CLEANUP_SESSION_FAILURE_BINDING_MISMATCH\x10\x02\x12(\n" +
 	"$CLEANUP_SESSION_FAILURE_SESSION_BUSY\x10\x03\x12*\n" +
-	"&CLEANUP_SESSION_FAILURE_CLEANUP_FAILED\x10\x042\xe5\b\n" +
-	"\x16AgentRuntimePodService\x12n\n" +
+	"&CLEANUP_SESSION_FAILURE_CLEANUP_FAILED\x10\x042\xe2\b\n" +
+	"\x13AgentRuntimeService\x12n\n" +
 	"\rRecoverThread\x12-.tetral.agent_runtime.v1.RecoverThreadRequest\x1a..tetral.agent_runtime.v1.RecoverThreadResponse\x12h\n" +
 	"\vAcceptInput\x12+.tetral.agent_runtime.v1.AcceptInputRequest\x1a,.tetral.agent_runtime.v1.AcceptInputResponse\x12t\n" +
 	"\x0fAcceptAgentMail\x12/.tetral.agent_runtime.v1.AcceptAgentMailRequest\x1a0.tetral.agent_runtime.v1.AcceptAgentMailResponse\x12\x89\x01\n" +
@@ -4661,24 +4661,24 @@ var file_tetral_agent_runtime_v1_agent_runtime_proto_depIdxs = []int32{
 	62, // 43: tetral.agent_runtime.v1.CleanupSessionResponse.duplicate:type_name -> tetral.agent_runtime.v1.CleanupSessionDuplicate
 	63, // 44: tetral.agent_runtime.v1.CleanupSessionResponse.rejected:type_name -> tetral.agent_runtime.v1.CleanupSessionRejected
 	12, // 45: tetral.agent_runtime.v1.CleanupSessionRejected.reason:type_name -> tetral.agent_runtime.v1.CleanupSessionFailure
-	13, // 46: tetral.agent_runtime.v1.AgentRuntimePodService.RecoverThread:input_type -> tetral.agent_runtime.v1.RecoverThreadRequest
-	19, // 47: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptInput:input_type -> tetral.agent_runtime.v1.AcceptInputRequest
-	25, // 48: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptAgentMail:input_type -> tetral.agent_runtime.v1.AcceptAgentMailRequest
-	30, // 49: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptTaskNotification:input_type -> tetral.agent_runtime.v1.AcceptTaskNotificationRequest
-	35, // 50: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptNonStartingInput:input_type -> tetral.agent_runtime.v1.AcceptNonStartingInputRequest
-	40, // 51: tetral.agent_runtime.v1.AgentRuntimePodService.Interrupt:input_type -> tetral.agent_runtime.v1.InterruptRequest
-	46, // 52: tetral.agent_runtime.v1.AgentRuntimePodService.ResolveToolConfirmation:input_type -> tetral.agent_runtime.v1.ResolveToolConfirmationRequest
-	52, // 53: tetral.agent_runtime.v1.AgentRuntimePodService.ApplyRuntimeConfig:input_type -> tetral.agent_runtime.v1.ApplyRuntimeConfigRequest
-	59, // 54: tetral.agent_runtime.v1.AgentRuntimePodService.CleanupSession:input_type -> tetral.agent_runtime.v1.CleanupSessionRequest
-	15, // 55: tetral.agent_runtime.v1.AgentRuntimePodService.RecoverThread:output_type -> tetral.agent_runtime.v1.RecoverThreadResponse
-	21, // 56: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptInput:output_type -> tetral.agent_runtime.v1.AcceptInputResponse
-	26, // 57: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptAgentMail:output_type -> tetral.agent_runtime.v1.AcceptAgentMailResponse
-	31, // 58: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptTaskNotification:output_type -> tetral.agent_runtime.v1.AcceptTaskNotificationResponse
-	36, // 59: tetral.agent_runtime.v1.AgentRuntimePodService.AcceptNonStartingInput:output_type -> tetral.agent_runtime.v1.AcceptNonStartingInputResponse
-	42, // 60: tetral.agent_runtime.v1.AgentRuntimePodService.Interrupt:output_type -> tetral.agent_runtime.v1.InterruptResponse
-	47, // 61: tetral.agent_runtime.v1.AgentRuntimePodService.ResolveToolConfirmation:output_type -> tetral.agent_runtime.v1.ResolveToolConfirmationResponse
-	54, // 62: tetral.agent_runtime.v1.AgentRuntimePodService.ApplyRuntimeConfig:output_type -> tetral.agent_runtime.v1.ApplyRuntimeConfigResponse
-	60, // 63: tetral.agent_runtime.v1.AgentRuntimePodService.CleanupSession:output_type -> tetral.agent_runtime.v1.CleanupSessionResponse
+	13, // 46: tetral.agent_runtime.v1.AgentRuntimeService.RecoverThread:input_type -> tetral.agent_runtime.v1.RecoverThreadRequest
+	19, // 47: tetral.agent_runtime.v1.AgentRuntimeService.AcceptInput:input_type -> tetral.agent_runtime.v1.AcceptInputRequest
+	25, // 48: tetral.agent_runtime.v1.AgentRuntimeService.AcceptAgentMail:input_type -> tetral.agent_runtime.v1.AcceptAgentMailRequest
+	30, // 49: tetral.agent_runtime.v1.AgentRuntimeService.AcceptTaskNotification:input_type -> tetral.agent_runtime.v1.AcceptTaskNotificationRequest
+	35, // 50: tetral.agent_runtime.v1.AgentRuntimeService.AcceptNonStartingInput:input_type -> tetral.agent_runtime.v1.AcceptNonStartingInputRequest
+	40, // 51: tetral.agent_runtime.v1.AgentRuntimeService.Interrupt:input_type -> tetral.agent_runtime.v1.InterruptRequest
+	46, // 52: tetral.agent_runtime.v1.AgentRuntimeService.ResolveToolConfirmation:input_type -> tetral.agent_runtime.v1.ResolveToolConfirmationRequest
+	52, // 53: tetral.agent_runtime.v1.AgentRuntimeService.ApplyRuntimeConfig:input_type -> tetral.agent_runtime.v1.ApplyRuntimeConfigRequest
+	59, // 54: tetral.agent_runtime.v1.AgentRuntimeService.CleanupSession:input_type -> tetral.agent_runtime.v1.CleanupSessionRequest
+	15, // 55: tetral.agent_runtime.v1.AgentRuntimeService.RecoverThread:output_type -> tetral.agent_runtime.v1.RecoverThreadResponse
+	21, // 56: tetral.agent_runtime.v1.AgentRuntimeService.AcceptInput:output_type -> tetral.agent_runtime.v1.AcceptInputResponse
+	26, // 57: tetral.agent_runtime.v1.AgentRuntimeService.AcceptAgentMail:output_type -> tetral.agent_runtime.v1.AcceptAgentMailResponse
+	31, // 58: tetral.agent_runtime.v1.AgentRuntimeService.AcceptTaskNotification:output_type -> tetral.agent_runtime.v1.AcceptTaskNotificationResponse
+	36, // 59: tetral.agent_runtime.v1.AgentRuntimeService.AcceptNonStartingInput:output_type -> tetral.agent_runtime.v1.AcceptNonStartingInputResponse
+	42, // 60: tetral.agent_runtime.v1.AgentRuntimeService.Interrupt:output_type -> tetral.agent_runtime.v1.InterruptResponse
+	47, // 61: tetral.agent_runtime.v1.AgentRuntimeService.ResolveToolConfirmation:output_type -> tetral.agent_runtime.v1.ResolveToolConfirmationResponse
+	54, // 62: tetral.agent_runtime.v1.AgentRuntimeService.ApplyRuntimeConfig:output_type -> tetral.agent_runtime.v1.ApplyRuntimeConfigResponse
+	60, // 63: tetral.agent_runtime.v1.AgentRuntimeService.CleanupSession:output_type -> tetral.agent_runtime.v1.CleanupSessionResponse
 	55, // [55:64] is the sub-list for method output_type
 	46, // [46:55] is the sub-list for method input_type
 	46, // [46:46] is the sub-list for extension type_name

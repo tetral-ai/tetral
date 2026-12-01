@@ -343,18 +343,18 @@ func AdmitAgentMailDeliveryTx(
 		return admittedAgentMailDelivery{}, status.Error(codes.FailedPrecondition, "agent mail target does not match the durable envelope")
 	}
 	var inboxStatus string
-	var inboxBindingID, inboxPodUID sql.NullString
+	var inboxBindingID, inboxRuntimeID sql.NullString
 	var inboxBindingGeneration sql.NullInt64
 	var inboxEventIDsJSON string
 	var inboxSequenceFrom, inboxSequenceTo sql.NullInt64
-	err = tx.QueryRow(ctx, `SELECT status, binding_id, binding_generation, target_pod_uid,
+	err = tx.QueryRow(ctx, `SELECT status, binding_id, binding_generation, target_runtime_id,
 		event_ids_json, sequence_from, sequence_to
 		FROM session_runtime_inbox
 		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
 		AND runtime_input_id=$4 AND input_kind='agent_mail'
 		FOR UPDATE`, targetScope.GetWorkspaceId(), targetScope.GetSessionId(),
 		targetScope.GetSessionThreadId(), CompletionRuntimeInputID(envelope.DeliveryID),
-	).Scan(&inboxStatus, &inboxBindingID, &inboxBindingGeneration, &inboxPodUID,
+	).Scan(&inboxStatus, &inboxBindingID, &inboxBindingGeneration, &inboxRuntimeID,
 		&inboxEventIDsJSON, &inboxSequenceFrom, &inboxSequenceTo)
 	if dbconnect.IsNoRows(err) {
 		return admittedAgentMailDelivery{}, PreparationError{Kind: "runtime_inbox_custody_missing", Message: "agent mail has no producer custody", Retryable: false}
@@ -442,7 +442,7 @@ func AdmitAgentMailDeliveryTx(
 			inboxSequenceFrom.Int64 != receivedSequence || inboxSequenceTo.Int64 != receivedSequence ||
 			!inboxBindingID.Valid || inboxBindingID.String != binding.BindingID ||
 			!inboxBindingGeneration.Valid || inboxBindingGeneration.Int64 != binding.BindingGeneration ||
-			!inboxPodUID.Valid || inboxPodUID.String != binding.PodUID {
+			!inboxRuntimeID.Valid || inboxRuntimeID.String != binding.RuntimeID {
 			return admittedAgentMailDelivery{}, PreparationError{Kind: "runtime_inbox_custody_invalid", Message: "accepted agent mail custody conflicts with the current Runtime", Retryable: false}
 		}
 	}
@@ -485,7 +485,7 @@ func claimAgentMailInboxDeliveryTx(
 	result, err := tx.Exec(ctx, `UPDATE session_runtime_inbox
 		SET event_ids_json=$5,sequence_from=$6,sequence_to=$6,
 		    status='delivering',
-		    binding_id=$7,binding_generation=$8,target_pod_uid=$9,updated_at=$10
+		    binding_id=$7,binding_generation=$8,target_runtime_id=$9,updated_at=$10
 		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND runtime_input_id=$4
 		  AND input_kind='agent_mail'
 		  AND (
@@ -494,11 +494,11 @@ func claimAgentMailInboxDeliveryTx(
 		      OR (event_ids_json=$5 AND sequence_from=$6 AND sequence_to=$6)
 		    ))
 		    OR (status='delivering' AND event_ids_json=$5 AND sequence_from=$6 AND sequence_to=$6
-		        AND binding_id=$7 AND binding_generation=$8 AND target_pod_uid=$9)
+		        AND binding_id=$7 AND binding_generation=$8 AND target_runtime_id=$9)
 		  )`,
 		job.WorkspaceID, job.SessionID, job.SessionThreadID, job.RuntimeInputID,
 		string(eventIDsJSON), job.SequenceFrom, binding.BindingID, binding.BindingGeneration,
-		binding.PodUID, now,
+		binding.RuntimeID, now,
 	)
 	if err != nil {
 		return err

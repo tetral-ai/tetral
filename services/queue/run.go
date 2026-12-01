@@ -30,6 +30,7 @@ type RuntimeConfig struct {
 	Logger           *slog.Logger
 	DBStatsProvider  workload.DBStatsProvider
 	MaintenanceStore MaintenanceStore
+	ServerOptions    []grpc.ServerOption
 }
 
 func Run(ctx context.Context, cfg Config, store Store, runtime RuntimeConfig) error {
@@ -69,21 +70,20 @@ func Run(ctx context.Context, cfg Config, store Store, runtime RuntimeConfig) er
 	readiness := workload.NewReadiness()
 	httpMetrics := workload.NewHTTPMetrics("queue")
 	grpcMetrics := workload.NewGRPCMetrics("queue")
-	// Queue owns these drain phases; the shared registry only knows the
-	// generic HTTP and gRPC shutdown operations.
+
 	grpcMetrics.Operations.SetOperations([]string{"shutdown_queue_drain", "shutdown_queue_cancel_join"})
 	grpcOptions := append(internalgrpc.QueueRPCServerOptions(),
 		grpc.WaitForHandlers(true),
 		grpc.ChainUnaryInterceptor(internalgrpc.MetricsUnaryInterceptor(grpcMetrics)),
 		grpc.ChainStreamInterceptor(internalgrpc.MetricsStreamInterceptor(grpcMetrics)),
 	)
+	grpcOptions = append(grpcOptions, runtime.ServerOptions...)
 	grpcServer := grpc.NewServer(grpcOptions...)
 	healthServer := health.NewServer()
 	healthServer.SetServingStatus("", healthv1.HealthCheckResponse_NOT_SERVING)
 	healthv1.RegisterHealthServer(grpcServer, healthServer)
 	Register(grpcServer, store, logger)
-	// The process's single direct Job Runner scheduler lives in its store; its
-	// one cleanup worker starts here and quiesces before Run returns.
+
 	scheduler, _ := store.(jobRunnerSchedulerOwner)
 	if scheduler != nil {
 		scheduler.StartJobRunnerScheduler()
@@ -160,8 +160,7 @@ func Run(ctx context.Context, cfg Config, store Store, runtime RuntimeConfig) er
 	case errOut = <-httpErr:
 	case errOut = <-grpcErr:
 	case <-serverCtx.Done():
-		// A signal or parent cancellation is a planned shutdown: a drain that joins every
-		// user within its budget returns success; only the forced path below reports an error.
+
 	}
 	workload.BeginProcessShutdown(ctx)
 	readiness.BeginShutdown()
@@ -179,8 +178,7 @@ func Run(ctx context.Context, cfg Config, store Store, runtime RuntimeConfig) er
 	go func() {
 		defer close(joined)
 		if scheduler != nil {
-			// Rejects new direct leases, cancels admitted calls so they return
-			// their committed jobs, and joins them and the cleanup worker.
+
 			scheduler.QuiesceJobRunnerScheduler()
 		}
 		<-stopped
@@ -198,9 +196,7 @@ func Run(ctx context.Context, cfg Config, store Store, runtime RuntimeConfig) er
 	case <-timer.C:
 		grpcMetrics.Operations.ObserveShutdown(logger, "shutdown_queue_drain", "timeout", time.Since(drainStarted))
 		joinStarted := time.Now()
-		// All store and metrics operations receive cancellation before force-stop.
-		// WaitForHandlers plus the explicit joins keep their database pool alive
-		// until every admitted user has returned, including a cancelled SQL call.
+
 		cancelWork()
 		grpcServer.Stop()
 		<-joined
@@ -244,8 +240,6 @@ func queueMetricsCollector(store queueMetricsStore, now func() time.Time) worklo
 	}
 }
 
-// HTTP metrics can own database work too. Closing admission under the same
-// mutex as Add makes the final Wait safe even when a new request races drain.
 type httpRequestOwner struct {
 	mu       sync.Mutex
 	stopping bool

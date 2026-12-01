@@ -249,7 +249,7 @@ func runtimeTerminationRequestHash(
 		"failure":            json.RawMessage(failureJSON),
 		"binding_id":         request.GetScope().GetBinding().GetBindingId(),
 		"binding_generation": request.GetScope().GetBinding().GetBindingGeneration(),
-		"pod_uid":            request.GetScope().GetBinding().GetTargetPodUid(),
+		"runtime_id":         request.GetScope().GetBinding().GetTargetRuntimeId(),
 		"runtime_process_id": request.GetScope().GetBinding().GetRuntimeProcessId(),
 		"operation_kind":     bridgeOpCommitRuntimeTermination,
 		"runtime_write_id":   request.GetRuntimeWriteId(),
@@ -920,7 +920,7 @@ func declarationApplicationObservationTx(
 	var observation declarationApplicationObservation
 	var podUID, processID string
 	err := tx.QueryRow(ctx,
-		`SELECT binding_id, binding_generation, agent_runtime_pod_uid, runtime_process_id
+		`SELECT binding_id, binding_generation, runtime_id, runtime_process_id
 		   FROM session_runtime_bindings
 		  WHERE workspace_id = $1
 		    AND session_id = $2`,
@@ -935,7 +935,7 @@ func declarationApplicationObservationTx(
 	}
 	if observation.BindingID == scope.GetBinding().GetBindingId() &&
 		observation.BindingGeneration == scope.GetBinding().GetBindingGeneration() &&
-		podUID == scope.GetBinding().GetTargetPodUid() && processID == scope.GetBinding().GetRuntimeProcessId() {
+		podUID == scope.GetBinding().GetTargetRuntimeId() && processID == scope.GetBinding().GetRuntimeProcessId() {
 		observation.Current = true
 	}
 	return observation, nil

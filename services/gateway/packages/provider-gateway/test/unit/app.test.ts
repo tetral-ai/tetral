@@ -15,7 +15,7 @@ import type { GatewayTokenReviewClient } from "../../src/auth.js";
 import type { ProviderGatewayConfig } from "../../src/config.js";
 import type { ProviderStreamEvent } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 
-const RuntimePodUid = "pod_uid_gateway_app";
+const RuntimeId = "pod_uid_gateway_app";
 const BindingTokenKey = "gateway-runtime-binding-token-test-key-32";
 
 describe("ProviderGatewayApp lifecycle", () => {
@@ -189,7 +189,7 @@ function validAnthropicProviderRequest() {
   });
   return {
     ...request,
-    runtimeBindingToken: signedRuntimeBindingToken(request, RuntimePodUid),
+    runtimeBindingToken: signedRuntimeBindingToken(request, RuntimeId),
   };
 }
 
@@ -279,7 +279,7 @@ function signedRuntimeBindingToken(request: {
   readonly sessionThreadId: string;
   readonly bindingId: string;
   readonly bindingGeneration: number;
-}, runtimePodUid: string, expiresAt = "2027-01-01T00:05:00Z"): string {
+}, runtimeId: string, expiresAt = "2027-01-01T00:05:00Z"): string {
   const payload = JSON.stringify({
     v: 1,
     workspace_id: request.workspaceId,
@@ -287,7 +287,7 @@ function signedRuntimeBindingToken(request: {
     session_thread_id: request.sessionThreadId,
     binding_id: request.bindingId,
     binding_generation: request.bindingGeneration,
-    runtime_pod_uid: runtimePodUid,
+    runtime_id: runtimeId,
     runtime_process_id: "process-test",
     exp: Math.floor(new Date(expiresAt).getTime() / 1000),
   });
@@ -302,7 +302,7 @@ class AllowingTokenReviewClient implements GatewayTokenReviewClient {
       authenticated: true,
       audiences: ["tetral-internal-grpc"],
       username: "system:serviceaccount:tetral-agent-runtime:agent-runtime",
-      podUid: RuntimePodUid,
+      podUid: RuntimeId,
     };
   }
 }

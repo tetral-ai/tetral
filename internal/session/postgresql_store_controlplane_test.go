@@ -498,7 +498,7 @@ func TestPostgreSQLSessionStoreDeleteRevokesIdleRuntimeDeliveryLease(t *testing.
 	seedThreadRuntimeInbox(t, admin, workspace.DefaultID, sessionID, threadID, interruptInput)
 	if _, err := admin.ExecContext(ctx, `UPDATE session_runtime_inbox
 		SET input_kind='interrupt_control', event_ids_json=$2, status='queued',
-		    binding_id=NULL, binding_generation=NULL, target_pod_uid=NULL
+		    binding_id=NULL, binding_generation=NULL, target_runtime_id=NULL
 		WHERE workspace_id='default' AND runtime_input_id=$1`, interruptInput, `["`+interruptEvent+`"]`); err != nil {
 		t.Fatalf("seed pending interrupt Inbox: %v", err)
 	}
@@ -1357,7 +1357,7 @@ func seedThreadRuntimeInbox(t *testing.T, db *sql.DB, ws workspace.ID, sessionID
 		`INSERT INTO session_runtime_inbox (
 			workspace_id, session_id, session_thread_id, runtime_input_id, input_kind,
 			event_ids_json, sequence_from, sequence_to, status, binding_id, binding_generation,
-			target_pod_uid, created_at, updated_at
+			target_runtime_id, created_at, updated_at
 		) VALUES ($1, $2, $3, $4, 'messages', '[]', 1, 1, 'accepted', 'bind_thread_archive', 1, 'pod_thread_archive', $5, $5)`,
 		string(ws),
 		sessionID,

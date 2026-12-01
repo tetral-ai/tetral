@@ -61,12 +61,12 @@ func TestPostgreSQLThreadInterruptBarrierDefersExactInflightCustody(t *testing.T
 	lease := leased[0]
 	job.JobID, job.LeaseToken, job.Kind, job.PartitionKey, job.DedupeKey = lease.ID, lease.LeaseToken, lease.Kind, lease.PartitionKey, lease.DedupeKey
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_inbox SET status='delivering',
-		binding_id='bind_barrier_deferred',binding_generation=1,target_pod_uid='pod_barrier_deferred'
+		binding_id='bind_barrier_deferred',binding_generation=1,target_runtime_id='pod_barrier_deferred'
 		WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$2`, sessionID, inputID); err != nil {
 		t.Fatalf("bind input before barrier-stale response: %v", err)
 	}
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_inbox SET status='committed',
-		binding_id='bind_released_interrupt',binding_generation=1,target_pod_uid='pod_released_interrupt',committed_at=clock_timestamp()
+		binding_id='bind_released_interrupt',binding_generation=1,target_runtime_id='pod_released_interrupt',committed_at=clock_timestamp()
 		WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$2`, sessionID, interruptID); err != nil {
 		t.Fatalf("commit interrupt Inbox before stale response finalization: %v", err)
 	}

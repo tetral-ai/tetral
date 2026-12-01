@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use http_body_util::BodyExt;
-use tetral_runtime_pod::config::SessionCount;
-use tetral_runtime_pod::http_server::PodHttp;
-use tetral_runtime_pod::placement::{ContainerMemory, Placement, container_memory};
-use tetral_runtime_pod::state::{Readiness, pod_state};
+use tetral_runtime_server::config::SessionCount;
+use tetral_runtime_server::http_server::PodHttp;
+use tetral_runtime_server::placement::{ContainerMemory, Placement, container_memory};
+use tetral_runtime_server::state::{Readiness, pod_state};
 use tetral_runtime_testkit::pod_harness::recorded_telemetry;
 use tetral_runtime_testkit::{TestClock, run};
 

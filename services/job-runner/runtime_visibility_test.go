@@ -65,8 +65,7 @@ func TestRuntimeProcessVisibility(t *testing.T) {
 	for _, scenario := range []string{"absent", "changed UID", "same ready", "same deleting", "failure", "deadline"} {
 		t.Run("GET "+scenario, func(t *testing.T) {
 			binding := runtimecontrol.Binding{BindingID: "b", BindingGeneration: 1, Namespace: "ns", PodName: "pod", PodUID: "uid", PodIP: "10.0.0.1", RuntimeProcessID: "process"}
-			// Without a caller deadline the GET carries exactly its own two-second bound;
-			// the separate deadline scenario keeps a shorter caller deadline in force.
+
 			ctx := context.Background()
 			var callerDeadline time.Time
 			if scenario == "deadline" {
@@ -130,8 +129,6 @@ func TestRuntimeProcessVisibility(t *testing.T) {
 	}
 }
 
-// sqlBarrierTracer parks the given occurrence of a completed statement whose
-// text contains pattern until release is closed.
 type sqlBarrierTracer struct {
 	pattern    string
 	occurrence int
@@ -166,8 +163,6 @@ func (tr *sqlBarrierTracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data
 	}
 }
 
-// awaitLockWait returns once an independent backend running a statement that
-// contains pattern is waiting for a PostgreSQL lock.
 func awaitLockWait(ctx context.Context, t *testing.T, admin *sql.DB, pattern string) {
 	t.Helper()
 	ticker := time.NewTicker(time.Millisecond)
@@ -188,14 +183,6 @@ func awaitLockWait(ctx context.Context, t *testing.T, admin *sql.DB, pattern str
 	}
 }
 
-// The final loss classification holds the liveness row FOR SHARE after the
-// process fence and reads database time after that wait. Real report
-// transactions therefore either finish before the decision or wait for it: a
-// held report is never classified until it commits (fresh, no loss) or rolls
-// back (the stale value proves loss), and a report arriving after the
-// classifier's lock waits for the old-before-new decision. A current process
-// without a recorded report is unavailable, never lost, even when the
-// confirming GET proves the Pod absent.
 func TestPostgreSQLRuntimeFinalLossClassificationOrdersWithLivenessReports(t *testing.T) {
 	const (
 		reportUpdate = "UPDATE public.runtime_process_liveness AS live"
@@ -203,9 +190,9 @@ func TestPostgreSQLRuntimeFinalLossClassificationOrdersWithLivenessReports(t *te
 	)
 	for _, tc := range []struct {
 		name     string
-		liveness string // stale, missing or NULL before the decision
-		order    string // when the real report runs, if at all
-		absent   bool   // confirming GET proves the Pod absent
+		liveness string
+		order    string
+		absent   bool
 		loss     bool
 	}{
 		{name: "report committed before classification", liveness: "stale", order: "committed"},
@@ -219,7 +206,7 @@ func TestPostgreSQLRuntimeFinalLossClassificationOrdersWithLivenessReports(t *te
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", "visibility-race", "visibility-thread")
 			seedBridgeAPIRuntimeBinding(t, admin, "default", "visibility-race", "visibility-binding", 1, "visibility-pod")
-			sessionfixture.SeedRuntimePodLostStatusFence(t, admin, "visibility-race", "visibility-binding", 1)
+			sessionfixture.SeedLostRuntimeStatusFence(t, admin, "visibility-race", "visibility-binding", 1)
 			fixture := map[string]string{
 				"stale":   `UPDATE runtime_process_liveness SET reported_at=clock_timestamp()-interval '11 seconds' WHERE runtime_process_id='process_visibility-pod'`,
 				"missing": `DELETE FROM runtime_process_liveness WHERE runtime_process_id='process_visibility-pod'`,
@@ -236,7 +223,7 @@ func TestPostgreSQLRuntimeFinalLossClassificationOrdersWithLivenessReports(t *te
 			installed := storagetest.OpenWorkloadDB(t, admin, "job_runner")
 			runnerBarrier := &sqlBarrierTracer{}
 			if tc.order == "classifier first" {
-				// The first decision asks for confirmation; the second is final.
+
 				runnerBarrier = newSQLBarrierTracer(livenessLock, 2)
 			}
 			reportBarrier := &sqlBarrierTracer{}
@@ -263,14 +250,14 @@ func TestPostgreSQLRuntimeFinalLossClassificationOrdersWithLivenessReports(t *te
 					if tc.absent {
 						return &kubernetes.PodObservation{Absent: true}, nil
 					}
-					// Present, same UID and not ready: only freshness decides.
+
 					return &kubernetes.PodObservation{Namespace: namespace, Name: name, UID: binding.PodUID, Running: true, IP: binding.PodIP}, nil
 				},
 			})
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			if tc.liveness != "stale" {
-				// Should a regression ask for confirmation, its GET proves absence.
+
 				close(resume)
 			}
 			type outcome struct {
@@ -303,7 +290,7 @@ func TestPostgreSQLRuntimeFinalLossClassificationOrdersWithLivenessReports(t *te
 			}
 			var got outcome
 			if tc.liveness != "stale" {
-				// A current process without a report never asks for confirmation.
+
 				got = awaitClassifier()
 			} else {
 				select {
@@ -313,8 +300,7 @@ func TestPostgreSQLRuntimeFinalLossClassificationOrdersWithLivenessReports(t *te
 				}
 				switch tc.order {
 				case "committed":
-					// The GET runs outside any transaction, so a real report and
-					// independent Session arbitration both proceed.
+
 					report()
 					if err := <-reported; err != nil {
 						t.Fatal(err)

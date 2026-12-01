@@ -25,14 +25,14 @@ import (
 const exhaustedInputMessage = "The session runtime exhausted delivery attempts for this input."
 
 type jobRecordingDeliverer struct {
-	jobrunner.RuntimePodDirectDeliverer
+	jobrunner.RuntimeDirectDeliverer
 	mu      sync.Mutex
 	jobs    map[string]jobrunner.RuntimeJob
 	results map[string]jobrunner.RuntimeDeliveryResult
 }
 
 func (d *jobRecordingDeliverer) DeliverRuntimeJob(ctx context.Context, job jobrunner.RuntimeJob) (jobrunner.RuntimeDeliveryResult, error) {
-	result, err := d.RuntimePodDirectDeliverer.DeliverRuntimeJob(ctx, job)
+	result, err := d.RuntimeDirectDeliverer.DeliverRuntimeJob(ctx, job)
 	d.mu.Lock()
 	d.jobs[job.RuntimeInputID], d.results[job.RuntimeInputID] = job, result
 	d.mu.Unlock()
@@ -50,7 +50,7 @@ func (s *rowsSession) unavailableRuntime() *unavailableRuntime {
 	client := dbconnect.NewClientForTesting(s.workloads.OpenWorkload(s.t, "job_runner", nil))
 	fast := queue.NewPostgreSQLStoreWithRetryPolicy(client, queue.RetryPolicy{BaseDelay: time.Millisecond, MaxDelay: time.Millisecond, RandomInt64: func(bound int64) int64 { return bound - 1 }})
 	sender := &recordingRuntimeCommandSender{err: status.Error(codes.Unavailable, "runtime unavailable")}
-	recorded := &jobRecordingDeliverer{RuntimePodDirectDeliverer: jobrunner.RuntimePodDirectDeliverer{Store: s.runner, Sender: sender}, jobs: map[string]jobrunner.RuntimeJob{}, results: map[string]jobrunner.RuntimeDeliveryResult{}}
+	recorded := &jobRecordingDeliverer{RuntimeDirectDeliverer: jobrunner.RuntimeDirectDeliverer{Store: s.runner, Sender: sender}, jobs: map[string]jobrunner.RuntimeJob{}, results: map[string]jobrunner.RuntimeDeliveryResult{}}
 	return &unavailableRuntime{sender: sender, recorded: recorded, runner: &jobrunner.JobRunner{Queue: tetralqueue.NewServer(fast, nil), Deliverer: recorded,
 		Config: jobrunner.JobRunnerConfig{LeaseOwner: "exhausted-answers", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}}
 }
@@ -94,7 +94,7 @@ func (s *rowsSession) endOnceMore(runtime *unavailableRuntime, inputID string) {
 	if _, err := s.runner.FinalizeRuntimeDelivery(s.ctx, job, jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryRejected, Retryable: true,
 		ErrorKind: "runtime_transport_error", ErrorMessage: "runtime command delivery failed",
 		AttemptedBindingID: attempt.AttemptedBindingID, AttemptedBindingGeneration: attempt.AttemptedBindingGeneration,
-		AttemptedTargetPodUID: attempt.AttemptedTargetPodUID, AttemptedRuntimeProcessID: attempt.AttemptedRuntimeProcessID}); err != nil {
+		AttemptedTargetRuntimeID: attempt.AttemptedTargetRuntimeID, AttemptedRuntimeProcessID: attempt.AttemptedRuntimeProcessID}); err != nil {
 		s.t.Fatalf("the second end of the job of %s: %v", inputID, err)
 	}
 	if after := s.everything(); after != before {

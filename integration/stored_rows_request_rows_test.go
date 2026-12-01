@@ -220,7 +220,7 @@ type podCommand struct {
 }
 
 type fakeRuntimePod struct {
-	agentruntimev1.UnimplementedAgentRuntimePodServiceServer
+	agentruntimev1.UnimplementedAgentRuntimeServiceServer
 	mu             sync.Mutex
 	commands       []podCommand
 	refuseMessages bool
@@ -329,7 +329,7 @@ type podToken struct{}
 
 func (podToken) Token(context.Context) (string, error) { return "request-rows-pod-token", nil }
 
-func (s *rowsSession) podBehindTheCommandClient() (*fakeRuntimePod, jobrunner.RuntimePodDirectDeliverer) {
+func (s *rowsSession) podBehindTheCommandClient() (*fakeRuntimePod, jobrunner.RuntimeDirectDeliverer) {
 	s.t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -337,19 +337,19 @@ func (s *rowsSession) podBehindTheCommandClient() (*fakeRuntimePod, jobrunner.Ru
 	}
 	pod := &fakeRuntimePod{}
 	server := grpc.NewServer(grpc.MaxRecvMsgSize(2 * sessionrpc.MaxRuntimeCommandGRPCMessageBytes))
-	agentruntimev1.RegisterAgentRuntimePodServiceServer(server, pod)
+	agentruntimev1.RegisterAgentRuntimeServiceServer(server, pod)
 	served := make(chan struct{})
 	go func() { defer close(served); _ = server.Serve(listener) }()
-	client := jobrunner.NewRuntimePodCommandClient(podToken{}, grpc.WithTransportCredentials(insecure.NewCredentials()),
+	client := jobrunner.NewRuntimeCommandClient(podToken{}, grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
 			var dialer net.Dialer
 			return dialer.DialContext(ctx, "tcp", listener.Addr().String())
 		}))
 	s.t.Cleanup(func() { _ = client.Close(); server.Stop(); <-served })
-	return pod, jobrunner.RuntimePodDirectDeliverer{Store: s.runner, Sender: client}
+	return pod, jobrunner.RuntimeDirectDeliverer{Store: s.runner, Sender: client}
 }
 
-func (s *rowsSession) deliver(deliverer jobrunner.RuntimePodDirectDeliverer, inputID string) jobrunner.RuntimeDeliveryResult {
+func (s *rowsSession) deliver(deliverer jobrunner.RuntimeDirectDeliverer, inputID string) jobrunner.RuntimeDeliveryResult {
 	s.t.Helper()
 	leased := s.leaseInput(inputID)
 	result, err := deliverer.DeliverRuntimeJob(s.ctx, s.runtimeJob(leased))

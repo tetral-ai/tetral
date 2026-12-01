@@ -40,10 +40,10 @@ func TestPostgreSQLToolSettlementReplayTransactions(t *testing.T) {
 				request.Settlement = sessionfixture.BridgeErrorToolSettlementForTest(toolID, "fixed terminal error")
 			}
 			fault := &contentSettlementResponseFault{BridgeAPIServer: NewBridgeAPIServer(f.store), lose: variant == "committed-response-loss"}
-			client, _ := startSandboxProductionBoundaryBridgeClient(t, fault, f.scope.Binding.TargetPodUid)
+			client, _ := startSandboxProductionBoundaryBridgeClient(t, fault, f.scope.Binding.TargetRuntimeId)
 			ctx := metadata.AppendToOutgoingContext(f.ctx, "authorization", "Bearer sandbox-production-runtime-token")
 			other := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(f.workload.OpenWorkload(t, "bridge", nil)))
-			second, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(other), f.scope.Binding.TargetPodUid)
+			second, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(other), f.scope.Binding.TargetRuntimeId)
 			before := f.snapshot(t)
 			if variant == "unknown-target" {
 				request.Settlement.ToolUseEventId = "evt_unknown_fixture_settlement"

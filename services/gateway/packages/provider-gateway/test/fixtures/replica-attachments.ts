@@ -51,7 +51,7 @@ try{
   model:{providerId:"anthropic",modelId:"claude-opus-5-5",variant:""},tools:[],limits:{maxOutputTokens:1024,timeoutMs:10000},
   attachments:[{transient:{attachmentRef:"att_fixture_replica_transient",sourcePath:"sandbox:replica_transient.png",pageRange:"",detail:"auto"},mime:"image/png",filename:"replica_transient.png"}],
  });
- const payload=Buffer.from(JSON.stringify({v:1,workspace_id:request.workspaceId,session_id:request.sessionId,session_thread_id:request.sessionThreadId,binding_id:request.bindingId,binding_generation:request.bindingGeneration,runtime_pod_uid:podUID,runtime_process_id:runtimeProcessId,exp:Math.floor(Date.now()/1000)+300})).toString("base64url");
+ const payload=Buffer.from(JSON.stringify({v:1,workspace_id:request.workspaceId,session_id:request.sessionId,session_thread_id:request.sessionThreadId,binding_id:request.bindingId,binding_generation:request.bindingGeneration,runtime_id:podUID,runtime_process_id:runtimeProcessId,exp:Math.floor(Date.now()/1000)+300})).toString("base64url");
  request.runtimeBindingToken=`rtbt_v1.${payload}.${createHmac("sha256",signingKey).update(payload).digest("base64url")}`;
  const md=new Metadata();md.set("authorization","Bearer runtime-fixture");
  const call=client.streamProviderRequest(request,md,{deadline:Date.now()+15000});

@@ -407,7 +407,7 @@ const (
 		status TEXT NOT NULL,
 		binding_id TEXT,
 		binding_generation BIGINT,
-		target_pod_uid TEXT,
+		target_runtime_id TEXT,
 		created_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL,
 		committed_at TIMESTAMPTZ,
@@ -437,20 +437,20 @@ const (
 			OR (sequence_from IS NOT NULL AND sequence_to IS NOT NULL AND sequence_from <= sequence_to)
 		),
 		CONSTRAINT session_runtime_inbox_binding_shape CHECK (
-			(status = 'queued' AND binding_id IS NULL AND binding_generation IS NULL AND target_pod_uid IS NULL)
+			(status = 'queued' AND binding_id IS NULL AND binding_generation IS NULL AND target_runtime_id IS NULL)
 			OR (status = 'accepted' AND input_kind = 'machine_message'
-				AND binding_id IS NULL AND binding_generation IS NULL AND target_pod_uid IS NULL)
+				AND binding_id IS NULL AND binding_generation IS NULL AND target_runtime_id IS NULL)
 			OR (status = 'parked' AND input_kind = 'task_notification'
-				AND binding_id IS NULL AND binding_generation IS NULL AND target_pod_uid IS NULL)
+				AND binding_id IS NULL AND binding_generation IS NULL AND target_runtime_id IS NULL)
 			OR (status IN ('delivering', 'accepted', 'parked')
 				AND binding_id IS NOT NULL AND binding_id <> ''
 				AND binding_generation IS NOT NULL AND binding_generation > 0
-				AND target_pod_uid IS NOT NULL AND target_pod_uid <> '')
+				AND target_runtime_id IS NOT NULL AND target_runtime_id <> '')
 			OR (status IN ('committed', 'cancelled', 'dead_lettered') AND (
-				(binding_id IS NULL AND binding_generation IS NULL AND target_pod_uid IS NULL)
+				(binding_id IS NULL AND binding_generation IS NULL AND target_runtime_id IS NULL)
 				OR (binding_id IS NOT NULL AND binding_id <> ''
 					AND binding_generation IS NOT NULL AND binding_generation > 0
-					AND target_pod_uid IS NOT NULL AND target_pod_uid <> '')
+					AND target_runtime_id IS NOT NULL AND target_runtime_id <> '')
 			))
 		)
 	)`
@@ -472,27 +472,21 @@ const (
 		session_id TEXT NOT NULL,
 		binding_id TEXT NOT NULL,
 		binding_generation BIGINT NOT NULL,
-		agent_runtime_namespace TEXT NOT NULL,
-		agent_runtime_pod_name TEXT NOT NULL,
-		agent_runtime_pod_uid TEXT NOT NULL,
-		agent_runtime_pod_ip TEXT NOT NULL,
+		runtime_id TEXT NOT NULL,
 		runtime_process_id TEXT NOT NULL CHECK (runtime_process_id <> ''),
 		bound_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL,
 		PRIMARY KEY (workspace_id, session_id),
-		FOREIGN KEY (agent_runtime_namespace, agent_runtime_pod_uid, runtime_process_id) REFERENCES runtime_processes(namespace, pod_uid, runtime_process_id),
+		FOREIGN KEY (runtime_id, runtime_process_id) REFERENCES runtime_processes(runtime_id, runtime_process_id),
 		FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
 		CONSTRAINT session_runtime_bindings_binding_id_shape CHECK (binding_id <> ''),
 		CONSTRAINT session_runtime_bindings_generation_shape CHECK (
 			binding_generation > 0 AND binding_generation <= 4294967295
 		),
-		CONSTRAINT session_runtime_bindings_identity_shape CHECK (
-			agent_runtime_namespace <> ''
-			AND agent_runtime_pod_name <> ''
-			AND agent_runtime_pod_uid <> ''
-			AND agent_runtime_pod_ip <> ''
-		)
+		CONSTRAINT session_runtime_bindings_identity_shape CHECK (runtime_id <> '')
 	)`
+
+	createPostgreSQLSessionRuntimeBindingsProcessIndex = `CREATE INDEX IF NOT EXISTS idx_session_runtime_bindings_process ON session_runtime_bindings(runtime_id, runtime_process_id)`
 
 	createPostgreSQLSessionRuntimeBindingGenerationSequence = `CREATE SEQUENCE IF NOT EXISTS session_runtime_binding_generation_seq
 		AS BIGINT
@@ -846,9 +840,9 @@ const (
 		FOREIGN KEY (workspace_id, agent_id) REFERENCES agents(workspace_id, id)
 	)`
 
-	//nolint:gosec // Schema credential identity constraint, not a secret value.
-	//nolint:gosec // Schema credential auth type constraint, not a secret value.
-	//nolint:gosec // Schema credential provider constraint, not a secret value.
+	//nolint:gosec
+	//nolint:gosec
+	//nolint:gosec
 	createPostgreSQLSessionsAgentVersionIDFunction = `CREATE OR REPLACE FUNCTION tetral_sessions_fill_agent_version_id()
 RETURNS trigger AS $$
 BEGIN
@@ -989,8 +983,8 @@ END $$`
 	createPostgreSQLBackgroundTasksStatusIndex              = `CREATE INDEX IF NOT EXISTS idx_session_background_tasks_status ON session_background_tasks(workspace_id, session_id, status, updated_at)`
 	createPostgreSQLBridgeOperationsRuntimeWriteIndex       = `CREATE INDEX IF NOT EXISTS idx_session_bridge_operations_runtime_write ON session_bridge_operations(workspace_id, session_id, runtime_write_id) WHERE runtime_write_id IS NOT NULL`
 	createPostgreSQLRuntimeToolResultsKindIndex             = `CREATE INDEX IF NOT EXISTS idx_session_runtime_tool_results_kind ON session_runtime_tool_results(workspace_id, session_id, tool_kind, updated_at)`
-	createPostgreSQLSessionProviderAuthCredentialIndex      = `CREATE INDEX IF NOT EXISTS idx_session_provider_auth_credential ON session_provider_auth(workspace_id, vault_id, credential_id)`        //nolint:gosec // Credential id index name, not a secret value.
-	createPostgreSQLPlatformProviderKeysProviderStatusIndex = `CREATE INDEX IF NOT EXISTS idx_platform_provider_keys_provider_status ON platform_provider_keys(provider_id, status, priority, key_id)` //nolint:gosec // Provider key-pool index name, not a secret value.
+	createPostgreSQLSessionProviderAuthCredentialIndex      = `CREATE INDEX IF NOT EXISTS idx_session_provider_auth_credential ON session_provider_auth(workspace_id, vault_id, credential_id)`        //nolint:gosec
+	createPostgreSQLPlatformProviderKeysProviderStatusIndex = `CREATE INDEX IF NOT EXISTS idx_platform_provider_keys_provider_status ON platform_provider_keys(provider_id, status, priority, key_id)` //nolint:gosec
 	createPostgreSQLQueueJobsActiveDedupeIndex              = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_active_dedupe ON queue_jobs(workspace_id, dedupe_key) WHERE status IN ('pending', 'leased')`
 	createPostgreSQLQueueJobsLeasedPartitionIndex           = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_leased_partition ON queue_jobs(workspace_id, partition_key) WHERE status = 'leased' AND delivery_scope = 'partition'`
 	createPostgreSQLQueueJobsLeasedThreadIndex              = `CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_jobs_leased_thread ON queue_jobs(workspace_id, causal_session_id, delivery_thread_id) WHERE status = 'leased' AND delivery_scope = 'thread'`
@@ -999,11 +993,11 @@ END $$`
 	createPostgreSQLQueueJobsAvailableIndex                 = `CREATE INDEX IF NOT EXISTS idx_queue_jobs_available ON queue_jobs(workspace_id, kind, status, causal_session_id, delivery_scope, delivery_thread_id, control_class, priority DESC, available_at, queue_partition_sequence) WHERE status = 'pending'`
 	createPostgreSQLAgentsWorkspaceSeqIndex                 = `CREATE INDEX IF NOT EXISTS idx_agents_workspace_seq ON agents(workspace_id, storage_sequence)`
 	createPostgreSQLVaultsWorkspaceSeqIndex                 = `CREATE INDEX IF NOT EXISTS idx_vaults_workspace_seq ON vaults(workspace_id, storage_sequence)`
-	createPostgreSQLCredentialsVaultSeqIndex                = `CREATE INDEX IF NOT EXISTS idx_credentials_vault_seq ON credentials(workspace_id, vault_id, storage_sequence)` //nolint:gosec // G101: schema DDL, not a secret
-	createPostgreSQLApiKeysWorkspaceSeqIndex                = `CREATE INDEX IF NOT EXISTS idx_api_keys_workspace_seq ON api_keys(workspace_id, storage_sequence)`             //nolint:gosec // G101: schema DDL, not a secret
+	createPostgreSQLCredentialsVaultSeqIndex                = `CREATE INDEX IF NOT EXISTS idx_credentials_vault_seq ON credentials(workspace_id, vault_id, storage_sequence)` //nolint:gosec
+	createPostgreSQLApiKeysWorkspaceSeqIndex                = `CREATE INDEX IF NOT EXISTS idx_api_keys_workspace_seq ON api_keys(workspace_id, storage_sequence)`             //nolint:gosec
 	createPostgreSQLCredentialsActiveMCPURLIndex            = `CREATE UNIQUE INDEX IF NOT EXISTS idx_credentials_active_mcp_url_unique ON credentials(workspace_id, vault_id, mcp_server_url) WHERE archived_at IS NULL AND mcp_server_url <> '' AND auth_type IN ('mcp_oauth', 'static_bearer')`
 
-	createPostgreSQLApiKeysBootstrapUniqueIndex = `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_bootstrap_unique ON api_keys(workspace_id) WHERE key_kind = 'bootstrap'` //nolint:gosec // G101: schema DDL, not a secret
+	createPostgreSQLApiKeysBootstrapUniqueIndex = `CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_bootstrap_unique ON api_keys(workspace_id) WHERE key_kind = 'bootstrap'` //nolint:gosec
 
 )
 
@@ -1075,15 +1069,12 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 		{"create_session_background_tasks", createPostgreSQLSessionBackgroundTasksTable},
 		{"create_session_runtime_inbox", createPostgreSQLSessionRuntimeInboxTable},
 		{"create_session_runtime_binding_generation_sequence", createPostgreSQLSessionRuntimeBindingGenerationSequence},
-		{"create_runtime_process_pods", createPostgreSQLRuntimeProcessPodsTable},
+		{"create_runtime_identities", createPostgreSQLRuntimeIdentitiesTable},
 		{"create_runtime_processes", createPostgreSQLRuntimeProcessesTable},
 		{"index_runtime_processes_current", createPostgreSQLRuntimeProcessesCurrentIndex},
 		{"create_runtime_process_liveness", createPostgreSQLRuntimeProcessLivenessTable},
-		{"create_runtime_process_lock", createPostgreSQLRuntimeProcessLockFunction},
-		{"revoke_runtime_process_lock_public", revokePostgreSQLRuntimeProcessLockPublic},
-		{"create_runtime_process_liveness_lock", createPostgreSQLRuntimeProcessLivenessLockFunction},
-		{"revoke_runtime_process_liveness_lock_public", revokePostgreSQLRuntimeProcessLivenessLockPublic},
 		{"create_session_runtime_bindings", createPostgreSQLSessionRuntimeBindingsTable},
+		{"index_session_runtime_bindings_process", createPostgreSQLSessionRuntimeBindingsProcessIndex},
 		{"create_session_runtime_handoffs", createPostgreSQLSessionRuntimeHandoffsTable},
 		{"create_session_runtime_handoff_threads", createPostgreSQLSessionRuntimeHandoffThreadsTable},
 		{"create_session_runtime_status", createPostgreSQLSessionRuntimeStatusTable},
@@ -1209,7 +1200,11 @@ func postgresqlBaselineSteps() []postgresqlSchemaStep {
 	steps = append(steps, postgresqlAuthFunctionSteps()...)
 	steps = append(steps, postgresqlInstanceFunctionSteps()...)
 	steps = append(steps, postgresqlComputerFunctionSteps()...)
-	steps = append(steps, postgresqlJobRunnerDiscoverySteps()...)
+	steps = append(steps,
+		postgresqlSchemaStep{name: "rls_policy_runtime_retirement_session_runtime_bindings", ddl: createPostgreSQLRuntimeProcessBindingsPolicy},
+		postgresqlSchemaStep{name: "create_runtime_process_bindings", ddl: createPostgreSQLRuntimeProcessBindingsFunction},
+		postgresqlSchemaStep{name: "revoke_runtime_process_bindings_public", ddl: revokePostgreSQLRuntimeProcessBindingsPublic},
+	)
 	steps = append(steps, postgresqlCleanupDiscoverySteps()...)
 	steps = append(steps, postgresqlRetentionMaintenanceSteps()...)
 

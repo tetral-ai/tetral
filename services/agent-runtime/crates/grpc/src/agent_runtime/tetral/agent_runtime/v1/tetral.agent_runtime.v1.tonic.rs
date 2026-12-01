@@ -1,6 +1,6 @@
 // @generated
 /// Generated client implementations.
-pub mod agent_runtime_pod_service_client {
+pub mod agent_runtime_service_client {
     #![allow(
         unused_variables,
         dead_code,
@@ -11,10 +11,10 @@ pub mod agent_runtime_pod_service_client {
     use tonic::codegen::*;
     use tonic::codegen::http::Uri;
     #[derive(Debug, Clone)]
-    pub struct AgentRuntimePodServiceClient<T> {
+    pub struct AgentRuntimeServiceClient<T> {
         inner: tonic::client::Grpc<T>,
     }
-    impl AgentRuntimePodServiceClient<tonic::transport::Channel> {
+    impl AgentRuntimeServiceClient<tonic::transport::Channel> {
         /// Attempt to create a new client by connecting to a given endpoint.
         pub async fn connect<D>(dst: D) -> Result<Self, tonic::transport::Error>
         where
@@ -25,7 +25,7 @@ pub mod agent_runtime_pod_service_client {
             Ok(Self::new(conn))
         }
     }
-    impl<T> AgentRuntimePodServiceClient<T>
+    impl<T> AgentRuntimeServiceClient<T>
     where
         T: tonic::client::GrpcService<tonic::body::Body>,
         T::Error: Into<StdError>,
@@ -43,7 +43,7 @@ pub mod agent_runtime_pod_service_client {
         pub fn with_interceptor<F>(
             inner: T,
             interceptor: F,
-        ) -> AgentRuntimePodServiceClient<InterceptedService<T, F>>
+        ) -> AgentRuntimeServiceClient<InterceptedService<T, F>>
         where
             F: tonic::service::Interceptor,
             T::ResponseBody: Default,
@@ -57,9 +57,7 @@ pub mod agent_runtime_pod_service_client {
                 http::Request<tonic::body::Body>,
             >>::Error: Into<StdError> + std::marker::Send + std::marker::Sync,
         {
-            AgentRuntimePodServiceClient::new(
-                InterceptedService::new(inner, interceptor),
-            )
+            AgentRuntimeServiceClient::new(InterceptedService::new(inner, interceptor))
         }
         /// Compress requests with the given encoding.
         ///
@@ -113,13 +111,13 @@ pub mod agent_runtime_pod_service_client {
                 })?;
             let codec = tonic_prost::ProstCodec::default();
             let path = http::uri::PathAndQuery::from_static(
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/RecoverThread",
+                "/tetral.agent_runtime.v1.AgentRuntimeService/RecoverThread",
             );
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new(
-                        "tetral.agent_runtime.v1.AgentRuntimePodService",
+                        "tetral.agent_runtime.v1.AgentRuntimeService",
                         "RecoverThread",
                     ),
                 );
@@ -146,13 +144,13 @@ pub mod agent_runtime_pod_service_client {
                 })?;
             let codec = tonic_prost::ProstCodec::default();
             let path = http::uri::PathAndQuery::from_static(
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/AcceptInput",
+                "/tetral.agent_runtime.v1.AgentRuntimeService/AcceptInput",
             );
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new(
-                        "tetral.agent_runtime.v1.AgentRuntimePodService",
+                        "tetral.agent_runtime.v1.AgentRuntimeService",
                         "AcceptInput",
                     ),
                 );
@@ -179,13 +177,13 @@ pub mod agent_runtime_pod_service_client {
                 })?;
             let codec = tonic_prost::ProstCodec::default();
             let path = http::uri::PathAndQuery::from_static(
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/AcceptAgentMail",
+                "/tetral.agent_runtime.v1.AgentRuntimeService/AcceptAgentMail",
             );
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new(
-                        "tetral.agent_runtime.v1.AgentRuntimePodService",
+                        "tetral.agent_runtime.v1.AgentRuntimeService",
                         "AcceptAgentMail",
                     ),
                 );
@@ -212,13 +210,13 @@ pub mod agent_runtime_pod_service_client {
                 })?;
             let codec = tonic_prost::ProstCodec::default();
             let path = http::uri::PathAndQuery::from_static(
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/AcceptTaskNotification",
+                "/tetral.agent_runtime.v1.AgentRuntimeService/AcceptTaskNotification",
             );
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new(
-                        "tetral.agent_runtime.v1.AgentRuntimePodService",
+                        "tetral.agent_runtime.v1.AgentRuntimeService",
                         "AcceptTaskNotification",
                     ),
                 );
@@ -245,13 +243,13 @@ pub mod agent_runtime_pod_service_client {
                 })?;
             let codec = tonic_prost::ProstCodec::default();
             let path = http::uri::PathAndQuery::from_static(
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/AcceptNonStartingInput",
+                "/tetral.agent_runtime.v1.AgentRuntimeService/AcceptNonStartingInput",
             );
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new(
-                        "tetral.agent_runtime.v1.AgentRuntimePodService",
+                        "tetral.agent_runtime.v1.AgentRuntimeService",
                         "AcceptNonStartingInput",
                     ),
                 );
@@ -278,13 +276,13 @@ pub mod agent_runtime_pod_service_client {
                 })?;
             let codec = tonic_prost::ProstCodec::default();
             let path = http::uri::PathAndQuery::from_static(
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/Interrupt",
+                "/tetral.agent_runtime.v1.AgentRuntimeService/Interrupt",
             );
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new(
-                        "tetral.agent_runtime.v1.AgentRuntimePodService",
+                        "tetral.agent_runtime.v1.AgentRuntimeService",
                         "Interrupt",
                     ),
                 );
@@ -311,13 +309,13 @@ pub mod agent_runtime_pod_service_client {
                 })?;
             let codec = tonic_prost::ProstCodec::default();
             let path = http::uri::PathAndQuery::from_static(
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/ResolveToolConfirmation",
+                "/tetral.agent_runtime.v1.AgentRuntimeService/ResolveToolConfirmation",
             );
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new(
-                        "tetral.agent_runtime.v1.AgentRuntimePodService",
+                        "tetral.agent_runtime.v1.AgentRuntimeService",
                         "ResolveToolConfirmation",
                     ),
                 );
@@ -344,13 +342,13 @@ pub mod agent_runtime_pod_service_client {
                 })?;
             let codec = tonic_prost::ProstCodec::default();
             let path = http::uri::PathAndQuery::from_static(
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/ApplyRuntimeConfig",
+                "/tetral.agent_runtime.v1.AgentRuntimeService/ApplyRuntimeConfig",
             );
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new(
-                        "tetral.agent_runtime.v1.AgentRuntimePodService",
+                        "tetral.agent_runtime.v1.AgentRuntimeService",
                         "ApplyRuntimeConfig",
                     ),
                 );
@@ -377,13 +375,13 @@ pub mod agent_runtime_pod_service_client {
                 })?;
             let codec = tonic_prost::ProstCodec::default();
             let path = http::uri::PathAndQuery::from_static(
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/CleanupSession",
+                "/tetral.agent_runtime.v1.AgentRuntimeService/CleanupSession",
             );
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new(
-                        "tetral.agent_runtime.v1.AgentRuntimePodService",
+                        "tetral.agent_runtime.v1.AgentRuntimeService",
                         "CleanupSession",
                     ),
                 );
@@ -392,7 +390,7 @@ pub mod agent_runtime_pod_service_client {
     }
 }
 /// Generated server implementations.
-pub mod agent_runtime_pod_service_server {
+pub mod agent_runtime_service_server {
     #![allow(
         unused_variables,
         dead_code,
@@ -401,9 +399,9 @@ pub mod agent_runtime_pod_service_server {
         clippy::let_unit_value,
     )]
     use tonic::codegen::*;
-    /// Generated trait containing gRPC methods that should be implemented for use with AgentRuntimePodServiceServer.
+    /// Generated trait containing gRPC methods that should be implemented for use with AgentRuntimeServiceServer.
     #[async_trait]
-    pub trait AgentRuntimePodService: std::marker::Send + std::marker::Sync + 'static {
+    pub trait AgentRuntimeService: std::marker::Send + std::marker::Sync + 'static {
         async fn recover_thread(
             &self,
             request: tonic::Request<
@@ -505,14 +503,14 @@ pub mod agent_runtime_pod_service_server {
         >;
     }
     #[derive(Debug)]
-    pub struct AgentRuntimePodServiceServer<T> {
+    pub struct AgentRuntimeServiceServer<T> {
         inner: Arc<T>,
         accept_compression_encodings: EnabledCompressionEncodings,
         send_compression_encodings: EnabledCompressionEncodings,
         max_decoding_message_size: Option<usize>,
         max_encoding_message_size: Option<usize>,
     }
-    impl<T> AgentRuntimePodServiceServer<T> {
+    impl<T> AgentRuntimeServiceServer<T> {
         pub fn new(inner: T) -> Self {
             Self::from_arc(Arc::new(inner))
         }
@@ -563,10 +561,9 @@ pub mod agent_runtime_pod_service_server {
             self
         }
     }
-    impl<T, B> tonic::codegen::Service<http::Request<B>>
-    for AgentRuntimePodServiceServer<T>
+    impl<T, B> tonic::codegen::Service<http::Request<B>> for AgentRuntimeServiceServer<T>
     where
-        T: AgentRuntimePodService,
+        T: AgentRuntimeService,
         B: Body + std::marker::Send + 'static,
         B::Error: Into<StdError> + std::marker::Send + 'static,
     {
@@ -581,11 +578,11 @@ pub mod agent_runtime_pod_service_server {
         }
         fn call(&mut self, req: http::Request<B>) -> Self::Future {
             match req.uri().path() {
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/RecoverThread" => {
+                "/tetral.agent_runtime.v1.AgentRuntimeService/RecoverThread" => {
                     #[allow(non_camel_case_types)]
-                    struct RecoverThreadSvc<T: AgentRuntimePodService>(pub Arc<T>);
+                    struct RecoverThreadSvc<T: AgentRuntimeService>(pub Arc<T>);
                     impl<
-                        T: AgentRuntimePodService,
+                        T: AgentRuntimeService,
                     > tonic::server::UnaryService<
                         ::tetral_runtime_protocol::tetral::agent_runtime::v1::RecoverThreadRequest,
                     > for RecoverThreadSvc<T> {
@@ -602,10 +599,7 @@ pub mod agent_runtime_pod_service_server {
                         ) -> Self::Future {
                             let inner = Arc::clone(&self.0);
                             let fut = async move {
-                                <T as AgentRuntimePodService>::recover_thread(
-                                        &inner,
-                                        request,
-                                    )
+                                <T as AgentRuntimeService>::recover_thread(&inner, request)
                                     .await
                             };
                             Box::pin(fut)
@@ -633,11 +627,11 @@ pub mod agent_runtime_pod_service_server {
                     };
                     Box::pin(fut)
                 }
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/AcceptInput" => {
+                "/tetral.agent_runtime.v1.AgentRuntimeService/AcceptInput" => {
                     #[allow(non_camel_case_types)]
-                    struct AcceptInputSvc<T: AgentRuntimePodService>(pub Arc<T>);
+                    struct AcceptInputSvc<T: AgentRuntimeService>(pub Arc<T>);
                     impl<
-                        T: AgentRuntimePodService,
+                        T: AgentRuntimeService,
                     > tonic::server::UnaryService<
                         ::tetral_runtime_protocol::tetral::agent_runtime::v1::AcceptInputRequest,
                     > for AcceptInputSvc<T> {
@@ -654,7 +648,7 @@ pub mod agent_runtime_pod_service_server {
                         ) -> Self::Future {
                             let inner = Arc::clone(&self.0);
                             let fut = async move {
-                                <T as AgentRuntimePodService>::accept_input(&inner, request)
+                                <T as AgentRuntimeService>::accept_input(&inner, request)
                                     .await
                             };
                             Box::pin(fut)
@@ -682,11 +676,11 @@ pub mod agent_runtime_pod_service_server {
                     };
                     Box::pin(fut)
                 }
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/AcceptAgentMail" => {
+                "/tetral.agent_runtime.v1.AgentRuntimeService/AcceptAgentMail" => {
                     #[allow(non_camel_case_types)]
-                    struct AcceptAgentMailSvc<T: AgentRuntimePodService>(pub Arc<T>);
+                    struct AcceptAgentMailSvc<T: AgentRuntimeService>(pub Arc<T>);
                     impl<
-                        T: AgentRuntimePodService,
+                        T: AgentRuntimeService,
                     > tonic::server::UnaryService<
                         ::tetral_runtime_protocol::tetral::agent_runtime::v1::AcceptAgentMailRequest,
                     > for AcceptAgentMailSvc<T> {
@@ -703,7 +697,7 @@ pub mod agent_runtime_pod_service_server {
                         ) -> Self::Future {
                             let inner = Arc::clone(&self.0);
                             let fut = async move {
-                                <T as AgentRuntimePodService>::accept_agent_mail(
+                                <T as AgentRuntimeService>::accept_agent_mail(
                                         &inner,
                                         request,
                                     )
@@ -734,13 +728,11 @@ pub mod agent_runtime_pod_service_server {
                     };
                     Box::pin(fut)
                 }
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/AcceptTaskNotification" => {
+                "/tetral.agent_runtime.v1.AgentRuntimeService/AcceptTaskNotification" => {
                     #[allow(non_camel_case_types)]
-                    struct AcceptTaskNotificationSvc<T: AgentRuntimePodService>(
-                        pub Arc<T>,
-                    );
+                    struct AcceptTaskNotificationSvc<T: AgentRuntimeService>(pub Arc<T>);
                     impl<
-                        T: AgentRuntimePodService,
+                        T: AgentRuntimeService,
                     > tonic::server::UnaryService<
                         ::tetral_runtime_protocol::tetral::agent_runtime::v1::AcceptTaskNotificationRequest,
                     > for AcceptTaskNotificationSvc<T> {
@@ -757,7 +749,7 @@ pub mod agent_runtime_pod_service_server {
                         ) -> Self::Future {
                             let inner = Arc::clone(&self.0);
                             let fut = async move {
-                                <T as AgentRuntimePodService>::accept_task_notification(
+                                <T as AgentRuntimeService>::accept_task_notification(
                                         &inner,
                                         request,
                                     )
@@ -788,13 +780,11 @@ pub mod agent_runtime_pod_service_server {
                     };
                     Box::pin(fut)
                 }
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/AcceptNonStartingInput" => {
+                "/tetral.agent_runtime.v1.AgentRuntimeService/AcceptNonStartingInput" => {
                     #[allow(non_camel_case_types)]
-                    struct AcceptNonStartingInputSvc<T: AgentRuntimePodService>(
-                        pub Arc<T>,
-                    );
+                    struct AcceptNonStartingInputSvc<T: AgentRuntimeService>(pub Arc<T>);
                     impl<
-                        T: AgentRuntimePodService,
+                        T: AgentRuntimeService,
                     > tonic::server::UnaryService<
                         ::tetral_runtime_protocol::tetral::agent_runtime::v1::AcceptNonStartingInputRequest,
                     > for AcceptNonStartingInputSvc<T> {
@@ -811,7 +801,7 @@ pub mod agent_runtime_pod_service_server {
                         ) -> Self::Future {
                             let inner = Arc::clone(&self.0);
                             let fut = async move {
-                                <T as AgentRuntimePodService>::accept_non_starting_input(
+                                <T as AgentRuntimeService>::accept_non_starting_input(
                                         &inner,
                                         request,
                                     )
@@ -842,11 +832,11 @@ pub mod agent_runtime_pod_service_server {
                     };
                     Box::pin(fut)
                 }
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/Interrupt" => {
+                "/tetral.agent_runtime.v1.AgentRuntimeService/Interrupt" => {
                     #[allow(non_camel_case_types)]
-                    struct InterruptSvc<T: AgentRuntimePodService>(pub Arc<T>);
+                    struct InterruptSvc<T: AgentRuntimeService>(pub Arc<T>);
                     impl<
-                        T: AgentRuntimePodService,
+                        T: AgentRuntimeService,
                     > tonic::server::UnaryService<
                         ::tetral_runtime_protocol::tetral::agent_runtime::v1::InterruptRequest,
                     > for InterruptSvc<T> {
@@ -863,8 +853,7 @@ pub mod agent_runtime_pod_service_server {
                         ) -> Self::Future {
                             let inner = Arc::clone(&self.0);
                             let fut = async move {
-                                <T as AgentRuntimePodService>::interrupt(&inner, request)
-                                    .await
+                                <T as AgentRuntimeService>::interrupt(&inner, request).await
                             };
                             Box::pin(fut)
                         }
@@ -891,13 +880,13 @@ pub mod agent_runtime_pod_service_server {
                     };
                     Box::pin(fut)
                 }
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/ResolveToolConfirmation" => {
+                "/tetral.agent_runtime.v1.AgentRuntimeService/ResolveToolConfirmation" => {
                     #[allow(non_camel_case_types)]
-                    struct ResolveToolConfirmationSvc<T: AgentRuntimePodService>(
+                    struct ResolveToolConfirmationSvc<T: AgentRuntimeService>(
                         pub Arc<T>,
                     );
                     impl<
-                        T: AgentRuntimePodService,
+                        T: AgentRuntimeService,
                     > tonic::server::UnaryService<
                         ::tetral_runtime_protocol::tetral::agent_runtime::v1::ResolveToolConfirmationRequest,
                     > for ResolveToolConfirmationSvc<T> {
@@ -914,7 +903,7 @@ pub mod agent_runtime_pod_service_server {
                         ) -> Self::Future {
                             let inner = Arc::clone(&self.0);
                             let fut = async move {
-                                <T as AgentRuntimePodService>::resolve_tool_confirmation(
+                                <T as AgentRuntimeService>::resolve_tool_confirmation(
                                         &inner,
                                         request,
                                     )
@@ -945,11 +934,11 @@ pub mod agent_runtime_pod_service_server {
                     };
                     Box::pin(fut)
                 }
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/ApplyRuntimeConfig" => {
+                "/tetral.agent_runtime.v1.AgentRuntimeService/ApplyRuntimeConfig" => {
                     #[allow(non_camel_case_types)]
-                    struct ApplyRuntimeConfigSvc<T: AgentRuntimePodService>(pub Arc<T>);
+                    struct ApplyRuntimeConfigSvc<T: AgentRuntimeService>(pub Arc<T>);
                     impl<
-                        T: AgentRuntimePodService,
+                        T: AgentRuntimeService,
                     > tonic::server::UnaryService<
                         ::tetral_runtime_protocol::tetral::agent_runtime::v1::ApplyRuntimeConfigRequest,
                     > for ApplyRuntimeConfigSvc<T> {
@@ -966,7 +955,7 @@ pub mod agent_runtime_pod_service_server {
                         ) -> Self::Future {
                             let inner = Arc::clone(&self.0);
                             let fut = async move {
-                                <T as AgentRuntimePodService>::apply_runtime_config(
+                                <T as AgentRuntimeService>::apply_runtime_config(
                                         &inner,
                                         request,
                                     )
@@ -997,11 +986,11 @@ pub mod agent_runtime_pod_service_server {
                     };
                     Box::pin(fut)
                 }
-                "/tetral.agent_runtime.v1.AgentRuntimePodService/CleanupSession" => {
+                "/tetral.agent_runtime.v1.AgentRuntimeService/CleanupSession" => {
                     #[allow(non_camel_case_types)]
-                    struct CleanupSessionSvc<T: AgentRuntimePodService>(pub Arc<T>);
+                    struct CleanupSessionSvc<T: AgentRuntimeService>(pub Arc<T>);
                     impl<
-                        T: AgentRuntimePodService,
+                        T: AgentRuntimeService,
                     > tonic::server::UnaryService<
                         ::tetral_runtime_protocol::tetral::agent_runtime::v1::CleanupSessionRequest,
                     > for CleanupSessionSvc<T> {
@@ -1018,10 +1007,7 @@ pub mod agent_runtime_pod_service_server {
                         ) -> Self::Future {
                             let inner = Arc::clone(&self.0);
                             let fut = async move {
-                                <T as AgentRuntimePodService>::cleanup_session(
-                                        &inner,
-                                        request,
-                                    )
+                                <T as AgentRuntimeService>::cleanup_session(&inner, request)
                                     .await
                             };
                             Box::pin(fut)
@@ -1071,7 +1057,7 @@ pub mod agent_runtime_pod_service_server {
             }
         }
     }
-    impl<T> Clone for AgentRuntimePodServiceServer<T> {
+    impl<T> Clone for AgentRuntimeServiceServer<T> {
         fn clone(&self) -> Self {
             let inner = self.inner.clone();
             Self {
@@ -1084,8 +1070,8 @@ pub mod agent_runtime_pod_service_server {
         }
     }
     /// Generated gRPC service name
-    pub const SERVICE_NAME: &str = "tetral.agent_runtime.v1.AgentRuntimePodService";
-    impl<T> tonic::server::NamedService for AgentRuntimePodServiceServer<T> {
+    pub const SERVICE_NAME: &str = "tetral.agent_runtime.v1.AgentRuntimeService";
+    impl<T> tonic::server::NamedService for AgentRuntimeServiceServer<T> {
         const NAME: &'static str = SERVICE_NAME;
     }
 }

@@ -1,5 +1,4 @@
 export { createProviderGatewayApp } from "./app.js";
-export { authenticateGatewayCaller, KubernetesTokenReviewClient } from "./auth.js";
 export { validateProviderRequest, validateProviderStreamEvent } from "@tetral/gateway-protocol/src/bounds.js";
 export { buildProviderGatewayCommandDependencies, runProviderGatewayCommand } from "./command.js";
 export { loadProviderGatewayConfig, loadProviderGatewayConfigFromEnv } from "./config.js";

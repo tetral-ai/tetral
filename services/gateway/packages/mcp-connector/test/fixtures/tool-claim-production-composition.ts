@@ -134,7 +134,7 @@ class TakeoverMcpClient implements McpClient {
 	}
 }
 
-const runtimePodUid = "pod_mcp_production_composition";
+const runtimeId = "pod_mcp_production_composition";
 const bindingKey = "mcp-production-composition-binding-key";
 const client = new TakeoverMcpClient();
 const idempotencyStore = new BridgeAPIMcpToolResultIdempotencyStore({
@@ -154,7 +154,6 @@ const takeover = await takeoverService.runMcpTool(request, metadata);
 client.releaseFirstExecution();
 const staleFirst = await first;
 
-// A third claimant after the takeover committed replays the stored result.
 const replay = await serviceForClaim("claim_mcp_production_runtime_replay").runMcpTool(
 	request,
 	metadata,
@@ -242,7 +241,7 @@ function serviceForClaim(
 						serviceAccount: {
 							namespace: "tetral",
 							name: "runtime",
-							podUid: runtimePodUid,
+							podUid: runtimeId,
 						},
 					}
 				: {
@@ -277,7 +276,7 @@ function runRequest(eventId: string): RunMcpToolRequest {
 		toolUseEventId: eventId,
 		bindingId: "bind_mcp_production_composition",
 		bindingGeneration: 1,
-		runtimeProcessId: `process_${runtimePodUid}`,
+		runtimeProcessId: `process_${runtimeId}`,
 		runtimeBindingToken: signedBindingToken(),
 	};
 }
@@ -492,8 +491,8 @@ function signedBindingToken(): string {
 			session_thread_id: "thr_mcp_production_composition",
 			binding_id: "bind_mcp_production_composition",
 			binding_generation: 1,
-			runtime_pod_uid: runtimePodUid,
-			runtime_process_id: `process_${runtimePodUid}`,
+			runtime_id: runtimeId,
+			runtime_process_id: `process_${runtimeId}`,
 			exp: Math.floor(new Date("2026-01-01T00:05:00Z").getTime() / 1_000),
 		}),
 	).toString("base64url");

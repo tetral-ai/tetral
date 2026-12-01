@@ -222,9 +222,9 @@ func lockTaskNotificationSettlementFactsTx(
 ) (taskNotificationSettlementFacts, error) {
 	scope := request.GetScope()
 	var facts taskNotificationSettlementFacts
-	var inboxBindingID, inboxPodUID sql.NullString
+	var inboxBindingID, inboxRuntimeID sql.NullString
 	var inboxBindingGeneration sql.NullInt64
-	err := tx.QueryRow(ctx, `SELECT inbox.status, inbox.run_id, thread.status, thread.run_id, inbox.binding_id, inbox.binding_generation, inbox.target_pod_uid
+	err := tx.QueryRow(ctx, `SELECT inbox.status, inbox.run_id, thread.status, thread.run_id, inbox.binding_id, inbox.binding_generation, inbox.target_runtime_id
 		FROM session_runtime_inbox inbox
 		JOIN session_threads thread
 		  ON thread.workspace_id=inbox.workspace_id AND thread.session_id=inbox.session_id AND thread.id=inbox.session_thread_id
@@ -232,7 +232,7 @@ func lockTaskNotificationSettlementFactsTx(
 		  AND inbox.runtime_input_id=$4 AND inbox.input_kind='task_notification'
 		FOR UPDATE OF inbox,thread`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), request.GetRuntimeInputId(),
-	).Scan(&facts.InboxStatus, &facts.InboxRunID, &facts.ThreadStatus, &facts.ThreadRunID, &inboxBindingID, &inboxBindingGeneration, &inboxPodUID)
+	).Scan(&facts.InboxStatus, &facts.InboxRunID, &facts.ThreadStatus, &facts.ThreadRunID, &inboxBindingID, &inboxBindingGeneration, &inboxRuntimeID)
 	if dbconnect.IsNoRows(err) {
 		return taskNotificationSettlementFacts{}, status.Error(codes.FailedPrecondition, "task notification Inbox custody is missing")
 	}
@@ -241,7 +241,7 @@ func lockTaskNotificationSettlementFactsTx(
 	}
 	facts.DeliveredUnderScope = inboxBindingID.Valid && inboxBindingID.String == scope.GetBinding().GetBindingId() &&
 		inboxBindingGeneration.Valid && inboxBindingGeneration.Int64 == scope.GetBinding().GetBindingGeneration() &&
-		inboxPodUID.Valid && inboxPodUID.String == scope.GetBinding().GetTargetPodUid()
+		inboxRuntimeID.Valid && inboxRuntimeID.String == scope.GetBinding().GetTargetRuntimeId()
 	var storedResultJSON sql.NullString
 	err = tx.QueryRow(ctx, `SELECT status, source_tool_use_event_id, terminal_result_json, terminal_event_id
 		FROM session_background_tasks
@@ -283,7 +283,7 @@ func deferTaskNotificationResultTx(
 	binding := runtimecontrol.Binding{
 		BindingID:         scope.GetBinding().GetBindingId(),
 		BindingGeneration: scope.GetBinding().GetBindingGeneration(),
-		PodUID:            scope.GetBinding().GetTargetPodUid(),
+		RuntimeID:         scope.GetBinding().GetTargetRuntimeId(),
 	}
 	parked, err := runtimecontrol.ParkTaskNotificationInboxTx(
 		ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimeInputID, binding, now,

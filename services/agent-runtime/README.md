@@ -39,7 +39,7 @@ compiler holds the layers:
 | `crates/kernel` | Scopes, the stop signal, the durable write, shared work, retries, the clock, the bounded queue and the process runner | `rs-observability` |
 | `crates/core` | the loop, the Session, thread and turn levels, the tools and the port traits; no gRPC, HTTP or network crate | `kernel`, `protocol`, `rs-observability` |
 | `crates/ports` | the port traits' implementations over gRPC and HTTP | `kernel`, `protocol`, `grpc`, `core`, `rs-observability` |
-| `crates/pod` | the binary `tetral-agent-runtime`, its config, its servers and the construction of the levels | all of the above |
+| `crates/server` | the binary `tetral-agent-runtime`, its config, its servers and the construction of the levels | all of the above |
 | `crates/testkit` | fakes of the ports, in-process servers, test runtimes and the transport probe that Go tests drive through its standard input and output; a dev-dependency only | all of the above |
 | `internal/rs-observability` | the Rust observability library | none of the others |
 

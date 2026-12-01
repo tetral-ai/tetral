@@ -1747,7 +1747,7 @@ impl ScopeIds {
             thread: SessionThreadId(scope.session_thread_id.clone()),
             binding: BindingId(binding.binding_id),
             generation: BindingGeneration(binding.binding_generation),
-            pod: PodUid(binding.target_pod_uid),
+            pod: PodUid(binding.target_runtime_id),
             process: RuntimeProcessId(binding.runtime_process_id),
         }
     }

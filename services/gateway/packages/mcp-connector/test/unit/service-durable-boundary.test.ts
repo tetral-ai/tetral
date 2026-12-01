@@ -9,7 +9,7 @@ import type { McpAuthenticator, McpClient, McpConnectorLogger } from "../../src/
 import { InMemoryMcpIdempotencyStore } from "../../src/idempotency.js";
 import type { IdempotencyClaim, IdempotencyKey, McpExecutorPayload, McpIdempotencyContext, McpIdempotencyStore, PendingStoredRunMcpToolResponse } from "../../src/idempotency.js";
 
-const RuntimePodUid = "runtime-pod-uid";
+const RuntimeId = "runtime-pod-uid";
 const BindingTokenKey = "0123456789abcdef0123456789abcdef";
 const executor: McpExecutorPayload = {
   mcpServerName: "github",
@@ -85,7 +85,7 @@ describe("MCP connector durable executor boundary", () => {
 function createService(client: RecordingMcpClient, idempotencyStore: McpIdempotencyStore = new InMemoryMcpIdempotencyStore(executor)): McpConnectorServiceShell {
   const logger: McpConnectorLogger = { info: () => undefined, error: () => undefined };
   const authenticator: McpAuthenticator = {
-    authenticate: async () => ({ ok: true, serviceAccount: { namespace: "tetral", name: "runtime", podUid: RuntimePodUid } }),
+    authenticate: async () => ({ ok: true, serviceAccount: { namespace: "tetral", name: "runtime", podUid: RuntimeId } }),
   };
   return new McpConnectorServiceShell({
     authenticator,
@@ -119,7 +119,7 @@ function signedRuntimeBindingToken(): string {
     session_thread_id: "thrd_1",
     binding_id: "bind_1",
     binding_generation: 42,
-    runtime_pod_uid: RuntimePodUid,
+    runtime_id: RuntimeId,
     runtime_process_id: "process-test",
     exp: Math.floor(new Date("2026-01-01T00:05:00Z").getTime() / 1000),
   })).toString("base64url");

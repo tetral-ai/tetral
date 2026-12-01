@@ -63,7 +63,7 @@ func TestPostgreSQLMalformedAgentMailReplacementPassesReplayAndDelivers(t *testi
 	}
 	runner := &jobrunner.JobRunner{
 		Queue:     tetralqueue.NewServer(queueStore, nil),
-		Deliverer: jobrunner.RuntimePodDirectDeliverer{Store: deliveryStore, Sender: sender},
+		Deliverer: jobrunner.RuntimeDirectDeliverer{Store: deliveryStore, Sender: sender},
 		Config:    jobrunner.JobRunnerConfig{MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour},
 	}
 
@@ -119,7 +119,7 @@ func (s *committingAgentMailSender) AcceptAgentMail(
 		request.GetSessionThreadId(),
 		request.GetBindingId(),
 		request.GetBindingGeneration(),
-		request.GetTargetPodUid(),
+		request.GetTargetRuntimeId(),
 	)
 	committed, err := s.bridge.CommitInputs(ctx, &bridgev1.CommitInputsRequest{
 		Scope: scope, RuntimeInputId: request.GetRuntimeInputId(),
@@ -226,8 +226,8 @@ func TestPostgreSQLRuntimePodLossReplacementQueueCustodyPreservesInboxOrder(t *t
 	runtimeClient := dbconnect.NewClientForTesting(runtime)
 	replacementScope := declareReplacementScope(t, runtimeClient, runtimeClient, queue.NewPostgreSQLStore(runtimeClient), sessionfixture.BridgeAPIScope(sessionID, threadID, bindingID, 1, podUID))
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_inbox
-		SET status='accepted',binding_id=$2,binding_generation=$4,target_pod_uid=$3
-		WHERE workspace_id='default' AND session_id=$1`, sessionID, replacementScope.GetBinding().GetBindingId(), replacementScope.GetBinding().GetTargetPodUid(), replacementScope.GetBinding().GetBindingGeneration()); err != nil {
+		SET status='accepted',binding_id=$2,binding_generation=$4,target_runtime_id=$3
+		WHERE workspace_id='default' AND session_id=$1`, sessionID, replacementScope.GetBinding().GetBindingId(), replacementScope.GetBinding().GetTargetRuntimeId(), replacementScope.GetBinding().GetBindingGeneration()); err != nil {
 		t.Fatalf("accept replacement inputs in Queue order: %v", err)
 	}
 
@@ -302,7 +302,7 @@ func TestPostgreSQLRuntimePodLossReplacementCommitsTheSameAcceptedInputOnce(t *t
 	now := time.Date(2026, 8, 11, 3, 0, 0, 0, time.UTC)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, oldBindingID, 1, oldPodUID)
-	sessionfixture.SeedRuntimePodLostStatusFence(t, admin, sessionID, oldBindingID, 1)
+	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, oldBindingID, 1)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_status SET status='idle'
 		WHERE workspace_id='default' AND session_id=$1`, sessionID); err != nil {
 		t.Fatalf("seed pre-running Runtime status: %v", err)
@@ -349,7 +349,7 @@ func TestPostgreSQLRuntimePodLossReplacementCommitsTheSameAcceptedInputOnce(t *t
 		t.Fatalf("decode replacement input custody: %v", err)
 	}
 	plan, err := store.PrepareRuntimeCommand(context.Background(), job)
-	if err != nil || plan.AcceptInput == nil || plan.AcceptInput.GetTargetPodUid() != replacement.PodUID {
+	if err != nil || plan.AcceptInput == nil || plan.AcceptInput.GetTargetRuntimeId() != replacement.PodUID {
 		t.Fatalf("prepare replacement input = %#v, %v; want new Pod", plan, err)
 	}
 	requireACommandTheSenderSends(t, plan)

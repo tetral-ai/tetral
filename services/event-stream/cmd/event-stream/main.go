@@ -112,7 +112,7 @@ type startupDatabase struct {
 type openStartupFunc func(context.Context) (startupDatabase, error)
 
 func openStartupDatabaseFromEnv(ctx context.Context) (startupDatabase, error) {
-	openResult, err := dbconnect.OpenProtectedDSN(ctx, os.Getenv(envEventStreamDatabaseURL), os.Getenv("TETRAL_DATABASE_TLS_CA_PATH"), os.Getenv("TETRAL_DATABASE_TLS_SERVER_NAME"))
+	openResult, err := dbconnect.OpenDSN(ctx, os.Getenv(envEventStreamDatabaseURL), os.Getenv("TETRAL_DATABASE_TLS_CA_PATH"), os.Getenv("TETRAL_DATABASE_TLS_SERVER_NAME"))
 	if err != nil {
 		return startupDatabase{}, err
 	}
@@ -148,7 +148,7 @@ func run(ctx context.Context, env envReader, open openStartupFunc) error {
 	defer workload.ProcessCleanup(ctx, func() { _ = closeStartupDatabase(database) })
 	readiness := workload.NewReadiness()
 	httpMetrics := workload.NewHTTPMetrics("event-stream")
-	blobStore, err := blob.NewProtectedS3BlobStore(ctx, cfg.AttachmentConfig.Blob)
+	blobStore, err := blob.Open(ctx, cfg.AttachmentConfig.Blob)
 	if err != nil {
 		return logStartupFailure(logger, fmt.Errorf("blob store: %w", err))
 	}

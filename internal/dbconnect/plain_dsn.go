@@ -27,21 +27,18 @@ type OpenResult struct {
 	RawDatabaseForExcludedStores *sql.DB
 }
 
-// OpenPlainDSN is the fixture and local opener: the connection honors only the
-// DSN's own sslmode. Production stores open through OpenProtectedDSNFromEnv.
 func OpenPlainDSN(ctx context.Context, envVarName string, dsn string) (OpenResult, error) {
 	return openDSN(ctx, envVarName, dsn, nil, "")
 }
 
-// OpenProtectedDSNFromEnv is the production store composition. Local fixtures
-// deliberately use OpenPlainDSN; protected composition cannot downgrade a URL.
-func OpenProtectedDSNFromEnv(ctx context.Context) (OpenResult, error) {
-	return OpenProtectedDSN(ctx, os.Getenv(envProductionDatabaseURL), os.Getenv("TETRAL_DATABASE_TLS_CA_PATH"), os.Getenv("TETRAL_DATABASE_TLS_SERVER_NAME"))
+func OpenDSNFromEnv(ctx context.Context) (OpenResult, error) {
+	return OpenDSN(ctx, os.Getenv(envProductionDatabaseURL), os.Getenv("TETRAL_DATABASE_TLS_CA_PATH"), os.Getenv("TETRAL_DATABASE_TLS_SERVER_NAME"))
 }
 
-// OpenProtectedDSN marks a database URL, pool setting or TLS trust it refuses
-// before connecting as a fault of the configuration, not of the database.
-func OpenProtectedDSN(ctx context.Context, dsn, caPath, serverName string) (OpenResult, error) {
+func OpenDSN(ctx context.Context, dsn, caPath, serverName string) (OpenResult, error) {
+	if caPath == "" {
+		return openDSN(ctx, envProductionDatabaseURL, dsn, nil, "")
+	}
 	owner, err := transportsecurity.Open(ctx, transportsecurity.Config{CAPath: caPath, Purpose: "database"})
 	if err != nil {
 		return OpenResult{}, workload.WithStartupFailureCause(workload.StartupFailureCauseConfiguration, err)
@@ -58,10 +55,6 @@ func OpenProtectedDSN(ctx context.Context, dsn, caPath, serverName string) (Open
 	return result, nil
 }
 
-// OpenProtectedConfig owns verified pgx configuration for administrative
-// compositions that need both pgx and database/sql connections. Before each
-// later connection, refresh TLSConfig with the owner's ClientTLSConfig and keep
-// Fallbacks nil. The caller must close the returned credential owner.
 func OpenProtectedConfig(ctx context.Context, dsn, caPath, serverName string) (*pgx.ConnConfig, *transportsecurity.Owner, error) {
 	owner, err := transportsecurity.Open(ctx, transportsecurity.Config{CAPath: caPath, Purpose: "database"})
 	if err != nil {
@@ -70,7 +63,7 @@ func OpenProtectedConfig(ctx context.Context, dsn, caPath, serverName string) (*
 	config, err := configurePlainDSN(dsn)
 	if err != nil {
 		_ = owner.Close()
-		// The parser's text can quote part of a password.
+
 		return nil, nil, errors.New("protected PostgreSQL configuration is invalid")
 	}
 	if strings.HasPrefix(config.Host, "/") {
@@ -124,8 +117,7 @@ func openDSN(ctx context.Context, envVarName string, dsn string, tlsOwner *trans
 			KindInvalidConfig,
 			"",
 			envVarName+" parse failed",
-			// The parser's text can quote part of a password that holds a URL
-			// delimiter, so the record gets a sentence that quotes nothing.
+
 			errors.New("the PostgreSQL DSN cannot be parsed"),
 		))
 	}
@@ -166,9 +158,7 @@ func openDSN(ctx context.Context, envVarName string, dsn string, tlsOwner *trans
 	if tlsOwner != nil {
 		client.closeResources = tlsOwner.Close
 		if err := tlsOwner.SetActivationObserver(func() {
-			// database/sql closes currently idle connections under its own locks.
-			// Active operations remain leased; the driver validator retires them at
-			// return. Restore the operator idle bound immediately for fresh sockets.
+
 			db.SetMaxIdleConns(0)
 			db.SetMaxIdleConns(poolConfig.MaxIdleConns)
 		}); err != nil {

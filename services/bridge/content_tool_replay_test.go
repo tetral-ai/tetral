@@ -29,7 +29,7 @@ func testToolDeclarationReplay(t *testing.T, afterEnd bool) {
 	f.start(t)
 	firstRequest := &bridgev1.WriteEventRequest{Scope: f.scope, RuntimeWriteId: "tool-a", ModelRequestId: "request", ToolDeclaration: bridgeSignedReasoningToolDeclarationForTest("call-a", "Read", `{"path":"alpha"}`, "ask")}
 	loss := &contentResponseLossServer{BridgeAPIServer: NewBridgeAPIServer(f.store), drop: true}
-	firstClient, _ := startSandboxProductionBoundaryBridgeClient(t, loss, f.scope.Binding.TargetPodUid)
+	firstClient, _ := startSandboxProductionBoundaryBridgeClient(t, loss, f.scope.Binding.TargetRuntimeId)
 	ctx := metadata.AppendToOutgoingContext(f.ctx, "authorization", "Bearer sandbox-production-runtime-token")
 	if _, err := firstClient.WriteEvent(ctx, firstRequest); status.Code(err) != codes.Unavailable {
 		t.Fatalf("committed Tool ACK loss = %v", err)
@@ -67,7 +67,7 @@ func testToolDeclarationReplay(t *testing.T, afterEnd bool) {
 	}
 	before := f.snapshot(t)
 	other := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(f.workload.OpenWorkload(t, "bridge", nil)))
-	otherClient, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(other), f.scope.Binding.TargetPodUid)
+	otherClient, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(other), f.scope.Binding.TargetRuntimeId)
 	for range 2 {
 		replayed, err := otherClient.WriteEvent(ctx, proto.Clone(firstRequest).(*bridgev1.WriteEventRequest))
 		if err != nil || replayed.GetDuplicate().GetEventId() != first.GetCommitted().GetEventId() || replayed.GetDuplicate().GetAssignedMessageSequence() != first.GetCommitted().GetAssignedMessageSequence() {

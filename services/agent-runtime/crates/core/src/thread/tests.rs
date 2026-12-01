@@ -85,7 +85,7 @@ fn the_widest_measure_is_the_encoded_size_of_the_command_with_its_input_order_at
         session_thread_id: ids.thread.0.clone(),
         binding_id: ids.binding.0.clone(),
         binding_generation: ids.generation.0,
-        target_pod_uid: ids.pod.0.clone(),
+        target_runtime_id: ids.pod.0.clone(),
         runtime_input_id: "rin_01".to_owned(),
         input_order: (1 << 53) - 1,
         content: Some(pod::accept_input_request::Content::MessagesJson(
@@ -122,7 +122,7 @@ fn a_command_fits_up_to_the_size_of_a_delivery_and_is_held_where_only_its_input_
         session_thread_id: ids.thread.0.clone(),
         binding_id: ids.binding.0.clone(),
         binding_generation: ids.generation.0,
-        target_pod_uid: ids.pod.0.clone(),
+        target_runtime_id: ids.pod.0.clone(),
         runtime_input_id: input.0.clone(),
         input_order: 1,
         content: Some(pod::accept_input_request::Content::MessagesJson(

@@ -21,6 +21,7 @@ use crate::transport::bridge_message_bounds;
 
 const TRACEPARENT: &str = "traceparent";
 const AUTHORIZATION: &str = "authorization";
+pub(crate) const RUNTIME_ID: &str = "tetral-runtime-id";
 
 #[derive(Clone)]
 pub struct GrpcBridgeCalls<T: TokenPort> {
@@ -51,6 +52,20 @@ pub(crate) fn bearer(token: &str) -> Result<MetadataValue<tonic::metadata::Ascii
     format!("bearer {token}")
         .parse()
         .map_err(|_| RuntimeFailure::BridgeCall(GrpcCode::Unauthenticated))
+}
+
+pub(crate) fn caller<T: TokenPort, R>(
+    tokens: &T,
+    outgoing: &mut tonic::Request<R>,
+) -> Result<(), RuntimeFailure> {
+    let runtime_id = tokens
+        .runtime_id()
+        .parse()
+        .map_err(|_| RuntimeFailure::BridgeCall(GrpcCode::Unauthenticated))?;
+    let metadata = outgoing.metadata_mut();
+    metadata.insert(AUTHORIZATION, bearer(&tokens.outbound_token().0)?);
+    metadata.insert(RUNTIME_ID, runtime_id);
+    Ok(())
 }
 
 impl<T: TokenPort> BridgeCalls for GrpcBridgeCalls<T> {
@@ -87,14 +102,11 @@ impl<T: TokenPort> BridgeCalls for GrpcBridgeCalls<T> {
         let tokens = self.tokens.clone();
         async move {
             let exchange = async move {
-                let token = tokens.outbound_token().await?;
                 let mut outgoing = tonic::Request::new(request);
                 if let Some(deadline) = deadline {
                     outgoing.set_timeout(deadline.saturating_duration_since(now()));
                 }
-                outgoing
-                    .metadata_mut()
-                    .insert(AUTHORIZATION, bearer(&token.0)?);
+                caller(&tokens, &mut outgoing)?;
                 if let Some(value) = traceparent.and_then(|value| value.parse().ok()) {
                     outgoing.metadata_mut().insert(TRACEPARENT, value);
                 }

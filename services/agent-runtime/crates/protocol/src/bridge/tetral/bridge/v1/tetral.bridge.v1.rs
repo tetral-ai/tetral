@@ -134,7 +134,7 @@ pub struct RuntimeBindingRef {
     #[prost(int64, tag="2")]
     pub binding_generation: i64,
     #[prost(string, tag="3")]
-    pub target_pod_uid: ::prost::alloc::string::String,
+    pub target_runtime_id: ::prost::alloc::string::String,
     #[prost(string, tag="4")]
     pub runtime_process_id: ::prost::alloc::string::String,
 }
@@ -1841,6 +1841,10 @@ pub struct ToolCallSettled {
 pub struct RegisterRuntimeProcessRequest {
     #[prost(string, tag="1")]
     pub runtime_process_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub address: ::prost::alloc::string::String,
+    #[prost(int32, tag="3")]
+    pub capacity: i32,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RegisterRuntimeProcessResponse {

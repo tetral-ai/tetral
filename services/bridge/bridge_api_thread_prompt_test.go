@@ -72,7 +72,7 @@ func acceptedMachineMessage(t *testing.T, runtime *sql.DB, mainThreadID string, 
 	}
 	queueStore := queue.NewPostgreSQLStore(client)
 	job := mustLeaseBridgeQueueJob(t, queueStore, "machine-message-delivery")
-	binding := runtimecontrol.Binding{BindingID: scope.GetBinding().GetBindingId(), BindingGeneration: scope.GetBinding().GetBindingGeneration(), PodUID: scope.GetBinding().GetTargetPodUid()}
+	binding := runtimecontrol.Binding{BindingID: scope.GetBinding().GetBindingId(), BindingGeneration: scope.GetBinding().GetBindingGeneration(), PodUID: scope.GetBinding().GetTargetRuntimeId()}
 	if err := client.WithWorkspaceTx(ctx, "default", "test.accept_machine_message", func(tx *dbconnect.Tx) error {
 		claimed, err := runtimecontrol.ClaimInputDeliveryTx(ctx, tx, runtimecontrol.InputDeliveryClaim{
 			WorkspaceID: "default", SessionID: scope.GetSessionId(), SessionThreadID: mainThreadID,

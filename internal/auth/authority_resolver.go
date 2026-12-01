@@ -14,8 +14,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// CredentialRequest contains normalized request facts from the transport owner.
-// Selected X-Api-Key bytes retain Header.Get semantics and take precedence.
 type CredentialRequest struct {
 	Method, Path, APIKey, Authorization string
 	AuthorizationValues                 []string
@@ -49,8 +47,6 @@ func (a *RequestAuthenticator) AuthenticateRequest(ctx context.Context, r Creden
 	return p, authenticationDependencyError(err)
 }
 
-// HasConnectionKey reports whether any Authorization value of r is a bearer
-// token with the connection key prefix.
 func HasConnectionKey(r CredentialRequest) bool {
 	values := r.AuthorizationValues
 	if len(values) == 0 && r.Authorization != "" {
@@ -64,9 +60,6 @@ func HasConnectionKey(r CredentialRequest) bool {
 	return false
 }
 
-// AuthenticateConnection admits only a connection key sent as the single
-// Authorization bearer token of a request without X-Api-Key. Any other
-// credential, or none, is rejected without a lookup.
 func (a *RequestAuthenticator) AuthenticateConnection(ctx context.Context, r CredentialRequest) (Principal, error) {
 	if a == nil || a.Resolver == nil {
 		err := Unavailable(errors.New("no authority resolver is configured"))
@@ -86,15 +79,12 @@ func (a *RequestAuthenticator) AuthenticateConnection(ctx context.Context, r Cre
 }
 
 type AuthorityResolver struct {
-	db               *sql.DB
-	defaultWorkspace workspace.ID
-	usage            *APIKeyUsageRecorder
+	db    *sql.DB
+	usage *APIKeyUsageRecorder
 }
 
-// NewAuthorityResolver borrows Auth's pool. usage receives one observation per
-// committed API-key admission; a nil recorder records no usage.
-func NewAuthorityResolver(db *sql.DB, defaultWorkspace workspace.ID, usage *APIKeyUsageRecorder) *AuthorityResolver {
-	return &AuthorityResolver{db: db, defaultWorkspace: defaultWorkspace, usage: usage}
+func NewAuthorityResolver(db *sql.DB, usage *APIKeyUsageRecorder) *AuthorityResolver {
+	return &AuthorityResolver{db: db, usage: usage}
 }
 
 type credentialSnapshot struct {
@@ -130,7 +120,7 @@ func readKeySnapshot(row *sql.Row) (credentialSnapshot, error) {
 	c.authority.PolicyVersion = p.Int64
 	c.authority.Scope = ResourceReference{WorkspaceID: c.workspaceID, Type: "workspace"}
 	if c.authority.Kind == AuthorityIndependentKey {
-		// The schema keeps independent rows free of lineage columns.
+
 		c.authority = IndependentKeyPrincipal(workspace.Workspace{ID: c.workspaceID}, c.id).Authority
 	} else if json.Unmarshal(ops, &c.authority.Operations) != nil {
 		return c, authRejected()
@@ -155,7 +145,7 @@ func readTokenSnapshot(row *sql.Row) (credentialSnapshot, error) {
 	return c, nil
 }
 
-//nolint:gosec // G101: fixed credential metadata column names, not credential material.
+//nolint:gosec
 const tokenAuthorityColumns = `id,workspace_id,federation_rule_id,identity_id,grant_id,rule_revision,identity_revision,grant_revision,role_version,expires_at`
 
 func lockCurrentAuthority(ctx context.Context, tx *sql.Tx, a Authority) (string, error) {
@@ -215,11 +205,7 @@ func (s *AuthorityResolver) authenticate(ctx context.Context, raw string, bearer
 	if err = setAuthWorkspace(ctx, tx, c.workspaceID); err != nil {
 		return Principal{}, err
 	}
-	// Recheck the credential after root locks, under its workspace. The share
-	// lock admits concurrent requests of one credential together, while an
-	// individual revoke or rotation either commits first and is observed after
-	// the wait, or waits for this admission to end; token pruning skips the
-	// locked row until a later pass. Admission writes nothing.
+
 	table := "api_keys"
 	digestColumn := "key_digest"
 	if bearer {
@@ -234,10 +220,7 @@ func (s *AuthorityResolver) authenticate(ctx context.Context, raw string, bearer
 	if err != nil {
 		return Principal{}, err
 	}
-	// A locking SELECT can evaluate its target list before waiting for the row
-	// lock. Read database time in a separate statement after acquiring it. For
-	// an API key, that one clock reading is also the usage observation, bound
-	// to the credential generation it admitted.
+
 	var valid bool
 	var usage apiKeyUsageObservation
 	if bearer {
@@ -273,18 +256,13 @@ func (s *AuthorityResolver) authenticate(ctx context.Context, raw string, bearer
 	if err = tx.Commit(); err != nil {
 		return Principal{}, err
 	}
-	// Only a committed API-key admission is sampled. Submission never waits,
-	// and a dropped sample cannot change this admission.
+
 	if !bearer {
 		s.usage.submit(usage)
 	}
 	return p, nil
 }
 
-// AuthenticateConnectionKey resolves a connection key to the principal of its
-// instance and credential. It decides only the credential class and identity:
-// the lookup returns the digest's holder whatever the credential's state, and
-// computer-hub checks the state on every request. Admission writes nothing.
 func (s *AuthorityResolver) AuthenticateConnectionKey(ctx context.Context, raw string) (principal Principal, resultErr error) {
 	defer func() { RecordDecision(ctx, "admission", resultErr, AuditEvent{}) }()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -355,8 +333,6 @@ type AccessTokenResponse struct {
 	ExpiresIn   int    `json:"expires_in"`
 }
 
-// Issue consumes an immutable verifier proof, then locks/rechecks the same
-// security revision. No issuer I/O occurs while these PostgreSQL locks are held.
 func (s *AuthorityResolver) Issue(ctx context.Context, proof VerifiedAssertion, selectors ExchangeSelectors) (token AccessTokenResponse, resultErr error) {
 	facts := AuditEvent{}
 	defer func() { RecordDecision(ctx, "grant", resultErr, facts) }()
@@ -392,12 +368,6 @@ func (s *AuthorityResolver) Issue(ctx context.Context, proof VerifiedAssertion, 
 		return AccessTokenResponse{}, authRejected()
 	}
 	selected := selectors.WorkspaceID
-	if selected == "default" {
-		if s.defaultWorkspace == "" {
-			return AccessTokenResponse{}, authRejected()
-		}
-		selected = string(s.defaultWorkspace)
-	}
 	rows, err := tx.QueryContext(ctx, `SELECT id,workspace_id,revision,role_version FROM public.tetral_auth_lookup_grants($1,NULLIF($2,''))`, identity.ID, selected)
 	if err != nil {
 		return AccessTokenResponse{}, err
@@ -471,5 +441,4 @@ func authenticationDependencyError(err error) error {
 	return Unavailable(err)
 }
 
-// ExchangeError exposes only typed identity failures or safe dependency failure.
 func ExchangeError(err error) error { return authenticationDependencyError(err) }

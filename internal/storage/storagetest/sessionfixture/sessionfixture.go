@@ -50,12 +50,12 @@ func BridgeToolDeclarationWithRouteForTest(modelToolCallID, toolName, inputJSON,
 	return BridgeToolDeclarationForTest(modelToolCallID, toolName, inputJSON, permission, routeCapability)
 }
 
-func BridgeAPIScope(sessionID string, threadID string, bindingID string, generation int64, podUID string) *bridgev1.RuntimeScope {
+func BridgeAPIScope(sessionID string, threadID string, bindingID string, generation int64, runtimeID string) *bridgev1.RuntimeScope {
 	return &bridgev1.RuntimeScope{
 		WorkspaceId:     "default",
 		SessionId:       sessionID,
 		SessionThreadId: threadID,
-		Binding:         &bridgev1.RuntimeBindingRef{BindingId: bindingID, BindingGeneration: generation, TargetPodUid: podUID, RuntimeProcessId: "process_" + podUID},
+		Binding:         &bridgev1.RuntimeBindingRef{BindingId: bindingID, BindingGeneration: generation, TargetRuntimeId: runtimeID, RuntimeProcessId: "process_" + runtimeID},
 	}
 }
 
@@ -207,15 +207,13 @@ func BridgeInterAgentSentEventJSON(t *testing.T, deliveryID string, sourceThread
 	return string(raw)
 }
 
-func RuntimePodLostBinding(sessionID string, bindingID string, generation int64) runtimecontrol.Binding {
+func LostRuntimeBinding(sessionID string, bindingID string, generation int64) runtimecontrol.Binding {
 	return runtimecontrol.Binding{
 		BindingID:         bindingID,
 		BindingGeneration: generation,
-		Namespace:         "tetral-agent-runtime",
-		PodName:           "runtime-pod-0",
-		PodUID:            "pod_uid_" + sessionID,
-		RuntimeProcessID:  "process_pod_uid_" + sessionID,
-		PodIP:             "10.0.0.10",
+		RuntimeID:         "runtime_" + sessionID,
+		RuntimeProcessID:  "process_runtime_" + sessionID,
+		Address:           "127.0.0.1:1",
 	}
 }
 
@@ -419,17 +417,17 @@ func SeedBridgeAPIChildThread(t *testing.T, db *sql.DB, workspaceID string, sess
 	}
 }
 
-func SeedBridgeAPIRuntimeInbox(t testing.TB, db *sql.DB, workspaceID string, sessionID string, threadID string, runtimeInputID string, inputKind string, eventsJSON string, status string, bindingID string, podUID string, sequenceFrom int64, sequenceTo int64) {
+func SeedBridgeAPIRuntimeInbox(t testing.TB, db *sql.DB, workspaceID string, sessionID string, threadID string, runtimeInputID string, inputKind string, eventsJSON string, status string, bindingID string, runtimeID string, sequenceFrom int64, sequenceTo int64) {
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_runtime_inbox (
 			workspace_id, session_id, session_thread_id, runtime_input_id, input_kind,
 			event_ids_json, sequence_from, sequence_to, status, binding_id, binding_generation,
-			target_pod_uid, mail_delivery_id, mail_source_thread_id, mail_cause, created_at, updated_at
+			target_runtime_id, mail_delivery_id, mail_source_thread_id, mail_cause, created_at, updated_at
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11,
 			CASE WHEN $5 = 'agent_mail' THEN 'mail_' || $4 END, CASE WHEN $5 = 'agent_mail' THEN $3 END,
 			CASE WHEN $5 = 'agent_mail' THEN 'send_message' END, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		workspaceID, sessionID, threadID, runtimeInputID, inputKind, eventsJSON, sequenceFrom, sequenceTo, status, bindingID, podUID); err != nil {
+		workspaceID, sessionID, threadID, runtimeInputID, inputKind, eventsJSON, sequenceFrom, sequenceTo, status, bindingID, runtimeID); err != nil {
 		t.Fatalf("seed runtime inbox: %v", err)
 	}
 	FillInboxContentFromEventsForTest(t, db, workspaceID, sessionID, runtimeInputID)
@@ -511,14 +509,14 @@ func SetBridgeAPIPendingApprovalStatus(t *testing.T, db *sql.DB, workspaceID str
 	}
 }
 
-func SeedBridgeAPITaskNotificationInbox(t *testing.T, db *sql.DB, workspaceID string, sessionID string, threadID string, runtimeInputID string, bindingID string, podUID string) {
+func SeedBridgeAPITaskNotificationInbox(t *testing.T, db *sql.DB, workspaceID string, sessionID string, threadID string, runtimeInputID string, bindingID string, runtimeID string) {
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_runtime_inbox (
 			workspace_id, session_id, session_thread_id, runtime_input_id, input_kind,
-			event_ids_json, status, binding_id, binding_generation, target_pod_uid, created_at, updated_at
+			event_ids_json, status, binding_id, binding_generation, target_runtime_id, created_at, updated_at
 		) VALUES ($1, $2, $3, $4, 'task_notification', '[]', 'accepted', $5, 1, $6, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-		workspaceID, sessionID, threadID, runtimeInputID, bindingID, podUID); err != nil {
+		workspaceID, sessionID, threadID, runtimeInputID, bindingID, runtimeID); err != nil {
 		t.Fatalf("seed task notification inbox: %v", err)
 	}
 }
@@ -587,7 +585,7 @@ func SeedAgentMailCustody(t *testing.T, db *sql.DB, sessionID string, targetThre
 	}
 }
 
-func SeedRuntimePodLostStatusFence(t *testing.T, db *sql.DB, sessionID string, bindingID string, generation int64) {
+func SeedLostRuntimeStatusFence(t *testing.T, db *sql.DB, sessionID string, bindingID string, generation int64) {
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_runtime_status (
@@ -596,7 +594,7 @@ func SeedRuntimePodLostStatusFence(t *testing.T, db *sql.DB, sessionID string, b
 		ON CONFLICT (workspace_id, session_id) DO UPDATE SET status = 'running', idle_since = NULL,
 			binding_id = EXCLUDED.binding_id, binding_generation = EXCLUDED.binding_generation`,
 		sessionID, bindingID, generation); err != nil {
-		t.Fatalf("seed runtime pod-loss status: %v", err)
+		t.Fatalf("seed lost runtime status: %v", err)
 	}
 }
 

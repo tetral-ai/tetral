@@ -34,7 +34,7 @@ func fixtureRuntimeDeliveryStore(client *dbconnect.Client, observer *sql.DB, por
 }
 
 func observedAttemptScope(job jobrunner.RuntimeJob, attempt jobrunner.RuntimeAttemptedBinding) *bridgev1.RuntimeScope {
-	return &bridgev1.RuntimeScope{WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID, Binding: &bridgev1.RuntimeBindingRef{BindingId: attempt.BindingID, BindingGeneration: attempt.Generation, TargetPodUid: attempt.TargetPodUID, RuntimeProcessId: attempt.RuntimeProcessID}}
+	return &bridgev1.RuntimeScope{WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID, Binding: &bridgev1.RuntimeBindingRef{BindingId: attempt.BindingID, BindingGeneration: attempt.Generation, TargetRuntimeId: attempt.TargetRuntimeID, RuntimeProcessId: attempt.RuntimeProcessID}}
 }
 
 func declareReplacementScope(t *testing.T, registrar, client *dbconnect.Client, jobs *queue.PostgreSQLQueueStore, previous *bridgev1.RuntimeScope) *bridgev1.RuntimeScope {
@@ -53,7 +53,7 @@ func bindBySessionHead(t *testing.T, jobs *queue.PostgreSQLQueueStore, store *jo
 	defer cancel()
 	partition := queue.FormatSessionPartitionKey(workspace.ID(workspaceID), sessionID)
 	runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
-	runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(jobs, nil), Deliverer: jobrunner.RuntimePodDirectDeliverer{Store: store, Sender: runtimePod},
+	runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(jobs, nil), Deliverer: jobrunner.RuntimeDirectDeliverer{Store: store, Sender: runtimePod},
 		Config: jobrunner.JobRunnerConfig{LeaseOwner: "session-head-delivery", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 	for {
 		result, err := jobs.LeaseJobRunnerJobs(ctx, queue.LeaseJobRunnerJobsRequest{LeaseOwner: "session-head-delivery", MaxJobs: 10, LeaseDuration: time.Minute})
@@ -82,7 +82,7 @@ func bindBySessionHead(t *testing.T, jobs *queue.PostgreSQLQueueStore, store *jo
 				t.Fatalf("the delivery of %s sent %#v, which names no binding", head.DedupeKey, runtimePod.requests[0])
 			}
 			return &bridgev1.RuntimeScope{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, Binding: &bridgev1.RuntimeBindingRef{
-				BindingId: delivered.GetBindingId(), BindingGeneration: delivered.GetBindingGeneration(), TargetPodUid: delivered.GetTargetPodUid(), RuntimeProcessId: delivered.GetRuntimeProcessId()}}
+				BindingId: delivered.GetBindingId(), BindingGeneration: delivered.GetBindingGeneration(), TargetRuntimeId: delivered.GetTargetRuntimeId(), RuntimeProcessId: delivered.GetRuntimeProcessId()}}
 		}
 		if err := awaitJobRunnerLeaseRetry(ctx, result); err != nil {
 			t.Fatalf("no queued job of %s binds it: %v", sessionID, err)

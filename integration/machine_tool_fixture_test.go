@@ -722,7 +722,7 @@ func (s *toolSession) interrupt() map[string]*bridgev1.RuntimeInterruptToolResul
 	eventID, inputID := "evt_interrupt_"+s.id, "rin_interrupt_"+s.id
 	seedBridgeAPIEvent(s.f.t, s.f.admin, string(s.f.ws), s.id, s.thread, eventID, sequence, "user.interrupt", `{}`)
 	sessionfixture.SeedBridgeAPIRuntimeInbox(s.f.t, s.f.admin, string(s.f.ws), s.id, s.thread, inputID, "interrupt_control", `["`+eventID+`"]`, "accepted",
-		s.scope.Binding.BindingId, s.scope.Binding.TargetPodUid, sequence, sequence)
+		s.scope.Binding.BindingId, s.scope.Binding.TargetRuntimeId, sequence, sequence)
 	s.f.exec(`UPDATE session_runtime_inbox SET binding_generation=$2 WHERE runtime_input_id=$1`, inputID, s.scope.Binding.BindingGeneration)
 	queueStore := queue.NewPostgreSQLStore(s.f.owner)
 	enqueueInterruptExhaustionJob(s.f.t, queueStore, s.id, s.thread, inputID, "interrupt_control", eventID, sequence, queue.DefaultMaxAttempts, time.Now().UTC())

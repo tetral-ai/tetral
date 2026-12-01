@@ -420,7 +420,7 @@ pub fn accept_input_request(value: &Value) -> pod::AcceptInputRequest {
         session_thread_id: fields.string("session_thread_id"),
         binding_id: fields.string("binding_id"),
         binding_generation: fields.integer("binding_generation"),
-        target_pod_uid: fields.string("target_pod_uid"),
+        target_runtime_id: fields.string("target_runtime_id"),
         runtime_input_id: fields.string("runtime_input_id"),
         input_order: fields.integer("input_order"),
         content: match (messages, rejection) {

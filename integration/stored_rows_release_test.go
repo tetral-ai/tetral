@@ -221,8 +221,8 @@ func TestTheReleaseKeepsAnAcceptedAnswerOfEitherDecisionForTheNextBinding(t *tes
 			}
 			s.startNewPod()
 			plan := s.acceptByTheRuntime(answer)
-			if plan.AttemptedBinding.TargetPodUID != s.nextPod {
-				t.Fatalf("the answer was delivered to %s; want the next pod %s", plan.AttemptedBinding.TargetPodUID, s.nextPod)
+			if plan.AttemptedBinding.TargetRuntimeID != s.nextPod {
+				t.Fatalf("the answer was delivered to %s; want the next pod %s", plan.AttemptedBinding.TargetRuntimeID, s.nextPod)
 			}
 			runID := s.running(s.mainID, answer)
 			if committed := s.commit(s.mainID, answer); committed.GetCommitted() == nil {

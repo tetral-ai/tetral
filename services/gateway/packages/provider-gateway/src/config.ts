@@ -2,18 +2,6 @@ import {
   ServiceLifecycleDefaults,
   validServiceLifecycle,
 } from "@tetral/gateway-protocol/src/service-lifecycle.js";
-/**
- * @packageDocumentation
- *
- * Defines and validates the provider-gateway process configuration. The
- * process command reads the ambient environment through this module, while
- * tests and other package consumers use explicit environment maps. Validation
- * admits only the recognized keys, one exact Runtime service-account pair, the
- * fixed internal audience, bounded listener and identity fields, required SQL,
- * vault, Kubernetes, and Bridge settings, and a positive concurrent-turn cap.
- * Every rejected input becomes the same bounded configuration error and never
- * exposes an environment value.
- */
 
 import { z } from "zod/v4";
 import { diagnosticEnvKeys, parseDiagnosticConfigResult, parseWorkloadResourceConfig, workloadResourceEnvKeys } from "@tetral/ts-observability";
@@ -24,17 +12,14 @@ import { PreviewNatsEnvKeys, parsePreviewNatsConfig } from "./providers/preview-
 import type { PreviewNatsConfig } from "./providers/preview-config.js";
 export type { DatabasePoolConfig } from "@tetral/ts-dbconnect";
 
-/** Contains the complete validated configuration needed to compose one provider-gateway process. */
 export interface ProviderGatewayConfig {
   readonly deploymentEnvironment: string;
   readonly diagnostics: DiagnosticConfig;
   readonly serviceVersion: string;
   readonly grpcBindAddress: string;
   readonly httpBindAddress: string;
-  readonly allowedRuntimePod: {
-    readonly namespace: string;
-    readonly serviceAccount: string;
-  };
+  readonly roleToken: string;
+  readonly rolePublicKey: string;
   readonly runtimeBindingTokenHMACKey: string;
   readonly databaseUrl: string;
   readonly databasePool: DatabasePoolConfig;
@@ -45,33 +30,23 @@ export interface ProviderGatewayConfig {
   readonly drainTimeoutMs: number;
   readonly cancelJoinTimeoutMs: number;
   readonly vaultKeyHex: string;
-  readonly kubernetesApiServerUrl: string;
-  readonly kubernetesApiCaCertPath: string;
-  readonly tokenReviewReviewerTokenPath: string;
   readonly bridgeApiGrpcAddress: string;
-  readonly bridgeTokenPath: string;
   readonly maxConcurrentTurns: number;
   readonly previewNats?: PreviewNatsConfig;
 }
 
-/** Describes a bounded configuration or startup failure suitable for structured startup logging. */
 export interface ProviderGatewayStartupFailure {
   readonly kind: "config_error" | "startup_error";
   readonly message: string;
 }
 
-/** Reports either a complete validated configuration or a safe startup failure. */
 export type ProviderGatewayConfigResult =
   | { readonly ok: true; readonly config: ProviderGatewayConfig }
   | { readonly ok: false; readonly error: ProviderGatewayStartupFailure };
 
 const AddressSchema = z.string().min(1).max(512);
 const IdentityFieldSchema = z.string().min(1).max(253);
-const ServiceAccountSchema = z
-  .string()
-  .min(3)
-  .max(511)
-  .refine((value) => parseSingleServiceAccount(value) !== undefined);
+const RoleSchema = z.string().min(1).max(512);
 const ConfigSchema = z.strictObject({
   ...Object.fromEntries(PreviewNatsEnvKeys.map(key => [key, z.string().optional()])),
   TETRAL_LOG_LEVEL: z.string().optional(),
@@ -85,8 +60,8 @@ const ConfigSchema = z.strictObject({
   TETRAL_PROVIDER_GATEWAY_HTTP_ADDR: AddressSchema,
   TETRAL_DEPLOYMENT_ENVIRONMENT: IdentityFieldSchema,
   TETRAL_SERVICE_VERSION: IdentityFieldSchema,
-  TETRAL_INTERNAL_GRPC_AUDIENCE: z.literal("tetral-internal-grpc"),
-  TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS: ServiceAccountSchema,
+  TETRAL_ROLE_TOKEN: RoleSchema,
+  TETRAL_ROLE_PUBLIC_KEY: RoleSchema,
   TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: z.string().min(32).max(4096),
   TETRAL_DATABASE_TLS_CA_PATH: AddressSchema.optional(),
   TETRAL_DATABASE_TLS_SERVER_NAME: AddressSchema.optional(),
@@ -99,11 +74,7 @@ const ConfigSchema = z.strictObject({
   TETRAL_DATABASE_POOL_CONNECTION_TIMEOUT_SECONDS: z.string().optional(),
   TETRAL_DATABASE_STATEMENT_TIMEOUT_MS: z.string().optional(),
   ENGINE_VAULT_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/),
-  KUBERNETES_API_SERVER_URL: AddressSchema,
-  KUBERNETES_API_CA_CERT_PATH: AddressSchema,
-  KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH: AddressSchema,
   TETRAL_BRIDGE_API_GRPC_ADDR: AddressSchema,
-  TETRAL_PROVIDER_GATEWAY_BRIDGE_TOKEN_PATH: AddressSchema,
   TETRAL_GATEWAY_MAX_CONCURRENT_TURNS: z.string().optional(),
 });
 const ProviderGatewayEnvKeys = [
@@ -112,8 +83,8 @@ const ProviderGatewayEnvKeys = [
   "TETRAL_PROVIDER_GATEWAY_GRPC_ADDR",
   "TETRAL_PROVIDER_GATEWAY_HTTP_ADDR",
   ...workloadResourceEnvKeys,
-  "TETRAL_INTERNAL_GRPC_AUDIENCE",
-  "TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS",
+  "TETRAL_ROLE_TOKEN",
+  "TETRAL_ROLE_PUBLIC_KEY",
   "TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY",
   "TETRAL_DATABASE_URL",
   "TETRAL_DATABASE_TLS_CA_PATH",
@@ -126,21 +97,10 @@ const ProviderGatewayEnvKeys = [
   "TETRAL_DATABASE_POOL_CONNECTION_TIMEOUT_SECONDS",
   "TETRAL_DATABASE_STATEMENT_TIMEOUT_MS",
   "ENGINE_VAULT_KEY",
-  "KUBERNETES_API_SERVER_URL",
-  "KUBERNETES_API_CA_CERT_PATH",
-  "KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH",
   "TETRAL_BRIDGE_API_GRPC_ADDR",
-  "TETRAL_PROVIDER_GATEWAY_BRIDGE_TOKEN_PATH",
   "TETRAL_GATEWAY_MAX_CONCURRENT_TURNS",
 ] as const;
 
-/**
- * Validates an already projected provider-gateway environment map.
- *
- * The map must contain every required recognized key and no additional
- * properties. An omitted concurrent-turn value uses the process default of
- * eight; a supplied value must be a positive safe integer.
- */
 export function loadProviderGatewayConfig(env: Record<string, string | undefined>): ProviderGatewayConfigResult {
   let previewNats: PreviewNatsConfig | undefined;
   try { previewNats = parsePreviewNatsConfig(env); }
@@ -151,10 +111,6 @@ export function loadProviderGatewayConfig(env: Record<string, string | undefined
   const diagnostics = diagnosticResult.config;
   const parsed = ConfigSchema.safeParse(env);
   if (!parsed.success || resource === undefined) {
-    return { ok: false, error: { kind: "config_error", message: "invalid gateway config" } };
-  }
-  const allowedRuntimePod = parseSingleServiceAccount(parsed.data.TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS);
-  if (allowedRuntimePod === undefined) {
     return { ok: false, error: { kind: "config_error", message: "invalid gateway config" } };
   }
   const maxConcurrentTurns = parsePositiveInteger(
@@ -195,10 +151,8 @@ export function loadProviderGatewayConfig(env: Record<string, string | undefined
       serviceVersion: resource.serviceVersion,
       grpcBindAddress: parsed.data.TETRAL_PROVIDER_GATEWAY_GRPC_ADDR,
       httpBindAddress: parsed.data.TETRAL_PROVIDER_GATEWAY_HTTP_ADDR,
-      allowedRuntimePod: {
-        namespace: allowedRuntimePod.namespace,
-        serviceAccount: allowedRuntimePod.serviceAccount,
-      },
+      roleToken: parsed.data.TETRAL_ROLE_TOKEN,
+      rolePublicKey: parsed.data.TETRAL_ROLE_PUBLIC_KEY,
       runtimeBindingTokenHMACKey: parsed.data.TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY,
       databaseUrl: parsed.data.TETRAL_DATABASE_URL,
       databasePool,
@@ -208,49 +162,23 @@ export function loadProviderGatewayConfig(env: Record<string, string | undefined
         ? { databaseTLS: { caPath, serverName } }
         : {}),
       vaultKeyHex: parsed.data.ENGINE_VAULT_KEY,
-      kubernetesApiServerUrl: parsed.data.KUBERNETES_API_SERVER_URL,
-      kubernetesApiCaCertPath: parsed.data.KUBERNETES_API_CA_CERT_PATH,
-      tokenReviewReviewerTokenPath: parsed.data.KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH,
       bridgeApiGrpcAddress: parsed.data.TETRAL_BRIDGE_API_GRPC_ADDR,
-      bridgeTokenPath: parsed.data.TETRAL_PROVIDER_GATEWAY_BRIDGE_TOKEN_PATH,
       maxConcurrentTurns,
       ...(previewNats === undefined ? {} : { previewNats }),
     },
   };
 }
 
-/** Loads provider-gateway startup configuration from the current process environment. */
 export function loadProviderGatewayConfigFromProcessEnv(): ProviderGatewayConfigResult {
   return loadProviderGatewayConfigFromEnv(process.env);
 }
 
-/**
- * Projects the recognized keys from an explicit environment map and validates
- * them with the same rules used by process startup.
- */
 export function loadProviderGatewayConfigFromEnv(env: Record<string, string | undefined>): ProviderGatewayConfigResult {
   const projected: Record<string, string | undefined> = {};
   for (const key of ProviderGatewayEnvKeys) {
     projected[key] = env[key];
   }
   return loadProviderGatewayConfig(projected);
-}
-
-function parseSingleServiceAccount(value: string): { readonly namespace: string; readonly serviceAccount: string } | undefined {
-  if (value.includes(",") || value.includes("*")) {
-    return undefined;
-  }
-  const [namespace, serviceAccount, extra] = value.split("/");
-  if (
-    namespace === undefined ||
-    serviceAccount === undefined ||
-    extra !== undefined ||
-    namespace.length === 0 ||
-    serviceAccount.length === 0
-  ) {
-    return undefined;
-  }
-  return { namespace, serviceAccount };
 }
 
 function parsePositiveInteger(value: string | undefined, fallback: number): number | undefined {

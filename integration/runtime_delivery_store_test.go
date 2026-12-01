@@ -51,7 +51,7 @@ func TestRuntimeRecoveryChildFinalExhaustionSkipsMailAfterParentCloseAdmission(t
 	}
 	sessionfixture.SeedBridgeAPIAllowedToolRoute(t, admin, "default", sessionID, mainThreadID, closeSource)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	sessionfixture.SeedRuntimePodLostStatusFence(t, admin, sessionID, bindingID, 1)
+	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE sessions SET status='running' WHERE workspace_id='default' AND id=$1`, sessionID); err != nil {
 		t.Fatalf("seed Session state: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestRuntimeRecoveryChildFinalExhaustionSkipsMailAfterParentCloseAdmission(t
 }
 
 type manifestCompositionDeliverer struct {
-	direct jobrunner.RuntimePodDirectDeliverer
+	direct jobrunner.RuntimeDirectDeliverer
 }
 
 func (d manifestCompositionDeliverer) DeliverRuntimeJob(ctx context.Context, job jobrunner.RuntimeJob) (jobrunner.RuntimeDeliveryResult, error) {
@@ -291,7 +291,7 @@ func TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndCommitsAFollo
 	seedRuntimeInboxBirthForJob(t, admin, interruptJob)
 	seedRuntimeInboxBirthForJob(t, admin, messageJob)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_inbox
-		SET status='delivering', binding_id=$2, binding_generation=1, target_pod_uid=$3
+		SET status='delivering', binding_id=$2, binding_generation=1, target_runtime_id=$3
 		WHERE workspace_id='default' AND runtime_input_id=$1`,
 		messageJob.RuntimeInputID, "bind_bridge_interrupt_replay_fence", "pod_uid_interrupt_replay_fence"); err != nil {
 		t.Fatalf("seed preplanned follower Runtime authority: %v", err)
@@ -343,7 +343,7 @@ func TestPostgreSQLJobRunnerReplaysIdleInterruptReceiptBeforeAckAndCommitsAFollo
 		freshStore.Clock = deliveryStore.Clock
 		return &jobrunner.JobRunner{
 			Queue:     tetralqueue.NewServer(queueStore, nil),
-			Deliverer: jobrunner.RuntimePodDirectDeliverer{Store: freshStore, Sender: sender},
+			Deliverer: jobrunner.RuntimeDirectDeliverer{Store: freshStore, Sender: sender},
 			Config:    jobrunner.JobRunnerConfig{LeaseOwner: "interrupt-receipt-composition", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour},
 		}
 	}

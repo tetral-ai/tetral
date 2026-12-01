@@ -119,7 +119,7 @@ func TestBridgeMCPCommitTransportCarriesMaximumBoundedEnvelope(t *testing.T) {
 			Binding: &bridgev1.RuntimeBindingRef{
 				BindingId:         strings.Repeat("b", 128),
 				BindingGeneration: 1,
-				TargetPodUid:      strings.Repeat("p", 128),
+				TargetRuntimeId:   strings.Repeat("p", 128),
 			},
 		},
 		ToolUseEventId: strings.Repeat("u", 128),

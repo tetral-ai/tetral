@@ -7,21 +7,21 @@ use tetral_runtime_core::answers::{ProxyReadiness, SdsState, TokenReviewAnswer};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ports::TokenPort;
-use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_client::AgentRuntimePodServiceClient;
+use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_client::AgentRuntimeServiceClient;
 use tetral_runtime_kernel::{
     CommandFailure, Instant, ProcessPhase, Scope, TaskFailure, now, sleep,
 };
-use tetral_runtime_pod::config::{
-    ConfigError, ConfigProblem, RuntimeConfig, bridge_method_policies,
-};
-use tetral_runtime_pod::http_server::PodHttp;
-use tetral_runtime_pod::lifecycle::LifecycleFailure;
-use tetral_runtime_pod::placement::Placement;
-use tetral_runtime_pod::pod::{PodLevel, PodPorts, StartFailure, start_pod};
-use tetral_runtime_pod::state::{PodState, Readiness};
 use tetral_runtime_ports::token::KubernetesTokenPort;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_server::config::{
+    ConfigError, ConfigProblem, RuntimeConfig, bridge_method_policies,
+};
+use tetral_runtime_server::http_server::PodHttp;
+use tetral_runtime_server::lifecycle::LifecycleFailure;
+use tetral_runtime_server::placement::Placement;
+use tetral_runtime_server::pod::{PodLevel, PodPorts, StartFailure, start_pod};
+use tetral_runtime_server::state::{PodState, Readiness};
 use tetral_runtime_testkit::fake_bridge::{
     FakeBridge, FakeBridgeCalls, HeldCall, fake_bridge, panic_site,
 };
@@ -820,7 +820,7 @@ fn a_report_answered_unavailable_is_sent_again_100_ms_later_with_the_same_reques
 const JOB_RUNNER: &str = "system:serviceaccount:tetral-system:job-runner";
 
 async fn cleanup_call(address: SocketAddr, token: Option<&str>) -> (Code, String) {
-    let mut client = AgentRuntimePodServiceClient::connect(format!("http://{address}"))
+    let mut client = AgentRuntimeServiceClient::connect(format!("http://{address}"))
         .await
         .expect("the test client connects");
     let mut request = tonic::Request::new(pod::CleanupSessionRequest::default());
@@ -840,7 +840,7 @@ async fn accept_call(
     address: SocketAddr,
     request: pod::AcceptInputRequest,
 ) -> Result<&'static str, (Code, String)> {
-    let mut client = AgentRuntimePodServiceClient::connect(format!("http://{address}"))
+    let mut client = AgentRuntimeServiceClient::connect(format!("http://{address}"))
         .await
         .expect("the test client connects");
     let mut request = tonic::Request::new(request);
@@ -863,7 +863,7 @@ fn delivery(config: &RuntimeConfig, process: &str, session: &str) -> pod::Accept
         "rin_1",
         &command_pod::messages_command(&["hello"]),
     );
-    request.target_pod_uid = config.pod.uid.clone();
+    request.target_runtime_id = config.pod.uid.clone();
     request.runtime_process_id = process.to_owned();
     request
 }

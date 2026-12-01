@@ -10,10 +10,10 @@ const [
   sessionId = "sesn_provider_attachment_composition",
   sessionThreadId = "thr_provider_attachment_composition",
   bindingId = "bind_provider_attachment_composition",
-  runtimePodUid = "pod_uid_provider_attachment_composition",
+  runtimeId = "pod_uid_provider_attachment_composition",
   filename = "gateway_attachment.png",
   sourcePath = "sandbox:gateway_attachment.png",
-  runtimeProcessId = `process_${runtimePodUid}`,
+  runtimeProcessId = `process_${runtimeId}`,
 ] = process.argv.slice(2);
 if (address === undefined || attachmentRef === undefined) {
   throw new Error("address and attachment ref are required");
@@ -57,7 +57,7 @@ const resolver = new BridgeAPIAttachmentResolver({
   tokenPath: "unused",
   metadataFactory: async () => new Metadata(),
 });
-const result = await resolver.resolve({ request, runtimePodUid });
+const result = await resolver.resolve({ request, runtimeId });
 
 if (!result.ok) {
   process.stdout.write(JSON.stringify({ ok: false, code: result.error.code }));

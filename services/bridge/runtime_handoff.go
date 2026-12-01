@@ -32,7 +32,7 @@ func (s *PostgreSQLBridgeAPIStore) ReleaseRuntimeBinding(ctx context.Context, re
 	var handedBack int
 	err = s.Client.WithWorkspaceTx(ctx, request.GetWorkspaceId(), "agentruntimebridge.release_runtime_binding", func(tx *dbconnect.Tx) error {
 		var err error
-		response, handedBack, err = runtimecontrol.ReleaseBindingTx(ctx, tx, identity, request, s.now())
+		response, handedBack, err = runtimecontrol.ReleaseBindingTx(ctx, tx, identity, request, runtimecontrol.AuthorityFrom(ctx), s.now())
 		return err
 	})
 	if err != nil {

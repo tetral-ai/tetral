@@ -275,7 +275,7 @@ func publicProjectionGatewayVisibility(t *testing.T) {
 	if err := command.Run(); err != nil {
 		t.Fatal("actual platform key CLI failed")
 	}
-	f.gateway = startContentGatewayChildContext(f.ctx, t, map[string]any{"scenario": "public-text", "followupScenario": "public-text", "bindingKey": "projection-test-binding-hmac-key-32", "runtimePodUid": f.scope.Binding.TargetPodUid, "databaseUrl": storagetest.RuntimeDatabaseURL(t, f.pools.OpenWorkload(t, "provider_gateway", nil)), "previewNats": publicPublisherConfig(f.broker), "holdPreviewFragments": true, "holdFinish": true, "holdEveryRequest": true})
+	f.gateway = startContentGatewayChildContext(f.ctx, t, map[string]any{"scenario": "public-text", "followupScenario": "public-text", "bindingKey": "projection-test-binding-hmac-key-32", "runtimePodUid": f.scope.Binding.TargetRuntimeId, "databaseUrl": storagetest.RuntimeDatabaseURL(t, f.pools.OpenWorkload(t, "provider_gateway", nil)), "previewNats": publicPublisherConfig(f.broker), "holdPreviewFragments": true, "holdFinish": true, "holdEveryRequest": true})
 	connection, err := grpc.NewClient(f.gateway.address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)

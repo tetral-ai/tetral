@@ -216,7 +216,7 @@ func commitInputDeclarationTx(
 	}
 	binding := scope.GetBinding()
 	if !ok || mailbox.BindingID.String != binding.GetBindingId() || mailbox.BindingGeneration.Int64 != binding.GetBindingGeneration() ||
-		mailbox.TargetPodUID.String != binding.GetTargetPodUid() || (mailbox.Status != "delivering" && mailbox.Status != "accepted" && mailbox.Status != "committed") {
+		mailbox.TargetRuntimeID.String != binding.GetTargetRuntimeId() || (mailbox.Status != "delivering" && mailbox.Status != "accepted" && mailbox.Status != "committed") {
 		return nil, status.Error(codes.FailedPrecondition, "runtime input is not deliverable")
 	}
 	if mailbox.SessionThreadID != scope.GetSessionThreadId() || mailbox.InputKind != inputKind {

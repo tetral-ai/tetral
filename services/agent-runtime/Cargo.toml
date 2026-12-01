@@ -6,7 +6,7 @@ members = [
     "crates/kernel",
     "crates/core",
     "crates/ports",
-    "crates/pod",
+    "crates/server",
     "crates/testkit",
     "../../internal/rs-observability",
 ]
@@ -22,7 +22,7 @@ tetral-observability = { path = "../../internal/rs-observability" }
 tetral-runtime-core = { path = "crates/core" }
 tetral-runtime-grpc = { path = "crates/grpc" }
 tetral-runtime-kernel = { path = "crates/kernel" }
-tetral-runtime-pod = { path = "crates/pod" }
+tetral-runtime-server = { path = "crates/server" }
 tetral-runtime-ports = { path = "crates/ports" }
 tetral-runtime-protocol = { path = "crates/protocol" }
 tetral-runtime-testkit = { path = "crates/testkit" }
@@ -34,9 +34,6 @@ http-body-util = { version = "=0.1.5" }
 hyper = { version = "=1.12.0", default-features = false, features = ["client", "server", "http1", "http2"] }
 hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
 ring = { version = "=0.17.14", default-features = false }
-rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std"] }
-rustls-pki-types = { version = "=1.16.0", default-features = false, features = ["std"] }
-tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring"] }
 rcgen = { version = "=0.14.10" }
 prost = { version = "=0.14.6", default-features = false, features = ["std", "derive"] }
 tokio = { version = "=1.54.1", default-features = false }

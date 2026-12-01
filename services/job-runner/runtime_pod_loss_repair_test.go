@@ -319,7 +319,7 @@ func TestPostgreSQLRuntimePodLossSweepReleasesAnIdleBindingAndTheNextInputBindsA
 	if err != nil {
 		t.Fatalf("idle input-triggered rebind: %v", err)
 	}
-	if plan.AcceptInput == nil || plan.AcceptInput.GetTargetPodUid() != replacement.PodUID || plan.AttemptedBinding.BindingID == candidate.binding.BindingID || plan.AttemptedBinding.Generation <= candidate.binding.BindingGeneration {
+	if plan.AcceptInput == nil || plan.AcceptInput.GetTargetRuntimeId() != replacement.PodUID || plan.AttemptedBinding.BindingID == candidate.binding.BindingID || plan.AttemptedBinding.Generation <= candidate.binding.BindingGeneration {
 		t.Fatalf("idle rebind request = %#v; want a new replacement binding after generation %d", plan.AcceptInput, candidate.binding.BindingGeneration)
 	}
 	var errorEvents int
@@ -707,7 +707,7 @@ func TestPostgreSQLRuntimePodLossSweepRacingInputWritesOneCloseout(t *testing.T)
 		if !errors.As(input.err, &stale) || stale.Kind != "runtime_pod_lost_claim_stale" {
 			t.Fatalf("racing input error = %v; want successful replacement or stale fence", input.err)
 		}
-	} else if input.plan.AcceptInput == nil || input.plan.AcceptInput.GetTargetPodUid() != replacement.PodUID {
+	} else if input.plan.AcceptInput == nil || input.plan.AcceptInput.GetTargetRuntimeId() != replacement.PodUID {
 		t.Fatalf("racing input plan = %#v; want replacement target", input.plan)
 	}
 	var requestEnds, toolResults int
@@ -829,7 +829,7 @@ func seedRuntimePodLossSweepSession(t *testing.T, db *sql.DB, index int, runtime
 		t.Fatalf("allocate sweep binding generation: %v", err)
 	}
 	seedBridgeAPIRuntimeBinding(t, db, "default", sessionID, bindingID, bindingGeneration, podUID)
-	sessionfixture.SeedRuntimePodLostStatusFence(t, db, sessionID, bindingID, bindingGeneration)
+	sessionfixture.SeedLostRuntimeStatusFence(t, db, sessionID, bindingID, bindingGeneration)
 	if _, err := db.ExecContext(context.Background(), `UPDATE session_runtime_bindings
 		SET agent_runtime_pod_name=$2, agent_runtime_pod_uid=$3, agent_runtime_pod_ip=$4
 		WHERE workspace_id='default' AND session_id=$1`, sessionID, podName, podUID, podIP); err != nil {

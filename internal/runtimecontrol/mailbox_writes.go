@@ -27,7 +27,7 @@ func InsertAcceptedClientInputTx(ctx context.Context, tx *dbconnect.Tx, input Ac
 
 type ApprovalReviewInput struct {
 	WorkspaceID, SessionID, ReviewerThreadID, RuntimeInputID string
-	BindingID, TargetPodUID                                  string
+	BindingID, TargetRuntimeID                               string
 	BindingGeneration                                        int64
 	Now                                                      time.Time
 }
@@ -35,11 +35,11 @@ type ApprovalReviewInput struct {
 func InsertApprovalReviewInputTx(ctx context.Context, tx *dbconnect.Tx, input ApprovalReviewInput) (bool, error) {
 	result, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (
 		workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,
-		status,binding_id,binding_generation,target_pod_uid,created_at,updated_at
+		status,binding_id,binding_generation,target_runtime_id,created_at,updated_at
 	) VALUES ($1,$2,$3,$4,'approval_review','[]','accepted',$5,$6,$7,$8,$8)
 	ON CONFLICT (workspace_id,runtime_input_id) DO NOTHING`,
 		input.WorkspaceID, input.SessionID, input.ReviewerThreadID, input.RuntimeInputID,
-		input.BindingID, input.BindingGeneration, input.TargetPodUID, input.Now,
+		input.BindingID, input.BindingGeneration, input.TargetRuntimeID, input.Now,
 	)
 	if err != nil {
 		return false, err

@@ -26,17 +26,17 @@ type InputDeliveryClaim struct {
 func ClaimInputDeliveryTx(ctx context.Context, tx *dbconnect.Tx, claim InputDeliveryClaim, binding Binding, now time.Time) (bool, error) {
 	result, err := tx.Exec(ctx,
 		`UPDATE session_runtime_inbox
-		    SET status='delivering',binding_id=$10,binding_generation=$11,target_pod_uid=$12,updated_at=$13
+		    SET status='delivering',binding_id=$10,binding_generation=$11,target_runtime_id=$12,updated_at=$13
 		  WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND runtime_input_id=$4
 		    AND input_kind=$5 AND rejection_reason_code IS NOT DISTINCT FROM $6
 		    AND event_ids_json=$7 AND sequence_from IS NOT DISTINCT FROM $8 AND sequence_to IS NOT DISTINCT FROM $9
 		    AND (
 		      status='queued'
-		      OR (status='delivering' AND binding_id=$10 AND binding_generation=$11 AND target_pod_uid=$12)
+		      OR (status='delivering' AND binding_id=$10 AND binding_generation=$11 AND target_runtime_id=$12)
 		    )`,
 		claim.WorkspaceID, claim.SessionID, claim.SessionThreadID, claim.RuntimeInputID, claim.InputKind,
 		claim.RejectionReasonCode, claim.EventIDsJSON, claim.SequenceFrom, claim.SequenceTo,
-		binding.BindingID, binding.BindingGeneration, binding.PodUID, now,
+		binding.BindingID, binding.BindingGeneration, binding.RuntimeID, now,
 	)
 	if err != nil {
 		return false, err
@@ -68,16 +68,16 @@ func requeueInputUnboundTx(ctx context.Context, tx *dbconnect.Tx, request unboun
 	err := tx.QueryRow(ctx,
 		`UPDATE session_runtime_inbox
 		    SET status = 'queued', binding_id = NULL, binding_generation = NULL,
-		        target_pod_uid = NULL, updated_at = $4
+		        target_runtime_id = NULL, updated_at = $4
 		  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = $3
 		    AND status = ANY($5::text[])
 		    AND (cardinality($6::text[]) = 0 OR input_kind = ANY($6::text[]))
-		    AND (NOT $7::boolean OR (binding_id = $8 AND binding_generation = $9 AND target_pod_uid = $10))
+		    AND (NOT $7::boolean OR (binding_id = $8 AND binding_generation = $9 AND target_runtime_id = $10))
 		    AND ($11::text = '' OR session_thread_id = $11::text)
 		  RETURNING input_kind`,
 		request.WorkspaceID, request.SessionID, request.RuntimeInputID, request.Now,
 		request.From, kinds,
-		request.Binding != nil, binding.BindingID, binding.BindingGeneration, binding.PodUID,
+		request.Binding != nil, binding.BindingID, binding.BindingGeneration, binding.RuntimeID,
 		request.SessionThreadID,
 	).Scan(&inputKind)
 	if dbconnect.IsNoRows(err) {
@@ -114,7 +114,7 @@ func HandBackOwedNoticesTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, s
 		   JOIN session_threads thread
 		     ON thread.workspace_id = inbox.workspace_id AND thread.session_id = inbox.session_id AND thread.id = inbox.session_thread_id
 		  WHERE inbox.workspace_id = $1 AND inbox.session_id = $2 AND inbox.status = 'accepted'
-		    AND inbox.binding_id = $3 AND inbox.binding_generation = $4 AND inbox.target_pod_uid = $5
+		    AND inbox.binding_id = $3 AND inbox.binding_generation = $4 AND inbox.target_runtime_id = $5
 		    AND (inbox.input_kind = 'drive_sync'
 		      OR (inbox.input_kind = 'machine_message' AND thread.role = 'main'
 		          AND EXISTS (SELECT 1 FROM session_machine_messages message
@@ -122,7 +122,7 @@ func HandBackOwedNoticesTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, s
 		                         AND message.runtime_input_id = inbox.runtime_input_id AND message.change = 'replaced')))
 		  ORDER BY inbox.accept_order
 		  FOR UPDATE OF inbox`,
-		workspaceID, sessionID, binding.BindingID, binding.BindingGeneration, binding.PodUID,
+		workspaceID, sessionID, binding.BindingID, binding.BindingGeneration, binding.RuntimeID,
 	)
 	if err != nil {
 		return 0, err
@@ -162,7 +162,7 @@ func ReturnUnboundInputToQueueTx(ctx context.Context, tx *dbconnect.Tx, workspac
 
 func AcceptUnboundComputerChangeTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, runtimeInputID string, now time.Time) error {
 	_, err := tx.Exec(ctx, `UPDATE session_runtime_inbox
-		SET status='accepted', binding_id=NULL, binding_generation=NULL, target_pod_uid=NULL, updated_at=$4
+		SET status='accepted', binding_id=NULL, binding_generation=NULL, target_runtime_id=NULL, updated_at=$4
 		WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3 AND status IN ('queued', 'delivering')`,
 		workspaceID, sessionID, runtimeInputID, now)
 	return err
@@ -178,9 +178,9 @@ func AcceptDeliveredInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, 
 		    AND runtime_input_id = $3
 		    AND binding_id = $5
 		    AND binding_generation = $6
-		    AND target_pod_uid = $7
+		    AND target_runtime_id = $7
 		    AND status IN ('delivering', 'accepted', 'committed')`,
-		workspaceID, sessionID, runtimeInputID, now, binding.BindingID, binding.BindingGeneration, binding.PodUID,
+		workspaceID, sessionID, runtimeInputID, now, binding.BindingID, binding.BindingGeneration, binding.RuntimeID,
 	)
 	if err != nil {
 		return false, err

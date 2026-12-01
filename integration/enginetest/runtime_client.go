@@ -3,73 +3,44 @@ package enginetest
 import (
 	"context"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
-	"net/http/httptest"
-	"strings"
+	"strconv"
 
 	"github.com/tetral-ai/tetral/integration/transporttest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 )
 
-type RuntimePod struct {
-	Namespace string
-	Name      string
-	UID       string
-}
-
 type Runtime struct {
 	Bridge    bridgev1.AgentRuntimeBridgeServiceClient
-	Pod       RuntimePod
+	ID        string
 	ProcessID string
+	Address   string
+	Capacity  int
 
-	delivery  *jobrunner.PostgreSQLRuntimeDeliveryStore
-	placement *httptest.Server
-	receipt   string
+	delivery *jobrunner.PostgreSQLRuntimeDeliveryStore
+	receipt  string
 }
 
-func NewRuntime(bridge bridgev1.AgentRuntimeBridgeServiceClient, runner *dbconnect.Client, pod RuntimePod, processID string) (*Runtime, error) {
-	r := &Runtime{Bridge: bridge, Pod: pod, ProcessID: processID}
-	r.placement = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/metrics/placement" {
-			http.NotFound(w, request)
-			return
-		}
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-		_, _ = io.WriteString(w, "runtimepod_active_sessions 0\nruntimepod_session_capacity 64\nruntimepod_container_memory_usage_bytes 1\nruntimepod_container_memory_limit_bytes 1000\nruntimepod_ready 1\nruntimepod_accepting_commands 1\n")
-	}))
-	address := strings.TrimPrefix(r.placement.URL, "http://")
-	load := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, network, address)
-	}}}
-	r.delivery = jobrunner.NewJobRunnerRuntimeDeliveryStore(runner, nil, jobrunner.JobRunnerConfig{AgentRuntimeGRPCPort: 9090}, func() kubernetes.BindingVisibilitySnapshot {
-		return kubernetes.NewBindingVisibilitySnapshotForTest(true, []kubernetes.BindingCandidate{{Namespace: pod.Namespace, PodName: pod.Name, PodUID: pod.UID, PodIP: "127.0.0.1"}})
-	})
-	resolver, ok := r.delivery.TargetResolver.(jobrunner.KubernetesRuntimeTargetResolver)
-	if !ok {
-		r.placement.Close()
-		return nil, fmt.Errorf("delivery store resolves targets with %T, not Job Runner's Kubernetes resolver", r.delivery.TargetResolver)
-	}
-	resolver.LoadClient = load
-	r.delivery.TargetResolver = resolver
-	return r, nil
+func NewRuntime(bridge bridgev1.AgentRuntimeBridgeServiceClient, runner *dbconnect.Client, runtimeID string, processID string) (*Runtime, error) {
+	return &Runtime{Bridge: bridge, ID: runtimeID, ProcessID: processID, Address: "127.0.0.1:1", Capacity: 64,
+		delivery: jobrunner.NewPostgreSQLRuntimeDeliveryStore(runner, jobrunner.ProcessTargetResolver{})}, nil
 }
 
-func (r *Runtime) Close() { r.placement.Close() }
+func (r *Runtime) Close() {}
 
-func (r *Runtime) ServeCommandsOn(port int) { r.delivery.RuntimeGRPCPort = port }
+func (r *Runtime) ServeCommandsOn(port int) {
+	r.Address = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+}
 
-func (r *Runtime) Deliverer(sender jobrunner.RuntimeCommandSender) jobrunner.RuntimePodDirectDeliverer {
-	return jobrunner.RuntimePodDirectDeliverer{Store: r.delivery, Sender: sender}
+func (r *Runtime) Deliverer(sender jobrunner.RuntimeCommandSender) jobrunner.RuntimeDirectDeliverer {
+	return jobrunner.RuntimeDirectDeliverer{Store: r.delivery, Sender: sender}
 }
 
 func (r *Runtime) Register(ctx context.Context) error {
-	registered, err := r.Bridge.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: r.ProcessID})
+	registered, err := r.Bridge.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: r.ProcessID, Address: r.Address, Capacity: int32(r.Capacity)})
 	if err != nil {
 		return fmt.Errorf("register Runtime process: %w", err)
 	}
@@ -89,17 +60,17 @@ type DeliveredCommand interface {
 	GetSessionId() string
 	GetBindingId() string
 	GetBindingGeneration() int64
-	GetTargetPodUid() string
+	GetTargetRuntimeId() string
 	GetRuntimeProcessId() string
 }
 
 func (r *Runtime) Bind(ctx context.Context, delivered DeliveredCommand, threadID string) (*bridgev1.RuntimeScope, error) {
-	if delivered.GetBindingId() == "" || delivered.GetTargetPodUid() != r.Pod.UID || delivered.GetRuntimeProcessId() != r.ProcessID {
-		return nil, fmt.Errorf("delivered command on binding %s targets pod %s process %s, not this client's pod %s process %s",
-			delivered.GetBindingId(), delivered.GetTargetPodUid(), delivered.GetRuntimeProcessId(), r.Pod.UID, r.ProcessID)
+	if delivered.GetBindingId() == "" || delivered.GetTargetRuntimeId() != r.ID || delivered.GetRuntimeProcessId() != r.ProcessID {
+		return nil, fmt.Errorf("delivered command on binding %s targets Runtime %s process %s, not this client's Runtime %s process %s",
+			delivered.GetBindingId(), delivered.GetTargetRuntimeId(), delivered.GetRuntimeProcessId(), r.ID, r.ProcessID)
 	}
 	scope := &bridgev1.RuntimeScope{WorkspaceId: delivered.GetWorkspaceId(), SessionId: delivered.GetSessionId(), SessionThreadId: threadID, Binding: &bridgev1.RuntimeBindingRef{
-		BindingId: delivered.GetBindingId(), BindingGeneration: delivered.GetBindingGeneration(), TargetPodUid: delivered.GetTargetPodUid(), RuntimeProcessId: delivered.GetRuntimeProcessId()}}
+		BindingId: delivered.GetBindingId(), BindingGeneration: delivered.GetBindingGeneration(), TargetRuntimeId: delivered.GetTargetRuntimeId(), RuntimeProcessId: delivered.GetRuntimeProcessId()}}
 	if _, err := r.Bridge.LoadContext(ctx, &bridgev1.LoadContextRequest{Scope: scope}); err != nil {
 		return nil, fmt.Errorf("load the bound context: %w", err)
 	}

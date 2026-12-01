@@ -14,14 +14,14 @@ use tetral_runtime_core::ids::{
 use tetral_runtime_core::session::{
     BindingFence, RegistrySettings, RetryBudgets, SessionHandle, SessionKey, SessionRegistry,
 };
-use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
+use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Scope, Task};
-use tetral_runtime_pod::config::bridge_method_policies;
-use tetral_runtime_pod::grpc_server::RequestScope;
-use tetral_runtime_pod::handlers::PodCommands;
-use tetral_runtime_pod::placement::Placement;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_server::config::bridge_method_policies;
+use tetral_runtime_server::grpc_server::RequestScope;
+use tetral_runtime_server::handlers::PodCommands;
+use tetral_runtime_server::placement::Placement;
 use tetral_runtime_testkit::fake_bridge::{FakeBridge, fake_bridge};
 use tetral_runtime_testkit::pod_harness::{FLUSH_BUDGET, Recorded, shaped};
 use tetral_runtime_testkit::registry_settings;
@@ -250,7 +250,7 @@ pub fn apply_request(
         session_id: session.to_owned(),
         binding_id: format!("bind_{session}"),
         binding_generation,
-        target_pod_uid: POD_UID.to_owned(),
+        target_runtime_id: POD_UID.to_owned(),
         runtime_process_id: PROCESS.to_owned(),
         config: Some(pod::apply_runtime_config_request::Config::SessionConfig(
             pod::RuntimeSessionConfig {
@@ -271,7 +271,7 @@ pub fn cleanup_request(
         session_id: session.to_owned(),
         binding_id: format!("bind_{session}"),
         binding_generation,
-        target_pod_uid: POD_UID.to_owned(),
+        target_runtime_id: POD_UID.to_owned(),
         cleanup_operation_id: operation.to_owned(),
         reason: pod::CleanupSessionReason::Expired as i32,
         runtime_process_id: PROCESS.to_owned(),
@@ -381,7 +381,7 @@ pub fn input_request(
         session_thread_id: thread.to_owned(),
         binding_id: binding(session),
         binding_generation: BINDING_GENERATION,
-        target_pod_uid: POD_UID.to_owned(),
+        target_runtime_id: POD_UID.to_owned(),
         runtime_input_id: input.to_owned(),
         input_order: 1,
         content: Some(pod::accept_input_request::Content::MessagesJson(

@@ -31,7 +31,7 @@ var bridgeTextFields = map[string]string{
 	"PrefixConsumptionDraft.child_thread_id":                       "identifier",
 	"PrefixConsumptionDraft.parent_boundary_event_id":              "identifier",
 	"RuntimeBindingRef.binding_id":                                 "identifier",
-	"RuntimeBindingRef.target_pod_uid":                             "identifier",
+	"RuntimeBindingRef.target_runtime_id":                          "identifier",
 	"RuntimeBindingRef.runtime_process_id":                         "identifier",
 	"RuntimeScope.workspace_id":                                    "identifier",
 	"RuntimeScope.session_id":                                      "identifier",

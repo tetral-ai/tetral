@@ -232,7 +232,7 @@ func TestAMalformedRuntimeInputJobOfADeliveredParkedOrMissingRowIsNotReplaced(t 
 					t.Fatalf("delete Inbox: %v", err)
 				}
 			} else if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_inbox
-				SET status=$2,binding_id='bind_1',binding_generation=1,target_pod_uid='pod_1',run_id=$3
+				SET status=$2,binding_id='bind_1',binding_generation=1,target_runtime_id='pod_1',run_id=$3
 				WHERE workspace_id='default' AND runtime_input_id=$1`, runtimeInputID, inboxStatus, runID); err != nil {
 				t.Fatalf("set Inbox status %s: %v", inboxStatus, err)
 			}

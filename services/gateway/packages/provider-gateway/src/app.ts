@@ -1,25 +1,12 @@
 import { completeServiceColdStart, diagnosticMetricsText, endServiceColdStartPhase } from "@tetral/ts-observability";
-/**
- * @packageDocumentation
- *
- * Owns the provider-gateway application's in-process composition and listener
- * lifecycle. The process command supplies validated configuration and concrete
- * provider dependencies; this module wires caller authentication, Runtime
- * binding verification, credential and attachment resolution, provider
- * streaming, admission control, and operations state into the service shell.
- * It calls the gRPC and operations HTTP server adapters, keeps readiness false
- * through bootstrap and listener binding, and withdraws readiness before
- * shutdown while liveness remains independent of traffic readiness.
- */
 
-import { authenticateGatewayCaller } from "./auth.js";
+import { RoleTokenVerifier } from "@tetral/gateway-protocol/src/role-token.js";
 import { createRuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
 import { createGatewayGrpcServer } from "./grpc-server.js";
 import { createGatewayHttpServer } from "./http-server.js";
 import { logWorkloadStarted, startupFailureLogRecord } from "./logger.js";
 import { ProviderGatewayServiceShell } from "./service.js";
 import type { ProviderAssemblyBounds, ProviderAssemblyResources } from "./providers/block-assembler.js";
-import type { GatewayTokenReviewClient } from "./auth.js";
 import type { GatewayGrpcServer } from "./grpc-server.js";
 import type { GatewayHttpServer } from "./http-server.js";
 import type { ProviderGatewayConfig } from "./config.js";
@@ -29,11 +16,11 @@ import type { ProviderAttachmentResolver, ProviderRequestStreamer } from "./serv
 import type { PreviewRequestProducer } from "./providers/preview-publisher.js";
 import type { ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 
-/** Supplies validated process configuration and collaborators to the provider-gateway application. */
+const GatewayMethods: ReadonlySet<string> = new Set(["/tetral.provider_gateway.v1.ProviderGatewayService/StreamProviderRequest"]);
+
 export interface ProviderGatewayAppOptions {
   readonly config: ProviderGatewayConfig;
   readonly logger: GatewayLogger;
-  readonly tokenReviewClient: GatewayTokenReviewClient;
   readonly credentialResolver?: ProviderCredentialResolver | undefined;
   readonly attachmentResolver?: ProviderAttachmentResolver | undefined;
   readonly providerStreamer?: ProviderRequestStreamer | undefined;
@@ -48,7 +35,6 @@ export interface ProviderGatewayAppOptions {
   readonly observeAssemblyResources?: (resources:ProviderAssemblyResources,requestId:string)=>void;
 }
 
-/** Exposes the composed service shell together with process health, readiness, and listener lifecycle. */
 export interface ProviderGatewayApp {
   readonly service: ProviderGatewayServiceShell;
   readonly health: () => { readonly ok: true };
@@ -60,24 +46,12 @@ export interface ProviderGatewayApp {
   readonly shutdown: (deadline?: Date, drainDeadline?: Date) => Promise<void>;
 }
 
-/**
- * Creates a provider-gateway application without opening listeners.
- *
- * {@link ProviderGatewayApp.start} runs the optional bootstrap, binds the gRPC
- * data-plane listener, starts the operations listener, and marks the process
- * ready only after both listeners exist. Startup failures reset readiness,
- * emit a bounded log record, and throw a generic error. Shutdown resets
- * readiness before stopping both listeners.
- */
 export function createProviderGatewayApp(options: ProviderGatewayAppOptions): ProviderGatewayApp {
   let readyFlag = false;
   let grpcServer: GatewayGrpcServer | undefined;
   let httpServer: GatewayHttpServer | undefined;
   let boundGrpcPort: number | undefined;
-  const allowedRuntimePod = {
-    namespace: options.config.allowedRuntimePod.namespace,
-    name: options.config.allowedRuntimePod.serviceAccount,
-  };
+  const roles = new RoleTokenVerifier(options.config.rolePublicKey);
   const service = new ProviderGatewayServiceShell({
     logger: options.logger,
     ready: () => readyFlag,
@@ -92,13 +66,7 @@ export function createProviderGatewayApp(options: ProviderGatewayAppOptions): Pr
     ...(options.previewPublisher === undefined ? {} : {previewProducerFactory:(request:ProviderRequest)=>options.previewPublisher!.createProducer(request)}),
     ...(options.observeAssemblyResources === undefined ? {} : {observeAssemblyResources:options.observeAssemblyResources}),
     authenticator: {
-      authenticate: async ({ metadata, method }) =>
-        await authenticateGatewayCaller({
-          metadata,
-          method,
-          tokenReviewClient: options.tokenReviewClient,
-          allowedRuntimePod,
-        }),
+      authenticate: async ({ metadata, method }) => roles.runtimeCaller(metadata, method, GatewayMethods),
     },
   });
   const state = {
@@ -130,7 +98,7 @@ export function createProviderGatewayApp(options: ProviderGatewayAppOptions): Pr
           message: "gateway service startup failed",
           error,
           causeCategory,
-        })); } catch { /* diagnostics do not replace startup failure */ }
+        })); } catch {}
         throw new Error("gateway service startup failed");
       }
       if (boundGrpcPort === undefined || httpServer === undefined) {
@@ -151,8 +119,6 @@ export function createProviderGatewayApp(options: ProviderGatewayAppOptions): Pr
       readyFlag = false;
       let failed = false,
         firstFailure: unknown;
-      // Preview drain shares the existing workload deadline with model drain.
-      // Contain its rejection immediately, then join after provider workers.
       const previewClose = Promise.resolve().then(() => options.previewPublisher?.close()).then(
         () => ({ ok: true as const }),
         error => ({ ok: false as const, error }),

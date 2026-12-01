@@ -15,11 +15,11 @@ import (
 	tetralcleanup "github.com/tetral-ai/tetral/services/cleanup"
 )
 
-var openDatabase = dbconnect.OpenProtectedDSNFromEnv
+var openDatabase = dbconnect.OpenDSNFromEnv
 var verifySchema = func(ctx context.Context, client *dbconnect.Client) error { return client.VerifySchema(ctx) }
 var loadBlobConfig = tetralcleanup.DriveBlobConfig
 var openBlobStore = func(ctx context.Context, cfg *blob.Config) (driveBlobStore, error) {
-	return blob.NewProtectedS3BlobStore(ctx, cfg)
+	return blob.Open(ctx, cfg)
 }
 
 type driveBlobStore interface {
@@ -44,8 +44,6 @@ func main() {
 	}
 }
 
-// run runs the per-minute phases, or with the argument drives the daily drive
-// cleanup, which also opens the blob store.
 func run(ctx context.Context, env tetralcleanup.Env, args []string) error {
 	diagnostics, diagnosticErr := workload.DiagnosticConfigFromEnv(env.Getenv)
 	diagnosticOwner := workload.NewProcessLogger(os.Stderr, "cleanup", env.Getenv("TETRAL_DEPLOYMENT_ENVIRONMENT"), env.Getenv("TETRAL_SERVICE_VERSION"), diagnostics)
@@ -79,13 +77,11 @@ func run(ctx context.Context, env tetralcleanup.Env, args []string) error {
 	if mode == tetralcleanup.ModeDrives {
 		return runDrives(ctx, logger, openResult.Client, coldStart)
 	}
-	// A scheduled run has no readiness probe: it is ready once its
-	// dependencies are connected and its phases begin.
+
 	coldStart.Complete(ctx)
 	metrics := tetralcleanup.NewSchedulerMetrics()
 	err = runPhases(ctx, logger, openResult.Client, cfg, metrics)
-	// Every phase has run or been cancelled; their joined errors are returned
-	// only after this invocation's metrics are exported.
+
 	exportCleanupMetrics(ctx, logger, newMetricsExporter(cfg.MetricsExportURL), metrics, cfg.MetricsExportTimeout)
 	if err != nil {
 		return workload.LogStartupFailure(logger, "cleanup", err)
@@ -93,15 +89,6 @@ func run(ctx context.Context, env tetralcleanup.Env, args []string) error {
 	return nil
 }
 
-// runPhases runs the four independent phases once each, in order: the
-// computer phase (expired connections and Controller request limits), so its
-// limits are checked at the start of every tick, Session scheduling,
-// idempotency-receipt retention, then change retention. A phase failure, or
-// the computer phase or scheduling exhausting its own 45 s budget, is recorded
-// and the next phase still runs; only cancellation of the process context
-// stops the remaining phases. Both retention phases share one 24-hour cutoff
-// read from the database clock at invocation, and each derives its own batch
-// deadlines from the process context.
 func runPhases(ctx context.Context, logger *slog.Logger, client *dbconnect.Client, cfg tetralcleanup.Config, metrics *tetralcleanup.SchedulerMetrics) error {
 	retention := tetralcleanup.NewRetention(client)
 	cutoff, cutoffErr := retention.Cutoff(ctx)
@@ -112,8 +99,6 @@ func runPhases(ctx context.Context, logger *slog.Logger, client *dbconnect.Clien
 	metrics.ObserveComputerPhase(computerResult)
 	errs = append(errs, err)
 
-	// The scheduling phase derives its own 45 s budget from the process context
-	// and releases its election before returning.
 	scheduler := tetralcleanup.NewScheduler(client, cfg.ClaimLimit)
 	started := time.Now()
 	result, err := scheduler.RunSchedulingPhase(ctx)
@@ -190,8 +175,6 @@ func exportCleanupMetrics(
 	)
 }
 
-// logCleanupRetention records one retention phase with aggregate counts only;
-// a failed phase's error is reported separately without its raw text.
 func logCleanupRetention(logger *slog.Logger, result tetralcleanup.RetentionResult, err error, duration time.Duration) {
 	if logger == nil {
 		return
@@ -216,8 +199,6 @@ func logCleanupRetention(logger *slog.Logger, result tetralcleanup.RetentionResu
 	)
 }
 
-// logCleanupClaimDue records one scheduling phase with aggregate counts only;
-// a failed phase's error is reported separately without its raw text.
 func logCleanupClaimDue(logger *slog.Logger, result tetralcleanup.SchedulingResult, err error, limit int, duration time.Duration) {
 	if logger == nil {
 		return

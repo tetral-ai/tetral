@@ -6,8 +6,7 @@ use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 
 use crate::answers::{
     AcceptedInputAnswer, AcceptedInputCommit, AgentMail, ControlInputAnswer, EventAck, IdleAck,
-    ProxyReadiness, RequestEndAck, SdsState, TerminationAck, TokenReviewAnswer, ToolResultAck,
-    WriteAnswer,
+    RequestEndAck, Role, TerminationAck, ToolResultAck, WriteAnswer,
 };
 use crate::bridge_methods::BridgeMethod;
 use crate::failures::{GatewayClientError, RuntimeFailure, SessionEventWriterError};
@@ -101,18 +100,9 @@ pub trait GatewayClient: Clone + Send + Sync + 'static {
 }
 
 pub trait TokenPort: Clone + Send + Sync + 'static {
-    fn outbound_token(&self) -> impl Future<Output = Result<BearerToken, RuntimeFailure>> + Send;
+    fn outbound_token(&self) -> BearerToken;
 
-    fn review_material(&self) -> impl Future<Output = Result<(), RuntimeFailure>> + Send;
+    fn runtime_id(&self) -> &str;
 
-    fn review(
-        &self,
-        token: BearerToken,
-    ) -> impl Future<Output = Result<TokenReviewAnswer, RuntimeFailure>> + Send;
-}
-
-pub trait RoutingProxyPort: Clone + Send + Sync + 'static {
-    fn readiness(&self) -> impl Future<Output = Result<ProxyReadiness, RuntimeFailure>> + Send;
-
-    fn sds_state(&self) -> impl Future<Output = Result<SdsState, RuntimeFailure>> + Send;
+    fn role_of(&self, token: &BearerToken) -> Option<Role>;
 }

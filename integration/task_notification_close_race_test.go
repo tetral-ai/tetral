@@ -165,7 +165,7 @@ func runTaskNotificationCloseLeaseRace(t *testing.T, admissionFirst bool) {
 	commitAndACKControl := func(controlJob *queue.Job, ackAt time.Time) {
 		t.Helper()
 		if _, err := admin.ExecContext(context.Background(), `UPDATE session_runtime_inbox
-			SET status='accepted',binding_id=$2,binding_generation=1,target_pod_uid=$3
+			SET status='accepted',binding_id=$2,binding_generation=1,target_runtime_id=$3
 			WHERE workspace_id='default' AND runtime_input_id=$1`, controlRuntimeInputID, bindingID, podUID); err != nil {
 			t.Fatalf("accept child-close control: %v", err)
 		}

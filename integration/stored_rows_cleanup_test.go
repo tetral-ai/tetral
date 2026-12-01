@@ -94,7 +94,7 @@ func TestAClaimedCleanupSendsNothingAndSetsTheDueTimeAnewForAMessageTheAPIAccept
 	next := s.message("one more thing")
 	s.overwriteEvents(next, `{"type":"agent.message","content":[]}`)
 	sender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
-	result, err := jobrunner.RuntimePodDirectDeliverer{Store: s.runner, Sender: sender}.DeliverRuntimeJob(s.ctx, s.runtimeJob(leased))
+	result, err := jobrunner.RuntimeDirectDeliverer{Store: s.runner, Sender: sender}.DeliverRuntimeJob(s.ctx, s.runtimeJob(leased))
 	if err != nil {
 		t.Fatalf("the claim's cleanup = %+v, %v", result, err)
 	}
@@ -115,7 +115,7 @@ func TestAClaimedCleanupSendsNothingAndSetsTheDueTimeAnewForAMessageTheAPIAccept
 	if !due.Equal(written.Add(s.runner.SessionIdleCleanup)) || job.Valid {
 		t.Fatalf("the due time after the claim's cleanup = %v, written %v, claim %v; want the transaction's time plus %v and no claim", due, written, job, s.runner.SessionIdleCleanup)
 	}
-	s.deliver(jobrunner.RuntimePodDirectDeliverer{Store: s.runner, Sender: sender}, next)
+	s.deliver(jobrunner.RuntimeDirectDeliverer{Store: s.runner, Sender: sender}, next)
 	if got := s.mailbox(next); got != "accepted" {
 		t.Fatalf("the message after the claim's cleanup = %s; want it delivered and accepted", got)
 	}
@@ -133,7 +133,7 @@ func TestTheDeletedSessionsCleanupJobRunAgainCleansNothingAndRevivesNoWork(t *te
 			leased := s.leaseJob("the deletion's cleanup", func(job *queue.Job) bool { return job.Kind == queue.KindSessionDeleteCleanup })
 			job := s.runtimeJob(leased)
 			sender := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
-			deliverer := jobrunner.RuntimePodDirectDeliverer{Store: s.runner, Sender: sender}
+			deliverer := jobrunner.RuntimeDirectDeliverer{Store: s.runner, Sender: sender}
 			first, err := deliverer.DeliverRuntimeJob(s.ctx, job)
 			if err != nil {
 				t.Fatalf("the deletion's cleanup = %+v, %v", first, err)

@@ -235,7 +235,7 @@ func (s *PostgreSQLBridgeAPIStore) HandBackThreadInputs(ctx context.Context, req
 		binding := runtimecontrol.Binding{
 			BindingID:         scope.GetBinding().GetBindingId(),
 			BindingGeneration: scope.GetBinding().GetBindingGeneration(),
-			PodUID:            scope.GetBinding().GetTargetPodUid(),
+			RuntimeID:         scope.GetBinding().GetTargetRuntimeId(),
 		}
 		for _, runtimeInputID := range request.GetRuntimeInputIds() {
 			moved, err := runtimecontrol.HandBackAcceptedNoticeTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimeInputID, binding, now)

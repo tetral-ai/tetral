@@ -21,7 +21,7 @@ func TestPostgreSQLRuntimeHandoffRecoveryExactSourceAndLease(t *testing.T) {
 	defer cancel()
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", "session_handoff", "thread_handoff")
 	seedBridgeAPIRuntimeBinding(t, admin, "default", "session_handoff", "binding_old", 1, "pod_old")
-	sessionfixture.SeedRuntimePodLostStatusFence(t, admin, "session_handoff", "binding_old", 1)
+	sessionfixture.SeedLostRuntimeStatusFence(t, admin, "session_handoff", "binding_old", 1)
 	seedBridgeAPIEvent(t, admin, "default", "session_handoff", "thread_handoff", "turn-open", 1, "session.status_running", "{}")
 	if _, err := admin.ExecContext(ctx, `UPDATE session_threads SET status='running', run_id='run_handoff'
 		WHERE workspace_id='default' AND session_id='session_handoff' AND id='thread_handoff'`); err != nil {

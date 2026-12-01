@@ -16,7 +16,7 @@ import (
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 )
 
-func ReleaseBindingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity, request *bridgev1.ReleaseRuntimeBindingRequest, now time.Time) (*bridgev1.ReleaseRuntimeBindingResponse, int, error) {
+func ReleaseBindingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIdentity, request *bridgev1.ReleaseRuntimeBindingRequest, authority Authority, now time.Time) (*bridgev1.ReleaseRuntimeBindingResponse, int, error) {
 	if request.GetWorkspaceId() == "" || request.GetSessionId() == "" || request.GetBindingId() == "" || request.GetBindingGeneration() <= 0 || request.GetOperationId() == "" || request.GetRuntimeProcessId() != identity.ID {
 		return nil, 0, status.Error(codes.InvalidArgument, "runtime release identity is malformed")
 	}
@@ -24,16 +24,16 @@ func ReleaseBindingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIde
 	if err != nil {
 		return nil, 0, err
 	}
-	digest := RequestHash(request.GetWorkspaceId(), request.GetSessionId(), request.GetBindingId(), identity.Namespace, identity.PodUID, identity.ID, request.GetOperationId())
-	var handoffID, oldNamespace, oldPodUID, oldProcessID, oldBindingID, oldDigest string
+	digest := RequestHash(request.GetWorkspaceId(), request.GetSessionId(), request.GetBindingId(), identity.RuntimeID, identity.ID, request.GetOperationId())
+	var handoffID, oldRuntimeID, oldProcessID, oldBindingID, oldDigest string
 	var oldGeneration int64
-	err = tx.QueryRow(ctx, `SELECT handoff_id,runtime_namespace,runtime_pod_uid,runtime_process_id,binding_id,binding_generation,operation_digest
-  FROM session_runtime_handoffs WHERE workspace_id=$1 AND session_id=$2 AND operation_id=$3`, request.GetWorkspaceId(), request.GetSessionId(), request.GetOperationId()).Scan(&handoffID, &oldNamespace, &oldPodUID, &oldProcessID, &oldBindingID, &oldGeneration, &oldDigest)
+	err = tx.QueryRow(ctx, `SELECT handoff_id,runtime_id,runtime_process_id,binding_id,binding_generation,operation_digest
+  FROM session_runtime_handoffs WHERE workspace_id=$1 AND session_id=$2 AND operation_id=$3`, request.GetWorkspaceId(), request.GetSessionId(), request.GetOperationId()).Scan(&handoffID, &oldRuntimeID, &oldProcessID, &oldBindingID, &oldGeneration, &oldDigest)
 	if err == nil {
-		if oldNamespace != identity.Namespace || oldPodUID != identity.PodUID || oldProcessID != identity.ID || oldBindingID != request.GetBindingId() || oldGeneration != request.GetBindingGeneration() || oldDigest != digest {
+		if oldRuntimeID != identity.RuntimeID || oldProcessID != identity.ID || oldBindingID != request.GetBindingId() || oldGeneration != request.GetBindingGeneration() || oldDigest != digest {
 			return nil, 0, LifecycleError(codes.AlreadyExists, "RUNTIME_OPERATION_CONFLICT", "runtime release operation conflicts with its receipt")
 		}
-		response, err := readHandoffReceiptTx(ctx, tx, request, handoffID, identity.PodUID)
+		response, err := readHandoffReceiptTx(ctx, tx, request, handoffID, identity.RuntimeID)
 		return response, 0, err
 	}
 	if !dbconnect.IsNoRows(err) {
@@ -53,10 +53,10 @@ func ReleaseBindingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIde
 	if err != nil {
 		return nil, 0, err
 	}
-	if !found || binding.BindingID != request.GetBindingId() || binding.BindingGeneration != request.GetBindingGeneration() || binding.Namespace != identity.Namespace || binding.PodUID != identity.PodUID || binding.RuntimeProcessID != identity.ID {
+	if !found || binding.BindingID != request.GetBindingId() || binding.BindingGeneration != request.GetBindingGeneration() || binding.RuntimeID != identity.RuntimeID || binding.RuntimeProcessID != identity.ID {
 		return nil, 0, LifecycleError(codes.FailedPrecondition, "RUNTIME_BINDING_STALE", "runtime release binding is stale")
 	}
-	process, err := RequireCurrentProcessTx(ctx, tx, identity)
+	process, err := RequireCurrentProcessTx(ctx, tx, identity, authority)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -72,8 +72,8 @@ func ReleaseBindingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIde
 		return nil, 0, err
 	}
 	handoffID = id.New("handoff_")
-	if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_handoffs(workspace_id,session_id,handoff_id,operation_id,operation_digest,binding_id,binding_generation,runtime_namespace,runtime_pod_uid,runtime_process_id)
-  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, request.GetWorkspaceId(), request.GetSessionId(), handoffID, request.GetOperationId(), digest, binding.BindingID, binding.BindingGeneration, identity.Namespace, identity.PodUID, identity.ID); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_handoffs(workspace_id,session_id,handoff_id,operation_id,operation_digest,binding_id,binding_generation,runtime_id,runtime_process_id)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, request.GetWorkspaceId(), request.GetSessionId(), handoffID, request.GetOperationId(), digest, binding.BindingID, binding.BindingGeneration, identity.RuntimeID, identity.ID); err != nil {
 		return nil, 0, err
 	}
 	for _, thread := range threads {
@@ -105,16 +105,16 @@ func ReleaseBindingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIde
   WHERE workspace_id=$1 AND session_id=$2 AND binding_id=$3 AND binding_generation=$4`, request.GetWorkspaceId(), request.GetSessionId(), binding.BindingID, binding.BindingGeneration, now); err != nil {
 		return nil, 0, err
 	}
-	return &bridgev1.ReleaseRuntimeBindingResponse{OperationId: request.GetOperationId(), HandoffId: handoffID, ReleasedBinding: &bridgev1.RuntimeBindingRef{BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, TargetPodUid: identity.PodUID, RuntimeProcessId: identity.ID}, Threads: threads}, handedBack, nil
+	return &bridgev1.ReleaseRuntimeBindingResponse{OperationId: request.GetOperationId(), HandoffId: handoffID, ReleasedBinding: &bridgev1.RuntimeBindingRef{BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, TargetRuntimeId: identity.RuntimeID, RuntimeProcessId: identity.ID}, Threads: threads}, handedBack, nil
 }
 
-func readHandoffReceiptTx(ctx context.Context, tx *dbconnect.Tx, request *bridgev1.ReleaseRuntimeBindingRequest, handoffID, podUID string) (*bridgev1.ReleaseRuntimeBindingResponse, error) {
+func readHandoffReceiptTx(ctx context.Context, tx *dbconnect.Tx, request *bridgev1.ReleaseRuntimeBindingRequest, handoffID, runtimeID string) (*bridgev1.ReleaseRuntimeBindingResponse, error) {
 	rows, err := tx.Query(ctx, `SELECT session_thread_id,disposition,queue_job_id FROM session_runtime_handoff_threads WHERE workspace_id=$1 AND session_id=$2 AND handoff_id=$3 ORDER BY session_thread_id`, request.GetWorkspaceId(), request.GetSessionId(), handoffID)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	response := &bridgev1.ReleaseRuntimeBindingResponse{OperationId: request.GetOperationId(), HandoffId: handoffID, ReleasedBinding: &bridgev1.RuntimeBindingRef{BindingId: request.GetBindingId(), BindingGeneration: request.GetBindingGeneration(), TargetPodUid: podUID, RuntimeProcessId: request.GetRuntimeProcessId()}, Threads: []*bridgev1.RuntimeHandoffThread{}}
+	response := &bridgev1.ReleaseRuntimeBindingResponse{OperationId: request.GetOperationId(), HandoffId: handoffID, ReleasedBinding: &bridgev1.RuntimeBindingRef{BindingId: request.GetBindingId(), BindingGeneration: request.GetBindingGeneration(), TargetRuntimeId: runtimeID, RuntimeProcessId: request.GetRuntimeProcessId()}, Threads: []*bridgev1.RuntimeHandoffThread{}}
 	for rows.Next() {
 		var threadID, disposition string
 		var queueID sql.NullString

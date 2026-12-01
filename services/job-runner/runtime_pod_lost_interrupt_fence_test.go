@@ -29,9 +29,9 @@ func TestPostgreSQLRuntimePodLossInterruptFenceMatrix(t *testing.T) {
 					sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, targetThreadID)
 				}
 				bindingID := "bind_pod_loss_interrupt_" + suffix
-				binding := sessionfixture.RuntimePodLostBinding(sessionID, bindingID, 1)
+				binding := sessionfixture.LostRuntimeBinding(sessionID, bindingID, 1)
 				seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, binding.PodUID)
-				sessionfixture.SeedRuntimePodLostStatusFence(t, admin, sessionID, bindingID, 1)
+				sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 				requestID := "mreq_pod_loss_interrupt_" + suffix
 				startID := "sevt_start_" + suffix
 				seedBridgeAPIEvent(t, admin, "default", sessionID, targetThreadID, startID, 1, "span.model_request_start",
@@ -114,9 +114,9 @@ func TestPostgreSQLRuntimePodLossRepairsSiblingWithoutClosingInterruptedThread(t
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainThreadID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, interruptedID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainThreadID, siblingID)
-	binding := sessionfixture.RuntimePodLostBinding(sessionID, bindingID, 1)
+	binding := sessionfixture.LostRuntimeBinding(sessionID, bindingID, 1)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, binding.PodUID)
-	sessionfixture.SeedRuntimePodLostStatusFence(t, admin, sessionID, bindingID, 1)
+	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE session_threads
 		SET status='running' WHERE workspace_id='default' AND session_id=$1 AND id IN ($2,$3)`,
 		sessionID, interruptedID, siblingID); err != nil {

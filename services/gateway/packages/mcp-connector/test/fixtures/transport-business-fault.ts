@@ -12,7 +12,6 @@ import { McpSDKClient } from "../../src/client.js";
 import { createMcpConnectorGrpcServer } from "../../src/server.js";
 import { McpConnectorServiceShell } from "../../src/service.js";
 
-// The Go side polls these handoff files, so each appears complete or not at all.
 let handoffWrites = 0;
 const writeHandoffFile = async (path: string, contents: string) => {
   const temporary = `${path}.${process.pid}.${++handoffWrites}.tmp`;
@@ -105,7 +104,7 @@ const claims = {
   session_thread_id: input.request.sessionThreadId,
   binding_id: input.request.bindingId,
   binding_generation: input.request.bindingGeneration,
-  runtime_pod_uid: input.podUID,
+  runtime_id: input.podUID,
   runtime_process_id: input.request.runtimeProcessId,
   exp: Math.floor(Date.now() / 1000) + 300,
 };
@@ -171,7 +170,6 @@ try {
         resolve(error === null ? { response } : { code: error.code }),
     ),
   );
-  // This watcher belongs to the fixture scope and is stopped and joined below.
   const stopped = new AbortController();
   const watcher = (async () => {
     while (!stopped.signal.aborted) {

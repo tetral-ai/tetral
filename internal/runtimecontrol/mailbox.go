@@ -26,18 +26,18 @@ type MailboxRow struct {
 	EventIDs            []string
 	BindingID           sql.NullString
 	BindingGeneration   sql.NullInt64
-	TargetPodUID        sql.NullString
+	TargetRuntimeID     sql.NullString
 }
 
 const mailboxColumnsSQL = `session_thread_id, runtime_input_id, accept_order, input_kind, status, run_id,
-	content_json, rejection_reason_code, event_ids_json, binding_id, binding_generation, target_pod_uid`
+	content_json, rejection_reason_code, event_ids_json, binding_id, binding_generation, target_runtime_id`
 
 func scanMailboxRow(row interface{ Scan(...any) error }) (MailboxRow, error) {
 	var mailbox MailboxRow
 	var eventIDsJSON string
 	if err := row.Scan(&mailbox.SessionThreadID, &mailbox.RuntimeInputID, &mailbox.AcceptOrder, &mailbox.InputKind, &mailbox.Status,
 		&mailbox.RunID, &mailbox.ContentJSON, &mailbox.RejectionReasonCode, &eventIDsJSON,
-		&mailbox.BindingID, &mailbox.BindingGeneration, &mailbox.TargetPodUID); err != nil {
+		&mailbox.BindingID, &mailbox.BindingGeneration, &mailbox.TargetRuntimeID); err != nil {
 		return MailboxRow{}, err
 	}
 	if err := json.Unmarshal([]byte(DefaultString(eventIDsJSON, "[]")), &mailbox.EventIDs); err != nil {

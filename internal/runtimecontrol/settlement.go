@@ -19,7 +19,7 @@ type OpenRequestStart struct {
 	RequestKind     string
 }
 
-func RuntimePodLostOpenRequestStartsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string, affectedThreadIDs []string) ([]OpenRequestStart, error) {
+func LostRuntimeOpenRequestStartsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string, affectedThreadIDs []string) ([]OpenRequestStart, error) {
 	requests, err := ThreadModelRequestsTx(ctx, tx, workspaceID, sessionID, affectedThreadIDs, ModelRequestOpen, true)
 	if err != nil {
 		return nil, err

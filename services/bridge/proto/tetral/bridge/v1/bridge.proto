@@ -159,7 +159,7 @@ message PrefixConsumptionDraft {
 message RuntimeBindingRef {
   string binding_id = 1;
   int64 binding_generation = 2;
-  string target_pod_uid = 3;
+  string target_runtime_id = 3;
   string runtime_process_id = 4;
 }
 
@@ -1205,7 +1205,11 @@ enum RuntimeProcessPhase {
   RUNTIME_PROCESS_PHASE_ACCEPTING = 2;
   RUNTIME_PROCESS_PHASE_DRAINING = 3;
 }
-message RegisterRuntimeProcessRequest { string runtime_process_id = 1; }
+message RegisterRuntimeProcessRequest {
+  string runtime_process_id = 1;
+  string address = 2;
+  int32 capacity = 3;
+}
 message RegisterRuntimeProcessResponse {
   string runtime_process_id = 1;
   int64 registration_order = 2;

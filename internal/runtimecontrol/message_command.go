@@ -8,10 +8,10 @@ import (
 )
 
 const (
-	widestRuntimeIDBytes     = 128
-	widestTargetPodUIDBytes  = 253
-	widestBindingGeneration  = 0xffffffff
-	emptyMessagesCommandJSON = len(`{"messages":[]}`)
+	widestRuntimeIDBytes       = 128
+	widestTargetRuntimeIDBytes = 253
+	widestBindingGeneration    = 0xffffffff
+	emptyMessagesCommandJSON   = len(`{"messages":[]}`)
 )
 
 var RuntimeCommandDeliveryBytes = sessionrpc.MaxRuntimeCommandGRPCMessageBytes
@@ -22,7 +22,7 @@ type MessageCommandShape struct {
 	SessionThreadIDBytes  int
 	BindingIDBytes        int
 	BindingGeneration     int64
-	TargetPodUIDBytes     int
+	TargetRuntimeIDBytes  int
 	RuntimeProcessIDBytes int
 	RuntimeInputIDBytes   int
 	InputOrder            int64
@@ -36,7 +36,7 @@ func WidestUnboundMessageCommand(workspaceID, sessionID, sessionThreadID string,
 		SessionThreadIDBytes:  len(sessionThreadID),
 		BindingIDBytes:        widestRuntimeIDBytes,
 		BindingGeneration:     widestBindingGeneration,
-		TargetPodUIDBytes:     widestTargetPodUIDBytes,
+		TargetRuntimeIDBytes:  widestTargetRuntimeIDBytes,
 		RuntimeProcessIDBytes: widestRuntimeIDBytes,
 		RuntimeInputIDBytes:   widestRuntimeIDBytes,
 		InputOrder:            inputOrder,
@@ -49,7 +49,7 @@ func (shape MessageCommandShape) EncodedBytes() int {
 		protoStringField(shape.SessionThreadIDBytes) +
 		protoStringField(shape.BindingIDBytes) +
 		protoInt64Field(shape.BindingGeneration) +
-		protoStringField(shape.TargetPodUIDBytes) +
+		protoStringField(shape.TargetRuntimeIDBytes) +
 		protoStringField(shape.RuntimeInputIDBytes) +
 		protoInt64Field(shape.InputOrder) +
 		1 + protoVarintBytes(uint64(shape.MessagesJSONBytes)) + shape.MessagesJSONBytes +

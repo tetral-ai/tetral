@@ -3,33 +3,26 @@ use std::pin::pin;
 use std::time::Duration;
 
 use tetral_observability::{Cause, FieldValue, write_failure};
-use tetral_runtime_core::answers::{ProxyReadiness, SdsState};
 use tetral_runtime_core::bridge_methods::{
     BridgeMethod, RegisterRuntimeProcess, ReportRuntimeProcess,
 };
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::RuntimeProcessId;
-use tetral_runtime_core::ports::{BridgeCalls, RoutingProxyPort};
+use tetral_runtime_core::ports::BridgeCalls;
 use tetral_runtime_kernel::{
     AttemptEnd, Instant, RetryPolicy, Schedule, Spawner, Stopped, now, race, retry, sleep_until,
     within,
 };
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 
-use crate::config::TransportProfile;
 use crate::state::{PodStateOwner, Readiness};
 
-pub const ROUTING_PROXY_DEADLINE: Duration = Duration::from_secs(30);
-const ROUTING_PROXY_READ_LIMIT: Duration = Duration::from_secs(1);
-const ROUTING_PROXY_SPACING: Duration = Duration::from_millis(100);
 const LIFECYCLE_SPACING: Duration = Duration::from_millis(100);
 const LIFECYCLE_COMPONENT: &str = "runtime-lifecycle";
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LifecycleFailure {
-    #[error("the routing proxy did not become ready before its deadline")]
-    RoutingProxyNotReady(Option<Cause>),
     #[error("the registration of the Runtime process failed")]
     Registration(RuntimeFailure),
     #[error("the report of the Runtime process failed")]
@@ -41,21 +34,15 @@ pub enum LifecycleFailure {
 impl LifecycleFailure {
     pub fn cause(&self) -> Cause {
         match self {
-            LifecycleFailure::RoutingProxyNotReady(Some(cause)) => cause.clone(),
             LifecycleFailure::Registration(failure) | LifecycleFailure::Report(failure) => {
                 Cause::of(failure)
             }
-            LifecycleFailure::RoutingProxyNotReady(None) | LifecycleFailure::Stale => {
-                Cause::of(self)
-            }
+            LifecycleFailure::Stale => Cause::of(self),
         }
     }
 
     pub fn code(&self) -> &'static str {
         match self {
-            LifecycleFailure::RoutingProxyNotReady(cause) => {
-                RuntimeFailure::RoutingProxyNotReady(cause.clone().unwrap_or_default()).code()
-            }
             LifecycleFailure::Registration(failure) | LifecycleFailure::Report(failure) => {
                 failure.code()
             }
@@ -75,58 +62,8 @@ pub struct Lifecycle<B> {
     pub process: RuntimeProcessId,
     pub report_interval: Duration,
     pub freshness: Duration,
-}
-
-pub async fn wait_for_routing_proxy<R: RoutingProxyPort>(
-    proxy: &R,
-    profile: TransportProfile,
-    pod: &Spawner,
-) -> Result<(), LifecycleFailure> {
-    let deadline = now() + ROUTING_PROXY_DEADLINE;
-    let signal = pod.signal();
-    let mut last = None;
-    while now() < deadline {
-        match proxy_ready(proxy, profile, deadline).await {
-            Some(Ok(Readiness::Ready)) => return Ok(()),
-            Some(Ok(Readiness::NotReady)) | None => {}
-            Some(Err(failure)) => last = failure.cause().cloned(),
-        }
-        let next = deadline.min(now() + ROUTING_PROXY_SPACING);
-        if race(&signal, sleep_until(next)).await.is_err() {
-            break;
-        }
-    }
-    Err(LifecycleFailure::RoutingProxyNotReady(last))
-}
-
-async fn read_by<T, F: Future<Output = Result<T, RuntimeFailure>>>(
-    deadline: Instant,
-    read: F,
-) -> Option<Result<T, RuntimeFailure>> {
-    within(deadline.min(now() + ROUTING_PROXY_READ_LIMIT), read)
-        .await
-        .ok()
-}
-
-async fn proxy_ready<R: RoutingProxyPort>(
-    proxy: &R,
-    profile: TransportProfile,
-    deadline: Instant,
-) -> Option<Result<Readiness, RuntimeFailure>> {
-    match read_by(deadline, proxy.readiness()).await? {
-        Ok(ProxyReadiness::Ready) => {}
-        Ok(ProxyReadiness::NotReady) => return Some(Ok(Readiness::NotReady)),
-        Err(failure) => return Some(Err(failure)),
-    }
-    match profile {
-        TransportProfile::StandardRouted => Some(Ok(Readiness::Ready)),
-        TransportProfile::Hardened => read_by(deadline, proxy.sds_state()).await.map(|state| {
-            state.map(|state| match state {
-                SdsState::BothUpdated => Readiness::Ready,
-                SdsState::NotUpdated => Readiness::NotReady,
-            })
-        }),
-    }
+    pub address: String,
+    pub capacity: u32,
 }
 
 fn operation_deadline<B: BridgeCalls, M: BridgeMethod>(calls: &B, request: &M::Request) -> Instant {
@@ -187,6 +124,11 @@ impl<B: BridgeCalls> Lifecycle<B> {
     pub async fn register(&self) -> Result<Registration, LifecycleFailure> {
         let request = bridge::RegisterRuntimeProcessRequest {
             runtime_process_id: self.process.0.clone(),
+            address: self.address.clone(),
+            capacity: match i32::try_from(self.capacity) {
+                Ok(capacity) => capacity,
+                Err(_) => panic!("the configuration bounds the capacity below the largest i32"),
+            },
         };
         let answer = self
             .operation::<RegisterRuntimeProcess>(&request)

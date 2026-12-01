@@ -1113,7 +1113,35 @@ dependencies = [
 ]
 
 [[package]]
-name = "tetral-runtime-pod"
+name = "tetral-runtime-ports"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "prost",
+ "ring",
+ "serde",
+ "serde_json",
+ "tetral-observability",
+ "tetral-runtime-core",
+ "tetral-runtime-grpc",
+ "tetral-runtime-kernel",
+ "tetral-runtime-protocol",
+ "thiserror",
+ "time",
+ "tokio",
+ "tonic",
+ "tonic-prost",
+]
+
+[[package]]
+name = "tetral-runtime-protocol"
+version = "0.1.0"
+dependencies = [
+ "prost",
+]
+
+[[package]]
+name = "tetral-runtime-server"
 version = "0.1.0"
 dependencies = [
  "bytes",
@@ -1138,41 +1166,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tetral-runtime-ports"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "http",
- "http-body-util",
- "hyper",
- "hyper-util",
- "prost",
- "ring",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "tetral-observability",
- "tetral-runtime-core",
- "tetral-runtime-grpc",
- "tetral-runtime-kernel",
- "tetral-runtime-protocol",
- "thiserror",
- "time",
- "tokio",
- "tokio-rustls",
- "tonic",
- "tonic-prost",
-]
-
-[[package]]
-name = "tetral-runtime-protocol"
-version = "0.1.0"
-dependencies = [
- "prost",
-]
-
-[[package]]
 name = "tetral-runtime-testkit"
 version = "0.1.0"
 dependencies = [
@@ -1191,9 +1184,9 @@ dependencies = [
  "tetral-runtime-core",
  "tetral-runtime-grpc",
  "tetral-runtime-kernel",
- "tetral-runtime-pod",
  "tetral-runtime-ports",
  "tetral-runtime-protocol",
+ "tetral-runtime-server",
  "tokio",
  "tonic",
  "tonic-prost",

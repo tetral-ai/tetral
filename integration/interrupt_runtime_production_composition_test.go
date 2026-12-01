@@ -34,7 +34,7 @@ func (s *committingInterruptRuntimeSender) Interrupt(ctx context.Context, target
 	committed, err := s.bridge.CommitInputs(ctx, &bridgev1.CommitInputsRequest{
 		Scope: sessionfixture.BridgeAPIScope(
 			request.GetSessionId(), request.GetSessionThreadId(), request.GetBindingId(),
-			request.GetBindingGeneration(), request.GetTargetPodUid(),
+			request.GetBindingGeneration(), request.GetTargetRuntimeId(),
 		),
 		RuntimeInputId: request.GetRuntimeInputId(),
 		InterruptLeaseRef: &bridgev1.InterruptLeaseRef{
@@ -63,7 +63,7 @@ func TestPostgreSQLAcceptedMessageQueueResidueDoesNotFreezeInterrupt(t *testing.
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	sessionfixture.SeedRuntimePodLostStatusFence(t, admin, sessionID, bindingID, 1)
+	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 
 	client := dbconnect.NewClientForTesting(runtime)
 	eventService := sessionevent.NewService(sessionevent.NewPostgreSQLStore(client))
@@ -100,7 +100,7 @@ func TestPostgreSQLAcceptedMessageQueueResidueDoesNotFreezeInterrupt(t *testing.
 			Namespace: "tetral-agent-runtime", PodName: "runtime-pod-0", PodUID: podUID, PodIP: "10.0.0.10",
 		}})
 	}})
-	direct := jobrunner.RuntimePodDirectDeliverer{Store: deliveryStore, Sender: sender}
+	direct := jobrunner.RuntimeDirectDeliverer{Store: deliveryStore, Sender: sender}
 	if result, err := direct.DeliverRuntimeJob(context.Background(), messageJob); err != nil || result.Status != jobrunner.RuntimeDeliveryAccepted {
 		t.Fatalf("deliver accepted-residue message = %+v/%v", result, err)
 	}
@@ -142,8 +142,7 @@ func TestPostgreSQLAcceptedMessageQueueResidueDoesNotFreezeInterrupt(t *testing.
 	if active, err := acquireAndJoinJobRunnerActive(context.Background(), runner); err != nil || !active {
 		t.Fatalf("deliver interrupt ahead of accepted Queue residue = active:%t err:%v", active, err)
 	}
-	// The interrupt's commit cancelled the message the Runtime dropped, with
-	// its residual job, so nothing is left to deliver.
+
 	if active, err := acquireAndJoinJobRunnerActive(context.Background(), runner); err != nil || active {
 		t.Fatalf("Queue after the interrupt = active:%t err:%v; want nothing to deliver", active, err)
 	}
@@ -185,7 +184,7 @@ func TestPostgreSQLInterruptBarrierFollowsSessionQueueOrderAcrossThreads(t *test
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainID, childID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	sessionfixture.SeedRuntimePodLostStatusFence(t, admin, sessionID, bindingID, 1)
+	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, childID, "evt_interrupt_queue_order_child_history", 9,
 		"session.status", `{"type":"session.status"}`)
 
@@ -239,7 +238,7 @@ func TestPostgreSQLInterruptBarrierFollowsSessionQueueOrderAcrossThreads(t *test
 	}})
 	runner := &jobrunner.JobRunner{
 		Queue:     tetralqueue.NewServer(queue.NewPostgreSQLStore(client), nil),
-		Deliverer: jobrunner.RuntimePodDirectDeliverer{Store: deliveryStore, Sender: sender},
+		Deliverer: jobrunner.RuntimeDirectDeliverer{Store: deliveryStore, Sender: sender},
 		Config:    jobrunner.JobRunnerConfig{LeaseOwner: "interrupt-queue-order", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour},
 	}
 	if active, err := acquireAndJoinJobRunnerActive(context.Background(), runner); err != nil || !active {

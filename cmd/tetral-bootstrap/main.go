@@ -34,7 +34,7 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	openResult, err := dbconnect.OpenProtectedDSNFromEnv(ctx)
+	openResult, err := dbconnect.OpenDSNFromEnv(ctx)
 	if err != nil {
 		return err
 	}

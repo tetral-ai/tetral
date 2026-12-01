@@ -127,7 +127,7 @@ fn a_command_that_a_panic_ended_writes_one_defect_record_with_the_panics_file_an
         defect_records(CommandDefect {
             phase: ProcessPhase::App,
             location: Some(CodeLocation {
-                file: "crates/pod/src/main.rs".to_owned(),
+                file: "crates/server/src/main.rs".to_owned(),
                 line: 42,
             }),
         }),
@@ -142,7 +142,7 @@ fn a_command_that_a_panic_ended_writes_one_defect_record_with_the_panics_file_an
             "error.class": "defect",
             "error.code": "panic",
             "error.message_safe": "internal defect",
-            "code.file.path": "crates/pod/src/main.rs",
+            "code.file.path": "crates/server/src/main.rs",
             "code.line.number": 42,
             "log.type": "app",
             "service.name": "command-test",

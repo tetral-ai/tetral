@@ -211,11 +211,11 @@ func authUnaryInterceptor(cfg Config) grpc.UnaryServerInterceptor {
 			return nil, err
 		}
 		if err := authorizeMethod(cfg, identity, info.FullMethod); err != nil {
-			logBoundary(ctx, span, cfg.Logger, cfg.Metrics, info.FullMethod, identity.ServiceAccount.String(), status.Code(err), err, time.Since(started))
+			logBoundary(ctx, span, cfg.Logger, cfg.Metrics, info.FullMethod, string(identity.Role), status.Code(err), err, time.Since(started))
 			return nil, err
 		}
 		response, err := handler(auth.ContextWithIdentity(ctx, identity), req)
-		logBoundary(ctx, span, cfg.Logger, cfg.Metrics, info.FullMethod, identity.ServiceAccount.String(), status.Code(err), err, time.Since(started))
+		logBoundary(ctx, span, cfg.Logger, cfg.Metrics, info.FullMethod, string(identity.Role), status.Code(err), err, time.Since(started))
 		return response, err
 	}
 }
@@ -236,7 +236,7 @@ func authStreamInterceptor(cfg Config) grpc.StreamServerInterceptor {
 			return err
 		}
 		if err := authorizeMethod(cfg, identity, info.FullMethod); err != nil {
-			logBoundary(ctx, span, cfg.Logger, cfg.Metrics, info.FullMethod, identity.ServiceAccount.String(), status.Code(err), err, time.Since(started))
+			logBoundary(ctx, span, cfg.Logger, cfg.Metrics, info.FullMethod, string(identity.Role), status.Code(err), err, time.Since(started))
 			return err
 		}
 		wrapped := &identityServerStream{
@@ -245,7 +245,7 @@ func authStreamInterceptor(cfg Config) grpc.StreamServerInterceptor {
 			ctx:          auth.ContextWithIdentity(ctx, identity),
 		}
 		err = handler(srv, wrapped)
-		logBoundary(withFields(ctx, wrapped.requestFields()), span, cfg.Logger, cfg.Metrics, info.FullMethod, identity.ServiceAccount.String(), status.Code(err), err, time.Since(started))
+		logBoundary(withFields(ctx, wrapped.requestFields()), span, cfg.Logger, cfg.Metrics, info.FullMethod, string(identity.Role), status.Code(err), err, time.Since(started))
 		return err
 	}
 }
@@ -295,7 +295,7 @@ func withFields(ctx context.Context, fields []slog.Attr) context.Context {
 
 func authorizeMethod(cfg Config, identity auth.Identity, method string) error {
 	if cfg.MethodAuthorizer == nil {
-		return nil
+		return auth.PermissionDenied()
 	}
 	return cfg.MethodAuthorizer(identity, method)
 }
@@ -435,7 +435,7 @@ func logBoundary(ctx context.Context, span *workload.Span, logger *slog.Logger, 
 			slog.String("component", "internal-grpc"),
 			slog.String("grpc.method", method),
 			slog.String("grpc.code", statusName(code)),
-			slog.String("caller.service_account", caller),
+			slog.String("caller.role", caller),
 			slog.Int64("duration.ms", elapsed.Milliseconds()),
 		}
 		if code == codes.OK {

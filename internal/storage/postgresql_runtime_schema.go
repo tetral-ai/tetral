@@ -1,45 +1,38 @@
 package storage
 
-// Process custody is global workload state. These tables carry no Workspace
-// data; serving capabilities are declared separately in database/roles.json.
-const createPostgreSQLRuntimeProcessPodsTable = `CREATE TABLE runtime_process_pods (
- namespace TEXT NOT NULL CHECK (namespace <> ''),
- pod_uid TEXT NOT NULL CHECK (pod_uid <> ''),
+const createPostgreSQLRuntimeIdentitiesTable = `CREATE TABLE runtime_identities (
+ runtime_id TEXT NOT NULL CHECK (runtime_id <> ''),
  next_registration_order BIGINT NOT NULL DEFAULT 0 CHECK (next_registration_order >= 0),
  last_promoted_order BIGINT NOT NULL DEFAULT 0 CHECK (last_promoted_order >= 0 AND last_promoted_order <= next_registration_order),
- PRIMARY KEY (namespace, pod_uid)
+ PRIMARY KEY (runtime_id)
 )`
 
 const createPostgreSQLRuntimeProcessesTable = `CREATE TABLE runtime_processes (
- namespace TEXT NOT NULL,
- pod_uid TEXT NOT NULL,
+ runtime_id TEXT NOT NULL,
  runtime_process_id TEXT NOT NULL CHECK (runtime_process_id <> ''),
  registration_order BIGINT NOT NULL CHECK (registration_order > 0),
  registration_receipt TEXT NOT NULL CHECK (registration_receipt <> ''),
+ address TEXT NOT NULL CHECK (address <> ''),
+ capacity INTEGER NOT NULL CHECK (capacity > 0),
  phase TEXT NOT NULL DEFAULT 'starting' CHECK (phase IN ('starting', 'accepting', 'draining')),
  is_current BOOLEAN NOT NULL DEFAULT FALSE,
  registered_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
  retired_at TIMESTAMPTZ,
- PRIMARY KEY (namespace, pod_uid, runtime_process_id),
- UNIQUE (namespace, pod_uid, registration_order),
- FOREIGN KEY (namespace, pod_uid) REFERENCES runtime_process_pods(namespace, pod_uid),
+ PRIMARY KEY (runtime_id, runtime_process_id),
+ UNIQUE (runtime_id, registration_order),
+ FOREIGN KEY (runtime_id) REFERENCES runtime_identities(runtime_id),
  CHECK (NOT is_current OR (phase IN ('accepting', 'draining') AND retired_at IS NULL))
 )`
 
-const createPostgreSQLRuntimeProcessesCurrentIndex = `CREATE UNIQUE INDEX idx_runtime_processes_current ON runtime_processes(namespace, pod_uid) WHERE is_current`
+const createPostgreSQLRuntimeProcessesCurrentIndex = `CREATE UNIQUE INDEX idx_runtime_processes_current ON runtime_processes(runtime_id) WHERE is_current`
 
-// Liveness is separate from lifecycle so an unchanged report updates only this
-// row and never waits for the process row shared locks held by Session
-// mutations. Registration creates the row with a NULL report; every successful
-// report records database time. A retired process keeps its last report.
 const createPostgreSQLRuntimeProcessLivenessTable = `CREATE TABLE public.runtime_process_liveness (
- namespace TEXT NOT NULL,
- pod_uid TEXT NOT NULL,
+ runtime_id TEXT NOT NULL,
  runtime_process_id TEXT NOT NULL,
  reported_at TIMESTAMPTZ,
- PRIMARY KEY (namespace, pod_uid, runtime_process_id),
- FOREIGN KEY (namespace, pod_uid, runtime_process_id)
-   REFERENCES public.runtime_processes(namespace, pod_uid, runtime_process_id)
+ PRIMARY KEY (runtime_id, runtime_process_id),
+ FOREIGN KEY (runtime_id, runtime_process_id)
+   REFERENCES public.runtime_processes(runtime_id, runtime_process_id)
    ON DELETE CASCADE
 )`
 
@@ -51,15 +44,14 @@ const createPostgreSQLSessionRuntimeHandoffsTable = `CREATE TABLE session_runtim
  operation_digest TEXT NOT NULL CHECK (length(operation_digest) = 64),
  binding_id TEXT NOT NULL CHECK (binding_id <> ''),
  binding_generation BIGINT NOT NULL CHECK (binding_generation > 0),
- runtime_namespace TEXT NOT NULL,
- runtime_pod_uid TEXT NOT NULL,
+ runtime_id TEXT NOT NULL,
  runtime_process_id TEXT NOT NULL,
  committed_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY (workspace_id, session_id, handoff_id),
  UNIQUE (workspace_id, session_id, operation_id),
  UNIQUE (workspace_id, session_id, binding_id, binding_generation),
  FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
- FOREIGN KEY (runtime_namespace, runtime_pod_uid, runtime_process_id) REFERENCES runtime_processes(namespace, pod_uid, runtime_process_id)
+ FOREIGN KEY (runtime_id, runtime_process_id) REFERENCES runtime_processes(runtime_id, runtime_process_id)
 )`
 
 const createPostgreSQLSessionRuntimeHandoffThreadsTable = `CREATE TABLE session_runtime_handoff_threads (
@@ -75,39 +67,21 @@ const createPostgreSQLSessionRuntimeHandoffThreadsTable = `CREATE TABLE session_
  CHECK ((disposition = 'idle' AND queue_job_id IS NULL) OR (disposition = 'recover' AND queue_job_id IS NOT NULL AND queue_job_id <> ''))
 )`
 
-// The Runner can read lifecycle facts but cannot mutate them. PostgreSQL row
-// locks require UPDATE privilege; this lock-only definer grants no mutation.
-// Its owner is the migration role, and every object reference is qualified.
-const createPostgreSQLRuntimeProcessLockFunction = `CREATE FUNCTION public.tetral_lock_runtime_process(text, text, text)
-RETURNS SETOF public.runtime_processes
-LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
-AS $$ SELECT process.* FROM public.runtime_processes process
-      WHERE process.namespace = $1 AND process.pod_uid = $2 AND process.runtime_process_id = $3
-      FOR SHARE OF process $$`
+const createPostgreSQLRuntimeProcessBindingsFunction = `CREATE FUNCTION public.tetral_runtime_process_bindings(text, text)
+RETURNS TABLE(workspace_id text, session_id text)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
+AS $$ BEGIN
+ PERFORM pg_catalog.set_config('tetral.runtime_retirement','true',true);
+ RETURN QUERY SELECT b.workspace_id, b.session_id FROM public.session_runtime_bindings b
+  WHERE b.runtime_id = $1 AND b.runtime_process_id = $2
+  ORDER BY b.workspace_id, b.session_id;
+ PERFORM pg_catalog.set_config('tetral.runtime_retirement','',true);
+END $$`
 
-const revokePostgreSQLRuntimeProcessLockPublic = `REVOKE ALL ON FUNCTION public.tetral_lock_runtime_process(text, text, text) FROM PUBLIC`
+const createPostgreSQLRuntimeProcessBindingsPolicy = `CREATE POLICY runtime_retirement ON session_runtime_bindings FOR SELECT USING (current_setting('tetral.runtime_retirement', true) = 'true')`
 
-// Job Runner's final loss classification holds the liveness row FOR SHARE, so a
-// concurrent report either finishes before the decision or waits for it. The
-// same lock-only definer pattern grants the Runner no liveness mutation.
-const createPostgreSQLRuntimeProcessLivenessLockFunction = `CREATE FUNCTION public.tetral_lock_runtime_process_liveness(text, text, text)
-RETURNS SETOF public.runtime_process_liveness
-LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog
-AS $$ SELECT live.* FROM public.runtime_process_liveness live
-      WHERE live.namespace = $1 AND live.pod_uid = $2 AND live.runtime_process_id = $3
-      FOR SHARE OF live $$`
+const revokePostgreSQLRuntimeProcessBindingsPublic = `REVOKE ALL ON FUNCTION public.tetral_runtime_process_bindings(text, text) FROM PUBLIC`
 
-const revokePostgreSQLRuntimeProcessLivenessLockPublic = `REVOKE ALL ON FUNCTION public.tetral_lock_runtime_process_liveness(text, text, text) FROM PUBLIC`
-
-// One row per downstream tool instruction of a machine-bound call:
-// tool.execute for an admitted call, tool.stdin for a write_stdin, tool.cancel
-// for a turn-end cancel. internal/runtimecontrol owns it. message_id is the
-// Engine ID under which the instruction is issued on its connection.
-// payload_json is the instruction payload; a tool.execute keeps binding_id
-// empty until release binds and freezes it. last_write_seq numbers the
-// nonempty writes to a tool.execute's task. The request and the connection
-// are named without foreign keys: their writers lock those rows before the
-// computer, and a key-share lock taken from here would reverse that order.
 const createPostgreSQLSessionToolDispatchesTable = `CREATE TABLE session_tool_dispatches (
  workspace_id TEXT NOT NULL,
  session_id TEXT NOT NULL,
@@ -136,9 +110,6 @@ const createPostgreSQLSessionToolDispatchesTable = `CREATE TABLE session_tool_di
  CHECK(state NOT IN ('ready','reported') OR (instance_id IS NOT NULL AND connection_id IS NOT NULL AND binding_id IS NOT NULL))
 )`
 
-// session_tool_reports holds each tool report a CLI connection sent, under
-// the identity it sent it with, as stored: an image's bytes are replaced by
-// their image store reference. Its instruction's record owns it.
 const createPostgreSQLSessionToolReportsTable = `CREATE TABLE session_tool_reports (
  workspace_id TEXT NOT NULL,
  connection_id TEXT NOT NULL,

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use tetral_runtime_pod::config::{
+use tetral_runtime_server::config::{
     ConfigError, ConfigProblem, ResourceIdentity, parse_config, resource_identity,
 };
 

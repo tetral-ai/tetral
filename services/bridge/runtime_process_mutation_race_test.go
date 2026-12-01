@@ -71,15 +71,15 @@ func TestPostgreSQLRuntimeProcessServingMutationRaces(t *testing.T) {
 				if operation == "input commit" {
 					seq := sessionfixture.NextBridgeAPIEventSequenceForTest(t, admin, scope.SessionId, scope.SessionThreadId)
 					seedBridgeAPIEvent(t, admin, "default", scope.SessionId, scope.SessionThreadId, "event-race-input", seq, "user.message", `{"content":[{"type":"text","text":"input"}]}`)
-					sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", scope.SessionId, scope.SessionThreadId, "input-race", "messages", `["event-race-input"]`, "accepted", scope.Binding.BindingId, scope.Binding.TargetPodUid, seq, seq)
+					sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", scope.SessionId, scope.SessionThreadId, "input-race", "messages", `["event-race-input"]`, "accepted", scope.Binding.BindingId, scope.Binding.TargetRuntimeId, seq, seq)
 				}
 				var sequence int64
 				if err := admin.QueryRow(`SELECT sequence FROM session_messages WHERE workspace_id='default' AND session_id=$1 AND model_request_id=$2`, scope.SessionId, modelRequest).Scan(&sequence); err != nil {
 					t.Fatal(err)
 				}
 				writerTrace, promotionTrace := &bridgeExecutionQueryTracer{}, &bridgeExecutionQueryTracer{}
-				writer := processRegistryRPCWithStore(t, newAwaitNotificationTracedStore(t, runtime, writerTrace), scope.Binding.TargetPodUid, nil)
-				promoter := processRegistryRPCWithStore(t, newAwaitNotificationTracedStore(t, runtime, promotionTrace), scope.Binding.TargetPodUid, nil)
+				writer := processRegistryRPCWithStore(t, newAwaitNotificationTracedStore(t, runtime, writerTrace), scope.Binding.TargetRuntimeId, nil)
+				promoter := processRegistryRPCWithStore(t, newAwaitNotificationTracedStore(t, runtime, promotionTrace), scope.Binding.TargetRuntimeId, nil)
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				defer cancel()
 				next, err := promoter.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "replacement-serving"})
@@ -185,7 +185,7 @@ func TestPostgreSQLRuntimeProcessServingMutationRaces(t *testing.T) {
 					}
 				}
 				var current string
-				if err := admin.QueryRow(`SELECT runtime_process_id FROM runtime_processes WHERE pod_uid=$1 AND is_current`, scope.Binding.TargetPodUid).Scan(&current); err != nil || current != next.RuntimeProcessId {
+				if err := admin.QueryRow(`SELECT runtime_process_id FROM runtime_processes WHERE pod_uid=$1 AND is_current`, scope.Binding.TargetRuntimeId).Scan(&current); err != nil || current != next.RuntimeProcessId {
 					t.Fatalf("current process=%s/%v", current, err)
 				}
 				if _, err := admin.Exec(`UPDATE session_runtime_bindings SET runtime_process_id=$1,binding_id='replacement-binding',binding_generation=2 WHERE workspace_id='default' AND session_id=$2`, next.RuntimeProcessId, scope.SessionId); err != nil {
@@ -248,10 +248,10 @@ func TestPostgreSQLRuntimeUnseenRegistrationCrossesPromotion(t *testing.T) {
 			}
 			tracer := &registerBeforeLockTracer{reached: make(chan struct{}), release: make(chan struct{})}
 			pool := storagetest.OpenRuntimeRoleDBWithTracer(t, runtime, tracer)
-			_, address := processRegistryRPCWithIdentityAddress(t, NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(pool)), auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}, KubernetesPodUID: scope.Binding.TargetPodUid}, nil)
+			_, address := processRegistryRPCWithIdentityAddress(t, NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(pool)), auth.Identity{ServiceAccount: auth.ServiceAccount{Namespace: "tetral-agent-runtime", Name: "agent-runtime"}, KubernetesPodUID: scope.Binding.TargetRuntimeId}, nil)
 			proxyAddress, resumeDisconnect := holdRegistrationDisconnect(t, address)
 			defer resumeDisconnect()
-			winner := processRegistryRPC(t, dbconnect.NewClientForTesting(runtime), scope.Binding.TargetPodUid)
+			winner := processRegistryRPC(t, dbconnect.NewClientForTesting(runtime), scope.Binding.TargetRuntimeId)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			next, err := winner.RegisterRuntimeProcess(ctx, &bridgev1.RegisterRuntimeProcessRequest{RuntimeProcessId: "live-register-winner"})
@@ -335,7 +335,7 @@ func TestPostgreSQLRuntimeUnseenRegistrationCrossesPromotion(t *testing.T) {
 			}
 			var current string
 			var lateCurrent bool
-			if err := admin.QueryRow(`SELECT runtime_process_id FROM runtime_processes WHERE pod_uid=$1 AND is_current`, scope.Binding.TargetPodUid).Scan(&current); err != nil || current != next.RuntimeProcessId {
+			if err := admin.QueryRow(`SELECT runtime_process_id FROM runtime_processes WHERE pod_uid=$1 AND is_current`, scope.Binding.TargetRuntimeId).Scan(&current); err != nil || current != next.RuntimeProcessId {
 				t.Fatalf("unconfirmed higher candidate displaced/blocked live winner:%s/%v", current, err)
 			}
 			if err := admin.QueryRow(`SELECT is_current FROM runtime_processes WHERE runtime_process_id=$1`, "unseen-delayed-boot").Scan(&lateCurrent); err != nil || lateCurrent {

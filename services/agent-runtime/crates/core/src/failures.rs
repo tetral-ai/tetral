@@ -203,16 +203,4 @@ impl RuntimeFailure {
             _ => None,
         }
     }
-
-    pub fn cause(&self) -> Option<&Cause> {
-        match self {
-            RuntimeFailure::RoutingProxyNotReady(cause)
-            | RuntimeFailure::OutboundTokenUnreadable(cause)
-            | RuntimeFailure::TokenReviewUnavailable(cause) => Some(cause),
-            RuntimeFailure::BridgeCall(_)
-            | RuntimeFailure::MalformedBridgeAnswer
-            | RuntimeFailure::CustodyLost
-            | RuntimeFailure::ConfigInvalid(_) => None,
-        }
-    }
 }

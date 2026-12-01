@@ -162,7 +162,7 @@ func TestJobRunnerBindingDiscoveryFunctionBoundary(t *testing.T) {
 	})
 
 	t.Run("SearchPathShadowing", func(t *testing.T) {
-		//nolint:gosec // G202: only the quoted installer-owned role identifier is concatenated.
+		//nolint:gosec
 		if _, err := admin.Exec(`CREATE SCHEMA runner_shadow;
 			CREATE VIEW runner_shadow.session_runtime_bindings AS
 			  SELECT 'ws_shadow'::text workspace_id, 'sesn_shadow'::text session_id;
@@ -196,7 +196,7 @@ func TestJobRunnerBindingDiscoveryFunctionBoundary(t *testing.T) {
 			if !ownerMatches || !definer || !fixedPath || publicExecute {
 				t.Fatalf("%s owner=table owner %t definer %t fixed path %t public %t", function, ownerMatches, definer, fixedPath, publicExecute)
 			}
-			//nolint:gosec // G202: only the quoted installer-owned role identifier is concatenated.
+			//nolint:gosec
 			if _, err := admin.Exec(`ALTER FUNCTION ` + function + ` OWNER TO ` + pgx.Identifier{runnerRole}.Sanitize()); err != nil {
 				t.Fatal(err)
 			}
@@ -404,7 +404,7 @@ func seedDiscoveryAcceptedInbox(t *testing.T, admin *sql.DB, sessionID string, p
 	}
 	if _, err := admin.Exec(`INSERT INTO session_runtime_inbox (
 		workspace_id, session_id, session_thread_id, runtime_input_id, input_kind, event_ids_json,
-		sequence_from, sequence_to, status, binding_id, binding_generation, target_pod_uid, created_at, updated_at
+		sequence_from, sequence_to, status, binding_id, binding_generation, target_runtime_id, created_at, updated_at
 	) SELECT b.workspace_id, b.session_id, 'thrd_' || b.session_id, 'rin_' || b.session_id, 'messages', '[]',
 	         1, 1, 'accepted', b.binding_id, b.binding_generation, $2, clock_timestamp(), clock_timestamp()
 	    FROM session_runtime_bindings b WHERE b.session_id = $1`, sessionID, podUID); err != nil {

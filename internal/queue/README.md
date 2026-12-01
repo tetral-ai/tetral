@@ -56,3 +56,8 @@ each partition's last admission sequence, which orders the jobs admitted to it.
 - A notification is only a hint: a consumer catches up after the first `LISTEN`
   and after every reconnect (`RunListener`; `RunChannelsListener` for several
   channels on one connection, delivered in commit order).
+  Its payload is the consumer class alone, never work content; the Job
+  Runner's class keeps its established wire value `bridge`. A `WakeSignal`
+  snapshot taken before a poll is woken by a notification that arrives between
+  the poll and the wait. A dropped connection is logged only as a
+  `NotificationListenerFailure` category, never its raw cause.

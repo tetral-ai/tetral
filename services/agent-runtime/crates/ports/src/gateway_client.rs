@@ -10,13 +10,12 @@ use tonic::client::Grpc;
 use tonic::transport::Channel;
 use tonic_prost::ProstCodec;
 
-use crate::bridge_calls::bearer;
+use crate::bridge_calls::caller;
 use crate::transport::gateway_message_bounds;
 
 const STREAM_PROVIDER_REQUEST: &str =
     "/tetral.provider_gateway.v1.ProviderGatewayService/StreamProviderRequest";
 const TRACEPARENT: &str = "traceparent";
-const AUTHORIZATION: &str = "authorization";
 
 #[derive(Clone)]
 pub struct GrpcGatewayClient<T: TokenPort> {
@@ -64,16 +63,9 @@ impl<T: TokenPort> GatewayClient for GrpcGatewayClient<T> {
             return Err(GatewayClientError::Protocol(GrpcCode::ResourceExhausted));
         }
         let traceparent = current_traceparent().map(|traceparent| traceparent.to_string());
-        let token = self
-            .tokens
-            .outbound_token()
-            .await
-            .map_err(|_| GatewayClientError::Stream(GrpcCode::Unauthenticated))?;
         let mut outgoing = tonic::Request::new(request);
-        outgoing.metadata_mut().insert(
-            AUTHORIZATION,
-            bearer(&token.0).map_err(|_| GatewayClientError::Stream(GrpcCode::Unauthenticated))?,
-        );
+        caller(&self.tokens, &mut outgoing)
+            .map_err(|_| GatewayClientError::Stream(GrpcCode::Unauthenticated))?;
         if let Some(value) = traceparent.and_then(|value| value.parse().ok()) {
             outgoing.metadata_mut().insert(TRACEPARENT, value);
         }

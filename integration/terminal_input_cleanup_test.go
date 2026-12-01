@@ -57,7 +57,7 @@ func TestTerminalInputSettlementRestoresIdleCleanup(t *testing.T) {
 			if outcome == "idle interrupt" || cancelMessage {
 				bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "bridge", nil)))
 				bridgeStore.RuntimeBindingTokenHMACKey = []byte("idle-interrupt-cleanup-signing-key")
-				f.runner.Deliverer = jobrunner.RuntimePodDirectDeliverer{Store: f.store, Sender: &committingInterruptRuntimeSender{recordingRuntimeCommandSender: f.sender, bridge: bridgeStore}}
+				f.runner.Deliverer = jobrunner.RuntimeDirectDeliverer{Store: f.store, Sender: &committingInterruptRuntimeSender{recordingRuntimeCommandSender: f.sender, bridge: bridgeStore}}
 				f.deliverAll()
 			} else if fresh {
 				f.exec(`UPDATE queue_jobs SET max_attempts=1 WHERE workspace_id='default' AND payload_json::jsonb->>'session_id'=$1 AND kind='runtime_input'`, f.sessionID)
@@ -217,7 +217,7 @@ func TestIdleCleanupSchedulingPreservesExistingOwnership(t *testing.T) {
 func seedAcceptedCleanupMail(f *inputRedeliveryFixture, consumed bool) {
 	f.t.Helper()
 	f.exec(`INSERT INTO session_runtime_inbox
-		(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,status,binding_id,binding_generation,target_pod_uid,
+		(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,status,binding_id,binding_generation,target_runtime_id,
 		 mail_delivery_id,mail_source_thread_id,mail_cause,created_at,updated_at,committed_at)
 		SELECT 'default',$1,$2,'agent_mail:previous','agent_mail','[]','accepted',binding_id,binding_generation,agent_runtime_pod_uid,
 		'mail_previous',$2,'send_message',clock_timestamp(),clock_timestamp(),
@@ -279,7 +279,7 @@ func TestInterruptCancellationProcessesOnlySelectedEvents(t *testing.T) {
 			bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "bridge", nil)))
 			bridgeStore.RuntimeBindingTokenHMACKey = []byte("interrupt-events-signing-key")
 			sender := &committingInterruptRuntimeSender{recordingRuntimeCommandSender: f.sender, bridge: bridgeStore}
-			direct := jobrunner.RuntimePodDirectDeliverer{Store: f.store, Sender: sender}
+			direct := jobrunner.RuntimeDirectDeliverer{Store: f.store, Sender: sender}
 			for attempt := 0; attempt < 2; attempt++ {
 				result, found, err := f.store.ReplayRuntimeDeliveryFinalization(f.ctx, job)
 				if err != nil {

@@ -31,7 +31,7 @@ func TestPostgreSQLRuntimePromotedReplacementRetainsLossAuthority(t *testing.T) 
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", "replacement-session", "replacement-thread")
 			seedBridgeAPIRuntimeBinding(t, admin, "default", "replacement-session", "replacement-binding", 1, "replacement-pod")
-			sessionfixture.SeedRuntimePodLostStatusFence(t, admin, "replacement-session", "replacement-binding", 1)
+			sessionfixture.SeedLostRuntimeStatusFence(t, admin, "replacement-session", "replacement-binding", 1)
 			seedBridgeAPIEvent(t, admin, "default", "replacement-session", "replacement-thread", "replacement-event", 1, "user.message", `{"type":"user.message"}`)
 			sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", "replacement-session", "replacement-thread", "replacement-input", "messages", `["replacement-event"]`, "accepted", "replacement-binding", "replacement-pod", 1, 1)
 			request, err := runtimecontrol.RuntimeInputEnqueueRequest("default", "replacement-session", runtimecontrol.AcceptedRuntimeInput{

@@ -13,7 +13,7 @@ import type { GatewayAuthenticator } from "../../src/service.js";
 import type { ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ResolvedProviderCredential } from "../../src/providers/credentials.js";
 
-const RuntimePodUid = "pod_uid_leak_guard";
+const RuntimeId = "pod_uid_leak_guard";
 const OpenAIFixtureUrl = new URL("../golden/fixtures/openai-gpt-5.5-responses-live-2026-07-06.sse", import.meta.url);
 const FixturesDir = new URL("../golden/fixtures/", import.meta.url);
 
@@ -68,7 +68,7 @@ function okAuthenticator(): GatewayAuthenticator {
   return {
     authenticate: async () => ({
       ok: true,
-      serviceAccount: { namespace: "tetral-system", name: "bridge", podUid: RuntimePodUid },
+      serviceAccount: { namespace: "tetral-system", name: "bridge", podUid: RuntimeId },
     }),
   };
 }

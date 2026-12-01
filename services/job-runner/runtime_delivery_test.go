@@ -107,7 +107,7 @@ func assertRuntimeCommandDataPayloadFits(t *testing.T, payload string) {
 	}
 }
 
-func TestRuntimePodDirectDelivererSendsPreparedRuntimeCommand(t *testing.T) {
+func TestRuntimeDirectDelivererSendsPreparedRuntimeCommand(t *testing.T) {
 	request := &agentruntimev1.AcceptInputRequest{
 		WorkspaceId:    "ws_bridge",
 		SessionId:      "sesn_1",
@@ -120,7 +120,7 @@ func TestRuntimePodDirectDelivererSendsPreparedRuntimeCommand(t *testing.T) {
 	}}
 	sender := &recordingRuntimeCommandSender{result: RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}}
 
-	result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
+	result, err := (RuntimeDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
 	if err != nil {
 		t.Fatalf("DeliverRuntimeJob: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestRuntimeDeliveryMapsThreadBarrierStaleWithoutRetryOrAcceptance(t *testin
 	}
 }
 
-func TestRuntimePodDirectDelivererSendsFirstInterruptOnce(t *testing.T) {
+func TestRuntimeDirectDelivererSendsFirstInterruptOnce(t *testing.T) {
 	request := &agentruntimev1.InterruptRequest{
 		WorkspaceId: "ws_bridge", SessionId: "sesn_1", SessionThreadId: "thr_1",
 		RuntimeInputId: "rin_interrupt_1", InterruptLeaseRef: testRuntimeInterruptLeaseRef("rin_interrupt_1"),
@@ -170,7 +170,7 @@ func TestRuntimePodDirectDelivererSendsFirstInterruptOnce(t *testing.T) {
 	job.RuntimeInputID = request.GetRuntimeInputId()
 	job.InputKind = "interrupt_control"
 
-	result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), job)
+	result, err := (RuntimeDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), job)
 	if err != nil || result.Status != RuntimeDeliveryAccepted {
 		t.Fatalf("DeliverRuntimeJob first interrupt = %#v/%v; want accepted", result, err)
 	}
@@ -185,7 +185,7 @@ func TestRuntimePodDirectDelivererSendsFirstInterruptOnce(t *testing.T) {
 	}
 }
 
-func TestRuntimePodDirectDelivererRevalidatesInterruptLeaseAfterPreparation(t *testing.T) {
+func TestRuntimeDirectDelivererRevalidatesInterruptLeaseAfterPreparation(t *testing.T) {
 	request := &agentruntimev1.InterruptRequest{
 		WorkspaceId: "ws_bridge", SessionId: "sesn_1", SessionThreadId: "thr_1",
 		RuntimeInputId: "rin_interrupt_lost_after_prepare", InterruptLeaseRef: testRuntimeInterruptLeaseRef("rin_interrupt_lost_after_prepare"),
@@ -202,7 +202,7 @@ func TestRuntimePodDirectDelivererRevalidatesInterruptLeaseAfterPreparation(t *t
 	job.RuntimeInputID = request.GetRuntimeInputId()
 	job.InputKind = "interrupt_control"
 
-	result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), job)
+	result, err := (RuntimeDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), job)
 	if err != nil {
 		t.Fatalf("DeliverRuntimeJob after authority loss: %v", err)
 	}
@@ -215,7 +215,7 @@ func TestRuntimePodDirectDelivererRevalidatesInterruptLeaseAfterPreparation(t *t
 	}
 }
 
-func TestRuntimePodDirectDelivererDoesNotSettleInterruptOnRuntimeAcceptanceAlone(t *testing.T) {
+func TestRuntimeDirectDelivererDoesNotSettleInterruptOnRuntimeAcceptanceAlone(t *testing.T) {
 	request := &agentruntimev1.InterruptRequest{
 		WorkspaceId: "ws_bridge", SessionId: "sesn_1", SessionThreadId: "thr_1",
 		RuntimeInputId: "rin_interrupt_pending", InterruptLeaseRef: testRuntimeInterruptLeaseRef("rin_interrupt_pending"),
@@ -229,7 +229,7 @@ func TestRuntimePodDirectDelivererDoesNotSettleInterruptOnRuntimeAcceptanceAlone
 	job.RuntimeInputID = request.GetRuntimeInputId()
 	job.InputKind = "interrupt_control"
 
-	result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), job)
+	result, err := (RuntimeDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), job)
 	if err != nil {
 		t.Fatalf("DeliverRuntimeJob: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestRuntimePodDirectDelivererDoesNotSettleInterruptOnRuntimeAcceptanceAlone
 	}
 }
 
-func TestRuntimePodDirectDelivererStaleAcceptedSkipsRuntimeCommand(t *testing.T) {
+func TestRuntimeDirectDelivererStaleAcceptedSkipsRuntimeCommand(t *testing.T) {
 	store := &recordingRuntimeDeliveryStore{plan: RuntimeCommandPlan{
 		StaleAccepted: true,
 		Target:        RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090},
@@ -253,7 +253,7 @@ func TestRuntimePodDirectDelivererStaleAcceptedSkipsRuntimeCommand(t *testing.T)
 	job := runtimeInputRuntimeJob()
 	job.InputKind = "interrupt_control"
 
-	result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), job)
+	result, err := (RuntimeDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), job)
 	if err != nil {
 		t.Fatalf("DeliverRuntimeJob: %v", err)
 	}
@@ -265,7 +265,7 @@ func TestRuntimePodDirectDelivererStaleAcceptedSkipsRuntimeCommand(t *testing.T)
 	}
 }
 
-func TestRuntimePodDirectDelivererRejectsWhenAcceptedMarkerFails(t *testing.T) {
+func TestRuntimeDirectDelivererRejectsWhenAcceptedMarkerFails(t *testing.T) {
 	store := &recordingRuntimeDeliveryStore{
 		plan: RuntimeCommandPlan{
 			Target: RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090, PodName: "runtime-a", PodUID: "uid-a", Namespace: "tetral-agent-runtime"},
@@ -280,7 +280,7 @@ func TestRuntimePodDirectDelivererRejectsWhenAcceptedMarkerFails(t *testing.T) {
 	}
 	sender := &recordingRuntimeCommandSender{result: RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}}
 
-	result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
+	result, err := (RuntimeDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
 	if err != nil {
 		t.Fatalf("DeliverRuntimeJob: %v", err)
 	}
@@ -289,7 +289,7 @@ func TestRuntimePodDirectDelivererRejectsWhenAcceptedMarkerFails(t *testing.T) {
 	}
 }
 
-func TestRuntimePodDirectDelivererRecordsNonRetryableRejectedRuntimeInput(t *testing.T) {
+func TestRuntimeDirectDelivererRecordsNonRetryableRejectedRuntimeInput(t *testing.T) {
 	store := &recordingRuntimeDeliveryStore{plan: RuntimeCommandPlan{
 		Target: RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090, PodName: "runtime-a", PodUID: "uid-a", Namespace: "tetral-agent-runtime"},
 		AcceptInput: &agentruntimev1.AcceptInputRequest{
@@ -301,7 +301,7 @@ func TestRuntimePodDirectDelivererRecordsNonRetryableRejectedRuntimeInput(t *tes
 	}}
 	sender := &recordingRuntimeCommandSender{result: RuntimeDeliveryResult{Status: RuntimeDeliveryRejected, ErrorKind: "identity_conflict"}}
 
-	result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
+	result, err := (RuntimeDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
 	if err != nil {
 		t.Fatalf("DeliverRuntimeJob: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestRuntimePodDirectDelivererRecordsNonRetryableRejectedRuntimeInput(t *tes
 	}
 }
 
-func TestRuntimePodDirectDelivererRedeliversBoundedRejectionToTheLoop(t *testing.T) {
+func TestRuntimeDirectDelivererRedeliversBoundedRejectionToTheLoop(t *testing.T) {
 	originalRequest := &agentruntimev1.AcceptInputRequest{
 		WorkspaceId:    "ws_bridge",
 		SessionId:      "sesn_1",
@@ -346,7 +346,7 @@ func TestRuntimePodDirectDelivererRedeliversBoundedRejectionToTheLoop(t *testing
 		{Status: RuntimeDeliveryAccepted},
 	}}
 
-	result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
+	result, err := (RuntimeDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
 	if err != nil {
 		t.Fatalf("DeliverRuntimeJob: %v", err)
 	}
@@ -363,13 +363,13 @@ func TestRuntimePodDirectDelivererRedeliversBoundedRejectionToTheLoop(t *testing
 	}
 }
 
-func TestRuntimePodDirectDelivererFinalizesCleanupWhenTargetIsProvenGone(t *testing.T) {
+func TestRuntimeDirectDelivererFinalizesCleanupWhenTargetIsProvenGone(t *testing.T) {
 	store := &recordingRuntimeDeliveryStore{
 		plan:          RuntimeCommandPlan{CleanupTargetGone: true},
 		cleanupResult: RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted},
 	}
 
-	result, err := (RuntimePodDirectDeliverer{Store: store}).DeliverRuntimeJob(context.Background(), cleanupRuntimeJob())
+	result, err := (RuntimeDirectDeliverer{Store: store}).DeliverRuntimeJob(context.Background(), cleanupRuntimeJob())
 	if err != nil {
 		t.Fatalf("DeliverRuntimeJob cleanup gone: %v", err)
 	}
@@ -381,7 +381,7 @@ func TestRuntimePodDirectDelivererFinalizesCleanupWhenTargetIsProvenGone(t *test
 	}
 }
 
-func TestRuntimePodDirectDelivererSendsTaskNotificationRuntimeCommand(t *testing.T) {
+func TestRuntimeDirectDelivererSendsTaskNotificationRuntimeCommand(t *testing.T) {
 	prepared := &agentruntimev1.AcceptTaskNotificationRequest{
 		WorkspaceId:      "ws_bridge",
 		SessionId:        "sesn_1",
@@ -403,7 +403,7 @@ func TestRuntimePodDirectDelivererSendsTaskNotificationRuntimeCommand(t *testing
 	job.SequenceFrom = 0
 	job.SequenceTo = 0
 
-	result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), job)
+	result, err := (RuntimeDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), job)
 	if err != nil {
 		t.Fatalf("DeliverRuntimeJob task notification: %v", err)
 	}
@@ -418,7 +418,7 @@ func TestRuntimePodDirectDelivererSendsTaskNotificationRuntimeCommand(t *testing
 	}
 }
 
-func TestRuntimePodDirectDelivererMapsPrepareFailuresWithoutAck(t *testing.T) {
+func TestRuntimeDirectDelivererMapsPrepareFailuresWithoutAck(t *testing.T) {
 	store := &recordingRuntimeDeliveryStore{err: runtimecontrol.PreparationError{
 		Kind:      "runtime_binding_unavailable",
 		Message:   "runtime binding is unavailable",
@@ -426,7 +426,7 @@ func TestRuntimePodDirectDelivererMapsPrepareFailuresWithoutAck(t *testing.T) {
 	}}
 	sender := &recordingRuntimeCommandSender{}
 
-	result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
+	result, err := (RuntimeDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
 	if err != nil {
 		t.Fatalf("DeliverRuntimeJob: %v", err)
 	}
@@ -438,7 +438,7 @@ func TestRuntimePodDirectDelivererMapsPrepareFailuresWithoutAck(t *testing.T) {
 	}
 }
 
-func TestRuntimePodDirectDelivererPropagatesTransportUncertainty(t *testing.T) {
+func TestRuntimeDirectDelivererPropagatesTransportUncertainty(t *testing.T) {
 	store := &recordingRuntimeDeliveryStore{plan: RuntimeCommandPlan{
 		Target:      RuntimePodTarget{PodIP: "10.0.0.1", Port: 9090},
 		AcceptInput: &agentruntimev1.AcceptInputRequest{},
@@ -446,13 +446,13 @@ func TestRuntimePodDirectDelivererPropagatesTransportUncertainty(t *testing.T) {
 	senderErr := errors.New("connection refused")
 	sender := &recordingRuntimeCommandSender{err: senderErr}
 
-	_, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
+	_, err := (RuntimeDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
 	if !errors.Is(err, senderErr) {
 		t.Fatalf("DeliverRuntimeJob error = %v; want transport uncertainty", err)
 	}
 }
 
-func TestRuntimePodDirectDelivererClassifiesRuntimeTransportErrors(t *testing.T) {
+func TestRuntimeDirectDelivererClassifiesRuntimeTransportErrors(t *testing.T) {
 	tests := []struct {
 		name          string
 		err           error
@@ -499,7 +499,7 @@ func TestRuntimePodDirectDelivererClassifiesRuntimeTransportErrors(t *testing.T)
 			}}
 			sender := &recordingRuntimeCommandSender{err: test.err}
 
-			result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
+			result, err := (RuntimeDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
 			if test.wantErr {
 				if !errors.Is(err, test.err) {
 					t.Fatalf("DeliverRuntimeJob error = %v; want original uncertainty %v", err, test.err)
@@ -519,7 +519,7 @@ func TestRuntimePodDirectDelivererClassifiesRuntimeTransportErrors(t *testing.T)
 	}
 }
 
-func TestRuntimePodDirectDelivererDeadLettersOversizedCommandBeforeTransport(t *testing.T) {
+func TestRuntimeDirectDelivererDeadLettersOversizedCommandBeforeTransport(t *testing.T) {
 	tokenSource := &countingRuntimeCommandTokenSource{}
 	request := &agentruntimev1.AcceptInputRequest{
 		WorkspaceId:    "ws_bridge",
@@ -532,9 +532,9 @@ func TestRuntimePodDirectDelivererDeadLettersOversizedCommandBeforeTransport(t *
 		AcceptInput: request,
 	}}
 
-	result, err := (RuntimePodDirectDeliverer{
+	result, err := (RuntimeDirectDeliverer{
 		Store:  store,
-		Sender: NewRuntimePodCommandClient(tokenSource),
+		Sender: NewRuntimeCommandClient(tokenSource),
 	}).DeliverRuntimeJob(context.Background(), runtimeInputRuntimeJob())
 	if err != nil {
 		t.Fatalf("DeliverRuntimeJob oversized command: %v", err)

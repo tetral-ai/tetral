@@ -246,7 +246,7 @@ pending or leased config boundary, and it does not release ordinary input past
 that boundary. The concrete carriers are `queue.EnqueueRequest`,
 `queue.PostgreSQLQueueStore.LeaseJobRunnerJobs`, `AppendClientEvents`,
 `runtimecontrol.ThreadInterruptBarrier`, and Job Runner's
-`RuntimePodDirectDeliverer` (`services/job-runner`).
+`RuntimeDirectDeliverer` (`services/job-runner`).
 
 ### The Bridge API RPC surface
 

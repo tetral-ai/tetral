@@ -12,16 +12,16 @@ use tetral_runtime_core::answers::TokenReviewAnswer;
 use tetral_runtime_core::bridge_methods::WriteEvent;
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ports::BridgeCalls;
-use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_client::AgentRuntimePodServiceClient;
-use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
+use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_client::AgentRuntimeServiceClient;
+use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Scope, now, race, within};
-use tetral_runtime_pod::SERVICE;
-use tetral_runtime_pod::config::{ServiceAccount, bridge_method_policies};
-use tetral_runtime_pod::grpc_server::{RequestScope, pod_grpc, pod_handlers, serve_pod_grpc};
 use tetral_runtime_ports::bridge_calls::GrpcBridgeCalls;
 use tetral_runtime_ports::transport::internal_channel;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
+use tetral_runtime_server::SERVICE;
+use tetral_runtime_server::config::{ServiceAccount, bridge_method_policies};
+use tetral_runtime_server::grpc_server::{RequestScope, pod_grpc, pod_handlers, serve_pod_grpc};
 use tetral_runtime_testkit::fake_tokens::FixedTokens;
 use tetral_runtime_testkit::held_server::HeldGrpcServer;
 use tetral_runtime_testkit::pod_harness::{
@@ -36,7 +36,7 @@ use tonic::{Code, Status};
 
 const JOB_RUNNER: &str = "system:serviceaccount:tetral-system:job-runner";
 const AUDIENCE: &str = "tetral-internal-grpc";
-const POD_SERVICE: &str = "/tetral.agent_runtime.v1.AgentRuntimePodService/";
+const POD_SERVICE: &str = "/tetral.agent_runtime.v1.AgentRuntimeService/";
 const SENT_TRACE: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
 const SENT_TRACEPARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
 const PANIC_MARKER: &str = "the test's handler panics";
@@ -90,8 +90,8 @@ where
     address
 }
 
-async fn client(address: SocketAddr) -> AgentRuntimePodServiceClient<tonic::transport::Channel> {
-    AgentRuntimePodServiceClient::connect(format!("http://{address}"))
+async fn client(address: SocketAddr) -> AgentRuntimeServiceClient<tonic::transport::Channel> {
+    AgentRuntimeServiceClient::connect(format!("http://{address}"))
         .await
         .expect("the test client connects")
 }
@@ -138,7 +138,7 @@ impl Ran {
 macro_rules! recording_handlers {
     ($name:ident, $( $method:ident : $request:ident => $response:ident ),* $(,)?) => {
         #[tonic::async_trait]
-        impl AgentRuntimePodService for $name {
+        impl AgentRuntimeService for $name {
             $(
                 async fn $method(
                     &self,
@@ -183,7 +183,7 @@ recording_handlers!(
 );
 
 async fn each_method(
-    client: &mut AgentRuntimePodServiceClient<tonic::transport::Channel>,
+    client: &mut AgentRuntimeServiceClient<tonic::transport::Channel>,
     tokens: &[&str],
 ) -> Vec<(&'static str, Result<(), (Code, String)>)> {
     fn end<T>(answer: Result<tonic::Response<T>, Status>) -> Result<(), (Code, String)> {
@@ -267,7 +267,7 @@ async fn unlisted_method(address: SocketAddr, token: &str) -> Result<(), (Code, 
     let mut grpc = tonic::client::Grpc::new(channel);
     grpc.ready().await.expect("the channel is ready");
     let path = http::uri::PathAndQuery::from_static(
-        "/tetral.agent_runtime.v1.AgentRuntimePodService/ResolveCustomToolResult",
+        "/tetral.agent_runtime.v1.AgentRuntimeService/ResolveCustomToolResult",
     );
     grpc.unary::<pod::CleanupSessionRequest, pod::CleanupSessionResponse, _>(
         bearer(pod::CleanupSessionRequest::default(), &[token]),
@@ -401,7 +401,7 @@ fn only_job_runners_service_account_reaches_a_handler_and_a_failed_review_keeps_
                     "operation": "internal.grpc.request",
                     "event.kind": "grpc_request",
                     "component": "internal-grpc",
-                    "grpc.method": "/tetral.agent_runtime.v1.AgentRuntimePodService/CleanupSession",
+                    "grpc.method": "/tetral.agent_runtime.v1.AgentRuntimeService/CleanupSession",
                     "grpc.code": "Unauthenticated",
                     "caller.service_account": "",
                     "duration.ms": true,

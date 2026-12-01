@@ -10,11 +10,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
-// RunJobRunnerLoop runs the acquisition coordinator and, when configured, the
-// independent Pod-loss repair owner until ctx ends. Cancelling ctx closes
-// acquisition and stops repair; active jobs then drain within
-// Config.DrainTimeout before their work context is cancelled, and both owners
-// are joined before this returns.
 func RunJobRunnerLoop(ctx context.Context, runner *JobRunner, logger *slog.Logger, wake *queue.WakeSignal) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -30,10 +25,10 @@ func RunJobRunnerLoop(ctx context.Context, runner *JobRunner, logger *slog.Logge
 		owned.Logger = logger
 	}
 	repairDone := make(chan struct{})
-	if owned.Repair != nil {
+	if owned.Observer != nil {
 		go func() {
 			defer close(repairDone)
-			owned.Repair.Run(ctx)
+			owned.Observer.Run(ctx)
 		}()
 	} else {
 		close(repairDone)
@@ -73,8 +68,7 @@ func RunJobRunnerLoop(ctx context.Context, runner *JobRunner, logger *slog.Logge
 	case err := <-done:
 		return err
 	case <-joinTimer.C:
-		// Resource closure must still follow the actual join. A misbehaving owned
-		// dependency is a failed termination bound, never permission to close its DB.
+
 		if logger != nil {
 			workload.WriteFailure(context.Background(), logger, "job_runner.shutdown.join_timeout", "operation_failed", workload.CauseOf(errJoinBudgetExceeded), slog.String("component", ServiceNameJobRunner))
 		}
@@ -83,11 +77,6 @@ func RunJobRunnerLoop(ctx context.Context, runner *JobRunner, logger *slog.Logge
 	}
 }
 
-// runJobRunnerLoop acquires work whenever a slot is free and nothing is in
-// flight. A response with jobs is followed at once by a request for the
-// remaining free slots; an empty response waits for Queue's retry hint, a
-// committed-work wake or a slot completion; a failed request waits the capped
-// backoff. After acquisition closes it joins every dispatched job.
 func runJobRunnerLoop(ctx context.Context, runner *JobRunner, logger *slog.Logger) error {
 	cfg := runner.effectiveConfig()
 	slots := runner.jobSlots(cfg.MaxJobs)
@@ -98,7 +87,7 @@ func runJobRunnerLoop(ctx context.Context, runner *JobRunner, logger *slog.Logge
 			break
 		}
 		if free == 0 {
-			// No acquisition while full: only a completion or closure proceeds.
+
 			if !runner.waitForAcquisition(ctx, slots, 0, queue.WakeSnapshot{}) {
 				break
 			}
@@ -129,8 +118,7 @@ func runJobRunnerLoop(ctx context.Context, runner *JobRunner, logger *slog.Logge
 			break
 		}
 	}
-	// Drain joins every dispatched job even after the drain deadline cancelled
-	// its work context; each failed job was already logged by its slot.
+
 	_ = runner.JoinDispatched(context.WithoutCancel(ctx))
 	return nil
 }

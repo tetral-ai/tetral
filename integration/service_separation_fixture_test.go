@@ -114,7 +114,7 @@ func (f *separatedOwners) declare(t *testing.T) *bridgev1.RuntimeScope {
 	for _, request := range sender.requests {
 		if accepted, ok := request.(*agentruntimev1.AcceptInputRequest); ok && accepted.GetRuntimeInputId() == job.RuntimeInputID {
 			return &bridgev1.RuntimeScope{WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: f.threadID, Binding: &bridgev1.RuntimeBindingRef{
-				BindingId: accepted.GetBindingId(), BindingGeneration: accepted.GetBindingGeneration(), TargetPodUid: accepted.GetTargetPodUid(), RuntimeProcessId: accepted.GetRuntimeProcessId()}}
+				BindingId: accepted.GetBindingId(), BindingGeneration: accepted.GetBindingGeneration(), TargetRuntimeId: accepted.GetTargetRuntimeId(), RuntimeProcessId: accepted.GetRuntimeProcessId()}}
 		}
 	}
 	t.Fatalf("Runner requests = %#v; want the input %s accepted", sender.requests, job.RuntimeInputID)
@@ -131,7 +131,7 @@ func (f *separatedOwners) cold(t *testing.T, scope *bridgev1.RuntimeScope) *brid
 }
 
 func (f *separatedOwners) worker(sender jobrunner.RuntimeCommandSender) *jobrunner.JobRunner {
-	return &jobrunner.JobRunner{Queue: tetralqueue.NewServer(f.queue, nil), Deliverer: jobrunner.RuntimePodDirectDeliverer{Store: f.runner, Sender: sender}, Config: jobrunner.JobRunnerConfig{LeaseOwner: "separated-owners", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
+	return &jobrunner.JobRunner{Queue: tetralqueue.NewServer(f.queue, nil), Deliverer: jobrunner.RuntimeDirectDeliverer{Store: f.runner, Sender: sender}, Config: jobrunner.JobRunnerConfig{LeaseOwner: "separated-owners", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 }
 
 func separatedEqual(t *testing.T, got, want any) {

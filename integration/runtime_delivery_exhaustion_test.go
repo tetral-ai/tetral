@@ -159,7 +159,7 @@ func TestPostgreSQLCompletionMailProducerAndJobRunnerTerminalizeQueuedInbox(t *t
 	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 	runner := &jobrunner.JobRunner{
 		Queue:     tetralqueue.NewServer(queueStore, nil),
-		Deliverer: manifestCompositionDeliverer{direct: jobrunner.RuntimePodDirectDeliverer{Store: deliveryStore, Sender: sender}},
+		Deliverer: manifestCompositionDeliverer{direct: jobrunner.RuntimeDirectDeliverer{Store: deliveryStore, Sender: sender}},
 		Config:    jobrunner.JobRunnerConfig{MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour},
 	}
 	if err := acquireAndJoinJobRunner(context.Background(), runner); err != nil {
@@ -215,7 +215,7 @@ func retryableExhaustionResultForBinding(bindingID string, bindingGeneration int
 	result := retryableExhaustionResult()
 	result.AttemptedBindingID = bindingID
 	result.AttemptedBindingGeneration = bindingGeneration
-	result.AttemptedTargetPodUID = podUID
+	result.AttemptedTargetRuntimeID = podUID
 	result.AttemptedRuntimeProcessID = "process_" + podUID
 	return result
 }

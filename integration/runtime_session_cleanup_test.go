@@ -50,7 +50,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionKeepsResolvingConfirmationA
 
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
-	job := jobrunner.RuntimeJob{ //nolint:gosec // Test lease token fixture, not a secret.
+	job := jobrunner.RuntimeJob{ //nolint:gosec
 		JobID:          "qjob_cleanup_bridge_confirm",
 		LeaseToken:     "lease_cleanup_bridge_confirm",
 		Kind:           queue.KindCleanupSession,
@@ -144,7 +144,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionClaimsOverAMessageEventWith
 
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
-	plan, err := store.PrepareRuntimeCommand(context.Background(), leaseCleanupRuntimeJobForTest(t, runtime, jobrunner.RuntimeJob{ //nolint:gosec // Test lease token fixture, not a secret.
+	plan, err := store.PrepareRuntimeCommand(context.Background(), leaseCleanupRuntimeJobForTest(t, runtime, jobrunner.RuntimeJob{ //nolint:gosec
 		JobID:          "qjob_cleanup_bridge_preidle",
 		LeaseToken:     "lease_cleanup_bridge_preidle",
 		Kind:           queue.KindCleanupSession,
@@ -192,7 +192,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionRejectsAChildMessageQueuedI
 
 	store := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
-	plan, err := store.PrepareRuntimeCommand(context.Background(), leaseCleanupRuntimeJobForTest(t, runtime, jobrunner.RuntimeJob{ //nolint:gosec // Test lease token fixture, not a secret.
+	plan, err := store.PrepareRuntimeCommand(context.Background(), leaseCleanupRuntimeJobForTest(t, runtime, jobrunner.RuntimeJob{ //nolint:gosec
 		JobID:          "qjob_cleanup_bridge_child_postidle",
 		LeaseToken:     "lease_cleanup_bridge_child_postidle",
 		Kind:           queue.KindCleanupSession,
@@ -429,7 +429,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionFinalizesWhenRuntimePodProv
 		},
 	})
 	store.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
-	job := jobrunner.RuntimeJob{ //nolint:gosec // Test lease token fixture, not a secret.
+	job := jobrunner.RuntimeJob{ //nolint:gosec
 		JobID:          "qjob_cleanup_bridge_gone",
 		LeaseToken:     "lease_cleanup_bridge_gone",
 		Kind:           queue.KindCleanupSession,
@@ -440,7 +440,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionFinalizesWhenRuntimePodProv
 		PayloadJSON:    `{"workspace_id":"default","session_id":"sesn_bridge_cleanup_gone","cleanup_job_id":"cleanup_bridge_gone_1"}`,
 	}
 	job = leaseCleanupRuntimeJobForTest(t, runtime, job)
-	result, err := (jobrunner.RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), job)
+	result, err := (jobrunner.RuntimeDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), job)
 	if err != nil {
 		t.Fatalf("DeliverRuntimeJob cleanup gone: %v", err)
 	}
@@ -559,12 +559,12 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSet
 		},
 	})
 	cleanupStore.Clock = func() time.Time { return time.Date(2026, 1, 1, 0, 31, 0, 0, time.UTC) }
-	job := leaseCleanupRuntimeJobForTest(t, runtime, jobrunner.RuntimeJob{ //nolint:gosec // Test lease token fixture, not a secret.
+	job := leaseCleanupRuntimeJobForTest(t, runtime, jobrunner.RuntimeJob{ //nolint:gosec
 		Kind: queue.KindCleanupSession, WorkspaceID: "default", SessionID: sessionID,
 		RuntimeInputID: "cleanup_session:cleanup_cold_approval_1", CleanupJobID: "cleanup_cold_approval_1",
 		PayloadJSON: `{"workspace_id":"default","session_id":"` + sessionID + `","cleanup_job_id":"cleanup_cold_approval_1"}`,
 	})
-	result, err := (jobrunner.RuntimePodDirectDeliverer{
+	result, err := (jobrunner.RuntimeDirectDeliverer{
 		Store:  cleanupStore,
 		Sender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}},
 	}).DeliverRuntimeJob(context.Background(), job)
@@ -633,7 +633,7 @@ func TestPostgreSQLRuntimeDeliveryStoreCleanupSessionPreservesApprovalForColdSet
 		`INSERT INTO session_runtime_inbox (
 			workspace_id, session_id, session_thread_id, runtime_input_id, input_kind,
 			event_ids_json, sequence_from, sequence_to, status, binding_id, binding_generation,
-			target_pod_uid, created_at, updated_at
+			target_runtime_id, created_at, updated_at
 		) VALUES ('default', $1, $2, 'rin_cleanup_cold_approval_deny', 'tool_confirmation', $3,
 			$4, $4, 'accepted', $5, 8, $6, '2026-01-01T00:31:00Z', '2026-01-01T00:31:00Z')`,
 		sessionID, threadID, `["`+confirmationEventID+`"]`, confirmationSequence, recoveryBindingID, recoveryPodUID,
@@ -702,7 +702,7 @@ func seedBridgeCleanupTreeFixture(t *testing.T, runtime *sql.DB, admin *sql.DB, 
 }
 
 func cleanupTreeJob(sessionID string, cleanupID string) jobrunner.RuntimeJob {
-	return jobrunner.RuntimeJob{ //nolint:gosec // Test lease token fixture, not a secret.
+	return jobrunner.RuntimeJob{ //nolint:gosec
 		JobID:          "qjob_" + cleanupID,
 		LeaseToken:     "lease_" + cleanupID,
 		Kind:           queue.KindCleanupSession,

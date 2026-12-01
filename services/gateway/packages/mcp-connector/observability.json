@@ -212,7 +212,7 @@
     "mcp_manifest_listed": {
       "audience": "operators",
       "fields": {
-        "caller.service_account": "string",
+        "caller.role": "string",
         "component": "string",
         "event.kind": "string",
         "grpc.method": "string",
@@ -229,7 +229,7 @@
     "mcp_manifest_tool_omitted": {
       "audience": "operators",
       "fields": {
-        "caller.service_account": "string",
+        "caller.role": "string",
         "component": "string",
         "event.kind": "string",
         "grpc.method": "string",

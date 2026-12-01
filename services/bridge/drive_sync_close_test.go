@@ -33,7 +33,7 @@ func TestDriveSyncInputLeavesAClosingChildForTheMainThread(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newDriveSyncChild(t)
 			if tc.status != "queued" {
-				if _, err := f.admin.ExecContext(f.ctx, `UPDATE session_runtime_inbox SET status=$2,binding_id=$3,binding_generation=1,target_pod_uid=$4
+				if _, err := f.admin.ExecContext(f.ctx, `UPDATE session_runtime_inbox SET status=$2,binding_id=$3,binding_generation=1,target_runtime_id=$4
 					WHERE workspace_id='default' AND runtime_input_id=$1`, f.inputID, tc.status, f.bindingID, f.podUID); err != nil {
 					t.Fatal(err)
 				}
@@ -173,7 +173,7 @@ func awaitDriveSyncChildClose(t *testing.T, f driveSyncChild) string {
 	if leased.DedupeKey != queue.FormatRuntimeInputDedupeKey(workspace.DefaultID, f.sessionID, controlInputID) {
 		t.Fatalf("lease = %+v; want the interrupt control's job", leased)
 	}
-	if _, err := f.admin.ExecContext(f.ctx, `UPDATE session_runtime_inbox SET status='accepted',binding_id=$2,binding_generation=1,target_pod_uid=$3
+	if _, err := f.admin.ExecContext(f.ctx, `UPDATE session_runtime_inbox SET status='accepted',binding_id=$2,binding_generation=1,target_runtime_id=$3
 		WHERE workspace_id='default' AND runtime_input_id=$1`, controlInputID, f.bindingID, f.podUID); err != nil {
 		t.Fatal(err)
 	}

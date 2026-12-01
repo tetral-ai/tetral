@@ -12,9 +12,8 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/internalgrpc"
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
-	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
-	"github.com/tetral-ai/tetral/internal/transportsecurity"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/workload"
 	jobrunner "github.com/tetral-ai/tetral/services/job-runner"
 	queuev1 "github.com/tetral-ai/tetral/services/queue/gen/tetral/queue/v1"
@@ -26,19 +25,11 @@ import (
 var runWorkload = workload.Run
 var listenTCP = net.Listen
 var openDatabase = func(ctx context.Context, _ string, dsn string) (dbconnect.OpenResult, error) {
-	return dbconnect.OpenProtectedDSN(ctx, dsn, os.Getenv("TETRAL_DATABASE_TLS_CA_PATH"), os.Getenv("TETRAL_DATABASE_TLS_SERVER_NAME"))
+	return dbconnect.OpenDSN(ctx, dsn, os.Getenv("TETRAL_DATABASE_TLS_CA_PATH"), os.Getenv("TETRAL_DATABASE_TLS_SERVER_NAME"))
 }
 var verifySchema = func(ctx context.Context, client *dbconnect.Client) error { return client.VerifySchema(ctx) }
-var newKubernetesClient = func() (kubernetesClient, error) { return enginekubernetes.NewInClusterVisibilityClient() }
-var openBlobStore = blob.NewProtectedS3BlobStore
+var openBlobStore = blob.Open
 var newRunner = jobrunner.NewRunner
-
-// kubernetesClient is what Job Runner reads from its cluster: the watched
-// Runtime pods and endpoints, and a fresh read of one pod.
-type kubernetesClient interface {
-	enginekubernetes.VisibilityClient
-	GetPod(ctx context.Context, namespace, name string) (*enginekubernetes.PodObservation, error)
-}
 
 type osEnv struct{}
 
@@ -53,8 +44,6 @@ func main() {
 func run(ctx context.Context, env jobrunner.Env) error {
 	ctx, stopSignals := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
-	resourcesCtx, cancelResources := context.WithCancel(context.WithoutCancel(ctx))
-	defer cancelResources()
 	diagnosticConfig, err := workload.DiagnosticConfigFromEnv(env.Getenv)
 	owner := workload.NewProcessLogger(os.Stderr, jobrunner.ServiceNameJobRunner, env.Getenv("TETRAL_DEPLOYMENT_ENVIRONMENT"), env.Getenv("TETRAL_SERVICE_VERSION"), diagnosticConfig)
 	defer owner.CloseWithBudget()
@@ -78,41 +67,16 @@ func run(ctx context.Context, env jobrunner.Env) error {
 	if err := verifySchema(ctx, database.Client); err != nil {
 		return workload.LogStartupFailure(logger, jobrunner.ServiceNameJobRunner, workload.WithStartupFailureCause(workload.StartupFailureCauseSchema, err))
 	}
-	// Workspace isolation is enforced by row-level policies that a superuser or
-	// BYPASSRLS role silently defeats. The Job Runner acts on jobs and bindings
-	// of every workspace, so it refuses to serve on a role that would bypass them.
 	if err := database.Client.VerifyRuntimeRole(ctx); err != nil {
 		return workload.LogStartupFailure(logger, jobrunner.ServiceNameJobRunner, workload.WithStartupFailureCause(workload.StartupFailureCauseDependencyReadiness, err))
 	}
-	if err := transportsecurity.WaitForRoutingProxy(ctx, env.Getenv(transportsecurity.EnvRoutingProxyRequired) == "true"); err != nil {
-		return workload.LogStartupFailure(logger, jobrunner.ServiceNameJobRunner, err)
+	credentials, err := internalgrpcauth.CredentialsFromEnv(env)
+	if err != nil {
+		return workload.LogStartupFailure(logger, jobrunner.ServiceNameJobRunner, workload.WithStartupFailureCause(workload.StartupFailureCauseConfiguration, err))
 	}
-	var directTLS *transportsecurity.Owner
-	var directDial []grpc.DialOption
-	if cfg.TransportProfile == "hardened" {
-		directTLS, err = transportsecurity.OpenRuntimeDirectFromEnv(ctx, env.Getenv)
-		if err != nil {
-			return workload.LogStartupFailure(logger, jobrunner.ServiceNameJobRunner, err)
-		}
-		defer func() {
-			workload.BeginProcessShutdown(ctx)
-			if closeErr := directTLS.Close(); closeErr != nil {
-				workload.WriteFailure(ctx, logger, "shutdown.resource_close_failed", "runtime_direct_tls_close_failed", workload.CauseOf(closeErr), "operation", "close_runtime_direct_tls")
-			}
-		}()
-		credentials, credentialsErr := directTLS.GRPCClientCredentials(cfg.RuntimeDirectServerName, cfg.RuntimeDirectPeerURI)
-		if credentialsErr != nil {
-			return workload.LogStartupFailure(logger, jobrunner.ServiceNameJobRunner, credentialsErr)
-		}
-		directDial = append(directDial, grpc.WithTransportCredentials(credentials))
-	}
-	commandClient := jobrunner.NewRuntimePodCommandClient(internalgrpcauth.FileTokenSource{Path: cfg.RuntimePodTokenPath}, directDial...)
+	ctx = runtimecontrol.ContextWithAuthority(ctx, cfg.Authority())
+	commandClient := jobrunner.NewRuntimeCommandClient(credentials)
 	commandClient.Policy = cfg.CommandPolicy
-	if directTLS != nil {
-		if err := directTLS.SetTrustActivationObserver(commandClient.RetireChannels); err != nil {
-			return workload.LogStartupFailure(logger, jobrunner.ServiceNameJobRunner, err)
-		}
-	}
 	defer func() {
 		workload.BeginProcessShutdown(ctx)
 		if closeErr := commandClient.Close(); closeErr != nil {
@@ -125,38 +89,12 @@ func run(ctx context.Context, env jobrunner.Env) error {
 	}
 	defer workload.ProcessCleanup(ctx, func() { _ = listener.Close() })
 	dialOptions := append([]grpc.DialOption{}, internalgrpc.QueueRPCDialOptions()...)
-	dialOptions = append(dialOptions, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	dialOptions = append(dialOptions, grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithPerRPCCredentials(credentials))
 	queueConn, err := grpc.NewClient(cfg.QueueGRPCAddress, dialOptions...)
 	if err != nil {
 		return workload.LogStartupFailure(logger, jobrunner.ServiceNameJobRunner, workload.WithStartupFailureCause(workload.StartupFailureCauseDependencyReadiness, err))
 	}
 	defer workload.ProcessCleanup(ctx, func() { _ = queueConn.Close() })
-	visibilityConfig, err := enginekubernetes.LoadConfig(env)
-	if err != nil {
-		return workload.LogStartupFailure(logger, jobrunner.ServiceNameJobRunner, workload.WithStartupFailureCause(workload.StartupFailureCauseConfiguration, err))
-	}
-	// Pod deletions and Runtime process takeovers request a repair run; the
-	// repair owner also runs on its own periodic deadline.
-	repairSignal := jobrunner.NewRuntimePodLossRepairSignal()
-	kubernetesCache := enginekubernetes.NewWatcherCache(cfg.KubernetesNamespace,
-		enginekubernetes.WithLogger(logger),
-		enginekubernetes.WithPodDeleted(repairSignal.Mark),
-	)
-	kubernetesClient, err := newKubernetesClient()
-	if err != nil {
-		return workload.LogStartupFailure(logger, jobrunner.ServiceNameJobRunner, workload.WithStartupFailureCause(workload.StartupFailureCauseDependencyReadiness, err))
-	}
-	watchHandles, err := enginekubernetes.SyncAndWatch(resourcesCtx, kubernetesClient, enginekubernetes.Config{
-		Namespace:                 visibilityConfig.Namespace,
-		AgentRuntimeLabelSelector: visibilityConfig.AgentRuntimeLabelSelector,
-		AgentRuntimeServiceName:   visibilityConfig.AgentRuntimeServiceName,
-	}, kubernetesCache)
-	if err != nil {
-		return workload.LogStartupFailure(logger, jobrunner.ServiceNameJobRunner, workload.WithStartupFailureCause(workload.StartupFailureCauseDependencyReadiness, err))
-	}
-	defer workload.ProcessCleanup(ctx, watchHandles.Stop)
-	readiness := workload.NewReadiness().WithReadinessDependency(kubernetesCache.Ready)
-	readiness.MarkReady()
 	blobConfig, err := blob.LoadConfig()
 	if err != nil {
 		return workload.LogStartupFailure(logger, jobrunner.ServiceNameJobRunner, workload.WithStartupFailureCause(workload.StartupFailureCauseConfiguration, err))
@@ -175,16 +113,15 @@ func run(ctx context.Context, env jobrunner.Env) error {
 		}
 	}()
 	coldStart.Advance(ctx)
-	runner, deliveryStore := newRunner(jobrunner.RunnerDependencies{
-		Database:        database.Client,
-		Logger:          logger,
-		Config:          cfg,
-		BindingSnapshot: kubernetesCache.BindingVisibilitySnapshot,
-		GetPod:          kubernetesClient.GetPod,
-		Attachments:     blobStore,
-		Queue:           jobrunner.QueueClientFromGRPC(queuev1.NewQueueServiceClient(queueConn)),
-		Sender:          commandClient,
-		RepairSignal:    repairSignal,
+	readiness := workload.NewReadiness()
+	readiness.MarkReady()
+	runner, _ := newRunner(jobrunner.RunnerDependencies{
+		Database:    database.Client,
+		Logger:      logger,
+		Config:      cfg,
+		Attachments: blobStore,
+		Queue:       jobrunner.QueueClientFromGRPC(queuev1.NewQueueServiceClient(queueConn)),
+		Sender:      commandClient,
 	})
 	acquisitionCtx, closeAcquisition := context.WithCancel(ctx)
 	defer closeAcquisition()
@@ -198,8 +135,7 @@ func run(ctx context.Context, env jobrunner.Env) error {
 	loopWorkers.Add(1)
 	go func() {
 		defer loopWorkers.Done()
-		_ = queue.RunNotificationListenerWithSignals(acquisitionCtx, queue.PostgreSQLNotificationListener{Client: database.Client}, queue.ConsumerClassJobRunner, queueWake,
-			map[string]func(){queue.NotificationClassRuntimeProcess: repairSignal.Mark}, logger)
+		_ = queue.RunNotificationListener(acquisitionCtx, queue.PostgreSQLNotificationListener{Client: database.Client}, queue.ConsumerClassJobRunner, queueWake, logger)
 	}()
 	loopWorkers.Add(1)
 	go func() {
@@ -218,7 +154,6 @@ func run(ctx context.Context, env jobrunner.Env) error {
 		Handler: workload.HealthRouter(readiness,
 			workload.WithMetricsCollector("http", httpMetrics.Collector()),
 			workload.WithMetricsCollector("diagnostics", workload.DiagnosticMetrics(logger)),
-			workload.WithMetricsCollector("placement", deliveryStore.PlacementMetrics.Collector()),
 			workload.WithMetricsCollector("database", workload.DBStatsMetrics("runtime", database.Client)),
 		),
 		Readiness: readiness,

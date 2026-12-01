@@ -10,7 +10,7 @@ import type { GatewayTokenReviewClient } from "../../src/auth.js";
 const Method = "/tetral.provider_gateway.v1.ProviderGatewayService/StreamProviderRequest";
 const Audience = "tetral-internal-grpc";
 const RuntimeUsername = "system:serviceaccount:tetral-agent-runtime:agent-runtime";
-const RuntimePodUid = "pod_uid_gateway";
+const RuntimeId = "pod_uid_gateway";
 const AllowedRuntimePod = { namespace: "tetral-agent-runtime", name: "agent-runtime" };
 
 describe("Gateway TokenReview caller authentication", () => {
@@ -19,7 +19,7 @@ describe("Gateway TokenReview caller authentication", () => {
       authenticated: true,
       audiences: [Audience],
       username: RuntimeUsername,
-      podUid: RuntimePodUid,
+      podUid: RuntimeId,
     });
 
     const result = await authenticateGatewayCaller({
@@ -29,7 +29,7 @@ describe("Gateway TokenReview caller authentication", () => {
       allowedRuntimePod: AllowedRuntimePod,
     });
 
-    expect(result).toEqual({ ok: true, serviceAccount: { ...AllowedRuntimePod, podUid: RuntimePodUid } });
+    expect(result).toEqual({ ok: true, serviceAccount: { ...AllowedRuntimePod, podUid: RuntimeId } });
     expect(tokenReviewClient.calls).toEqual([{ token: "projected-token", audiences: [Audience] }]);
   });
 
@@ -48,9 +48,9 @@ describe("Gateway TokenReview caller authentication", () => {
   test("rejects failed TokenReview, wrong audience, and non-service-account users", async () => {
     for (const tokenReviewClient of [
       new ThrowingTokenReviewClient(),
-      new RecordingTokenReviewClient({ authenticated: false, audiences: [Audience], username: RuntimeUsername, podUid: RuntimePodUid }),
-      new RecordingTokenReviewClient({ authenticated: true, audiences: [], username: RuntimeUsername, podUid: RuntimePodUid }),
-      new RecordingTokenReviewClient({ authenticated: true, audiences: [Audience], username: "system:user:alice", podUid: RuntimePodUid }),
+      new RecordingTokenReviewClient({ authenticated: false, audiences: [Audience], username: RuntimeUsername, podUid: RuntimeId }),
+      new RecordingTokenReviewClient({ authenticated: true, audiences: [], username: RuntimeUsername, podUid: RuntimeId }),
+      new RecordingTokenReviewClient({ authenticated: true, audiences: [Audience], username: "system:user:alice", podUid: RuntimeId }),
       new RecordingTokenReviewClient({ authenticated: true, audiences: [Audience], username: RuntimeUsername, podUid: "" }),
     ]) {
       const result = await authenticateGatewayCaller({
@@ -60,7 +60,6 @@ describe("Gateway TokenReview caller authentication", () => {
         allowedRuntimePod: AllowedRuntimePod,
       });
       expect(result).toMatchObject({ ok: false, code: "Unauthenticated", message: "unauthenticated" });
-      // A review that could not be made gives its error to the record.
       expect((result as { cause?: unknown }).cause).toEqual(tokenReviewClient instanceof ThrowingTokenReviewClient ? new Error("token review unavailable") : undefined);
     }
   });
@@ -83,7 +82,7 @@ describe("Gateway TokenReview caller authentication", () => {
           authenticated: true,
           audiences: [Audience],
           username: input.username,
-          podUid: RuntimePodUid,
+          podUid: RuntimeId,
         }),
         allowedRuntimePod: AllowedRuntimePod,
       });
@@ -108,7 +107,7 @@ class RecordingTokenReviewClient implements GatewayTokenReviewClient {
       authenticated: true,
       audiences: [Audience],
       username: RuntimeUsername,
-      podUid: RuntimePodUid,
+      podUid: RuntimeId,
     },
   ) {}
 
@@ -130,7 +129,6 @@ describe("auth file reads", () => {
     const present = join(dir, "present");
     await writeFile(present, "token\n", { mode: 0o600 });
     const missing = join(dir, "missing");
-    // The mounted path stays out of the cause.
     for (const [read, cause] of [
       [() => buildOutboundBearerMetadata({ tokenPath: missing }), "service account token unavailable: ENOENT: no such file or directory, open"],
       [() => validateKubernetesTokenReviewReviewerMaterial({ reviewerTokenPath: missing, apiServerCaCertPath: present }), "service account token unavailable: ENOENT: no such file or directory, open"],

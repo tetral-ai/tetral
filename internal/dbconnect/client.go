@@ -32,8 +32,6 @@ func newClient(db *sql.DB, provider Provider, descriptor Descriptor) *Client {
 	return &Client{db: db, provider: provider, descriptor: descriptor}
 }
 
-// NewClientForTesting wraps an already-open test database in a Runtime
-// Client without changing ownership of the underlying database handle.
 func NewClientForTesting(db *sql.DB) *Client {
 	return newClient(db, ProviderPlainDSN, Descriptor{Host: "<testing>", Database: "<testing>"})
 }
@@ -110,9 +108,6 @@ type Tx struct {
 	operation string
 }
 
-// NewTxForTesting wraps an existing test transaction so legacy tests
-// can exercise Runtime Client transaction callbacks while controlling
-// commit and rollback themselves.
 func NewTxForTesting(sqlTx *sql.Tx, client *Client, operation string) *Tx {
 	return &Tx{tx: sqlTx, client: client, operation: operation}
 }
@@ -220,10 +215,6 @@ func (c *Client) QueryRow(ctx context.Context, operation string, query string, a
 	return observedRow(row, c, operation, done)
 }
 
-// Listen holds one dedicated PostgreSQL connection until ctx is cancelled or
-// the connection fails, including when protected trust changes during the wait.
-// Readiness follows driver validation and successful LISTEN. Notifications are
-// hints only; callers must re-read their durable source after each callback.
 func (c *Client) Listen(ctx context.Context, operation string, channel string, onReady func(), onNotification func(string)) error {
 	var deliver func(string, string)
 	if onNotification != nil {
@@ -232,10 +223,6 @@ func (c *Client) Listen(ctx context.Context, operation string, channel string, o
 	return c.ListenChannels(ctx, operation, []string{channel}, onReady, deliver)
 }
 
-// ListenChannels is Listen on each of channels, in their order, on the one
-// connection; onNotification receives each notification's channel and
-// payload. PostgreSQL delivers one connection's notifications in the commit
-// order of their transactions, across its channels.
 func (c *Client) ListenChannels(ctx context.Context, operation string, channels []string, onReady func(), onNotification func(channel, payload string)) error {
 	if err := c.validateOperation(operation); err != nil {
 		return err
@@ -253,9 +240,7 @@ func (c *Client) ListenChannels(ctx context.Context, operation string, channels 
 		return c.classifyRuntimeError(operation, err)
 	}
 	defer func() { _ = conn.Close() }()
-	// Validate the two owned pgx compositions before announcing readiness. Keep
-	// the stdlib statement path and the same database/sql lease; unwrapping does
-	// not replace the protected driver's return-time generation validator.
+
 	if err := conn.Raw(func(raw any) error {
 		_, err := notificationDriverConnection(raw)
 		return err
@@ -291,9 +276,6 @@ func (c *Client) ListenChannels(ctx context.Context, operation string, channels 
 	return c.classifyRuntimeError(operation, err)
 }
 
-// The native connection is used only inside sql.Conn.Raw. Supporting our
-// wrapper preserves the pool lease and its validator instead of opening an
-// uncounted connection or accepting an unrelated driver's escape hatch.
 func notificationDriverConnection(raw any) (*stdlib.Conn, error) {
 	switch conn := raw.(type) {
 	case *stdlib.Conn:
@@ -323,19 +305,17 @@ func (c *Client) WithTx(ctx context.Context, operation string, opts *sql.TxOptio
 		}
 	}()
 	wrapped := &Tx{tx: tx, client: c, operation: operation}
-	if err := fn(wrapped); err != nil {
+	refusal, err := committedRefusalOf(fn(wrapped))
+	if err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return c.classifyRuntimeError(operation, err)
 	}
 	committed = true
-	return nil
+	return refusal
 }
 
-// WithAdvisoryLock runs fn while holding a PostgreSQL advisory lock on a
-// dedicated connection. The lock is outside any SQL transaction so callers can
-// serialize multi-step workflows without holding a transaction across remote IO.
 func (c *Client) WithAdvisoryLock(ctx context.Context, operation string, category int32, resource int32, fn func() error) error {
 	if err := c.validateOperation(operation); err != nil {
 		return err
@@ -367,9 +347,6 @@ func (c *Client) WithAdvisoryLock(ctx context.Context, operation string, categor
 	return nil
 }
 
-// TryWithAdvisoryLock runs fn while holding a PostgreSQL advisory lock on a
-// dedicated connection when the lock is immediately available. It returns
-// false without running fn when another connection already holds the lock.
 func (c *Client) TryWithAdvisoryLock(ctx context.Context, operation string, category int32, resource int32, fn func() error) (bool, error) {
 	if err := c.validateOperation(operation); err != nil {
 		return false, err
@@ -405,31 +382,20 @@ func (c *Client) TryWithAdvisoryLock(ctx context.Context, operation string, cate
 	return true, nil
 }
 
-// SessionLockConn is the dedicated connection that holds a session advisory
-// lock for the duration of TryWithSessionLock's callback.
 type SessionLockConn struct {
 	conn      *sql.Conn
 	client    *Client
 	operation string
 }
 
-// QueryRow runs one statement on the lock-holding connection.
 func (c *SessionLockConn) QueryRow(ctx context.Context, query string, args ...any) *Row {
 	ctx, done := observeStatement(ctx, c.operation)
 	row := c.conn.QueryRowContext(ctx, query, args...)
 	return observedRow(row, c.client, c.operation, done)
 }
 
-// sessionLockReleaseTimeout bounds the explicit unlock, which still runs after
-// the caller's context has ended.
 const sessionLockReleaseTimeout = time.Second
 
-// TryWithSessionLock tries pg_try_advisory_lock(pg_catalog.hashtextextended(name,0))
-// on one dedicated pooled connection and, when it is acquired, runs fn with that
-// connection. It returns false without running fn when another session holds the
-// lock. database/sql reuses pgx connections without resetting session state, so
-// the lock is released explicitly; when unlock fails or does not confirm the
-// lock, the physical connection is closed instead of returning to the pool.
 func (c *Client) TryWithSessionLock(ctx context.Context, operation string, name string, fn func(*SessionLockConn) error) (bool, error) {
 	if err := c.validateOperation(operation); err != nil {
 		return false, err
@@ -443,7 +409,7 @@ func (c *Client) TryWithSessionLock(ctx context.Context, operation string, name 
 	err = conn.QueryRowContext(lockCtx, "SELECT pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended($1, 0))", name).Scan(&locked)
 	acquired(err)
 	if err != nil {
-		// A failed try-lock has an unknown outcome; never pool that session.
+
 		discardConn(conn)
 		return false, c.classifyRuntimeError(operation, err)
 	}
@@ -467,8 +433,6 @@ func (c *Client) TryWithSessionLock(ctx context.Context, operation string, name 
 	return true, fnErr
 }
 
-// discardConn closes the physical connection: returning driver.ErrBadConn from
-// Raw makes database/sql drop the connection rather than return it to the pool.
 func discardConn(conn *sql.Conn) {
 	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 	_ = conn.Close()
@@ -482,8 +446,6 @@ func (c *Client) WithWorkspaceReadOnlyTx(ctx context.Context, workspaceID string
 	return c.withWorkspaceTx(ctx, workspaceID, operation, &sql.TxOptions{ReadOnly: true}, fn, nil)
 }
 
-// WithWorkspaceReadOnlyRepeatableReadTx freezes one workspace-scoped census while
-// allowing callers to close the snapshot before applying ordinary write transactions.
 func (c *Client) WithWorkspaceReadOnlyRepeatableReadTx(ctx context.Context, workspaceID string, operation string, fn func(*Tx) error) error {
 	return c.withWorkspaceTx(ctx, workspaceID, operation, &sql.TxOptions{
 		ReadOnly:  true,
@@ -519,7 +481,8 @@ func (c *Client) withWorkspaceTx(ctx context.Context, workspaceID string, operat
 		return c.classifyRuntimeError(operation, err)
 	}
 	wrapped := &Tx{tx: tx, client: c, operation: operation}
-	if err := fn(wrapped); err != nil {
+	refusal, err := committedRefusalOf(fn(wrapped))
+	if err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -529,7 +492,24 @@ func (c *Client) withWorkspaceTx(ctx context.Context, workspaceID string, operat
 		return c.classifyRuntimeError(operation, err)
 	}
 	committed = true
-	return nil
+	return refusal
+}
+
+type committedRefusal struct{ err error }
+
+func (r committedRefusal) Error() string { return r.err.Error() }
+func (r committedRefusal) Unwrap() error { return r.err }
+
+func CommitThenRefuse(err error) error {
+	return committedRefusal{err: err}
+}
+
+func committedRefusalOf(err error) (error, error) {
+	var refusal committedRefusal
+	if err != nil && errors.As(err, &refusal) {
+		return refusal.err, nil
+	}
+	return nil, err
 }
 
 func (c *Client) Ping(ctx context.Context) error {
@@ -556,10 +536,6 @@ func (c *Client) Close() error {
 	return c.closeErr
 }
 
-// observeStatement times a named client database operation through its final
-// result, including caller read intervals, or one lock acquisition. Transaction
-// scope and lock-held time are excluded. The result owner settles once; a span
-// is made only when the caller's trace is sampled.
 func observeStatement(ctx context.Context, operation string) (context.Context, func(error)) {
 	started := time.Now()
 	var span *workload.Span
@@ -581,8 +557,6 @@ func observeStatement(ctx context.Context, operation string) (context.Context, f
 	}
 }
 
-// A Row exposes immediate query errors before Scan, but successful acquisition
-// says nothing about errors that Scan discovers while reading or draining it.
 func observedRow(row *sql.Row, client *Client, operation string, done func(error)) *Row {
 	if err := row.Err(); err != nil {
 		done(err)

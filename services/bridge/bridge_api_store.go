@@ -311,11 +311,11 @@ func readRuntimeToolReceiptReadOnlyTx(ctx context.Context, tx *dbconnect.Tx, sco
 }
 
 const runtimeReceiptBindingPredicate = ` AND EXISTS (SELECT 1 FROM session_runtime_bindings binding JOIN runtime_processes process
- ON (process.namespace,process.pod_uid,process.runtime_process_id)=(binding.agent_runtime_namespace,binding.agent_runtime_pod_uid,binding.runtime_process_id)
- WHERE binding.workspace_id=$1 AND binding.session_id=$2 AND binding.binding_id=$5 AND binding.binding_generation=$6 AND binding.agent_runtime_pod_uid=$7 AND binding.runtime_process_id=$8)`
+ ON (process.runtime_id,process.runtime_process_id)=(binding.runtime_id,binding.runtime_process_id)
+ WHERE binding.workspace_id=$1 AND binding.session_id=$2 AND binding.binding_id=$5 AND binding.binding_generation=$6 AND binding.runtime_id=$7 AND binding.runtime_process_id=$8)`
 
 func runtimeReceiptBindingArgs(scope *bridgev1.RuntimeScope) []any {
-	return []any{scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetPodUid(), scope.GetBinding().GetRuntimeProcessId()}
+	return []any{scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetRuntimeId(), scope.GetBinding().GetRuntimeProcessId()}
 }
 
 func readRuntimeToolResult(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, toolUseEventID string, forUpdate bool, receiptProof bool) (runtimeToolResult, bool, error) {
@@ -355,7 +355,7 @@ func readRuntimeToolResult(ctx context.Context, tx *dbconnect.Tx, scope *bridgev
 
 func validateRuntimeScope(scope *bridgev1.RuntimeScope) error {
 	if scope == nil || scope.GetWorkspaceId() == "" || scope.GetSessionId() == "" || scope.GetSessionThreadId() == "" || scope.GetBinding() == nil ||
-		scope.GetBinding().GetBindingId() == "" || scope.GetBinding().GetBindingGeneration() <= 0 || scope.GetBinding().GetTargetPodUid() == "" || scope.GetBinding().GetRuntimeProcessId() == "" {
+		scope.GetBinding().GetBindingId() == "" || scope.GetBinding().GetBindingGeneration() <= 0 || scope.GetBinding().GetTargetRuntimeId() == "" || scope.GetBinding().GetRuntimeProcessId() == "" {
 		return runtimecontrol.CloseoutUnrepairableError(status.Error(codes.InvalidArgument, "invalid runtime scope"))
 	}
 	return nil
@@ -378,7 +378,7 @@ func lockRuntimeReceiptScopeTx(ctx context.Context, tx *dbconnect.Tx, scope *bri
 	if err := validateRuntimeScope(scope); err != nil {
 		return lockedRuntimeScope{}, err
 	}
-	if err := verifyRuntimeCallerPodUID(ctx, scope); err != nil {
+	if err := verifyRuntimeCaller(ctx, scope); err != nil {
 		return lockedRuntimeScope{}, err
 	}
 	if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId()); err != nil {
@@ -446,38 +446,45 @@ func verifyRuntimeBindingTx(ctx context.Context, tx *dbconnect.Tx, scope *bridge
 
 func lockRuntimeBindingProcessTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) (runtimecontrol.Process, error) {
 	var identity runtimecontrol.ProcessIdentity
-	err := tx.QueryRow(ctx, `SELECT agent_runtime_namespace, agent_runtime_pod_uid, runtime_process_id
+	err := tx.QueryRow(ctx, `SELECT runtime_id, runtime_process_id
 	 FROM session_runtime_bindings WHERE workspace_id=$1 AND session_id=$2 AND binding_id=$3 AND binding_generation=$4 FOR UPDATE`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration()).Scan(&identity.Namespace, &identity.PodUID, &identity.ID)
-	if dbconnect.IsNoRows(err) || (err == nil && (identity.PodUID != scope.GetBinding().GetTargetPodUid() || identity.ID != scope.GetBinding().GetRuntimeProcessId())) {
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration()).Scan(&identity.RuntimeID, &identity.ID)
+	if dbconnect.IsNoRows(err) || (err == nil && (identity.RuntimeID != scope.GetBinding().GetTargetRuntimeId() || identity.ID != scope.GetBinding().GetRuntimeProcessId())) {
 		return runtimecontrol.Process{}, runtimecontrol.ScopeSupersededError(runtimecontrol.LifecycleError(codes.FailedPrecondition, "RUNTIME_BINDING_STALE", "runtime binding is stale"))
 	}
 	if err != nil {
 		return runtimecontrol.Process{}, err
 	}
-	return runtimecontrol.LockProcessTx(ctx, tx, identity)
+	process, standing, err := runtimecontrol.ProcessStandingTx(ctx, tx, identity, runtimecontrol.AuthorityFrom(ctx))
+	if err != nil {
+		return runtimecontrol.Process{}, err
+	}
+	if standing == runtimecontrol.ProcessRetiredNow {
+		return runtimecontrol.Process{}, dbconnect.CommitThenRefuse(runtimecontrol.ScopeSupersededError(runtimecontrol.LifecycleError(codes.FailedPrecondition, "RUNTIME_PROCESS_STALE", "runtime process is stale")))
+	}
+	return process, nil
 }
 
 func verifyRuntimeDeclarationCaller(ctx context.Context, scope *bridgev1.RuntimeScope) error {
 	if err := validateRuntimeScope(scope); err != nil {
 		return err
 	}
-	return verifyRuntimeCallerPodUID(ctx, scope)
+	return verifyRuntimeCaller(ctx, scope)
 }
 
 func verifyRuntimeScopeReadOnlyTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) error {
 	if err := validateRuntimeScope(scope); err != nil {
 		return err
 	}
-	if err := verifyRuntimeCallerPodUID(ctx, scope); err != nil {
+	if err := verifyRuntimeCaller(ctx, scope); err != nil {
 		return err
 	}
 	var current bool
 	err := tx.QueryRow(ctx, `SELECT process.is_current AND process.retired_at IS NULL AND process.phase IN ('accepting','draining')
 	 FROM session_runtime_bindings binding JOIN runtime_processes process
-	 ON (process.namespace,process.pod_uid,process.runtime_process_id)=(binding.agent_runtime_namespace,binding.agent_runtime_pod_uid,binding.runtime_process_id)
-	 WHERE binding.workspace_id=$1 AND binding.session_id=$2 AND binding.binding_id=$3 AND binding.binding_generation=$4 AND binding.agent_runtime_pod_uid=$5 AND binding.runtime_process_id=$6`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetPodUid(), scope.GetBinding().GetRuntimeProcessId()).Scan(&current)
+	 ON (process.runtime_id,process.runtime_process_id)=(binding.runtime_id,binding.runtime_process_id)
+	 WHERE binding.workspace_id=$1 AND binding.session_id=$2 AND binding.binding_id=$3 AND binding.binding_generation=$4 AND binding.runtime_id=$5 AND binding.runtime_process_id=$6`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetRuntimeId(), scope.GetBinding().GetRuntimeProcessId()).Scan(&current)
 	if dbconnect.IsNoRows(err) || (err == nil && !current) {
 		return runtimecontrol.ScopeSupersededError(runtimecontrol.LifecycleError(codes.FailedPrecondition, "RUNTIME_PROCESS_STALE", "runtime scope is stale"))
 	}
@@ -488,13 +495,13 @@ func verifyRuntimeReceiptScopeReadOnlyTx(ctx context.Context, tx *dbconnect.Tx, 
 	if err := validateRuntimeScope(scope); err != nil {
 		return err
 	}
-	if err := verifyRuntimeCallerPodUID(ctx, scope); err != nil {
+	if err := verifyRuntimeCaller(ctx, scope); err != nil {
 		return err
 	}
 	var exists bool
 	err := tx.QueryRow(ctx, `SELECT /* runtime receipt scope validation */ EXISTS(SELECT 1 FROM session_runtime_bindings binding JOIN runtime_processes process
- ON (process.namespace,process.pod_uid,process.runtime_process_id)=(binding.agent_runtime_namespace,binding.agent_runtime_pod_uid,binding.runtime_process_id)
- WHERE binding.workspace_id=$1 AND binding.session_id=$2 AND binding.binding_id=$3 AND binding.binding_generation=$4 AND binding.agent_runtime_pod_uid=$5 AND binding.runtime_process_id=$6)`, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetPodUid(), scope.GetBinding().GetRuntimeProcessId()).Scan(&exists)
+ ON (process.runtime_id,process.runtime_process_id)=(binding.runtime_id,binding.runtime_process_id)
+ WHERE binding.workspace_id=$1 AND binding.session_id=$2 AND binding.binding_id=$3 AND binding.binding_generation=$4 AND binding.runtime_id=$5 AND binding.runtime_process_id=$6)`, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetRuntimeId(), scope.GetBinding().GetRuntimeProcessId()).Scan(&exists)
 	if err != nil {
 		return err
 	}

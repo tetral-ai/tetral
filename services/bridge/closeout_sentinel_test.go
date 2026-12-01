@@ -146,7 +146,7 @@ func TestBridgeAPIServerMapsInputSettlementScopeSupersessionToTypedStale(t *test
 				case "binding_generation":
 					scope.Binding.BindingGeneration++
 				case "pod_uid":
-					scope.Binding.TargetPodUid = "pod_superseded"
+					scope.Binding.TargetRuntimeId = "pod_superseded"
 				case "session_deleted":
 					if _, err := fixture.admin.ExecContext(context.Background(), `UPDATE sessions SET lifecycle_state='deleted'
 						WHERE workspace_id='default' AND id=$1`, fixture.sessionID); err != nil {

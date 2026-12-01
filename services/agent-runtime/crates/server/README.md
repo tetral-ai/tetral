@@ -1,6 +1,6 @@
 # Runtime pod
 
-`tetral-runtime-pod` holds the Runtime's process: its config module, its
+`tetral-runtime-server` holds the Runtime's process: its config module, its
 inbound servers and the levels that the entry constructs.
 
 ## Configuration
@@ -42,7 +42,7 @@ so that a healthy process is never taken for a dead one.
 
 ## Servers
 
-The gRPC server serves `AgentRuntimePodService` with the runtime command
+The gRPC server serves `AgentRuntimeService` with the runtime command
 message size, 4 MiB each way, and keepalive pings every 30 seconds with a
 10-second timeout. `ApplyRuntimeConfig` alone decodes a request of up to the
 Bridge API's 64 MiB, and its handler takes a `content_json` of that size; a
@@ -64,7 +64,7 @@ process ID. Each request passes these checks in order:
 | Check | Answer |
 | --- | --- |
 | Validation | Each ID of the scope is 1 to 128 bytes, the pod UID 1 to 253, `binding_generation` 1 to 4,294,967,295. `ApplyRuntimeConfig` holds a session config with a positive `generation` and a `content_json` of 1 byte to 64 MiB, the Bridge API's message size; the server decodes its whole request up to the same 64 MiB, and every other method's request up to 4 MiB. `CleanupSession` holds a `cleanup_operation_id` and the reason `EXPIRED` or `OPERATOR_REQUESTED`. The seven methods without a handler check their own fields: a `runtime_input_id` of 1 to 128 bytes, an `input_order` of 0 to 2^53 − 1, a text payload (`messages_json`, an agent mail's `content`, `notification_json`, `payload_json`) of 1 byte to 2 MiB; `AcceptInput` either messages or a rejection `PAYLOAD_TOO_LARGE` or `RUNTIME_REJECTED`; `AcceptAgentMail` a `delivery_id`; `AcceptNonStartingInput` the kind `machine_message` or `drive_sync`; `RecoverThread` exactly one valid recovery identifier, that is, exactly one of `source_event_id` and `handoff_id` is 1 to 128 bytes, and a recovery lease; `Interrupt` an interrupt lease and the origin `USER` or `AGENT`; `ResolveToolConfirmation` a `tool_use_event_id`, the decision `ALLOW` or `DENY` and a `deny_message`, when it has one, of at most 2 MiB. A lease holds a job ID and a lease token of 1 to 128 bytes, a partition key of 1 to 512 and a dedupe key of 1 to 1,280. Any other request answers `INVALID_ARGUMENT` with `invalid internal request`. |
-| Selected pod | Another `target_pod_uid` answers `rejected` with the method's `SELECTED_POD_MISMATCH`, retryable. |
+| Selected pod | Another `target_runtime_id` answers `rejected` with the method's `SELECTED_POD_MISMATCH`, retryable. |
 | Process | Another `runtime_process_id` answers `FAILED_PRECONDITION` with `runtime process is stale`. |
 | Binding fence | A scope that names another binding than the fence the registry holds for the Session answers `rejected` with the method's `BINDING_MISMATCH`, retryable. |
 | Handler | The seven methods whose handlers a later unit builds answer `UNIMPLEMENTED` with `unimplemented`. `ApplyRuntimeConfig` and `CleanupSession` go to the registry. |

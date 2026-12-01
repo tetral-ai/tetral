@@ -31,15 +31,7 @@ const EnvJobRunnerMaxJobs = "TETRAL_BRIDGE_JOB_RUNNER_MAX_JOBS"
 
 const EnvDatabaseURL = "TETRAL_DATABASE_URL"
 
-const EnvKubernetesNamespace = "TETRAL_KUBERNETES_NAMESPACE"
-
-const EnvAgentRuntimeLabelSelector = "TETRAL_AGENT_RUNTIME_LABEL_SELECTOR"
-
-const EnvAgentRuntimeGRPCPort = "TETRAL_AGENT_RUNTIME_GRPC_PORT"
-
 const EnvSessionIdleCleanupMS = "TETRAL_BRIDGE_JOB_RUNNER_SESSION_IDLE_CLEANUP_MS"
-
-const EnvRuntimePodServiceTokenPath = "TETRAL_BRIDGE_RUNTIME_POD_TOKEN_PATH" //nolint:gosec // Env-var name, not a token value.
 
 const defaultJobRunnerLeaseDuration = 30 * time.Second
 
@@ -47,21 +39,15 @@ const defaultJobRunnerMaxJobs = 8
 
 const defaultJobRunnerHTTPAddress = ":8081"
 
-const defaultAgentRuntimeGRPCPort = 19090
-
 type Env interface {
 	Getenv(string) string
 }
 
 type JobRunnerConfig struct {
 	CommandPolicy              RuntimeCommandPolicy
-	TransportProfile           string
-	RuntimeDirectServerName    string
-	RuntimeDirectPeerURI       string
 	DrainTimeout               time.Duration
 	CancelJoinTimeout          time.Duration
 	ProcessPolicy              runtimecontrol.ProcessPolicy
-	PlacementPolicy            RuntimePlacementPolicy
 	HTTPAddress                string
 	QueueGRPCAddress           string
 	LeaseOwner                 string
@@ -71,47 +57,35 @@ type JobRunnerConfig struct {
 	DeploymentEnvironment      string
 	ServiceVersion             string
 	DatabaseURL                string
-	KubernetesNamespace        string
-	AgentRuntimeLabelSelector  string
-	AgentRuntimeGRPCPort       int
-	RuntimePodTokenPath        string
 	ProviderRescheduleBudget   int64
 	CompactionRescheduleBudget int64
 	SessionIdleCleanup         time.Duration
 }
 
-const ()
+func (c JobRunnerConfig) Authority() runtimecontrol.Authority {
+	return runtimecontrol.Authority{
+		Freshness:   c.ProcessPolicy.Freshness,
+		Budgets:     runtimecontrol.RescheduleBudgets{ProviderReschedule: c.ProviderRescheduleBudget, CompactionReschedule: c.CompactionRescheduleBudget},
+		SessionIdle: c.SessionIdleCleanup,
+	}
+}
 
 func JobRunnerConfigFromEnv(env Env) (JobRunnerConfig, error) {
 	if env == nil {
 		return JobRunnerConfig{}, workload.NewConfigError("environment is required")
 	}
-	placementPolicy, placementErr := RuntimePlacementPolicyFromEnv(env.Getenv)
-	if placementErr != nil {
-		return JobRunnerConfig{}, placementErr
-	}
 	resource := workload.ResourceConfigFromEnv(env.Getenv)
 	cfg := JobRunnerConfig{
-		PlacementPolicy:         placementPolicy,
-		TransportProfile:        valueOrDefault(env.Getenv("TETRAL_TRANSPORT_PROFILE"), "standard-routed"),
-		RuntimeDirectServerName: strings.TrimSpace(env.Getenv("TETRAL_RUNTIME_DIRECT_TLS_SERVER_NAME")),
-		RuntimeDirectPeerURI:    strings.TrimSpace(env.Getenv("TETRAL_RUNTIME_DIRECT_TLS_PEER_URI")),
-		DrainTimeout:            30 * time.Second,
-		CancelJoinTimeout:       5 * time.Second,
-		HTTPAddress:             valueOrDefault(env.Getenv(EnvJobRunnerHTTPAddress), defaultJobRunnerHTTPAddress),
-		QueueGRPCAddress:        strings.TrimSpace(env.Getenv(EnvQueueGRPCAddress)),
-		LeaseOwner:              valueOrDefault(env.Getenv(EnvJobRunnerLeaseOwner), defaultJobRunnerLeaseOwner),
-		LeaseDuration:           defaultJobRunnerLeaseDuration,
-		MaxJobs:                 defaultJobRunnerMaxJobs,
-		DeploymentEnvironment:   resource.DeploymentEnvironment,
-		ServiceVersion:          resource.ServiceVersion,
-		DatabaseURL:             strings.TrimSpace(env.Getenv(EnvDatabaseURL)),
-		KubernetesNamespace:     strings.TrimSpace(env.Getenv(EnvKubernetesNamespace)),
-		AgentRuntimeLabelSelector: strings.TrimSpace(
-			env.Getenv(EnvAgentRuntimeLabelSelector),
-		),
-		AgentRuntimeGRPCPort:       defaultAgentRuntimeGRPCPort,
-		RuntimePodTokenPath:        strings.TrimSpace(env.Getenv(EnvRuntimePodServiceTokenPath)),
+		DrainTimeout:               30 * time.Second,
+		CancelJoinTimeout:          5 * time.Second,
+		HTTPAddress:                valueOrDefault(env.Getenv(EnvJobRunnerHTTPAddress), defaultJobRunnerHTTPAddress),
+		QueueGRPCAddress:           strings.TrimSpace(env.Getenv(EnvQueueGRPCAddress)),
+		LeaseOwner:                 valueOrDefault(env.Getenv(EnvJobRunnerLeaseOwner), defaultJobRunnerLeaseOwner),
+		LeaseDuration:              defaultJobRunnerLeaseDuration,
+		MaxJobs:                    defaultJobRunnerMaxJobs,
+		DeploymentEnvironment:      resource.DeploymentEnvironment,
+		ServiceVersion:             resource.ServiceVersion,
+		DatabaseURL:                strings.TrimSpace(env.Getenv(EnvDatabaseURL)),
 		ProviderRescheduleBudget:   runtimecontrol.DefaultProviderRescheduleBudget,
 		CompactionRescheduleBudget: runtimecontrol.DefaultCompactionRescheduleBudget,
 	}
@@ -120,15 +94,6 @@ func JobRunnerConfigFromEnv(env Env) (JobRunnerConfig, error) {
 	}
 	if cfg.DatabaseURL == "" {
 		return JobRunnerConfig{}, workload.NewConfigError(EnvDatabaseURL + " is required")
-	}
-	if cfg.KubernetesNamespace == "" {
-		return JobRunnerConfig{}, workload.NewConfigError(EnvKubernetesNamespace + " is required")
-	}
-	if cfg.AgentRuntimeLabelSelector == "" {
-		return JobRunnerConfig{}, workload.NewConfigError(EnvAgentRuntimeLabelSelector + " is required")
-	}
-	if cfg.RuntimePodTokenPath == "" {
-		return JobRunnerConfig{}, workload.NewConfigError(EnvRuntimePodServiceTokenPath + " is required")
 	}
 	poolConfig, poolErr := dbconnect.PoolConfigFromEnv(env.Getenv)
 	if poolErr != nil {
@@ -176,28 +141,6 @@ func JobRunnerConfigFromEnv(env Env) (JobRunnerConfig, error) {
 	}
 	if err := queue.ValidateLeaseOwner(cfg.LeaseOwner); err != nil {
 		return JobRunnerConfig{}, workload.NewConfigError(EnvJobRunnerLeaseOwner + " " + err.Error())
-	}
-	if cfg.TransportProfile != "standard-routed" && cfg.TransportProfile != "hardened" {
-		return JobRunnerConfig{}, workload.NewConfigError("TETRAL_TRANSPORT_PROFILE must be standard-routed or hardened")
-	}
-	if cfg.TransportProfile == "hardened" {
-		cfg.AgentRuntimeGRPCPort = 19443
-		if cfg.RuntimeDirectServerName == "" || cfg.RuntimeDirectPeerURI == "" {
-			return JobRunnerConfig{}, workload.NewConfigError("hardened Runtime direct transport requires server DNS and exact peer URI")
-		}
-	}
-	if raw := env.Getenv(EnvAgentRuntimeGRPCPort); raw != "" {
-		cfg.AgentRuntimeGRPCPort, err = parsePositiveInt(raw, EnvAgentRuntimeGRPCPort)
-		if err != nil {
-			return JobRunnerConfig{}, err
-		}
-	}
-	expectedPort := 19090
-	if cfg.TransportProfile == "hardened" {
-		expectedPort = 19443
-	}
-	if cfg.AgentRuntimeGRPCPort != expectedPort {
-		return JobRunnerConfig{}, workload.NewConfigError("Runtime direct port does not match transport profile")
 	}
 	for _, setting := range []struct {
 		name   string

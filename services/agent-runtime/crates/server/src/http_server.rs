@@ -6,10 +6,10 @@ use http::{Request, Response, StatusCode, header};
 use http_body_util::Full;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
+use tetral_observability::Metrics;
 use tetral_runtime_kernel::{Spawner, race};
 use tokio::net::TcpListener;
 
-use crate::placement::Placement;
 use crate::state::{PodState, Readiness};
 
 const METRICS_CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
@@ -18,15 +18,15 @@ const JSON_CONTENT_TYPE: &str = "application/json";
 #[derive(Clone)]
 pub struct PodHttp {
     state: PodState,
-    placement: Placement,
+    metrics: Metrics,
 }
 
 impl PodHttp {
-    pub fn new(state: PodState, placement: Placement) -> PodHttp {
-        PodHttp { state, placement }
+    pub fn new(state: PodState, metrics: Metrics) -> PodHttp {
+        PodHttp { state, metrics }
     }
 
-    pub async fn route(&self, path: &str) -> Response<Full<Bytes>> {
+    pub fn route(&self, path: &str) -> Response<Full<Bytes>> {
         match path {
             "/health" => answer(
                 StatusCode::OK,
@@ -48,12 +48,7 @@ impl PodHttp {
             "/metrics" => answer(
                 StatusCode::OK,
                 METRICS_CONTENT_TYPE,
-                self.placement.metrics_text().await,
-            ),
-            "/metrics/placement" => answer(
-                StatusCode::OK,
-                METRICS_CONTENT_TYPE,
-                self.placement.placement_text().await,
+                tetral_observability::render_metrics(&self.metrics.samples()),
             ),
             _ => answer(
                 StatusCode::NOT_FOUND,
@@ -83,7 +78,7 @@ pub async fn serve_pod_http(listener: TcpListener, http: PodHttp, connections: S
         drop(connections.spawn(async move {
             let service = service_fn(move |request: Request<hyper::body::Incoming>| {
                 let http = Arc::clone(&http);
-                async move { Ok::<_, Infallible>(http.route(request.uri().path()).await) }
+                async move { Ok::<_, Infallible>(http.route(request.uri().path())) }
             });
             let connection = hyper::server::conn::http1::Builder::new()
                 .serve_connection(TokioIo::new(stream), service);

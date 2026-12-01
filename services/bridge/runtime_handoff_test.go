@@ -76,7 +76,7 @@ func TestPostgreSQLRuntimeHandoffCheckpoint(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "uncommitted reviewer":
-				if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,binding_id,binding_generation,target_pod_uid,created_at,updated_at) VALUES('default','sesn_handoff','thr_review','review-input','approval_review','accepted','bind_handoff',1,'pod_handoff',clock_timestamp(),clock_timestamp())`); err != nil {
+				if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,binding_id,binding_generation,target_runtime_id,created_at,updated_at) VALUES('default','sesn_handoff','thr_review','review-input','approval_review','accepted','bind_handoff',1,'pod_handoff',clock_timestamp(),clock_timestamp())`); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -191,7 +191,7 @@ func TestPostgreSQLRuntimeHandoffOrdinaryInputCustody(t *testing.T) {
 					if _, err := admin.Exec(`UPDATE queue_jobs SET status='leased',attempt_count=3,lease_token=$2,leased_by='old-runner',leased_at=clock_timestamp(),leased_until=clock_timestamp()+interval '1 hour' WHERE id=$1`, job.ID, "old_"+inputID); err != nil {
 						t.Fatal(err)
 					}
-					if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_pod_uid,mail_delivery_id,mail_source_thread_id,mail_cause,created_at,updated_at) VALUES('default','sesn_handoff',$5,$1,$2,$3,$4,1,1,'bind_handoff',1,'pod_handoff',CASE WHEN $2='agent_mail' THEN 'delivery_'||$1 END,CASE WHEN $2='agent_mail' THEN 'thr_handoff' END,CASE WHEN $2='agent_mail' THEN 'send_message' END,clock_timestamp(),clock_timestamp())`, inputID, kind, custody, string(eventIDs), threadID); err != nil {
+					if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_runtime_id,mail_delivery_id,mail_source_thread_id,mail_cause,created_at,updated_at) VALUES('default','sesn_handoff',$5,$1,$2,$3,$4,1,1,'bind_handoff',1,'pod_handoff',CASE WHEN $2='agent_mail' THEN 'delivery_'||$1 END,CASE WHEN $2='agent_mail' THEN 'thr_handoff' END,CASE WHEN $2='agent_mail' THEN 'send_message' END,clock_timestamp(),clock_timestamp())`, inputID, kind, custody, string(eventIDs), threadID); err != nil {
 						t.Fatal(err)
 					}
 					var payload string
@@ -201,11 +201,11 @@ func TestPostgreSQLRuntimeHandoffOrdinaryInputCustody(t *testing.T) {
 					facts = append(facts, fact{inputID, job.ID, payload, 3})
 				}
 			}
-			if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_pod_uid,committed_at,created_at,updated_at) VALUES('default','sesn_handoff','thr_handoff','committed_message','messages','committed','["committed_event"]',1,1,'bind_handoff',1,'pod_handoff',clock_timestamp(),clock_timestamp(),clock_timestamp())`); err != nil {
+			if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_runtime_id,committed_at,created_at,updated_at) VALUES('default','sesn_handoff','thr_handoff','committed_message','messages','committed','["committed_event"]',1,1,'bind_handoff',1,'pod_handoff',clock_timestamp(),clock_timestamp(),clock_timestamp())`); err != nil {
 				t.Fatal(err)
 			}
 			if rollback {
-				if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_pod_uid,created_at,updated_at) VALUES('default','sesn_handoff','thr_handoff','zz_missing_queue','messages','delivering','["event_missing"]',1,1,'bind_handoff',1,'pod_handoff',clock_timestamp(),clock_timestamp())`); err != nil {
+				if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_runtime_id,created_at,updated_at) VALUES('default','sesn_handoff','thr_handoff','zz_missing_queue','messages','delivering','["event_missing"]',1,1,'bind_handoff',1,'pod_handoff',clock_timestamp(),clock_timestamp())`); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -273,7 +273,7 @@ func TestPostgreSQLRuntimeHandoffDiagnosticsReachProcessSink(t *testing.T) {
 		t.Fatalf("accepting release=%v", err)
 	}
 	sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", "sesn_handoff", "thr_handoff", "thr_diagnostic_child")
-	if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_pod_uid,created_at,updated_at) VALUES('default','sesn_handoff','thr_handoff','input_diagnostic','messages','accepted','["event_diagnostic"]',1,1,'bind_handoff',1,'pod_handoff',clock_timestamp(),clock_timestamp())`); err != nil {
+	if _, err := admin.Exec(`INSERT INTO session_runtime_inbox(workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,status,event_ids_json,sequence_from,sequence_to,binding_id,binding_generation,target_runtime_id,created_at,updated_at) VALUES('default','sesn_handoff','thr_handoff','input_diagnostic','messages','accepted','["event_diagnostic"]',1,1,'bind_handoff',1,'pod_handoff',clock_timestamp(),clock_timestamp())`); err != nil {
 		t.Fatal(err)
 	}
 	acknowledgeHandoffDrain(t, admin, rpc, request)

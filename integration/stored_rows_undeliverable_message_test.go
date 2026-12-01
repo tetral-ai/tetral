@@ -69,7 +69,7 @@ type replayRecorder struct {
 	loads  []recordedLoad
 	vector replayVector
 	pod    *fakeRuntimePod
-	sender jobrunner.RuntimePodDirectDeliverer
+	sender jobrunner.RuntimeDirectDeliverer
 }
 
 func (s *rowsSession) recordReplay() *replayRecorder {
@@ -83,11 +83,11 @@ func (s *rowsSession) recordReplay() *replayRecorder {
 func (r *replayRecorder) loadOnFirstCommand(request *agentruntimev1.AcceptInputRequest) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.loaded[request.GetTargetPodUid()] {
+	if r.loaded[request.GetTargetRuntimeId()] {
 		return
 	}
-	r.loaded[request.GetTargetPodUid()] = true
-	r.loads = append(r.loads, r.s.loadWhole(sessionfixture.BridgeAPIScope(request.GetSessionId(), request.GetSessionThreadId(), request.GetBindingId(), request.GetBindingGeneration(), request.GetTargetPodUid())))
+	r.loaded[request.GetTargetRuntimeId()] = true
+	r.loads = append(r.loads, r.s.loadWhole(sessionfixture.BridgeAPIScope(request.GetSessionId(), request.GetSessionThreadId(), request.GetBindingId(), request.GetBindingGeneration(), request.GetTargetRuntimeId())))
 }
 
 func (s *rowsSession) loadWhole(scope *bridgev1.RuntimeScope) recordedLoad {
@@ -506,7 +506,7 @@ func (s *rowsSession) commandSizedMessage(letter byte, target int) message {
 	}
 	shape := runtimecontrol.MessageCommandShape{
 		WorkspaceIDBytes: len(workspace.DefaultID), SessionIDBytes: len(s.sessionID), SessionThreadIDBytes: len(s.mainID),
-		BindingIDBytes: len("bind_0123456789abcdef"), BindingGeneration: 1, TargetPodUIDBytes: len(s.nextPod),
+		BindingIDBytes: len("bind_0123456789abcdef"), BindingGeneration: 1, TargetRuntimeIDBytes: len(s.nextPod),
 		RuntimeProcessIDBytes: len("process_" + s.nextPod), RuntimeInputIDBytes: runtimeInputIDBytes, InputOrder: 1,
 	}
 	bare := messagesBytes(message{})

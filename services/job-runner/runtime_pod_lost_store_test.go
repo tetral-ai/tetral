@@ -19,7 +19,7 @@ func TestRuntimePodLossUsesDurablePrivateRequestKind(t *testing.T) {
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, "bind_compaction_pod_loss", 1, "pod_compaction_pod_loss")
-	sessionfixture.SeedRuntimePodLostStatusFence(t, admin, sessionID, "bind_compaction_pod_loss", 1)
+	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, "bind_compaction_pod_loss", 1)
 	if _, err := admin.ExecContext(context.Background(),
 		`INSERT INTO session_events (
 			workspace_id, session_id, session_thread_id, event_id, sequence, type, payload_json,

@@ -49,7 +49,7 @@ describe("BridgeAPIAttachmentResolver", () => {
 
     const result = await resolver.resolve({
       request: validProviderRequest({ attachments: [validProviderAttachment()] }),
-      runtimePodUid: "pod_uid_runtime",
+      runtimeId: "pod_uid_runtime",
     });
 
     expect(result).toEqual({
@@ -77,7 +77,7 @@ describe("BridgeAPIAttachmentResolver", () => {
           bindingId: "bind_1",
           bindingGeneration: 42,
           runtimeProcessId: "process-test",
-          targetPodUid: "pod_uid_runtime",
+          targetRuntimeId: "pod_uid_runtime",
         },
       },
     });
@@ -91,7 +91,7 @@ describe("BridgeAPIAttachmentResolver", () => {
     ];
     for (const row of rows) {
       const resolver = new BridgeAPIAttachmentResolver({ address: "bridge.test:9090", tokenPath: "/var/run/bridge/token", client: row.client, metadataFactory: row.metadataFactory ?? (async () => new Metadata()) });
-      const result = await resolver.resolve({ request: validProviderRequest({ attachments: [row.attachment] }), runtimePodUid: "pod_uid_runtime" });
+      const result = await resolver.resolve({ request: validProviderRequest({ attachments: [row.attachment] }), runtimeId: "pod_uid_runtime" });
       expect(result, row.name).toMatchObject({ ok: false, error: { code: "attachment_unavailable" }, cause: expect.objectContaining({ message: row.cause }) });
     }
   });
@@ -114,7 +114,7 @@ describe("BridgeAPIAttachmentResolver", () => {
 
     const result = await resolver.resolve({
       request: validProviderRequest({ attachments: [validProviderAttachment()] }),
-      runtimePodUid: "pod_uid_runtime",
+      runtimeId: "pod_uid_runtime",
     });
 
     expect(result).toMatchObject({
@@ -144,7 +144,7 @@ describe("BridgeAPIAttachmentResolver", () => {
 
     const result = await resolver.resolve({
       request: validProviderRequest({ attachments: [validProviderAttachment()] }),
-      runtimePodUid: "pod_uid_runtime",
+      runtimeId: "pod_uid_runtime",
     });
 
     expect(result).toMatchObject({
@@ -167,7 +167,7 @@ describe("BridgeAPIAttachmentResolver", () => {
 
     const result = await resolver.resolve({
       request: validProviderRequest({ attachments: [validProviderAttachment()] }),
-      runtimePodUid: "pod_uid_runtime",
+      runtimeId: "pod_uid_runtime",
     });
 
     expect(result).toEqual({

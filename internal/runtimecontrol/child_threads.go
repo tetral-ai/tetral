@@ -98,7 +98,7 @@ func CancelClosedChildInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID
 
 func RequeueParkedTaskNotificationTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID, runtimeInputID, taskID string, now time.Time) error {
 	if _, err := tx.Exec(ctx, `UPDATE session_runtime_inbox
-		SET status='queued', binding_id=NULL, binding_generation=NULL, target_pod_uid=NULL, updated_at=$3
+		SET status='queued', binding_id=NULL, binding_generation=NULL, target_runtime_id=NULL, updated_at=$3
 		WHERE workspace_id=$1 AND runtime_input_id=$2 AND status='parked'`,
 		workspaceID, runtimeInputID, now); err != nil {
 		return err

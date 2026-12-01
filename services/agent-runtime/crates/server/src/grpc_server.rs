@@ -14,8 +14,8 @@ use tetral_observability::{
 };
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ports::TokenPort;
-use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::{
-    AgentRuntimePodService, AgentRuntimePodServiceServer,
+use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::{
+    AgentRuntimeService, AgentRuntimeServiceServer,
 };
 use tetral_runtime_kernel::{Defect, Instant, Scope, Spawner, TaskFailure, now};
 use tetral_runtime_ports::transport::{
@@ -28,12 +28,11 @@ use tower::Service;
 use tracing::Instrument;
 
 use crate::authorize::{JOB_RUNNER_METHODS, Refusal, authorize, bearer_token};
-use crate::config::ServiceAccount;
 use crate::state::{PodState, Readiness};
 
-const POD_SERVICE: &str = "tetral.agent_runtime.v1.AgentRuntimePodService";
+const POD_SERVICE: &str = "tetral.agent_runtime.v1.AgentRuntimeService";
 const APPLY_RUNTIME_CONFIG_PATH: &str =
-    "/tetral.agent_runtime.v1.AgentRuntimePodService/ApplyRuntimeConfig";
+    "/tetral.agent_runtime.v1.AgentRuntimeService/ApplyRuntimeConfig";
 const UNKNOWN_METHOD: &str = "unknown_method";
 pub(crate) const DEFECT_MESSAGE: &str = "runtime pod command failed";
 const NOT_READY_MESSAGE: &str = "runtime pod not ready";
@@ -52,7 +51,6 @@ pub struct PodGrpc<S, T> {
 
 struct Shared<T> {
     tokens: T,
-    job_runner: ServiceAccount,
     state: PodState,
     pod: Spawner,
     service: &'static str,
@@ -71,7 +69,6 @@ impl<S: Clone, T> Clone for PodGrpc<S, T> {
 pub fn pod_grpc<S, T>(
     inner: S,
     tokens: T,
-    job_runner: ServiceAccount,
     state: PodState,
     pod: Spawner,
     service: &'static str,
@@ -86,7 +83,6 @@ pub fn pod_grpc<S, T>(
         inner,
         shared: Arc::new(Shared {
             tokens,
-            job_runner,
             state,
             pod,
             service,
@@ -96,8 +92,8 @@ pub fn pod_grpc<S, T>(
 }
 
 pub struct PodHandlers<H> {
-    commands: AgentRuntimePodServiceServer<H>,
-    config: AgentRuntimePodServiceServer<H>,
+    commands: AgentRuntimeServiceServer<H>,
+    config: AgentRuntimeServiceServer<H>,
 }
 
 impl<H> Clone for PodHandlers<H> {
@@ -109,23 +105,23 @@ impl<H> Clone for PodHandlers<H> {
     }
 }
 
-pub fn pod_handlers<H: AgentRuntimePodService>(handlers: H) -> PodHandlers<H> {
+pub fn pod_handlers<H: AgentRuntimeService>(handlers: H) -> PodHandlers<H> {
     let handlers = Arc::new(handlers);
     let bytes = runtime_command_message_bytes();
     PodHandlers {
-        commands: AgentRuntimePodServiceServer::from_arc(Arc::clone(&handlers))
+        commands: AgentRuntimeServiceServer::from_arc(Arc::clone(&handlers))
             .max_decoding_message_size(bytes)
             .max_encoding_message_size(bytes),
-        config: AgentRuntimePodServiceServer::from_arc(handlers)
+        config: AgentRuntimeServiceServer::from_arc(handlers)
             .max_decoding_message_size(runtime_config_message_bytes())
             .max_encoding_message_size(bytes),
     }
 }
 
-impl<H: AgentRuntimePodService> Service<Request<GrpcBody>> for PodHandlers<H> {
+impl<H: AgentRuntimeService> Service<Request<GrpcBody>> for PodHandlers<H> {
     type Response = Response<GrpcBody>;
     type Error = Infallible;
-    type Future = <AgentRuntimePodServiceServer<H> as Service<Request<GrpcBody>>>::Future;
+    type Future = <AgentRuntimeServiceServer<H> as Service<Request<GrpcBody>>>::Future;
 
     fn poll_ready(&mut self, _context: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
         Poll::Ready(Ok(()))
@@ -200,7 +196,7 @@ where
                     started,
                     finished: false,
                 };
-                match authorize(&shared.tokens, &shared.job_runner, &call.path, token).await {
+                match authorize(&shared.tokens, &call.path, token) {
                     Err(refusal) => Ok(call.refuse(refusal)),
                     Ok(account) if shared.state.readiness() == Readiness::NotReady => {
                         call.caller = account;

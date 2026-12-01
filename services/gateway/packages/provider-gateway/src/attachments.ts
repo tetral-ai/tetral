@@ -1,20 +1,3 @@
-/**
- * @packageDocumentation
- *
- * Resolves provider-request attachment references through the Agent Runtime
- * Bridge before provider lowering begins. The adapter presents projected bearer
- * metadata on each Bridge call, derives its scope from the validated provider
- * request and caller pod, and returns byte-bearing attachments together with
- * any identity-bearing per-reference rejections, or one bounded whole-request
- * error.
- *
- * Resolution preserves request order and verifies returned origins and MIME
- * types. Deleted references remain local rejections while transport outages and
- * malformed responses fail the complete resolution. `ProviderGatewayServiceShell`
- * calls this adapter before invoking the provider streamer; the adapter calls the
- * generated Bridge API client and supplies the resolved bytes to the lowering
- * boundary without taking durable ownership of them.
- */
 import { credentials, status } from "@grpc/grpc-js";
 import { traceparentClientInterceptor } from "@tetral/ts-observability";
 import type {
@@ -39,18 +22,12 @@ import type {
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ResolvedProviderRequestAttachment } from "@tetral/gateway-lowering/src/request.js";
 import type { ProviderErrorInput } from "@tetral/gateway-lowering/src/errors.js";
-import { buildOutboundBearerMetadata } from "./auth.js";
+import { roleMetadata } from "@tetral/gateway-protocol/src/role-token.js";
 import type { ProviderAttachmentFailure, ProviderAttachmentResolveInput, ProviderAttachmentResolver } from "./service.js";
-import type { ServiceAccountTokenConfig } from "./auth.js";
 import { GatewayGrpcKeepaliveTimeMs, GatewayGrpcKeepaliveTimeoutMs } from "./bounds.js";
 
-// Bridge attachment RPC channel cap: one maximum attachment payload (10 MiB) plus
-// 64 KiB of protobuf/message headroom. The extra bytes cover the serialized
-// envelope, not a second attachment payload.
-/** Maximum message size accepted in either direction on the Bridge attachment channel. */
 export const BridgeAttachmentGrpcMessageBytes = 10 * 1024 * 1024 + 64 * 1024;
 
-/** Builds the symmetric gRPC message limits used by the Bridge attachment client. */
 export function bridgeAttachmentGrpcChannelOptions(): ChannelOptions {
   return {
     "grpc.max_receive_message_length": BridgeAttachmentGrpcMessageBytes,
@@ -61,15 +38,12 @@ export function bridgeAttachmentGrpcChannelOptions(): ChannelOptions {
   };
 }
 
-/** Construction inputs for the Bridge-backed provider attachment resolver. */
 export interface BridgeAPIAttachmentResolverOptions {
   readonly address: string;
-  readonly tokenPath: string;
-  readonly metadataFactory?: (config: ServiceAccountTokenConfig) => Promise<Metadata>;
+  readonly roleToken: string;
   readonly client?: BridgeAttachmentClient;
 }
 
-/** Unary Agent Runtime Bridge operation required to resolve transient attachment origins. */
 export interface BridgeAttachmentClient {
   resolveTransientAttachment(
     request: ResolveTransientAttachmentRequest,
@@ -79,21 +53,14 @@ export interface BridgeAttachmentClient {
   ): unknown;
 }
 
-/**
- * Adapts scoped Bridge attachment RPCs to the provider service's attachment
- * resolver interface, preserving typed per-reference rejections separately
- * from whole-request failures.
- */
 export class BridgeAPIAttachmentResolver implements ProviderAttachmentResolver {
   private readonly client: BridgeAttachmentClient;
   private readonly calls = new Map<ClientUnaryCall, Promise<void>>();
   private closing = false;
   private closed: Promise<void> | undefined;
-  private readonly metadataFactory: (config: ServiceAccountTokenConfig) => Promise<Metadata>;
 
   constructor(private readonly options: BridgeAPIAttachmentResolverOptions) {
     this.client = options.client ?? new AgentRuntimeBridgeServiceClient(options.address, credentials.createInsecure(), { ...bridgeAttachmentGrpcChannelOptions(), interceptors: [traceparentClientInterceptor] });
-    this.metadataFactory = options.metadataFactory ?? buildOutboundBearerMetadata;
   }
 
   close(): Promise<void> {
@@ -157,7 +124,6 @@ export class BridgeAPIAttachmentResolver implements ProviderAttachmentResolver {
     }
   }
 
-  /** Resolves all request attachments in order and validates every returned origin. */
   async resolve(input: ProviderAttachmentResolveInput): Promise<
     {
       readonly ok: true;
@@ -168,14 +134,9 @@ export class BridgeAPIAttachmentResolver implements ProviderAttachmentResolver {
   > {
     const deadline =
       input.deadline ?? Date.now() + (input.request.limits?.timeoutMs ?? 30000);
-    let metadata: Metadata;
-    try {
-      metadata = await this.metadataFactory({ tokenPath: this.options.tokenPath });
-    } catch (error) {
-      return { ok: false, error: attachmentBridgeError(), cause: error };
-    }
+    const metadata = roleMetadata(this.options.roleToken);
 
-    const scope = bridgeScope(input.request, input.runtimePodUid);
+    const scope = bridgeScope(input.request, input.runtimeId);
 
     const resolved: ResolvedProviderRequestAttachment[] = [];
     const rejections: ProviderAttachmentRejection[] = [];
@@ -267,7 +228,7 @@ export class BridgeAPIAttachmentResolver implements ProviderAttachmentResolver {
   }
 }
 
-function bridgeScope(request: ProviderRequest, runtimePodUid: string): RuntimeScope {
+function bridgeScope(request: ProviderRequest, runtimeId: string): RuntimeScope {
   return {
     workspaceId: request.workspaceId,
     sessionId: request.sessionId,
@@ -275,7 +236,7 @@ function bridgeScope(request: ProviderRequest, runtimePodUid: string): RuntimeSc
     binding: {
       bindingId: request.bindingId,
       bindingGeneration: request.bindingGeneration,
-      targetPodUid: runtimePodUid,
+      targetRuntimeId: runtimeId,
       runtimeProcessId: request.runtimeProcessId,
     },
   };
@@ -302,18 +263,6 @@ function attachmentBridgeError(): ProviderErrorInput {
   };
 }
 
-// Resolve outcome -> Gateway action. Per-ref domain outcomes ride IN-BAND as typed
-// response fields and are handled in resolveTransient() (they never reach this
-// classifier); transport statuses are mapped by the closed arms below, with every
-// unrecognized error taking the fatal catch-all.
-//
-//   | resolve outcome                                   | Gateway action                              |
-//   | ------------------------------------------------- | ------------------------------------------- |
-//   | in-band transient unavailable (expired/consumed)  | drop that ref, report on attachment-        |
-//   |                                                   | rejections, proceed with the valid subset   |
-//   | INVALID_ARGUMENT (scope/origin/mime/malformed)    | reject the whole ProviderRequest as invalid |
-//   | UNAVAILABLE / DEADLINE_EXCEEDED (outage)          | retryable whole-request error, zero drops   |
-//   | any other status or error                         | fatal whole-request error, never retryable  |
 function classifyAttachmentBridgeError(error: unknown): ProviderErrorInput {
   const code = (error as Partial<ServiceError>).code;
   if (code === status.INVALID_ARGUMENT) {

@@ -2232,7 +2232,7 @@ func TestCancelInterruptFencedMessagesUsesCanonicalFollowerIdentity(t *testing.T
 	} {
 		if _, err := admin.ExecContext(ctx, `INSERT INTO session_runtime_inbox (
 			workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,
-			sequence_from,sequence_to,status,binding_id,binding_generation,target_pod_uid,created_at,updated_at
+			sequence_from,sequence_to,status,binding_id,binding_generation,target_runtime_id,created_at,updated_at
 		) VALUES ('default',$1,$2,$3,$4,'[]',$5,$5,$6,
 			CASE WHEN $6='delivering' THEN 'bind_interrupt_followers' END,
 			CASE WHEN $6='delivering' THEN 1 END,

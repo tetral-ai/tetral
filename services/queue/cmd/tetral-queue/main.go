@@ -6,12 +6,14 @@ import (
 	"os"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/workload"
 	tetralqueue "github.com/tetral-ai/tetral/services/queue"
 )
 
-var openDatabase = dbconnect.OpenProtectedDSNFromEnv
+var openDatabase = dbconnect.OpenDSNFromEnv
 var runQueueService = tetralqueue.Run
 var listenTCP = net.Listen
 var verifySchema = func(ctx context.Context, client *dbconnect.Client) error { return client.VerifySchema(ctx) }
@@ -62,6 +64,10 @@ func run(ctx context.Context, env tetralqueue.Env) error {
 	if err := store.VerifyReady(ctx); err != nil {
 		return workload.LogStartupFailure(logger, "queue", workload.WithStartupFailureCause(workload.StartupFailureCauseDependencyReadiness, err))
 	}
+	authenticator, err := internalgrpcauth.AuthenticatorFromEnv(env)
+	if err != nil {
+		return workload.LogStartupFailure(logger, "queue", workload.WithStartupFailureCause(workload.StartupFailureCauseConfiguration, err))
+	}
 	coldStart.Advance(ctx)
-	return runQueueService(ctx, cfg, store, tetralqueue.RuntimeConfig{Listen: listenTCP, Logger: logger, DBStatsProvider: openResult.Client, MaintenanceStore: store})
+	return runQueueService(ctx, cfg, store, tetralqueue.RuntimeConfig{Listen: listenTCP, Logger: logger, DBStatsProvider: openResult.Client, MaintenanceStore: store, ServerOptions: authenticator.RequireRole(roletoken.RoleJobRunner)})
 }

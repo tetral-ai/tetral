@@ -62,7 +62,7 @@
         "runtime_process_id": "process_pod_0000000000000008",
         "session_id": "sesn_0000000000000009",
         "session_thread_id": "thread_000000000000000a",
-        "target_pod_uid": "pod_0000000000000008",
+        "target_runtime_id": "pod_0000000000000008",
         "workspace_id": "default"
       },
       "loads": [
@@ -161,7 +161,7 @@
         "runtime_process_id": "process_pod_0000000000000008",
         "session_id": "sesn_0000000000000009",
         "session_thread_id": "thread_000000000000000a",
-        "target_pod_uid": "pod_0000000000000008",
+        "target_runtime_id": "pod_0000000000000008",
         "workspace_id": "default"
       }
     },
@@ -190,7 +190,7 @@
         "runtime_process_id": "process_pod_0000000000000008",
         "session_id": "sesn_0000000000000009",
         "session_thread_id": "thread_000000000000000a",
-        "target_pod_uid": "pod_0000000000000008",
+        "target_runtime_id": "pod_0000000000000008",
         "workspace_id": "default"
       }
     },
@@ -204,7 +204,7 @@
         "runtime_process_id": "process_pod_0000000000000008",
         "session_id": "sesn_0000000000000009",
         "session_thread_id": "thread_000000000000000a",
-        "target_pod_uid": "pod_0000000000000008",
+        "target_runtime_id": "pod_0000000000000008",
         "workspace_id": "default"
       }
     },
@@ -221,7 +221,7 @@
         "runtime_process_id": "process_pod_0000000000000008",
         "session_id": "sesn_0000000000000009",
         "session_thread_id": "thread_000000000000000a",
-        "target_pod_uid": "pod_0000000000000008",
+        "target_runtime_id": "pod_0000000000000008",
         "workspace_id": "default"
       }
     }

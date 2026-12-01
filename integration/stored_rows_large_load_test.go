@@ -422,7 +422,7 @@ type receiptReader struct {
 func (s *rowsSession) receiptReaderOverGRPC(token string) *receiptReader {
 	s.t.Helper()
 	scope := s.scope(s.mainID)
-	endpoint := serveContentBridge(s.t, s.store, map[string]string{token: scope.GetBinding().GetTargetPodUid()}, nil)
+	endpoint := serveContentBridge(s.t, s.store, map[string]string{token: scope.GetBinding().GetTargetRuntimeId()}, nil)
 	return &receiptReader{t: s.t, s: s, ctx: metadata.AppendToOutgoingContext(s.ctx, "authorization", "Bearer "+token), grpc: endpoint.Client, scope: scope}
 }
 

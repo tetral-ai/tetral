@@ -5,11 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
-	"net"
-	"net/http"
-	"net/netip"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,10 +23,8 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/id"
 	internalgrpc "github.com/tetral-ai/tetral/internal/internalgrpc"
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
-	enginekubernetes "github.com/tetral-ai/tetral/internal/kubernetes"
 	"github.com/tetral-ai/tetral/internal/queue"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
@@ -115,29 +109,28 @@ type RuntimeCleanupTargetProver interface {
 }
 
 type RuntimeCommandSender interface {
-	AcceptInput(context.Context, RuntimePodTarget, *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error)
-	AcceptAgentMail(context.Context, RuntimePodTarget, *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error)
-	AcceptTaskNotification(context.Context, RuntimePodTarget, *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error)
-	AcceptNonStartingInput(context.Context, RuntimePodTarget, *agentruntimev1.AcceptNonStartingInputRequest) (*agentruntimev1.AcceptNonStartingInputResponse, error)
-	Interrupt(context.Context, RuntimePodTarget, *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error)
-	ResolveToolConfirmation(context.Context, RuntimePodTarget, *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error)
-	ApplyRuntimeConfig(context.Context, RuntimePodTarget, *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error)
-	CleanupSession(context.Context, RuntimePodTarget, *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error)
+	AcceptInput(context.Context, RuntimeTarget, *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error)
+	AcceptAgentMail(context.Context, RuntimeTarget, *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error)
+	AcceptTaskNotification(context.Context, RuntimeTarget, *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error)
+	AcceptNonStartingInput(context.Context, RuntimeTarget, *agentruntimev1.AcceptNonStartingInputRequest) (*agentruntimev1.AcceptNonStartingInputResponse, error)
+	Interrupt(context.Context, RuntimeTarget, *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error)
+	ResolveToolConfirmation(context.Context, RuntimeTarget, *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error)
+	ApplyRuntimeConfig(context.Context, RuntimeTarget, *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error)
+	CleanupSession(context.Context, RuntimeTarget, *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error)
 }
 
 type RuntimeRecoveryCommandSender interface {
-	RecoverThread(context.Context, RuntimePodTarget, *agentruntimev1.RecoverThreadRequest) (*agentruntimev1.RecoverThreadResponse, error)
+	RecoverThread(context.Context, RuntimeTarget, *agentruntimev1.RecoverThreadRequest) (*agentruntimev1.RecoverThreadResponse, error)
 }
 
 type RuntimeCommandPlan struct {
-	placement             *runtimePlacementChoice
 	StaleAccepted         bool
 	DeliveryAuthorityLost bool
 	SettledAccepted       bool
 	QueueLeaseSettled     bool
 	CleanupTargetGone     bool
 	RecoveryPrepared      bool
-	Target                RuntimePodTarget
+	Target                RuntimeTarget
 	AttemptedBinding      RuntimeAttemptedBinding
 	AcceptInput           *agentruntimev1.AcceptInputRequest
 	AcceptAgentMail       *agentruntimev1.AcceptAgentMailRequest
@@ -154,7 +147,7 @@ type RuntimeCommandPlan struct {
 type RuntimeAttemptedBinding struct {
 	BindingID        string
 	Generation       int64
-	TargetPodUID     string
+	TargetRuntimeID  string
 	RuntimeProcessID string
 }
 
@@ -396,21 +389,22 @@ type RuntimeTaskNotificationPlan struct {
 	ResultJSON           string
 }
 
-type RuntimePodTarget struct {
-	Namespace        string
-	PodName          string
-	PodUID           string
+type RuntimeTarget struct {
+	RuntimeID        string
 	RuntimeProcessID string
-	PodIP            string
-	Port             int
+	Address          string
 }
 
-type RuntimePodDirectDeliverer struct {
+func runtimeTargetOf(binding runtimecontrol.Binding) RuntimeTarget {
+	return RuntimeTarget{RuntimeID: binding.RuntimeID, RuntimeProcessID: binding.RuntimeProcessID, Address: binding.Address}
+}
+
+type RuntimeDirectDeliverer struct {
 	Store  RuntimeDeliveryStore
 	Sender RuntimeCommandSender
 }
 
-func (d RuntimePodDirectDeliverer) ReplaceMalformedRuntimeInputCustody(ctx context.Context, job RuntimeJob) (runtimecontrol.ReplaceMalformedRuntimeInputCustodyResult, error) {
+func (d RuntimeDirectDeliverer) ReplaceMalformedRuntimeInputCustody(ctx context.Context, job RuntimeJob) (runtimecontrol.ReplaceMalformedRuntimeInputCustodyResult, error) {
 	replacer, ok := d.Store.(interface {
 		ReplaceMalformedRuntimeInputCustody(context.Context, RuntimeJob) (runtimecontrol.ReplaceMalformedRuntimeInputCustodyResult, error)
 	})
@@ -420,7 +414,7 @@ func (d RuntimePodDirectDeliverer) ReplaceMalformedRuntimeInputCustody(ctx conte
 	return replacer.ReplaceMalformedRuntimeInputCustody(ctx, job)
 }
 
-func (d RuntimePodDirectDeliverer) FinalizeMalformedRuntimeInputCustody(ctx context.Context, lease MalformedRuntimeInputLease) (MalformedRuntimeInputCustodyResult, error) {
+func (d RuntimeDirectDeliverer) FinalizeMalformedRuntimeInputCustody(ctx context.Context, lease MalformedRuntimeInputLease) (MalformedRuntimeInputCustodyResult, error) {
 	finalizer, ok := d.Store.(interface {
 		FinalizeMalformedRuntimeInputCustody(context.Context, MalformedRuntimeInputLease) (MalformedRuntimeInputCustodyResult, error)
 	})
@@ -430,7 +424,7 @@ func (d RuntimePodDirectDeliverer) FinalizeMalformedRuntimeInputCustody(ctx cont
 	return finalizer.FinalizeMalformedRuntimeInputCustody(ctx, lease)
 }
 
-func (d RuntimePodDirectDeliverer) FinalizeRuntimeDelivery(ctx context.Context, job RuntimeJob, result RuntimeDeliveryResult) (RuntimeDeliveryResult, error) {
+func (d RuntimeDirectDeliverer) FinalizeRuntimeDelivery(ctx context.Context, job RuntimeJob, result RuntimeDeliveryResult) (RuntimeDeliveryResult, error) {
 	finalizer, ok := d.Store.(RuntimeDeliveryFinalizationStore)
 	if !ok || finalizer == nil {
 		return RuntimeDeliveryResult{}, errors.New("runtime delivery finalizer is unavailable")
@@ -438,7 +432,7 @@ func (d RuntimePodDirectDeliverer) FinalizeRuntimeDelivery(ctx context.Context, 
 	return finalizer.FinalizeRuntimeDelivery(ctx, job, result)
 }
 
-func (d RuntimePodDirectDeliverer) ReplayRuntimeDeliveryFinalization(ctx context.Context, job RuntimeJob) (RuntimeDeliveryResult, bool, error) {
+func (d RuntimeDirectDeliverer) ReplayRuntimeDeliveryFinalization(ctx context.Context, job RuntimeJob) (RuntimeDeliveryResult, bool, error) {
 	replayer, ok := d.Store.(RuntimeDeliveryFinalizationStore)
 	if !ok || replayer == nil {
 		return RuntimeDeliveryResult{}, false, errors.New("runtime delivery finalization replayer is unavailable")
@@ -446,7 +440,7 @@ func (d RuntimePodDirectDeliverer) ReplayRuntimeDeliveryFinalization(ctx context
 	return replayer.ReplayRuntimeDeliveryFinalization(ctx, job)
 }
 
-func (d RuntimePodDirectDeliverer) FinalizeRuntimeCleanupExhaustion(ctx context.Context, job RuntimeJob, result RuntimeDeliveryResult) (RuntimeDeliveryResult, error) {
+func (d RuntimeDirectDeliverer) FinalizeRuntimeCleanupExhaustion(ctx context.Context, job RuntimeJob, result RuntimeDeliveryResult) (RuntimeDeliveryResult, error) {
 	store, ok := d.Store.(RuntimeCleanupDeliveryStore)
 	if !ok || store == nil {
 		return RuntimeDeliveryResult{}, errors.New("runtime cleanup exhaustion finalizer is unavailable")
@@ -454,7 +448,7 @@ func (d RuntimePodDirectDeliverer) FinalizeRuntimeCleanupExhaustion(ctx context.
 	return store.FinalizeRuntimeCleanupExhaustion(ctx, job, result)
 }
 
-func (d RuntimePodDirectDeliverer) RuntimeCleanupDeliveryAuthority(ctx context.Context, job RuntimeJob) (RuntimeCleanupDeliveryAuthority, error) {
+func (d RuntimeDirectDeliverer) RuntimeCleanupDeliveryAuthority(ctx context.Context, job RuntimeJob) (RuntimeCleanupDeliveryAuthority, error) {
 	store, ok := d.Store.(RuntimeCleanupDeliveryStore)
 	if !ok || store == nil {
 		return RuntimeCleanupDeliveryAuthority{}, errors.New("runtime cleanup authority store is unavailable")
@@ -462,7 +456,7 @@ func (d RuntimePodDirectDeliverer) RuntimeCleanupDeliveryAuthority(ctx context.C
 	return store.RuntimeCleanupDeliveryAuthority(ctx, job)
 }
 
-func (d RuntimePodDirectDeliverer) DeliverRuntimeJob(ctx context.Context, job RuntimeJob) (RuntimeDeliveryResult, error) {
+func (d RuntimeDirectDeliverer) DeliverRuntimeJob(ctx context.Context, job RuntimeJob) (RuntimeDeliveryResult, error) {
 	if d.Store == nil {
 		return RuntimeDeliveryResult{
 			Status:       RuntimeDeliveryRejected,
@@ -703,12 +697,12 @@ func runtimeDeliveryResultWithAttemptedBinding(
 	}
 	result.AttemptedBindingID = attempt.BindingID
 	result.AttemptedBindingGeneration = attempt.Generation
-	result.AttemptedTargetPodUID = attempt.TargetPodUID
+	result.AttemptedTargetRuntimeID = attempt.TargetRuntimeID
 	result.AttemptedRuntimeProcessID = attempt.RuntimeProcessID
 	return result
 }
 
-func (d RuntimePodDirectDeliverer) prepareRuntimeInputRejection(ctx context.Context, job RuntimeJob, result RuntimeDeliveryResult) (bool, error) {
+func (d RuntimeDirectDeliverer) prepareRuntimeInputRejection(ctx context.Context, job RuntimeJob, result RuntimeDeliveryResult) (bool, error) {
 	if job.Kind != queue.KindRuntimeInput || result.Status != RuntimeDeliveryRejected || result.Retryable {
 		return false, nil
 	}
@@ -750,70 +744,47 @@ func runtimeDeliveryResultFromSendError(err error) (RuntimeDeliveryResult, error
 type PostgreSQLRuntimeDeliveryStore struct {
 	Client              *dbconnect.Client
 	Logger              *slog.Logger
-	PlacementMetrics    *RuntimePlacementMetrics
-	RuntimeGRPCPort     int
 	TargetResolver      RuntimeTargetResolver
 	AttachmentBlobStore blob.BlobStore
 	Clock               func() time.Time
-	RetryBudgets        runtimeRetryBudgets
 	SessionIdleCleanup  time.Duration
 }
 
-func NewPostgreSQLRuntimeDeliveryStore(client *dbconnect.Client, runtimeGRPCPort int, resolver RuntimeTargetResolver) *PostgreSQLRuntimeDeliveryStore {
+func NewPostgreSQLRuntimeDeliveryStore(client *dbconnect.Client, resolver RuntimeTargetResolver) *PostgreSQLRuntimeDeliveryStore {
 	return &PostgreSQLRuntimeDeliveryStore{
 		Client:             client,
-		RuntimeGRPCPort:    runtimeGRPCPort,
 		TargetResolver:     resolver,
 		Clock:              func() time.Time { return storage.Now() },
-		RetryBudgets:       runtimeRetryBudgets{ProviderReschedule: runtimecontrol.DefaultProviderRescheduleBudget, CompactionReschedule: runtimecontrol.DefaultCompactionRescheduleBudget},
 		SessionIdleCleanup: runtimecontrol.DefaultSessionIdleCleanup,
 	}
 }
 
-func NewJobRunnerRuntimeDeliveryStore(
-	client *dbconnect.Client,
-	logger *slog.Logger,
-	cfg JobRunnerConfig,
-	bindingSnapshot func() enginekubernetes.BindingVisibilitySnapshot,
-) *PostgreSQLRuntimeDeliveryStore {
-	metrics := &RuntimePlacementMetrics{}
-	store := NewPostgreSQLRuntimeDeliveryStore(client, cfg.AgentRuntimeGRPCPort, KubernetesRuntimeTargetResolver{Snapshot: bindingSnapshot, PlacementPolicy: cfg.PlacementPolicy, ProcessPolicy: cfg.ProcessPolicy, PlacementMetrics: metrics})
+func NewJobRunnerRuntimeDeliveryStore(client *dbconnect.Client, logger *slog.Logger, cfg JobRunnerConfig) *PostgreSQLRuntimeDeliveryStore {
+	store := NewPostgreSQLRuntimeDeliveryStore(client, ProcessTargetResolver{})
 	store.Logger = logger
-	store.PlacementMetrics = metrics
-	store.RetryBudgets = runtimeRetryBudgets{ProviderReschedule: cfg.ProviderRescheduleBudget, CompactionReschedule: cfg.CompactionRescheduleBudget}
 	store.SessionIdleCleanup = cfg.SessionIdleCleanup
 	return store
 }
 
 type RunnerDependencies struct {
-	Database        *dbconnect.Client
-	Logger          *slog.Logger
-	Config          JobRunnerConfig
-	BindingSnapshot func() enginekubernetes.BindingVisibilitySnapshot
-	GetPod          func(context.Context, string, string) (*enginekubernetes.PodObservation, error)
-	Attachments     blob.BlobStore
-	Queue           QueueClient
-	Sender          RuntimeCommandSender
-	RepairSignal    *RuntimePodLossRepairSignal
+	Database    *dbconnect.Client
+	Logger      *slog.Logger
+	Config      JobRunnerConfig
+	Attachments blob.BlobStore
+	Queue       QueueClient
+	Sender      RuntimeCommandSender
 }
 
 func NewRunner(dependencies RunnerDependencies) (*JobRunner, *PostgreSQLRuntimeDeliveryStore) {
-	store := NewJobRunnerRuntimeDeliveryStore(dependencies.Database, dependencies.Logger, dependencies.Config, dependencies.BindingSnapshot)
-	resolver := store.TargetResolver.(KubernetesRuntimeTargetResolver)
-	resolver.GetPod = dependencies.GetPod
-	store.TargetResolver = resolver
+	store := NewJobRunnerRuntimeDeliveryStore(dependencies.Database, dependencies.Logger, dependencies.Config)
 	store.AttachmentBlobStore = dependencies.Attachments
 	return &JobRunner{
 		Queue:     dependencies.Queue,
-		Deliverer: RuntimePodDirectDeliverer{Store: store, Sender: dependencies.Sender},
-		Repair:    NewRuntimePodLossRepair(store, dependencies.RepairSignal, dependencies.Logger),
+		Deliverer: RuntimeDirectDeliverer{Store: store, Sender: dependencies.Sender},
+		Observer:  &RuntimeObserver{Client: dependencies.Database, Interval: dependencies.Config.ProcessPolicy.ReportInterval, Logger: dependencies.Logger},
 		Config:    dependencies.Config,
 	}, store
 }
-
-var errRuntimeVisibilityUnavailable = runtimecontrol.PreparationError{Kind: "runtime_visibility_unavailable", Message: "process-aware Runtime target resolution is unavailable", Retryable: true}
-
-const maxRuntimePreparationReentries = 2
 
 func (s *PostgreSQLRuntimeDeliveryStore) PrepareRuntimeCommand(ctx context.Context, job RuntimeJob) (RuntimeCommandPlan, error) {
 	started := time.Now()
@@ -828,10 +799,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 	}
 	if job.WorkspaceID == "" || job.SessionID == "" || (job.Kind != queue.KindRuntimeRecovery && job.RuntimeInputID == "") {
 		return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "runtime job identity is incomplete", Retryable: false}
-	}
-	port := s.RuntimeGRPCPort
-	if port <= 0 {
-		port = defaultAgentRuntimeGRPCPort
 	}
 	now := storage.Now()
 	if s.Clock != nil {
@@ -848,7 +815,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 			}
 		}
 		if job.Kind == queue.KindSessionDeleteCleanup {
-			deletePlan, err := s.prepareSessionDeleteCleanupCommandTx(ctx, tx, job, port, now)
+			deletePlan, err := s.prepareSessionDeleteCleanupCommandTx(ctx, tx, job, now)
 			if err != nil {
 				return err
 			}
@@ -911,7 +878,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 			}
 		}
 		if job.Kind == queue.KindRuntimeInput && queue.IsNonStartingRuntimeInputKind(job.InputKind) {
-			nonStartingPlan, err := s.prepareNonStartingInputTx(ctx, tx, job, port, now)
+			nonStartingPlan, err := s.prepareNonStartingInputTx(ctx, tx, job, now)
 			if err != nil {
 				return err
 			}
@@ -919,7 +886,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 			return nil
 		}
 		if job.Kind == queue.KindCleanupSession {
-			cleanupPlan, err := s.prepareCleanupSessionCommandTx(ctx, tx, job, port, now)
+			cleanupPlan, err := s.prepareCleanupSessionCommandTx(ctx, tx, job, now)
 			if err != nil {
 				return err
 			}
@@ -927,7 +894,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 			return nil
 		}
 		if job.Kind == queue.KindRuntimeInput && job.InputKind == "agent_mail" {
-			mailPlan, err := s.prepareAgentMailCommandTx(ctx, tx, job, port, now)
+			mailPlan, err := s.prepareAgentMailCommandTx(ctx, tx, job, now)
 			if err != nil {
 				return err
 			}
@@ -935,7 +902,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 			return nil
 		}
 		if job.Kind == queue.KindRuntimeInput && job.InputKind == "task_notification" {
-			taskPlan, taskCommandPlan, err := s.prepareTaskNotificationCommandTx(ctx, tx, job, port, now)
+			taskPlan, taskCommandPlan, err := s.prepareTaskNotificationCommandTx(ctx, tx, job, now)
 			if err != nil {
 				return err
 			}
@@ -996,7 +963,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 		if err != nil {
 			return err
 		}
-		plan, err = runtimeCommandPlanForPayload(job, sessionThreadID, runtimeInputID, payloadJSON, binding, port)
+		plan, err = runtimeCommandPlanForPayload(job, sessionThreadID, runtimeInputID, payloadJSON, binding)
 		if err != nil || plan.AcceptInput == nil || job.InputKind != "messages" ||
 			proto.Size(plan.AcceptInput) <= runtimecontrol.RuntimeCommandDeliveryBytes {
 			return err
@@ -1009,50 +976,12 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareRuntimeCommand(ctx context.Conte
 		return nil
 	})
 	if err != nil {
-		var confirmation runtimePodConfirmationRequired
-		if errors.As(err, &confirmation) {
-			resolver, ok := s.TargetResolver.(KubernetesRuntimeTargetResolver)
-			if !ok {
-				return RuntimeCommandPlan{}, err
-			}
-			observation, confirmErr := resolver.confirmRuntimePod(ctx, confirmation.binding)
-			if confirmErr != nil {
-				return RuntimeCommandPlan{}, confirmErr
-			}
-			return s.prepareRuntimeCommand(context.WithValue(ctx, runtimePodObservationKey{}, observation), job, reentries)
-		}
-		var sampleRequired runtimePlacementRequiredError
-		if errors.As(err, &sampleRequired) {
-			resolver, ok := s.TargetResolver.(KubernetesRuntimeTargetResolver)
-			if !ok {
-				return RuntimeCommandPlan{}, err
-			}
-			choice, sampleErr := resolver.sampleRuntimePlacement(ctx, s.Client, job)
-			if sampleErr != nil {
-				return RuntimeCommandPlan{placement: &choice}, sampleErr
-			}
-			plan, prepareErr := s.prepareRuntimeCommand(context.WithValue(ctx, runtimePlacementContextKey{}, choice), job, reentries)
-			plan.placement = &choice
-			return plan, prepareErr
-		}
-	}
-	if err != nil {
-		var lostBinding runtimeBindingLostError
-		if errors.As(err, &lostBinding) {
-			if reentries >= maxRuntimePreparationReentries {
-				return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "runtime_reconcile_invariant", Message: "runtime preparation did not converge after durable repair", Retryable: false}
-			}
-			if err := s.repairLostRuntimeBinding(ctx, job, lostBinding.binding, now); err != nil {
-				return RuntimeCommandPlan{}, err
-			}
-			return s.prepareRuntimeCommand(ctx, job, reentries+1)
-		}
 		return RuntimeCommandPlan{}, err
 	}
 	return plan, nil
 }
 
-func (s *PostgreSQLRuntimeDeliveryStore) prepareNonStartingInputTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, port int, now time.Time) (RuntimeCommandPlan, error) {
+func (s *PostgreSQLRuntimeDeliveryStore) prepareNonStartingInputTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) (RuntimeCommandPlan, error) {
 	var change, payloadJSON string
 	switch job.InputKind {
 	case queue.RuntimeInputKindMachineMessage:
@@ -1103,11 +1032,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareNonStartingInputTx(ctx context.C
 		return RuntimeCommandPlan{}, err
 	}
 	return RuntimeCommandPlan{
-		Target:           RuntimePodTarget{Namespace: binding.Namespace, PodName: binding.PodName, PodUID: binding.PodUID, RuntimeProcessID: binding.RuntimeProcessID, PodIP: binding.PodIP, Port: port},
-		AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetPodUID: binding.PodUID, RuntimeProcessID: binding.RuntimeProcessID},
+		Target:           runtimeTargetOf(binding),
+		AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetRuntimeID: binding.RuntimeID, RuntimeProcessID: binding.RuntimeProcessID},
 		AcceptNonStarting: &agentruntimev1.AcceptNonStartingInputRequest{
 			WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID,
-			BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetPodUid: binding.PodUID,
+			BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: binding.RuntimeID,
 			RuntimeInputId: job.RuntimeInputID, InputOrder: job.SequenceTo, InputKind: job.InputKind, PayloadJson: payloadJSON,
 		},
 	}, nil
@@ -1337,7 +1266,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) MarkRuntimeInputAccepted(ctx context.Co
 	}
 	if job.WorkspaceID == "" || job.SessionID == "" || job.RuntimeInputID == "" ||
 		job.JobID == "" || job.LeaseToken == "" || job.PartitionKey == "" || job.DedupeKey == "" ||
-		attempt.BindingID == "" || attempt.Generation <= 0 || attempt.TargetPodUID == "" || attempt.RuntimeProcessID == "" {
+		attempt.BindingID == "" || attempt.Generation <= 0 || attempt.TargetRuntimeID == "" || attempt.RuntimeProcessID == "" {
 		return false, runtimecontrol.PreparationError{Kind: "invalid_runtime_job_payload", Message: "runtime job identity is incomplete", Retryable: false}
 	}
 	now := storage.Now()
@@ -1370,7 +1299,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) MarkRuntimeInputAccepted(ctx context.Co
 			}
 		}
 		accepted, err := runtimecontrol.AcceptDeliveredInputTx(ctx, tx, job.WorkspaceID, job.SessionID, job.RuntimeInputID,
-			runtimecontrol.Binding{BindingID: attempt.BindingID, BindingGeneration: attempt.Generation, PodUID: attempt.TargetPodUID}, now)
+			runtimecontrol.Binding{BindingID: attempt.BindingID, BindingGeneration: attempt.Generation, RuntimeID: attempt.TargetRuntimeID}, now)
 		if err != nil {
 			return err
 		}
@@ -1716,7 +1645,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeRecoveryDelivery(
 		var bindingID, podUID, processID sql.NullString
 		var bindingGeneration sql.NullInt64
 		err = tx.QueryRow(ctx,
-			`SELECT binding_id, binding_generation, agent_runtime_pod_uid, runtime_process_id
+			`SELECT binding_id, binding_generation, runtime_id, runtime_process_id
 			   FROM session_runtime_bindings
 			  WHERE workspace_id=$1 AND session_id=$2
 			  FOR UPDATE`,
@@ -1728,7 +1657,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeRecoveryDelivery(
 		scope := &bridgev1.RuntimeScope{
 			WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID,
 			Binding: &bridgev1.RuntimeBindingRef{
-				BindingId: bindingID.String, BindingGeneration: bindingGeneration.Int64, RuntimeProcessId: processID.String, TargetPodUid: podUID.String,
+				BindingId: bindingID.String, BindingGeneration: bindingGeneration.Int64, RuntimeProcessId: processID.String, TargetRuntimeId: podUID.String,
 			},
 		}
 		threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, scope)
@@ -1810,7 +1739,7 @@ func finalizeInterruptDeliveryTerminalTx(
 	var inboxBindingID, inboxPodUID sql.NullString
 	var inboxBindingGeneration sql.NullInt64
 	if err := tx.QueryRow(ctx,
-		`SELECT status, binding_id, binding_generation, target_pod_uid
+		`SELECT status, binding_id, binding_generation, target_runtime_id
 		   FROM session_runtime_inbox
 		  WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3
 		  FOR UPDATE`,
@@ -1840,7 +1769,7 @@ func finalizeInterruptDeliveryTerminalTx(
 	var bindingID, podUID, processID sql.NullString
 	var bindingGeneration sql.NullInt64
 	err := tx.QueryRow(ctx,
-		`SELECT binding_id, binding_generation, agent_runtime_pod_uid, runtime_process_id
+		`SELECT binding_id, binding_generation, runtime_id, runtime_process_id
 		   FROM session_runtime_bindings
 		  WHERE workspace_id=$1 AND session_id=$2
 		  FOR UPDATE`,
@@ -1859,7 +1788,7 @@ func finalizeInterruptDeliveryTerminalTx(
 	scope := &bridgev1.RuntimeScope{
 		WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID,
 		Binding: &bridgev1.RuntimeBindingRef{
-			BindingId: bindingID.String, BindingGeneration: bindingGeneration.Int64, RuntimeProcessId: processID.String, TargetPodUid: podUID.String,
+			BindingId: bindingID.String, BindingGeneration: bindingGeneration.Int64, RuntimeProcessId: processID.String, TargetRuntimeId: podUID.String,
 		},
 	}
 	threadScope, err := runtimecontrol.LockThreadMutationTx(ctx, tx, scope)
@@ -2175,10 +2104,10 @@ func lockRuntimeAttemptProcessTx(ctx context.Context, tx *dbconnect.Tx, job Runt
 	if err != nil {
 		return err
 	}
-	if !found || binding.BindingID != attempt.BindingID || binding.BindingGeneration != attempt.Generation || binding.PodUID != attempt.TargetPodUID || binding.RuntimeProcessID != attempt.RuntimeProcessID {
+	if !found || binding.BindingID != attempt.BindingID || binding.BindingGeneration != attempt.Generation || binding.RuntimeID != attempt.TargetRuntimeID || binding.RuntimeProcessID != attempt.RuntimeProcessID {
 		return runtimecontrol.InvalidRuntimeFinalizationIdentity("runtime delivery binding/process is stale")
 	}
-	_, err = runtimecontrol.RequireCurrentProcessTx(ctx, tx, runtimecontrol.ProcessIdentity{Namespace: binding.Namespace, PodUID: binding.PodUID, ID: binding.RuntimeProcessID})
+	_, err = runtimecontrol.RequireCurrentProcessTx(ctx, tx, binding.Process(), runtimecontrol.AuthorityFrom(ctx))
 	return err
 }
 
@@ -2191,7 +2120,7 @@ func validateRuntimeFinalizationBindingTx(
 	var status string
 	var bindingID, targetPodUID sql.NullString
 	var bindingGeneration sql.NullInt64
-	if err := tx.QueryRow(ctx, `SELECT status, binding_id, binding_generation, target_pod_uid
+	if err := tx.QueryRow(ctx, `SELECT status, binding_id, binding_generation, target_runtime_id
 		FROM session_runtime_inbox
 		WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3
 		FOR UPDATE`, job.WorkspaceID, job.SessionID, job.RuntimeInputID).Scan(
@@ -2202,8 +2131,8 @@ func validateRuntimeFinalizationBindingTx(
 		}
 		return err
 	}
-	attemptedComplete := result.AttemptedBindingID != "" && result.AttemptedBindingGeneration > 0 && result.AttemptedTargetPodUID != "" && result.AttemptedRuntimeProcessID != ""
-	attemptedEmpty := result.AttemptedBindingID == "" && result.AttemptedBindingGeneration == 0 && result.AttemptedTargetPodUID == "" && result.AttemptedRuntimeProcessID == ""
+	attemptedComplete := result.AttemptedBindingID != "" && result.AttemptedBindingGeneration > 0 && result.AttemptedTargetRuntimeID != "" && result.AttemptedRuntimeProcessID != ""
+	attemptedEmpty := result.AttemptedBindingID == "" && result.AttemptedBindingGeneration == 0 && result.AttemptedTargetRuntimeID == "" && result.AttemptedRuntimeProcessID == ""
 	switch status {
 	case "queued":
 		if !attemptedEmpty || bindingID.Valid || bindingGeneration.Valid || targetPodUID.Valid {
@@ -2219,18 +2148,18 @@ func validateRuntimeFinalizationBindingTx(
 		}
 		if !attemptedComplete || !bindingID.Valid || bindingID.String != result.AttemptedBindingID ||
 			!bindingGeneration.Valid || bindingGeneration.Int64 != result.AttemptedBindingGeneration ||
-			!targetPodUID.Valid || targetPodUID.String != result.AttemptedTargetPodUID {
+			!targetPodUID.Valid || targetPodUID.String != result.AttemptedTargetRuntimeID {
 			return runtimecontrol.InvalidRuntimeFinalizationIdentity("runtime Inbox binding conflicts with delivery attempt")
 		}
 	case "committed":
 		if !attemptedEmpty && (!attemptedComplete || !bindingID.Valid || bindingID.String != result.AttemptedBindingID ||
 			!bindingGeneration.Valid || bindingGeneration.Int64 != result.AttemptedBindingGeneration ||
-			!targetPodUID.Valid || targetPodUID.String != result.AttemptedTargetPodUID) {
+			!targetPodUID.Valid || targetPodUID.String != result.AttemptedTargetRuntimeID) {
 			return runtimecontrol.InvalidRuntimeFinalizationIdentity("committed runtime Inbox binding conflicts with delivery attempt")
 		}
 	}
 	if attemptedComplete {
-		if err := lockRuntimeAttemptProcessTx(ctx, tx, job, RuntimeAttemptedBinding{BindingID: result.AttemptedBindingID, Generation: result.AttemptedBindingGeneration, TargetPodUID: result.AttemptedTargetPodUID, RuntimeProcessID: result.AttemptedRuntimeProcessID}); err != nil {
+		if err := lockRuntimeAttemptProcessTx(ctx, tx, job, RuntimeAttemptedBinding{BindingID: result.AttemptedBindingID, Generation: result.AttemptedBindingGeneration, TargetRuntimeID: result.AttemptedTargetRuntimeID, RuntimeProcessID: result.AttemptedRuntimeProcessID}); err != nil {
 			return err
 		}
 	}
@@ -2653,7 +2582,7 @@ func runtimeTaskNotificationPayloadJSON(plan *RuntimeTaskNotificationPlan, termi
 
 func (s *PostgreSQLRuntimeDeliveryStore) resolveRuntimeTarget(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (runtimecontrol.Binding, error) {
 	if s.TargetResolver == nil {
-		return runtimecontrol.Binding{}, errRuntimeVisibilityUnavailable
+		return runtimecontrol.Binding{}, runtimeUnavailable("runtime_placement_unavailable")
 	}
 	return s.TargetResolver.ResolveRuntimeTarget(ctx, tx, job)
 }
@@ -2686,12 +2615,12 @@ func runtimeCommandPayloadForJobTx(ctx context.Context, tx *dbconnect.Tx, job Ru
 	}
 }
 
-func runtimeCommandPlanForPayload(job RuntimeJob, sessionThreadID, runtimeInputID, contentJSON string, binding runtimecontrol.Binding, port int) (RuntimeCommandPlan, error) {
-	target := RuntimePodTarget{Namespace: binding.Namespace, PodName: binding.PodName, PodUID: binding.PodUID, RuntimeProcessID: binding.RuntimeProcessID, PodIP: binding.PodIP, Port: port}
-	attempt := RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetPodUID: binding.PodUID, RuntimeProcessID: binding.RuntimeProcessID}
+func runtimeCommandPlanForPayload(job RuntimeJob, sessionThreadID, runtimeInputID, contentJSON string, binding runtimecontrol.Binding) (RuntimeCommandPlan, error) {
+	target := runtimeTargetOf(binding)
+	attempt := RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetRuntimeID: binding.RuntimeID, RuntimeProcessID: binding.RuntimeProcessID}
 	plan := RuntimeCommandPlan{Target: target, AttemptedBinding: attempt}
 	thread := func() (string, string, string, int64, string) {
-		return job.WorkspaceID, job.SessionID, sessionThreadID, binding.BindingGeneration, binding.PodUID
+		return job.WorkspaceID, job.SessionID, sessionThreadID, binding.BindingGeneration, binding.RuntimeID
 	}
 	workspaceID, sessionID, threadID, generation, podUID := thread()
 	switch job.Kind {
@@ -2700,7 +2629,7 @@ func runtimeCommandPlanForPayload(job RuntimeJob, sessionThreadID, runtimeInputI
 		if err != nil {
 			return RuntimeCommandPlan{}, err
 		}
-		request := &agentruntimev1.ApplyRuntimeConfigRequest{WorkspaceId: workspaceID, SessionId: sessionID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetPodUid: podUID}
+		request := &agentruntimev1.ApplyRuntimeConfigRequest{WorkspaceId: workspaceID, SessionId: sessionID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: podUID}
 		request.Config = &agentruntimev1.ApplyRuntimeConfigRequest_SessionConfig{SessionConfig: &agentruntimev1.RuntimeSessionConfig{Generation: configGeneration, ContentJson: contentJSON}}
 		plan.RuntimeConfig = request
 		return plan, nil
@@ -2710,7 +2639,7 @@ func runtimeCommandPlanForPayload(job RuntimeJob, sessionThreadID, runtimeInputI
 	}
 	switch job.InputKind {
 	case "messages", "rejection":
-		request := &agentruntimev1.AcceptInputRequest{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetPodUid: podUID, RuntimeInputId: runtimeInputID, InputOrder: job.SequenceTo}
+		request := &agentruntimev1.AcceptInputRequest{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: podUID, RuntimeInputId: runtimeInputID, InputOrder: job.SequenceTo}
 		if job.InputKind == "messages" {
 			request.Content = &agentruntimev1.AcceptInputRequest_MessagesJson{MessagesJson: contentJSON}
 		} else {
@@ -2734,7 +2663,7 @@ func runtimeCommandPlanForPayload(job RuntimeJob, sessionThreadID, runtimeInputI
 		}
 		plan.Interrupt = &agentruntimev1.InterruptRequest{
 			WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID,
-			BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetPodUid: podUID,
+			BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: podUID,
 			RuntimeInputId: runtimeInputID, Origin: origin,
 			InterruptLeaseRef: &agentruntimev1.InterruptLeaseRef{
 				JobId: job.JobID, LeaseToken: job.LeaseToken,
@@ -2754,7 +2683,7 @@ func runtimeCommandPlanForPayload(job RuntimeJob, sessionThreadID, runtimeInputI
 		if content.Decision == "deny" {
 			decision = agentruntimev1.ToolConfirmationDecision_TOOL_CONFIRMATION_DECISION_DENY
 		}
-		request := &agentruntimev1.ResolveToolConfirmationRequest{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetPodUid: podUID, RuntimeInputId: runtimeInputID, ToolUseEventId: content.ToolUseEventID, Decision: decision}
+		request := &agentruntimev1.ResolveToolConfirmationRequest{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: podUID, RuntimeInputId: runtimeInputID, ToolUseEventId: content.ToolUseEventID, Decision: decision}
 		if content.DenyMessage != nil {
 			request.DenyMessage = content.DenyMessage
 		}
@@ -2831,10 +2760,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) activateRuntimeRecovery(ctx context.Con
 	if s == nil || s.Client == nil {
 		return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "runtime_reconcile_unavailable", Message: "runtime delivery store is unavailable", Retryable: true}
 	}
-	port := s.RuntimeGRPCPort
-	if port <= 0 {
-		port = defaultAgentRuntimeGRPCPort
-	}
 	now := storage.Now()
 	if s.Clock != nil {
 		now = s.Clock().UTC()
@@ -2873,11 +2798,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) activateRuntimeRecovery(ctx context.Con
 			return err
 		}
 		plan = RuntimeCommandPlan{
-			Target:           RuntimePodTarget{Namespace: binding.Namespace, PodName: binding.PodName, PodUID: binding.PodUID, RuntimeProcessID: binding.RuntimeProcessID, PodIP: binding.PodIP, Port: port},
-			AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetPodUID: binding.PodUID, RuntimeProcessID: binding.RuntimeProcessID},
+			Target:           runtimeTargetOf(binding),
+			AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetRuntimeID: binding.RuntimeID, RuntimeProcessID: binding.RuntimeProcessID},
 			RecoverThread: &agentruntimev1.RecoverThreadRequest{
 				WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID,
-				BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetPodUid: binding.PodUID,
+				BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: binding.RuntimeID,
 				SourceEventId: job.RecoverySourceEventID,
 				HandoffId:     job.RecoveryHandoffID,
 				RecoveryLeaseRef: &agentruntimev1.RecoveryLeaseRef{
@@ -2888,44 +2813,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) activateRuntimeRecovery(ctx context.Con
 		}
 		return nil
 	})
-	if err != nil {
-		var confirmation runtimePodConfirmationRequired
-		if errors.As(err, &confirmation) {
-			resolver, ok := s.TargetResolver.(KubernetesRuntimeTargetResolver)
-			if !ok {
-				return RuntimeCommandPlan{}, err
-			}
-			observation, confirmErr := resolver.confirmRuntimePod(ctx, confirmation.binding)
-			if confirmErr != nil {
-				return RuntimeCommandPlan{}, confirmErr
-			}
-			return s.activateRuntimeRecovery(context.WithValue(ctx, runtimePodObservationKey{}, observation), job, reentries)
-		}
-		var sampleRequired runtimePlacementRequiredError
-		if errors.As(err, &sampleRequired) {
-			resolver, ok := s.TargetResolver.(KubernetesRuntimeTargetResolver)
-			if !ok {
-				return RuntimeCommandPlan{}, err
-			}
-			choice, sampleErr := resolver.sampleRuntimePlacement(ctx, s.Client, job)
-			if sampleErr != nil {
-				return RuntimeCommandPlan{placement: &choice}, sampleErr
-			}
-			plan, prepareErr := s.activateRuntimeRecovery(context.WithValue(ctx, runtimePlacementContextKey{}, choice), job, reentries)
-			plan.placement = &choice
-			return plan, prepareErr
-		}
-	}
-	var lost runtimeBindingLostError
-	if errors.As(err, &lost) {
-		if reentries >= maxRuntimePreparationReentries {
-			return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "runtime_reconcile_invariant", Message: "Runtime recovery failed to converge after loss repair", Retryable: false}
-		}
-		if repairErr := s.repairLostRuntimeBinding(ctx, job, lost.binding, now); repairErr != nil {
-			return RuntimeCommandPlan{}, repairErr
-		}
-		return s.activateRuntimeRecovery(ctx, job, reentries+1)
-	}
 	return plan, err
 }
 
@@ -3102,7 +2989,6 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareAgentMailCommandTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
 	job RuntimeJob,
-	port int,
 	now time.Time,
 ) (RuntimeCommandPlan, error) {
 	var sessionStatus string
@@ -3193,24 +3079,17 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareAgentMailCommandTx(
 		return RuntimeCommandPlan{}, err
 	}
 	return RuntimeCommandPlan{
-		Target: RuntimePodTarget{
-			Namespace:        binding.Namespace,
-			PodName:          binding.PodName,
-			PodUID:           binding.PodUID,
-			RuntimeProcessID: binding.RuntimeProcessID,
-			PodIP:            binding.PodIP,
-			Port:             port,
-		},
-		AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetPodUID: binding.PodUID, RuntimeProcessID: binding.RuntimeProcessID},
+		Target:           runtimeTargetOf(binding),
+		AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetRuntimeID: binding.RuntimeID, RuntimeProcessID: binding.RuntimeProcessID},
 		AcceptAgentMail: &agentruntimev1.AcceptAgentMailRequest{
 			WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID,
-			BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetPodUid: binding.PodUID,
+			BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: binding.RuntimeID,
 			RuntimeInputId: job.RuntimeInputID, DeliveryId: envelope.DeliveryID, Content: envelope.Content,
 		},
 	}, nil
 }
 
-func (s *PostgreSQLRuntimeDeliveryStore) prepareTaskNotificationCommandTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, port int, now time.Time) (*RuntimeTaskNotificationPlan, RuntimeCommandPlan, error) {
+func (s *PostgreSQLRuntimeDeliveryStore) prepareTaskNotificationCommandTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) (*RuntimeTaskNotificationPlan, RuntimeCommandPlan, error) {
 	if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, job.WorkspaceID, job.SessionID); err != nil {
 		return nil, RuntimeCommandPlan{}, err
 	}
@@ -3278,18 +3157,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareTaskNotificationCommandTx(ctx co
 			SourceToolUseEventID: sourceToolUseEventID,
 			ResultJSON:           payloadJSON,
 		}, RuntimeCommandPlan{
-			Target: RuntimePodTarget{
-				Namespace:        binding.Namespace,
-				PodName:          binding.PodName,
-				PodUID:           binding.PodUID,
-				RuntimeProcessID: binding.RuntimeProcessID,
-				PodIP:            binding.PodIP,
-				Port:             port,
-			},
-			AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetPodUID: binding.PodUID, RuntimeProcessID: binding.RuntimeProcessID},
+			Target:           runtimeTargetOf(binding),
+			AttemptedBinding: RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetRuntimeID: binding.RuntimeID, RuntimeProcessID: binding.RuntimeProcessID},
 			AcceptTask: &agentruntimev1.AcceptTaskNotificationRequest{
 				WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, SessionThreadId: job.SessionThreadID,
-				BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetPodUid: binding.PodUID,
+				BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: binding.RuntimeID,
 				RuntimeInputId: job.RuntimeInputID, InputOrder: job.SequenceTo, NotificationJson: payloadJSON,
 			},
 		}, nil
@@ -3311,7 +3183,7 @@ func settleCurrentBindingAcceptedRuntimeInputTx(
 		       AND binding.session_id = inbox.session_id
 		       AND binding.binding_id = inbox.binding_id
 		       AND binding.binding_generation = inbox.binding_generation
-		       AND binding.agent_runtime_pod_uid = inbox.target_pod_uid
+		       AND binding.runtime_id = inbox.target_runtime_id
 		     WHERE inbox.workspace_id = $1
 		       AND inbox.session_id = $2
 		       AND inbox.runtime_input_id = $3
@@ -3382,7 +3254,7 @@ func runtimeScopeForDeliveryJob(job RuntimeJob, binding runtimecontrol.Binding) 
 		Binding: &bridgev1.RuntimeBindingRef{
 			BindingId:         binding.BindingID,
 			BindingGeneration: binding.BindingGeneration,
-			TargetPodUid:      binding.PodUID,
+			TargetRuntimeId:   binding.RuntimeID,
 			RuntimeProcessId:  binding.RuntimeProcessID,
 		},
 	}
@@ -3396,186 +3268,27 @@ func runtimeScopeFromAttempt(job RuntimeJob, attempt RuntimeAttemptedBinding) *b
 		Binding: &bridgev1.RuntimeBindingRef{
 			BindingId:         attempt.BindingID,
 			BindingGeneration: attempt.Generation,
-			TargetPodUid:      attempt.TargetPodUID,
+			TargetRuntimeId:   attempt.TargetRuntimeID,
 			RuntimeProcessId:  attempt.RuntimeProcessID,
 		},
 	}
 }
 
 func (s *PostgreSQLRuntimeDeliveryStore) logRuntimePlacement(ctx context.Context, job RuntimeJob, plan RuntimeCommandPlan, err error, started time.Time) {
-	if s == nil || s.Logger == nil {
+	if s == nil || s.Logger == nil || (err == nil && plan.Target.RuntimeID == "") {
 		return
 	}
-	if plan.placement == nil && plan.Target.PodUID == "" {
-		return
-	}
-	outcome := "reused"
-	if err != nil {
-		outcome = "failed"
-	} else if plan.placement != nil {
-		outcome = "committed"
-		if plan.Target.PodUID != plan.placement.Candidate.PodUID || plan.Target.RuntimeProcessID != plan.placement.ProcessID {
-			outcome = "concurrent_binding_reused"
-		}
-	}
-	attrs := []any{slog.String("component", ServiceNameJobRunner), slog.String("event.kind", "runtime_placement"), slog.String("workspace.id", job.WorkspaceID), slog.String("session.id", job.SessionID), slog.String("job.id", job.JobID), slog.String("outcome", outcome), slog.String("kubernetes.uid", plan.Target.PodUID), slog.String("runtime.process.id", plan.Target.RuntimeProcessID), slog.Int64("duration.ms", time.Since(started).Milliseconds())}
-	if plan.placement != nil {
-		choice := plan.placement
-		attrs = append(attrs, slog.String("reason", choice.Reason))
-		for index, observation := range choice.Observations {
-			if index >= 4 {
-				break
-			}
-			fields := []any{slog.String("kubernetes.uid", observation.Candidate.PodUID), slog.String("runtime.process.id", observation.ProcessID), slog.String("reason", observation.Reason)}
-			if observation.Report.Capacity > 0 && observation.Report.MemoryLimit > 0 {
-				fields = append(fields, runtimeLoadAttrs(observation.Report)...)
-				fields = append(fields, slog.Int64("runtime.load.memory_usage_bytes", int64(observation.Report.MemoryUsage)), slog.Int64("runtime.load.memory_limit_bytes", int64(observation.Report.MemoryLimit)))
-			}
-			attrs = append(attrs, slog.Group(fmt.Sprintf("runtime.placement.candidate.%d", index+1), fields...))
-		}
-		attrs = append(attrs, slog.Int("runtime.placement.rounds", choice.Rounds), slog.Int("runtime.placement.probes", choice.Probes), slog.String("runtime.placement.sampled_pod_uid", choice.Candidate.PodUID))
-		if choice.Report.MemoryLimit > 0 {
-			attrs = append(attrs, runtimeLoadAttrs(choice.Report)...)
-		}
-	}
+	attrs := []any{slog.String("component", ServiceNameJobRunner), slog.String("event.kind", "runtime_placement"), slog.String("workspace.id", job.WorkspaceID), slog.String("session.id", job.SessionID), slog.String("job.id", job.JobID), slog.String("runtime.id", plan.Target.RuntimeID), slog.String("runtime.process.id", plan.Target.RuntimeProcessID), slog.Int64("duration.ms", time.Since(started).Milliseconds())}
 	if err != nil {
 		kind := "runtime_placement_unavailable"
 		var preparation runtimecontrol.PreparationError
 		if errors.As(err, &preparation) {
 			kind = preparation.Kind
 		}
-		workload.WriteFailure(ctx, s.Logger, "runtime_placement", kind, workload.CauseOf(err), append(attrs, slog.Bool("retryable", true))...)
+		workload.WriteFailure(ctx, s.Logger, "runtime_placement", kind, workload.CauseOf(err), append(attrs, slog.String("outcome", "failed"), slog.Bool("retryable", true))...)
 		return
 	}
-	s.Logger.InfoContext(ctx, "runtime_placement", attrs...)
-}
-
-func runtimeLoadAttrs(report RuntimeLoadReport) []any {
-	return []any{slog.Int64("runtime.load.active_sessions", int64(report.ActiveSessions)), slog.Int64("runtime.load.session_capacity", int64(report.Capacity)), slog.Float64("runtime.load.memory_ratio", report.MemoryUsage/report.MemoryLimit)}
-}
-
-type KubernetesRuntimeTargetResolver struct {
-	Snapshot         func() enginekubernetes.BindingVisibilitySnapshot
-	Clock            func() time.Time
-	PlacementMetrics *RuntimePlacementMetrics
-	PlacementPolicy  RuntimePlacementPolicy
-	LoadClient       *http.Client
-	RandomIndex      func(int) int
-	GetPod           func(context.Context, string, string) (*enginekubernetes.PodObservation, error)
-	ProcessPolicy    runtimecontrol.ProcessPolicy
-}
-
-func (r KubernetesRuntimeTargetResolver) BindingVisibilitySnapshot() enginekubernetes.BindingVisibilitySnapshot {
-	if r.Snapshot == nil {
-		return enginekubernetes.BindingVisibilitySnapshot{}
-	}
-	return r.Snapshot()
-}
-
-type runtimeBindingLostError struct {
-	binding runtimecontrol.Binding
-}
-
-func (e runtimeBindingLostError) Error() string { return "runtime binding target is gone" }
-
-func (r KubernetesRuntimeTargetResolver) ResolveRuntimeTarget(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob) (runtimecontrol.Binding, error) {
-	if r.Snapshot == nil {
-		return runtimecontrol.Binding{}, runtimecontrol.PreparationError{Kind: "runtime_visibility_unavailable", Message: "runtime visibility snapshot is unavailable", Retryable: true}
-	}
-	snapshot := r.Snapshot()
-	if !snapshot.Ready {
-		return runtimecontrol.Binding{}, runtimecontrol.PreparationError{Kind: "runtime_visibility_not_ready", Message: "runtime pod visibility is not ready", Retryable: true}
-	}
-	current, found, err := runtimecontrol.ReadOptionalRuntimeBindingForDeliveryTx(ctx, tx, job.WorkspaceID, job.SessionID)
-	if err != nil {
-		return runtimecontrol.Binding{}, err
-	}
-	if found {
-		decision, err := r.runtimeProcessDecisionTx(ctx, tx, current)
-		if err != nil {
-			return runtimecontrol.Binding{}, err
-		}
-		switch decision {
-		case runtimeProcessReuse:
-			return current, nil
-		case runtimeProcessLoss:
-			return runtimecontrol.Binding{}, runtimeBindingLostError{binding: current}
-		default:
-			return runtimecontrol.Binding{}, runtimecontrol.PreparationError{Kind: "runtime_binding_not_available", Message: "Runtime process does not admit delivery", Retryable: true}
-		}
-	}
-	choice, ok := ctx.Value(runtimePlacementContextKey{}).(runtimePlacementChoice)
-	if !ok || choice.WorkspaceID != job.WorkspaceID || choice.SessionID != job.SessionID {
-		return runtimecontrol.Binding{}, runtimePlacementRequiredError{}
-	}
-	candidate := choice.Candidate
-	if snapshot.VisibilityFor(enginekubernetes.BoundRuntimePod(candidate)) != enginekubernetes.BindingVisibilityReusable {
-		return runtimecontrol.Binding{}, runtimecontrol.PreparationError{Kind: "runtime_binding_candidate_unavailable", Message: "sampled Runtime candidate changed before commit", Retryable: true}
-	}
-	processID := choice.ProcessID
-	process, err := runtimecontrol.RequireCurrentProcessTx(ctx, tx, runtimecontrol.ProcessIdentity{Namespace: candidate.Namespace, PodUID: candidate.PodUID, ID: processID})
-	if err != nil {
-		return runtimecontrol.Binding{}, err
-	}
-	if process.Phase != runtimecontrol.ProcessAccepting {
-		return runtimecontrol.Binding{}, runtimecontrol.PreparationError{Kind: "runtime_binding_candidate_unavailable", Message: "sampled Runtime candidate is draining", Retryable: true}
-	}
-	now := storage.Now()
-	if r.Clock != nil {
-		now = r.Clock().UTC()
-	}
-	var generation int64
-	if err := tx.QueryRow(ctx, `SELECT nextval('session_runtime_binding_generation_seq')`).Scan(&generation); err != nil {
-		return runtimecontrol.Binding{}, err
-	}
-	binding := runtimecontrol.Binding{
-		BindingID:         id.New("bind_"),
-		BindingGeneration: generation,
-		Namespace:         candidate.Namespace,
-		PodName:           candidate.PodName,
-		PodUID:            candidate.PodUID,
-		PodIP:             candidate.PodIP,
-		RuntimeProcessID:  processID,
-	}
-	_, err = tx.Exec(ctx,
-		`INSERT INTO session_runtime_bindings (
-			workspace_id, session_id, binding_id, binding_generation, agent_runtime_namespace,
-			agent_runtime_pod_name, agent_runtime_pod_uid, agent_runtime_pod_ip, runtime_process_id, bound_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
-		ON CONFLICT (workspace_id, session_id) DO UPDATE SET
-			binding_id = EXCLUDED.binding_id,
-			binding_generation = EXCLUDED.binding_generation,
-			agent_runtime_namespace = EXCLUDED.agent_runtime_namespace,
-			agent_runtime_pod_name = EXCLUDED.agent_runtime_pod_name,
-			agent_runtime_pod_uid = EXCLUDED.agent_runtime_pod_uid,
-			agent_runtime_pod_ip = EXCLUDED.agent_runtime_pod_ip,
- runtime_process_id=EXCLUDED.runtime_process_id,
-			bound_at = EXCLUDED.bound_at,
-			updated_at = EXCLUDED.updated_at`,
-		job.WorkspaceID,
-		job.SessionID,
-		binding.BindingID,
-		binding.BindingGeneration,
-		binding.Namespace,
-		binding.PodName,
-		binding.PodUID,
-		binding.PodIP,
-		binding.RuntimeProcessID,
-		now,
-	)
-	if err != nil {
-		return runtimecontrol.Binding{}, err
-	}
-	if _, err := tx.Exec(ctx,
-		`UPDATE session_runtime_status SET binding_id=$3, binding_generation=$4, updated_at=$5 WHERE workspace_id=$1 AND session_id=$2`,
-		job.WorkspaceID, job.SessionID, binding.BindingID, binding.BindingGeneration, now,
-	); err != nil {
-		return runtimecontrol.Binding{}, err
-	}
-	if err := enqueueQueuedNonStartingInputsTx(ctx, tx, job.WorkspaceID, job.SessionID, now); err != nil {
-		return runtimecontrol.Binding{}, err
-	}
-	return binding, nil
+	s.Logger.InfoContext(ctx, "runtime_placement", append(attrs, slog.String("outcome", "bound"))...)
 }
 
 func markRuntimeInputEventsProcessedByIDTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string, eventIDs []string, now time.Time) error {
@@ -3687,7 +3400,7 @@ func claimRuntimeInboxDeliveryTx(ctx context.Context, tx *dbconnect.Tx, job Runt
 			  AND event_ids_json=$5
 			  AND sequence_from IS NOT DISTINCT FROM $6
 			  AND sequence_to IS NOT DISTINCT FROM $7,
-			COALESCE(binding_id=$8 AND binding_generation=$9 AND target_pod_uid=$10, false)
+			COALESCE(binding_id=$8 AND binding_generation=$9 AND target_runtime_id=$10, false)
 			FROM session_runtime_inbox
 			WHERE workspace_id=$1 AND runtime_input_id=$2`,
 			job.WorkspaceID,
@@ -3699,7 +3412,7 @@ func claimRuntimeInboxDeliveryTx(ctx context.Context, tx *dbconnect.Tx, job Runt
 			sql.NullInt64{Int64: job.SequenceTo, Valid: job.SequenceTo > 0},
 			binding.BindingID,
 			binding.BindingGeneration,
-			binding.PodUID,
+			binding.RuntimeID,
 		).Scan(&statusValue, &payloadMatches, &bindingMatches); dbconnect.IsNoRows(err) {
 			return runtimecontrol.PreparationError{Kind: "runtime_inbox_custody_invalid", Message: "runtime input has no producer custody", Retryable: false}
 		} else if err != nil {
@@ -3713,27 +3426,20 @@ func claimRuntimeInboxDeliveryTx(ctx context.Context, tx *dbconnect.Tx, job Runt
 	return nil
 }
 
-type runtimeCommandChannel struct {
-	connection *grpc.ClientConn
-	active     int
-	retired    bool
-}
-
-type RuntimePodCommandClient struct {
-	TokenSource internalgrpcauth.TokenSource
+type RuntimeCommandClient struct {
+	Credentials internalgrpcauth.RoleCredentials
 	Policy      RuntimeCommandPolicy
 	DialOptions []grpc.DialOption
 	mutex       sync.Mutex
-	channels    map[string]*runtimeCommandChannel
-	retired     map[*runtimeCommandChannel]bool
+	channels    map[string]*grpc.ClientConn
 	closed      bool
 }
 
-func NewRuntimePodCommandClient(tokenSource internalgrpcauth.TokenSource, dialOptions ...grpc.DialOption) *RuntimePodCommandClient {
-	return &RuntimePodCommandClient{TokenSource: tokenSource, DialOptions: append([]grpc.DialOption(nil), dialOptions...)}
+func NewRuntimeCommandClient(credentials internalgrpcauth.RoleCredentials, dialOptions ...grpc.DialOption) *RuntimeCommandClient {
+	return &RuntimeCommandClient{Credentials: credentials, DialOptions: append([]grpc.DialOption(nil), dialOptions...)}
 }
 
-func (c *RuntimePodCommandClient) Close() error {
+func (c *RuntimeCommandClient) Close() error {
 	if c == nil {
 		return nil
 	}
@@ -3744,43 +3450,22 @@ func (c *RuntimePodCommandClient) Close() error {
 	}
 	c.closed = true
 	var failures []error
-	for _, channel := range c.channels {
-		failures = append(failures, channel.connection.Close())
+	for _, connection := range c.channels {
+		failures = append(failures, connection.Close())
 	}
-	for channel := range c.retired {
-		failures = append(failures, channel.connection.Close())
-	}
-	c.retired = nil
 	c.channels = nil
 	return errors.Join(failures...)
 }
 
-func (c *RuntimePodCommandClient) RetireChannels() {
-	c.mutex.Lock()
-	defer c.mutex.Unlock()
-	for address, channel := range c.channels {
-		delete(c.channels, address)
-		channel.retired = true
-		if channel.active == 0 {
-			_ = channel.connection.Close()
-		} else {
-			if c.retired == nil {
-				c.retired = make(map[*runtimeCommandChannel]bool)
-			}
-			c.retired[channel] = true
-		}
-	}
-}
-func (c *RuntimePodCommandClient) channel(target RuntimePodTarget) (*runtimeCommandChannel, error) {
+func (c *RuntimeCommandClient) channel(target RuntimeTarget) (*grpc.ClientConn, error) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	if c.closed {
 		return nil, errors.New("runtime command client is closed")
 	}
-	address := "passthrough:///" + net.JoinHostPort(target.PodIP, strconv.Itoa(target.Port))
-	if channel := c.channels[address]; channel != nil {
-		channel.active++
-		return channel, nil
+	address := "passthrough:///" + target.Address
+	if connection := c.channels[address]; connection != nil {
+		return connection, nil
 	}
 	options := append([]grpc.DialOption{}, internalgrpc.RuntimeCommandRPCDialOptions()...)
 	options = append(options, grpc.WithDisableRetry())
@@ -3789,41 +3474,28 @@ func (c *RuntimePodCommandClient) channel(target RuntimePodTarget) (*runtimeComm
 	} else {
 		options = append(options, c.DialOptions...)
 	}
-	options = append(options, grpc.WithPerRPCCredentials(internalgrpcauth.NewServiceAccountTokenCredentials(c.TokenSource)))
-	conn, err := grpc.NewClient(address, options...)
+	options = append(options, grpc.WithPerRPCCredentials(c.Credentials))
+	connection, err := grpc.NewClient(address, options...)
 	if err != nil {
 		return nil, err
 	}
-	channel := &runtimeCommandChannel{connection: conn, active: 1}
 	if c.channels == nil {
-		c.channels = make(map[string]*runtimeCommandChannel)
+		c.channels = make(map[string]*grpc.ClientConn)
 	}
-	c.channels[address] = channel
-	return channel, nil
-}
-func (c *RuntimePodCommandClient) releaseChannel(channel *runtimeCommandChannel) {
-	c.mutex.Lock()
-	defer c.mutex.Unlock()
-	channel.active--
-	if channel.active == 0 && channel.retired {
-		_ = channel.connection.Close()
-		delete(c.retired, channel)
-	}
+	c.channels[address] = connection
+	return connection, nil
 }
 
-func runtimePodCall[Request proto.Message, Response any](ctx context.Context, c *RuntimePodCommandClient, target RuntimePodTarget, request Request, invoke func(agentruntimev1.AgentRuntimePodServiceClient, context.Context, Request) (Response, error)) (Response, error) {
+func runtimeCall[Request proto.Message, Response any](ctx context.Context, c *RuntimeCommandClient, target RuntimeTarget, request Request, invoke func(agentruntimev1.AgentRuntimeServiceClient, context.Context, Request) (Response, error)) (Response, error) {
 	var zero Response
-	if c == nil || c.TokenSource == nil {
-		return zero, errors.New("runtime pod command client is required")
+	if c == nil {
+		return zero, errors.New("runtime command client is required")
 	}
 	if proto.Size(request) > runtimeCommandMessageLimit(request) {
 		return zero, &runtimeCommandPayloadTooLargeError{}
 	}
-	if target.PodIP == "" || target.Port <= 0 {
-		return zero, errors.New("runtime pod target is required")
-	}
-	if _, err := netip.ParseAddr(target.PodIP); err != nil {
-		return zero, errors.New("runtime pod target ip is invalid")
+	if target.Address == "" {
+		return zero, errors.New("runtime target is required")
 	}
 	method := strings.TrimSuffix(string(request.ProtoReflect().Descriptor().Name()), "Request")
 	timeout, err := c.Policy.timeout(method)
@@ -3836,49 +3508,48 @@ func runtimePodCall[Request proto.Message, Response any](ctx context.Context, c 
 	if err != nil {
 		return zero, err
 	}
-	defer c.releaseChannel(conn)
-	client := agentruntimev1.NewAgentRuntimePodServiceClient(conn.connection)
+	client := agentruntimev1.NewAgentRuntimeServiceClient(conn)
 	return invoke(client, ctx, request)
 }
 
-func (c *RuntimePodCommandClient) AcceptInput(ctx context.Context, target RuntimePodTarget, request *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error) {
-	return runtimePodCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimePodServiceClient, ctx context.Context, request *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error) {
+func (c *RuntimeCommandClient) AcceptInput(ctx context.Context, target RuntimeTarget, request *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error) {
+	return runtimeCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimeServiceClient, ctx context.Context, request *agentruntimev1.AcceptInputRequest) (*agentruntimev1.AcceptInputResponse, error) {
 		return client.AcceptInput(ctx, request)
 	})
 }
-func (c *RuntimePodCommandClient) RecoverThread(ctx context.Context, target RuntimePodTarget, request *agentruntimev1.RecoverThreadRequest) (*agentruntimev1.RecoverThreadResponse, error) {
-	return runtimePodCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimePodServiceClient, ctx context.Context, request *agentruntimev1.RecoverThreadRequest) (*agentruntimev1.RecoverThreadResponse, error) {
+func (c *RuntimeCommandClient) RecoverThread(ctx context.Context, target RuntimeTarget, request *agentruntimev1.RecoverThreadRequest) (*agentruntimev1.RecoverThreadResponse, error) {
+	return runtimeCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimeServiceClient, ctx context.Context, request *agentruntimev1.RecoverThreadRequest) (*agentruntimev1.RecoverThreadResponse, error) {
 		return client.RecoverThread(ctx, request)
 	})
 }
-func (c *RuntimePodCommandClient) AcceptAgentMail(ctx context.Context, target RuntimePodTarget, request *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error) {
-	return runtimePodCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimePodServiceClient, ctx context.Context, request *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error) {
+func (c *RuntimeCommandClient) AcceptAgentMail(ctx context.Context, target RuntimeTarget, request *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error) {
+	return runtimeCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimeServiceClient, ctx context.Context, request *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error) {
 		return client.AcceptAgentMail(ctx, request)
 	})
 }
-func (c *RuntimePodCommandClient) AcceptNonStartingInput(ctx context.Context, target RuntimePodTarget, request *agentruntimev1.AcceptNonStartingInputRequest) (*agentruntimev1.AcceptNonStartingInputResponse, error) {
-	return runtimePodCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimePodServiceClient, ctx context.Context, request *agentruntimev1.AcceptNonStartingInputRequest) (*agentruntimev1.AcceptNonStartingInputResponse, error) {
+func (c *RuntimeCommandClient) AcceptNonStartingInput(ctx context.Context, target RuntimeTarget, request *agentruntimev1.AcceptNonStartingInputRequest) (*agentruntimev1.AcceptNonStartingInputResponse, error) {
+	return runtimeCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimeServiceClient, ctx context.Context, request *agentruntimev1.AcceptNonStartingInputRequest) (*agentruntimev1.AcceptNonStartingInputResponse, error) {
 		return client.AcceptNonStartingInput(ctx, request)
 	})
 }
 
-func (c *RuntimePodCommandClient) AcceptTaskNotification(ctx context.Context, target RuntimePodTarget, request *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {
-	return runtimePodCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimePodServiceClient, ctx context.Context, request *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {
+func (c *RuntimeCommandClient) AcceptTaskNotification(ctx context.Context, target RuntimeTarget, request *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {
+	return runtimeCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimeServiceClient, ctx context.Context, request *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {
 		return client.AcceptTaskNotification(ctx, request)
 	})
 }
-func (c *RuntimePodCommandClient) Interrupt(ctx context.Context, target RuntimePodTarget, request *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error) {
-	return runtimePodCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimePodServiceClient, ctx context.Context, request *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error) {
+func (c *RuntimeCommandClient) Interrupt(ctx context.Context, target RuntimeTarget, request *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error) {
+	return runtimeCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimeServiceClient, ctx context.Context, request *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error) {
 		return client.Interrupt(ctx, request)
 	})
 }
-func (c *RuntimePodCommandClient) ResolveToolConfirmation(ctx context.Context, target RuntimePodTarget, request *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error) {
-	return runtimePodCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimePodServiceClient, ctx context.Context, request *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error) {
+func (c *RuntimeCommandClient) ResolveToolConfirmation(ctx context.Context, target RuntimeTarget, request *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error) {
+	return runtimeCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimeServiceClient, ctx context.Context, request *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error) {
 		return client.ResolveToolConfirmation(ctx, request)
 	})
 }
-func (c *RuntimePodCommandClient) ApplyRuntimeConfig(ctx context.Context, target RuntimePodTarget, request *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
-	return runtimePodCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimePodServiceClient, ctx context.Context, request *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
+func (c *RuntimeCommandClient) ApplyRuntimeConfig(ctx context.Context, target RuntimeTarget, request *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
+	return runtimeCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimeServiceClient, ctx context.Context, request *agentruntimev1.ApplyRuntimeConfigRequest) (*agentruntimev1.ApplyRuntimeConfigResponse, error) {
 		return client.ApplyRuntimeConfig(ctx, request, grpc.MaxCallSendMsgSize(sessionrpc.MaxBridgeAPIGRPCMessageBytes))
 	})
 }
@@ -3889,8 +3560,8 @@ func runtimeCommandMessageLimit(request proto.Message) int {
 	}
 	return sessionrpc.MaxRuntimeCommandGRPCMessageBytes
 }
-func (c *RuntimePodCommandClient) CleanupSession(ctx context.Context, target RuntimePodTarget, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
-	return runtimePodCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimePodServiceClient, ctx context.Context, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
+func (c *RuntimeCommandClient) CleanupSession(ctx context.Context, target RuntimeTarget, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
+	return runtimeCall(ctx, c, target, request, func(client agentruntimev1.AgentRuntimeServiceClient, ctx context.Context, request *agentruntimev1.CleanupSessionRequest) (*agentruntimev1.CleanupSessionResponse, error) {
 		return client.CleanupSession(ctx, request)
 	})
 }

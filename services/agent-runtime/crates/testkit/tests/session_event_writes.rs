@@ -11,7 +11,6 @@ use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{ContextSequence, DeliveryId, EventId, RuntimeBindingToken};
 use tetral_runtime_core::ports::{ContextLoader, SessionEventWriter};
 use tetral_runtime_kernel::{Instant, Scope, now, sleep};
-use tetral_runtime_pod::config::bridge_method_policies;
 use tetral_runtime_ports::context_loader::BridgeContextLoader;
 use tetral_runtime_ports::session_event_writer::BridgeSessionEventWriter;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
@@ -21,6 +20,7 @@ use tetral_runtime_protocol::tetral::bridge::v1::{
     runtime_interrupt_tool_result, write_event_response, write_request_end_committed,
     write_request_end_duplicate, write_request_end_response,
 };
+use tetral_runtime_server::config::bridge_method_policies;
 use tetral_runtime_testkit::fake_bridge::{
     CallEnd, FakeBridge, FakeBridgeCalls, HeldCall, fake_bridge, panic_site,
 };

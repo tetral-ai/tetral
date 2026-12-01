@@ -74,7 +74,7 @@ func MoveDriveSyncToMainThreadTx(ctx context.Context, tx *dbconnect.Tx, workspac
 		 FOR UPDATE
 	)
 	UPDATE session_runtime_inbox inbox
-	   SET session_thread_id=sessions.main_thread_id,status='queued',binding_id=NULL,binding_generation=NULL,target_pod_uid=NULL,updated_at=$5
+	   SET session_thread_id=sessions.main_thread_id,status='queued',binding_id=NULL,binding_generation=NULL,target_runtime_id=NULL,updated_at=$5
 	  FROM moved, sessions
 	 WHERE inbox.workspace_id=$1 AND inbox.runtime_input_id=moved.runtime_input_id
 	   AND sessions.workspace_id=$1 AND sessions.id=$2

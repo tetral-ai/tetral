@@ -27,7 +27,7 @@ func (b childTask) deliverNotification(t *testing.T) {
 	t.Helper()
 	runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
 	runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(queue.NewPostgreSQLStore(b.f.owner), nil),
-		Deliverer: jobrunner.RuntimePodDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(b.f.workloads.DB), b.f.admin, 9090), Sender: runtimePod},
+		Deliverer: jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(b.f.workloads.DB), b.f.admin, 9090), Sender: runtimePod},
 		Config:    jobrunner.JobRunnerConfig{LeaseOwner: "task-notification-close", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 	if active, err := acquireAndJoinJobRunnerActive(b.f.ctx, runner); err != nil || !active {
 		t.Fatalf("deliver the notification = active %t, %v", active, err)

@@ -418,7 +418,7 @@ func (f *stateFixture) idle(runID, stopReason string, eventIDs ...string) *bridg
 
 func (f *stateFixture) load() *bridgev1.LoadContextResponse {
 	f.t.Helper()
-	fresh, _ := startSandboxProductionBoundaryBridgeClient(f.t, NewBridgeAPIServer(newStateBridgeStore(f.workload)), f.scope.GetBinding().GetTargetPodUid())
+	fresh, _ := startSandboxProductionBoundaryBridgeClient(f.t, NewBridgeAPIServer(newStateBridgeStore(f.workload)), f.scope.GetBinding().GetTargetRuntimeId())
 	response, err := fresh.LoadContext(f.ctx, &bridgev1.LoadContextRequest{Scope: f.scope})
 	if err != nil {
 		f.t.Fatalf("cold load: %v", err)

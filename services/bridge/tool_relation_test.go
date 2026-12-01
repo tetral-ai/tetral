@@ -111,7 +111,7 @@ func TestPostgreSQLBridgeToolRelationWritersDeriveOneFact(t *testing.T) {
 		sequence := sessionfixture.NextBridgeAPIEventSequenceForTest(t, f.admin, f.scope.SessionId, f.scope.SessionThreadId)
 		seedBridgeAPIEvent(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, f.scope.SessionThreadId, "evt_relation_interrupt", sequence, "user.interrupt", `{}`)
 		sessionfixture.SeedBridgeAPIRuntimeInbox(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, f.scope.SessionThreadId, "rin_relation_interrupt",
-			"interrupt_control", `["evt_relation_interrupt"]`, "accepted", f.scope.Binding.BindingId, f.scope.Binding.TargetPodUid, sequence, sequence)
+			"interrupt_control", `["evt_relation_interrupt"]`, "accepted", f.scope.Binding.BindingId, f.scope.Binding.TargetRuntimeId, sequence, sequence)
 		queueStore := queue.NewPostgreSQLStore(dbconnect.NewClientForTesting(f.workload.OpenWorkload(t, "queue", nil)))
 		enqueueInterruptExhaustionJob(t, queueStore, f.scope.SessionId, f.scope.SessionThreadId, "rin_relation_interrupt", "interrupt_control",
 			"evt_relation_interrupt", sequence, queue.DefaultMaxAttempts, time.Now().UTC())
@@ -516,7 +516,7 @@ func TestPostgreSQLToolResultHasOneWinnerAndRollsBackAsOneTransaction(t *testing
 			sequence := sessionfixture.NextBridgeAPIEventSequenceForTest(t, f.admin, f.scope.SessionId, f.scope.SessionThreadId)
 			seedBridgeAPIEvent(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, f.scope.SessionThreadId, "evt_race_interrupt", sequence, "user.interrupt", `{}`)
 			sessionfixture.SeedBridgeAPIRuntimeInbox(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, f.scope.SessionThreadId, "rin_race_interrupt",
-				"interrupt_control", `["evt_race_interrupt"]`, "accepted", f.scope.Binding.BindingId, f.scope.Binding.TargetPodUid, sequence, sequence)
+				"interrupt_control", `["evt_race_interrupt"]`, "accepted", f.scope.Binding.BindingId, f.scope.Binding.TargetRuntimeId, sequence, sequence)
 			enqueueInterruptExhaustionJob(t, queueStore, f.scope.SessionId, f.scope.SessionThreadId, "rin_race_interrupt", "interrupt_control",
 				"evt_race_interrupt", sequence, queue.DefaultMaxAttempts, time.Now().UTC())
 			lease := mustLeaseBridgeQueueJob(t, queueStore, "race-interrupt")
@@ -635,7 +635,7 @@ func TestPostgreSQLTaskNotificationCloseFenceFollowsSourceToolResult(t *testing.
 				answerToolUseForRelationTest(t, f.admin, f.scope, sourceID)
 			}
 			sessionfixture.SeedBridgeAPIRuntimeInbox(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, childID, "close_fence_input",
-				"interrupt_control", `[]`, "committed", f.scope.Binding.BindingId, f.scope.Binding.TargetPodUid, 1, 1)
+				"interrupt_control", `[]`, "committed", f.scope.Binding.BindingId, f.scope.Binding.TargetRuntimeId, 1, 1)
 			if _, err := f.admin.ExecContext(f.ctx, `UPDATE session_runtime_inbox SET control_operation_id='ctrl_close_fence', control_action='close',
 				control_disposition='pending_control', control_source_tool_use_event_id=$2 WHERE workspace_id=$1 AND runtime_input_id='close_fence_input'`,
 				f.scope.WorkspaceId, sourceID); err != nil {
@@ -647,7 +647,7 @@ func TestPostgreSQLTaskNotificationCloseFenceFollowsSourceToolResult(t *testing.
 				`{"task_id":"task_close_fence","source_tool_use_event_id":"evt_close_fence_task_source","status":"completed","stdout":{"text":"done","truncated":false},"stderr":{"text":"","truncated":false}}`)
 			inputID := "task_notification:" + taskID
 			sessionfixture.SeedBridgeAPIRuntimeInbox(t, f.admin, f.scope.WorkspaceId, f.scope.SessionId, childID, inputID,
-				"task_notification", `[]`, "parked", f.scope.Binding.BindingId, f.scope.Binding.TargetPodUid, 0, 0)
+				"task_notification", `[]`, "parked", f.scope.Binding.BindingId, f.scope.Binding.TargetRuntimeId, 0, 0)
 			response, err := f.store.CommitTaskNotificationResult(f.ctx, &bridgev1.CommitTaskNotificationResultRequest{
 				Scope: runtimecontrol.ScopeForThread(f.scope, childID), RuntimeInputId: inputID,
 			})

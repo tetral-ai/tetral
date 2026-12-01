@@ -58,7 +58,7 @@ func TestPostgreSQLChildCloseAdmissionParksQueuedTaskNotificationAndCancelsQueue
 	var inboxStatus, queueStatus, parkedBinding, parkedPod string
 	var parkedGeneration int64
 	if err := admin.QueryRowContext(context.Background(), `SELECT inbox.status,job.status,
-		inbox.binding_id,inbox.binding_generation,inbox.target_pod_uid
+		inbox.binding_id,inbox.binding_generation,inbox.target_runtime_id
 		FROM session_runtime_inbox inbox JOIN queue_jobs job
 		 ON job.workspace_id=inbox.workspace_id AND job.dedupe_key='runtime_input:' || inbox.workspace_id || ':' || inbox.session_id || ':' || inbox.runtime_input_id
 		WHERE inbox.workspace_id='default' AND inbox.runtime_input_id=$1`, inputID).Scan(

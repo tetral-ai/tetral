@@ -121,7 +121,7 @@ func TestPostgreSQLInterruptCommitCancelsTheAcceptedInputsTheRuntimeDrops(t *tes
 	inbox(childID, "rin_drops_committed", "messages", "committed", 3)
 	inbox(mainID, "rin_drops_other_thread", "messages", "accepted", 1)
 	if _, err := admin.Exec(`INSERT INTO session_runtime_inbox (workspace_id, session_id, session_thread_id, runtime_input_id, input_kind,
-		event_ids_json, status, binding_id, binding_generation, target_pod_uid, mail_delivery_id, mail_source_thread_id, mail_cause, created_at, updated_at)
+		event_ids_json, status, binding_id, binding_generation, target_runtime_id, mail_delivery_id, mail_source_thread_id, mail_cause, created_at, updated_at)
 		VALUES ('default', $1, $2, 'task_notification:task_drops', 'task_notification', '[]', 'accepted', $3, 1, $4, NULL, NULL, NULL, now(), now()),
 		       ('default', $1, $2, 'agent_mail:mail_drops', 'agent_mail', '[]', 'accepted', $3, 1, $4, 'mail_drops', $5, 'send_message', now(), now())`,
 		sessionID, childID, bindingID, podUID, mainID); err != nil {
@@ -790,7 +790,7 @@ func TestPostgreSQLBridgeAPIStoreCommitInputsProjectsReviewerAndRejectionDrafts(
 		wrongTarget.RuntimeInputId = "rin_bridge_reviewer_wrong_target"
 		if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_inbox (
 			workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,status,
-			binding_id,binding_generation,target_pod_uid,created_at,updated_at
+			binding_id,binding_generation,target_runtime_id,created_at,updated_at
 		) VALUES ('default',$1,$2,$3,'approval_review','[]','accepted',$4,1,$5,now(),now())`,
 			sessionID, mainID, wrongTarget.GetRuntimeInputId(), bindingID, podUID,
 		); err != nil {

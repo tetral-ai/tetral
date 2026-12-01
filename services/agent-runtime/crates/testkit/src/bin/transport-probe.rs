@@ -23,14 +23,8 @@ use tetral_runtime_core::ids::{
 use tetral_runtime_core::ports::{BridgeCalls, GatewayClient, ProviderEvents, SessionEventWriter};
 use tetral_runtime_core::session::{BindingFence, SessionHandle, SessionKey, SessionRegistry};
 use tetral_runtime_core::session_config::parse_session_config;
-use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
+use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Instant, Scope, Spawner, now, race, sleep};
-use tetral_runtime_pod::SERVICE;
-use tetral_runtime_pod::config::{ServiceAccount, bridge_method_policies, settings};
-use tetral_runtime_pod::grpc_server::{
-    PodHandlers, RequestScope, pod_grpc, pod_handlers, serve_pod_grpc,
-};
-use tetral_runtime_pod::handlers::PodCommands;
 use tetral_runtime_ports::bridge_calls::GrpcBridgeCalls;
 use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
 use tetral_runtime_ports::session_event_writer::BridgeSessionEventWriter;
@@ -38,6 +32,12 @@ use tetral_runtime_ports::transport::internal_channel;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
+use tetral_runtime_server::SERVICE;
+use tetral_runtime_server::config::{ServiceAccount, bridge_method_policies, settings};
+use tetral_runtime_server::grpc_server::{
+    PodHandlers, RequestScope, pod_grpc, pod_handlers, serve_pod_grpc,
+};
+use tetral_runtime_server::handlers::PodCommands;
 use tetral_runtime_testkit::fake_tokens::FixedTokens;
 use tetral_runtime_testkit::pod_harness::ready_pod_state;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -103,7 +103,7 @@ struct RecordingCommands {
 macro_rules! delegating {
     ($( $method:ident : $request:ident => $response:ident ),* $(,)?) => {
         #[tonic::async_trait]
-        impl AgentRuntimePodService for RecordingCommands {
+        impl AgentRuntimeService for RecordingCommands {
             $(
                 async fn $method(&self, request: Request<pod::$request>) -> Result<Response<pod::$response>, Status> {
                     self.commands.$method(request).await
@@ -273,7 +273,7 @@ impl Answering {
 macro_rules! answering {
     ($( $method:ident : $request:ident => $response:ident ),* $(,)?) => {
         #[tonic::async_trait]
-        impl AgentRuntimePodService for Answering {
+        impl AgentRuntimeService for Answering {
             $(
                 async fn $method(&self, request: Request<pod::$request>) -> Result<Response<pod::$response>, Status> {
                     drop(request);
@@ -513,7 +513,7 @@ impl Probe {
         }
     }
 
-    async fn serve<H: AgentRuntimePodService>(&self, handlers: PodHandlers<H>) -> Option<String> {
+    async fn serve<H: AgentRuntimeService>(&self, handlers: PodHandlers<H>) -> Option<String> {
         let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await {
             Ok(listener) => listener,
             Err(error) => panic!("the probe binds no local port: {error}"),

@@ -19,7 +19,7 @@ import (
 
 func (s *PostgreSQLRuntimeDeliveryStore) cleanupTargetProvenGone(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, claim cleanupSessionClaim) (bool, error) {
 	if s.TargetResolver == nil {
-		return false, errRuntimeVisibilityUnavailable
+		return false, runtimeUnavailable("runtime_placement_unavailable")
 	}
 	prover, ok := s.TargetResolver.(RuntimeCleanupTargetProver)
 	if !ok {
@@ -32,11 +32,9 @@ func (c cleanupSessionClaim) binding() runtimecontrol.Binding {
 	return runtimecontrol.Binding{
 		BindingID:         c.BindingID,
 		BindingGeneration: c.BindingGeneration,
-		Namespace:         c.Namespace,
-		PodName:           c.PodName,
-		PodUID:            c.PodUID,
-		PodIP:             c.PodIP,
+		RuntimeID:         c.RuntimeID,
 		RuntimeProcessID:  c.RuntimeProcessID,
+		Address:           c.Address,
 	}
 }
 
@@ -46,11 +44,9 @@ type cleanupSessionClaim struct {
 	CleanupJobID      string
 	BindingID         string
 	BindingGeneration int64
-	PodUID            string
+	RuntimeID         string
 	RuntimeProcessID  string
-	PodIP             string
-	PodName           string
-	Namespace         string
+	Address           string
 }
 
 type RuntimeCleanupDeliveryAuthority struct {
@@ -241,7 +237,7 @@ type sessionDeleteCleanupState struct {
 	HasBinding      bool
 }
 
-func (s *PostgreSQLRuntimeDeliveryStore) prepareSessionDeleteCleanupCommandTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, port int, now time.Time) (RuntimeCommandPlan, error) {
+func (s *PostgreSQLRuntimeDeliveryStore) prepareSessionDeleteCleanupCommandTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) (RuntimeCommandPlan, error) {
 	state, stale, err := loadSessionDeleteCleanupStateTx(ctx, tx, job, true)
 	if err != nil || stale {
 		return RuntimeCommandPlan{StaleAccepted: stale}, err
@@ -268,11 +264,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareSessionDeleteCleanupCommandTx(ct
 		return RuntimeCommandPlan{StaleAccepted: true}, nil
 	}
 	return RuntimeCommandPlan{
-		Target:           RuntimePodTarget{Namespace: state.Binding.Namespace, PodName: state.Binding.PodName, PodUID: state.Binding.PodUID, RuntimeProcessID: state.Binding.RuntimeProcessID, PodIP: state.Binding.PodIP, Port: port},
-		AttemptedBinding: RuntimeAttemptedBinding{BindingID: state.Binding.BindingID, Generation: state.Binding.BindingGeneration, TargetPodUID: state.Binding.PodUID, RuntimeProcessID: state.Binding.RuntimeProcessID},
+		Target:           runtimeTargetOf(state.Binding),
+		AttemptedBinding: RuntimeAttemptedBinding{BindingID: state.Binding.BindingID, Generation: state.Binding.BindingGeneration, TargetRuntimeID: state.Binding.RuntimeID, RuntimeProcessID: state.Binding.RuntimeProcessID},
 		CleanupSession: &agentruntimev1.CleanupSessionRequest{
 			WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, BindingId: state.Binding.BindingID,
-			BindingGeneration: state.Binding.BindingGeneration, TargetPodUid: state.Binding.PodUID, RuntimeProcessId: state.Binding.RuntimeProcessID,
+			BindingGeneration: state.Binding.BindingGeneration, TargetRuntimeId: state.Binding.RuntimeID, RuntimeProcessId: state.Binding.RuntimeProcessID,
 			CleanupOperationId: job.DeleteCleanupID, Reason: agentruntimev1.CleanupSessionReason_CLEANUP_SESSION_REASON_OPERATOR_REQUESTED,
 		},
 	}, nil
@@ -304,7 +300,7 @@ func loadSessionDeleteCleanupStateTx(ctx context.Context, tx *dbconnect.Tx, job 
 	return state, false, nil
 }
 
-func (s *PostgreSQLRuntimeDeliveryStore) prepareCleanupSessionCommandTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, port int, now time.Time) (RuntimeCommandPlan, error) {
+func (s *PostgreSQLRuntimeDeliveryStore) prepareCleanupSessionCommandTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob, now time.Time) (RuntimeCommandPlan, error) {
 	lease, err := cleanupSessionExactLease(job)
 	if err != nil {
 		return RuntimeCommandPlan{}, err
@@ -331,18 +327,11 @@ func (s *PostgreSQLRuntimeDeliveryStore) prepareCleanupSessionCommandTx(ctx cont
 		return RuntimeCommandPlan{CleanupTargetGone: true}, nil
 	}
 	return RuntimeCommandPlan{
-		Target: RuntimePodTarget{
-			Namespace:        claim.Namespace,
-			PodName:          claim.PodName,
-			PodUID:           claim.PodUID,
-			PodIP:            claim.PodIP,
-			RuntimeProcessID: claim.RuntimeProcessID,
-			Port:             port,
-		},
-		AttemptedBinding: RuntimeAttemptedBinding{BindingID: claim.BindingID, Generation: claim.BindingGeneration, TargetPodUID: claim.PodUID, RuntimeProcessID: claim.RuntimeProcessID},
+		Target:           runtimeTargetOf(claim.binding()),
+		AttemptedBinding: RuntimeAttemptedBinding{BindingID: claim.BindingID, Generation: claim.BindingGeneration, TargetRuntimeID: claim.RuntimeID, RuntimeProcessID: claim.RuntimeProcessID},
 		CleanupSession: &agentruntimev1.CleanupSessionRequest{
 			WorkspaceId: job.WorkspaceID, SessionId: job.SessionID, BindingId: claim.BindingID,
-			BindingGeneration: claim.BindingGeneration, TargetPodUid: claim.PodUID, RuntimeProcessId: claim.RuntimeProcessID,
+			BindingGeneration: claim.BindingGeneration, TargetRuntimeId: claim.RuntimeID, RuntimeProcessId: claim.RuntimeProcessID,
 			CleanupOperationId: job.CleanupJobID, Reason: agentruntimev1.CleanupSessionReason_CLEANUP_SESSION_REASON_EXPIRED,
 		},
 	}, nil
@@ -474,11 +463,9 @@ func claimCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, job RuntimeJob
 		CleanupJobID:      job.CleanupJobID,
 		BindingID:         binding.BindingID,
 		BindingGeneration: binding.BindingGeneration,
-		PodUID:            binding.PodUID,
+		RuntimeID:         binding.RuntimeID,
 		RuntimeProcessID:  binding.RuntimeProcessID,
-		PodIP:             binding.PodIP,
-		PodName:           binding.PodName,
-		Namespace:         binding.Namespace,
+		Address:           binding.Address,
 	}, false, nil
 }
 
@@ -560,7 +547,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeRuntimeCleanup(ctx context.Cont
 			return nil
 		}
 		if loaded.CleanupJobID != "" && !targetGone {
-			mayWrite, err := runtimecontrol.ProcessMayWriteTx(ctx, tx, runtimecontrol.ProcessIdentity{Namespace: loaded.Namespace, PodUID: loaded.PodUID, ID: loaded.RuntimeProcessID})
+			mayWrite, err := processMayWriteTx(ctx, tx, runtimecontrol.ProcessIdentity{RuntimeID: loaded.RuntimeID, ID: loaded.RuntimeProcessID})
 			if err != nil {
 				return err
 			}
@@ -629,8 +616,7 @@ func (s *PostgreSQLRuntimeDeliveryStore) finalizeSessionDeleteCleanup(ctx contex
 				WorkspaceID: job.WorkspaceID, SessionID: job.SessionID,
 				CleanupJobID: job.DeleteCleanupID,
 				BindingID:    state.Binding.BindingID, BindingGeneration: state.Binding.BindingGeneration,
-				PodUID: state.Binding.PodUID, RuntimeProcessID: state.Binding.RuntimeProcessID, PodIP: state.Binding.PodIP, PodName: state.Binding.PodName,
-				Namespace: state.Binding.Namespace,
+				RuntimeID: state.Binding.RuntimeID, RuntimeProcessID: state.Binding.RuntimeProcessID, Address: state.Binding.Address,
 			}
 			if err := finalizeCleanupSessionTx(ctx, tx, claim, now); err != nil {
 				return err
@@ -707,16 +693,13 @@ func finalizeCleanupSessionTx(ctx context.Context, tx *dbconnect.Tx, claim clean
 	return nil
 }
 
-func (r KubernetesRuntimeTargetResolver) CleanupTargetProvenGone(ctx context.Context, tx *dbconnect.Tx, _ RuntimeJob, binding runtimecontrol.Binding) (bool, error) {
-	decision, err := r.runtimeProcessDecisionTx(ctx, tx, binding)
+func processMayWriteTx(ctx context.Context, tx *dbconnect.Tx, identity runtimecontrol.ProcessIdentity) (bool, error) {
+	process, err := runtimecontrol.LockProcessTx(ctx, tx, identity)
 	if err != nil {
+		if code, ok := runtimecontrol.SentinelCode(err); ok && code != "" {
+			return false, nil
+		}
 		return false, err
 	}
-	if decision == runtimeProcessReuse {
-		return false, nil
-	}
-	if decision == runtimeProcessLoss {
-		return true, nil
-	}
-	return false, runtimecontrol.PreparationError{Kind: "runtime_binding_not_available", Message: "Runtime cleanup target has no confirmed loss or accepting process", Retryable: true}
+	return process.MayWrite(), nil
 }

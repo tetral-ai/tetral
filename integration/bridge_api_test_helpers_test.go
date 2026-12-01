@@ -300,7 +300,7 @@ func seedBridgeAPIRuntimeInput(t *testing.T, db *sql.DB, workspaceID string, ses
 		`INSERT INTO session_runtime_inbox (
 			workspace_id, session_id, session_thread_id, runtime_input_id, input_kind,
 			event_ids_json, sequence_from, sequence_to, status, binding_id, binding_generation,
-			target_pod_uid, created_at, updated_at
+			target_runtime_id, created_at, updated_at
 		) VALUES ($1, $2, $3, $4, 'messages', $5, 1, 1, 'delivering', $6, 1, $7, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
 		workspaceID, sessionID, threadID, runtimeInputID, `["`+eventID+`"]`, bindingID, podUID); err != nil {
 		t.Fatalf("seed runtime inbox: %v", err)

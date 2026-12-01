@@ -515,7 +515,7 @@ export interface PrefixConsumptionDraft {
 export interface RuntimeBindingRef {
   bindingId: string;
   bindingGeneration: number;
-  targetPodUid: string;
+  targetRuntimeId: string;
   runtimeProcessId: string;
 }
 
@@ -1497,6 +1497,8 @@ export interface ToolCallSettled {
 
 export interface RegisterRuntimeProcessRequest {
   runtimeProcessId: string;
+  address: string;
+  capacity: number;
 }
 
 export interface RegisterRuntimeProcessResponse {
@@ -2828,7 +2830,7 @@ export const PrefixConsumptionDraft: MessageFns<PrefixConsumptionDraft> = {
 };
 
 function createBaseRuntimeBindingRef(): RuntimeBindingRef {
-  return { bindingId: "", bindingGeneration: 0, targetPodUid: "", runtimeProcessId: "" };
+  return { bindingId: "", bindingGeneration: 0, targetRuntimeId: "", runtimeProcessId: "" };
 }
 
 export const RuntimeBindingRef: MessageFns<RuntimeBindingRef> = {
@@ -2839,8 +2841,8 @@ export const RuntimeBindingRef: MessageFns<RuntimeBindingRef> = {
     if (message.bindingGeneration !== 0) {
       writer.uint32(16).int64(message.bindingGeneration);
     }
-    if (message.targetPodUid !== "") {
-      writer.uint32(26).string(message.targetPodUid);
+    if (message.targetRuntimeId !== "") {
+      writer.uint32(26).string(message.targetRuntimeId);
     }
     if (message.runtimeProcessId !== "") {
       writer.uint32(34).string(message.runtimeProcessId);
@@ -2876,7 +2878,7 @@ export const RuntimeBindingRef: MessageFns<RuntimeBindingRef> = {
             break;
           }
 
-          message.targetPodUid = reader.string();
+          message.targetRuntimeId = reader.string();
           continue;
         }
         case 4: {
@@ -2908,10 +2910,10 @@ export const RuntimeBindingRef: MessageFns<RuntimeBindingRef> = {
         : isSet(object.binding_generation)
         ? globalThis.Number(object.binding_generation)
         : 0,
-      targetPodUid: isSet(object.targetPodUid)
-        ? globalThis.String(object.targetPodUid)
-        : isSet(object.target_pod_uid)
-        ? globalThis.String(object.target_pod_uid)
+      targetRuntimeId: isSet(object.targetRuntimeId)
+        ? globalThis.String(object.targetRuntimeId)
+        : isSet(object.target_runtime_id)
+        ? globalThis.String(object.target_runtime_id)
         : "",
       runtimeProcessId: isSet(object.runtimeProcessId)
         ? globalThis.String(object.runtimeProcessId)
@@ -2929,8 +2931,8 @@ export const RuntimeBindingRef: MessageFns<RuntimeBindingRef> = {
     if (message.bindingGeneration !== 0) {
       obj.bindingGeneration = Math.round(message.bindingGeneration);
     }
-    if (message.targetPodUid !== "") {
-      obj.targetPodUid = message.targetPodUid;
+    if (message.targetRuntimeId !== "") {
+      obj.targetRuntimeId = message.targetRuntimeId;
     }
     if (message.runtimeProcessId !== "") {
       obj.runtimeProcessId = message.runtimeProcessId;
@@ -2945,7 +2947,7 @@ export const RuntimeBindingRef: MessageFns<RuntimeBindingRef> = {
     const message = createBaseRuntimeBindingRef();
     message.bindingId = object.bindingId ?? "";
     message.bindingGeneration = object.bindingGeneration ?? 0;
-    message.targetPodUid = object.targetPodUid ?? "";
+    message.targetRuntimeId = object.targetRuntimeId ?? "";
     message.runtimeProcessId = object.runtimeProcessId ?? "";
     return message;
   },
@@ -19553,13 +19555,19 @@ export const ToolCallSettled: MessageFns<ToolCallSettled> = {
 };
 
 function createBaseRegisterRuntimeProcessRequest(): RegisterRuntimeProcessRequest {
-  return { runtimeProcessId: "" };
+  return { runtimeProcessId: "", address: "", capacity: 0 };
 }
 
 export const RegisterRuntimeProcessRequest: MessageFns<RegisterRuntimeProcessRequest> = {
   encode(message: RegisterRuntimeProcessRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.runtimeProcessId !== "") {
       writer.uint32(10).string(message.runtimeProcessId);
+    }
+    if (message.address !== "") {
+      writer.uint32(18).string(message.address);
+    }
+    if (message.capacity !== 0) {
+      writer.uint32(24).int32(message.capacity);
     }
     return writer;
   },
@@ -19579,6 +19587,22 @@ export const RegisterRuntimeProcessRequest: MessageFns<RegisterRuntimeProcessReq
           message.runtimeProcessId = reader.string();
           continue;
         }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.address = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.capacity = reader.int32();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -19595,6 +19619,8 @@ export const RegisterRuntimeProcessRequest: MessageFns<RegisterRuntimeProcessReq
         : isSet(object.runtime_process_id)
         ? globalThis.String(object.runtime_process_id)
         : "",
+      address: isSet(object.address) ? globalThis.String(object.address) : "",
+      capacity: isSet(object.capacity) ? globalThis.Number(object.capacity) : 0,
     };
   },
 
@@ -19602,6 +19628,12 @@ export const RegisterRuntimeProcessRequest: MessageFns<RegisterRuntimeProcessReq
     const obj: any = {};
     if (message.runtimeProcessId !== "") {
       obj.runtimeProcessId = message.runtimeProcessId;
+    }
+    if (message.address !== "") {
+      obj.address = message.address;
+    }
+    if (message.capacity !== 0) {
+      obj.capacity = Math.round(message.capacity);
     }
     return obj;
   },
@@ -19614,6 +19646,8 @@ export const RegisterRuntimeProcessRequest: MessageFns<RegisterRuntimeProcessReq
   ): RegisterRuntimeProcessRequest {
     const message = createBaseRegisterRuntimeProcessRequest();
     message.runtimeProcessId = object.runtimeProcessId ?? "";
+    message.address = object.address ?? "";
+    message.capacity = object.capacity ?? 0;
     return message;
   },
 };

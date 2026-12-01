@@ -669,7 +669,7 @@ func deferTargetTaskNotificationsTx(ctx context.Context, tx *dbconnect.Tx, scope
 		}
 		binding := runtimecontrol.Binding{
 			BindingID: scope.GetBinding().GetBindingId(), BindingGeneration: scope.GetBinding().GetBindingGeneration(),
-			PodUID: scope.GetBinding().GetTargetPodUid(),
+			RuntimeID: scope.GetBinding().GetTargetRuntimeId(),
 		}
 		for _, runtimeInputID := range runtimeInputIDs {
 			parked, err := runtimecontrol.ParkTaskNotificationInboxTx(

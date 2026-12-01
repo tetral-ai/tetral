@@ -106,7 +106,7 @@ func seedTransportMCP(t *testing.T, runtimeDB, admin *sql.DB) (*bridge.PostgreSQ
 func startTransportMCPChild(t *testing.T, addresses []string, external string, scope *bridgev1.RuntimeScope, eventID, bootID string, retry bool) *handoffRuntimeChild {
 	t.Helper()
 	child := &handoffRuntimeChild{directory: t.TempDir(), done: make(chan struct{})}
-	input, err := json.Marshal(map[string]any{"directory": child.directory, "bridges": addresses, "externalURL": external, "claimID": "claim_transport_original", "bootID": bootID, "retryReceiver": retry, "podUID": scope.Binding.TargetPodUid, "request": map[string]any{"workspaceId": scope.WorkspaceId, "sessionId": scope.SessionId, "sessionThreadId": scope.SessionThreadId, "bindingId": scope.Binding.BindingId, "bindingGeneration": scope.Binding.BindingGeneration, "runtimeProcessId": scope.Binding.RuntimeProcessId, "toolUseEventId": eventID}})
+	input, err := json.Marshal(map[string]any{"directory": child.directory, "bridges": addresses, "externalURL": external, "claimID": "claim_transport_original", "bootID": bootID, "retryReceiver": retry, "podUID": scope.Binding.TargetRuntimeId, "request": map[string]any{"workspaceId": scope.WorkspaceId, "sessionId": scope.SessionId, "sessionThreadId": scope.SessionThreadId, "bindingId": scope.Binding.BindingId, "bindingGeneration": scope.Binding.BindingGeneration, "runtimeProcessId": scope.Binding.RuntimeProcessId, "toolUseEventId": eventID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func startTransportMCPChild(t *testing.T, addresses []string, external string, s
 	if err != nil {
 		t.Fatal(err)
 	}
-	child.command = exec.Command("bun", "packages/mcp-connector/test/fixtures/transport-business-fault.ts", path) //nolint:gosec // Fixed source and test-owned arguments.
+	child.command = exec.Command("bun", "packages/mcp-connector/test/fixtures/transport-business-fault.ts", path) //nolint:gosec
 	child.command.Dir = "../services/gateway"
 	child.command.Stdout = output
 	child.command.Stderr = output

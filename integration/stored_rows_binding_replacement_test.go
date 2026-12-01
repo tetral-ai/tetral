@@ -47,7 +47,7 @@ func TestADeliveryAfterAPodLossRepairsTheLostBindingBeforeItBindsAnotherPod(t *t
 		LoadClient: jobrunnertest.PlacementLoadClient(s.t),
 	}
 	plan := s.prepare(s.leaseInput(later))
-	if plan.AcceptInput == nil || plan.AcceptInput.GetTargetPodUid() != newPod || plan.AttemptedBinding.TargetPodUID != newPod {
+	if plan.AcceptInput == nil || plan.AcceptInput.GetTargetRuntimeId() != newPod || plan.AttemptedBinding.TargetRuntimeID != newPod {
 		t.Fatalf("the later message's delivery = %+v; want it bound to the new pod %s", plan, newPod)
 	}
 	if repaired, err := repairRuntimePodLoss(s.ctx, s.runner); err != nil || repaired != 0 {
@@ -76,7 +76,7 @@ func TestADeliveryAfterAPodLossRepairsTheLostBindingBeforeItBindsAnotherPod(t *t
 	if got := s.inputRows(answer); got != "[queued run=false job=pending]" {
 		t.Fatalf("the child's answer after the repair = %s; want queued with its one job", got)
 	}
-	if got := s.queryString(`SELECT status || '/' || target_pod_uid FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$2`, later); got != "delivering/"+newPod {
+	if got := s.queryString(`SELECT status || '/' || target_runtime_id FROM session_runtime_inbox WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$2`, later); got != "delivering/"+newPod {
 		t.Fatalf("the later message = %s; want delivering to %s", got, newPod)
 	}
 	if remaining := s.count(`SELECT count(*) FROM session_runtime_bindings WHERE workspace_id='default' AND session_id=$1 AND agent_runtime_pod_uid=$2`, lostPod); remaining != 0 {

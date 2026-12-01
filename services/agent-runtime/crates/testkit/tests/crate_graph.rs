@@ -8,7 +8,7 @@ const GRPC: &str = "tetral-runtime-grpc";
 const KERNEL: &str = "tetral-runtime-kernel";
 const CORE: &str = "tetral-runtime-core";
 const PORTS: &str = "tetral-runtime-ports";
-const POD: &str = "tetral-runtime-pod";
+const POD: &str = "tetral-runtime-server";
 const TESTKIT: &str = "tetral-runtime-testkit";
 
 #[test]
@@ -95,7 +95,7 @@ const MEMBER_MANIFESTS: [&str; 8] = [
     "crates/kernel/Cargo.toml",
     "crates/core/Cargo.toml",
     "crates/ports/Cargo.toml",
-    "crates/pod/Cargo.toml",
+    "crates/server/Cargo.toml",
     "crates/testkit/Cargo.toml",
     "../../internal/rs-observability/Cargo.toml",
 ];

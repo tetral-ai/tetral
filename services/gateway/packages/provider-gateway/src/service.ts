@@ -1,4 +1,5 @@
 import { Metadata, status } from "@grpc/grpc-js";
+import type { RuntimeCaller, RuntimeCallerResult } from "@tetral/gateway-protocol/src/role-token.js";
 import { causeOf, grpcStatusCodeName, semanticErrorFields } from "@tetral/ts-observability";
 import type { FailureCause } from "@tetral/ts-observability";
 import type {
@@ -34,15 +35,7 @@ import { ProviderStreamEvent as ProviderStreamFrame } from "@tetral/gateway-prot
 import type { PreviewRequestProducer } from "./providers/preview-publisher.js";
 
 export interface GatewayAuthenticator {
-  authenticate(input: { readonly metadata: Metadata; readonly method: string }): Promise<{
-    readonly ok: true;
-    readonly serviceAccount: { readonly namespace: string; readonly name: string; readonly podUid: string };
-  } | {
-    readonly ok: false;
-    readonly code: "Unauthenticated" | "PermissionDenied";
-    readonly message: string;
-    readonly cause?: unknown;
-  }>;
+  authenticate(input: { readonly metadata: Metadata; readonly method: string }): RuntimeCallerResult | Promise<RuntimeCallerResult>;
 }
 
 export interface ProviderGatewayServiceOptions {
@@ -151,7 +144,7 @@ export class ProviderGatewayServiceShell {
     let providerFailureOrigin: "http_rejection" | "transport_failure" | undefined;
     let gatewayRefusal: string | Error | undefined;
     let validationMember: string | undefined;
-    let callerServiceAccount: string | undefined;
+    let callerRole: string | undefined;
     let requestIdentity: Partial<{
       readonly "workspace.id": string;
       readonly "session.id": string;
@@ -161,7 +154,7 @@ export class ProviderGatewayServiceShell {
     }> | undefined;
     try {
       const caller = await this.authorize(metadata, "/tetral.provider_gateway.v1.ProviderGatewayService/StreamProviderRequest");
-      callerServiceAccount = `${caller.serviceAccount.namespace}/${caller.serviceAccount.name}`;
+      callerRole = "runtime";
       this.ensureReady();
       requestIdentity = safeRequestIdentity(request);
       const validation = validateProviderRequest(request);
@@ -180,7 +173,7 @@ export class ProviderGatewayServiceShell {
       if (!this.options.runtimeBindingTokenVerifier.verify({
         request,
         runtimeBindingToken: request.runtimeBindingToken,
-        runtimePodUid: caller.serviceAccount.podUid,
+        runtimeId: caller.runtimeId,
       })) {
         throw new GrpcStatusError(status.PERMISSION_DENIED, "runtime binding token rejected");
       }
@@ -215,7 +208,7 @@ export class ProviderGatewayServiceShell {
       try {
         for await (const event of this.streamProviderAttempts(
           request,
-          caller.serviceAccount.podUid,
+          caller.runtimeId,
           providerAbortController.signal,
           providerDeadline,
           assembler,
@@ -293,7 +286,7 @@ export class ProviderGatewayServiceShell {
         operation: "StreamProviderRequest",
         component: "gateway",
         "grpc.method": "/tetral.provider_gateway.v1.ProviderGatewayService/StreamProviderRequest",
-        "caller.service_account": callerServiceAccount,
+        "caller.role": callerRole,
         ...requestIdentity,
         ...(validationMember === undefined ? {} : { "validation.member": validationMember }),
         "request.outcome": requestOutcome,
@@ -371,10 +364,10 @@ export class ProviderGatewayServiceShell {
     return this.metrics.render({ ready: this.options.ready() });
   }
 
-  private async authorize(metadata: Metadata, method: string): Promise<{ readonly serviceAccount: { readonly namespace: string; readonly name: string; readonly podUid: string } }> {
+  private async authorize(metadata: Metadata, method: string): Promise<RuntimeCaller> {
     const caller = await this.options.authenticator.authenticate({ metadata, method });
     if (!caller.ok) {
-      throw new GrpcStatusError(caller.code === "Unauthenticated" ? status.UNAUTHENTICATED : status.PERMISSION_DENIED, caller.message, { cause: caller.cause });
+      throw new GrpcStatusError(caller.code === "Unauthenticated" ? status.UNAUTHENTICATED : status.PERMISSION_DENIED, caller.message);
     }
     return caller;
   }
@@ -407,7 +400,7 @@ export class ProviderGatewayServiceShell {
 
   private async *streamProviderAttempts(
     request: ProviderRequest,
-    runtimePodUid: string,
+    runtimeId: string,
     abortSignal: AbortSignal,
     providerDeadline: number,
     assembler: ProviderBlockAssembler,
@@ -428,7 +421,7 @@ export class ProviderGatewayServiceShell {
     const attachmentResolution = await withinProviderDeadline(
       this.resolveAttachments(
         request,
-        runtimePodUid,
+        runtimeId,
         abortSignal,
         Date.now() + Math.max(0, providerDeadline - performance.now()),
       ),
@@ -681,7 +674,7 @@ export class ProviderGatewayServiceShell {
 
   private async resolveAttachments(
     request: ProviderRequest,
-    runtimePodUid: string,
+    runtimeId: string,
     abortSignal: AbortSignal,
     deadline: number,
   ): Promise<{
@@ -698,7 +691,7 @@ export class ProviderGatewayServiceShell {
     try {
       return await this.options.attachmentResolver.resolve({
         request,
-        runtimePodUid,
+        runtimeId,
         abortSignal,
         deadline,
       });
@@ -928,7 +921,7 @@ export interface ProviderAttachmentFailure {
 
 export interface ProviderAttachmentResolveInput {
   readonly request: ProviderRequest;
-  readonly runtimePodUid: string;
+  readonly runtimeId: string;
   readonly abortSignal?: AbortSignal | undefined;
   readonly deadline?: number;
 }

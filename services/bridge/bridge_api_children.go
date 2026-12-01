@@ -233,16 +233,16 @@ func (s *PostgreSQLBridgeAPIStore) AdmitApprovalReviewInput(ctx context.Context,
 		if err := verifyRuntimeScopeTx(ctx, tx, request.GetScope()); err != nil {
 			return err
 		}
-		var existingSessionID, existingReviewerThreadID, existingInputKind, existingStatus, existingBindingID, existingPodUID string
+		var existingSessionID, existingReviewerThreadID, existingInputKind, existingStatus, existingBindingID, existingRuntimeID string
 		var existingBindingGeneration int64
-		err := tx.QueryRow(ctx, `SELECT session_id,session_thread_id,input_kind,status,binding_id,binding_generation,target_pod_uid
+		err := tx.QueryRow(ctx, `SELECT session_id,session_thread_id,input_kind,status,binding_id,binding_generation,target_runtime_id
 			FROM session_runtime_inbox WHERE workspace_id=$1 AND runtime_input_id=$2 FOR UPDATE`,
 			request.GetScope().GetWorkspaceId(), runtimeInputID,
-		).Scan(&existingSessionID, &existingReviewerThreadID, &existingInputKind, &existingStatus, &existingBindingID, &existingBindingGeneration, &existingPodUID)
+		).Scan(&existingSessionID, &existingReviewerThreadID, &existingInputKind, &existingStatus, &existingBindingID, &existingBindingGeneration, &existingRuntimeID)
 		if err == nil {
 			if existingSessionID != request.GetScope().GetSessionId() || existingReviewerThreadID != request.GetReviewerThreadId() ||
 				existingInputKind != "approval_review" || existingBindingID != request.GetScope().GetBinding().GetBindingId() ||
-				existingBindingGeneration != request.GetScope().GetBinding().GetBindingGeneration() || existingPodUID != request.GetScope().GetBinding().GetTargetPodUid() {
+				existingBindingGeneration != request.GetScope().GetBinding().GetBindingGeneration() || existingRuntimeID != request.GetScope().GetBinding().GetTargetRuntimeId() {
 				return status.Error(codes.AlreadyExists, "approval review admission idempotency conflict")
 			}
 			if _, err := validateApprovalReviewerAdmissionTargetTx(ctx, tx, request, true); err != nil {
@@ -275,7 +275,7 @@ func (s *PostgreSQLBridgeAPIStore) AdmitApprovalReviewInput(ctx context.Context,
 			WorkspaceID: request.GetScope().GetWorkspaceId(), SessionID: request.GetScope().GetSessionId(),
 			ReviewerThreadID: request.GetReviewerThreadId(), RuntimeInputID: runtimeInputID,
 			BindingID: request.GetScope().GetBinding().GetBindingId(), BindingGeneration: request.GetScope().GetBinding().GetBindingGeneration(),
-			TargetPodUID: request.GetScope().GetBinding().GetTargetPodUid(), Now: now,
+			TargetRuntimeID: request.GetScope().GetBinding().GetTargetRuntimeId(), Now: now,
 		})
 		if err != nil {
 			return err
@@ -286,7 +286,7 @@ func (s *PostgreSQLBridgeAPIStore) AdmitApprovalReviewInput(ctx context.Context,
 		}
 		var sessionID, reviewerThreadID, inputKind, inboxStatus, bindingID, podUID string
 		var bindingGeneration int64
-		if err := tx.QueryRow(ctx, `SELECT session_id,session_thread_id,input_kind,status,binding_id,binding_generation,target_pod_uid
+		if err := tx.QueryRow(ctx, `SELECT session_id,session_thread_id,input_kind,status,binding_id,binding_generation,target_runtime_id
 			FROM session_runtime_inbox WHERE workspace_id=$1 AND runtime_input_id=$2 FOR UPDATE`,
 			request.GetScope().GetWorkspaceId(), runtimeInputID,
 		).Scan(&sessionID, &reviewerThreadID, &inputKind, &inboxStatus, &bindingID, &bindingGeneration, &podUID); err != nil {
@@ -294,7 +294,7 @@ func (s *PostgreSQLBridgeAPIStore) AdmitApprovalReviewInput(ctx context.Context,
 		}
 		if sessionID != request.GetScope().GetSessionId() || reviewerThreadID != request.GetReviewerThreadId() || inputKind != "approval_review" ||
 			(inboxStatus != "accepted" && inboxStatus != "committed" && inboxStatus != "cancelled") || bindingID != request.GetScope().GetBinding().GetBindingId() ||
-			bindingGeneration != request.GetScope().GetBinding().GetBindingGeneration() || podUID != request.GetScope().GetBinding().GetTargetPodUid() {
+			bindingGeneration != request.GetScope().GetBinding().GetBindingGeneration() || podUID != request.GetScope().GetBinding().GetTargetRuntimeId() {
 			return status.Error(codes.AlreadyExists, "approval review admission idempotency conflict")
 		}
 		return nil
@@ -816,7 +816,7 @@ func settleChildCloseRuntimeInputsTx(
 		}
 		binding := runtimecontrol.Binding{
 			BindingID: scope.GetBinding().GetBindingId(), BindingGeneration: scope.GetBinding().GetBindingGeneration(),
-			PodUID: scope.GetBinding().GetTargetPodUid(),
+			RuntimeID: scope.GetBinding().GetTargetRuntimeId(),
 		}
 		for _, input := range inputs {
 			if input.inputKind == "task_notification" {

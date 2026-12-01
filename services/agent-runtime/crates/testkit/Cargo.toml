@@ -10,7 +10,7 @@ tetral-observability = { workspace = true }
 tetral-runtime-core = { workspace = true }
 tetral-runtime-grpc = { workspace = true }
 tetral-runtime-kernel = { workspace = true }
-tetral-runtime-pod = { workspace = true }
+tetral-runtime-server = { workspace = true }
 tetral-runtime-ports = { workspace = true }
 tetral-runtime-protocol = { workspace = true }
 bytes = { workspace = true }

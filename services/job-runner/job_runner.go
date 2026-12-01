@@ -95,7 +95,7 @@ type JobRunner struct {
 	Queue              QueueClient
 	AcquisitionContext context.Context
 	Deliverer          RuntimeJobDeliverer
-	Repair             *RuntimePodLossRepair
+	Observer           *RuntimeObserver
 	Config             JobRunnerConfig
 	Logger             *slog.Logger
 
@@ -148,7 +148,7 @@ type RuntimeDeliveryResult struct {
 	CleanupBusy                bool
 	AttemptedBindingID         string
 	AttemptedBindingGeneration int64
-	AttemptedTargetPodUID      string
+	AttemptedTargetRuntimeID   string
 	AttemptedRuntimeProcessID  string
 }
 
@@ -273,7 +273,7 @@ func (r *JobRunner) processRuntimeJob(ctx context.Context, queueJob *queuev1.Que
 		preparationKind := runtimeJobPreparationErrorKind(deliverErr)
 		attemptedBindingID := result.AttemptedBindingID
 		attemptedBindingGeneration := result.AttemptedBindingGeneration
-		attemptedTargetPodUID := result.AttemptedTargetPodUID
+		attemptedTargetRuntimeID := result.AttemptedTargetRuntimeID
 		attemptedRuntimeProcessID := result.AttemptedRuntimeProcessID
 		result = RuntimeDeliveryResult{
 			Status:                     RuntimeDeliveryRejected,
@@ -282,7 +282,7 @@ func (r *JobRunner) processRuntimeJob(ctx context.Context, queueJob *queuev1.Que
 			ErrorMessage:               "runtime command delivery failed",
 			AttemptedBindingID:         attemptedBindingID,
 			AttemptedBindingGeneration: attemptedBindingGeneration,
-			AttemptedTargetPodUID:      attemptedTargetPodUID,
+			AttemptedTargetRuntimeID:   attemptedTargetRuntimeID,
 			AttemptedRuntimeProcessID:  attemptedRuntimeProcessID,
 		}
 		if job.Kind == queue.KindCleanupSession {

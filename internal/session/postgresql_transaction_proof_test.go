@@ -152,7 +152,7 @@ func TestPostgreSQLSessionUpdateAgentToolsRejectsUnsettledRuntimeInbox(t *testin
 				`INSERT INTO session_runtime_inbox (
 					workspace_id, session_id, session_thread_id, runtime_input_id, input_kind,
 					event_ids_json, sequence_from, sequence_to, status, binding_id,
-					binding_generation, target_pod_uid, created_at, updated_at
+					binding_generation, target_runtime_id, created_at, updated_at
 				) VALUES ($1, $2, $3, $4, 'messages', '[]', 1, 1, $5, $7, 1, $8, $6, $6)`,
 				string(workspace.DefaultID),
 				sessionID,

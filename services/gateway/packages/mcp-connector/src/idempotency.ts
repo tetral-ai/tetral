@@ -1,21 +1,10 @@
-/**
- * @packageDocumentation
- *
- * Defines MCP execution-attempt identity and the tool-result states shared by the connector
- * service and its Bridge adapter. Bridge selects the immutable executor payload from the durable
- * Tool Use; Connector serializes pending results and parses refs-only committed results on replay.
- * The module separates inline media from durable attachment references and clones replay values
- * so consumers cannot mutate cached state.
- */
 import type { RunMcpToolResponse } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { McpInlineMedia } from "./formatter.js";
 
-/** Selects one durable MCP Tool Use. */
 export interface IdempotencyKey {
   readonly toolUseEventId: string;
 }
 
-/** Carries the explicit claim and authenticated Runtime scope Bridge fences. */
 export interface McpIdempotencyContext {
   readonly claimId: string;
   readonly workspaceId: string;
@@ -23,32 +12,28 @@ export interface McpIdempotencyContext {
   readonly sessionThreadId: string;
   readonly bindingId: string;
   readonly bindingGeneration: number;
-  readonly runtimePodUid: string;
+  readonly runtimeId: string;
   readonly runtimeProcessId: string;
   readonly deadline?: number | undefined;
   readonly firstCommitDeadline?: number;
   readonly phaseDeadline?: () => number | undefined;
 }
 
-/** Immutable executor facts loaded by Bridge from the durable Tool declaration. */
 export interface McpExecutorPayload {
   readonly mcpServerName: string;
   readonly toolName: string;
   readonly inputJson: string;
 }
 
-/** Records connector observations that accompany a stored tool response and its replay. */
 export interface RunMcpToolObservation {
   readonly contentItems: number;
   readonly refreshTriggered: boolean;
 }
 
-/** Combines a refs-only committed response with the observations preserved for replay logging. */
 export interface StoredRunMcpToolResponse extends RunMcpToolObservation {
   readonly response: RunMcpToolResponse;
 }
 
-/** Represents a formatted tool response whose attachments still contain bounded in-memory bytes. */
 export interface PendingRunMcpToolResponse {
   readonly status: RunMcpToolResponse["status"];
   readonly resultText: string;
@@ -57,15 +42,10 @@ export interface PendingRunMcpToolResponse {
   readonly retryStatus?: RunMcpToolResponse["retryStatus"];
 }
 
-/** Combines a pre-commit response with the observations Bridge persists beside its refs-only form. */
 export interface PendingStoredRunMcpToolResponse extends RunMcpToolObservation {
   readonly response: PendingRunMcpToolResponse;
 }
 
-/**
- * Describes whether a canonical tool request may execute, replays a result, waits on local work,
- * observes a remote reservation, or conflicts with a different payload.
- */
 export type IdempotencyClaim =
   | { readonly status: "new"; readonly executor: McpExecutorPayload }
   | { readonly status: "replay"; readonly stored: StoredRunMcpToolResponse }
@@ -74,10 +54,7 @@ export type IdempotencyClaim =
   | { readonly status: "stale_custody" }
   | { readonly status: "conflict" };
 
-/** Signals that Connector cannot prove current MCP claim custody and must defer to reconciliation. */
-/** A lost commit ACK cannot authorize relinquishment or another external execution. */
 export class McpIdempotencyOutcomeUnknownError extends Error {
-  /** `cause` is the last error of the commit attempts, for the record. */
   constructor(options?: ErrorOptions) {
     super("MCP commit outcome remains unknown", options);
   }
@@ -90,13 +67,6 @@ export class McpIdempotencyStaleCustodyError extends Error {
   }
 }
 
-/**
- * Defines the claim, commit, and failure lifecycle surrounding one external MCP side effect.
- *
- * Implementations reserve before execution, store a refs-only response on commit, and relinquish
- * an exact claim after a deterministic failure. Durable implementations require the full context;
- * ambiguous commit outcomes must converge through store replay instead of calling fail.
- */
 export interface McpIdempotencyStore {
   claim(key: IdempotencyKey, context?: McpIdempotencyContext): IdempotencyClaim | Promise<IdempotencyClaim>;
   store(key: IdempotencyKey, stored: PendingStoredRunMcpToolResponse, context?: McpIdempotencyContext): RunMcpToolResponse | Promise<RunMcpToolResponse>;
@@ -115,12 +85,6 @@ type CompletedResponse = {
   readonly stored: StoredRunMcpToolResponse;
 };
 
-/**
- * Coalesces pending calls and replays already stored MCP results within one process.
- *
- * Its store path rejects pending media because only Bridge can create durable attachment
- * references. Callers supply the executor fixture explicitly; results are cloned on replay.
- */
 export class InMemoryMcpIdempotencyStore implements McpIdempotencyStore {
   readonly #responses = new Map<string, InFlightResponse | CompletedResponse>();
 
@@ -199,11 +163,6 @@ function idempotencyMapKey(key: IdempotencyKey, context?: McpIdempotencyContext)
   return `${context.workspaceId}\u0000${context.sessionId}\u0000${context.sessionThreadId}\u0000${key.toolUseEventId}`;
 }
 
-/**
- * Parses JSON and requires an object at the top level.
- *
- * @throws When the input is invalid JSON, null, an array, or a scalar.
- */
 export function parseJSONObject(inputJson: string): Record<string, unknown> {
   const parsed = JSON.parse(inputJson) as unknown;
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
@@ -212,12 +171,6 @@ export function parseJSONObject(inputJson: string): Record<string, unknown> {
   return parsed as Record<string, unknown>;
 }
 
-/**
- * Serializes JSON-compatible data with recursively sorted object keys and preserved array order.
- *
- * Callers use this encoding for request hashes, input schemas, structured content, and manifest
- * identities; values originate from parsed JSON or protocol-compatible object graphs.
- */
 export function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
@@ -229,7 +182,6 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** Serializes a pre-commit response as metadata plus attachment descriptors, never inline bytes. */
 export function serializePendingRunMcpToolResponse(stored: PendingStoredRunMcpToolResponse): string {
   return JSON.stringify({
     response: {
@@ -248,14 +200,8 @@ export function serializePendingRunMcpToolResponse(stored: PendingStoredRunMcpTo
   });
 }
 
-/**
- * Parses a Bridge-stored refs-only response and its replay observations.
- *
- * @throws When required response, attachment-reference, or observation fields have invalid shapes.
- */
 export function parseStoredRunMcpToolResponse(value: string): StoredRunMcpToolResponse {
   let parsed: unknown;
-  // The parser's own error quotes the stored result, which is tool output.
   try { parsed = JSON.parse(value); } catch { throw new Error("invalid stored MCP tool response"); }
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new Error("invalid stored MCP tool response");
@@ -309,7 +255,6 @@ function parseStoredAttachment(value: unknown): RunMcpToolResponse["attachments"
   };
 }
 
-/** Returns a replay-safe copy so callers cannot mutate the stored response or its attachments. */
 export function cloneResponse(response: RunMcpToolResponse): RunMcpToolResponse {
   return {
     status: response.status,
@@ -325,7 +270,6 @@ export function cloneResponse(response: RunMcpToolResponse): RunMcpToolResponse 
   };
 }
 
-/** Copies both the refs-only response and its connector observations for replay isolation. */
 export function cloneStoredResponse(stored: StoredRunMcpToolResponse): StoredRunMcpToolResponse {
   return {
     response: cloneResponse(stored.response),

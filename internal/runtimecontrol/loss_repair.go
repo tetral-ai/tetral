@@ -1,0 +1,281 @@
+package runtimecontrol
+
+import (
+	"context"
+	"strconv"
+	"time"
+
+	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/queue"
+	"github.com/tetral-ai/tetral/internal/workspace"
+	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
+)
+
+const runtimeLostErrorMessage = "The session runtime was lost before the request turn settled."
+
+func repairLostBindingTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string, binding Binding, budgets RescheduleBudgets, sessionIdle time.Duration, now time.Time) (int, int, error) {
+	var archived bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sessions WHERE workspace_id = $1 AND id = $2 AND lifecycle_state = 'archived')`, workspaceID, sessionID).Scan(&archived); err != nil {
+		return 0, 0, err
+	}
+	handedOff, err := HandBackRuntimeInputsTx(ctx, tx, workspaceID, sessionID, binding, now)
+	if err != nil {
+		return 0, 0, err
+	}
+	if archived {
+		return handedOff, handedOff, WriteReleaseThreadStepsTx(ctx, tx, workspaceID, sessionID, now)
+	}
+	threadIDs, err := lostBindingThreadsTx(ctx, tx, workspaceID, sessionID, binding)
+	if err != nil {
+		return 0, 0, err
+	}
+	repaired := handedOff
+	for _, threadID := range threadIDs {
+		scope := lostBindingScope(workspaceID, sessionID, threadID, binding)
+		recover, err := repairLostThreadTx(ctx, tx, scope, budgets, sessionIdle, now)
+		if err != nil {
+			return 0, 0, err
+		}
+		if !recover {
+			continue
+		}
+		if err := enqueueRuntimeRecoveryTx(ctx, tx, scope, runtimeLostRecoverySource(binding, threadID), now); err != nil {
+			return 0, 0, err
+		}
+		repaired++
+	}
+	return repaired, handedOff, nil
+}
+
+func runtimeLostRecoverySource(binding Binding, threadID string) string {
+	return StableRuntimeID("runtime_lost", binding.BindingID, strconv.FormatInt(binding.BindingGeneration, 10), threadID)
+}
+
+func lostBindingThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string, binding Binding) ([]string, error) {
+	var fence int
+	if err := tx.QueryRow(ctx,
+		`SELECT 1 FROM session_runtime_status
+		  WHERE workspace_id = $1 AND session_id = $2 AND binding_id = $3 AND binding_generation = $4
+		  FOR UPDATE`,
+		workspaceID, sessionID, binding.BindingID, binding.BindingGeneration,
+	).Scan(&fence); dbconnect.IsNoRows(err) {
+		return nil, PreparationError{Kind: "runtime_lost_binding_stale", Message: "runtime loss status binding is stale", Retryable: true}
+	} else if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx,
+		`SELECT id FROM session_threads
+		  WHERE workspace_id = $1 AND session_id = $2
+		  ORDER BY id
+		  FOR UPDATE`,
+		workspaceID, sessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	threadIDs := make([]string, 0)
+	for rows.Next() {
+		var threadID string
+		if err := rows.Scan(&threadID); err != nil {
+			return nil, err
+		}
+		threadIDs = append(threadIDs, threadID)
+	}
+	return threadIDs, rows.Err()
+}
+
+func repairLostThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, budgets RescheduleBudgets, sessionIdle time.Duration, now time.Time) (bool, error) {
+	thread, err := LockThreadRowTx(ctx, tx, scope)
+	if err != nil {
+		return false, err
+	}
+	facts, err := ThreadFactsTx(ctx, tx, scope, thread)
+	if err != nil {
+		return false, err
+	}
+	state := facts.State()
+	if thread.Role == "approval_reviewer" {
+		return false, repairLostReviewerThreadTx(ctx, tx, scope, thread, state, now)
+	}
+	switch state {
+	case ThreadRunRequestOpen:
+		return true, repairLostOpenRequestTx(ctx, tx, scope, thread, facts, budgets, sessionIdle, now)
+	case ThreadRunErrorOwed:
+		if !facts.RunCallWithoutResult {
+			if _, err := WriteTurnClosingTx(ctx, tx, scope, "", sessionIdle, now); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
+	case ThreadClosingDue:
+		if _, err := WriteTurnClosingTx(ctx, tx, scope, "", sessionIdle, now); err != nil {
+			return false, err
+		}
+		return true, nil
+	case ThreadRunInterrupted:
+		if _, err := WriteThreadIdleTx(ctx, tx, ThreadIdle{
+			Scope: scope, Thread: thread, StopReason: StopReasonEndTurn, SessionIdle: sessionIdle, Now: now,
+		}); err != nil {
+			return false, err
+		}
+		return true, nil
+	case ThreadRescheduling, ThreadRunCallsOut, ThreadContinuationDue:
+		return true, nil
+	case ThreadIdleDone:
+		return facts.OpenRequest, nil
+	default:
+		return false, nil
+	}
+}
+
+func repairLostOpenRequestTx(
+	ctx context.Context,
+	tx *dbconnect.Tx,
+	scope *bridgev1.RuntimeScope,
+	thread ThreadRow,
+	facts ThreadFacts,
+	budgets RescheduleBudgets,
+	sessionIdle time.Duration,
+	now time.Time,
+) error {
+	requests, err := ThreadModelRequestsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), []string{scope.GetSessionThreadId()}, ModelRequestOpen, true)
+	if err != nil {
+		return err
+	}
+	requestKind := RequestKindAgentProviderRequest
+	for _, request := range requests {
+		if _, err := EndModelRequestTx(ctx, tx, ModelRequestEnd{
+			Scope: scope, Thread: thread.MutationScope(), ModelRequestID: request.ModelRequestID,
+			State: ModelRequestFailed, ErrorKind: "runtime_lost", Now: now,
+		}); err != nil {
+			return err
+		}
+		requestKind = request.RequestKind
+	}
+	budget := budgets.ProviderReschedule
+	if requestKind == RequestKindCompactionSummary {
+		budget = budgets.CompactionReschedule
+	}
+	attempt, err := CountRetryAttemptTx(ctx, tx, scope, requestKind, budget, nil, now)
+	if err != nil {
+		return err
+	}
+	if attempt.Admitted {
+		return writeLostRuntimeRescheduledTx(ctx, tx, scope, thread, sessionIdle, now)
+	}
+	if err := StoreTurnErrorTx(ctx, tx, scope, SessionError{
+		Type: "unknown_error", Message: runtimeLostErrorMessage, RetryStatus: RetryStatusExhausted,
+	}, StopReasonRetriesExhausted, now); err != nil {
+		return err
+	}
+	if facts.RunCallWithoutResult {
+		return nil
+	}
+	_, err = WriteTurnClosingTx(ctx, tx, scope, "", sessionIdle, now)
+	return err
+}
+
+func writeLostRuntimeRescheduledTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, thread ThreadRow, sessionIdle time.Duration, now time.Time) error {
+	eventType := "session.status_rescheduled"
+	payloadJSON := `{"type":"session.status_rescheduled"}`
+	if thread.Role != "main" {
+		eventType = "session.thread_status_rescheduled"
+		var err error
+		payloadJSON, err = ThreadStatusPayloadJSON(eventType, scope, thread.MutationScope(), "")
+		if err != nil {
+			return err
+		}
+	}
+	if _, err := InsertThreadEventTx(ctx, tx, ThreadEvent{
+		Scope: scope, Thread: thread.MutationScope(), Type: eventType, PayloadJSON: payloadJSON, Now: now,
+	}); err != nil {
+		return err
+	}
+	if thread.Role == "main" {
+		if _, err := tx.Exec(ctx,
+			`UPDATE sessions SET status = 'rescheduling', updated_at = $3
+			  WHERE workspace_id = $1 AND id = $2 AND status <> 'terminated'`,
+			scope.GetWorkspaceId(), scope.GetSessionId(), now,
+		); err != nil {
+			return err
+		}
+	}
+	return RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), sessionIdle, now)
+}
+
+func repairLostReviewerThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, thread ThreadRow, state string, now time.Time) error {
+	if state == ThreadRunStopPending || state == ThreadWaitStopPending {
+		return nil
+	}
+	requests, err := ThreadModelRequestsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), []string{scope.GetSessionThreadId()}, ModelRequestOpen, true)
+	if err != nil {
+		return err
+	}
+	for _, request := range requests {
+		if _, err := EndModelRequestTx(ctx, tx, ModelRequestEnd{
+			Scope: scope, Thread: thread.MutationScope(), ModelRequestID: request.ModelRequestID,
+			State: ModelRequestFailed, ErrorKind: "runtime_lost", Now: now,
+		}); err != nil {
+			return err
+		}
+	}
+	rows, err := tx.Query(ctx,
+		`SELECT tool_use_event_id FROM session_runtime_tool_results
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
+		    AND tool_kind IN ('machine_tool', 'machine_control') AND execution_state = 'pending'
+		  ORDER BY created_at, tool_use_event_id`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
+	)
+	if err != nil {
+		return err
+	}
+	toolUseEventIDs := make([]string, 0)
+	for rows.Next() {
+		var toolUseEventID string
+		if err := rows.Scan(&toolUseEventID); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		toolUseEventIDs = append(toolUseEventIDs, toolUseEventID)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	_ = rows.Close()
+	for _, toolUseEventID := range toolUseEventIDs {
+		if _, err := CancelToolCallTx(ctx, tx, ToolCallKey{
+			WorkspaceID: workspace.ID(scope.GetWorkspaceId()), SessionID: scope.GetSessionId(),
+			SessionThreadID: scope.GetSessionThreadId(), ToolUseEventID: toolUseEventID,
+		}, CancelTurnEnd); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func enqueueRuntimeRecoveryTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope, source string, now time.Time) error {
+	request, err := queue.NewRuntimeRecoveryEnqueueRequest(
+		workspace.ID(scope.GetWorkspaceId()), scope.GetSessionId(), scope.GetSessionThreadId(), source, now,
+	)
+	if err != nil {
+		return err
+	}
+	_, err = queue.EnqueueTx(ctx, tx, request)
+	return err
+}
+
+func lostBindingScope(workspaceID string, sessionID string, sessionThreadID string, binding Binding) *bridgev1.RuntimeScope {
+	return &bridgev1.RuntimeScope{
+		WorkspaceId:     workspaceID,
+		SessionId:       sessionID,
+		SessionThreadId: sessionThreadID,
+		Binding: &bridgev1.RuntimeBindingRef{
+			BindingId:         binding.BindingID,
+			BindingGeneration: binding.BindingGeneration,
+			TargetRuntimeId:   binding.RuntimeID,
+			RuntimeProcessId:  binding.RuntimeProcessID,
+		},
+	}
+}

@@ -98,7 +98,7 @@ type StartupRuntimeClient interface {
 type StartupOpenFunc func(context.Context) (StartupDatabase, error)
 
 func OpenStartupDatabaseFromEnv(ctx context.Context) (StartupDatabase, error) {
-	openResult, err := dbconnect.OpenProtectedDSNFromEnv(ctx)
+	openResult, err := dbconnect.OpenDSNFromEnv(ctx)
 	if err != nil {
 		return StartupDatabase{}, err
 	}
@@ -356,7 +356,7 @@ func buildBlobStore(ctx context.Context, suppliedBlobStore blob.BlobStore) (blob
 	if err := cfg.AssertProductionReady(); err != nil {
 		return nil, asStartupConfigError(err)
 	}
-	blobStore, err := blob.NewProtectedS3BlobStore(ctx, cfg)
+	blobStore, err := blob.Open(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("blob store: %w", err)
 	}
@@ -424,7 +424,7 @@ func loadPositiveInt(env Env, key string, defaultValue int) (int, error) {
 	return value, nil
 }
 
-func loadRequiredPositiveInt(env Env, key string) (int, error) { //nolint:unused // Scanned by startup error inventory tests.
+func loadRequiredPositiveInt(env Env, key string) (int, error) { //nolint:unused
 	raw := env.Getenv(key)
 	if raw == "" {
 		return 0, workload.NewConfigError(key + " is required")
@@ -449,10 +449,10 @@ func loadPositiveInt64(env Env, key string, defaultValue int64) (int64, error) {
 }
 
 func EnsureDataDir(path string) error {
-	if err := os.MkdirAll(path, 0700); err != nil { //nolint:gosec // path is service config, validated by deployment ownership.
+	if err := os.MkdirAll(path, 0700); err != nil { //nolint:gosec
 		return fmt.Errorf("create data dir: %w", workload.WithoutPaths(err))
 	}
-	info, err := os.Stat(path) //nolint:gosec // path is service config, validated by deployment ownership.
+	info, err := os.Stat(path) //nolint:gosec
 	if err != nil {
 		return fmt.Errorf("stat data dir: %w", workload.WithoutPaths(err))
 	}

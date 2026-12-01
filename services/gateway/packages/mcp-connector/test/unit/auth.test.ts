@@ -12,7 +12,7 @@ const ListMcpToolsMethod = "/tetral.provider_gateway.v1.McpConnectorService/List
 const Audience = "tetral-internal-grpc";
 const RuntimeUsername = "system:serviceaccount:tetral-agent-runtime:agent-runtime";
 const BridgeUsername = "system:serviceaccount:tetral-system:bridge";
-const RuntimePodUid = "pod_uid_mcp_connector";
+const RuntimeId = "pod_uid_mcp_connector";
 const AllowedRuntimePod = { namespace: "tetral-agent-runtime", name: "agent-runtime" };
 
 describe("MCP connector TokenReview caller authentication", () => {
@@ -26,7 +26,7 @@ describe("MCP connector TokenReview caller authentication", () => {
       allowedRuntimePod: AllowedRuntimePod,
     });
 
-    expect(result).toEqual({ ok: true, serviceAccount: { ...AllowedRuntimePod, podUid: RuntimePodUid } });
+    expect(result).toEqual({ ok: true, serviceAccount: { ...AllowedRuntimePod, podUid: RuntimeId } });
     expect(tokenReviewClient.calls).toEqual([{ token: "projected-token", audiences: [Audience] }]);
   });
 
@@ -37,8 +37,8 @@ describe("MCP connector TokenReview caller authentication", () => {
   });
   test("TokenReview expiration, audience and pod binding fail closed",async()=>{
     for(const review of [
-      {authenticated:false,audiences:[Audience],username:RuntimeUsername,podUid:RuntimePodUid},
-      {authenticated:true,audiences:["api"],username:RuntimeUsername,podUid:RuntimePodUid},
+      {authenticated:false,audiences:[Audience],username:RuntimeUsername,podUid:RuntimeId},
+      {authenticated:true,audiences:["api"],username:RuntimeUsername,podUid:RuntimeId},
       {authenticated:true,audiences:[Audience],username:RuntimeUsername,podUid:""},
     ]){
       expect(await authenticateMcpCaller({metadata:metadata("Bearer projected-token"),method:RunMcpToolMethod,tokenReviewClient:new RecordingTokenReviewClient(review),allowedRuntimePod:AllowedRuntimePod})).toEqual({ok:false,code:"Unauthenticated",message:"unauthenticated"});
@@ -73,7 +73,7 @@ describe("MCP connector TokenReview caller authentication", () => {
           authenticated: true,
           audiences: [Audience],
           username: input.username,
-          podUid: RuntimePodUid,
+          podUid: RuntimeId,
         }),
         allowedRuntimePod: AllowedRuntimePod,
       });
@@ -98,7 +98,7 @@ class RecordingTokenReviewClient implements McpTokenReviewClient {
       authenticated: true,
       audiences: [Audience],
       username: RuntimeUsername,
-      podUid: RuntimePodUid,
+      podUid: RuntimeId,
     },
   ) {}
 

@@ -303,15 +303,15 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 		if n := r.f.count(`SELECT count(*) FROM session_runtime_inbox WHERE runtime_input_id=$1`, input); n != 1 {
 			t.Fatalf("%d task notifications; want 1", n)
 		}
-		row := r.f.row(`SELECT session_thread_id, status, binding_id, binding_generation, target_pod_uid FROM session_runtime_inbox WHERE runtime_input_id=$1`, input)
+		row := r.f.row(`SELECT session_thread_id, status, binding_id, binding_generation, target_runtime_id FROM session_runtime_inbox WHERE runtime_input_id=$1`, input)
 		var want []any
 		if binding == nil {
 			want = []any{thread, status, nil, nil, nil}
 		} else {
 			scope := binding.(*bridgev1.RuntimeScope).Binding
-			want = []any{thread, status, scope.BindingId, float64(scope.BindingGeneration), scope.TargetPodUid}
+			want = []any{thread, status, scope.BindingId, float64(scope.BindingGeneration), scope.TargetRuntimeId}
 		}
-		if got := []any{row["session_thread_id"], row["status"], row["binding_id"], row["binding_generation"], row["target_pod_uid"]}; !reflect.DeepEqual(got, want) {
+		if got := []any{row["session_thread_id"], row["status"], row["binding_id"], row["binding_generation"], row["target_runtime_id"]}; !reflect.DeepEqual(got, want) {
 			t.Fatalf("task notification = %#v; want %#v", got, want)
 		}
 		if n := r.f.count(`SELECT count(*) FROM queue_jobs WHERE kind=$1 AND payload_json::jsonb->>'runtime_input_id'=$2`, queue.KindRuntimeInput, input); n != jobs {
@@ -379,7 +379,7 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 			input := queue.FormatTaskNotificationRuntimeInputID(r.task)
 			runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
 			runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(queue.NewPostgreSQLStore(r.f.owner), nil),
-				Deliverer: jobrunner.RuntimePodDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(r.f.workloads.DB), r.f.admin, 9090), Sender: runtimePod},
+				Deliverer: jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(r.f.workloads.DB), r.f.admin, 9090), Sender: runtimePod},
 				Config:    jobrunner.JobRunnerConfig{LeaseOwner: "machine-tools-notification", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 			if active, err := acquireAndJoinJobRunnerActive(r.f.ctx, runner); err != nil || !active {
 				t.Fatalf("deliver the notification = active %t, %v", active, err)
@@ -388,7 +388,7 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 				t.Fatalf("Runtime requests = %#v; want one", runtimePod.requests)
 			}
 			accepted, ok := runtimePod.requests[0].(*agentruntimev1.AcceptTaskNotificationRequest)
-			if !ok || accepted.GetRuntimeInputId() != input || accepted.GetSessionThreadId() != r.c.thread || accepted.GetTargetPodUid() != pod.UID ||
+			if !ok || accepted.GetRuntimeInputId() != input || accepted.GetSessionThreadId() != r.c.thread || accepted.GetTargetRuntimeId() != pod.UID ||
 				!strings.Contains(accepted.GetNotificationJson(), `"done"`) {
 				t.Fatalf("Runtime request = %#v; want the notification's completed result for the next Runtime", runtimePod.requests[0])
 			}
@@ -396,7 +396,7 @@ func TestATaskOfAClosedThreadEndsWithoutItsBinding(t *testing.T) {
 			committed, err := next.Bridge.CommitTaskNotificationResult(r.f.ctx, &bridgev1.CommitTaskNotificationResultRequest{RuntimeInputId: input,
 				Scope: &bridgev1.RuntimeScope{WorkspaceId: accepted.GetWorkspaceId(), SessionId: accepted.GetSessionId(), SessionThreadId: accepted.GetSessionThreadId(),
 					Binding: &bridgev1.RuntimeBindingRef{BindingId: accepted.GetBindingId(), BindingGeneration: accepted.GetBindingGeneration(),
-						TargetPodUid: accepted.GetTargetPodUid(), RuntimeProcessId: accepted.GetRuntimeProcessId()}}})
+						TargetRuntimeId: accepted.GetTargetRuntimeId(), RuntimeProcessId: accepted.GetRuntimeProcessId()}}})
 			if err != nil || committed.GetCommitted() == nil {
 				t.Fatalf("commit the notification = %v, %v", committed, err)
 			}

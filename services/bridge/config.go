@@ -1,9 +1,12 @@
 package agentruntimebridge
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"time"
+
+	"google.golang.org/grpc"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
@@ -16,7 +19,7 @@ const EnvBridgeAPIHTTPAddress = "TETRAL_BRIDGE_API_HTTP_ADDR"
 
 const EnvBridgeAPIGRPCAddress = "TETRAL_BRIDGE_API_GRPC_ADDR"
 
-const EnvRuntimeBindingTokenHMACKey = "TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY" //nolint:gosec // G101: env-var name, not a credential value
+const EnvRuntimeBindingTokenHMACKey = "TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY" //nolint:gosec
 
 const EnvDatabaseURL = "TETRAL_DATABASE_URL"
 
@@ -88,3 +91,29 @@ func RuntimeBindingTokenHMACKeyFromEnv(env Env) ([]byte, error) {
 	}
 	return []byte(key), nil
 }
+
+func (c BridgeAPIConfig) Authority() runtimecontrol.Authority {
+	return runtimecontrol.Authority{
+		Freshness:   c.ProcessPolicy.Freshness,
+		Budgets:     runtimecontrol.RescheduleBudgets{ProviderReschedule: c.ProviderRescheduleBudget, CompactionReschedule: c.CompactionRescheduleBudget},
+		SessionIdle: c.SessionIdleCleanup,
+	}
+}
+
+func AuthorityServerOptions(authority runtimecontrol.Authority) []grpc.ServerOption {
+	return []grpc.ServerOption{
+		grpc.ChainUnaryInterceptor(func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+			return handler(runtimecontrol.ContextWithAuthority(ctx, authority), req)
+		}),
+		grpc.ChainStreamInterceptor(func(srv any, stream grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+			return handler(srv, authorityStream{ServerStream: stream, ctx: runtimecontrol.ContextWithAuthority(stream.Context(), authority)})
+		}),
+	}
+}
+
+type authorityStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s authorityStream) Context() context.Context { return s.ctx }

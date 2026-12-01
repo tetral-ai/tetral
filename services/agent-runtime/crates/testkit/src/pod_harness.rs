@@ -10,9 +10,9 @@ use tetral_observability::{
     SpanExport, Telemetry, TelemetryOptions, UndeclaredPolicy,
 };
 use tetral_runtime_kernel::ProcessStart;
-use tetral_runtime_pod::SERVICE;
-use tetral_runtime_pod::config::{RuntimeConfig, SessionCount, parse_config};
-use tetral_runtime_pod::state::{PodState, Readiness, pod_state};
+use tetral_runtime_server::SERVICE;
+use tetral_runtime_server::config::{RuntimeConfig, SessionCount, parse_config};
+use tetral_runtime_server::state::{PodState, Readiness, pod_state};
 
 pub const RUNTIME_TABLE: &str = include_str!("../../../observability.json");
 pub const TEST_ENVIRONMENT: &str = "pod-test";

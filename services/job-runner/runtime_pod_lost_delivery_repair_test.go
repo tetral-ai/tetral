@@ -71,10 +71,10 @@ func seedRuntimePodLostDeliveryFixture(
 		now:            time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC),
 	}
 	bindingID := fmt.Sprintf("bind_pod_loss_delivery_%d", index)
-	fixture.binding = sessionfixture.RuntimePodLostBinding(fixture.sessionID, bindingID, int64(index+2))
+	fixture.binding = sessionfixture.LostRuntimeBinding(fixture.sessionID, bindingID, int64(index+2))
 	sessionfixture.SeedBridgeAPISession(t, db, "default", fixture.sessionID, fixture.parentThreadID)
 	seedBridgeAPIRuntimeBinding(t, db, "default", fixture.sessionID, bindingID, fixture.binding.BindingGeneration, fixture.binding.PodUID)
-	sessionfixture.SeedRuntimePodLostStatusFence(t, db, fixture.sessionID, bindingID, fixture.binding.BindingGeneration)
+	sessionfixture.SeedLostRuntimeStatusFence(t, db, fixture.sessionID, bindingID, fixture.binding.BindingGeneration)
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_threads (
 			workspace_id, id, session_id, parent_thread_id, role, visibility, status,
@@ -120,7 +120,7 @@ func seedRuntimePodLostDeliveryFixture(
 			if _, err := db.ExecContext(context.Background(), `UPDATE session_runtime_inbox
 				SET status='accepted', event_ids_json=jsonb_build_array($3::text)::text,
 				    sequence_from=1, sequence_to=1, binding_id=$4, binding_generation=$5,
-				    target_pod_uid=$6, updated_at=$7
+				    target_runtime_id=$6, updated_at=$7
 				WHERE workspace_id='default' AND session_id=$1 AND runtime_input_id=$2`,
 				fixture.sessionID, runtimecontrol.CompletionRuntimeInputID(fixture.deliveryID), receivedEventID,
 				fixture.binding.BindingID, fixture.binding.BindingGeneration, fixture.binding.PodUID, fixture.now); err != nil {

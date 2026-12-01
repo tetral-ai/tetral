@@ -55,7 +55,7 @@ func TestPostgreSQLRuntimeExecutorReceiptRetirement(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	store := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))
 	scope, _ := seedAwaitExecutionNotificationFixture(t, store, admin, "retiredreceipts")
-	podUID := scope.GetBinding().GetTargetPodUid()
+	podUID := scope.GetBinding().GetTargetRuntimeId()
 	mcpScope := sessionfixture.BridgeAPIScope("session_retired_mcp", "thread_retired_mcp", "binding_retired_mcp", 1, podUID)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", mcpScope.SessionId, mcpScope.SessionThreadId)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", mcpScope.SessionId, mcpScope.Binding.BindingId, 1, podUID)

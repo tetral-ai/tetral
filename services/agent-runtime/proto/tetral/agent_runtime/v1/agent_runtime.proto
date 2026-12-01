@@ -4,7 +4,7 @@ package tetral.agent_runtime.v1;
 
 option go_package = "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1;agentruntimev1";
 
-service AgentRuntimePodService {
+service AgentRuntimeService {
   rpc RecoverThread(RecoverThreadRequest) returns (RecoverThreadResponse);
   rpc AcceptInput(AcceptInputRequest) returns (AcceptInputResponse);
   rpc AcceptAgentMail(AcceptAgentMailRequest) returns (AcceptAgentMailResponse);
@@ -22,7 +22,7 @@ message RecoverThreadRequest {
   string session_thread_id = 3;
   string binding_id = 4;
   int64 binding_generation = 5;
-  string target_pod_uid = 6;
+  string target_runtime_id = 6;
   string source_event_id = 7;
   reserved 8;
   reserved "recovery_kind";
@@ -65,7 +65,7 @@ message AcceptInputRequest {
   string session_thread_id = 3;
   string binding_id = 4;
   int64 binding_generation = 5;
-  string target_pod_uid = 6;
+  string target_runtime_id = 6;
   string runtime_input_id = 7;
   int64 input_order = 8;
   oneof content {
@@ -116,7 +116,7 @@ message AcceptAgentMailRequest {
   string session_thread_id = 3;
   string binding_id = 4;
   int64 binding_generation = 5;
-  string target_pod_uid = 6;
+  string target_runtime_id = 6;
   string runtime_input_id = 7;
   string delivery_id = 8;
   string content = 9;
@@ -154,7 +154,7 @@ message AcceptTaskNotificationRequest {
   string session_thread_id = 3;
   string binding_id = 4;
   int64 binding_generation = 5;
-  string target_pod_uid = 6;
+  string target_runtime_id = 6;
   string runtime_input_id = 7;
   int64 input_order = 8;
   string notification_json = 9;
@@ -193,7 +193,7 @@ message AcceptNonStartingInputRequest {
   string session_thread_id = 3;
   string binding_id = 4;
   int64 binding_generation = 5;
-  string target_pod_uid = 6;
+  string target_runtime_id = 6;
   string runtime_input_id = 7;
   int64 input_order = 8;
   string runtime_process_id = 9;
@@ -232,7 +232,7 @@ message InterruptRequest {
   string session_thread_id = 3;
   string binding_id = 4;
   int64 binding_generation = 5;
-  string target_pod_uid = 6;
+  string target_runtime_id = 6;
   string runtime_input_id = 7;
   reserved 8;
   reserved "input_order";
@@ -286,7 +286,7 @@ message ResolveToolConfirmationRequest {
   string session_thread_id = 3;
   string binding_id = 4;
   int64 binding_generation = 5;
-  string target_pod_uid = 6;
+  string target_runtime_id = 6;
   string runtime_input_id = 7;
   string tool_use_event_id = 8;
   ToolConfirmationDecision decision = 9;
@@ -334,7 +334,7 @@ message ApplyRuntimeConfigRequest {
   string session_id = 2;
   string binding_id = 3;
   int64 binding_generation = 4;
-  string target_pod_uid = 5;
+  string target_runtime_id = 5;
   oneof config {
     RuntimeSessionConfig session_config = 6;
   }
@@ -381,7 +381,7 @@ message CleanupSessionRequest {
   string session_id = 2;
   string binding_id = 3;
   int64 binding_generation = 4;
-  string target_pod_uid = 5;
+  string target_runtime_id = 5;
   string cleanup_operation_id = 6;
   CleanupSessionReason reason = 7;
   string runtime_process_id = 8;

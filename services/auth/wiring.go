@@ -12,10 +12,8 @@ import (
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/httpapi"
 	"github.com/tetral-ai/tetral/internal/workload"
-	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
-// DefaultShutdownTimeout bounds each Auth listener drain.
 const DefaultShutdownTimeout = 10 * time.Second
 
 type StartupDatabase struct {
@@ -41,8 +39,6 @@ type Application struct {
 	UsageMetrics          workload.MetricsCollector
 }
 
-// Close is idempotent. The usage recorder stops first, discarding unwritten
-// samples, so neither shutdown nor pool close waits for best-effort usage.
 func (a *Application) Close() error {
 	if a == nil {
 		return nil
@@ -61,7 +57,7 @@ func (a *Application) Close() error {
 }
 
 func OpenStartupDatabaseFromEnv(ctx context.Context) (StartupDatabase, error) {
-	openResult, err := dbconnect.OpenProtectedDSNFromEnv(ctx)
+	openResult, err := dbconnect.OpenDSNFromEnv(ctx)
 	if err != nil {
 		return StartupDatabase{}, err
 	}
@@ -87,8 +83,7 @@ func BuildApplication(ctx context.Context, cfg Config, open StartupOpenFunc, opt
 		_ = database.OpenResult.Client.Close()
 		return nil, err
 	}
-	// HTTP and Check share one resolver and therefore this one recorder. Its
-	// worker starts only after startup validation, before any listener opens.
+
 	usage := auth.NewAPIKeyUsageRecorder(database.OpenResult.RawDatabaseForExcludedStores, opts.logger)
 	routerConfig, err := buildRouterConfig(ctx, RouterBuildConfig{
 		RawDatabase:       database.OpenResult.RawDatabaseForExcludedStores,
@@ -118,9 +113,7 @@ func BuildApplication(ctx context.Context, cfg Config, open StartupOpenFunc, opt
 type RouterBuildConfig struct {
 	AssertionVerifier *auth.AssertionVerifier
 	RawDatabase       *sql.DB
-	// APIKeyUsage receives committed API-key admissions through the router's
-	// resolver. Its owner starts and closes it; BuildRouter never starts a
-	// worker, and nil records no usage.
+
 	APIKeyUsage    *auth.APIKeyUsageRecorder
 	Config         Config
 	Logger         *slog.Logger
@@ -163,16 +156,9 @@ func buildRouterConfig(ctx context.Context, cfg RouterBuildConfig) (RouterConfig
 		return RouterConfig{}, err
 	}
 	store := auth.NewAPIKeyStore(cfg.RawDatabase)
-	workspaceStore := workspace.NewStore(cfg.RawDatabase)
-	if _, err := workspaceStore.Get(ctx, cfg.Config.BootstrapWorkspaceID); err != nil {
-		return RouterConfig{}, err
-	}
-	if err := auth.RefreshBootstrap(ctx, store, cfg.Config.BootstrapWorkspaceID, cfg.Config.BootstrapAPIKey); err != nil {
-		return RouterConfig{}, fmt.Errorf("bootstrap api key: %w", err)
-	}
 	return RouterConfig{
 		Store:             store,
-		Resolver:          auth.NewAuthorityResolver(cfg.RawDatabase, cfg.Config.BootstrapWorkspaceID, cfg.APIKeyUsage),
+		Resolver:          auth.NewAuthorityResolver(cfg.RawDatabase, cfg.APIKeyUsage),
 		AssertionVerifier: cfg.AssertionVerifier,
 		ExchangeLimits:    cfg.Config.ExchangeLimits,
 		Signer:            signer,

@@ -181,7 +181,7 @@ func TestPostgreSQLContentWriteAuthorization(t *testing.T) {
 					f.start(t)
 				}
 				request := f.request(eventType, "write", "evt_00000000000000000000000000000001")
-				client, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(f.store), f.scope.Binding.TargetPodUid)
+				client, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(f.store), f.scope.Binding.TargetRuntimeId)
 				ctx := metadata.AppendToOutgoingContext(f.ctx, "authorization", "Bearer sandbox-production-runtime-token")
 				want := codes.FailedPrecondition
 				wantStale := false
@@ -274,9 +274,9 @@ func TestPostgreSQLContentWriteReplay(t *testing.T) {
 				f.start(t)
 				request := f.request(eventType, "write", "evt_00000000000000000000000000000001")
 				loss := &contentResponseLossServer{BridgeAPIServer: NewBridgeAPIServer(f.store), drop: true}
-				first, _ := startSandboxProductionBoundaryBridgeClient(t, loss, f.scope.Binding.TargetPodUid)
+				first, _ := startSandboxProductionBoundaryBridgeClient(t, loss, f.scope.Binding.TargetRuntimeId)
 				secondStore := NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(f.workload.OpenWorkload(t, "bridge", nil)))
-				second, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(secondStore), f.scope.Binding.TargetPodUid)
+				second, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(secondStore), f.scope.Binding.TargetRuntimeId)
 				ctx := metadata.AppendToOutgoingContext(f.ctx, "authorization", "Bearer sandbox-production-runtime-token")
 				if _, err := first.WriteEvent(ctx, request); status.Code(err) != codes.Unavailable {
 					t.Fatalf("lost response = %v", err)

@@ -156,7 +156,7 @@ func TestPostgreSQLTaskNotificationRejectionBeforeAcceptanceFinalizationACKsOwne
 	}
 	deliveryStore := fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtime), admin, 9090)
 	attemptedBinding := jobrunner.RuntimeAttemptedBinding{
-		BindingID: bindingID, Generation: 1, TargetPodUID: podUID, RuntimeProcessID: "process_" + podUID,
+		BindingID: bindingID, Generation: 1, TargetRuntimeID: podUID, RuntimeProcessID: "process_" + podUID,
 	}
 	if settled, err := deliveryStore.MarkRuntimeInputAccepted(context.Background(), job, attemptedBinding); err != nil || settled {
 		t.Fatalf("MarkRuntimeInputAccepted after rejection = settled:%t err:%v; want replayed terminal Inbox", settled, err)

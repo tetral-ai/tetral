@@ -141,7 +141,7 @@ func TestPostgreSQLJobRunnerHeartbeatLossYieldsToReclaimedExactOwner(t *testing.
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	sessionfixture.SeedRuntimePodLostStatusFence(t, admin, sessionID, bindingID, 1)
+	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.message", `{"content":[{"type":"text","text":"reclaim me"}]}`)
 	job := RuntimeJob{
 		WorkspaceID: "default", SessionID: sessionID, SessionThreadID: threadID,
@@ -220,7 +220,7 @@ func TestPostgreSQLJobRunnerHeartbeatLossYieldsToReclaimedExactOwner(t *testing.
 	sender := &recordingRuntimeCommandSender{result: RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}}
 	winner := &JobRunner{
 		Queue:     queueServer,
-		Deliverer: RuntimePodDirectDeliverer{Store: deliveryStore, Sender: sender},
+		Deliverer: RuntimeDirectDeliverer{Store: deliveryStore, Sender: sender},
 		Config:    JobRunnerConfig{LeaseOwner: "heartbeat-new-owner", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour},
 	}
 	if err := winner.processRuntimeJob(context.Background(), queueJobProto(newLeases[0]), winner.Config); err != nil {
@@ -855,7 +855,7 @@ func TestJobRunnerLostInterruptResponseReplaysReceiptBeforeAck(t *testing.T) {
 
 func TestJobRunnerHandlesRuntimeConfigAndCleanupAsSeparateQueueKinds(t *testing.T) {
 	queueClient := &recordingQueueClient{leased: []*queuev1.QueueJob{
-		{ //nolint:gosec // Test lease token fixture, not a secret.
+		{ //nolint:gosec
 			Id:          "qjob_config",
 			WorkspaceId: "ws_bridge",
 			Kind:        "runtime_config_update",
@@ -976,7 +976,7 @@ func TestJobRunnerSeparatesSDKAndMCPConfigDeliveryBudgets(t *testing.T) {
 
 func TestJobRunnerDeadLettersStringRuntimeConfigGeneration(t *testing.T) {
 	queueClient := &recordingQueueClient{leased: []*queuev1.QueueJob{
-		{ //nolint:gosec // Test lease token fixture, not a secret.
+		{ //nolint:gosec
 			Id:          "qjob_config_string",
 			WorkspaceId: "ws_bridge",
 			Kind:        "runtime_config_update",

@@ -24,10 +24,10 @@ func TestPostgreSQLPodLossAfterRetryStartReschedulesTheRetry(t *testing.T) {
 		retryID     = "mreq_consumed_reschedule_retry"
 		durableTurn = "evt_consumed_reschedule_turn"
 	)
-	binding := sessionfixture.RuntimePodLostBinding(sessionID, bindingID, 1)
+	binding := sessionfixture.LostRuntimeBinding(sessionID, bindingID, 1)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, binding.PodUID)
-	sessionfixture.SeedRuntimePodLostStatusFence(t, admin, sessionID, bindingID, 1)
+	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	store := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtimeDB))
 	acceptedAt := time.Date(2026, 8, 19, 14, 0, 0, 0, time.UTC)
 	store.Clock = func() time.Time { return acceptedAt }

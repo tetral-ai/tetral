@@ -6,7 +6,7 @@ use tetral_runtime_core::bridge_policy::{
     BridgeMethodPolicies, EncodedBytes, bridge_method_deadline, bridge_method_timeout_key,
 };
 use tetral_runtime_kernel::{Instant, now};
-use tetral_runtime_pod::config::{
+use tetral_runtime_server::config::{
     ConfigError, ConfigProblem, bridge_method_policies, parse_config,
 };
 

@@ -43,9 +43,6 @@ func placementEvidenceCandidates(t *testing.T, client *dbconnect.Client) []kuber
 	return candidates
 }
 
-// All24 finite Fisher-Yates draw sequences are enumerated. Each ordered first
-// pair appears twice, and both tie draws select every Pod equally. No statistic
-// or wall-clock arrival order is used as a correctness oracle.
 func TestPostgreSQLRuntimePlacementVectorsAndFiniteDraws(t *testing.T) {
 	runtime, _ := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := dbconnect.NewClientForTesting(runtime)
@@ -173,10 +170,6 @@ func TestPostgreSQLRuntimePlacementVectorsAndFiniteDraws(t *testing.T) {
 	}
 }
 
-// Actual recovery activation and mail/task preparation use real Queue
-// capabilities and production placement assembly. Parse the process sink rather
-// than raw slog records so stripped identities, unsafe strings and incorrectly
-// classified committed/reused outcomes are caught.
 func TestPostgreSQLRuntimePlacementDiagnosticReasons(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := dbconnect.NewClientForTesting(runtime)
@@ -200,8 +193,7 @@ func TestPostgreSQLRuntimePlacementDiagnosticReasons(t *testing.T) {
 				entered <- r.Host
 				defer func() { exited <- r.Host }()
 				if scenario == "timeout" {
-					// The failure is an admitted native HTTP probe, never an
-					// incidental expiry while establishing its registry proof.
+
 					<-r.Context().Done()
 					return
 				}
@@ -227,9 +219,7 @@ func TestPostgreSQLRuntimePlacementDiagnosticReasons(t *testing.T) {
 			}))
 			t.Cleanup(func() { release(0); release(1) })
 			metrics := &RuntimePlacementMetrics{}
-			// The production policy bounds both registry lookup and HTTP.
-			// Response gates model each reason after actual probe entry;
-			// scheduler latency is not a synthetic 30ms eligibility oracle.
+
 			policy := DefaultRuntimePlacementPolicy()
 			resolver := KubernetesRuntimeTargetResolver{PlacementMetrics: metrics, PlacementPolicy: policy, LoadClient: httpClient, RandomIndex: func(n int) int { return n - 1 }, Snapshot: func() kubernetes.BindingVisibilitySnapshot {
 				inventory := candidates
@@ -339,7 +329,7 @@ func TestPostgreSQLRuntimePlacementDiagnosticReasons(t *testing.T) {
 				prefix := fmt.Sprintf("runtime.placement.candidate.%d.", index+1)
 				reason := scenario
 				if scenario == "selected" {
-					// Both report no active Session; the tie draw picks the second.
+
 					reason = []string{"tie_lost", "selected"}[index]
 				}
 				if record[prefix+"reason"] != reason || record[prefix+"kubernetes.uid"] != observation.Candidate.PodUID || record[prefix+"runtime.process.id"] != observation.ProcessID || observation.ProcessID != "process_"+observation.Candidate.PodUID {
@@ -503,7 +493,7 @@ func TestPostgreSQLRuntimePlacementDiagnosticReasons(t *testing.T) {
 					t.Fatalf("persisted binding=%+v; want actual accepting candidate", persisted)
 				}
 				wantTarget := RuntimePodTarget{Namespace: persisted.Namespace, PodName: persisted.PodName, PodUID: persisted.PodUID, PodIP: persisted.PodIP, RuntimeProcessID: persisted.RuntimeProcessID, Port: 19090}
-				wantAttempt := RuntimeAttemptedBinding{BindingID: persisted.BindingID, Generation: persisted.BindingGeneration, TargetPodUID: persisted.PodUID, RuntimeProcessID: persisted.RuntimeProcessID}
+				wantAttempt := RuntimeAttemptedBinding{BindingID: persisted.BindingID, Generation: persisted.BindingGeneration, TargetRuntimeID: persisted.PodUID, RuntimeProcessID: persisted.RuntimeProcessID}
 				if plan.Target != wantTarget || plan.AttemptedBinding != wantAttempt {
 					t.Errorf("prepared target/attempt=%+v/%+v; want persisted tuple %+v/%+v", plan.Target, plan.AttemptedBinding, wantTarget, wantAttempt)
 				}
@@ -513,12 +503,12 @@ func TestPostgreSQLRuntimePlacementDiagnosticReasons(t *testing.T) {
 					if plan.AcceptAgentMail == nil || plan.AcceptTask != nil {
 						t.Fatalf("wrong actual mail command=%+v", plan)
 					}
-					rpcBindingID, rpcGeneration, rpcPodUID, rpcProcessID = plan.AcceptAgentMail.GetBindingId(), plan.AcceptAgentMail.GetBindingGeneration(), plan.AcceptAgentMail.GetTargetPodUid(), plan.AcceptAgentMail.GetRuntimeProcessId()
+					rpcBindingID, rpcGeneration, rpcPodUID, rpcProcessID = plan.AcceptAgentMail.GetBindingId(), plan.AcceptAgentMail.GetBindingGeneration(), plan.AcceptAgentMail.GetTargetRuntimeId(), plan.AcceptAgentMail.GetRuntimeProcessId()
 				} else {
 					if plan.AcceptTask == nil || plan.AcceptAgentMail != nil {
 						t.Fatalf("wrong actual task command=%+v", plan)
 					}
-					rpcBindingID, rpcGeneration, rpcPodUID, rpcProcessID = plan.AcceptTask.GetBindingId(), plan.AcceptTask.GetBindingGeneration(), plan.AcceptTask.GetTargetPodUid(), plan.AcceptTask.GetRuntimeProcessId()
+					rpcBindingID, rpcGeneration, rpcPodUID, rpcProcessID = plan.AcceptTask.GetBindingId(), plan.AcceptTask.GetBindingGeneration(), plan.AcceptTask.GetTargetRuntimeId(), plan.AcceptTask.GetRuntimeProcessId()
 				}
 				if rpcBindingID != persisted.BindingID || rpcGeneration != persisted.BindingGeneration || rpcPodUID != persisted.PodUID || rpcProcessID != persisted.RuntimeProcessID {
 					t.Errorf("actual RPC identity=%s/%d/%s/%s; want persisted %+v", rpcBindingID, rpcGeneration, rpcPodUID, rpcProcessID, persisted)
@@ -559,8 +549,6 @@ func TestPostgreSQLRuntimePlacementDiagnosticReasons(t *testing.T) {
 	}
 }
 
-// A Runtime pod's full /metrics page may outgrow the 256 KiB load bound; the
-// pod stays placeable because Job Runner reads only /metrics/placement.
 func TestPostgreSQLRuntimePlacementReadsOnlyThePlacementPage(t *testing.T) {
 	runtime, _ := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := dbconnect.NewClientForTesting(runtime)
@@ -598,9 +586,6 @@ func TestPostgreSQLRuntimePlacementReadsOnlyThePlacementPage(t *testing.T) {
 	}
 }
 
-// A placement that finds no candidate or exhausts its probes is a refusal at
-// the jobrunner_placement pressure point: one count for its cause and the
-// episode's pressure.rejecting_started record.
 func TestPostgreSQLRuntimePlacementRefusalCountsAtItsPressurePoint(t *testing.T) {
 	runtime, _ := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := dbconnect.NewClientForTesting(runtime)

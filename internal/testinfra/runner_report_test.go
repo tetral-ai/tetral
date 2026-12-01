@@ -23,8 +23,7 @@ import (
 )
 
 func TestGoCommandsApplyIntegrationPackageWatchdog(t *testing.T) {
-	// Force tool lookup to fail after the native worker constructs its command;
-	// this command-contract test must not execute the selected compositions.
+
 	t.Setenv("PATH", t.TempDir())
 	tests := []struct {
 		name    string
@@ -154,17 +153,11 @@ func TestCoverageInstallsCrossLanguageDependenciesBeforeGoTests(t *testing.T) {
 		t.Fatalf("second coverage command = %v; want Go tests after dependency setup", commands[1].Arguments)
 	}
 
-	// Coverage times are not in the repository, so this checks the package's
-	// summed Race time from the shard weights: lower than a coverage run, and
-	// growing with the package.
 	budget := goTestBudget(t, commands[1].Arguments)
 	if measured := integrationRaceTotal(t); budget < 2*measured {
 		t.Fatalf("coverage Go budget %s does not leave twofold headroom over the integration package's Race time %s", budget, measured)
 	}
 
-	// The job must outlast the Go budget so a stuck package reports through
-	// go test's watchdog, with time left for dependency setup, compilation and
-	// the Bun coverage commands that share the job.
 	workflow, err := parseYAMLFile(filepath.Join(testRepositoryRoot(t), ".github", "workflows", "scheduled-verification.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -284,8 +277,7 @@ func TestResourceRecordSamplesMemoryLoadAndContainers(t *testing.T) {
 		if err := json.Unmarshal([]byte(line), &sample); err != nil {
 			t.Fatalf("sample %q: %v", line, err)
 		}
-		// A docker stats call that outlives its deadline on a loaded host is
-		// recorded in the sample; the /proc reads have no deadline.
+
 		hostErrors := slices.DeleteFunc(slices.Clone(sample.Errors), func(e string) bool { return strings.HasPrefix(e, "docker stats: ") })
 		if !sample.At.After(previous) || sample.MemAvailableBytes <= 0 || sample.MemAvailableBytes > sample.MemTotalBytes || sample.Load1 < 0 || len(hostErrors) != 0 {
 			t.Fatalf("sample %+v after %s; want a later time, available memory within the total, a load and no error reading them", sample, previous)
@@ -342,8 +334,7 @@ func TestFailedStepPrintsDiagnosticExcerpt(t *testing.T) {
 		fmt.Fprintf(&longLog, "advisory %03d\n", line)
 	}
 	longLog.WriteString(longLine + "\n")
-	// printf spells the command's own summary entry, so the command line in
-	// the excerpt header does not contain it.
+
 	const commandWrite = "step command wrote the summary"
 	for _, tc := range []struct {
 		name, kind, diagnostic string
@@ -418,8 +409,7 @@ func TestFailedStepPrintsDiagnosticExcerpt(t *testing.T) {
 					}
 				}
 			}
-			// The runner reads a bare carriage return as a line end, so every
-			// line after the two header lines must carry the excerpt prefix.
+
 			log, err := os.ReadFile(stdout.Name())
 			if err != nil {
 				t.Fatal(err)
@@ -431,7 +421,7 @@ func TestFailedStepPrintsDiagnosticExcerpt(t *testing.T) {
 				}
 			}
 			if tc.cause != "" {
-				// GitHub writes each line of the job log behind a timestamp.
+
 				jobLog := "2026-11-16T06:41:12.0000000Z " + strings.Join(printed, "\n2026-11-16T06:41:12.0000000Z ")
 				if cause := ciflow.JobCause(jobLog); cause != tc.cause {
 					t.Errorf("the job log's cause = %s; want %s", cause, tc.cause)
@@ -441,8 +431,6 @@ func TestFailedStepPrintsDiagnosticExcerpt(t *testing.T) {
 	}
 }
 
-// Whatever kind of step the run's limit or a signal ends, its failure is what
-// ended it, not the result file the killed command never wrote.
 func TestAStepEndedByTheRunSaysWhatEndedIt(t *testing.T) {
 	limit := errors.New("stopped by the run's limit of 200ms")
 	ends := []struct {
@@ -463,9 +451,7 @@ func TestAStepEndedByTheRunSaysWhatEndedIt(t *testing.T) {
 			return context.WithTimeoutCause(context.Background(), 200*time.Millisecond, limit)
 		}, want: limit.Error()},
 	}
-	// The kinds of step the runner runs: a command judged by its exit, a Go
-	// suite judged by its JSON events, a Bun suite judged by its JUnit file,
-	// and the start of the run's dependencies.
+
 	steps := []struct {
 		name string
 		run  func(ctx context.Context, t *testing.T) (string, error)
@@ -490,9 +476,9 @@ func TestAStepEndedByTheRunSaysWhatEndedIt(t *testing.T) {
 			return err.Error(), err
 		}},
 		{name: "planning", run: func(ctx context.Context, t *testing.T) (string, error) {
-			// A go list that stalls, as on a module download with no network.
+
 			stub := t.TempDir()
-			if err := os.WriteFile(filepath.Join(stub, "go"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil { //nolint:gosec // The stub must be executable.
+			if err := os.WriteFile(filepath.Join(stub, "go"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil { //nolint:gosec
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", stub+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -500,7 +486,7 @@ func TestAStepEndedByTheRunSaysWhatEndedIt(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// A listing an earlier test kept would spare the plan its go list.
+
 			goPackageListings.Lock()
 			delete(goPackageListings.byRoot, root)
 			goPackageListings.Unlock()
@@ -539,7 +525,7 @@ func TestAStepEndedByTheRunSaysWhatEndedIt(t *testing.T) {
 func TestFailedPlanReportsTheFailedCommandsOwnError(t *testing.T) {
 	const cause = "go: example.com/m@v1.0.0: reading https://proxy.golang.org/example.com/m/@v/v1.0.0.zip: unexpected EOF"
 	stub := t.TempDir()
-	if err := os.WriteFile(filepath.Join(stub, "go"), []byte("#!/bin/sh\necho '"+cause+"' >&2\nexit 1\n"), 0o755); err != nil { //nolint:gosec // The stub must be executable.
+	if err := os.WriteFile(filepath.Join(stub, "go"), []byte("#!/bin/sh\necho '"+cause+"' >&2\nexit 1\n"), 0o755); err != nil { //nolint:gosec
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", stub+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -547,7 +533,7 @@ func TestFailedPlanReportsTheFailedCommandsOwnError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A listing an earlier test kept would spare the plan its go list.
+
 	goPackageListings.Lock()
 	delete(goPackageListings.byRoot, root)
 	goPackageListings.Unlock()
@@ -786,7 +772,7 @@ func TestFailedRunKeepsTheLogsOfContainersItsEndedTestsLeft(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	output := t.TempDir()
-	// The owner stands in for a test process that ended without cleanup.
+
 	owner := exec.Command("sleep", "600")
 	if err := owner.Start(); err != nil {
 		t.Fatal(err)
@@ -824,7 +810,7 @@ func TestFailedRunKeepsTheLogsOfContainersItsEndedTestsLeft(t *testing.T) {
 		t.Fatalf("run = %s, %v; want a failed run", result.Status, err)
 	}
 	path := filepath.Join(output, "container-logs", "orphaned", "postgres-"+name+".log")
-	body, err := os.ReadFile(path) //nolint:gosec // The path is beneath this test's directory.
+	body, err := os.ReadFile(path) //nolint:gosec
 	if err != nil || !strings.Contains(string(body), "orphan-cause") {
 		t.Fatalf("log %s = %q, %v; want the orphan's own line", path, body, err)
 	}
@@ -911,12 +897,12 @@ func TestDependencyAuditChecksTheRuntimeCratesWhenTheirLockOrPolicyChanges(t *te
 	}{
 		{path: "services/agent-runtime/Cargo.lock", wantCheck: true},
 		{path: "services/agent-runtime/Cargo.toml", wantCheck: true},
-		{path: "services/agent-runtime/crates/pod/Cargo.toml", wantCheck: true},
+		{path: "services/agent-runtime/crates/server/Cargo.toml", wantCheck: true},
 		{path: "internal/rs-observability/Cargo.toml", wantCheck: true},
 		{path: "services/agent-runtime/deny.toml", wantCheck: true},
 		{path: "scripts/install-cargo-deny.sh", wantCheck: true},
 		{path: "services/bridge/runtime_delivery.go"},
-		{path: "services/agent-runtime/crates/pod/src/main.rs"},
+		{path: "services/agent-runtime/crates/server/src/main.rs"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			plan := Plan{Revision: Revision{ChangedPaths: []string{tc.path}}}

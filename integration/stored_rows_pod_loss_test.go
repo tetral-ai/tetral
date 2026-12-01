@@ -270,8 +270,8 @@ func TestAPodLossReleasesAnIdleSessionAndRecoversOnlyAThreadThatOwesWork(t *test
 				if row := s.mailbox(deliveredID); row != "queued" || queueStatus != queue.StatusPending {
 					t.Fatalf("the delivered input after the repair = row %s, job %s; want queued and pending", row, queueStatus)
 				}
-				if plan := s.acceptByTheRuntime(deliveredID); plan.AttemptedBinding.BindingID == lostBinding || plan.AttemptedBinding.TargetPodUID != s.nextPod {
-					t.Fatalf("the handed-back input went to binding %s on %s; want a new binding on %s", plan.AttemptedBinding.BindingID, plan.AttemptedBinding.TargetPodUID, s.nextPod)
+				if plan := s.acceptByTheRuntime(deliveredID); plan.AttemptedBinding.BindingID == lostBinding || plan.AttemptedBinding.TargetRuntimeID != s.nextPod {
+					t.Fatalf("the handed-back input went to binding %s on %s; want a new binding on %s", plan.AttemptedBinding.BindingID, plan.AttemptedBinding.TargetRuntimeID, s.nextPod)
 				}
 				return
 			}
@@ -279,8 +279,8 @@ func TestAPodLossReleasesAnIdleSessionAndRecoversOnlyAThreadThatOwesWork(t *test
 				return
 			}
 			next := s.message("next")
-			if plan := s.acceptByTheRuntime(next); plan.AttemptedBinding.BindingID == lostBinding || plan.AttemptedBinding.TargetPodUID != s.nextPod {
-				t.Fatalf("the next message went to binding %s on %s; want a new binding on %s", plan.AttemptedBinding.BindingID, plan.AttemptedBinding.TargetPodUID, s.nextPod)
+			if plan := s.acceptByTheRuntime(next); plan.AttemptedBinding.BindingID == lostBinding || plan.AttemptedBinding.TargetRuntimeID != s.nextPod {
+				t.Fatalf("the next message went to binding %s on %s; want a new binding on %s", plan.AttemptedBinding.BindingID, plan.AttemptedBinding.TargetRuntimeID, s.nextPod)
 			}
 		})
 	}
@@ -305,12 +305,12 @@ func TestTwoReplicasThatDeliverAMessageAndAChildsRecoveryAtOnceBindTheSessionOnc
 	leasedRecovery := s.leaseRecovery()
 	pod, replicaA := s.podBehindTheCommandClient()
 	secondStore := *s.runner
-	replicaB := jobrunner.RuntimePodDirectDeliverer{Store: &secondStore, Sender: replicaA.Sender}
+	replicaB := jobrunner.RuntimeDirectDeliverer{Store: &secondStore, Sender: replicaA.Sender}
 	var results [2]jobrunner.RuntimeDeliveryResult
 	var errs [2]error
 	var both sync.WaitGroup
 	for i, delivery := range []struct {
-		replica jobrunner.RuntimePodDirectDeliverer
+		replica jobrunner.RuntimeDirectDeliverer
 		job     *queue.Job
 	}{{replicaA, leasedMessage}, {replicaB, leasedRecovery}} {
 		both.Add(1)

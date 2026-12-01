@@ -75,7 +75,7 @@ func TestPostgreSQLSessionDeleteRevokesPausedRuntimeWorkerBeforeDurableEffects(t
 	)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, podUID)
-	sessionfixture.SeedRuntimePodLostStatusFence(t, admin, sessionID, bindingID, 1)
+	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, bindingID, 1)
 	if _, err := admin.ExecContext(context.Background(), `UPDATE sessions SET status='idle' WHERE workspace_id='default' AND id=$1`, sessionID); err != nil {
 		t.Fatalf("mark paused-worker Session idle: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestPostgreSQLSessionDeleteRevokesPausedRuntimeWorkerBeforeDurableEffects(t
 	releaseWorker := make(chan struct{})
 	workerDone := make(chan RuntimeDeliveryResult, 1)
 	sender := &recordingRuntimeCommandSender{result: RuntimeDeliveryResult{Status: RuntimeDeliveryAccepted}}
-	deliverer := RuntimePodDirectDeliverer{
+	deliverer := RuntimeDirectDeliverer{
 		Store:  fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(runtimeDB), admin, 9090),
 		Sender: sender,
 	}

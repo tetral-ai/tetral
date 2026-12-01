@@ -28,7 +28,7 @@ func TestAReloadAfterATaskNotificationsCommitInAnOpenRunNamesTheRun(t *testing.T
 	input := queue.FormatTaskNotificationRuntimeInputID(task)
 	runtimePod := &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
 	runner := &jobrunner.JobRunner{Queue: tetralqueue.NewServer(queue.NewPostgreSQLStore(f.owner), nil),
-		Deliverer: jobrunner.RuntimePodDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(f.workloads.DB), f.admin, 9090), Sender: runtimePod},
+		Deliverer: jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(f.workloads.DB), f.admin, 9090), Sender: runtimePod},
 		Config:    jobrunner.JobRunnerConfig{LeaseOwner: "task-notification-reload", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 	if active, err := acquireAndJoinJobRunnerActive(f.ctx, runner); err != nil || !active {
 		t.Fatalf("deliver the notification = active %t, %v", active, err)

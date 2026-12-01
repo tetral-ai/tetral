@@ -401,7 +401,7 @@ func (s *rowsSession) releaseByCleanup(sender *recordingRuntimeCommandSender) jo
 		s.t.Fatalf("the cleanup scheduling = %+v, %v; want one claim", scheduled, err)
 	}
 	leased := s.leaseJob("the cleanup", func(job *queue.Job) bool { return job.Kind == queue.KindCleanupSession })
-	result, err := jobrunner.RuntimePodDirectDeliverer{Store: s.runner, Sender: sender}.DeliverRuntimeJob(s.ctx, s.runtimeJob(leased))
+	result, err := jobrunner.RuntimeDirectDeliverer{Store: s.runner, Sender: sender}.DeliverRuntimeJob(s.ctx, s.runtimeJob(leased))
 	if err != nil {
 		s.t.Fatalf("Job Runner's cleanup = %+v, %v", result, err)
 	}
@@ -512,7 +512,7 @@ func cleanupCompleted() *agentruntimev1.CleanupSessionResponse {
 func (s *rowsSession) cleanupRunner(sender jobrunner.RuntimeCommandSender, owner string) *jobrunner.JobRunner {
 	fast := queue.NewPostgreSQLStoreWithRetryPolicy(dbconnect.NewClientForTesting(s.workloads.OpenWorkload(s.t, "job_runner", nil)),
 		queue.RetryPolicy{BaseDelay: time.Millisecond, MaxDelay: time.Millisecond, RandomInt64: func(bound int64) int64 { return bound - 1 }})
-	return &jobrunner.JobRunner{Queue: tetralqueue.NewServer(fast, nil), Deliverer: jobrunner.RuntimePodDirectDeliverer{Store: s.runner, Sender: sender},
+	return &jobrunner.JobRunner{Queue: tetralqueue.NewServer(fast, nil), Deliverer: jobrunner.RuntimeDirectDeliverer{Store: s.runner, Sender: sender},
 		Config: jobrunner.JobRunnerConfig{LeaseOwner: owner, MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 }
 

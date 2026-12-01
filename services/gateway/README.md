@@ -353,6 +353,15 @@ it preserves the stated invariants and passes the named suites.
   formatter's 50 KiB raw result under the worst JSON escaping. The attachment
   bound counts attachments, on a request and on a rejection event; the bytes of
   a transient attachment are bounded on the resolver's path.
+- **Attachment resolution.** Gateway resolves a request's attachment
+  references through Bridge before lowering, in request order, and checks each
+  returned origin and MIME type. A reference that Bridge answers in-band as
+  unavailable (expired or consumed) is dropped and reported once as an
+  attachment rejection; the rest proceed. `INVALID_ARGUMENT` rejects the whole
+  request as invalid; `UNAVAILABLE` or `DEADLINE_EXCEEDED` is a retryable
+  whole-request error with nothing dropped; any other status is a fatal,
+  non-retryable whole-request error. The Bridge attachment channel carries one
+  10 MiB attachment plus 64 KiB of message headroom in each direction.
 - **Invariants.** `ProviderRequest` has no credential field, by design. The
   request channel is pinned at 64 MiB at both ends and is exercised with the
   1,050,000-token catalog-capacity vectors, including escape-dense tool-result

@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use tetral_observability::{DIAGNOSTIC_VARIABLES, DiagnosticConfig};
@@ -12,60 +11,38 @@ const BRIDGE_METHOD_POLICY: &str = include_str!("../../../bridge-method-policy.j
 
 const IDENTITY_LIMIT: usize = 253;
 const ADDRESS_LIMIT: usize = 512;
-const SERVICE_ACCOUNT_LIMITS: (usize, usize) = (3, 511);
+const SECRET_LIMIT: usize = 512;
 const LARGEST_SETTING_NUMBER: u64 = 2_147_483_647;
-pub const JOB_RUNNER_AUDIENCE: &str = "tetral-internal-grpc";
-const ROUTING_PROXY_REQUIRED: &str = "true";
-const STANDARD_ROUTED: &str = "standard-routed";
-const HARDENED: &str = "hardened";
 
-const POD_NAMESPACE: &str = "TETRAL_RUNTIME_POD_NAMESPACE";
-const POD_NAME: &str = "TETRAL_RUNTIME_POD_NAME";
-const POD_UID: &str = "TETRAL_RUNTIME_POD_UID";
-const POD_IP: &str = "TETRAL_RUNTIME_POD_IP";
-const POD_GRPC_PORT: &str = "TETRAL_RUNTIME_POD_GRPC_PORT";
-const TRANSPORT_PROFILE: &str = "TETRAL_TRANSPORT_PROFILE";
-const ROUTING_PROXY: &str = "TETRAL_ROUTING_PROXY_REQUIRED";
-const POD_HTTP_ADDR: &str = "TETRAL_RUNTIME_POD_HTTP_ADDR";
+const RUNTIME_ID: &str = "TETRAL_RUNTIME_ID";
+const GRPC_ADDR: &str = "TETRAL_RUNTIME_GRPC_ADDR";
+const HTTP_ADDR: &str = "TETRAL_RUNTIME_HTTP_ADDR";
+const CAPACITY: &str = "TETRAL_RUNTIME_CAPACITY";
+const ROLE_TOKEN: &str = "TETRAL_ROLE_TOKEN";
+const ROLE_PUBLIC_KEY: &str = "TETRAL_ROLE_PUBLIC_KEY";
 const DEPLOYMENT_ENVIRONMENT: &str = "TETRAL_DEPLOYMENT_ENVIRONMENT";
 const SERVICE_VERSION: &str = "TETRAL_SERVICE_VERSION";
-const POD_GRPC_AUDIENCE: &str = "TETRAL_RUNTIME_POD_GRPC_AUDIENCE";
-const ALLOWED_SERVICE_ACCOUNTS: &str = "TETRAL_INTERNAL_ALLOWED_SERVICE_ACCOUNTS";
-const KUBERNETES_API_SERVER_URL: &str = "KUBERNETES_API_SERVER_URL";
-const KUBERNETES_API_CA_CERT_PATH: &str = "KUBERNETES_API_CA_CERT_PATH";
-const TOKEN_REVIEW_REVIEWER_TOKEN_PATH: &str = "KUBERNETES_TOKEN_REVIEW_REVIEWER_TOKEN_PATH";
-const OUTBOUND_TOKEN_PATH: &str = "TETRAL_RUNTIME_POD_OUTBOUND_GRPC_TOKEN_PATH";
 const BRIDGE_ADDR: &str = "TETRAL_BRIDGE_API_GRPC_ADDR";
 const GATEWAY_ADDR: &str = "TETRAL_GATEWAY_GRPC_ADDR";
 const REPORT_INTERVAL: &str = "TETRAL_RUNTIME_REPORT_INTERVAL_MS";
 const PROCESS_FRESHNESS: &str = "TETRAL_RUNTIME_PROCESS_FRESHNESS_MS";
-const MAX_LOCAL_SESSIONS: &str = "TETRAL_RUNTIME_MAX_LOCAL_SESSIONS";
 const THREAD_SWEEP_INTERVAL: &str = "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS";
 const THREAD_IDLE: &str = "TETRAL_RUNTIME_THREAD_IDLE_MS";
 const REPORT_METHOD: &str = "ReportRuntimeProcess";
 
 const SETTINGS: &[(&str, Option<&str>)] = &[
-    (POD_NAMESPACE, None),
-    (POD_NAME, None),
-    (POD_UID, None),
-    (POD_IP, None),
-    (POD_GRPC_PORT, None),
-    (TRANSPORT_PROFILE, Some(STANDARD_ROUTED)),
-    (ROUTING_PROXY, Some(ROUTING_PROXY_REQUIRED)),
-    (POD_HTTP_ADDR, None),
+    (RUNTIME_ID, None),
+    (GRPC_ADDR, None),
+    (HTTP_ADDR, None),
+    (CAPACITY, Some("8")),
+    (ROLE_TOKEN, None),
+    (ROLE_PUBLIC_KEY, None),
     (DEPLOYMENT_ENVIRONMENT, None),
     (SERVICE_VERSION, None),
-    (POD_GRPC_AUDIENCE, None),
-    (ALLOWED_SERVICE_ACCOUNTS, None),
-    (KUBERNETES_API_SERVER_URL, None),
-    (KUBERNETES_API_CA_CERT_PATH, None),
-    (TOKEN_REVIEW_REVIEWER_TOKEN_PATH, None),
-    (OUTBOUND_TOKEN_PATH, None),
     (BRIDGE_ADDR, None),
     (GATEWAY_ADDR, None),
     (REPORT_INTERVAL, Some("2000")),
     (PROCESS_FRESHNESS, Some("10000")),
-    (MAX_LOCAL_SESSIONS, Some("256")),
     (THREAD_SWEEP_INTERVAL, Some("60000")),
     (THREAD_IDLE, Some("1800000")),
 ];
@@ -76,24 +53,16 @@ pub struct Setting {
     pub default: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TransportProfile {
-    StandardRouted,
-    Hardened,
+#[derive(Clone, PartialEq, Eq)]
+pub struct RoleSettings {
+    pub token: String,
+    pub public_key: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PodIdentity {
-    pub namespace: String,
-    pub name: String,
-    pub uid: String,
-    pub ip: IpAddr,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ServiceAccount {
-    pub namespace: String,
-    pub name: String,
+impl std::fmt::Debug for RoleSettings {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("RoleSettings")
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,22 +70,17 @@ pub struct SessionCount(pub u32);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RuntimeConfig {
-    pub pod: PodIdentity,
+    pub runtime_id: String,
     pub deployment_environment: String,
     pub service_version: String,
-    pub job_runner: ServiceAccount,
-    pub profile: TransportProfile,
     pub grpc_listen: SocketAddr,
     pub http_listen: SocketAddr,
-    pub kubernetes_api_server_url: String,
-    pub kubernetes_api_ca_cert_path: PathBuf,
-    pub token_review_reviewer_token_path: PathBuf,
-    pub outbound_token_path: PathBuf,
+    pub role: RoleSettings,
     pub bridge_address: String,
     pub gateway_address: String,
     pub report_interval: Duration,
     pub process_freshness: Duration,
-    pub max_local_sessions: SessionCount,
+    pub capacity: SessionCount,
     pub thread_sweep_interval: Duration,
     pub thread_idle: Duration,
     pub bridge_policies: BridgeMethodPolicies,
@@ -133,7 +97,6 @@ pub struct ResourceIdentity {
 pub enum ConfigProblem {
     Missing,
     Invalid,
-    NotTheProfilePort,
     NotShorterThan(&'static str),
     NotOverridable,
     NotFixed,
@@ -151,7 +114,6 @@ impl ConfigProblem {
         match self {
             ConfigProblem::Missing => "is required".to_owned(),
             ConfigProblem::Invalid => "is invalid".to_owned(),
-            ConfigProblem::NotTheProfilePort => format!("must equal the {TRANSPORT_PROFILE} port"),
             ConfigProblem::NotShorterThan(other) => format!("must be shorter than {other}"),
             ConfigProblem::NotOverridable => {
                 "names a method whose deadline takes no override".to_owned()
@@ -238,11 +200,14 @@ impl Environment<'_> {
         self.bounded(key, 1, ADDRESS_LIMIT)
     }
 
-    fn literal(&self, key: &'static str, expected: &str) -> Result<(), ConfigError> {
-        if self.read(key)? != expected {
-            return Err(problem(key, ConfigProblem::Invalid));
-        }
-        Ok(())
+    fn secret(&self, key: &'static str) -> Result<String, ConfigError> {
+        self.bounded(key, 1, SECRET_LIMIT)
+    }
+
+    fn socket(&self, key: &'static str) -> Result<SocketAddr, ConfigError> {
+        self.address(key)?
+            .parse()
+            .map_err(|_| problem(key, ConfigProblem::Invalid))
     }
 
     fn positive(&self, key: &'static str) -> Result<u64, ConfigError> {
@@ -269,29 +234,6 @@ fn positive_number(value: &str) -> Option<u64> {
         .parse::<u64>()
         .ok()
         .filter(|number| *number <= LARGEST_SETTING_NUMBER)
-}
-
-fn port(value: &str) -> Option<u16> {
-    if value.is_empty() || value.len() > 5 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    value.parse::<u16>().ok().filter(|port| *port > 0)
-}
-
-fn service_account(value: &str) -> Option<ServiceAccount> {
-    if value.contains(',') || value.contains('*') {
-        return None;
-    }
-    let mut parts = value.split('/');
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(namespace), Some(name), None) if !namespace.is_empty() && !name.is_empty() => {
-            Some(ServiceAccount {
-                namespace: namespace.to_owned(),
-                name: name.to_owned(),
-            })
-        }
-        _ => None,
-    }
 }
 
 fn with_bridge_overrides(
@@ -333,54 +275,24 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
     let environment = Environment { values };
     let diagnostics = DiagnosticConfig::from_env(|key| values.get(key).cloned())
         .map_err(|error| problem(error.variable(), ConfigProblem::Invalid))?;
-    let pod = PodIdentity {
-        namespace: environment.identity(POD_NAMESPACE)?,
-        name: environment.identity(POD_NAME)?,
-        uid: environment.identity(POD_UID)?,
-        ip: environment
-            .identity(POD_IP)?
-            .parse()
-            .map_err(|_| problem(POD_IP, ConfigProblem::Invalid))?,
-    };
-    let profile = match environment.read(TRANSPORT_PROFILE)? {
-        STANDARD_ROUTED => TransportProfile::StandardRouted,
-        HARDENED => TransportProfile::Hardened,
-        _ => return Err(problem(TRANSPORT_PROFILE, ConfigProblem::Invalid)),
-    };
-    let (listen_ip, profile_port) = match profile {
-        TransportProfile::StandardRouted => (IpAddr::V4(Ipv4Addr::UNSPECIFIED), "19090"),
-        TransportProfile::Hardened => (IpAddr::V4(Ipv4Addr::LOCALHOST), "9090"),
-    };
-    let grpc_port = environment.read(POD_GRPC_PORT)?;
-    let Some(port_number) = port(grpc_port) else {
-        return Err(problem(POD_GRPC_PORT, ConfigProblem::Invalid));
-    };
-    if grpc_port != profile_port {
-        return Err(problem(POD_GRPC_PORT, ConfigProblem::NotTheProfilePort));
+    let runtime_id = environment.identity(RUNTIME_ID)?;
+    if runtime_id.chars().any(char::is_whitespace) || runtime_id.len() > 128 {
+        return Err(problem(RUNTIME_ID, ConfigProblem::Invalid));
     }
-    environment.literal(ROUTING_PROXY, ROUTING_PROXY_REQUIRED)?;
-    let http_listen = environment
-        .address(POD_HTTP_ADDR)?
-        .parse()
-        .map_err(|_| problem(POD_HTTP_ADDR, ConfigProblem::Invalid))?;
+    let grpc_listen = environment.socket(GRPC_ADDR)?;
+    let http_listen = environment.socket(HTTP_ADDR)?;
     let deployment_environment = environment.identity(DEPLOYMENT_ENVIRONMENT)?;
     let service_version = environment.identity(SERVICE_VERSION)?;
-    environment.literal(POD_GRPC_AUDIENCE, JOB_RUNNER_AUDIENCE)?;
-    let (low, high) = SERVICE_ACCOUNT_LIMITS;
-    let job_runner = service_account(&environment.bounded(ALLOWED_SERVICE_ACCOUNTS, low, high)?)
-        .ok_or_else(|| problem(ALLOWED_SERVICE_ACCOUNTS, ConfigProblem::Invalid))?;
-    let kubernetes_api_server_url = environment.address(KUBERNETES_API_SERVER_URL)?;
-    let kubernetes_api_ca_cert_path =
-        PathBuf::from(environment.address(KUBERNETES_API_CA_CERT_PATH)?);
-    let token_review_reviewer_token_path =
-        PathBuf::from(environment.address(TOKEN_REVIEW_REVIEWER_TOKEN_PATH)?);
-    let outbound_token_path = PathBuf::from(environment.address(OUTBOUND_TOKEN_PATH)?);
+    let role = RoleSettings {
+        token: environment.secret(ROLE_TOKEN)?,
+        public_key: environment.secret(ROLE_PUBLIC_KEY)?,
+    };
     let bridge_address = environment.address(BRIDGE_ADDR)?;
     let gateway_address = environment.address(GATEWAY_ADDR)?;
     let report_interval_ms = environment.positive(REPORT_INTERVAL)?;
     let process_freshness_ms = environment.positive(PROCESS_FRESHNESS)?;
-    let max_local_sessions = u32::try_from(environment.positive(MAX_LOCAL_SESSIONS)?)
-        .map_err(|_| problem(MAX_LOCAL_SESSIONS, ConfigProblem::Invalid))?;
+    let capacity = u32::try_from(environment.positive(CAPACITY)?)
+        .map_err(|_| problem(CAPACITY, ConfigProblem::Invalid))?;
     let thread_sweep_interval = Duration::from_millis(environment.positive(THREAD_SWEEP_INTERVAL)?);
     let thread_idle = Duration::from_millis(environment.positive(THREAD_IDLE)?);
     let bridge_policies = with_bridge_overrides(values)?;
@@ -404,22 +316,17 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
         ));
     }
     Ok(RuntimeConfig {
-        pod,
+        runtime_id,
         deployment_environment,
         service_version,
-        job_runner,
-        profile,
-        grpc_listen: SocketAddr::new(listen_ip, port_number),
+        grpc_listen,
         http_listen,
-        kubernetes_api_server_url,
-        kubernetes_api_ca_cert_path,
-        token_review_reviewer_token_path,
-        outbound_token_path,
+        role,
         bridge_address,
         gateway_address,
         report_interval,
         process_freshness,
-        max_local_sessions: SessionCount(max_local_sessions),
+        capacity: SessionCount(capacity),
         thread_sweep_interval,
         thread_idle,
         bridge_policies,

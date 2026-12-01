@@ -53,7 +53,7 @@ func closeRuntimeTerminationSpansTx(ctx context.Context, tx *dbconnect.Tx, scope
 }
 
 func RuntimeTerminationOpenRequestStartsTx(ctx context.Context, tx *dbconnect.Tx, scope *bridgev1.RuntimeScope) ([]OpenRequestStart, error) {
-	return RuntimePodLostOpenRequestStartsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), []string{scope.GetSessionThreadId()})
+	return LostRuntimeOpenRequestStartsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), []string{scope.GetSessionThreadId()})
 }
 
 func settleRuntimeTerminationDurableFactsTx(
@@ -199,7 +199,7 @@ func closeRuntimeTerminatedSessionSiblingsTx(
 		return nil
 	}
 
-	starts, err := RuntimePodLostOpenRequestStartsTx(
+	starts, err := LostRuntimeOpenRequestStartsTx(
 		ctx,
 		tx,
 		scope.GetWorkspaceId(),

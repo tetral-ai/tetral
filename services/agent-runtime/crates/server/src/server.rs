@@ -1,11 +1,10 @@
 use std::fmt::Write as _;
 use std::net::SocketAddr;
-use std::path::PathBuf;
 
 use tetral_observability::{Cause, FieldValue, Metrics, write_failure};
 use tetral_runtime_core::bridge_policy::EncodedBytes;
 use tetral_runtime_core::ids::RuntimeProcessId;
-use tetral_runtime_core::ports::{BridgeCalls, RoutingProxyPort, TokenPort};
+use tetral_runtime_core::ports::{BridgeCalls, TokenPort};
 use tetral_runtime_core::session::{RegistrySettings, SessionCapacity, SessionRegistry};
 use tetral_runtime_kernel::{
     ColdStartFailure, ColdStartPhase, CommandFailure, ProcessPhase, ProcessStart, Scope, race,
@@ -18,27 +17,23 @@ use crate::config::{ConfigError, RuntimeConfig};
 use crate::grpc_server::{pod_grpc, pod_handlers, serve_pod_grpc};
 use crate::handlers::PodCommands;
 use crate::http_server::{PodHttp, serve_pod_http};
-use crate::lifecycle::{Lifecycle, LifecycleFailure, wait_for_routing_proxy};
-use crate::placement::Placement;
+use crate::lifecycle::{Lifecycle, LifecycleFailure};
 use crate::state::{PodState, PodStateOwner, Readiness, pod_state};
 
-pub const PRODUCTION_CGROUP: &str = "/sys/fs/cgroup";
 const COMPONENT: &str = "agent-runtime";
-const STARTUP_MESSAGE: &str = "runtime pod startup failed";
+const STARTUP_MESSAGE: &str = "runtime startup failed";
 pub const UNKNOWN_CAUSE: &str = "unknown";
 
-pub struct PodPorts<B, T, R> {
+pub struct ServerPorts<B, T> {
     pub calls: B,
     pub tokens: T,
-    pub proxy: R,
 }
 
-pub struct PodLevel<B, T, R> {
+pub struct ServerLevel<B, T> {
     pub config: RuntimeConfig,
-    pub ports: PodPorts<B, T, R>,
+    pub ports: ServerPorts<B, T>,
     pub grpc_listen: SocketAddr,
     pub http_listen: SocketAddr,
-    pub cgroup: PathBuf,
     state: (PodState, PodStateOwner),
 }
 
@@ -71,17 +66,16 @@ impl CauseCategory {
     }
 }
 
-impl<B, T, R> PodLevel<B, T, R> {
+impl<B, T> ServerLevel<B, T> {
     pub fn new(
         config: RuntimeConfig,
-        ports: PodPorts<B, T, R>,
+        ports: ServerPorts<B, T>,
         metrics: &Metrics,
-    ) -> PodLevel<B, T, R> {
-        PodLevel {
+    ) -> ServerLevel<B, T> {
+        ServerLevel {
             grpc_listen: config.grpc_listen,
             http_listen: config.http_listen,
-            cgroup: PathBuf::from(PRODUCTION_CGROUP),
-            state: pod_state(metrics, config.max_local_sessions),
+            state: pod_state(metrics, config.capacity),
             config,
             ports,
         }
@@ -92,7 +86,7 @@ impl<B, T, R> PodLevel<B, T, R> {
     }
 }
 
-pub async fn start_pod<B, T, R, L>(
+pub async fn start_server<B, T, L>(
     scope: Scope,
     mut start: ProcessStart,
     parsed: Result<RuntimeConfig, ConfigError>,
@@ -101,8 +95,7 @@ pub async fn start_pod<B, T, R, L>(
 where
     B: BridgeCalls,
     T: TokenPort + Send + Sync + 'static,
-    R: RoutingProxyPort,
-    L: FnOnce(RuntimeConfig, &Metrics) -> Result<PodLevel<B, T, R>, StartFailure>,
+    L: FnOnce(RuntimeConfig, &Metrics) -> Result<ServerLevel<B, T>, StartFailure>,
 {
     let config = match parsed {
         Ok(config) => config,
@@ -110,27 +103,25 @@ where
     };
     start.cold_start.end_phase(ColdStartPhase::Config);
     match level(config, &start.metrics) {
-        Ok(level) => run_pod(scope, start, level).await,
+        Ok(level) => run_server(scope, start, level).await,
         Err(failure) => Err(start_failed(&mut start, failure)),
     }
 }
 
-async fn run_pod<B, T, R>(
+async fn run_server<B, T>(
     scope: Scope,
     mut start: ProcessStart,
-    level: PodLevel<B, T, R>,
+    level: ServerLevel<B, T>,
 ) -> Result<(), CommandFailure>
 where
     B: BridgeCalls,
     T: TokenPort + Send + Sync + 'static,
-    R: RoutingProxyPort,
 {
-    let PodLevel {
+    let ServerLevel {
         config,
         ports,
         grpc_listen,
         http_listen,
-        cgroup,
         state: (state, owner),
     } = level;
     let process = match new_process_id() {
@@ -146,19 +137,6 @@ where
             ));
         }
     };
-    if let Err(failure) = ports.tokens.review_material().await {
-        return Err(start_failed(
-            &mut start,
-            StartFailure {
-                category: CauseCategory::DependencyReadiness,
-                code: failure.code(),
-                cause: failure
-                    .cause()
-                    .cloned()
-                    .unwrap_or_else(|| Cause::of(&failure)),
-            },
-        ));
-    }
     let (grpc_listener, http_listener) = match bind(grpc_listen, http_listen).await {
         Ok(listeners) => listeners,
         Err(cause) => {
@@ -174,17 +152,16 @@ where
     };
     let pod = scope.spawner();
     let settings = RegistrySettings {
-        capacity: SessionCapacity(config.max_local_sessions.0),
+        capacity: SessionCapacity(config.capacity.0),
         delivery: EncodedBytes(runtime_command_message_bytes() as u64),
         thread_sweep_interval: config.thread_sweep_interval,
         thread_idle: config.thread_idle,
     };
     let registry = SessionRegistry::start(&pod, ports.calls.clone(), &start.metrics, settings);
-    let handlers = PodCommands::new(registry, config.pod.uid.clone(), process.clone());
+    let handlers = PodCommands::new(registry, config.runtime_id.clone(), process.clone());
     let grpc = pod_grpc(
         pod_handlers(handlers),
         ports.tokens,
-        config.job_runner.clone(),
         state.clone(),
         pod.clone(),
         SERVICE,
@@ -197,7 +174,7 @@ where
         };
         drop(serve_pod_grpc(grpc_listener, grpc, stopped).await);
     }));
-    let http = PodHttp::new(state, Placement::new(cgroup, start.metrics.clone()));
+    let http = PodHttp::new(state, start.metrics.clone());
     drop(scope.spawn(serve_pod_http(http_listener, http, pod.clone())));
     record_started();
     let lifecycle = Lifecycle {
@@ -206,9 +183,10 @@ where
         process,
         report_interval: config.report_interval,
         freshness: config.process_freshness,
+        address: config.grpc_listen.to_string(),
+        capacity: config.capacity.0,
     };
     let accepted = async {
-        wait_for_routing_proxy(&ports.proxy, config.profile, &lifecycle.pod).await?;
         start.cold_start.end_phase(ColdStartPhase::Dependencies);
         let registration = lifecycle.register().await?;
         lifecycle.report(&registration).await?;

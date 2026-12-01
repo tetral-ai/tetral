@@ -43,7 +43,7 @@ func (b childTask) claimNotification(t *testing.T) string {
 func (b childTask) runner(sender jobrunner.RuntimeCommandSender) *jobrunner.JobRunner {
 	fast := queue.NewPostgreSQLStoreWithRetryPolicy(b.f.owner, queue.RetryPolicy{BaseDelay: time.Millisecond, MaxDelay: time.Millisecond, RandomInt64: func(bound int64) int64 { return bound - 1 }})
 	return &jobrunner.JobRunner{Queue: tetralqueue.NewServer(fast, nil),
-		Deliverer: jobrunner.RuntimePodDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(b.f.workloads.DB), b.f.admin, 9090), Sender: sender},
+		Deliverer: jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(b.f.workloads.DB), b.f.admin, 9090), Sender: sender},
 		Config:    jobrunner.JobRunnerConfig{LeaseOwner: "task-notification-custody", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 }
 
@@ -373,7 +373,7 @@ func TestTheDeletedSessionsCleanupJobKeepsTheRowsOfItsTasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deliverer := jobrunner.RuntimePodDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(f.workloads.DB), f.admin, 9090),
+	deliverer := jobrunner.RuntimeDirectDeliverer{Store: fixtureRuntimeDeliveryStore(dbconnect.NewClientForTesting(f.workloads.DB), f.admin, 9090),
 		Sender: &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}}
 	for round := 1; round <= 2; round++ {
 		result, err := deliverer.DeliverRuntimeJob(f.ctx, job)

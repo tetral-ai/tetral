@@ -77,7 +77,7 @@ func TestDeliveringInputsReachReplacementRuntimeAfterPodLoss(t *testing.T) {
 
 			var targetPodUID, jobStatus string
 			var jobCount int
-			if err := f.admin.QueryRowContext(f.ctx, `SELECT i.status, COALESCE(i.target_pod_uid,''), j.status,
+			if err := f.admin.QueryRowContext(f.ctx, `SELECT i.status, COALESCE(i.target_runtime_id,''), j.status,
 				(SELECT count(*) FROM queue_jobs WHERE workspace_id='default' AND dedupe_key=$2)
 				FROM session_runtime_inbox i JOIN queue_jobs j ON j.workspace_id=i.workspace_id AND j.dedupe_key=$2
 				WHERE i.workspace_id='default' AND i.runtime_input_id=$1`, runtimeInputID, enqueue.DedupeKey).
@@ -106,7 +106,7 @@ func TestDeliveringInputsReachReplacementRuntimeAfterPodLoss(t *testing.T) {
 				}
 				bridgeStore := agentruntimebridge.NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(f.workloads.OpenWorkload(t, "bridge", nil)))
 				bridgeStore.RuntimeBindingTokenHMACKey = []byte("redelivery-commit-test-signing-key")
-				scope := sessionfixture.BridgeAPIScope(f.sessionID, f.mainID, delivered.GetBindingId(), delivered.GetBindingGeneration(), delivered.GetTargetPodUid())
+				scope := sessionfixture.BridgeAPIScope(f.sessionID, f.mainID, delivered.GetBindingId(), delivered.GetBindingGeneration(), delivered.GetTargetRuntimeId())
 				committed, err := bridgeStore.CommitInputs(f.ctx, &bridgev1.CommitInputsRequest{Scope: scope, RuntimeInputId: runtimeInputID})
 				if err != nil || committed.GetCommitted() == nil {
 					t.Fatalf("commit replacement input = %v/%v", committed, err)
@@ -156,7 +156,7 @@ func newInputRedeliveryFixture(t *testing.T, sessionID string) *inputRedeliveryF
 	})
 	f.sender = &recordingRuntimeCommandSender{result: jobrunner.RuntimeDeliveryResult{Status: jobrunner.RuntimeDeliveryAccepted}}
 	f.store = store
-	f.runner = &jobrunner.JobRunner{Queue: tetralqueue.NewServer(f.queue, nil), Deliverer: jobrunner.RuntimePodDirectDeliverer{Store: store, Sender: f.sender}, Config: jobrunner.JobRunnerConfig{LeaseOwner: "input-redelivery", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
+	f.runner = &jobrunner.JobRunner{Queue: tetralqueue.NewServer(f.queue, nil), Deliverer: jobrunner.RuntimeDirectDeliverer{Store: store, Sender: f.sender}, Config: jobrunner.JobRunnerConfig{LeaseOwner: "input-redelivery", MaxJobs: 1, LeaseDuration: time.Minute, HeartbeatInterval: time.Hour}}
 	return f
 }
 func (f *inputRedeliveryFixture) exec(query string, args ...any) {
@@ -168,7 +168,7 @@ func (f *inputRedeliveryFixture) exec(query string, args ...any) {
 func (f *inputRedeliveryFixture) bind(bindingID string) runtimecontrol.Binding {
 	f.t.Helper()
 	seedBridgeAPIRuntimeBinding(f.t, f.admin, "default", f.sessionID, bindingID, 1, f.candidate.PodUID)
-	sessionfixture.SeedRuntimePodLostStatusFence(f.t, f.admin, f.sessionID, bindingID, 1)
+	sessionfixture.SeedLostRuntimeStatusFence(f.t, f.admin, f.sessionID, bindingID, 1)
 	return runtimecontrol.Binding{BindingID: bindingID, BindingGeneration: 1, PodUID: f.candidate.PodUID}
 }
 func (f *inputRedeliveryFixture) nextSequence() int64 {

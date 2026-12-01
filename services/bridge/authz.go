@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/tetral-ai/tetral/internal/internalgrpc/auth"
+	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	bridgev1 "github.com/tetral-ai/tetral/services/bridge/gen/tetral/bridge/v1"
 
@@ -11,23 +12,17 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const (
-	providerServiceAccount   = "tetral-system/provider-gateway"
-	mcpServiceAccount        = "tetral-system/mcp-connector"
-	runtimePodServiceAccount = "tetral-agent-runtime/agent-runtime"
-)
-
 func BridgeAPIMethodAuthorizer(identity auth.Identity, method string) error {
-	switch identity.ServiceAccount.String() {
-	case runtimePodServiceAccount:
-		if isRuntimePodBridgeAPIMethod(method) {
+	switch identity.Role {
+	case roletoken.RoleRuntime:
+		if isRuntimeBridgeAPIMethod(method) {
 			return nil
 		}
-	case providerServiceAccount:
+	case roletoken.RoleProviderGateway:
 		if isProviderAttachmentMethod(method) {
 			return nil
 		}
-	case mcpServiceAccount:
+	case roletoken.RoleMCPConnector:
 		if isMcpConnectorBridgeMethod(method) {
 			return nil
 		}
@@ -35,7 +30,7 @@ func BridgeAPIMethodAuthorizer(identity auth.Identity, method string) error {
 	return status.Error(codes.PermissionDenied, "method not allowed")
 }
 
-func isRuntimePodBridgeAPIMethod(method string) bool {
+func isRuntimeBridgeAPIMethod(method string) bool {
 	switch method {
 	case bridgev1.AgentRuntimeBridgeService_RegisterRuntimeProcess_FullMethodName,
 		bridgev1.AgentRuntimeBridgeService_ReportRuntimeProcess_FullMethodName,
@@ -97,16 +92,13 @@ func isMcpConnectorBridgeMethod(method string) bool {
 	}
 }
 
-func verifyRuntimeCallerPodUID(ctx context.Context, scope *bridgev1.RuntimeScope) error {
+func verifyRuntimeCaller(ctx context.Context, scope *bridgev1.RuntimeScope) error {
 	identity, ok := auth.IdentityFromContext(ctx)
-	if !ok || identity.ServiceAccount.String() != runtimePodServiceAccount {
+	if !ok || identity.Role != roletoken.RoleRuntime {
 		return nil
 	}
-	if identity.KubernetesPodUID == "" {
-		return status.Error(codes.PermissionDenied, "runtime caller pod UID is not verified")
-	}
-	if identity.KubernetesPodUID != scope.GetBinding().GetTargetPodUid() {
-		return runtimecontrol.ScopeSupersededError(status.Error(codes.PermissionDenied, "runtime caller pod UID does not match binding"))
+	if identity.RuntimeID != scope.GetBinding().GetTargetRuntimeId() {
+		return runtimecontrol.ScopeSupersededError(status.Error(codes.PermissionDenied, "runtime caller does not match binding"))
 	}
 	return nil
 }

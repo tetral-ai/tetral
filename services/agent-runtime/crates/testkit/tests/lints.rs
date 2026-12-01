@@ -835,8 +835,8 @@ const PROBED_CRATES: &[ProbedCrate] = &[
         listed: true,
     },
     ProbedCrate {
-        package: "tetral-runtime-pod",
-        directory: "services/agent-runtime/crates/pod",
+        package: "tetral-runtime-server",
+        directory: "services/agent-runtime/crates/server",
         root_file: "lib.rs",
         listed: true,
     },

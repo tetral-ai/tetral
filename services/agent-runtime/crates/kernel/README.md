@@ -2,7 +2,7 @@
 
 `tetral-runtime-kernel` holds the primitives through which the Runtime starts
 a task, waits, retries, shares work, queues a message, reads the time and ends
-the process. The lints of `crates/core`, `crates/ports` and `crates/pod` refuse
+the process. The lints of `crates/core`, `crates/ports` and `crates/server` refuse
 the calls of `std` and of the dependencies that do these things, so those crates
 reach them only through this crate.
 

@@ -1,5 +1,5 @@
 [package]
-name = "tetral-runtime-pod"
+name = "tetral-runtime-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

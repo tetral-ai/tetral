@@ -82,23 +82,8 @@ pub enum AgentMail {
     Empty,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TokenReviewAnswer {
-    Authenticated {
-        username: String,
-        audiences: Vec<String>,
-    },
-    NotAuthenticated,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProxyReadiness {
-    Ready,
-    NotReady,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SdsState {
-    BothUpdated,
-    NotUpdated,
+pub enum Role {
+    JobRunner,
+    Other,
 }

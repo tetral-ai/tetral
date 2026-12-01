@@ -31,7 +31,7 @@ func TestPodLossPreservesFinishedMainTurnWhileChildRuns(t *testing.T) {
 			ctx := context.Background()
 			sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, mainID)
 			sessionfixture.SeedBridgeAPIChildThread(t, admin, "default", sessionID, mainID, childID)
-			binding := sessionfixture.RuntimePodLostBinding(sessionID, bindingID, 1)
+			binding := sessionfixture.LostRuntimeBinding(sessionID, bindingID, 1)
 			seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, bindingID, 1, binding.PodUID)
 			if _, err := admin.ExecContext(ctx, `UPDATE session_runtime_status SET binding_id=$2, binding_generation=1 WHERE workspace_id='default' AND session_id=$1`, sessionID, bindingID); err != nil {
 				t.Fatal(err)

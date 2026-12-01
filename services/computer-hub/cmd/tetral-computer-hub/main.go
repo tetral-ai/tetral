@@ -14,14 +14,14 @@ import (
 	computerhub "github.com/tetral-ai/tetral/services/computer-hub"
 )
 
-var openDatabase = dbconnect.OpenProtectedDSN
+var openDatabase = dbconnect.OpenDSN
 var verifySchema = func(ctx context.Context, client *dbconnect.Client) error { return client.VerifySchema(ctx) }
 var loadBlobConfig = blob.LoadConfig
 var newBlobStore = func(ctx context.Context, cfg *blob.Config) (interface {
 	blob.BlobStore
 	io.Closer
 }, error) {
-	return blob.NewProtectedS3BlobStore(ctx, cfg)
+	return blob.Open(ctx, cfg)
 }
 var runHub = computerhub.Run
 var listenTCP = net.Listen
@@ -36,9 +36,6 @@ func main() {
 	}
 }
 
-// run opens the process's dependencies in order (configuration, database
-// with schema and role checks, blob store) and serves until ctx ends. Each
-// startup failure is one record with the error as its cause.
 func run(ctx context.Context, env computerhub.Env) error {
 	diagnostics, diagnosticErr := workload.DiagnosticConfigFromEnv(env.Getenv)
 	diagnosticOwner := workload.NewProcessLogger(os.Stderr, computerhub.ServiceName, env.Getenv(workload.EnvDeploymentEnvironment), env.Getenv(workload.EnvServiceVersion), diagnostics)

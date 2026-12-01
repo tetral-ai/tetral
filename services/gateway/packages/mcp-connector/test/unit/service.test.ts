@@ -19,7 +19,7 @@ import { canonicalJson } from "../../src/idempotency.js";
 import type { McpExecutorPayload, McpIdempotencyContext, McpIdempotencyStore, PendingStoredRunMcpToolResponse } from "../../src/idempotency.js";
 import type { RuntimeBindingRequestIdentity } from "@tetral/gateway-protocol/src/binding-token.js";
 
-const RuntimePodUid = "pod_uid_mcp_connector";
+const RuntimeId = "pod_uid_mcp_connector";
 const BindingTokenKey = "gateway-runtime-binding-token-test-key-32";
 
 describe("McpConnectorServiceShell", () => {
@@ -306,7 +306,7 @@ expect(await observed).toBeInstanceOf(Error);
       bindingId: replacementIdentity.bindingId,
       bindingGeneration: replacementIdentity.bindingGeneration,
       runtimeProcessId: replacementIdentity.runtimeProcessId,
-      runtimeBindingToken: signedRuntimeBindingToken(replacementIdentity, RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(replacementIdentity, RuntimeId),
     }), new Metadata());
 
     expect(response).toEqual({
@@ -703,7 +703,7 @@ expect(await observed).toBeInstanceOf(Error);
       bridgeBackedStore(new RecordingMcpToolResultBridgeClient()),
     );
     const request = validRunRequest({
-      runtimeBindingToken: signedRuntimeBindingToken(validRunIdentity(), RuntimePodUid),
+      runtimeBindingToken: signedRuntimeBindingToken(validRunIdentity(), RuntimeId),
     });
 
     const response = await service.runMcpTool(request, authorizationMetadata());
@@ -956,13 +956,13 @@ expect(await observed).toBeInstanceOf(Error);
   test("rejects RunMcpTool before idempotency or client I/O when the binding token is stale", async () => {
     for (const request of [
       validRunRequest({
-        runtimeBindingToken: signedRuntimeBindingToken({ ...validRunIdentity(), sessionId: "sesn_other" }, RuntimePodUid),
+        runtimeBindingToken: signedRuntimeBindingToken({ ...validRunIdentity(), sessionId: "sesn_other" }, RuntimeId),
       }),
       validRunRequest({
         runtimeBindingToken: signedRuntimeBindingToken(validRunIdentity(), "pod_uid_other"),
       }),
       validRunRequest({
-        runtimeBindingToken: signedRuntimeBindingToken(validRunIdentity(), RuntimePodUid, "2025-12-31T23:59:59Z"),
+        runtimeBindingToken: signedRuntimeBindingToken(validRunIdentity(), RuntimeId, "2025-12-31T23:59:59Z"),
       }),
     ]) {
       const client = new RecordingMcpClient();
@@ -1082,7 +1082,7 @@ function validRunRequest(overrides: Partial<RunMcpToolRequest> = {}): RunMcpTool
     bindingId: "bind_1",
     bindingGeneration: 42,
     runtimeProcessId: "process-test",
-    runtimeBindingToken: signedRuntimeBindingToken(validRunIdentity(), RuntimePodUid),
+    runtimeBindingToken: signedRuntimeBindingToken(validRunIdentity(), RuntimeId),
     ...overrides,
   };
 }
@@ -1104,7 +1104,7 @@ function validRunIdentity(): RuntimeBindingRequestIdentity {
   };
 }
 
-function signedRuntimeBindingToken(request: RuntimeBindingRequestIdentity, runtimePodUid: string, expiresAt = "2026-01-01T00:05:00Z"): string {
+function signedRuntimeBindingToken(request: RuntimeBindingRequestIdentity, runtimeId: string, expiresAt = "2026-01-01T00:05:00Z"): string {
   const payload = {
     v: 1,
     workspace_id: request.workspaceId,
@@ -1112,7 +1112,7 @@ function signedRuntimeBindingToken(request: RuntimeBindingRequestIdentity, runti
     session_thread_id: request.sessionThreadId,
     binding_id: request.bindingId,
     binding_generation: request.bindingGeneration,
-    runtime_pod_uid: runtimePodUid,
+    runtime_id: runtimeId,
     runtime_process_id: "process-test",
     exp: Math.floor(new Date(expiresAt).getTime() / 1000),
   };
@@ -1409,7 +1409,7 @@ function grpcServiceError(code: status): ServiceError {
 
 class AllowingAuthenticator implements McpAuthenticator {
   async authenticate() {
-    return { ok: true as const, serviceAccount: { namespace: "tetral-agent-runtime", name: "agent-runtime", podUid: RuntimePodUid } };
+    return { ok: true as const, serviceAccount: { namespace: "tetral-agent-runtime", name: "agent-runtime", podUid: RuntimeId } };
   }
 }
 

@@ -18,7 +18,7 @@ import (
 )
 
 type policyRuntimeServer struct {
-	agentruntimev1.UnimplementedAgentRuntimePodServiceServer
+	agentruntimev1.UnimplementedAgentRuntimeServiceServer
 }
 
 type channelFixtureToken struct{}
@@ -52,13 +52,13 @@ func TestRuntimeCommandTrustRetirementDrainsAdmittedCall(t *testing.T) {
 		}
 		return &agentruntimev1.AcceptInputResponse{}, nil
 	}))
-	agentruntimev1.RegisterAgentRuntimePodServiceServer(server, &policyRuntimeServer{})
+	agentruntimev1.RegisterAgentRuntimeServiceServer(server, &policyRuntimeServer{})
 	joined := make(chan struct{})
 	go func() { defer close(joined); _ = server.Serve(listener) }()
 	t.Cleanup(func() { server.Stop(); _ = listener.Close(); <-joined })
 	_, portText, _ := net.SplitHostPort(listener.Addr().String())
 	port, _ := strconv.Atoi(portText)
-	client := NewRuntimePodCommandClient(channelFixtureToken{})
+	client := NewRuntimeCommandClient(channelFixtureToken{})
 	t.Cleanup(func() { _ = client.Close() })
 	target := RuntimePodTarget{PodIP: "127.0.0.1", Port: port}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -123,8 +123,6 @@ func TestRuntimeCommandTrustRetirementDrainsAdmittedCall(t *testing.T) {
 	}
 }
 
-// runtimeCommandTimeoutKeys is the independent oracle for the operator-facing
-// per-method command attempt keys.
 var runtimeCommandTimeoutKeys = map[string]string{
 	"TETRAL_RUNTIME_ACCEPT_INPUT_TIMEOUT_MS":              "AcceptInput",
 	"TETRAL_RUNTIME_RECOVER_THREAD_TIMEOUT_MS":            "RecoverThread",
@@ -147,7 +145,7 @@ func TestRuntimeCommandPolicyAndRetainedChannel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	methods := agentruntimev1.File_tetral_agent_runtime_v1_agent_runtime_proto.Services().ByName("AgentRuntimePodService").Methods()
+	methods := agentruntimev1.File_tetral_agent_runtime_v1_agent_runtime_proto.Services().ByName("AgentRuntimeService").Methods()
 	if methods.Len() != len(p.methods()) {
 		t.Fatalf("unclassified command descriptor count %d != %d", methods.Len(), len(p.methods()))
 	}
@@ -176,17 +174,16 @@ func TestRuntimeCommandPolicyAndRetainedChannel(t *testing.T) {
 		}
 		<-ctx.Done()
 		exits <- struct{}{}
-		// grpc-go ends a server stream at its deadline through two timers, so ctx.Err() may be Canceled;
-		// a fixed code keeps the client's status DeadlineExceeded whichever final status reaches it first.
+
 		return nil, status.Error(codes.DeadlineExceeded, "fixture observed attempt deadline")
 	}))
-	agentruntimev1.RegisterAgentRuntimePodServiceServer(server, &policyRuntimeServer{})
+	agentruntimev1.RegisterAgentRuntimeServiceServer(server, &policyRuntimeServer{})
 	joined := make(chan struct{})
 	go func() { defer close(joined); _ = server.Serve(listener) }()
 	t.Cleanup(func() { server.Stop(); _ = listener.Close(); <-joined })
 	_, portText, _ := net.SplitHostPort(listener.Addr().String())
 	port, _ := strconv.Atoi(portText)
-	client := NewRuntimePodCommandClient(&countingRuntimeCommandTokenSource{})
+	client := NewRuntimeCommandClient(&countingRuntimeCommandTokenSource{})
 	client.Policy = p
 	t.Cleanup(func() { _ = client.Close() })
 	target := RuntimePodTarget{PodIP: "127.0.0.1", Port: port}
@@ -269,7 +266,6 @@ func TestRuntimeCommandPolicyAndRetainedChannel(t *testing.T) {
 	}
 }
 
-// An unconfigured client still bounds Interrupt with the default 30-second method policy.
 func TestRuntimeCommandClientDefaultInterruptDeadline(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -285,13 +281,13 @@ func TestRuntimeCommandClientDefaultInterruptDeadline(t *testing.T) {
 		}
 		return &agentruntimev1.InterruptResponse{}, nil
 	}))
-	agentruntimev1.RegisterAgentRuntimePodServiceServer(server, &policyRuntimeServer{})
+	agentruntimev1.RegisterAgentRuntimeServiceServer(server, &policyRuntimeServer{})
 	joined := make(chan struct{})
 	go func() { defer close(joined); _ = server.Serve(listener) }()
 	t.Cleanup(func() { server.Stop(); _ = listener.Close(); <-joined })
 	_, portText, _ := net.SplitHostPort(listener.Addr().String())
 	port, _ := strconv.Atoi(portText)
-	client := NewRuntimePodCommandClient(&countingRuntimeCommandTokenSource{})
+	client := NewRuntimeCommandClient(&countingRuntimeCommandTokenSource{})
 	t.Cleanup(func() { _ = client.Close() })
 	if _, err := client.Interrupt(context.Background(), RuntimePodTarget{PodIP: "127.0.0.1", Port: port}, &agentruntimev1.InterruptRequest{}); err != nil {
 		t.Fatal(err)

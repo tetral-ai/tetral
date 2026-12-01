@@ -50,7 +50,7 @@ type rowsSession struct {
 	generation int64
 	writes     int
 	pod        *fakeRuntimePod
-	sender     *jobrunner.RuntimePodDirectDeliverer
+	sender     *jobrunner.RuntimeDirectDeliverer
 }
 
 func newRowsSession(t *testing.T) *rowsSession {
@@ -217,7 +217,7 @@ func (s *rowsSession) prepare(leased *queue.Job) jobrunner.RuntimeCommandPlan {
 	if err != nil || plan.AttemptedBinding.BindingID == "" {
 		s.t.Fatalf("Job Runner's delivery of %s = %+v, %v", leased.ID, plan, err)
 	}
-	s.bindingID, s.generation, s.podUID = plan.AttemptedBinding.BindingID, plan.AttemptedBinding.Generation, plan.AttemptedBinding.TargetPodUID
+	s.bindingID, s.generation, s.podUID = plan.AttemptedBinding.BindingID, plan.AttemptedBinding.Generation, plan.AttemptedBinding.TargetRuntimeID
 	return plan
 }
 
@@ -541,12 +541,12 @@ func (s *rowsSession) acceptLeasedByTheRuntime(inputID string, leased *queue.Job
 		s.t.Fatalf("Job Runner's delivery of %s = %s, the pod received %v, the row is %s; want its own command accepted by the Runtime", inputID, result.Status, kinds, state)
 	}
 	attempt := jobrunner.RuntimeAttemptedBinding{BindingID: result.AttemptedBindingID, Generation: result.AttemptedBindingGeneration,
-		TargetPodUID: result.AttemptedTargetPodUID, RuntimeProcessID: result.AttemptedRuntimeProcessID}
+		TargetRuntimeID: result.AttemptedTargetRuntimeID, RuntimeProcessID: result.AttemptedRuntimeProcessID}
 	if attempt.BindingID == "" {
 		s.t.Fatalf("Job Runner's delivery of %s names no binding", inputID)
 	}
 	if attempt.BindingID != s.bindingID {
-		s.bindingID, s.generation, s.podUID = attempt.BindingID, attempt.Generation, attempt.TargetPodUID
+		s.bindingID, s.generation, s.podUID = attempt.BindingID, attempt.Generation, attempt.TargetRuntimeID
 	}
 	delivered := deliveredCommand{AttemptedBinding: attempt}
 	switch request := received[before].request.(type) {

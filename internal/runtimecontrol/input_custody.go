@@ -115,7 +115,7 @@ func HandBackRuntimeInputsTx(
 	binding Binding,
 	now time.Time,
 ) (int, error) {
-	return handBackRuntimeInputsTx(ctx, tx, workspaceID, sessionID, binding, now, handBackPodLoss)
+	return handBackRuntimeInputsTx(ctx, tx, workspaceID, sessionID, binding, now, handBackLoss)
 }
 
 func HandBackQuiescedRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, binding Binding, now time.Time) (int, error) {
@@ -129,7 +129,7 @@ func HandBackCleanedRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, works
 type handBackMode int
 
 const (
-	handBackPodLoss handBackMode = iota
+	handBackLoss handBackMode = iota
 	handBackQuiesced
 	handBackCleanup
 )
@@ -165,14 +165,14 @@ func handBackRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 		    AND inbox.input_kind <> 'approval_review'
 		    AND inbox.binding_id = $3
 		    AND inbox.binding_generation = $4
-		    AND inbox.target_pod_uid = $5
+		    AND inbox.target_runtime_id = $5
 		  ORDER BY inbox.accept_order
 		  FOR UPDATE OF inbox`,
 		workspaceID,
 		sessionID,
 		binding.BindingID,
 		binding.BindingGeneration,
-		binding.PodUID,
+		binding.RuntimeID,
 	)
 	if err != nil {
 		return 0, err
@@ -218,7 +218,7 @@ func handBackRuntimeInputsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID,
 			continue
 		}
 		if input.QueueJobID.Valid {
-			if input.InboxStatus == "delivering" && mode == handBackPodLoss && input.InputKind != "interrupt_control" && input.InputKind != "agent_mail" {
+			if input.InboxStatus == "delivering" && mode == handBackLoss && input.InputKind != "interrupt_control" && input.InputKind != "agent_mail" {
 				if err := queue.MakePendingJobAvailableTx(ctx, tx, workspaceID, input.QueueJobID.String, now); err != nil {
 					return 0, err
 				}

@@ -1072,7 +1072,7 @@ type inputContentContinuationPayload struct {
 	SessionThreadID    string                          `json:"session_thread_id"`
 	BindingID          string                          `json:"binding_id"`
 	BindingGeneration  int64                           `json:"binding_generation"`
-	RuntimePodUID      string                          `json:"runtime_pod_uid"`
+	RuntimeID          string                          `json:"runtime_id"`
 	RuntimeProcessID   string                          `json:"runtime_process_id"`
 	Entries            []inputContentContinuationEntry `json:"entries,omitempty"`
 	RuntimeInputIDs    []string                        `json:"runtime_input_ids,omitempty"`
@@ -1094,7 +1094,7 @@ func continuationPayloadForScope(scope *bridgev1.RuntimeScope, entries []inputCo
 		SessionThreadID:   scope.GetSessionThreadId(),
 		BindingID:         scope.GetBinding().GetBindingId(),
 		BindingGeneration: scope.GetBinding().GetBindingGeneration(),
-		RuntimePodUID:     scope.GetBinding().GetTargetPodUid(),
+		RuntimeID:         scope.GetBinding().GetTargetRuntimeId(),
 		RuntimeProcessID:  scope.GetBinding().GetRuntimeProcessId(),
 		Entries:           entries,
 		RuntimeInputIDs:   runtimeInputIDs,
@@ -1165,7 +1165,7 @@ func (s *PostgreSQLBridgeAPIStore) verifyInputContentContinuation(scope *bridgev
 	}
 	binding := scope.GetBinding()
 	if payload.BindingID != binding.GetBindingId() || payload.BindingGeneration != binding.GetBindingGeneration() ||
-		payload.RuntimePodUID != binding.GetTargetPodUid() || payload.RuntimeProcessID != binding.GetRuntimeProcessId() {
+		payload.RuntimeID != binding.GetTargetRuntimeId() || payload.RuntimeProcessID != binding.GetRuntimeProcessId() {
 		return inputContentContinuationPayload{}, runtimecontrol.ScopeSupersededError(status.Error(codes.FailedPrecondition, "input content continuation belongs to another binding"))
 	}
 	return payload, nil
@@ -1308,7 +1308,7 @@ type runtimeBindingTokenPayload struct {
 	SessionThreadID   string `json:"session_thread_id"`
 	BindingID         string `json:"binding_id"`
 	BindingGeneration int64  `json:"binding_generation"`
-	RuntimePodUID     string `json:"runtime_pod_uid"`
+	RuntimeID         string `json:"runtime_id"`
 	RuntimeProcessID  string `json:"runtime_process_id"`
 	ExpiresAtUnix     int64  `json:"exp"`
 }
@@ -1320,7 +1320,7 @@ func (s *PostgreSQLBridgeAPIStore) runtimeBindingToken(scope *bridgev1.RuntimeSc
 		scope.GetSessionThreadId() == "" ||
 		scope.GetBinding().GetBindingId() == "" ||
 		scope.GetBinding().GetBindingGeneration() <= 0 ||
-		scope.GetBinding().GetTargetPodUid() == "" || scope.GetBinding().GetRuntimeProcessId() == "" {
+		scope.GetBinding().GetTargetRuntimeId() == "" || scope.GetBinding().GetRuntimeProcessId() == "" {
 		return "", status.Error(codes.FailedPrecondition, "runtime binding scope is incomplete")
 	}
 	if len(s.RuntimeBindingTokenHMACKey) == 0 {
@@ -1337,7 +1337,7 @@ func (s *PostgreSQLBridgeAPIStore) runtimeBindingToken(scope *bridgev1.RuntimeSc
 		SessionThreadID:   scope.GetSessionThreadId(),
 		BindingID:         scope.GetBinding().GetBindingId(),
 		BindingGeneration: scope.GetBinding().GetBindingGeneration(),
-		RuntimePodUID:     scope.GetBinding().GetTargetPodUid(),
+		RuntimeID:         scope.GetBinding().GetTargetRuntimeId(),
 		RuntimeProcessID:  scope.GetBinding().GetRuntimeProcessId(),
 		ExpiresAtUnix:     s.now().Add(ttl).Unix(),
 	})

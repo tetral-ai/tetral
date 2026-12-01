@@ -20,7 +20,7 @@ import (
 
 func (s *rowsSession) overGRPC() (contextReader, context.Context) {
 	s.t.Helper()
-	endpoint := serveContentBridge(s.t, s.store, map[string]string{"rows-runtime-token": s.scope(s.mainID).GetBinding().GetTargetPodUid()}, nil)
+	endpoint := serveContentBridge(s.t, s.store, map[string]string{"rows-runtime-token": s.scope(s.mainID).GetBinding().GetTargetRuntimeId()}, nil)
 	return grpcContextReader{client: endpoint.Client}, metadata.AppendToOutgoingContext(s.ctx, "authorization", "Bearer rows-runtime-token")
 }
 

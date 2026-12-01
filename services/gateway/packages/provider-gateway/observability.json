@@ -366,7 +366,7 @@
         }
       },
       "fields": {
-        "caller.service_account": "string",
+        "caller.role": "string",
         "component": "string",
         "duration.ms": "integer",
         "error.class": "string",
@@ -550,7 +550,7 @@
         }
       },
       "fields": {
-        "caller.service_account": "string",
+        "caller.role": "string",
         "component": "string",
         "duration.ms": "integer",
         "error.class": "string",

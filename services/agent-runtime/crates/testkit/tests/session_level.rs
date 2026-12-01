@@ -8,7 +8,7 @@ use tetral_runtime_core::machine_table::{
 };
 use tetral_runtime_core::session::{RetryBudgets, SessionGone, SessionHandle};
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
-use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
+use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_testkit::fake_bridge::panic_site;
 use tetral_runtime_testkit::pod_harness::recorded_telemetry;
@@ -574,7 +574,7 @@ macro_rules! thread_scoped {
             session_thread_id: "sthr_unserved".to_owned(),
             binding_id: "bind_sesn_unserved".to_owned(),
             binding_generation: 1,
-            target_pod_uid: POD_UID.to_owned(),
+            target_runtime_id: POD_UID.to_owned(),
             runtime_process_id: PROCESS.to_owned(),
             $($field: $value,)*
             ..pod::$request::default()

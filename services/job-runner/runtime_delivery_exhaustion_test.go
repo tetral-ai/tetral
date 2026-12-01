@@ -472,7 +472,7 @@ func retryableExhaustionResultForBinding(bindingID string, bindingGeneration int
 	result := retryableExhaustionResult()
 	result.AttemptedBindingID = bindingID
 	result.AttemptedBindingGeneration = bindingGeneration
-	result.AttemptedTargetPodUID = podUID
+	result.AttemptedTargetRuntimeID = podUID
 	result.AttemptedRuntimeProcessID = "process_" + podUID
 	return result
 }

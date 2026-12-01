@@ -13,7 +13,7 @@ pub struct RecoverThreadRequest {
     #[prost(int64, tag="5")]
     pub binding_generation: i64,
     #[prost(string, tag="6")]
-    pub target_pod_uid: ::prost::alloc::string::String,
+    pub target_runtime_id: ::prost::alloc::string::String,
     #[prost(string, tag="7")]
     pub source_event_id: ::prost::alloc::string::String,
     #[prost(message, optional, tag="9")]
@@ -77,7 +77,7 @@ pub struct AcceptInputRequest {
     #[prost(int64, tag="5")]
     pub binding_generation: i64,
     #[prost(string, tag="6")]
-    pub target_pod_uid: ::prost::alloc::string::String,
+    pub target_runtime_id: ::prost::alloc::string::String,
     #[prost(string, tag="7")]
     pub runtime_input_id: ::prost::alloc::string::String,
     #[prost(int64, tag="8")]
@@ -145,7 +145,7 @@ pub struct AcceptAgentMailRequest {
     #[prost(int64, tag="5")]
     pub binding_generation: i64,
     #[prost(string, tag="6")]
-    pub target_pod_uid: ::prost::alloc::string::String,
+    pub target_runtime_id: ::prost::alloc::string::String,
     #[prost(string, tag="7")]
     pub runtime_input_id: ::prost::alloc::string::String,
     #[prost(string, tag="8")]
@@ -198,7 +198,7 @@ pub struct AcceptTaskNotificationRequest {
     #[prost(int64, tag="5")]
     pub binding_generation: i64,
     #[prost(string, tag="6")]
-    pub target_pod_uid: ::prost::alloc::string::String,
+    pub target_runtime_id: ::prost::alloc::string::String,
     #[prost(string, tag="7")]
     pub runtime_input_id: ::prost::alloc::string::String,
     #[prost(int64, tag="8")]
@@ -251,7 +251,7 @@ pub struct AcceptNonStartingInputRequest {
     #[prost(int64, tag="5")]
     pub binding_generation: i64,
     #[prost(string, tag="6")]
-    pub target_pod_uid: ::prost::alloc::string::String,
+    pub target_runtime_id: ::prost::alloc::string::String,
     #[prost(string, tag="7")]
     pub runtime_input_id: ::prost::alloc::string::String,
     #[prost(int64, tag="8")]
@@ -306,7 +306,7 @@ pub struct InterruptRequest {
     #[prost(int64, tag="5")]
     pub binding_generation: i64,
     #[prost(string, tag="6")]
-    pub target_pod_uid: ::prost::alloc::string::String,
+    pub target_runtime_id: ::prost::alloc::string::String,
     #[prost(string, tag="7")]
     pub runtime_input_id: ::prost::alloc::string::String,
     #[prost(enumeration="InterruptOrigin", tag="9")]
@@ -370,7 +370,7 @@ pub struct ResolveToolConfirmationRequest {
     #[prost(int64, tag="5")]
     pub binding_generation: i64,
     #[prost(string, tag="6")]
-    pub target_pod_uid: ::prost::alloc::string::String,
+    pub target_runtime_id: ::prost::alloc::string::String,
     #[prost(string, tag="7")]
     pub runtime_input_id: ::prost::alloc::string::String,
     #[prost(string, tag="8")]
@@ -428,7 +428,7 @@ pub struct ApplyRuntimeConfigRequest {
     #[prost(int64, tag="4")]
     pub binding_generation: i64,
     #[prost(string, tag="5")]
-    pub target_pod_uid: ::prost::alloc::string::String,
+    pub target_runtime_id: ::prost::alloc::string::String,
     #[prost(string, tag="8")]
     pub runtime_process_id: ::prost::alloc::string::String,
     #[prost(oneof="apply_runtime_config_request::Config", tags="6")]
@@ -495,7 +495,7 @@ pub struct CleanupSessionRequest {
     #[prost(int64, tag="4")]
     pub binding_generation: i64,
     #[prost(string, tag="5")]
-    pub target_pod_uid: ::prost::alloc::string::String,
+    pub target_runtime_id: ::prost::alloc::string::String,
     #[prost(string, tag="6")]
     pub cleanup_operation_id: ::prost::alloc::string::String,
     #[prost(enumeration="CleanupSessionReason", tag="7")]

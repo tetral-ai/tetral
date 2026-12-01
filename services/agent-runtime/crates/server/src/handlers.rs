@@ -18,7 +18,7 @@ use tetral_runtime_core::thread::inputs::{
     Acceptance, AcceptedInput, InputContent, delivered_messages,
 };
 use tetral_runtime_core::thread::task::ThreadGone;
-use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_pod_service_server::AgentRuntimePodService;
+use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Instant, StopSignal, Stopped, now, within};
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as pod;
 use tetral_runtime_protocol::tetral::bridge::v1 as bridge;
@@ -58,7 +58,7 @@ struct ControlScope<'a> {
     session_id: &'a str,
     binding_id: &'a str,
     binding_generation: i64,
-    target_pod_uid: &'a str,
+    target_runtime_id: &'a str,
     runtime_process_id: &'a str,
     session_thread_id: Option<&'a str>,
 }
@@ -82,7 +82,7 @@ macro_rules! thread_control {
                         session_id: &self.session_id,
                         binding_id: &self.binding_id,
                         binding_generation: self.binding_generation,
-                        target_pod_uid: &self.target_pod_uid,
+                        target_runtime_id: &self.target_runtime_id,
                         runtime_process_id: &self.runtime_process_id,
                         session_thread_id: Some(&self.session_thread_id),
                     }
@@ -102,7 +102,7 @@ macro_rules! session_control {
                         session_id: &self.session_id,
                         binding_id: &self.binding_id,
                         binding_generation: self.binding_generation,
-                        target_pod_uid: &self.target_pod_uid,
+                        target_runtime_id: &self.target_runtime_id,
                         runtime_process_id: &self.runtime_process_id,
                         session_thread_id: None,
                     }
@@ -141,7 +141,7 @@ impl PodCommands {
         if !valid || !valid_scope(&scope) {
             return Err(Status::invalid_argument(INVALID_REQUEST));
         }
-        if scope.target_pod_uid != self.pod_uid {
+        if scope.target_runtime_id != self.pod_uid {
             return Ok(Checked::SelectedPodMismatch);
         }
         if scope.runtime_process_id != self.process.0 {
@@ -189,7 +189,7 @@ fn valid_scope(scope: &ControlScope<'_>) -> bool {
     valid_id(scope.workspace_id)
         && valid_id(scope.session_id)
         && valid_id(scope.binding_id)
-        && valid_bytes(scope.target_pod_uid, POD_UID_LIMIT_BYTES)
+        && valid_bytes(scope.target_runtime_id, POD_UID_LIMIT_BYTES)
         && valid_id(scope.runtime_process_id)
         && scope.binding_generation > 0
         && scope.binding_generation <= BINDING_GENERATION_LIMIT
@@ -304,7 +304,7 @@ fn load_scope(scope: &ControlScope<'_>) -> bridge::RuntimeScope {
         binding: Some(bridge::RuntimeBindingRef {
             binding_id: scope.binding_id.to_owned(),
             binding_generation: scope.binding_generation,
-            target_pod_uid: scope.target_pod_uid.to_owned(),
+            target_runtime_id: scope.target_runtime_id.to_owned(),
             runtime_process_id: scope.runtime_process_id.to_owned(),
         }),
     }
@@ -541,7 +541,7 @@ macro_rules! rejected_with {
 }
 
 #[tonic::async_trait]
-impl AgentRuntimePodService for PodCommands {
+impl AgentRuntimeService for PodCommands {
     async fn recover_thread(
         &self,
         request: Request<pod::RecoverThreadRequest>,

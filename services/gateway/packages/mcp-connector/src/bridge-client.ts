@@ -1,12 +1,3 @@
-/**
- * @packageDocumentation
- *
- * Adapts MCP connector durability to authenticated Agent Runtime Bridge gRPC calls. Connector
- * composition constructs these adapters, and the service uses them to claim or commit a tool
- * result around the external MCP side effect. The module guards the inline-media transport
- * ceiling, accepts only explicit Bridge acknowledgements, keeps pending media out of stored
- * responses, and reads committed refs-only results back from Bridge's direct durable facts.
- */
 import { mcpPhaseCompletedLogRecord } from "./logger.js";
 import type { McpConnectorLogger } from "./service.js";
 import { credentials, status } from "@grpc/grpc-js";
@@ -33,14 +24,13 @@ import type {
   RelinquishMcpToolResultRequest,
   RelinquishMcpToolResultResponse,
 } from "@tetral/gateway-protocol/src/gen-bridge/tetral/bridge/v1/bridge.js";
-import { buildOutboundBearerMetadata } from "./auth.js";
+import { roleMetadata } from "@tetral/gateway-protocol/src/role-token.js";
 import {
   McpIdempotencyStaleCustodyError,
   McpIdempotencyOutcomeUnknownError,
   parseStoredRunMcpToolResponse,
   serializePendingRunMcpToolResponse,
 } from "./idempotency.js";
-import type { ServiceAccountTokenConfig } from "./auth.js";
 import type { IdempotencyClaim, IdempotencyKey, McpIdempotencyContext, McpIdempotencyStore, PendingStoredRunMcpToolResponse } from "./idempotency.js";
 import { mcpGrpcClientKeepaliveOptions } from "./transport.js";
 import { MCP_CLAIM_RPC_TIMEOUT_MS, MCP_COMMIT_RPC_TIMEOUT_MS } from "./phase-budgets.js";
@@ -61,10 +51,8 @@ const MCP_COMMIT_PAYLOAD_REJECTION_RESULT: PendingStoredRunMcpToolResponse = {
   refreshTriggered: false,
 };
 
-/** Maximum send and receive size for Bridge commits that carry one bounded inline attachment. */
 export const BridgeMcpCommitGrpcMessageBytes = 10 * 1024 * 1024 + 256 * 1024;
 
-/** Returns symmetric channel ceilings for MCP claim and inline-media commit traffic. */
 export function bridgeMcpCommitGrpcChannelOptions(): ChannelOptions {
   return {
     "grpc.max_receive_message_length": BridgeMcpCommitGrpcMessageBytes,
@@ -73,7 +61,6 @@ export function bridgeMcpCommitGrpcChannelOptions(): ChannelOptions {
   };
 }
 
-/** Describes the generated Bridge claim and commit calls used by the idempotency adapter. */
 export interface BridgeMcpToolResultClient {
   claimMcpToolResult(
     request: ClaimMcpToolResultRequest,
@@ -118,12 +105,10 @@ class BridgeMcpResultContractError extends Error {
   }
 }
 
-/** Configures the authenticated Bridge client that owns durable MCP tool-result reservations. */
 export interface BridgeAPIMcpToolResultIdempotencyStoreOptions {
   readonly logger?: Pick<McpConnectorLogger, "info"> | undefined;
   readonly address: string;
-  readonly tokenPath: string;
-  readonly metadataFactory?: (config: ServiceAccountTokenConfig) => Promise<Metadata>;
+  readonly roleToken: string;
   readonly client?: BridgeMcpToolResultClient;
   readonly claimTimeoutMs?: number | undefined;
   readonly commitTimeoutMs?: number | undefined;
@@ -132,18 +117,9 @@ export interface BridgeAPIMcpToolResultIdempotencyStoreOptions {
   readonly sleep?: ((delayMs: number) => Promise<void>) | undefined;
 }
 
-/**
- * Implements MCP tool-result idempotency through Bridge-owned claim and commit RPCs.
- *
- * Claims reserve one durable Tool target for an explicit execution attempt. Commits send pending
- * media bytes on the bounded inline leg; committed and duplicate ACKs return only the Bridge-generated
- * attachment ref, so a later claim read cannot reverse durable success. Claims and commits require
- * tenant, binding, and caller-pod context supplied by the connector service.
- */
 export class BridgeAPIMcpToolResultIdempotencyStore implements McpIdempotencyStore {
   readonly #localClaims = new Set<string>();
   private readonly client: BridgeMcpToolResultClient;
-  private readonly metadataFactory: (config: ServiceAccountTokenConfig) => Promise<Metadata>;
   private readonly claimTimeoutMs: number;
   private readonly commitTimeoutMs: number;
   private readonly relinquishTimeoutMs: number;
@@ -153,7 +129,6 @@ export class BridgeAPIMcpToolResultIdempotencyStore implements McpIdempotencySto
 
   constructor(private readonly options: BridgeAPIMcpToolResultIdempotencyStoreOptions) {
     this.client = options.client ?? new AgentRuntimeBridgeServiceClient(options.address, credentials.createInsecure(), { ...bridgeMcpCommitGrpcChannelOptions(), interceptors: [traceparentClientInterceptor] });
-    this.metadataFactory = options.metadataFactory ?? buildOutboundBearerMetadata;
     this.claimTimeoutMs = options.claimTimeoutMs ?? MCP_CLAIM_RPC_TIMEOUT_MS;
     this.commitTimeoutMs = options.commitTimeoutMs ?? MCP_COMMIT_RPC_TIMEOUT_MS;
     this.relinquishTimeoutMs =
@@ -311,10 +286,6 @@ export class BridgeAPIMcpToolResultIdempotencyStore implements McpIdempotencySto
           }
         } catch (error) {
           lastError = error;
-          // A malformed ACK is as ambiguous as a dropped ACK: Bridge may have
-          // committed before a proxy or incompatible peer corrupted the
-          // response. Keep the exact immutable request and converge through
-          // duplicate replay; relinquishing this claim would invent certainty.
           outcomeUnknown = true;
           const delayIndex = Math.min(
             attempt,
@@ -418,16 +389,12 @@ export class BridgeAPIMcpToolResultIdempotencyStore implements McpIdempotencySto
   }
 
   private async metadata(): Promise<Metadata> {
-    return await this.metadataFactory({ tokenPath: this.options.tokenPath });
+    return roleMetadata(this.options.roleToken);
   }
 }
 
 type McpCommitFailureDisposition = "result_payload_rejected" | "stale_custody" | "outcome_unknown";
 
-// Commit status is classified at the Bridge boundary: only request-shape
-// rejection permits a canonical replacement while the same claim is tested by
-// that replacement commit. Identity and custody statuses relinquish local
-// ownership; every unclassified transport outcome replays immutable bytes.
 function mcpCommitFailureDisposition(error: unknown): McpCommitFailureDisposition {
   switch ((error as Partial<ServiceError>).code) {
     case status.INVALID_ARGUMENT:
@@ -608,7 +575,7 @@ function claimMcpToolResultRequest(key: IdempotencyKey, context: McpIdempotencyC
         bindingId: context.bindingId,
         bindingGeneration: context.bindingGeneration,
         runtimeProcessId: context.runtimeProcessId,
-        targetPodUid: context.runtimePodUid,
+        targetRuntimeId: context.runtimeId,
       },
     },
     toolUseEventId: key.toolUseEventId,

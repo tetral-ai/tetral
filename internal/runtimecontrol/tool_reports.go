@@ -333,22 +333,22 @@ func TaskNotificationInboxTx(ctx context.Context, tx *dbconnect.Tx, ws workspace
 	if err != nil {
 		return nil, err
 	}
-	status, bindingID, generation, podUID := "queued", "", int64(0), ""
+	status, bindingID, generation, runtimeID := "queued", "", int64(0), ""
 	if closing {
 		status = "parked"
-		if err := tx.QueryRow(ctx, `SELECT binding_id, binding_generation, agent_runtime_pod_uid
+		if err := tx.QueryRow(ctx, `SELECT binding_id, binding_generation, runtime_id
 			FROM session_runtime_bindings WHERE workspace_id=$1 AND session_id=$2 FOR SHARE`,
-			string(ws), sessionID).Scan(&bindingID, &generation, &podUID); err != nil && !dbconnect.IsNoRows(err) {
+			string(ws), sessionID).Scan(&bindingID, &generation, &runtimeID); err != nil && !dbconnect.IsNoRows(err) {
 			return nil, err
 		}
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO session_runtime_inbox (
 		workspace_id, session_id, session_thread_id, runtime_input_id, input_kind,
-		event_ids_json, status, binding_id, binding_generation, target_pod_uid, created_at, updated_at
+		event_ids_json, status, binding_id, binding_generation, target_runtime_id, created_at, updated_at
 	) VALUES ($1,$2,$3,$4,'task_notification','[]',$5,NULLIF($6,''),NULLIF($7,0),NULLIF($8,''),$9,$9)
 	ON CONFLICT (workspace_id, runtime_input_id) DO NOTHING`,
 		string(ws), sessionID, threadID, queue.FormatTaskNotificationRuntimeInputID(taskID), status,
-		bindingID, generation, podUID, now); err != nil {
+		bindingID, generation, runtimeID, now); err != nil {
 		return nil, err
 	}
 	if closing {

@@ -78,7 +78,7 @@ func ScopeForThread(scope *bridgev1.RuntimeScope, threadID string) *bridgev1.Run
 		Binding: &bridgev1.RuntimeBindingRef{
 			BindingId:         scope.GetBinding().GetBindingId(),
 			BindingGeneration: scope.GetBinding().GetBindingGeneration(),
-			TargetPodUid:      scope.GetBinding().GetTargetPodUid(),
+			TargetRuntimeId:   scope.GetBinding().GetTargetRuntimeId(),
 			RuntimeProcessId:  scope.GetBinding().GetRuntimeProcessId(),
 		},
 	}

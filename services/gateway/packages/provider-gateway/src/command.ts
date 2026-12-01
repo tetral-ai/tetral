@@ -3,21 +3,7 @@ import { ServiceLifecycleDefaults } from "@tetral/gateway-protocol/src/service-l
 import { openPostgresSQLOwner } from "@tetral/ts-dbconnect";
 import { beginServiceColdStart, createDiagnosticStreamSink, createTelemetry, endServiceColdStartPhase, failServiceColdStart, failServiceColdStartAtConfig, installTelemetry, processFailureLogRecord, processShutdownFailureLogRecord, registerProcessSignalHandlers, runProcessEntry } from "@tetral/ts-observability";
 import type { Telemetry } from "@tetral/ts-observability";
-/**
- * @packageDocumentation
- *
- * Composes and runs the provider-gateway process from validated configuration,
- * Kubernetes workload authentication, schema-checked SQL access, credential
- * resolution, provider clients, attachment resolution, and the application
- * lifecycle. The Bun executable entry point and startup tests call this
- * module; it delegates configuration, authentication, storage, provider, and
- * listener behavior to their owning modules. Startup keeps traffic unready
- * until reviewer material is readable and the platform credential pool is
- * warm, while signal-driven shutdown withdraws readiness before closing
- * listeners and SQL access.
- */
 
-import { KubernetesTokenReviewClient, validateKubernetesTokenReviewReviewerMaterial } from "./auth.js";
 import { createProviderGatewayApp } from "./app.js";
 import { causeOf, semanticErrorFields } from "@tetral/ts-observability";
 import { loadProviderGatewayConfigFromProcessEnv } from "./config.js";
@@ -37,7 +23,6 @@ import { MaxIdBytes } from "@tetral/gateway-protocol/src/bounds.js";
 import { SQLOpenAIOAuthCredentialRefreshWriter } from "./providers/openai-oauth-refresh.js";
 import type { SQLOpenAIOAuthCredentialRefreshWriterOptions } from "./providers/openai-oauth-refresh.js";
 import { SchemaVerificationError, verifyPostgreSQLReadiness } from "../../schema/src/verify.js";
-import type { GatewayTokenReviewClient } from "./auth.js";
 import type { ProviderGatewayApp } from "./app.js";
 import type { ProviderGatewayConfig } from "./config.js";
 import type { ProcessFailurePhase } from "@tetral/ts-observability";
@@ -46,16 +31,13 @@ import type { GatewayCredentialSQL } from "./providers/credentials.js";
 import type { GatewayModelWarning } from "./providers/clients.js";
 import type { SchemaSQL } from "../../schema/src/verify.js";
 
-/** Groups the process-owned application and infrastructure collaborators returned by composition. */
 export interface ProviderGatewayCommandDependencies {
-  readonly tokenReviewClient: GatewayTokenReviewClient;
   readonly app: ProviderGatewayApp;
   readonly credentialResolver: ProviderCredentialResolver;
   readonly providerStreamer: ProviderClientRegistry;
   readonly close?: (deadline?: Date) => Promise<void>;
 }
 
-/** Defines process-runner overrides for logging, dependency composition, waiting, and signal registration. */
 export interface ProviderGatewayCommandOptions {
   readonly processBoundary?: ExecutableProcessBoundary;
   readonly logger?: GatewayLogger;
@@ -67,21 +49,11 @@ export interface ProviderGatewayCommandOptions {
   readonly registerSignalHandlers?: (shutdown: () => Promise<void>) => void;
 }
 
-/** Defines focused dependency-builder substitutions used to verify startup and schema behavior. */
 export interface ProviderGatewayDependencyBuilderOptions {
-  readonly tokenReviewClientFactory?: (config: ProviderGatewayConfig) => GatewayTokenReviewClient;
   readonly sqlFactory?: (options: Bun.SQL.PostgresOrMySQLOptions) => GatewayCredentialSQL & { readonly close?: (options?: { readonly timeout?: number }) => Promise<void> };
   readonly schemaVerifier?: (sql: SchemaSQL) => Promise<void>;
 }
 
-/**
- * Loads process configuration, builds the provider-gateway dependency graph,
- * starts its listeners, and keeps the process alive through the configured
- * wait operation.
- *
- * Configuration and startup failures are logged through bounded startup
- * records and surface only generic process errors.
- */
 export async function runProviderGatewayCommand(options: ProviderGatewayCommandOptions = {}): Promise<void> {
   const diagnosticSink = options.logger === undefined ? createDiagnosticStreamSink(process.stderr) : undefined;
   const diagnosticOwners: object[] = [];
@@ -89,7 +61,7 @@ export async function runProviderGatewayCommand(options: ProviderGatewayCommandO
   const registerDiagnosticCleanup = (owner: object): void => {
     if (diagnosticOwners.includes(owner)) return;
     diagnosticOwners.push(owner);
-    try { if ("flush" in owner && typeof owner.flush === "function") diagnosticReleases.push(owner.flush.bind(owner)); } catch { /* best effort */ }
+    try { if ("flush" in owner && typeof owner.flush === "function") diagnosticReleases.push(owner.flush.bind(owner)); } catch {}
   };
   let logger: GatewayLogger | undefined;
   let telemetry: Telemetry | undefined;
@@ -98,7 +70,7 @@ export async function runProviderGatewayCommand(options: ProviderGatewayCommandO
     try {
       logger?.error(record);
     } catch {
-      /* observability does not own lifecycle */
+
     }
   };
   let drainTimeoutMs: number = ServiceLifecycleDefaults.drainTimeoutMs,
@@ -136,7 +108,7 @@ export async function runProviderGatewayCommand(options: ProviderGatewayCommandO
         disarmExit?.();
         await telemetry?.shutdown();
         restoreTelemetry?.();
-        for (const release of diagnosticReleases) { try { release(); } catch { /* best effort */ } }
+        for (const release of diagnosticReleases) { try { release(); } catch {} }
         diagnosticSink?.close();
       }
       if (failed) throw firstFailure;
@@ -204,30 +176,13 @@ export async function runProviderGatewayCommand(options: ProviderGatewayCommandO
   }
 }
 
-/** The codes the quarantine record declares; any other provider error is `provider_error`. */
 const quarantineCodes: ReadonlySet<string> = new Set(Object.keys(providerGatewayDeclarations.events.platform_provider_key_quarantined?.errors ?? {}));
 
-/**
- * Builds the concrete authentication, SQL, credential, provider, attachment,
- * and application dependencies for one provider-gateway process.
- *
- * The builder verifies the PostgreSQL schema before exposing SQL-backed
- * collaborators and closes the connection when schema verification fails.
- * Reviewer-material validation and platform-pool warming remain application
- * bootstrap work and therefore run when the returned app starts.
- */
 export async function buildProviderGatewayCommandDependencies(input: {
   readonly config: ProviderGatewayConfig;
   readonly logger: GatewayLogger;
   readonly builderOptions?: ProviderGatewayDependencyBuilderOptions;
 }): Promise<ProviderGatewayCommandDependencies> {
-  const tokenReviewClient =
-    input.builderOptions?.tokenReviewClientFactory?.(input.config) ??
-    new KubernetesTokenReviewClient({
-      apiServerUrl: input.config.kubernetesApiServerUrl,
-      reviewerTokenPath: input.config.tokenReviewReviewerTokenPath,
-      apiServerCaCertPath: input.config.kubernetesApiCaCertPath,
-    });
   let schemaFailure: unknown;
   let sql;
   try {
@@ -258,7 +213,7 @@ export async function buildProviderGatewayCommandDependencies(input: {
           if (failed) input.logger.error({ ...record, ...semanticErrorFields({ errorCode: "operation_failed", cause: causeOf(event.error ?? "a replaced database pool did not close") }) });
           else input.logger.info(record);
         } catch {
-          /* sink failure cannot alter SQL generation custody */
+
         }
       },
       ...(input.config.databaseTLS !== undefined
@@ -321,7 +276,7 @@ export async function buildProviderGatewayCommandDependencies(input: {
   });
   const attachmentResolver = new BridgeAPIAttachmentResolver({
     address: input.config.bridgeApiGrpcAddress,
-    tokenPath: input.config.bridgeTokenPath,
+    roleToken: input.config.roleToken,
   });
   let previewPublisher;
   try {
@@ -333,22 +288,16 @@ export async function buildProviderGatewayCommandDependencies(input: {
   const app = createProviderGatewayApp({
     config: input.config,
     logger: input.logger,
-    tokenReviewClient,
     credentialResolver,
     attachmentResolver,
     providerStreamer,
     ...(previewPublisher === undefined ? {} : { previewPublisher }),
     bootstrap: async () => {
-      await validateKubernetesTokenReviewReviewerMaterial({
-        reviewerTokenPath: input.config.tokenReviewReviewerTokenPath,
-        apiServerCaCertPath: input.config.kubernetesApiCaCertPath,
-      });
       await platformPool.warm();
     },
   });
   return {
     app,
-    tokenReviewClient,
     credentialResolver,
     providerStreamer,
     close: async (deadline) => {
@@ -366,10 +315,6 @@ export async function buildProviderGatewayCommandDependencies(input: {
   };
 }
 
-/**
- * Builds the command's provider streamer over the shared transport, with
- * expired OpenAI OAuth credentials refreshed under their SQL row lock.
- */
 function createCommandProviderStreamer(input: {
   readonly sql: SQLOpenAIOAuthCredentialRefreshWriterOptions["sql"];
   readonly masterKeyHex: string;
@@ -387,14 +332,6 @@ function createCommandProviderStreamer(input: {
   });
 }
 
-/**
- * Emits one content-free model-warning record for a provider request. Only the
- * catalog provider/model identity, warning types and SDK option feature
- * identifiers are recorded, never adapter message or details text. The shared
- * logger rate-limits warn records by event and reason (the warning types), so a
- * warning that repeats on every request to one model is summarized instead of
- * written per request.
- */
 function logProviderModelWarnings(
   logger: GatewayLogger,
   event: { readonly providerId: string; readonly modelId: string; readonly warnings: readonly GatewayModelWarning[] },
@@ -415,12 +352,11 @@ function logProviderModelWarnings(
     "warning.count": event.warnings.length,
     ...(features.length === 0 ? {} : { "warning.features": features.join(",") }),
   };
-  // The process logger is a TetralDiagnosticLogger; narrower substitutes lack warn.
   const diagnostic = logger as GatewayLogger & { readonly warn?: GatewayLogger["info"] };
   try {
     (diagnostic.warn ?? diagnostic.info).call(diagnostic, record);
   } catch {
-    /* Model-warning diagnostics cannot change provider streaming. */
+
   }
 }
 

@@ -141,7 +141,7 @@ func TestJobRunnerEndsAMessageWhoseOwnCommandCannotFitOneDeliveryAndSendsOneThat
 		if got := f.facts(); got != want {
 			t.Fatalf("facts = %+v; want %+v", got, want)
 		}
-		again, _ := (RuntimePodDirectDeliverer{Store: f.store}).DeliverRuntimeJob(f.ctx, job)
+		again, _ := (RuntimeDirectDeliverer{Store: f.store}).DeliverRuntimeJob(f.ctx, job)
 		if again.Status != RuntimeDeliveryAuthorityLost {
 			t.Fatalf("the same job again = %#v; want its settled lease to refuse it", again)
 		}
@@ -156,7 +156,7 @@ func TestJobRunnerEndsAMessageWhoseOwnCommandCannotFitOneDeliveryAndSendsOneThat
 		if _, err := f.admin.ExecContext(f.ctx, `UPDATE queue_jobs SET lease_token='lease_of_another_worker' WHERE workspace_id='default' AND id=$1`, job.JobID); err != nil {
 			t.Fatal(err)
 		}
-		result, _ := (RuntimePodDirectDeliverer{Store: f.store}).DeliverRuntimeJob(f.ctx, job)
+		result, _ := (RuntimeDirectDeliverer{Store: f.store}).DeliverRuntimeJob(f.ctx, job)
 		if result.Status != RuntimeDeliveryAuthorityLost {
 			t.Fatalf("delivery = %#v; want the lease lost", result)
 		}

@@ -109,7 +109,7 @@ func TestPostgreSQLRuntimePodLossPreservesActiveQueueCustody(t *testing.T) {
 				t.Fatal("delivering input lost its current Queue lease")
 			}
 			var bindingCleared bool
-			if err := admin.QueryRowContext(context.Background(), `SELECT binding_id IS NULL AND binding_generation IS NULL AND target_pod_uid IS NULL
+			if err := admin.QueryRowContext(context.Background(), `SELECT binding_id IS NULL AND binding_generation IS NULL AND target_runtime_id IS NULL
 				FROM session_runtime_inbox WHERE workspace_id='default' AND runtime_input_id=$1`, runtimeInputID).Scan(&bindingCleared); err != nil {
 				t.Fatal(err)
 			}
@@ -171,7 +171,7 @@ func TestPostgreSQLRuntimePodLossLeavesExhaustedInterruptForCurrentLeaseTerminal
 	now := time.Date(2026, 8, 10, 12, 30, 0, 0, time.UTC)
 	sessionfixture.SeedBridgeAPISession(t, admin, "default", sessionID, threadID)
 	seedBridgeAPIRuntimeBinding(t, admin, "default", sessionID, oldBindingID, 1, oldPodUID)
-	sessionfixture.SeedRuntimePodLostStatusFence(t, admin, sessionID, oldBindingID, 1)
+	sessionfixture.SeedLostRuntimeStatusFence(t, admin, sessionID, oldBindingID, 1)
 	seedBridgeAPIEvent(t, admin, "default", sessionID, threadID, eventID, 1, "user.interrupt", `{}`)
 	sessionfixture.SeedBridgeAPIRuntimeInbox(t, admin, "default", sessionID, threadID, runtimeInputID, "interrupt_control", `["evt_lost_interrupt_barrier"]`, "delivering", oldBindingID, oldPodUID, 1, 1)
 
@@ -363,7 +363,7 @@ func TestPostgreSQLRuntimeDeliveryAcknowledgesReclaimedJobAlreadyAcceptedByLiveB
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := (RuntimePodDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), reclaimed)
+	result, err := (RuntimeDirectDeliverer{Store: store, Sender: sender}).DeliverRuntimeJob(context.Background(), reclaimed)
 	if err != nil {
 		t.Fatalf("deliver reclaimed Queue job: %v", err)
 	}

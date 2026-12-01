@@ -1,4 +1,5 @@
 import type { McpExecutionObservation } from "./logger.js";
+import type { RuntimeCaller, RuntimeCallerResult } from "@tetral/gateway-protocol/src/role-token.js";
 import { mcpPhaseCompletedLogRecord } from "./logger.js";
 import { McpExecutionBudget, MCP_EXECUTION_TIMEOUT_MS, MCP_FIRST_COMMIT_RESERVE_MS } from "./execution-budget.js";
 import { Metadata, status } from "@grpc/grpc-js";
@@ -35,15 +36,7 @@ import type { McpIdempotencyContext, McpIdempotencyStore, PendingRunMcpToolRespo
 import type { McpConnectorRunToolMetric } from "./metrics.js";
 
 export interface McpAuthenticator {
-  authenticate(input: { readonly metadata: Metadata; readonly method: string }): Promise<{
-    readonly ok: true;
-    readonly serviceAccount: { readonly namespace: string; readonly name: string; readonly podUid: string };
-  } | {
-    readonly ok: false;
-    readonly code: "Unauthenticated" | "PermissionDenied";
-    readonly message: string;
-    readonly cause?: unknown;
-  }>;
+  authenticate(input: { readonly metadata: Metadata; readonly method: string }): RuntimeCallerResult | Promise<RuntimeCallerResult>;
 }
 
 export interface McpClient {
@@ -254,7 +247,7 @@ export class McpConnectorServiceShell {
     metadata: Metadata,
     options?: { readonly signal?: AbortSignal; readonly timeoutMs?: number; readonly executionObservation?: () => McpExecutionObservation },
   ): Promise<ListMcpToolsResponse> {
-    const caller = await this.authorize(
+    await this.authorize(
       metadata,
       "/tetral.provider_gateway.v1.McpConnectorService/ListMcpTools",
     );
@@ -297,7 +290,7 @@ export class McpConnectorServiceShell {
         component: "mcp-connector",
         "event.kind": "mcp_manifest_tool_omitted",
         "grpc.method": "/tetral.provider_gateway.v1.McpConnectorService/ListMcpTools",
-        "caller.service_account": `${caller.serviceAccount.namespace}/${caller.serviceAccount.name}`,
+        "caller.role": "runtime",
         "workspace.id": request.workspaceId,
         "session.id": request.sessionId,
         "mcp.server.name": request.mcpServerName,
@@ -312,7 +305,7 @@ export class McpConnectorServiceShell {
       operation: "mcp_manifest_list",
       component: "mcp-connector",
       "grpc.method": "/tetral.provider_gateway.v1.McpConnectorService/ListMcpTools",
-      "caller.service_account": `${caller.serviceAccount.namespace}/${caller.serviceAccount.name}`,
+      "caller.role": "runtime",
       "workspace.id": request.workspaceId,
       "session.id": request.sessionId,
       "mcp.server.name": request.mcpServerName,
@@ -372,14 +365,14 @@ export class McpConnectorServiceShell {
     if (!this.options.runtimeBindingTokenVerifier.verify({
       request,
       runtimeBindingToken: request.runtimeBindingToken,
-      runtimePodUid: caller.serviceAccount.podUid,
+      runtimeId: caller.runtimeId,
     })) {
       throw new GrpcStatusError(status.PERMISSION_DENIED, "runtime binding token rejected");
     }
     const now = this.options.monotonicNow ?? (() => performance.now());
     const budget = new McpExecutionBudget(Math.min(this.options.executionTimeoutMs ?? MCP_EXECUTION_TIMEOUT_MS, callerDeadline - now()), now);
     const idempotencyContext: McpIdempotencyContext = {
-      ...mcpIdempotencyContext(request, caller.serviceAccount.podUid, claimId),
+      ...mcpIdempotencyContext(request, caller.runtimeId, claimId),
       deadline: Date.now() + budget.remainingMs(),
       phaseDeadline: () => this.shutdownDeadline,
     };
@@ -555,10 +548,10 @@ export class McpConnectorServiceShell {
     }
   }
 
-  private async authorize(metadata: Metadata, method: string): Promise<{ readonly serviceAccount: { readonly namespace: string; readonly name: string; readonly podUid: string } }> {
+  private async authorize(metadata: Metadata, method: string): Promise<RuntimeCaller> {
     const caller = await this.options.authenticator.authenticate({ metadata, method });
     if (!caller.ok) {
-      throw new GrpcStatusError(caller.code === "Unauthenticated" ? status.UNAUTHENTICATED : status.PERMISSION_DENIED, caller.message, undefined, { cause: caller.cause });
+      throw new GrpcStatusError(caller.code === "Unauthenticated" ? status.UNAUTHENTICATED : status.PERMISSION_DENIED, caller.message, undefined);
     }
     return caller;
   }
@@ -776,7 +769,7 @@ function logInitialDiscoveryFailure(
   }
 }
 
-function mcpIdempotencyContext(request: RunMcpToolRequest, runtimePodUid: string, claimId: string): McpIdempotencyContext {
+function mcpIdempotencyContext(request: RunMcpToolRequest, runtimeId: string, claimId: string): McpIdempotencyContext {
   return {
     claimId,
     workspaceId: request.workspaceId,
@@ -785,7 +778,7 @@ function mcpIdempotencyContext(request: RunMcpToolRequest, runtimePodUid: string
     bindingId: request.bindingId,
     bindingGeneration: request.bindingGeneration,
     runtimeProcessId: request.runtimeProcessId,
-    runtimePodUid,
+    runtimeId,
   };
 }
 

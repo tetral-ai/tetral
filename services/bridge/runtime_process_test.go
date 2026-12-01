@@ -104,8 +104,7 @@ func TestPostgreSQLRuntimeProcessLiveness(t *testing.T) {
 	if err := report(a, p1, accepting); err != nil {
 		t.Fatal(err)
 	}
-	// A late registration from a dead boot is only a candidate. Comparing the
-	// promoted order, rather than the highest allocation, allows the live boot.
+
 	p2 := register(a, "process-two")
 	dead := register(b, "dead-delayed-register")
 	if err := report(b, p2, accepting); err != nil {
@@ -213,7 +212,7 @@ func TestPostgreSQLRuntimeProcessLiveness(t *testing.T) {
 		}
 		promoted := make(chan error, 1)
 		go func() { promoted <- report(b, next, accepting) }()
-		// Observe the actual PostgreSQL row-lock wait before releasing the writer.
+
 		waitCtx, stop := context.WithTimeout(ctx, time.Second)
 		defer stop()
 		for {
@@ -387,9 +386,6 @@ func TestPostgreSQLRuntimeProcessReportUsesConfiguredAttemptBudget(t *testing.T)
 	}
 }
 
-// A handler can return while database/sql's cancellation rollback or pgx's
-// native connection cleanup still runs. Trace BEGIN as well as the Pod query:
-// expiry between those statements must not be mistaken for pre-SQL expiry.
 type reportBackendCapture struct {
 	pid          uint32
 	backendStart string
@@ -502,8 +498,7 @@ func awaitReportBackendTerminal(ctx context.Context, t *testing.T, admin *sql.DB
 			terminal = "transaction_ended"
 		}
 		if terminal != "" {
-			// Healthy pooled connections remain open. Only a departed original
-			// backend requires native socket cleanup to join as well.
+
 			if terminal != "transaction_ended" {
 				select {
 				case <-capture.cleanup:
@@ -568,8 +563,7 @@ func TestPostgreSQLRuntimeProcessReportDeadlineFencesPromotion(t *testing.T) {
 			start := time.Now()
 			report := &bridgev1.ReportRuntimeProcessRequest{RuntimeProcessId: registered.RuntimeProcessId, RegistrationReceipt: registered.RegistrationReceipt, Phase: bridgev1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_ACCEPTING}
 			go func() { _, err := rpc.ReportRuntimeProcess(caller, report); done <- err }()
-			// Parent cancellation is released only after independent PostgreSQL proves
-			// the real report is waiting at its Pod arbitration row.
+
 			if variant == "parent cancellation" {
 				for {
 					captures, err := tracer.snapshot()
@@ -640,9 +634,7 @@ func TestPostgreSQLRuntimeProcessReportDeadlineFencesPromotion(t *testing.T) {
 				}
 				t.Log("report expired before any traced report SQL; no report backend transaction was started")
 			}
-			// Keep our blocker until the exact remote transaction ends. Go
-			// handler return alone cannot join native asynchronous cleanup.
-			// This is a backend ownership fence, not a retry of NOWAIT.
+
 			for _, capture := range captures {
 				awaitReportBackendTerminal(ctx, t, admin, capture)
 			}
@@ -672,9 +664,7 @@ func TestPostgreSQLRuntimeProcessReportDeadlineFencesPromotion(t *testing.T) {
 				t.Fatalf("same actual runtime pool not ready: %v", err)
 			}
 			t.Logf("independent cleanup: initial=%s handler joined; Pod+candidate NOWAIT reusable; promotion state unchanged; same pool ready", variant)
-			// The independent NOWAIT locks prove cancellation cleanup. A separate
-			// normal-policy receiver proves exact-receipt liveness without imposing
-			// the fault receiver's 80ms budget on a healthy promotion transaction.
+
 			normalStore := NewPostgreSQLBridgeAPIStore(client)
 			normalRPC := processRegistryRPCWithStore(t, normalStore, "pod-report-deadline", nil)
 			response, err := normalRPC.ReportRuntimeProcess(ctx, report)
@@ -707,8 +697,6 @@ func reportDeadlinePromotionSnapshot(t *testing.T, admin *sql.DB, podUID string)
 	return state
 }
 
-// livenessTestPolicy keeps lifecycle reports that wait on barriers inside
-// their attempt budget; the fences under test, not the timeout, decide.
 func livenessTestPolicy(store *PostgreSQLBridgeAPIStore) *PostgreSQLBridgeAPIStore {
 	store.ProcessPolicy.ReportTimeout = 5 * time.Second
 	store.ProcessPolicy.ReportInterval = 6 * time.Second
@@ -754,22 +742,20 @@ func (f *livenessFixture) register(processID string) *bridgev1.RegisterRuntimePr
 func (f *livenessFixture) reportedAt(processID string) sql.NullTime {
 	f.t.Helper()
 	var reported sql.NullTime
-	if err := f.admin.QueryRow(`SELECT reported_at FROM runtime_process_liveness WHERE pod_uid=$1 AND runtime_process_id=$2`, f.scope.Binding.TargetPodUid, processID).Scan(&reported); err != nil {
+	if err := f.admin.QueryRow(`SELECT reported_at FROM runtime_process_liveness WHERE pod_uid=$1 AND runtime_process_id=$2`, f.scope.Binding.TargetRuntimeId, processID).Scan(&reported); err != nil {
 		f.t.Fatal(err)
 	}
 	return reported
 }
 
-// lifecycle returns the process's lifecycle facts and the Pod's current process.
 func (f *livenessFixture) lifecycle(processID string) (phase string, current, retired bool, owner string) {
 	f.t.Helper()
-	if err := f.admin.QueryRow(`SELECT phase,is_current,retired_at IS NOT NULL,(SELECT string_agg(runtime_process_id,',') FROM runtime_processes WHERE pod_uid=$1 AND is_current) FROM runtime_processes WHERE pod_uid=$1 AND runtime_process_id=$2`, f.scope.Binding.TargetPodUid, processID).Scan(&phase, &current, &retired, &owner); err != nil {
+	if err := f.admin.QueryRow(`SELECT phase,is_current,retired_at IS NOT NULL,(SELECT string_agg(runtime_process_id,',') FROM runtime_processes WHERE pod_uid=$1 AND is_current) FROM runtime_processes WHERE pod_uid=$1 AND runtime_process_id=$2`, f.scope.Binding.TargetRuntimeId, processID).Scan(&phase, &current, &retired, &owner); err != nil {
 		f.t.Fatal(err)
 	}
 	return phase, current, retired, owner
 }
 
-// awaitBlocked fails unless the lifecycle report is still waiting.
 func awaitBlocked(t *testing.T, result <-chan error, what string) {
 	t.Helper()
 	select {
@@ -779,21 +765,17 @@ func awaitBlocked(t *testing.T, result <-chan error, what string) {
 	}
 }
 
-// An unchanged report updates only its liveness row, so it commits while a
-// Session mutation holds the process row FOR SHARE. A phase change or promotion
-// still waits for that mutation, which commits first; afterwards the retired
-// process cannot start new work.
 func TestPostgreSQLRuntimeUnchangedReportCommitsPastHeldMutationFence(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	f := newLivenessFixture(ctx, t, runtime, admin, "held_fence")
 	trace := &bridgeExecutionQueryTracer{}
-	writer := processRegistryRPCWithStore(t, newAwaitNotificationTracedStore(t, runtime, trace), f.scope.Binding.TargetPodUid, nil)
+	writer := processRegistryRPCWithStore(t, newAwaitNotificationTracedStore(t, runtime, trace), f.scope.Binding.TargetRuntimeId, nil)
 	write := func(id string) (*bridgev1.WriteEventResponse, error) {
 		return writer.WriteEvent(ctx, &bridgev1.WriteEventRequest{Scope: f.scope, RuntimeWriteId: id, EventType: "session.status_running", PayloadJson: `{"type":"session.status_running"}`})
 	}
-	// heldWrite parks one mutation right after its process SHARE lock.
+
 	heldWrite := func(id string) (func(), <-chan error) {
 		t.Helper()
 		fired, release := trace.armBarrier("", servingProcessLockSQL, 1)
@@ -873,11 +855,6 @@ func TestPostgreSQLRuntimeUnchangedReportCommitsPastHeldMutationFence(t *testing
 	}
 }
 
-// A report whose liveness UPDATE snapshot predates a promotion or drain may be
-// acknowledged, but it changes no lifecycle fact: the new process stays the
-// sole current owner, the old one can neither mutate nor report again, and a
-// draining process never returns to accepting. The overlapping report holds no
-// process lock, so neither lifecycle change waits for it.
 func TestPostgreSQLRuntimeReportOverlappingLifecycleChangeGrantsNoAuthority(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -887,15 +864,14 @@ func TestPostgreSQLRuntimeReportOverlappingLifecycleChangeGrantsNoAuthority(t *t
 	draining := bridgev1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_DRAINING
 	old := f.scope.Binding.RuntimeProcessId
 	next := f.register("overlap-next")
-	// holdLiveness keeps a liveness row FOR SHARE, as a final loss
-	// classification does, so the report's UPDATE waits after its snapshot.
+
 	holdLiveness := func(processID string) *sql.Tx {
 		t.Helper()
 		hold, err := admin.BeginTx(ctx, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := hold.ExecContext(ctx, `SELECT 1 FROM runtime_process_liveness WHERE pod_uid=$1 AND runtime_process_id=$2 FOR SHARE`, f.scope.Binding.TargetPodUid, processID); err != nil {
+		if _, err := hold.ExecContext(ctx, `SELECT 1 FROM runtime_process_liveness WHERE pod_uid=$1 AND runtime_process_id=$2 FOR SHARE`, f.scope.Binding.TargetRuntimeId, processID); err != nil {
 			t.Fatal(err)
 		}
 		return hold
@@ -930,8 +906,6 @@ func TestPostgreSQLRuntimeReportOverlappingLifecycleChangeGrantsNoAuthority(t *t
 		t.Fatalf("report after promotion: %v", err)
 	}
 
-	// A drain records its own report on the same liveness row, so it commits
-	// its phase change in either order with the overlapping report.
 	hold = holdLiveness(next.RuntimeProcessId)
 	defer func() { _ = hold.Rollback() }()
 	acknowledged = make(chan error, 1)
@@ -958,16 +932,12 @@ func TestPostgreSQLRuntimeReportOverlappingLifecycleChangeGrantsNoAuthority(t *t
 	}
 }
 
-// The lifecycle path commits its process change and its report time together.
-// A registered process without its liveness row is an invariant failure:
-// registration retry and every report fail without promoting, changing phase
-// or manufacturing the row.
 func TestPostgreSQLRuntimeProcessLifecycleAndLivenessCommitTogether(t *testing.T) {
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	const podUID = "pod-liveness-atomic"
-	f := &livenessFixture{t: t, ctx: ctx, admin: admin, scope: &bridgev1.RuntimeScope{Binding: &bridgev1.RuntimeBindingRef{TargetPodUid: podUID}}}
+	f := &livenessFixture{t: t, ctx: ctx, admin: admin, scope: &bridgev1.RuntimeScope{Binding: &bridgev1.RuntimeBindingRef{TargetRuntimeId: podUID}}}
 	f.registry = processRegistryRPCWithStore(t, livenessTestPolicy(NewPostgreSQLBridgeAPIStore(dbconnect.NewClientForTesting(runtime))), podUID, nil)
 	accepting := bridgev1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_ACCEPTING
 	draining := bridgev1.RuntimeProcessPhase_RUNTIME_PROCESS_PHASE_DRAINING
@@ -1039,8 +1009,6 @@ func TestPostgreSQLRuntimeProcessLifecycleAndLivenessCommitTogether(t *testing.T
 	}
 }
 
-// A committed promotion wakes Job Runner acquisition and, separately, requests
-// a Pod-loss repair run for the process it replaced.
 func TestPostgreSQLRuntimeProcessPromotionWakesRunnerAndRequestsRepair(t *testing.T) {
 	runtime, _ := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := dbconnect.NewClientForTesting(runtime)

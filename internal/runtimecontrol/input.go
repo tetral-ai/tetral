@@ -211,13 +211,13 @@ func ParkTaskNotificationInboxTx(
 		SET status='parked',
 		    binding_id=COALESCE(binding_id,$6),
 		    binding_generation=COALESCE(binding_generation,$7),
-		    target_pod_uid=COALESCE(target_pod_uid,$8),
+		    target_runtime_id=COALESCE(target_runtime_id,$8),
 		    updated_at=$5
 		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND runtime_input_id=$4
 		  AND input_kind='task_notification' AND status IN ('queued','delivering','accepted','parked')
 		  AND run_id IS NULL`,
 		workspaceID, sessionID, threadID, runtimeInputID, now,
-		binding.BindingID, binding.BindingGeneration, binding.PodUID,
+		binding.BindingID, binding.BindingGeneration, binding.RuntimeID,
 	)
 	if err != nil {
 		return false, err

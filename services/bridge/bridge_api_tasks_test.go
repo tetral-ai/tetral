@@ -484,7 +484,7 @@ func TestPostgreSQLCommitTaskNotificationParkedReceiptLeavesQueueCustodyToJobRun
 	}
 	if _, err := admin.ExecContext(context.Background(), `INSERT INTO session_runtime_inbox (
 		workspace_id,session_id,session_thread_id,runtime_input_id,input_kind,event_ids_json,status,
-		binding_id,binding_generation,target_pod_uid,created_at,updated_at
+		binding_id,binding_generation,target_runtime_id,created_at,updated_at
 	) VALUES ('default',$1,$2,$3,'task_notification','[]','parked',$4,1,$5,$6,$6)`, sessionID, childID, inputID, bindingID, podUID, now); err != nil {
 		t.Fatalf("seed parked notification after close admission: %v", err)
 	}

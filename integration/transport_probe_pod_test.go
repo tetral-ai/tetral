@@ -40,7 +40,7 @@ func TestTransportProbePodServerAnswersJobRunnersClientAndTakesTheLargestRequest
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = connection.Close() })
-	client := agentruntimev1.NewAgentRuntimePodServiceClient(connection)
+	client := agentruntimev1.NewAgentRuntimeServiceClient(connection)
 	ctx, cancel := context.WithTimeout(metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer job-runner-token"), time.Minute)
 	defer cancel()
 	if _, err := client.AcceptInput(ctx, &agentruntimev1.AcceptInputRequest{WorkspaceId: "workspace-1"}); err != nil {
@@ -93,7 +93,7 @@ func TestJobRunnersClientEndsTheHandlersWaitByCancelAndByDeadlineAndMeetsAPanicA
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = connection.Close() })
-	client := agentruntimev1.NewAgentRuntimePodServiceClient(connection)
+	client := agentruntimev1.NewAgentRuntimeServiceClient(connection)
 	authorized := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer job-runner-token")
 
 	waited := func(input string, ctx context.Context, cancel context.CancelFunc) (codes.Code, any) {
@@ -196,7 +196,7 @@ func TestJobRunnersDeliveryOfAConfigAboveTheCommandLimitInstallsOnTheResidentSes
 			requireBindingBody(t, status, body, http.StatusCreated, team, "read_only")
 			generation := s.configGeneration()
 			dedupe := queue.FormatRuntimeConfigUpdateDedupeKey(f.ws, s.id, strconv.FormatInt(generation, 10))
-			f.deliverThrough(s.id, dedupe, jobrunner.NewRuntimePodCommandClient(podToken{}))
+			f.deliverThrough(s.id, dedupe, jobrunner.NewRuntimeCommandClient(podToken{}))
 			job := f.row(`SELECT status, attempt_count FROM queue_jobs WHERE kind='runtime_config_update' AND dedupe_key=$1`, dedupe)
 			cold, err := f.runtime.Bridge.LoadContext(f.ctx, &bridgev1.LoadContextRequest{Scope: s.scope})
 			if err != nil {

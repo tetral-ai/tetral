@@ -18,7 +18,7 @@ func TestPostgreSQLRequestEndAppends(t *testing.T) {
 			f := newContentDeclarationFixture(t)
 			f.store.RuntimeBindingTokenHMACKey = []byte("request-end-cold-test-key")
 			f.start(t)
-			client, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(f.store), f.scope.Binding.TargetPodUid)
+			client, _ := startSandboxProductionBoundaryBridgeClient(t, NewBridgeAPIServer(f.store), f.scope.Binding.TargetRuntimeId)
 			ctx := metadata.AppendToOutgoingContext(f.ctx, "authorization", "Bearer sandbox-production-runtime-token")
 			var existing *int64
 			if variant == "existing-assistant" || variant == "changed-replay" {

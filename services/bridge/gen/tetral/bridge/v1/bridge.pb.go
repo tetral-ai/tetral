@@ -1401,7 +1401,7 @@ type RuntimeBindingRef struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
 	BindingId         string                 `protobuf:"bytes,1,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
 	BindingGeneration int64                  `protobuf:"varint,2,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
-	TargetPodUid      string                 `protobuf:"bytes,3,opt,name=target_pod_uid,json=targetPodUid,proto3" json:"target_pod_uid,omitempty"`
+	TargetRuntimeId   string                 `protobuf:"bytes,3,opt,name=target_runtime_id,json=targetRuntimeId,proto3" json:"target_runtime_id,omitempty"`
 	RuntimeProcessId  string                 `protobuf:"bytes,4,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
@@ -1451,9 +1451,9 @@ func (x *RuntimeBindingRef) GetBindingGeneration() int64 {
 	return 0
 }
 
-func (x *RuntimeBindingRef) GetTargetPodUid() string {
+func (x *RuntimeBindingRef) GetTargetRuntimeId() string {
 	if x != nil {
-		return x.TargetPodUid
+		return x.TargetRuntimeId
 	}
 	return ""
 }
@@ -12598,6 +12598,8 @@ func (x *ToolCallSettled) GetSettlementJson() string {
 type RegisterRuntimeProcessRequest struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	RuntimeProcessId string                 `protobuf:"bytes,1,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
+	Address          string                 `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`
+	Capacity         int32                  `protobuf:"varint,3,opt,name=capacity,proto3" json:"capacity,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -12637,6 +12639,20 @@ func (x *RegisterRuntimeProcessRequest) GetRuntimeProcessId() string {
 		return x.RuntimeProcessId
 	}
 	return ""
+}
+
+func (x *RegisterRuntimeProcessRequest) GetAddress() string {
+	if x != nil {
+		return x.Address
+	}
+	return ""
+}
+
+func (x *RegisterRuntimeProcessRequest) GetCapacity() int32 {
+	if x != nil {
+		return x.Capacity
+	}
+	return 0
 }
 
 type RegisterRuntimeProcessResponse struct {
@@ -14004,12 +14020,12 @@ const file_tetral_bridge_v1_bridge_proto_rawDesc = "" +
 	"\v_error_json\"y\n" +
 	"\x16PrefixConsumptionDraft\x12&\n" +
 	"\x0fchild_thread_id\x18\x01 \x01(\tR\rchildThreadId\x127\n" +
-	"\x18parent_boundary_event_id\x18\x02 \x01(\tR\x15parentBoundaryEventId\"\xb5\x01\n" +
+	"\x18parent_boundary_event_id\x18\x02 \x01(\tR\x15parentBoundaryEventId\"\xbb\x01\n" +
 	"\x11RuntimeBindingRef\x12\x1d\n" +
 	"\n" +
 	"binding_id\x18\x01 \x01(\tR\tbindingId\x12-\n" +
-	"\x12binding_generation\x18\x02 \x01(\x03R\x11bindingGeneration\x12$\n" +
-	"\x0etarget_pod_uid\x18\x03 \x01(\tR\ftargetPodUid\x12,\n" +
+	"\x12binding_generation\x18\x02 \x01(\x03R\x11bindingGeneration\x12*\n" +
+	"\x11target_runtime_id\x18\x03 \x01(\tR\x0ftargetRuntimeId\x12,\n" +
 	"\x12runtime_process_id\x18\x04 \x01(\tR\x10runtimeProcessId\"\xcd\x01\n" +
 	"\fRuntimeScope\x12!\n" +
 	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x1d\n" +
@@ -14781,9 +14797,11 @@ const file_tetral_bridge_v1_bridge_proto_rawDesc = "" +
 	"\x05stale\x18\x02 \x01(\v2\x1f.tetral.bridge.v1.ToolCallStaleH\x00R\x05staleB\t\n" +
 	"\aoutcome\":\n" +
 	"\x0fToolCallSettled\x12'\n" +
-	"\x0fsettlement_json\x18\x01 \x01(\tR\x0esettlementJson\"M\n" +
+	"\x0fsettlement_json\x18\x01 \x01(\tR\x0esettlementJson\"\x83\x01\n" +
 	"\x1dRegisterRuntimeProcessRequest\x12,\n" +
-	"\x12runtime_process_id\x18\x01 \x01(\tR\x10runtimeProcessId\"\xb0\x01\n" +
+	"\x12runtime_process_id\x18\x01 \x01(\tR\x10runtimeProcessId\x12\x18\n" +
+	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x1a\n" +
+	"\bcapacity\x18\x03 \x01(\x05R\bcapacity\"\xb0\x01\n" +
 	"\x1eRegisterRuntimeProcessResponse\x12,\n" +
 	"\x12runtime_process_id\x18\x01 \x01(\tR\x10runtimeProcessId\x12-\n" +
 	"\x12registration_order\x18\x02 \x01(\x03R\x11registrationOrder\x121\n" +
