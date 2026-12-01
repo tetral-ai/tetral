@@ -104,6 +104,9 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_BRIDGE_JOB_RUNNER_HTTP_ADDR": p.addr(portJobRunnerHTTP),
 			"TETRAL_QUEUE_GRPC_ADDR":             p.addr(portQueueGRPC),
 		}},
+		{name: "cleanup", role: roletoken.RoleCleanup, command: p.binary("tetral-cleanup"), ready: p.url(portCleanupHTTP) + "/ready", env: map[string]string{
+			"TETRAL_CLEANUP_HTTP_ADDR": p.addr(portCleanupHTTP),
+		}},
 		{name: "provider-gateway", role: roletoken.RoleProviderGateway, command: p.script("provider-gateway"), ready: p.url(portGatewayHTTP) + "/readyz", env: map[string]string{
 			"TETRAL_PROVIDER_GATEWAY_GRPC_ADDR":     p.addr(portGatewayGRPC),
 			"TETRAL_PROVIDER_GATEWAY_HTTP_ADDR":     p.addr(portGatewayHTTP),

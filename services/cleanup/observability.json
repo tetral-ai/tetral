@@ -17,13 +17,12 @@
         "outcome": "string"
       }
     },
-    "cleanup.metrics_export.failed": {
-      "level": "ERROR",
+    "cleanup.pass.failed": {
+      "level": "WARN",
       "log_type": "app",
       "audience": "operators",
       "fields": {
         "component": "string",
-        "duration.ms": "integer",
         "error.class": "string",
         "error.code": "string",
         "error.message": "string",
@@ -34,9 +33,9 @@
         "terminal": "boolean"
       },
       "errors": {
-        "cleanup_metrics_export_failed": {
-          "class": "metrics_export_error",
-          "message_safe": "cleanup metrics export failed",
+        "cleanup_pass_failed": {
+          "class": "cleanup_error",
+          "message_safe": "a cleanup pass failed",
           "cause": true
         }
       }

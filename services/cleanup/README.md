@@ -6,27 +6,28 @@
 is the TTL scheduler for idle sessions, the retention pruner for expired
 API idempotency receipts and event-stream change rows, and the clock of the
 computer side: it ends connections whose lease passed and times out
-Controller requests. It runs as a Kubernetes CronJob: each tick runs four
-independent bounded phases in order — the computer phase, Session
-scheduling, receipt retention, then change retention (below). A second
-CronJob, `cleanup-drives`, runs `tetral-cleanup drives`: the daily drive
-cleanup ([below](#daily-drive-cleanup-drivesgo)), the only mode that opens
-the blob store. Scheduling
+Controller requests. It is one resident process, started by
+`tetral-server start`. Every `TETRAL_CLEANUP_INTERVAL` (default 1m) a tick runs
+four independent bounded phases in order — the computer phase, Session
+scheduling, receipt retention, then change retention (below). Every
+`TETRAL_CLEANUP_DRIVES_INTERVAL` (default 24h), in its own loop so a long
+drive run never delays a tick, it runs the daily drive cleanup
+([below](#daily-drive-cleanup-drivesgo)). Both run once at start and then on
+their interval (`Resident`). Scheduling
 discovers sessions, across all workspaces, that have sat idle past their
 cleanup deadline, and enqueues one `cleanup_session` queue job per due
 session. It **produces** cleanup work and never **executes** it —
-releasing hot Runtime Pod state belongs to Job Runner (`services/job-runner`,
-`runtime_session_cleanup.go`). Every process is a fresh CronJob invocation; the only state carried
-between ticks is the durable scheduling cursor row described below.
+releasing a Runtime's hot state belongs to Job Runner (`services/job-runner`,
+`runtime_session_cleanup.go`). The only state carried between ticks is the durable scheduling
+cursor row described below.
 Discovery and retention are the only cross-workspace work and each goes
 through a Cleanup-only database function; every claim, enqueue and
 computer-phase write is a transaction scoped by `workspace_id` (with `workspace_id` in every primary key
 and workspace RLS isolating tenants).
 
-The production database connection requires `TETRAL_DATABASE_TLS_CA_PATH` and
-`TETRAL_DATABASE_TLS_SERVER_NAME`. It verifies trust and hostname with no
-plaintext fallback. New connections load the current validated trust generation;
-shutdown joins requests/work before closing the database and trust observer.
+The database connection follows `internal/dbconnect` (`OpenDSNFromEnv`).
+Shutdown stops both loops and joins them before closing the database and the
+blob store.
 
 ## States & lifecycle
 
@@ -46,12 +47,13 @@ transition is split between shared Runtime control (arm), Job Runner
 | `cleanup_claimed_at` | Job Runner, at execution claim time | Job Runner finalize and busy reschedule set it `NULL`; this scheduler resets any stale value at re-enqueue |
 | `binding_id` / `binding_generation` | binding creation | Job Runner finalize sets both `NULL` |
 
-The Session idle time is one Helm value, `runtime.sessionIdleCleanupMs`, given
-to Bridge as `TETRAL_BRIDGE_SESSION_IDLE_CLEANUP_MS` and to Job Runner as
-`TETRAL_BRIDGE_JOB_RUNNER_SESSION_IDLE_CLEANUP_MS`; each function of
+The Session idle time is one duration, given to Bridge as
+`TETRAL_BRIDGE_SESSION_IDLE_CLEANUP_MS` and to Job Runner as
+`TETRAL_BRIDGE_JOB_RUNNER_SESSION_IDLE_CLEANUP_MS`, which must be equal
+(`tetral-server start` sets neither, so both keep the one default); each function of
 `internal/runtimecontrol` and Job Runner that sets the due time takes it from
 its caller, so the idle re-arm and the busy reschedule cannot drift apart. Its length is the window a bound-but-idle, non-terminal
-session stays hot before a due cleanup releases its Runtime Pod binding. A
+session stays hot before a due cleanup releases its Runtime binding. A
 terminal Session is the exception: the shared termination owner
 (`runtimecontrol.SettleRuntimeTerminationTx`, used by Bridge and Job Runner)
 closes its residency row to `idle`, clears every cleanup marker, and retains
@@ -177,11 +179,9 @@ ticks instead of being retried from the start. Reaching either limit alone is
 success; an ownership loss, cursor failure or failed claim stays an error even
 when the budget ends at the same time.
 
-Database failures are errors, so a phase with any failed claim makes the Cron
-process exit non-zero. With the CronJob's `restartPolicy: OnFailure` and
-`concurrencyPolicy: Forbid`, a persistently failing Session therefore makes the
-Jobs whose cycles reach it exit non-zero and restart with Kubernetes backoff,
-while the cursor still advances past that Session on every attempt. A crash between a claim and its
+Database failures are errors: a tick with any failed claim writes
+`cleanup.pass.failed`, and the next tick runs on schedule, while the cursor
+still advances past a persistently failing Session on every attempt. A crash between a claim and its
 checkpoint repeats that candidate, and the guarded UPDATE makes the repeat a
 no-op. A short page ends the cycle: the cursor is reset and no new cycle
 starts in the same tick. Rows that become due after the cutoff, or change
@@ -189,9 +189,9 @@ behind the cursor, are picked up by the next cycle, so a failing Session is
 retried once per completed cycle rather than hot-looped. Work per tick is
 bounded by these limits regardless of tenant count.
 
-### Invocation phases and retention
+### Tick phases and retention
 
-One invocation reads the database clock once, minus 24 hours, as the cutoff
+One tick reads the database clock once, minus 24 hours, as the cutoff
 for both retention phases, then runs:
 
 | Order | Phase | Budget |
@@ -203,11 +203,11 @@ for both retention phases, then runs:
 
 A phase failure, or the computer phase or scheduling ending on its own budget,
 is recorded and the next phase still runs; only cancellation of the process context stops the
-remaining phases. Every error is joined and returned after the metrics export,
-so the Cron process exits non-zero. All limits are internal constants. With
-the minute cadence and `concurrencyPolicy: Forbid`, a launch may be skipped
-when all four phases use their full budgets (about 130 s), rather than
-cancelling a later retention phase.
+remaining phases. Every error is joined into one `cleanup.pass.failed`. All
+limits are internal constants. The next tick waits for the interval after the
+previous one ends, so ticks never overlap; one whose four phases use their full
+budgets (about 130 s) delays the next rather than cancelling a later
+retention phase.
 
 Each retention transaction calls its Cleanup-only `SECURITY DEFINER` function
 with the cutoff, the last examined key of the previous transaction and limit
@@ -234,11 +234,11 @@ and a partly `NULL` or empty continuation with SQLSTATE `22023`. A short page
 or `more_remaining = false` ends the phase (candidates ran out). A failed
 transaction rolls back and ends its phase with no continuation. A row locked by
 another transaction is skipped and not revisited in the same phase; the next
-invocation starts again at the oldest eligible row. A phase that spent all 10
+tick starts again at the oldest eligible row. A phase that spent all 10
 transactions while its last call returned `more_remaining = true` stops as
 successful partial maintenance and increments
 `tetral_cleanup_retention_budget_exhausted_total{phase}`; exactly 2,560
-eligible rows end the phase without counting. Per Cron minute this
+eligible rows end the phase without counting. Per tick this
 deletes at most 2,560 receipts and 2,560 change rows; sustained creation above
 that accumulates a backlog. Retention ages define eligibility; rows are removed
 after, not at, the boundary.
@@ -294,7 +294,7 @@ the Session idle time.
 |-------------------|--------------------------------------|---------|
 | Claim time | `prepareCleanupSessionCommandTx` → `claimCleanupSessionTx` | reschedule in the claim tx; ACK stale |
 | Finalize time | `FinalizeRuntimeCleanup` → `claimCleanupSessionTx` | **must** reschedule inside the finalize tx — a bare duplicate/stale ACK would strand `cleanup_job_id` on a past-due idle row forever |
-| Pod side | Runtime Pod eviction refusal (`session_busy`) | final authority when the durable thread status lags hot truth: the pod refuses while any run slot is active **or** any thread's accepted-input queue is non-empty (so cleanup never wipes a queue still holding unreceipted mail) |
+| Runtime side | Runtime eviction refusal (`session_busy`) | final authority when the durable thread status lags hot truth: the pod refuses while any run slot is active **or** any thread's accepted-input queue is non-empty (so cleanup never wipes a queue still holding unreceipted mail) |
 
 New input admission also clears stale cleanup markers when no claim is
 active, so a woken session sheds its pending cleanup naturally, and the
@@ -316,7 +316,7 @@ taken under its runtime arbitration lock and re-guarded against the same
 predicate before enqueue (`markCleanupEnqueuedTx` returns `false` → no job);
 the queue job is deduped by the minted `cleanup_job_id`; marker and job commit
 together; every cursor write carries the owned generation; every attempted key
-is checkpointed. It never calls Runtime Pod or Bridge, and never touches
+is checkpointed. It never calls a Runtime or Bridge, and never touches
 durable history (`session_threads`,
 `session_events`, `session_messages`).
 Conformance: `TestSchedulingPhaseClaimsDueSessionsAcrossWorkspaces`,
@@ -343,7 +343,7 @@ adopting a continuation only from a committed batch; a phase stops on a short
 page, an empty probe, a failed batch or its 10-transaction budget, and only the
 budget with a last probe that still found a row counts as budget exhaustion.
 
-Invariants a replacement must preserve: one database cutoff per invocation;
+Invariants a replacement must preserve: one database cutoff per tick;
 independent phases that run after a failure of another; deletion and watermark
 changes in one transaction; no Session lock.
 
@@ -359,7 +359,7 @@ Conformance: `TestIdempotencyRetentionFunctionPagesAtTheExactCutoff`,
 
 ### Computer phase (`computer_phase.go`)
 
-`ComputerPhase.Run` runs first in each invocation, so the computer side's
+`ComputerPhase.Run` runs first in each tick, so the computer side's
 limits are checked at the start of every tick, under its own 45 s context. It
 reads the database clock once and finds due rows across Workspaces through two
 Cleanup-only `SECURITY DEFINER` functions. Each caps its cutoffs at its own
@@ -414,9 +414,8 @@ Conformance: `integration/cleanup_computer_phase_test.go`,
 
 ### Daily drive cleanup (`drives.go`)
 
-`tetral-cleanup drives` runs once per `cleanup.drives.schedule` (Helm,
-default `"0 3 * * *"`, `concurrencyPolicy: Forbid`), apart from the per-minute
-CronJob, so a long drive run never delays a phase. It pages through every
+The drive loop runs once per `TETRAL_CLEANUP_DRIVES_INTERVAL`, apart from the
+tick loop, so a long drive run never delays a phase. It pages through every
 drive of every Workspace, deleted ones included, in `(workspace_id, drive_id)`
 order, 100 per page, through
 `public.tetral_cleanup_drive_page(text, text, integer)`, which returns
@@ -450,7 +449,7 @@ whole run during an outage can take that bound repeatedly.
 Everything after enqueue belongs to Job Runner and is a replaceable executor
 behind the `cleanup_session` queue job. The contract this scheduler
 depends on: the executor re-validates the idle fence, binding generation,
-target Runtime Pod, and the role-blind tree fence at **both** claim and
+target Runtime, and the role-blind tree fence at **both** claim and
 finalize; a stale job (new input, changed binding, tombstoned session) is
 ACKed with no side effects; finalize nulls `binding_id` **and**
 `cleanup_after` together so the due predicate stops matching. A replacement
@@ -467,7 +466,7 @@ Conformance (`integration/runtime_session_cleanup_test.go`):
 `integration/stored_rows_cleanup_test.go`:
 `TestACleanupClaimIsStaleWhileAMessageWaitsInTheMailbox`.
 
-### Metrics export (`metrics.go`, `metrics_exporter.go`)
+### Metrics (`metrics.go`)
 
 `SchedulerMetrics` accumulates three OpenMetrics counters, each updated once
 per scheduling phase —
@@ -476,10 +475,8 @@ per scheduling phase —
 `tetral_cleanup_retention_budget_exhausted_total` with the fixed label
 `phase="idempotency"` or `phase="stream_changes"`, and
 `cleanup_controller_requests_expired_total` with the fixed label
-`cause="claim_expired"` or `cause="pending_expired"`, exposed through
-`SchedulerMetrics.Collector()`. `MetricsExporter` /
-`OpenMetricsHTTPExporter` optionally POST them to
-`TETRAL_CLEANUP_METRICS_EXPORT_URL`.
+`cause="claim_expired"` or `cause="pending_expired"`, served on `/metrics` of `TETRAL_CLEANUP_HTTP_ADDR` (default
+`127.0.0.1:8090`) through `SchedulerMetrics.Collector()`, beside `/ready`.
 
 Each retention phase also logs `cleanup.retention.completed` with its `phase`,
 `outcome` and aggregate `page.count` (batches), `candidate.count` (examined)
@@ -488,34 +485,23 @@ and `deleted.count` only.
 Invariants a replacement must preserve: counters carry no per-scope labels
 (the retention counter's only label is its fixed phase, the request expiry
 counter's its fixed cause); the series names are
-stable; export is off by default and the shipped `k8s/networkpolicy.yaml`
-(postgres + DNS egress only) blocks it unless deployment opens the path.
-Conformance:
-`TestSchedulerMetricsCollectorReportsSafeCounters`,
-`TestOpenMetricsHTTPExporterPushesSchedulerSeriesWithoutScopeLabels`.
+stable. Conformance: `TestSchedulerMetricsCollectorReportsSafeCounters`.
 
 ### Configuration (`config.go`)
 
-`ConfigFromEnv` reads five env vars: `TETRAL_CLEANUP_CLAIM_LIMIT`
-(positive integer, default 100; the size of each global discovery page, which
-the scheduler caps at 100 internally, not a per-workspace batch),
-`TETRAL_CLEANUP_METRICS_EXPORT_URL`
-(HTTP(S), no credentials, else startup error), and
-`TETRAL_CLEANUP_METRICS_EXPORT_TIMEOUT` (positive duration, default 2s),
+`ConfigFromEnv` reads: `TETRAL_CLEANUP_CLAIM_LIMIT` (positive integer, default
+100; the size of each global discovery page, which the scheduler caps at 100
+internally, not a per-workspace batch), `TETRAL_CLEANUP_HTTP_ADDR` (default
+`127.0.0.1:8090`), `TETRAL_CLEANUP_INTERVAL` (positive duration, default 1m),
+`TETRAL_CLEANUP_DRIVES_INTERVAL` (positive duration, default 24h),
 `TETRAL_CLEANUP_REQUEST_CLAIM_TIMEOUT` (positive duration, default 5m) and
 `TETRAL_CLEANUP_REQUEST_PENDING_EXPIRY` (positive duration, default 10m), the
-computer phase's two request limits, which the chart sets from
-`cleanup.requestClaimTimeout` and `cleanup.requestPendingExpiry`.
-The tick schedule lives in `k8s/cronjob.yaml` (every minute,
-`concurrencyPolicy: Forbid`); the drive mode's in `k8s/cronjob-drives.yaml`.
-`ModeFromArgs` accepts no argument or `drives`; any other is a startup error.
-The drive mode also reads internal/blob's `TETRAL_BLOB_*` variables
-(`DriveBlobConfig`), production-ready, and its pods alone get blob egress
-(`k8s/networkpolicy-drives.yaml`). The page size is config; the phase limits are
-the internal constants above; the TTL delay is the Session idle time of Bridge
-and Job Runner, which this CronJob does not read. Invalid positive-integer / URL /
-duration settings are startup errors (`workload.NewConfigError`).
-Conformance: `TestConfigFromEnvValidatesMetricsExporter`.
+computer phase's two request limits. The drive loop also reads internal/blob's
+`TETRAL_BLOB_*` variables (`DriveBlobConfig`), production-ready. The page size
+is config; the phase limits are the internal constants above; the TTL delay is
+the Session idle time of Bridge and Job Runner, which Cleanup does not read.
+An argument, or an invalid integer or duration, is a startup error
+(`workload.NewConfigError`).
 
 ## Testing guide
 
@@ -526,13 +512,12 @@ Conformance: `TestConfigFromEnvValidatesMetricsExporter`.
 | `cmd/tetral-cleanup/main_test.go` | the four phases run in order, a failed receipt batch does not skip change retention, errors return after the metrics export, and cancellation skips the remaining phase; the argument `drives` runs the drive cleanup, and a failed drive is logged, the next drive and the due blobs are still processed and the run fails; any other argument fails before the database opens |
 | `drives_test.go` | with the installed Cleanup role and one run: removed versions, change records and content deleted and the newest removed record stored, `stored_bytes` counting each named content once while usage counts current files, a write over `max_bytes` by `stored_bytes` alone accepted; unnamed content kept until 24 hours after its upload; a deleted drive in another Workspace leaving no row or blob; due blob entries deleted, one with a missing blob included, and one not yet due kept |
 | `discovery_boundary_test.go` | the discovery function's real-role pages and continuation boundaries, argument validation, denied direct and spoofed reads, other workloads' denied execution, search-path shadowing, cursor privileges and CHECK, owner-checked policy and catalog posture; the generic plan of both discovery statements reads the global due index under its Limit |
-| `metrics_exporter_test.go` | exported series carry no scope labels; config validation rejects a bad exporter endpoint |
 | `integration/cleanup_computer_phase_test.go` | with the installed Cleanup role and the phase run directly: a connection whose lease passed ends with its calls settled or ended and its running command `unknown_outcome` with one notification, and a second run changes nothing; a connection never ready goes offline and one renewed after discovery stays online; claims and pending requests past their limits return to pending or expire, counted once, while ones a second short of them are untouched |
 | `integration/runtime_session_cleanup_test.go` | the executor contract this scheduler depends on: role-blind tree fence and reschedule-at-both-points, stale-job ACK, Runtime settlement before finalization, stream-fence input rejection |
 
 If a PR changes the due predicate, the scheduling phase or its cursor, the
 computer phase or its functions, the retention phases or their functions, the marker writes, the enqueue shape, or
-the metrics/config surface in this folder, it updates the matching section
+the metrics, loops or config surface in this folder, it updates the matching section
 here. A due-predicate change must
 also move the discovery function and the
 `idx_session_runtime_status_cleanup_global_due` partial index in
@@ -549,16 +534,13 @@ diagnostic close after listeners and business resources.
 
 ## Operation measurement
 
-The existing optional exporter also carries the additive
+`/metrics` also carries the
 `tetral_operation_duration_seconds` histogram with `service="cleanup"`.
 `claim_due` records each scheduling phase, including error, cancellation and
 deadline failure; a phase that finished with failed claims is an `error`, even
 when a claim failed on its own deadline. Workspace IDs never become labels. The three counters keep
 their units and count scheduling phases, committed claims and phase duration.
-The phase is observed once before the final export; a later export failure is
-separate from claim failure, and a CronJob registry does not persist across
-invocations. Deployment must collect each invocation's export rather
-than treating its reset counts as a resident counter.
+The counters live as long as the process; a restart starts them at zero.
 
 Duration buckets follow the
 [shared metric rules](../../internal/workload/README.md#metrics).

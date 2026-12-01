@@ -7,6 +7,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/blob"
@@ -27,24 +29,21 @@ type driveBlobStore interface {
 	io.Closer
 }
 
-var newMetricsExporter = func(endpoint string) tetralcleanup.MetricsExporter {
-	if endpoint == "" {
-		return nil
-	}
-	return tetralcleanup.OpenMetricsHTTPExporter{Endpoint: endpoint}
-}
-
 type osEnv struct{}
 
 func (osEnv) Getenv(key string) string { return os.Getenv(key) }
 
+var runWorkload = workload.Run
+
 func main() {
-	if err := run(context.Background(), osEnv{}, os.Args[1:]); err != nil {
+	if err := workload.RunProcess(func(ctx context.Context) error { return run(ctx, osEnv{}, os.Args[1:]) }); err != nil {
 		os.Exit(1)
 	}
 }
 
 func run(ctx context.Context, env tetralcleanup.Env, args []string) error {
+	ctx, stopSignals := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stopSignals()
 	diagnostics, diagnosticErr := workload.DiagnosticConfigFromEnv(env.Getenv)
 	diagnosticOwner := workload.NewProcessLogger(os.Stderr, "cleanup", env.Getenv("TETRAL_DEPLOYMENT_ENVIRONMENT"), env.Getenv("TETRAL_SERVICE_VERSION"), diagnostics)
 	defer diagnosticOwner.CloseWithBudget()
@@ -54,9 +53,8 @@ func run(ctx context.Context, env tetralcleanup.Env, args []string) error {
 	if diagnosticErr != nil {
 		return workload.LogStartupFailure(logger, "cleanup", diagnosticErr)
 	}
-	mode, err := tetralcleanup.ModeFromArgs(args)
-	if err != nil {
-		return workload.LogStartupFailure(logger, "cleanup", err)
+	if len(args) != 0 {
+		return workload.LogStartupFailure(logger, "cleanup", workload.NewConfigError("tetral-cleanup takes no argument"))
 	}
 	cfg, err := tetralcleanup.ConfigFromEnv(env)
 	if err != nil {
@@ -74,19 +72,55 @@ func run(ctx context.Context, env tetralcleanup.Env, args []string) error {
 	if err := openResult.Client.VerifyRuntimeRole(ctx); err != nil {
 		return workload.LogStartupFailure(logger, "cleanup", workload.WithStartupFailureCause(workload.StartupFailureCauseDependencyReadiness, err))
 	}
-	if mode == tetralcleanup.ModeDrives {
-		return runDrives(ctx, logger, openResult.Client, coldStart)
-	}
-
-	coldStart.Complete(ctx)
-	metrics := tetralcleanup.NewSchedulerMetrics()
-	err = runPhases(ctx, logger, openResult.Client, cfg, metrics)
-
-	exportCleanupMetrics(ctx, logger, newMetricsExporter(cfg.MetricsExportURL), metrics, cfg.MetricsExportTimeout)
+	blobConfig, err := loadBlobConfig()
 	if err != nil {
-		return workload.LogStartupFailure(logger, "cleanup", err)
+		return workload.LogStartupFailure(logger, "cleanup", workload.WithStartupFailureCause(workload.StartupFailureCauseConfiguration, err))
 	}
-	return nil
+	store, err := openBlobStore(ctx, blobConfig)
+	if err != nil {
+		return workload.LogStartupFailure(logger, "cleanup", workload.WithStartupFailureCause(workload.StartupFailureCauseDependencyReadiness, fmt.Errorf("blob store: %w", err)))
+	}
+	defer func() { _ = store.Close() }()
+	metrics := tetralcleanup.NewSchedulerMetrics()
+	client := openResult.Client
+	resident := tetralcleanup.Resident{
+		PhasesInterval: cfg.PhasesInterval,
+		DrivesInterval: cfg.DrivesInterval,
+		Phases:         func(ctx context.Context) error { return runPhases(ctx, logger, client, cfg, metrics) },
+		Drives:         func(ctx context.Context) error { return tetralcleanup.RunDrives(ctx, client, store, logger) },
+		Logger:         logger,
+	}
+	readiness := workload.NewReadiness()
+	readiness.MarkReady()
+	coldStart.Complete(ctx)
+	passes, stopPasses := context.WithCancel(ctx)
+	defer stopPasses()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		resident.Run(passes)
+	}()
+	defer func() {
+		stopPasses()
+		<-done
+	}()
+	httpMetrics := workload.NewHTTPMetrics("cleanup")
+	return runWorkload(ctx, workload.Config{
+		ServiceName:           tetralcleanup.ServiceName,
+		DeploymentEnvironment: env.Getenv("TETRAL_DEPLOYMENT_ENVIRONMENT"),
+		ServiceVersion:        env.Getenv("TETRAL_SERVICE_VERSION"),
+		ListenAddress:         cfg.HTTPAddress,
+		ListenConfigKey:       tetralcleanup.EnvHTTPAddress,
+		Metrics:               httpMetrics.Operations,
+		Handler: workload.HealthRouter(readiness,
+			workload.WithMetricsCollector("http", httpMetrics.Collector()),
+			workload.WithMetricsCollector("cleanup", metrics.Collector()),
+			workload.WithMetricsCollector("diagnostics", workload.DiagnosticMetrics(logger)),
+			workload.WithMetricsCollector("database", workload.DBStatsMetrics("runtime", client)),
+		),
+		Readiness: readiness,
+		Logger:    logger,
+	})
 }
 
 func runPhases(ctx context.Context, logger *slog.Logger, client *dbconnect.Client, cfg tetralcleanup.Config, metrics *tetralcleanup.SchedulerMetrics) error {
@@ -124,55 +158,6 @@ func runPhases(ctx context.Context, logger *slog.Logger, client *dbconnect.Clien
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
-}
-
-func runDrives(ctx context.Context, logger *slog.Logger, client *dbconnect.Client, coldStart *workload.ColdStart) error {
-	blobConfig, err := loadBlobConfig()
-	if err != nil {
-		return workload.LogStartupFailure(logger, "cleanup", workload.WithStartupFailureCause(workload.StartupFailureCauseConfiguration, err))
-	}
-	store, err := openBlobStore(ctx, blobConfig)
-	if err != nil {
-		return workload.LogStartupFailure(logger, "cleanup", workload.WithStartupFailureCause(workload.StartupFailureCauseDependencyReadiness, fmt.Errorf("blob store: %w", err)))
-	}
-	defer func() { _ = store.Close() }()
-	coldStart.Complete(ctx)
-	if err := tetralcleanup.RunDrives(ctx, client, store, logger); err != nil {
-		return workload.LogStartupFailure(logger, "cleanup", err)
-	}
-	return nil
-}
-
-func exportCleanupMetrics(
-	ctx context.Context,
-	logger *slog.Logger,
-	exporter tetralcleanup.MetricsExporter,
-	metrics *tetralcleanup.SchedulerMetrics,
-	timeout time.Duration,
-) {
-	if exporter == nil || metrics == nil {
-		return
-	}
-	started := time.Now()
-	exportCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	samples, err := metrics.Collector()(exportCtx)
-	if err == nil {
-		diagnostics, _ := workload.DiagnosticMetrics(logger)(exportCtx)
-		samples = append(samples, diagnostics...)
-		err = exporter.Export(exportCtx, samples)
-	}
-	if err == nil || logger == nil {
-		return
-	}
-	workload.WriteFailure(ctx, logger, "cleanup.metrics_export.failed", "cleanup_metrics_export_failed", workload.CauseOf(err),
-		slog.String("operation", "cleanup.metrics_export"),
-		slog.String("event.kind", "cleanup.metrics_export.failed"),
-		slog.String("component", tetralcleanup.ServiceName),
-		slog.Int64("duration.ms", time.Since(started).Milliseconds()),
-		slog.Bool("retryable", false),
-		slog.Bool("terminal", true),
-	)
 }
 
 func logCleanupRetention(logger *slog.Logger, result tetralcleanup.RetentionResult, err error, duration time.Duration) {
