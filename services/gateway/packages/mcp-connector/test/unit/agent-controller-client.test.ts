@@ -19,15 +19,15 @@ import {
   RunMcpToolStatus,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import {
-  BridgeAPIMcpToolResultIdempotencyStore,
-  BridgeMcpCommitGrpcMessageBytes,
+  AgentControllerMcpToolResultIdempotencyStore,
+  AgentControllerMcpCommitGrpcMessageBytes,
   MCP_CLAIM_RPC_TIMEOUT_MS,
   MCP_COMMIT_RPC_TIMEOUT_MS,
-  bridgeMcpCommitGrpcChannelOptions,
-} from "../../src/bridge-client.js";
+  agentControllerMcpCommitGrpcChannelOptions,
+} from "../../src/agent-controller-client.js";
 import type {
-  BridgeMcpToolResultClient,
-} from "../../src/bridge-client.js";
+  AgentControllerMcpToolResultClient,
+} from "../../src/agent-controller-client.js";
 import {
   InMemoryMcpIdempotencyStore,
   McpIdempotencyOutcomeUnknownError,
@@ -52,26 +52,26 @@ const executor = {
   inputJson: '{"title":"Hello"}',
 };
 
-describe("Bridge gRPC channels", () => {
+describe("Agent Controller gRPC channels", () => {
   test("admits the bounded MCP inline-media commit on both gRPC directions", () => {
-    expect(BridgeMcpCommitGrpcMessageBytes).toBe(10 * 1024 * 1024 + 256 * 1024);
-    expect(bridgeMcpCommitGrpcChannelOptions()).toEqual({
-      "grpc.max_receive_message_length": BridgeMcpCommitGrpcMessageBytes,
-      "grpc.max_send_message_length": BridgeMcpCommitGrpcMessageBytes,
+    expect(AgentControllerMcpCommitGrpcMessageBytes).toBe(10 * 1024 * 1024 + 256 * 1024);
+    expect(agentControllerMcpCommitGrpcChannelOptions()).toEqual({
+      "grpc.max_receive_message_length": AgentControllerMcpCommitGrpcMessageBytes,
+      "grpc.max_send_message_length": AgentControllerMcpCommitGrpcMessageBytes,
       "grpc.keepalive_time_ms": McpGrpcKeepaliveTimeMs,
       "grpc.keepalive_timeout_ms": McpGrpcKeepaliveTimeoutMs,
       "grpc.keepalive_permit_without_calls": 0,
     });
   });
 
-  test("the connector's listener and both Bridge channels run with their keepalive", async () => {
+  test("the connector's listener and both Agent Controller channels run with their keepalive", async () => {
     const { server } = createMcpConnectorGrpcServer({} as McpConnectorServiceShell);
-    const store = new BridgeAPIMcpToolResultIdempotencyStore({ address: "127.0.0.1:1", roleToken: "role-token"});
+    const store = new AgentControllerMcpToolResultIdempotencyStore({ address: "127.0.0.1:1", roleToken: "role-token"});
     const channelOptions = (owner: object) =>
       (owner as { client: Client }).client.getChannel() as unknown as { internalChannel: { options: ChannelOptions } };
     try {
       expect((server as unknown as { options: ServerOptions }).options).toMatchObject(mcpGrpcServerKeepaliveOptions());
-      expect(channelOptions(store).internalChannel.options).toMatchObject(bridgeMcpCommitGrpcChannelOptions());
+      expect(channelOptions(store).internalChannel.options).toMatchObject(agentControllerMcpCommitGrpcChannelOptions());
     } finally {
       server.forceShutdown();
       await Promise.all([store.close()]);
@@ -79,7 +79,7 @@ describe("Bridge gRPC channels", () => {
   });
 });
 
-describe("BridgeAPIMcpToolResultIdempotencyStore", () => {
+describe("AgentControllerMcpToolResultIdempotencyStore", () => {
   test("keeps the same tool-use event isolated across thread-scoped local caches", () => {
     const store = new InMemoryMcpIdempotencyStore(executor);
     const main = mcpContext();
@@ -94,7 +94,7 @@ describe("BridgeAPIMcpToolResultIdempotencyStore", () => {
     expect(store.claim(key, child)).toMatchObject({ status: "replay", stored: { response: { resultText: "child" } } });
   });
 
-  test("claims only target and custody while Bridge supplies executor facts", async () => {
+  test("claims only target and custody while Agent Controller supplies executor facts", async () => {
     const client = new ScriptedMcpClient([{ response: { acquired: executor } }]);
     const store = durableStore(client);
 
@@ -188,7 +188,7 @@ describe("BridgeAPIMcpToolResultIdempotencyStore", () => {
     } as unknown as AgentControllerServiceServer);
     const port = await bindLocalServer(server);
     try {
-      const store = new BridgeAPIMcpToolResultIdempotencyStore({
+      const store = new AgentControllerMcpToolResultIdempotencyStore({
         address: `127.0.0.1:${port}`,
         roleToken: "role-token",
         claimTimeoutMs: 20,
@@ -225,7 +225,7 @@ describe("BridgeAPIMcpToolResultIdempotencyStore", () => {
     const lastFailure = serviceError(status.UNAVAILABLE);
     const client = new ScriptedMcpClient([{ response: { acquired: executor } }], [{ error: lastFailure }]);
     let clock = 1_000;
-    const store = new BridgeAPIMcpToolResultIdempotencyStore({
+    const store = new AgentControllerMcpToolResultIdempotencyStore({
       address: "unused",
       roleToken: "role-token",
       client,
@@ -240,7 +240,7 @@ describe("BridgeAPIMcpToolResultIdempotencyStore", () => {
     expect((unknown as Error).cause).toBe(lastFailure);
   });
 
-  test("materializes one terminal failure after Bridge rejects provider result bytes", async () => {
+  test("materializes one terminal failure after Agent Controller rejects provider result bytes", async () => {
     const terminal = storedTerminalFailureJSON();
     const client = new ScriptedMcpClient([
       { response: { acquired: executor } },
@@ -333,10 +333,10 @@ describe("BridgeAPIMcpToolResultIdempotencyStore", () => {
       { error: serviceError(status.UNKNOWN) },
       { error: serviceError(status.INTERNAL) },
       { error: serviceError(status.RESOURCE_EXHAUSTED) },
-      { response: { duplicate: { attachmentRef: "att_bridge_1" } } },
+      { response: { duplicate: { attachmentRef: "att_agent_controller_1" } } },
     ]);
     const delays: number[] = [];
-    const store = new BridgeAPIMcpToolResultIdempotencyStore({
+    const store = new AgentControllerMcpToolResultIdempotencyStore({
       address: "unused",
       roleToken: "role-token",
       client,
@@ -372,7 +372,7 @@ describe("BridgeAPIMcpToolResultIdempotencyStore", () => {
 
 type Scripted<T> = { readonly response: T } | { readonly error: ServiceError };
 
-class ScriptedMcpClient implements BridgeMcpToolResultClient {
+class ScriptedMcpClient implements AgentControllerMcpToolResultClient {
   readonly claimRequests: ClaimMcpToolResultRequest[] = [];
   readonly claimOptions: CallOptions[] = [];
   readonly commitRequests: CommitMcpToolResultRequest[] = [];
@@ -436,10 +436,10 @@ class ScriptedMcpClient implements BridgeMcpToolResultClient {
 }
 
 function durableStore(
-  client: BridgeMcpToolResultClient,
+  client: AgentControllerMcpToolResultClient,
   sleep: (delayMs: number) => Promise<void> = async () => undefined,
-): BridgeAPIMcpToolResultIdempotencyStore {
-  return new BridgeAPIMcpToolResultIdempotencyStore({
+): AgentControllerMcpToolResultIdempotencyStore {
+  return new AgentControllerMcpToolResultIdempotencyStore({
     address: "unused",
     roleToken: "role-token",
     client,
@@ -549,7 +549,7 @@ function storedTerminalFailureJSON(): string {
 }
 
 function serviceError(code: number | undefined): ServiceError {
-  return Object.assign(new Error("bridge unavailable"), { code }) as ServiceError;
+  return Object.assign(new Error("agent controller unavailable"), { code }) as ServiceError;
 }
 
 async function bindLocalServer(server: Server): Promise<number> {

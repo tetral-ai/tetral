@@ -7,18 +7,18 @@ use std::time::Duration;
 
 use http::{HeaderValue, Request, Response};
 use serde_json::{Value, json};
-use tetral_runtime_core::bridge_methods::WriteEvent;
-use tetral_runtime_core::ports::BridgeCalls;
+use tetral_runtime_core::agent_controller_methods::WriteEvent;
+use tetral_runtime_core::ports::AgentControllerCalls;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_client::AgentRuntimeServiceClient;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Scope, now, race, within};
-use tetral_runtime_ports::bridge_calls::GrpcBridgeCalls;
+use tetral_runtime_ports::agent_controller_calls::GrpcAgentControllerCalls;
 use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::internal_channel;
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_server::SERVICE;
-use tetral_runtime_server::config::bridge_method_policies;
+use tetral_runtime_server::config::agent_controller_method_policies;
 use tetral_runtime_server::grpc_server::{
     RequestScope, runtime_grpc, runtime_handlers, serve_runtime_grpc,
 };
@@ -288,14 +288,14 @@ async fn unlisted_method(address: SocketAddr, token: &str) -> Result<(), (Code, 
 fn only_a_signed_agent_controller_token_reaches_a_handler_and_a_refusal_records_the_verified_role()
 {
     let foreign = RoleKeys::generate().token("agent-controller");
-    let bridge = shared_keys().token("entry");
-    let job_runner = agent_controller_token();
+    let agent_controller = shared_keys().token("entry");
+    let agent_controller = agent_controller_token();
     let rows: Vec<(&str, Vec<&str>)> = vec![
         ("no token", vec![]),
-        ("two tokens", vec![&job_runner, &job_runner]),
+        ("two tokens", vec![&agent_controller, &agent_controller]),
         ("an unsigned token", vec!["token"]),
-        ("a job-runner token signed by another key", vec![&foreign]),
-        ("another role", vec![&bridge]),
+        ("an agent-controller token signed by another key", vec![&foreign]),
+        ("another role", vec![&agent_controller]),
     ];
     let unauthenticated = || Err((Code::Unauthenticated, "unauthenticated".to_owned()));
     let denied = || Err((Code::PermissionDenied, "permission denied".to_owned()));
@@ -308,7 +308,7 @@ fn only_a_signed_agent_controller_token_reaches_a_handler_and_a_refusal_records_
         let address = serve(runtime_handlers(handlers), verifier(), &recorded, &scope).await;
         let mut got = vec![(
             "an unlisted method",
-            unlisted_method(address, &job_runner).await,
+            unlisted_method(address, &agent_controller).await,
             ran.take(),
         )];
         for (row, sent) in rows {
@@ -327,7 +327,7 @@ fn only_a_signed_agent_controller_token_reaches_a_handler_and_a_refusal_records_
             got.push((row, answer, ran.take()));
         }
         let mut client = client(address).await;
-        let listed = each_method(&mut client, &[&job_runner]).await;
+        let listed = each_method(&mut client, &[&agent_controller]).await;
         let listed_ran = ran.take();
         scope.close().await;
         recorded.telemetry.flush_records(FLUSH_BUDGET);
@@ -345,7 +345,7 @@ fn only_a_signed_agent_controller_token_reaches_a_handler_and_a_refusal_records_
                     ("two tokens", unauthenticated(), vec![]),
                     ("an unsigned token", unauthenticated(), vec![]),
                     (
-                        "a job-runner token signed by another key",
+                        "an agent-controller token signed by another key",
                         unauthenticated(),
                         vec![]
                     ),
@@ -389,7 +389,7 @@ fn only_a_signed_agent_controller_token_reaches_a_handler_and_a_refusal_records_
 struct Scripted {
     started: mpsc::UnboundedSender<&'static str>,
     release: Arc<Notify>,
-    bridge: Option<GrpcBridgeCalls<RoleTokens>>,
+    agent_controller: Option<GrpcAgentControllerCalls<RoleTokens>>,
 }
 
 impl Scripted {
@@ -414,9 +414,9 @@ impl Scripted {
                 }
             }
             "cleanup_session" => {
-                if let Some(bridge) = &self.bridge {
-                    let call =
-                        bridge.call::<WriteEvent>(bridge::WriteEventRequest::default(), None);
+                if let Some(agent_controller) = &self.agent_controller {
+                    let call = agent_controller
+                        .call::<WriteEvent>(agent_controller::WriteEventRequest::default(), None);
                     let _ = within(now() + Duration::from_millis(300), call).await;
                 }
             }
@@ -440,7 +440,7 @@ recording_handlers!(
 );
 
 fn scripted(
-    bridge: Option<GrpcBridgeCalls<RoleTokens>>,
+    agent_controller: Option<GrpcAgentControllerCalls<RoleTokens>>,
 ) -> (Scripted, mpsc::UnboundedReceiver<&'static str>, Arc<Notify>) {
     let (started, seen) = mpsc::unbounded_channel();
     let release = Arc::new(Notify::new());
@@ -448,7 +448,7 @@ fn scripted(
         Scripted {
             started,
             release: Arc::clone(&release),
-            bridge,
+            agent_controller,
         },
         seen,
         release,
@@ -608,7 +608,8 @@ fn a_call_that_its_client_cancels_ends_the_handlers_wait_as_stopped() {
 }
 
 #[test]
-fn an_rpc_under_a_callers_traceparent_records_that_trace_and_sends_it_on_its_bridge_call() {
+fn an_rpc_under_a_callers_traceparent_records_that_trace_and_sends_it_on_its_agent_controller_call()
+{
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
@@ -616,8 +617,9 @@ fn an_rpc_under_a_callers_traceparent_records_that_trace_and_sends_it_on_its_bri
         let mut held = HeldGrpcServer::start().await;
         let channel = internal_channel(&held.address.to_string())
             .expect("the held server's address is a host and a port");
-        let bridge = GrpcBridgeCalls::new(channel, bridge_method_policies(), verifier());
-        let (handlers, _started, _release) = scripted(Some(bridge));
+        let agent_controller =
+            GrpcAgentControllerCalls::new(channel, agent_controller_method_policies(), verifier());
+        let (handlers, _started, _release) = scripted(Some(agent_controller));
         let address = serve(runtime_handlers(handlers), verifier(), &recorded, &scope).await;
         let mut client = client(address).await;
         let mut request = bearer(
@@ -635,7 +637,7 @@ fn an_rpc_under_a_callers_traceparent_records_that_trace_and_sends_it_on_its_bri
                 .map(|_| ())
                 .map_err(|status| status.code())
         });
-        let bridge_call = held.next().await;
+        let agent_controller_call = held.next().await;
         let answer = answered.await.expect("the call's task ends");
         scope.close().await;
         recorded.telemetry.flush_records(FLUSH_BUDGET);
@@ -645,7 +647,7 @@ fn an_rpc_under_a_callers_traceparent_records_that_trace_and_sends_it_on_its_bri
             .into_iter()
             .find(|record| record["grpc.method"] == format!("{COMMAND_SERVICE}CleanupSession"))
             .expect("the call has its record");
-        let sent: Vec<Vec<String>> = bridge_call
+        let sent: Vec<Vec<String>> = agent_controller_call
             .traceparent
             .iter()
             .map(|value| value.split('-').map(str::to_owned).collect())
@@ -653,7 +655,7 @@ fn an_rpc_under_a_callers_traceparent_records_that_trace_and_sends_it_on_its_bri
         assert_eq!(
             (
                 answer,
-                bridge_call.path.as_str(),
+                agent_controller_call.path.as_str(),
                 sent.iter()
                     .map(|parts| parts.get(1).cloned())
                     .collect::<Vec<_>>(),

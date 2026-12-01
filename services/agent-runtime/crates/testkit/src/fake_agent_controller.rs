@@ -2,23 +2,23 @@ use std::future::Future;
 use std::sync::Arc;
 
 use prost::Message;
-use tetral_runtime_core::bridge_methods::BridgeMethod;
-use tetral_runtime_core::bridge_policy::{
-    BridgeMethodPolicies, EncodedBytes, bridge_method_deadline,
+use tetral_runtime_core::agent_controller_methods::AgentControllerMethod;
+use tetral_runtime_core::agent_controller_policy::{
+    AgentControllerMethodPolicies, EncodedBytes, agent_controller_method_deadline,
 };
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ports::BridgeCalls;
+use tetral_runtime_core::ports::AgentControllerCalls;
 use tetral_runtime_kernel::{Instant, now};
 use tokio::sync::{mpsc, oneshot};
 
 #[derive(Clone)]
-pub struct FakeBridgeCalls {
-    policies: Arc<BridgeMethodPolicies>,
+pub struct FakeAgentControllerCalls {
+    policies: Arc<AgentControllerMethodPolicies>,
     calls: mpsc::UnboundedSender<HeldCall>,
 }
 
-pub struct FakeBridge {
+pub struct FakeAgentController {
     calls: mpsc::UnboundedReceiver<HeldCall>,
 }
 
@@ -35,11 +35,11 @@ enum Reply {
     Panic,
 }
 
-pub const PANIC_MESSAGE: &str = "the fake Bridge's call panics";
+pub const PANIC_MESSAGE: &str = "the fake AgentController's call panics";
 
 pub fn panic_site() -> (&'static str, Option<u32>) {
     let site = "=> panic!(\"{PANIC_MESSAGE}\"),";
-    let line = include_str!("fake_bridge.rs")
+    let line = include_str!("fake_agent_controller.rs")
         .lines()
         .position(|line| line.trim_end().ends_with(site))
         .and_then(|index| u32::try_from(index + 1).ok());
@@ -52,23 +52,25 @@ pub enum CallEnd {
     Dropped,
 }
 
-pub fn fake_bridge(policies: BridgeMethodPolicies) -> (FakeBridgeCalls, FakeBridge) {
+pub fn fake_agent_controller(
+    policies: AgentControllerMethodPolicies,
+) -> (FakeAgentControllerCalls, FakeAgentController) {
     let (sender, receiver) = mpsc::unbounded_channel();
     (
-        FakeBridgeCalls {
+        FakeAgentControllerCalls {
             policies: Arc::new(policies),
             calls: sender,
         },
-        FakeBridge { calls: receiver },
+        FakeAgentController { calls: receiver },
     )
 }
 
-impl FakeBridge {
+impl FakeAgentController {
     pub async fn next(&mut self) -> HeldCall {
         self.calls
             .recv()
             .await
-            .expect("the fake Bridge's calls stay open while the test holds it")
+            .expect("the fake AgentController's calls stay open while the test holds it")
     }
 
     pub async fn next_while_open(&mut self) -> Option<HeldCall> {
@@ -83,7 +85,7 @@ impl FakeBridge {
 impl HeldCall {
     pub fn request<R: Message + Default>(&self) -> R {
         R::decode(self.request.as_slice())
-            .expect("the fake Bridge holds the request that the port encoded")
+            .expect("the fake Agent Controller holds the request that the port encoded")
     }
 
     fn reply(self, reply: Reply) -> CallEnd {
@@ -98,7 +100,9 @@ impl HeldCall {
     }
 
     pub fn fail(self, code: GrpcCode) -> CallEnd {
-        self.reply(Reply::Answer(Err(RuntimeFailure::BridgeCall(code))))
+        self.reply(Reply::Answer(Err(RuntimeFailure::AgentControllerCall(
+            code,
+        ))))
     }
 
     pub fn panic(self) -> CallEnd {
@@ -114,17 +118,17 @@ impl HeldCall {
     }
 }
 
-impl BridgeCalls for FakeBridgeCalls {
-    fn deadline<M: BridgeMethod>(
+impl AgentControllerCalls for FakeAgentControllerCalls {
+    fn deadline<M: AgentControllerMethod>(
         &self,
         request: &M::Request,
         remaining: Option<Instant>,
     ) -> Option<Instant> {
         let bytes = EncodedBytes(u64::try_from(request.encoded_len()).unwrap_or(u64::MAX));
-        bridge_method_deadline(&self.policies, M::NAME, now(), remaining, Some(bytes))
+        agent_controller_method_deadline(&self.policies, M::NAME, now(), remaining, Some(bytes))
     }
 
-    fn call<M: BridgeMethod>(
+    fn call<M: AgentControllerMethod>(
         &self,
         request: M::Request,
         remaining: Option<Instant>,
@@ -140,14 +144,15 @@ impl BridgeCalls for FakeBridgeCalls {
                 answer,
             };
             if calls.send(held).is_err() {
-                return Err(RuntimeFailure::BridgeCall(GrpcCode::Unavailable));
+                return Err(RuntimeFailure::AgentControllerCall(GrpcCode::Unavailable));
             }
             match answered.await {
-                Ok(Reply::Answer(Ok(bytes))) => Ok(M::Response::decode(bytes.as_slice())
-                    .expect("the fake Bridge answers with the message that the test encoded")),
+                Ok(Reply::Answer(Ok(bytes))) => Ok(M::Response::decode(bytes.as_slice()).expect(
+                    "the fake Agent Controller answers with the message that the test encoded",
+                )),
                 Ok(Reply::Answer(Err(failure))) => Err(failure),
                 Ok(Reply::Panic) => panic!("{PANIC_MESSAGE}"),
-                Err(_) => Err(RuntimeFailure::BridgeCall(GrpcCode::Unavailable)),
+                Err(_) => Err(RuntimeFailure::AgentControllerCall(GrpcCode::Unavailable)),
             }
         }
     }

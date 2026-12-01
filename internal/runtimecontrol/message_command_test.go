@@ -44,7 +44,7 @@ func widestCommandBytes(sequence int64, messagesJSONBytes int) int {
 	return shape.EncodedBytes()
 }
 
-func TestTheMessagesOfACommandAreMeasuredAsJobRunnerEncodesThem(t *testing.T) {
+func TestTheMessagesOfACommandAreMeasuredAsAgentControllerEncodesThem(t *testing.T) {
 	items := []json.RawMessage{textMessage("alpha"), textMessage(`<b>&"quoted"` + " "), textMessage(strings.Repeat("é", 40))}
 	encoded, err := MessagesCommandJSON(items)
 	if err != nil {

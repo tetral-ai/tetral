@@ -10,5 +10,5 @@ func TestOperationMetricsRejectServiceOutsideWorkloadDomain(t *testing.T) {
 			t.Fatal("a service outside the closed workload domain constructed a registry")
 		}
 	}()
-	NewOperationMetrics("bridge-api")
+	NewOperationMetrics("another-service")
 }

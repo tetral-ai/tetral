@@ -10,17 +10,17 @@ use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_client
 use tetral_runtime_kernel::{
     CommandFailure, Instant, ProcessPhase, Scope, TaskFailure, now, sleep,
 };
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_server::config::{
-    ConfigError, ConfigProblem, RuntimeConfig, bridge_method_policies,
+    ConfigError, ConfigProblem, RuntimeConfig, agent_controller_method_policies,
 };
 use tetral_runtime_server::http_server::RuntimeHttp;
 use tetral_runtime_server::lifecycle::LifecycleFailure;
 use tetral_runtime_server::server::{ServerLevel, ServerPorts, StartFailure, start_server};
 use tetral_runtime_server::state::{Readiness, RuntimeState};
-use tetral_runtime_testkit::fake_bridge::{
-    FakeBridge, FakeBridgeCalls, HeldCall, fake_bridge, panic_site,
+use tetral_runtime_testkit::fake_agent_controller::{
+    FakeAgentController, FakeAgentControllerCalls, HeldCall, fake_agent_controller, panic_site,
 };
 use tetral_runtime_testkit::role_keys::shared_keys;
 use tetral_runtime_testkit::runtime_harness::{
@@ -31,7 +31,7 @@ use tokio::sync::oneshot;
 use tonic::Code;
 use tonic::metadata::MetadataValue;
 
-type FakeLevel<T> = ServerLevel<FakeBridgeCalls, T>;
+type FakeLevel<T> = ServerLevel<FakeAgentControllerCalls, T>;
 type Started = tetral_runtime_kernel::Task<Result<(), CommandFailure>>;
 type Sample = (String, Vec<(String, String)>, f64);
 
@@ -44,7 +44,7 @@ const REPORT: &str = "ReportRuntimeProcess";
 struct Running {
     root: Scope,
     started: Started,
-    bridge: FakeBridge,
+    agent_controller: FakeAgentController,
     state: oneshot::Receiver<(RuntimeState, Metrics)>,
 }
 
@@ -71,7 +71,7 @@ fn start_with<T: TokenPort>(
     grpc_listen: SocketAddr,
     tokens: T,
 ) -> Running {
-    let (calls, bridge) = fake_bridge(bridge_method_policies());
+    let (calls, agent_controller) = fake_agent_controller(agent_controller_method_policies());
     let (state_sender, state) = oneshot::channel();
     let level =
         move |config: RuntimeConfig, metrics: &Metrics| -> Result<FakeLevel<T>, StartFailure> {
@@ -91,7 +91,7 @@ fn start_with<T: TokenPort>(
     Running {
         root,
         started,
-        bridge,
+        agent_controller,
         state,
     }
 }
@@ -111,7 +111,7 @@ fn failed(
 }
 
 async fn registration_attempts(
-    bridge: &mut FakeBridge,
+    agent_controller: &mut FakeAgentController,
     started: Started,
     code: GrpcCode,
 ) -> (Vec<u128>, Result<Result<(), CommandFailure>, TaskFailure>) {
@@ -122,7 +122,7 @@ async fn registration_attempts(
         tokio::select! {
             biased;
             ended = &mut end => return (times, ended),
-            call = bridge.next() => {
+            call = agent_controller.next() => {
                 let from = *first.get_or_insert(call.at);
                 times.push(ms(from, call.at));
                 assert_eq!(call.method, REGISTER, "the start sends only the registration");
@@ -141,7 +141,8 @@ fn a_registration_answered_unavailable_is_sent_every_100_ms_until_4900_ms_and_on
         let _installed = recorded.telemetry.install_scoped();
         let (times, end) = run(TestClock::Paused, async {
             let mut runtime = start(&recorded, Ok(runtime_harness_config(&[])));
-            let ended = registration_attempts(&mut runtime.bridge, runtime.started, code).await;
+            let ended =
+                registration_attempts(&mut runtime.agent_controller, runtime.started, code).await;
             runtime.root.close().await;
             ended
         });
@@ -154,7 +155,7 @@ fn a_registration_answered_unavailable_is_sent_every_100_ms_until_4900_ms_and_on
                 (0..50).map(|step| step * 100).collect::<Vec<u128>>(),
                 failed(
                     ProcessPhase::Dependency,
-                    &RuntimeFailure::BridgeCall(GrpcCode::Unavailable)
+                    &RuntimeFailure::AgentControllerCall(GrpcCode::Unavailable)
                 ),
                 vec![json!("unavailable")],
             ),
@@ -162,7 +163,7 @@ fn a_registration_answered_unavailable_is_sent_every_100_ms_until_4900_ms_and_on
                 vec![0],
                 failed(
                     ProcessPhase::Dependency,
-                    &RuntimeFailure::BridgeCall(GrpcCode::PermissionDenied)
+                    &RuntimeFailure::AgentControllerCall(GrpcCode::PermissionDenied)
                 ),
                 vec![json!("permission_denied")],
             ),
@@ -179,7 +180,7 @@ fn a_held_registration_attempt_ends_the_start_at_the_one_deadline_of_the_operati
         let mut first = None;
         let mut held = None;
         while held.is_none() {
-            let call = runtime.bridge.next().await;
+            let call = runtime.agent_controller.next().await;
             let from = *first.get_or_insert(call.at);
             if ms(from, call.at) == 4_900 {
                 held = Some(call);
@@ -195,7 +196,7 @@ fn a_held_registration_attempt_ends_the_start_at_the_one_deadline_of_the_operati
             ms(first, now()),
             ms(held.at, now()),
             end,
-            runtime.bridge.try_next().is_none(),
+            runtime.agent_controller.try_next().is_none(),
         );
         drop(held);
         runtime.root.close().await;
@@ -207,7 +208,7 @@ fn a_held_registration_attempt_ends_the_start_at_the_one_deadline_of_the_operati
                 100,
                 failed(
                     ProcessPhase::Dependency,
-                    &RuntimeFailure::BridgeCall(GrpcCode::DeadlineExceeded)
+                    &RuntimeFailure::AgentControllerCall(GrpcCode::DeadlineExceeded)
                 ),
                 true,
             )
@@ -318,8 +319,8 @@ fn cause_classes(recorded: &Recorded) -> Vec<Value> {
 }
 
 fn committed_registration(call: HeldCall) {
-    let request: bridge::RegisterRuntimeProcessRequest = call.request();
-    let _ = call.answer(&bridge::RegisterRuntimeProcessResponse {
+    let request: agent_controller::RegisterRuntimeProcessRequest = call.request();
+    let _ = call.answer(&agent_controller::RegisterRuntimeProcessResponse {
         runtime_process_id: request.runtime_process_id,
         registration_order: 1,
         registration_receipt: "receipt-1".to_owned(),
@@ -327,8 +328,8 @@ fn committed_registration(call: HeldCall) {
 }
 
 fn report_answer(call: HeldCall) {
-    let request: bridge::ReportRuntimeProcessRequest = call.request();
-    let _ = call.answer(&bridge::ReportRuntimeProcessResponse {
+    let request: agent_controller::ReportRuntimeProcessRequest = call.request();
+    let _ = call.answer(&agent_controller::ReportRuntimeProcessResponse {
         runtime_process_id: request.runtime_process_id,
         phase: request.phase,
         current: true,
@@ -381,13 +382,14 @@ fn a_grpc_address_in_use_ends_the_start_in_the_listener_phase_with_the_listener_
 }
 
 #[test]
-fn a_first_report_that_bridge_rejects_as_stale_ends_the_start_with_the_code_of_that_status() {
+fn a_first_report_that_agent_controller_rejects_as_stale_ends_the_start_with_the_code_of_that_status()
+ {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
         let mut runtime = start(&recorded, Ok(runtime_harness_config(&[])));
-        committed_registration(runtime.bridge.next().await);
-        let report = runtime.bridge.next().await;
+        committed_registration(runtime.agent_controller.next().await);
+        let report = runtime.agent_controller.next().await;
         assert_eq!(report.method, REPORT);
         let _ = report.fail(GrpcCode::FailedPrecondition);
         let end = runtime.started.join().await;
@@ -421,13 +423,13 @@ fn reports_keep_the_runtime_ready_a_10000_ms_gap_takes_it_out_and_a_stale_answer
             .await
             .expect("the level hands out the runtime's state");
         let http = RuntimeHttp::new(state, metrics);
-        let register = runtime.bridge.next().await;
+        let register = runtime.agent_controller.next().await;
         assert_eq!(register.method, REGISTER);
         let process = register
-            .request::<bridge::RegisterRuntimeProcessRequest>()
+            .request::<agent_controller::RegisterRuntimeProcessRequest>()
             .runtime_process_id;
         committed_registration(register);
-        let first = runtime.bridge.next().await;
+        let first = runtime.agent_controller.next().await;
         let accepting_at = first.at;
         let mut reports = vec![(0, first.remaining.map(|deadline| ms(first.at, deadline)))];
         let mut ready_seen = vec![("before the first report commits", ready(&http).await)];
@@ -436,7 +438,7 @@ fn reports_keep_the_runtime_ready_a_10000_ms_gap_takes_it_out_and_a_stale_answer
         ready_seen.push(("after the first report commits", ready(&http).await));
         let mut held = Vec::new();
         loop {
-            let call = runtime.bridge.next().await;
+            let call = runtime.agent_controller.next().await;
             assert_eq!(call.method, REPORT);
             let at = ms(accepting_at, call.at);
             reports.push((at, call.remaining.map(|deadline| ms(call.at, deadline))));
@@ -462,7 +464,7 @@ fn reports_keep_the_runtime_ready_a_10000_ms_gap_takes_it_out_and_a_stale_answer
             }
         }
         let end = runtime.started.join().await;
-        let after_end = runtime.bridge.try_next().map(|call| call.method);
+        let after_end = runtime.agent_controller.try_next().map(|call| call.method);
         runtime.root.close().await;
         let lifecycle = start_records(&recorded);
         let samples: Vec<Sample> = recorded
@@ -524,7 +526,7 @@ fn reports_keep_the_runtime_ready_a_10000_ms_gap_takes_it_out_and_a_stale_answer
                         "error.class": "dependency_error",
                         "error.code": "runtime_process_report_failed",
                         "error.message_safe": "runtime process report failed",
-                        "error.message": "a Bridge call ended with the gRPC status DeadlineExceeded",
+                        "error.message": "an Agent Controller call ended with the gRPC status DeadlineExceeded",
                     }),
                     lifecycle_record(
                         "runtime_process_freshness_expired",
@@ -557,8 +559,8 @@ fn reports_keep_the_runtime_ready_a_10000_ms_gap_takes_it_out_and_a_stale_answer
     });
 }
 
-async fn next_call(bridge: &mut FakeBridge) -> HeldCall {
-    tokio::time::timeout(Duration::from_secs(5), bridge.next())
+async fn next_call(agent_controller: &mut FakeAgentController) -> HeldCall {
+    tokio::time::timeout(Duration::from_secs(5), agent_controller.next())
         .await
         .expect("the Runtime sends its next call")
 }
@@ -574,8 +576,8 @@ fn a_report_answered_unavailable_is_sent_again_100_ms_later_with_the_same_reques
             .await
             .expect("the level hands out the runtime's state");
         let http = RuntimeHttp::new(state, metrics);
-        committed_registration(next_call(&mut runtime.bridge).await);
-        let first = next_call(&mut runtime.bridge).await;
+        committed_registration(next_call(&mut runtime.agent_controller).await);
+        let first = next_call(&mut runtime.agent_controller).await;
         let accepting_at = first.at;
         let mut calls = Vec::new();
         let mut ready_seen = Vec::new();
@@ -586,7 +588,7 @@ fn a_report_answered_unavailable_is_sent_again_100_ms_later_with_the_same_reques
             calls.push((
                 at,
                 call.remaining.map(|deadline| ms(accepting_at, deadline)),
-                call.request::<bridge::ReportRuntimeProcessRequest>(),
+                call.request::<agent_controller::ReportRuntimeProcessRequest>(),
             ));
             match at {
                 0 | 2_100 => {
@@ -607,7 +609,7 @@ fn a_report_answered_unavailable_is_sent_again_100_ms_later_with_the_same_reques
                     break;
                 }
             }
-            call = next_call(&mut runtime.bridge).await;
+            call = next_call(&mut runtime.agent_controller).await;
         }
         let end = runtime.started.join().await;
         runtime.root.close().await;
@@ -696,9 +698,9 @@ fn delivery(
     request
 }
 
-async fn next_command_call(bridge: &mut FakeBridge) -> HeldCall {
+async fn next_command_call(agent_controller: &mut FakeAgentController) -> HeldCall {
     loop {
-        let call = next_call(bridge).await;
+        let call = next_call(agent_controller).await;
         if call.method != REPORT {
             return call;
         }
@@ -706,9 +708,9 @@ async fn next_command_call(bridge: &mut FakeBridge) -> HeldCall {
     }
 }
 
-fn calls_beside_reports(bridge: &mut FakeBridge) -> Vec<&'static str> {
+fn calls_beside_reports(agent_controller: &mut FakeAgentController) -> Vec<&'static str> {
     let mut methods = Vec::new();
-    while let Some(call) = bridge.try_next() {
+    while let Some(call) = agent_controller.try_next() {
         if call.method == REPORT {
             report_answer(call);
         } else {
@@ -724,7 +726,7 @@ async fn delivered_with_its_load(
     request: agent_runtime::AcceptInputRequest,
 ) -> (&'static str, Result<&'static str, (Code, String)>) {
     let call = runtime.root.spawn(accept_call(address, request));
-    let load = next_command_call(&mut runtime.bridge).await;
+    let load = next_command_call(&mut runtime.agent_controller).await;
     let method = load.method;
     let _ = load.answer(&runtime_commands::thread_load("sthr_1", "main"));
     let answer = call.join().await.expect("the delivery's task ends");
@@ -767,12 +769,12 @@ fn an_authorized_call_is_refused_while_the_runtime_is_not_fresh_and_reaches_the_
         let (state, _metrics) = (&mut runtime.state)
             .await
             .expect("the level hands out the runtime's state");
-        let registration = next_call(&mut runtime.bridge).await;
+        let registration = next_call(&mut runtime.agent_controller).await;
         let process = registration
-            .request::<bridge::RegisterRuntimeProcessRequest>()
+            .request::<agent_controller::RegisterRuntimeProcessRequest>()
             .runtime_process_id;
         committed_registration(registration);
-        let first = next_call(&mut runtime.bridge).await;
+        let first = next_call(&mut runtime.agent_controller).await;
         assert_eq!(first.method, REPORT);
         let mut answers = vec![
             (
@@ -797,8 +799,8 @@ fn an_authorized_call_is_refused_while_the_runtime_is_not_fresh_and_reaches_the_
             cleanup_call(address, Some(&shared_keys().token("agent-controller"))).await,
         ));
         let while_not_fresh = accept_call(address, delivery(&config, &process, "sesn_1")).await;
-        let mut next = next_call(&mut runtime.bridge).await;
-        while let Some(later) = runtime.bridge.try_next() {
+        let mut next = next_call(&mut runtime.agent_controller).await;
+        while let Some(later) = runtime.agent_controller.try_next() {
             next = later;
         }
         report_answer(next);
@@ -858,13 +860,13 @@ fn a_registration_attempt_that_panics_writes_one_task_defect_and_the_next_attemp
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
         let mut runtime = start(&recorded, Ok(runtime_harness_config(&[])));
-        let first = next_call(&mut runtime.bridge).await;
+        let first = next_call(&mut runtime.agent_controller).await;
         let first_at = first.at;
         let _ = first.panic();
-        let second = next_call(&mut runtime.bridge).await;
+        let second = next_call(&mut runtime.agent_controller).await;
         let registrations = (ms(first_at, second.at), second.method);
         committed_registration(second);
-        let report = next_call(&mut runtime.bridge).await;
+        let report = next_call(&mut runtime.agent_controller).await;
         let report_method = report.method;
         report_answer(report);
         sleep(Duration::from_millis(1)).await;
@@ -914,12 +916,12 @@ fn a_runtime_set_to_two_sessions_reads_its_capacity_as_two_and_refuses_a_deliver
         let (state, metrics) = (&mut runtime.state)
             .await
             .expect("the level hands out the runtime's state");
-        let registration = next_call(&mut runtime.bridge).await;
+        let registration = next_call(&mut runtime.agent_controller).await;
         let process = registration
-            .request::<bridge::RegisterRuntimeProcessRequest>()
+            .request::<agent_controller::RegisterRuntimeProcessRequest>()
             .runtime_process_id;
         committed_registration(registration);
-        report_answer(next_call(&mut runtime.bridge).await);
+        report_answer(next_call(&mut runtime.agent_controller).await);
         readiness_becomes(&state, Readiness::Ready).await;
         let held = (
             delivered_with_its_load(&mut runtime, address, delivery(&config, &process, "sesn_1"))
@@ -932,7 +934,7 @@ fn a_runtime_set_to_two_sessions_reads_its_capacity_as_two_and_refuses_a_deliver
             accept_call(address, delivery(&config, &process, "sesn_3")),
         )
         .await;
-        let loads = calls_beside_reports(&mut runtime.bridge);
+        let loads = calls_beside_reports(&mut runtime.agent_controller);
         let page = metrics.text();
         let series: Vec<&str> = page
             .lines()

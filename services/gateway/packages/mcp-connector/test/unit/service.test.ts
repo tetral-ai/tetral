@@ -5,7 +5,7 @@ import type { CallOptions, ServiceError } from "@grpc/grpc-js";
 import { McpErrorKind, McpRetryStatus, RunMcpToolStatus } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { RunMcpToolRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { createRuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
-import { BridgeAPIMcpToolResultIdempotencyStore } from "../../src/bridge-client.js";
+import { AgentControllerMcpToolResultIdempotencyStore } from "../../src/agent-controller-client.js";
 import { McpConnectorError } from "../../src/errors.js";
 import { diagnosticDefaults } from "@tetral/ts-observability";
 import { createJsonLogger } from "../../src/logger.js";
@@ -81,7 +81,7 @@ expect(await observed).toBeInstanceOf(Error);
     expect(client.calls).toEqual(["listTools"]);
   });
 
-  test("omits platform collisions while leaving family collisions to Bridge", async () => {
+  test("omits platform collisions while leaving family collisions to AgentController", async () => {
     const client = new RecordingMcpClient();
     const platformNames = [
       "memory",
@@ -341,38 +341,38 @@ expect(await observed).toBeInstanceOf(Error);
     expect(client.calls).toEqual(["callTool"]);
   });
 
-  test("replays completed MCP results through Bridge direct durable facts", async () => {
-    const bridge = new RecordingMcpToolResultBridgeClient();
+  test("replays completed MCP results through Agent Controller direct durable facts", async () => {
+    const agentController = new RecordingMcpToolResultAgentControllerClient();
     const firstClient = new RecordingMcpClient();
     firstClient.resultText = "created";
-    const first = createService(firstClient, new MemoryLogger(), undefined, bridgeBackedStore(bridge));
+    const first = createService(firstClient, new MemoryLogger(), undefined, agentControllerBackedStore(agentController));
     const request = validRunRequest();
 
     const firstResponse = await first.runMcpTool(request, authorizationMetadata());
 
     const secondClient = new RecordingMcpClient();
     secondClient.resultText = "would execute if replay failed";
-    const second = createService(secondClient, new MemoryLogger(), undefined, bridgeBackedStore(bridge));
+    const second = createService(secondClient, new MemoryLogger(), undefined, agentControllerBackedStore(agentController));
     const replayResponse = await second.runMcpTool(request, authorizationMetadata());
 
     expect(replayResponse).toEqual(firstResponse);
     expect(firstClient.calls).toEqual(["callTool"]);
     expect(secondClient.calls).toEqual([]);
-    expect(bridge.commitCalls).toHaveLength(1);
-    expect(bridge.claimCalls).toHaveLength(2);
+    expect(agentController.commitCalls).toHaveLength(1);
+    expect(agentController.claimCalls).toHaveLength(2);
 
   });
 
   test("retries a lost commit acknowledgement without repeating the external MCP call", async () => {
-    const bridge = new RecordingMcpToolResultBridgeClient();
-    bridge.commitTransportFailuresRemaining = 1;
+    const agentController = new RecordingMcpToolResultAgentControllerClient();
+    agentController.commitTransportFailuresRemaining = 1;
     const client = new RecordingMcpClient();
     client.resultText = "created";
     const service = createService(
       client,
       new MemoryLogger(),
       undefined,
-      bridgeBackedStore(bridge),
+      agentControllerBackedStore(agentController),
     );
 
     await expect(service.runMcpTool(validRunRequest(), authorizationMetadata())).resolves.toMatchObject({
@@ -380,39 +380,39 @@ expect(await observed).toBeInstanceOf(Error);
       resultText: "created",
     });
     expect(client.calls).toEqual(["callTool"]);
-    expect(bridge.commitCalls).toHaveLength(2);
-    expect(bridge.commitCalls[0]).toBe(bridge.commitCalls[1]);
+    expect(agentController.commitCalls).toHaveLength(2);
+    expect(agentController.commitCalls[0]).toBe(agentController.commitCalls[1]);
   });
 
-  test("commits inline media through Bridge and returns refs only", async () => {
-    const bridge = new RecordingMcpToolResultBridgeClient();
+  test("commits inline media through Agent Controller and returns refs only", async () => {
+    const agentController = new RecordingMcpToolResultAgentControllerClient();
     const client = new RecordingMcpClient();
     client.callToolResult = {
       content: [{ type: "image", data: Buffer.from("image-bytes").toString("base64"), mimeType: "image/png" }],
     };
-    const service = createService(client, new MemoryLogger(), undefined, bridgeBackedStore(bridge));
+    const service = createService(client, new MemoryLogger(), undefined, agentControllerBackedStore(agentController));
 
     const response = await service.runMcpTool(validRunRequest(), authorizationMetadata());
 
     expect(response.attachments).toEqual([{
-      attachmentRef: "att_bridge_1",
+      attachmentRef: "att_agent_controller_1",
       mime: "image/png",
       sizeBytes: 11,
       suggestedFilename: "mcp-image-1.png",
     }]);
     expect(JSON.stringify(response)).not.toContain("image-bytes");
-    expect(bridge.commitCalls).toHaveLength(1);
-    expect(bridge.commitCalls[0]?.inlineMedia).toEqual([{
+    expect(agentController.commitCalls).toHaveLength(1);
+    expect(agentController.commitCalls[0]?.inlineMedia).toEqual([{
       data: new Uint8Array(Buffer.from("image-bytes")),
       mime: "image/png",
       suggestedFilename: "mcp-image-1.png",
     }]);
-    expect(bridge.commitCalls[0]?.resultJson).not.toContain("data_base64");
-    expect(bridge.commitCalls[0]?.resultJson).not.toContain(Buffer.from("image-bytes").toString("base64"));
+    expect(agentController.commitCalls[0]?.resultJson).not.toContain("data_base64");
+    expect(agentController.commitCalls[0]?.resultJson).not.toContain(Buffer.from("image-bytes").toString("base64"));
   });
 
   test("relinquishes a deterministic post-execution contract failure for immediate reacquisition", async () => {
-    const bridge = new RecordingMcpToolResultBridgeClient();
+    const agentController = new RecordingMcpToolResultAgentControllerClient();
     const client = new RecordingMcpClient();
     client.callToolResult = {
       content: [{ type: "image", data: "", mimeType: "image/png" }],
@@ -421,14 +421,14 @@ expect(await observed).toBeInstanceOf(Error);
       client,
       new MemoryLogger(),
       undefined,
-      bridgeBackedStore(bridge),
+      agentControllerBackedStore(agentController),
     );
 
     await expect(service.runMcpTool(validRunRequest(), authorizationMetadata())).rejects.toMatchObject({
       code: status.INTERNAL,
     });
-    expect(bridge.relinquishCalls).toHaveLength(1);
-    expect(bridge.claims.size).toBe(0);
+    expect(agentController.relinquishCalls).toHaveLength(1);
+    expect(agentController.claims.size).toBe(0);
 
     client.callToolResult = { content: [{ type: "text", text: "reacquired" }] };
     await expect(service.runMcpTool(validRunRequest(), authorizationMetadata())).resolves.toMatchObject({
@@ -438,11 +438,11 @@ expect(await observed).toBeInstanceOf(Error);
     expect(client.calls).toEqual(["callTool", "callTool"]);
   });
 
-  test("maps a live Bridge MCP claim to retryable runtime_error without client I/O", async () => {
-    const bridge = new RecordingMcpToolResultBridgeClient();
-    bridge.inFlight = true;
+  test("maps a live AgentController MCP claim to retryable runtime_error without client I/O", async () => {
+    const agentController = new RecordingMcpToolResultAgentControllerClient();
+    agentController.inFlight = true;
     const client = new RecordingMcpClient();
-    const service = createService(client, new MemoryLogger(), undefined, bridgeBackedStore(bridge));
+    const service = createService(client, new MemoryLogger(), undefined, agentControllerBackedStore(agentController));
 
     const response = await service.runMcpTool(validRunRequest(), authorizationMetadata());
 
@@ -453,8 +453,8 @@ expect(await observed).toBeInstanceOf(Error);
       retryStatus: McpRetryStatus.MCP_RETRY_STATUS_RETRYING,
     });
     expect(client.calls).toEqual([]);
-    expect(bridge.claimCalls).toHaveLength(1);
-    expect(bridge.commitCalls).toHaveLength(0);
+    expect(agentController.claimCalls).toHaveLength(1);
+    expect(agentController.commitCalls).toHaveLength(0);
   });
 
   test("stops stale-custody MCP claims before external tool execution", async () => {
@@ -508,12 +508,12 @@ expect(await observed).toBeInstanceOf(Error);
     }
   });
 
-  test("fences same-replica concurrent Bridge-backed delivery before second MCP call", async () => {
-    const bridge = new RecordingMcpToolResultBridgeClient();
+  test("fences same-replica concurrent AgentController-backed delivery before second MCP call", async () => {
+    const agentController = new RecordingMcpToolResultAgentControllerClient();
     const client = new RecordingMcpClient();
     const gate = deferred<void>();
     client.callToolDelay = gate.promise;
-    const service = createService(client, new MemoryLogger(), undefined, bridgeBackedStore(bridge));
+    const service = createService(client, new MemoryLogger(), undefined, agentControllerBackedStore(agentController));
     const request = validRunRequest();
 
     const first = service.runMcpTool(request, authorizationMetadata());
@@ -527,12 +527,12 @@ expect(await observed).toBeInstanceOf(Error);
       retryStatus: McpRetryStatus.MCP_RETRY_STATUS_RETRYING,
     });
     expect(client.calls).toEqual(["callTool"]);
-    expect(bridge.claimCalls).toHaveLength(2);
-    expect(bridge.commitCalls).toHaveLength(0);
+    expect(agentController.claimCalls).toHaveLength(2);
+    expect(agentController.commitCalls).toHaveLength(0);
 
     gate.resolve();
     await first;
-    expect(bridge.commitCalls).toHaveLength(1);
+    expect(agentController.commitCalls).toHaveLength(1);
   });
 
   test("logs exactly one mcp_commit_failed terminal outcome when durable commit fails", async () => {
@@ -557,14 +557,14 @@ expect(await observed).toBeInstanceOf(Error);
 
   test("an unconfirmed commit outcome records the last commit error", async () => {
     const logger = new MemoryLogger();
-    const unknown = new McpIdempotencyOutcomeUnknownError({ cause: new Error("14 UNAVAILABLE: bridge unavailable") });
+    const unknown = new McpIdempotencyOutcomeUnknownError({ cause: new Error("14 UNAVAILABLE: agent controller unavailable") });
     const service = createService(new RecordingMcpClient(), logger, new McpConnectorMetricsRegistry(), new RejectingCommitIdempotencyStore(unknown));
 
     await service.runMcpTool(validRunRequest(), authorizationMetadata());
 
     expect(logger.terminalRecords).toEqual([expect.objectContaining({
       "error.code": "mcp_commit_failed",
-      "error.message": "MCP tool outcome could not be confirmed: MCP commit outcome remains unknown: 14 UNAVAILABLE: bridge unavailable",
+      "error.message": "MCP tool outcome could not be confirmed: MCP commit outcome remains unknown: 14 UNAVAILABLE: agent controller unavailable",
     })]);
   });
 
@@ -644,11 +644,11 @@ expect(await observed).toBeInstanceOf(Error);
 
   test("does not execute the MCP tool when the durable Claim reaches its deadline", async () => {
     const client = new RecordingMcpClient();
-    const bridge = new DeadlineClaimBridgeClient();
-    const store = new BridgeAPIMcpToolResultIdempotencyStore({
-      address: "bridge.internal.example:9090",
+    const agentController = new DeadlineClaimAgentControllerClient();
+    const store = new AgentControllerMcpToolResultIdempotencyStore({
+      address: "agent-controller.internal.example:9090",
       roleToken: "role-token",
-      client: bridge,
+      client: agentController,
       claimTimeoutMs: 1_234,
       now: () => 1_000,
     });
@@ -658,19 +658,19 @@ expect(await observed).toBeInstanceOf(Error);
       code: status.DEADLINE_EXCEEDED,
     });
 
-    expect(bridge.claimOptions).toEqual([{ deadline: new Date(2_234) }]);
+    expect(agentController.claimOptions).toEqual([{ deadline: new Date(2_234) }]);
     expect(client.calls).toEqual([]);
   });
 
-  test("returns the one durable terminal failure when Bridge rejects the provider result shape", async () => {
+  test("returns the one durable terminal failure when Agent Controller rejects the provider result shape", async () => {
     const client = new RecordingMcpClient();
-    const bridge = new RecordingMcpToolResultBridgeClient();
-    bridge.commitPayloadRejectionsRemaining = 1;
+    const agentController = new RecordingMcpToolResultAgentControllerClient();
+    agentController.commitPayloadRejectionsRemaining = 1;
     const service = createService(
       client,
       new MemoryLogger(),
       undefined,
-      bridgeBackedStore(bridge),
+      agentControllerBackedStore(agentController),
     );
 
     await expect(service.runMcpTool(validRunRequest(), authorizationMetadata())).resolves.toMatchObject({
@@ -680,8 +680,8 @@ expect(await observed).toBeInstanceOf(Error);
       retryStatus: McpRetryStatus.MCP_RETRY_STATUS_TERMINAL,
     });
     expect(client.calls).toHaveLength(1);
-    expect(bridge.commitCalls).toHaveLength(2);
-    expect(bridge.stored.size).toBe(1);
+    expect(agentController.commitCalls).toHaveLength(2);
+    expect(agentController.stored.size).toBe(1);
   });
 
   test("logs RunMcpTool without credential material", async () => {
@@ -699,7 +699,7 @@ expect(await observed).toBeInstanceOf(Error);
       client,
       logger,
       undefined,
-      bridgeBackedStore(new RecordingMcpToolResultBridgeClient()),
+      agentControllerBackedStore(new RecordingMcpToolResultAgentControllerClient()),
     );
     const request = validRunRequest({
       runtimeBindingToken: signedRuntimeBindingToken(validRunIdentity(), RuntimeId),
@@ -854,12 +854,12 @@ expect(await observed).toBeInstanceOf(Error);
   });
 
   test("commits, replays, logs, and meters unclassified failures as internal without retry status", async () => {
-    const bridge = new RecordingMcpToolResultBridgeClient();
+    const agentController = new RecordingMcpToolResultAgentControllerClient();
     const logger = new MemoryLogger();
     const metrics = new McpConnectorMetricsRegistry();
     const firstClient = new RecordingMcpClient();
     firstClient.callToolError = new Error("unclassified connector exception");
-    const first = createService(firstClient, logger, metrics, bridgeBackedStore(bridge));
+    const first = createService(firstClient, logger, metrics, agentControllerBackedStore(agentController));
     const request = validRunRequest();
 
     const firstResponse = await first.runMcpTool(request, authorizationMetadata());
@@ -871,7 +871,7 @@ expect(await observed).toBeInstanceOf(Error);
       errorKind: McpErrorKind.MCP_ERROR_KIND_INTERNAL,
       retryStatus: undefined,
     });
-    expect(bridge.commitCalls).toHaveLength(1);
+    expect(agentController.commitCalls).toHaveLength(1);
     expect(logger.records).toContainEqual(expect.objectContaining({
       status: "runtime_error",
       "error.code": "mcp_internal_error",
@@ -881,12 +881,12 @@ expect(await observed).toBeInstanceOf(Error);
     expect(metrics.render()).toContain('mcpconnector_calls_total{tool="create_issue",status="runtime_error",error_kind="mcp_internal_error"} 1');
 
     const replayClient = new RecordingMcpClient();
-    const replay = createService(replayClient, new MemoryLogger(), undefined, bridgeBackedStore(bridge));
+    const replay = createService(replayClient, new MemoryLogger(), undefined, agentControllerBackedStore(agentController));
     const replayResponse = await replay.runMcpTool(request, authorizationMetadata());
 
     expect(replayResponse).toEqual(firstResponse);
     expect(replayClient.calls).toEqual([]);
-    expect(bridge.commitCalls).toHaveLength(1);
+    expect(agentController.commitCalls).toHaveLength(1);
   });
 
   test("keeps genuine reconnect exhaustion distinct from unclassified failures", async () => {
@@ -1049,9 +1049,9 @@ function createService(
   });
 }
 
-function bridgeBackedStore(client: RecordingMcpToolResultBridgeClient): BridgeAPIMcpToolResultIdempotencyStore {
-  return new BridgeAPIMcpToolResultIdempotencyStore({
-    address: "bridge.internal.example:9090",
+function agentControllerBackedStore(client: RecordingMcpToolResultAgentControllerClient): AgentControllerMcpToolResultIdempotencyStore {
+  return new AgentControllerMcpToolResultIdempotencyStore({
+    address: "agent-controller.internal.example:9090",
     roleToken: "role-token",
     client,
     sleep: async () => undefined,
@@ -1250,7 +1250,7 @@ class RecordingExecutorRejectionStore implements McpIdempotencyStore {
   }
 }
 
-class RecordingMcpToolResultBridgeClient {
+class RecordingMcpToolResultAgentControllerClient {
   readonly claimCalls: ClaimMcpToolResultRequest[] = [];
   readonly commitCalls: CommitMcpToolResultRequest[] = [];
   readonly relinquishCalls: RelinquishMcpToolResultRequest[] = [];
@@ -1271,17 +1271,17 @@ class RecordingMcpToolResultBridgeClient {
       callback(null, { inFlight: {} });
       return;
     }
-    const existing = this.stored.get(bridgeResultKey(request));
+    const existing = this.stored.get(agentControllerResultKey(request));
     if (existing !== undefined) {
       callback(null, { alreadyCompleted: { resultJson: existing } });
       return;
     }
-    const claim = this.claims.get(bridgeResultKey(request));
+    const claim = this.claims.get(agentControllerResultKey(request));
     if (claim !== undefined) {
       callback(null, { inFlight: {} });
       return;
     }
-    this.claims.set(bridgeResultKey(request), request.claimId);
+    this.claims.set(agentControllerResultKey(request), request.claimId);
     callback(null, { acquired: durableExecutor() });
   }
 
@@ -1303,10 +1303,10 @@ class RecordingMcpToolResultBridgeClient {
       callback(grpcServiceError(status.UNAVAILABLE), {});
       return;
     }
-    const key = bridgeResultKey(request);
+    const key = agentControllerResultKey(request);
     const existing = this.stored.get(key);
     if (existing !== undefined) {
-      callback(null, { duplicate: { attachmentRef: fakeBridgeAttachmentRef(existing) } });
+      callback(null, { duplicate: { attachmentRef: fakeAgentControllerAttachmentRef(existing) } });
       return;
     }
     const claim = this.claims.get(key);
@@ -1315,7 +1315,7 @@ class RecordingMcpToolResultBridgeClient {
       return;
     }
     this.persistCommit(request);
-    callback(null, { committed: { attachmentRef: fakeBridgeAttachmentRef(this.stored.get(key)!) } });
+    callback(null, { committed: { attachmentRef: fakeAgentControllerAttachmentRef(this.stored.get(key)!) } });
   }
 
   relinquishMcpToolResult(
@@ -1325,7 +1325,7 @@ class RecordingMcpToolResultBridgeClient {
     callback: (error: ServiceError | null, response: RelinquishMcpToolResultResponse) => void,
   ) {
     this.relinquishCalls.push(request);
-    const key = bridgeResultKey(request);
+    const key = agentControllerResultKey(request);
     if (this.claims.get(key) !== request.claimId) {
       callback(null, { stale: {} });
       return;
@@ -1335,13 +1335,13 @@ class RecordingMcpToolResultBridgeClient {
   }
 
   private persistCommit(request: CommitMcpToolResultRequest): void {
-    const key = bridgeResultKey(request);
-    this.stored.set(key, fakeBridgeCompleteMcpAttachmentRefs(request));
+    const key = agentControllerResultKey(request);
+    this.stored.set(key, fakeAgentControllerCompleteMcpAttachmentRefs(request));
     this.claims.delete(key);
   }
 }
 
-class DeadlineClaimBridgeClient {
+class DeadlineClaimAgentControllerClient {
   readonly claimOptions: CallOptions[] = [];
 
   claimMcpToolResult(
@@ -1363,25 +1363,25 @@ class DeadlineClaimBridgeClient {
   }
 }
 
-function fakeBridgeCompleteMcpAttachmentRefs(request: CommitMcpToolResultRequest): string {
+function fakeAgentControllerCompleteMcpAttachmentRefs(request: CommitMcpToolResultRequest): string {
   const body = JSON.parse(request.resultJson) as {
     response: { attachments: Array<Record<string, unknown>> };
   };
   body.response.attachments = body.response.attachments.map((attachment, index) => ({
     ...attachment,
-    attachment_ref: `att_bridge_${index + 1}`,
+    attachment_ref: `att_agent_controller_${index + 1}`,
   }));
   return JSON.stringify(body);
 }
 
-function fakeBridgeAttachmentRef(resultJson: string): string {
+function fakeAgentControllerAttachmentRef(resultJson: string): string {
   const body = JSON.parse(resultJson) as {
     response: { attachments: Array<{ attachment_ref?: string }> };
   };
   return body.response.attachments[0]?.attachment_ref ?? "";
 }
 
-function bridgeResultKey(request: ClaimMcpToolResultRequest | CommitMcpToolResultRequest | RelinquishMcpToolResultRequest): string {
+function agentControllerResultKey(request: ClaimMcpToolResultRequest | CommitMcpToolResultRequest | RelinquishMcpToolResultRequest): string {
   return `${request.scope?.workspaceId}/${request.scope?.sessionId}/${request.scope?.sessionThreadId}/${request.toolUseEventId}`;
 }
 

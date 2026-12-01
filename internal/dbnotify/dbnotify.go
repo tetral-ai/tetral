@@ -124,7 +124,7 @@ type PostgreSQLNotificationListener struct {
 
 func (l PostgreSQLNotificationListener) Listen(ctx context.Context, channel string, onReady func(), onNotification func(string)) error {
 	if l.Client == nil {
-		return errors.New("queue notification database client is required")
+		return errors.New("notification database client is required")
 	}
 	operation := l.Operation
 	if operation == "" {
@@ -139,7 +139,7 @@ type ChannelsListener interface {
 
 func (l PostgreSQLNotificationListener) ListenChannels(ctx context.Context, channels []string, onReady func(), onNotification func(channel, payload string)) error {
 	if l.Client == nil {
-		return errors.New("queue notification database client is required")
+		return errors.New("notification database client is required")
 	}
 	operation := l.Operation
 	if operation == "" {
@@ -150,7 +150,7 @@ func (l PostgreSQLNotificationListener) ListenChannels(ctx context.Context, chan
 
 func RunListener(ctx context.Context, listener NotificationListener, channel string, onReady func(), onPayload func(string), onDisconnect func(error)) error {
 	if listener == nil {
-		return errors.New("queue notification listener is required")
+		return errors.New("notification listener is required")
 	}
 	if onPayload == nil {
 		onPayload = func(string) {}
@@ -160,7 +160,7 @@ func RunListener(ctx context.Context, listener NotificationListener, channel str
 
 func RunChannelsListener(ctx context.Context, listener ChannelsListener, channels []string, onReady func(), onNotification func(channel, payload string), onDisconnect func(error)) error {
 	if listener == nil {
-		return errors.New("queue notification listener is required")
+		return errors.New("notification listener is required")
 	}
 	if onNotification == nil {
 		onNotification = func(string, string) {}
@@ -204,7 +204,7 @@ func RunDeliveryListener(ctx context.Context, listener NotificationListener, wak
 		wake.Broadcast()
 		if degraded.Swap(false) && logger != nil {
 			defer func() { _ = recover() }()
-			logger.Info("delivery.notification_listener.recovered", slog.String("operation", "delivery.notification_listener"), slog.String("outcome", "recovered"), slog.String("recovery.event", "delivery.notification_listener.disconnected"))
+			logger.Info("notification_listener.recovered", slog.String("operation", "notification_listener"), slog.String("outcome", "recovered"), slog.String("recovery.event", "notification_listener.disconnected"))
 		}
 	}
 	return RunListener(ctx, listener, DeliveryChannel, onReady, func(string) { wake.Broadcast() }, onDisconnect)
@@ -217,8 +217,8 @@ type notificationListenerFailure struct {
 
 func logListenerFailure(logger *slog.Logger, err error) {
 	failure := classifyNotificationListenerFailure(err)
-	workload.WriteFailure(context.Background(), logger, "delivery.notification_listener.disconnected", "notification_listener_"+failure.category, workload.CauseOf(err),
-		slog.String("operation", "delivery.notification_listener"),
+	workload.WriteFailure(context.Background(), logger, "notification_listener.disconnected", "notification_listener_"+failure.category, workload.CauseOf(err),
+		slog.String("operation", "notification_listener"),
 		slog.String("event.kind", "listener_disconnected"),
 		slog.Bool("retryable", failure.retryable),
 		slog.Bool("terminal", false),

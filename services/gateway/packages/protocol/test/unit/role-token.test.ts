@@ -8,7 +8,7 @@ const Methods: ReadonlySet<string> = new Set([Method]);
 const GoSeed = Uint8Array.from({ length: 32 }, (_, index) => index);
 const GoPublicKey = "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg";
 const GoRuntimeToken = "tetral-role.cnVudGltZQ.VakBzI9C-G1g_G_rmQIqY1HyS7oTLt-_cWvh04HR6QWbqPF_CtbtudePuZ7HIw06ElOKptENK_d1Na4AmTbLAA";
-const GoBridgeToken = "tetral-role.YnJpZGdl.cI_l5I0i4ejJ5efnZJdW9GIbhaznq84dtuMAwkwQRBCSK0o88oRoICC1KLbbPLViH1TC81g2HiS-x0Gp7mQ7BQ";
+const GoAgentControllerToken = "tetral-role.YWdlbnQtY29udHJvbGxlcg.lJkV1bahKra8ogYjDtt8jlQg4VEXL1ohrOoIepqtz7suQAsz5ouaZUUHThRjgjiTnD3LVD4Nr1KB2JLozD1lDQ";
 
 function call(authorization: readonly string[], runtimeIds: readonly string[] = ["runtime-1"]): Metadata {
   const metadata = new Metadata();
@@ -21,8 +21,8 @@ describe("RoleTokenVerifier", () => {
   test("a token Go signed with a seed verifies under its public key and equals the token signed here with that seed", () => {
     const verifier = new RoleTokenVerifier(GoPublicKey);
     const here = roleKeysFromSeed(GoSeed);
-    expect([verifier.roleOf(GoRuntimeToken), verifier.roleOf(GoBridgeToken), here.publicKey, here.token("runtime"), here.token("bridge")])
-      .toEqual(["runtime", "bridge", GoPublicKey, GoRuntimeToken, GoBridgeToken]);
+    expect([verifier.roleOf(GoRuntimeToken), verifier.roleOf(GoAgentControllerToken), here.publicKey, here.token("runtime"), here.token("agent-controller")])
+      .toEqual(["runtime", "agent-controller", GoPublicKey, GoRuntimeToken, GoAgentControllerToken]);
   });
 
   test("only a single signed runtime bearer with one runtime id reaches a listed method", () => {
@@ -37,7 +37,7 @@ describe("RoleTokenVerifier", () => {
       ["an unsigned token", call(["bearer token"]), Method, unauthenticated],
       ["a runtime token signed by another key", call([`bearer ${generatedRoleKeys().token("runtime")}`]), Method, unauthenticated],
       ["a token over 512 bytes", call([`bearer ${testRoleKeys.token("r".repeat(400))}`]), Method, unauthenticated],
-      ["another role", call([`bearer ${testRoleKeys.token("bridge")}`]), Method, denied],
+      ["another role", call([`bearer ${testRoleKeys.token("agent-controller")}`]), Method, denied],
       ["an unlisted method", call([`bearer ${runtime}`]), "/tetral.test.v1.TestService/Unlisted", denied],
       ["no runtime id", call([`bearer ${runtime}`], []), Method, unauthenticated],
       ["two runtime ids", call([`bearer ${runtime}`], ["runtime-1", "runtime-2"]), Method, unauthenticated],

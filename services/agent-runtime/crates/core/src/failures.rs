@@ -27,11 +27,11 @@ pub struct SessionEventWriterError {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RuntimeFailure {
-    #[error("a Bridge call ended with the gRPC status {}", .0.metric_name())]
-    BridgeCall(GrpcCode),
-    #[error("Bridge answered with a message that has no outcome")]
-    MalformedBridgeAnswer,
-    #[error("Bridge no longer holds the thread's binding for this process")]
+    #[error("an Agent Controller call ended with the gRPC status {}", .0.metric_name())]
+    AgentControllerCall(GrpcCode),
+    #[error("Agent Controller answered with a message that has no outcome")]
+    MalformedAgentControllerAnswer,
+    #[error("Agent Controller no longer holds the thread's binding for this process")]
     CustodyLost,
     #[error("the session config does not parse")]
     ConfigInvalid(ConfigParseFailure),
@@ -152,10 +152,10 @@ impl SessionEventWriterError {
         unknown: UnknownStatus,
     ) -> SessionEventWriterError {
         match failure {
-            RuntimeFailure::BridgeCall(code) => {
+            RuntimeFailure::AgentControllerCall(code) => {
                 SessionEventWriterError::of_transport(*code, unknown)
             }
-            RuntimeFailure::MalformedBridgeAnswer | RuntimeFailure::ConfigInvalid(_) => {
+            RuntimeFailure::MalformedAgentControllerAnswer | RuntimeFailure::ConfigInvalid(_) => {
                 SessionEventWriterError::of_malformed_answer()
             }
             RuntimeFailure::CustodyLost => SessionEventWriterError::of_superseded_write(),
@@ -173,8 +173,8 @@ impl SessionEventWriterError {
 impl RuntimeFailure {
     pub fn code(&self) -> &'static str {
         match self {
-            RuntimeFailure::BridgeCall(code) => code.error_code(),
-            RuntimeFailure::MalformedBridgeAnswer => "schema_mismatch",
+            RuntimeFailure::AgentControllerCall(code) => code.error_code(),
+            RuntimeFailure::MalformedAgentControllerAnswer => "schema_mismatch",
             RuntimeFailure::CustodyLost => "custody_lost",
             RuntimeFailure::ConfigInvalid(_) => "config_invalid",
         }
@@ -182,7 +182,7 @@ impl RuntimeFailure {
 
     pub fn grpc_code(&self) -> Option<GrpcCode> {
         match self {
-            RuntimeFailure::BridgeCall(code) => Some(*code),
+            RuntimeFailure::AgentControllerCall(code) => Some(*code),
             _ => None,
         }
     }

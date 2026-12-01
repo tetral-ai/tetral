@@ -7,7 +7,7 @@ import { AgentControllerServiceClient } from "@tetral/gateway-protocol/src/gen-a
 import { McpConnectorServiceClient } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { RunMcpToolRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { createRuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
-import { BridgeAPIMcpToolResultIdempotencyStore } from "../../src/bridge-client.js";
+import { AgentControllerMcpToolResultIdempotencyStore } from "../../src/agent-controller-client.js";
 import { McpSDKClient } from "../../src/client.js";
 import { createMcpConnectorGrpcServer } from "../../src/server.js";
 import { McpConnectorServiceShell } from "../../src/service.js";
@@ -21,7 +21,7 @@ const writeHandoffFile = async (path: string, contents: string) => {
 
 const input = JSON.parse(await readFile(process.argv[2]!, "utf8")) as {
   directory: string;
-  bridges: string[];
+  agentControllers: string[];
   externalURL: string;
   claimID: string;
   bootID: string;
@@ -40,13 +40,13 @@ const exists = async (path: string) => {
 const wait = async (name: string) => {
   while (!(await exists(`${input.directory}/${name}`))) await Bun.sleep(10);
 };
-const receivers = input.bridges.map(
+const receivers = input.agentControllers.map(
   (address) =>
     new AgentControllerServiceClient(address, credentials.createInsecure()),
 );
 let commitAttempts = 0;
 const commitRequests: unknown[] = [];
-const bridgeClient = {
+const agentControllerClient = {
   claimMcpToolResult: receivers[0]!.claimMcpToolResult.bind(receivers[0]),
   relinquishMcpToolResult: receivers[0]!.relinquishMcpToolResult.bind(
     receivers[0],
@@ -67,10 +67,10 @@ const bridgeClient = {
     for (const receiver of receivers) receiver.close();
   },
 };
-const store = new BridgeAPIMcpToolResultIdempotencyStore({
-  address: input.bridges[0]!,
+const store = new AgentControllerMcpToolResultIdempotencyStore({
+  address: input.agentControllers[0]!,
   roleToken: "mcp",
-  client: bridgeClient,
+  client: agentControllerClient,
   claimTimeoutMs: 2000,
   commitTimeoutMs: 500,
   relinquishTimeoutMs: 500,

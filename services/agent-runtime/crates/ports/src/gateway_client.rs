@@ -10,7 +10,7 @@ use tonic::client::Grpc;
 use tonic::transport::Channel;
 use tonic_prost::ProstCodec;
 
-use crate::bridge_calls::caller;
+use crate::agent_controller_calls::caller;
 use crate::transport::gateway_message_bounds;
 
 const STREAM_PROVIDER_REQUEST: &str =

@@ -284,7 +284,7 @@ function providerConfig(): ProviderGatewayConfig {
 			statementTimeoutMs: 30_000,
 		},
 		vaultKeyHex: "01".repeat(32),
-		bridgeApiGrpcAddress: "bridge:9090",
+		agentControllerGrpcAddress: "agent-controller:9090",
 		maxConcurrentTurns: 1,
 	};
 }

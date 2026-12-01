@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::bridge_policy::EncodedBytes;
+use crate::agent_controller_policy::EncodedBytes;
 use crate::ids::{
     BindingGeneration, BindingId, RuntimeInputId, RuntimeProcessId, SessionId, SessionThreadId,
     TargetRuntimeId, WorkspaceId,

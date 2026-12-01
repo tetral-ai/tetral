@@ -7,18 +7,18 @@ use tetral_observability::{Telemetry, TelemetryOptions};
 use tetral_runtime_kernel::{Instant, now, within};
 
 use super::*;
-use crate::bridge_methods::BridgeMethod;
+use crate::agent_controller_methods::AgentControllerMethod;
 
 const ANSWER_WAIT: Duration = Duration::from_secs(1);
 const REPLY_BOUND: usize = 1;
 
 #[derive(Clone)]
-struct CannedBridge {
-    response: bridge::LoadContextResponse,
+struct CannedAgentController {
+    response: agent_controller::LoadContextResponse,
 }
 
-impl BridgeCalls for CannedBridge {
-    fn deadline<M: BridgeMethod>(
+impl AgentControllerCalls for CannedAgentController {
+    fn deadline<M: AgentControllerMethod>(
         &self,
         _request: &M::Request,
         remaining: Option<Instant>,
@@ -26,7 +26,7 @@ impl BridgeCalls for CannedBridge {
         remaining
     }
 
-    fn call<M: BridgeMethod>(
+    fn call<M: AgentControllerMethod>(
         &self,
         _request: M::Request,
         _remaining: Option<Instant>,
@@ -79,7 +79,7 @@ enum Readiness {
 
 struct Harness {
     root: Scope,
-    registry: Registry<CannedBridge>,
+    registry: Registry<CannedAgentController>,
     inbox: QueueReceiver<RegistryMessage>,
     held: Vec<RegistryMessage>,
     signal: StopSignal,
@@ -140,15 +140,15 @@ impl Harness {
         };
         let root = Scope::root();
         let (messages, inbox) = bounded_queue(DEFAULT_QUEUE_BOUND);
-        let calls = CannedBridge {
-            response: bridge::LoadContextResponse {
+        let calls = CannedAgentController {
+            response: agent_controller::LoadContextResponse {
                 runtime_config_json: config_text(2),
                 machine_table_json: "[]".to_owned(),
-                retry_budgets: Some(bridge::RetryBudgets {
+                retry_budgets: Some(agent_controller::RetryBudgets {
                     provider_reschedule: 3,
                     compaction_reschedule: 2,
                 }),
-                ..bridge::LoadContextResponse::default()
+                ..agent_controller::LoadContextResponse::default()
             },
         };
         let settings = RegistrySettings {
@@ -205,7 +205,7 @@ impl Harness {
         let ready = RegistryMessage::Ready {
             key: session(),
             fence: fence(binding_generation),
-            load: bridge::LoadContextRequest::default(),
+            load: agent_controller::LoadContextRequest::default(),
             reply,
         };
         self.hand(ready).await;

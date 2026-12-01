@@ -10,7 +10,7 @@ use tetral_runtime_core::session::{RetryBudgets, SessionGone, SessionHandle};
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
-use tetral_runtime_testkit::fake_bridge::panic_site;
+use tetral_runtime_testkit::fake_agent_controller::panic_site;
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::vectors::{read_vector, vector_files};
 use tetral_runtime_testkit::{TestClock, run};
@@ -97,7 +97,7 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
         let first_waiter = harness.root.child();
         let first = harness.wait_ready(&first_waiter, "sesn_u");
         let second = harness.wait_ready(&harness.root, "sesn_u");
-        let held = harness.bridge.next().await;
+        let held = harness.agent_controller.next().await;
         first_waiter.close().await;
         let first_outcome = first.join().await.map(|handle| handle.is_some());
         held.answer(&loaded(
@@ -113,7 +113,7 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
             (
                 first_outcome,
                 u.is_some(),
-                harness.bridge.try_next().map(|call| call.method),
+                harness.agent_controller.try_next().map(|call| call.method),
                 harness.active_sessions().await,
             ),
             (
@@ -463,7 +463,7 @@ fn a_panic_in_the_load_of_a_session_is_recorded_once_and_the_session_loads_again
         let t_before = read(&t, &harness).await;
 
         let panicking = harness.wait_ready(&harness.root, "sesn_s");
-        let held = harness.bridge.next().await;
+        let held = harness.agent_controller.next().await;
         let _ = held.panic();
         let after_panic = panicking.join().await.map(|handle| handle.is_some());
         let cleanup_after_panic = harness
@@ -477,13 +477,13 @@ fn a_panic_in_the_load_of_a_session_is_recorded_once_and_the_session_loads_again
             .await;
 
         let unparsed = harness.wait_ready(&harness.root, "sesn_p");
-        let held = harness.bridge.next().await;
+        let held = harness.agent_controller.next().await;
         let _ = held.answer(&loaded("not json", &machines("comp_p"), budgets(3, 2)));
         let after_parse_failure = unparsed.join().await.map(|handle| handle.is_some());
 
         let cancelled_scope = harness.root.child();
         let cancelled = harness.wait_ready(&cancelled_scope, "sesn_c");
-        let held = harness.bridge.next().await;
+        let held = harness.agent_controller.next().await;
         cancelled_scope.close().await;
         let after_cancel = cancelled.join().await.map(|handle| handle.is_some());
         let _ = held.answer(&loaded(

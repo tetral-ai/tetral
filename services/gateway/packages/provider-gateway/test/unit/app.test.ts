@@ -161,7 +161,7 @@ describe("ProviderGatewayApp lifecycle", () => {
       const rows = [
         ["no token", new Metadata()],
         ["a runtime token signed by another key", metadata(generatedRoleKeys().token("runtime"))],
-        ["another role", metadata(testRoleKeys.token("bridge"))],
+        ["another role", metadata(testRoleKeys.token("agent-controller"))],
         ["no runtime id", metadata(testRoleKeys.token("runtime"), null)],
         ["the runtime", metadata()],
       ] as const;
@@ -219,7 +219,7 @@ function validConfig(): ProviderGatewayConfig {
       statementTimeoutMs: 30_000,
     },
     vaultKeyHex: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-    bridgeApiGrpcAddress: "bridge.internal.example:9090",
+    agentControllerGrpcAddress: "agent-controller.internal.example:9090",
     maxConcurrentTurns: 8,
   };
 }

@@ -1,6 +1,6 @@
 import { ProviderRequestKind } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-import { BridgeAPIAttachmentResolver } from "../../src/attachments.js";
+import { AgentControllerAttachmentResolver } from "../../src/attachments.js";
 
 const [
   address,
@@ -51,7 +51,7 @@ const request: ProviderRequest = {
   outputSchemaJson: undefined,
 };
 
-const resolver = new BridgeAPIAttachmentResolver({
+const resolver = new AgentControllerAttachmentResolver({
   address,
   roleToken: "role-token",
 });

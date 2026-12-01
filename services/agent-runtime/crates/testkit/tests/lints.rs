@@ -1006,7 +1006,7 @@ impl ProbeCopy {
             "Cargo.lock",
             "clippy.toml",
             "rust-toolchain.toml",
-            "bridge-method-policy.json",
+            "agent-controller-method-policy.json",
             "observability.json",
         ] {
             fs::copy(

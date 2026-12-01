@@ -117,7 +117,7 @@ function config(): ProviderGatewayConfig {
 		cancelJoinTimeoutMs: 5000,
 		databasePool: { max: 10, idleTimeout: 30, maxLifetime: 1_800, connectionTimeout: 30, statementTimeoutMs: 30_000 },
 		vaultKeyHex: "01".repeat(32),
-		bridgeApiGrpcAddress: "bridge:9090",
+		agentControllerGrpcAddress: "agent-controller:9090",
 		maxConcurrentTurns: 1,
 	};
 }

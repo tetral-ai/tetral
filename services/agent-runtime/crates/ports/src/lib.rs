@@ -1,6 +1,6 @@
 #![doc = include_str!("../README.md")]
 
-pub mod bridge_calls;
+pub mod agent_controller_calls;
 pub mod context_loader;
 pub mod gateway_client;
 pub mod session_event_writer;

@@ -30,7 +30,7 @@ export interface ProviderGatewayConfig {
   readonly drainTimeoutMs: number;
   readonly cancelJoinTimeoutMs: number;
   readonly vaultKeyHex: string;
-  readonly bridgeApiGrpcAddress: string;
+  readonly agentControllerGrpcAddress: string;
   readonly maxConcurrentTurns: number;
   readonly previewNats?: PreviewNatsConfig;
 }
@@ -162,7 +162,7 @@ export function loadProviderGatewayConfig(env: Record<string, string | undefined
         ? { databaseTLS: { caPath, serverName } }
         : {}),
       vaultKeyHex: parsed.data.ENGINE_VAULT_KEY,
-      bridgeApiGrpcAddress: parsed.data.TETRAL_AGENT_CONTROLLER_GRPC_ADDR,
+      agentControllerGrpcAddress: parsed.data.TETRAL_AGENT_CONTROLLER_GRPC_ADDR,
       maxConcurrentTurns,
       ...(previewNats === undefined ? {} : { previewNats }),
     },

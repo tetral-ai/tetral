@@ -578,7 +578,7 @@ func TestSessionEventIngressDispatchFailureUsesSafeStandardErrorEnvelope(t *test
 	idempotencyKey := "idem_http_secret_raw_key_123"
 	userText := "user text sentinel should not echo"
 	service := &recordingSessionEventHTTPService{
-		err: errors.New(`notify failed to passthrough:///10.0.0.9:9090 runtime-a process-id-a https://bridge.internal.example resourceVersion=123 {"kind":"Process"} ` + idempotencyKey + ` ` + userText),
+		err: errors.New(`notify failed to passthrough:///10.0.0.9:9090 runtime-a process-id-a https://agent-controller.internal.example resourceVersion=123 {"kind":"Process"} ` + idempotencyKey + ` ` + userText),
 	}
 	router := newSessionEventHTTPRouter(service)
 	request := httptest.NewRequest(
@@ -617,7 +617,7 @@ func TestSessionEventIngressDispatchFailureUsesSafeStandardErrorEnvelope(t *test
 		"passthrough:///",
 		"runtime-a",
 		"process-id-a",
-		"bridge.internal.example",
+		"agent-controller.internal.example",
 		"resourceVersion",
 		`"kind":"Process"`,
 	} {
@@ -705,7 +705,7 @@ func assertPublicSessionEventResponse(t *testing.T, body string, want []publicSe
 		}
 		//nolint:gosec // G602: index bound is asserted on the line above; gosec cannot follow it.
 		wantEvent := want[index]
-		for _, forbidden := range []string{"sequence", "source", "created_at", "runtime_input_id", "queue_job_id", "partition_key", "dedupe_key", "payload", "session_id", "thread_id"} {
+		for _, forbidden := range []string{"sequence", "source", "created_at", "runtime_input_id", "payload", "session_id", "thread_id"} {
 			if _, ok := event[forbidden]; ok {
 				t.Fatalf("event %d has internal field %q: %s", index, forbidden, body)
 			}

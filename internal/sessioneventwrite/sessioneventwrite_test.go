@@ -90,7 +90,7 @@ func requireSQLState(t *testing.T, name string, err error, code string) {
 }
 
 func TestPostgreSQLInitialEventInsertsOneEventAndChangeUnderServingRoles(t *testing.T) {
-	for _, workload := range []string{"api", "bridge", "job_runner"} {
+	for _, workload := range []string{"entry", "agent-controller"} {
 		t.Run(workload, func(t *testing.T) {
 			ctx := context.Background()
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
@@ -138,7 +138,7 @@ func TestPostgreSQLInitialEventInsertsOneEventAndChangeUnderServingRoles(t *test
 }
 
 func TestPostgreSQLProcessedRevisionKeepsInsertPosition(t *testing.T) {
-	for _, workload := range []string{"bridge", "job_runner"} {
+	for _, workload := range []string{"agent-controller"} {
 		t.Run(workload, func(t *testing.T) {
 			ctx := context.Background()
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
@@ -228,7 +228,7 @@ func TestPostgreSQLProcessedRevisionKeepsInsertPosition(t *testing.T) {
 }
 
 func TestPostgreSQLInitialEventRefusesAPublicPayloadKeyItsEventDoesNotServe(t *testing.T) {
-	for _, workload := range []string{"api", "bridge", "job_runner"} {
+	for _, workload := range []string{"entry", "agent-controller"} {
 		t.Run(workload, func(t *testing.T) {
 			ctx := context.Background()
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)

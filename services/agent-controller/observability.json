@@ -37,60 +37,6 @@
         "operation": "string"
       }
     },
-    "delivery.notification_listener.disconnected": {
-      "level": "WARN",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "consumer.class": "string",
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "event.kind": "string",
-        "operation": "string",
-        "retryable": "boolean",
-        "terminal": "boolean"
-      },
-      "errors": {
-        "notification_listener_authentication": {
-          "class": "delivery_notification_listener_error",
-          "message_safe": "delivery notification listener disconnected",
-          "cause": true
-        },
-        "notification_listener_endpoint_transport": {
-          "class": "delivery_notification_listener_error",
-          "message_safe": "delivery notification listener disconnected",
-          "cause": true
-        },
-        "notification_listener_permission": {
-          "class": "delivery_notification_listener_error",
-          "message_safe": "delivery notification listener disconnected",
-          "cause": true
-        },
-        "notification_listener_timeout": {
-          "class": "delivery_notification_listener_error",
-          "message_safe": "delivery notification listener disconnected",
-          "cause": true
-        },
-        "notification_listener_unknown": {
-          "class": "delivery_notification_listener_error",
-          "message_safe": "delivery notification listener disconnected",
-          "cause": true
-        }
-      }
-    },
-    "delivery.notification_listener.recovered": {
-      "level": "INFO",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "consumer.class": "string",
-        "operation": "string",
-        "outcome": "string",
-        "recovery.event": "string"
-      }
-    },
     "delivery.refused_for_good": {
       "level": "ERROR",
       "log_type": "app",
@@ -265,6 +211,60 @@
         "operation": "string",
         "request.id": "string",
         "workspace.id": "string"
+      }
+    },
+    "notification_listener.disconnected": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "consumer.class": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "retryable": "boolean",
+        "terminal": "boolean"
+      },
+      "errors": {
+        "notification_listener_authentication": {
+          "class": "delivery_notification_listener_error",
+          "message_safe": "delivery notification listener disconnected",
+          "cause": true
+        },
+        "notification_listener_endpoint_transport": {
+          "class": "delivery_notification_listener_error",
+          "message_safe": "delivery notification listener disconnected",
+          "cause": true
+        },
+        "notification_listener_permission": {
+          "class": "delivery_notification_listener_error",
+          "message_safe": "delivery notification listener disconnected",
+          "cause": true
+        },
+        "notification_listener_timeout": {
+          "class": "delivery_notification_listener_error",
+          "message_safe": "delivery notification listener disconnected",
+          "cause": true
+        },
+        "notification_listener_unknown": {
+          "class": "delivery_notification_listener_error",
+          "message_safe": "delivery notification listener disconnected",
+          "cause": true
+        }
+      }
+    },
+    "notification_listener.recovered": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "consumer.class": "string",
+        "operation": "string",
+        "outcome": "string",
+        "recovery.event": "string"
       }
     },
     "runtime.binding.release_rejected": {
@@ -667,27 +667,27 @@
       },
       "errors": {
         "notification_listener_authentication": {
-          "class": "bridge_execution_result_listener_error",
+          "class": "agent_controller_execution_result_listener_error",
           "message_safe": "tool execution result listener disconnected",
           "cause": true
         },
         "notification_listener_endpoint_transport": {
-          "class": "bridge_execution_result_listener_error",
+          "class": "agent_controller_execution_result_listener_error",
           "message_safe": "tool execution result listener disconnected",
           "cause": true
         },
         "notification_listener_permission": {
-          "class": "bridge_execution_result_listener_error",
+          "class": "agent_controller_execution_result_listener_error",
           "message_safe": "tool execution result listener disconnected",
           "cause": true
         },
         "notification_listener_timeout": {
-          "class": "bridge_execution_result_listener_error",
+          "class": "agent_controller_execution_result_listener_error",
           "message_safe": "tool execution result listener disconnected",
           "cause": true
         },
         "notification_listener_unknown": {
-          "class": "bridge_execution_result_listener_error",
+          "class": "agent_controller_execution_result_listener_error",
           "message_safe": "tool execution result listener disconnected",
           "cause": true
         }
@@ -707,7 +707,7 @@
       },
       "errors": {
         "operation_failed": {
-          "class": "bridge_execution_result_listener_error",
+          "class": "agent_controller_execution_result_listener_error",
           "message_safe": "tool execution result listener stopped",
           "cause": true
         }

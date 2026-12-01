@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 
-use crate::bridge_policy::EncodedBytes;
+use crate::agent_controller_policy::EncodedBytes;
 use crate::ids::{EventId, RuntimeInputId};
 use crate::machine_table::MachineChange;
 use crate::thread::measure::{CommandFit, LoadScope, fit_under_load, message_drafts};
@@ -61,7 +61,7 @@ enum Selection {
 
 impl ThreadInputs {
     pub fn from_load(
-        response: &bridge::LoadContextResponse,
+        response: &agent_controller::LoadContextResponse,
         scope: &LoadScope<'_>,
         delivery: EncodedBytes,
     ) -> ThreadInputs {
@@ -207,7 +207,7 @@ fn notice_kind(input_kind: &str) -> Option<NoticeKind> {
     }
 }
 
-fn committed_inputs(entries: &[bridge::LoadedEntry]) -> BTreeSet<RuntimeInputId> {
+fn committed_inputs(entries: &[agent_controller::LoadedEntry]) -> BTreeSet<RuntimeInputId> {
     let mut committed = BTreeSet::new();
     for entry in entries {
         if let Some(key) = &entry.input_key {

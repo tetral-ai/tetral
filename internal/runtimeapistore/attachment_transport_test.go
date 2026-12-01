@@ -52,7 +52,7 @@ func TestRuntimeAPIAttachmentResolveTransportCarriesContractSizedPayloads(t *tes
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 
-	connection, err := grpc.NewClient("passthrough:///bridge-attachment-test",
+	connection, err := grpc.NewClient("passthrough:///agent-controller-attachment-test",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
 		grpc.WithDefaultCallOptions(
@@ -94,7 +94,7 @@ func TestRuntimeAPIMCPCommitTransportCarriesMaximumBoundedEnvelope(t *testing.T)
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 
-	connection, err := grpc.NewClient("passthrough:///bridge-mcp-commit-test",
+	connection, err := grpc.NewClient("passthrough:///agent-controller-mcp-commit-test",
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return listener.Dial() }),
 		grpc.WithDefaultCallOptions(

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 
 use crate::failures::RuntimeFailure;
 
@@ -11,7 +11,7 @@ enum Place {
 }
 
 pub struct LoadAssembly {
-    response: bridge::LoadContextResponse,
+    response: agent_controller::LoadContextResponse,
     entries: BTreeMap<(Place, i64), usize>,
     inputs: BTreeMap<String, usize>,
     whole: BTreeSet<String>,
@@ -20,7 +20,7 @@ pub struct LoadAssembly {
 
 impl LoadAssembly {
     pub fn start(
-        mut response: bridge::LoadContextResponse,
+        mut response: agent_controller::LoadContextResponse,
     ) -> Result<LoadAssembly, RuntimeFailure> {
         let continuation = std::mem::take(&mut response.continuation);
         let mut entries = BTreeMap::new();
@@ -36,7 +36,7 @@ impl LoadAssembly {
                 if part_bytes(&entry.parts_json) > entry.content_bytes
                     || entries.insert((place, entry.sequence), index).is_some()
                 {
-                    return Err(RuntimeFailure::MalformedBridgeAnswer);
+                    return Err(RuntimeFailure::MalformedAgentControllerAnswer);
                 }
             }
         }
@@ -53,7 +53,7 @@ impl LoadAssembly {
                     .insert(input.runtime_input_id.clone(), index)
                     .is_some()
             {
-                return Err(RuntimeFailure::MalformedBridgeAnswer);
+                return Err(RuntimeFailure::MalformedAgentControllerAnswer);
             }
         }
         Ok(LoadAssembly {
@@ -69,9 +69,12 @@ impl LoadAssembly {
         (!self.continuation.is_empty()).then_some(self.continuation.as_str())
     }
 
-    pub fn apply(&mut self, page: bridge::InputContentPage) -> Result<(), RuntimeFailure> {
+    pub fn apply(
+        &mut self,
+        page: agent_controller::InputContentPage,
+    ) -> Result<(), RuntimeFailure> {
         if self.continuation.is_empty() || page.receipt.is_some() {
-            return Err(RuntimeFailure::MalformedBridgeAnswer);
+            return Err(RuntimeFailure::MalformedAgentControllerAnswer);
         }
         for content in page.entries {
             let place = if content.fork_copy {
@@ -82,7 +85,7 @@ impl LoadAssembly {
             let index = *self
                 .entries
                 .get(&(place, content.sequence))
-                .ok_or(RuntimeFailure::MalformedBridgeAnswer)?;
+                .ok_or(RuntimeFailure::MalformedAgentControllerAnswer)?;
             let entry = match place {
                 Place::ForkCopy => self
                     .response
@@ -91,25 +94,25 @@ impl LoadAssembly {
                     .and_then(|copy| copy.entries.get_mut(index)),
                 Place::Own => self.response.entries.get_mut(index),
             }
-            .ok_or(RuntimeFailure::MalformedBridgeAnswer)?;
+            .ok_or(RuntimeFailure::MalformedAgentControllerAnswer)?;
             if content.first_part_index != entry.parts_json.len() as i64 {
-                return Err(RuntimeFailure::MalformedBridgeAnswer);
+                return Err(RuntimeFailure::MalformedAgentControllerAnswer);
             }
             entry.parts_json.extend(content.parts_json);
             if part_bytes(&entry.parts_json) > entry.content_bytes {
-                return Err(RuntimeFailure::MalformedBridgeAnswer);
+                return Err(RuntimeFailure::MalformedAgentControllerAnswer);
             }
         }
         for content in page.contents {
             let index = *self
                 .inputs
                 .get(&content.runtime_input_id)
-                .ok_or(RuntimeFailure::MalformedBridgeAnswer)?;
+                .ok_or(RuntimeFailure::MalformedAgentControllerAnswer)?;
             let input = self
                 .response
                 .inputs
                 .get_mut(index)
-                .ok_or(RuntimeFailure::MalformedBridgeAnswer)?;
+                .ok_or(RuntimeFailure::MalformedAgentControllerAnswer)?;
             let held = input.content_json.get_or_insert_with(String::new);
             let given_whole = self.whole.contains(&content.runtime_input_id);
             match content.content_offset {
@@ -123,19 +126,19 @@ impl LoadAssembly {
                 Some(offset) if !given_whole && offset == held.len() as i64 => {
                     held.push_str(&content.content_json)
                 }
-                None | Some(_) => return Err(RuntimeFailure::MalformedBridgeAnswer),
+                None | Some(_) => return Err(RuntimeFailure::MalformedAgentControllerAnswer),
             }
             if held.len() as i64 > input.content_bytes {
-                return Err(RuntimeFailure::MalformedBridgeAnswer);
+                return Err(RuntimeFailure::MalformedAgentControllerAnswer);
             }
         }
         self.continuation = page.continuation;
         Ok(())
     }
 
-    pub fn finish(self) -> Result<bridge::LoadContextResponse, RuntimeFailure> {
+    pub fn finish(self) -> Result<agent_controller::LoadContextResponse, RuntimeFailure> {
         if !self.continuation.is_empty() {
-            return Err(RuntimeFailure::MalformedBridgeAnswer);
+            return Err(RuntimeFailure::MalformedAgentControllerAnswer);
         }
         let fork_entries = self
             .response
@@ -150,7 +153,7 @@ impl LoadAssembly {
             input.content_json.as_deref().map_or(0, str::len) as i64 == input.content_bytes
         });
         if !entries_whole || !inputs_whole {
-            return Err(RuntimeFailure::MalformedBridgeAnswer);
+            return Err(RuntimeFailure::MalformedAgentControllerAnswer);
         }
         Ok(self.response)
     }

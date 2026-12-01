@@ -7,11 +7,11 @@ use tetral_runtime_kernel::{
     DEFAULT_QUEUE_BOUND, Defect, Instant, Mark, QueueReceiver, QueueSender, Scope, SendEnd,
     SharedWork, Spawner, StopSignal, Stopped, Task, TaskFailure, bounded_queue, race, sleep,
 };
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::read_input_content_response;
 
-use crate::bridge_methods::{LoadContext, ReadInputContent};
-use crate::bridge_policy::EncodedBytes;
+use crate::agent_controller_methods::{LoadContext, ReadInputContent};
+use crate::agent_controller_policy::EncodedBytes;
 use crate::failures::RuntimeFailure;
 use crate::grpc_code::GrpcCode;
 use crate::ids::{
@@ -22,7 +22,7 @@ use crate::ids::{
 use crate::machine_table::{
     MachineMessage, MachineRow, apply_machine_message, parse_machine_table,
 };
-use crate::ports::BridgeCalls;
+use crate::ports::AgentControllerCalls;
 use crate::session_config::{ConfigParseFailure, SessionConfig, parse_session_config};
 use crate::thread::StoredThread;
 use crate::thread::inputs::{Acceptance, NoticeKind, QueuedNotice};
@@ -214,7 +214,7 @@ enum SessionCommand {
     },
     ThreadContext(QueueSender<ThreadContext>),
     Thread {
-        scope: bridge::RuntimeScope,
+        scope: agent_controller::RuntimeScope,
         reply: QueueSender<ThreadSlotAnswer>,
     },
     ThreadLoaded {
@@ -328,7 +328,7 @@ enum RegistryMessage {
     Ready {
         key: SessionKey,
         fence: BindingFence,
-        load: bridge::LoadContextRequest,
+        load: agent_controller::LoadContextRequest,
         reply: QueueSender<ReadyReply>,
     },
     Admit {
@@ -408,7 +408,7 @@ impl SessionHandle {
 
     pub async fn thread(
         &self,
-        scope: bridge::RuntimeScope,
+        scope: agent_controller::RuntimeScope,
         signal: &StopSignal,
     ) -> Result<ThreadReadiness, SessionGone> {
         match self
@@ -473,7 +473,7 @@ impl SessionHandle {
 }
 
 impl SessionRegistry {
-    pub fn start<B: BridgeCalls>(
+    pub fn start<B: AgentControllerCalls>(
         root: &Spawner,
         calls: B,
         metrics: &tetral_observability::Metrics,
@@ -494,7 +494,7 @@ impl SessionRegistry {
         &self,
         key: SessionKey,
         fence: BindingFence,
-        load: bridge::LoadContextRequest,
+        load: agent_controller::LoadContextRequest,
         signal: &StopSignal,
     ) -> Result<SessionHandle, ReadinessFailure> {
         match self
@@ -590,7 +590,7 @@ struct Registry<B> {
     completions: BTreeMap<SessionKey, Vec<FlightKey>>,
 }
 
-impl<B: BridgeCalls> Registry<B> {
+impl<B: AgentControllerCalls> Registry<B> {
     fn new(
         root: &Spawner,
         calls: B,
@@ -812,7 +812,7 @@ impl<B: BridgeCalls> Registry<B> {
         &mut self,
         key: SessionKey,
         fence: BindingFence,
-        load: bridge::LoadContextRequest,
+        load: agent_controller::LoadContextRequest,
         reply: QueueSender<ReadyReply>,
         signal: &StopSignal,
     ) {
@@ -834,7 +834,7 @@ impl<B: BridgeCalls> Registry<B> {
         &mut self,
         key: SessionKey,
         fence: BindingFence,
-        load: bridge::LoadContextRequest,
+        load: agent_controller::LoadContextRequest,
         reply: QueueSender<ReadyReply>,
     ) {
         self.next_residency += 1;
@@ -1115,7 +1115,8 @@ impl<B: BridgeCalls> Registry<B> {
                 waiters: Vec::new(),
             },
         );
-        let failure = ReadinessFailure::Failed(RuntimeFailure::BridgeCall(GrpcCode::Cancelled));
+        let failure =
+            ReadinessFailure::Failed(RuntimeFailure::AgentControllerCall(GrpcCode::Cancelled));
         for waiter in waiters {
             answer(&waiter, Err(failure.clone()), signal).await;
         }
@@ -1263,10 +1264,10 @@ async fn watch_session(
     }
 }
 
-async fn load_session<B: BridgeCalls>(
+async fn load_session<B: AgentControllerCalls>(
     calls: B,
     key: SessionKey,
-    load: bridge::LoadContextRequest,
+    load: agent_controller::LoadContextRequest,
     session: Spawner,
     settings: RegistrySettings,
 ) -> Result<LoadedSession, ReadinessFailure> {
@@ -1283,12 +1284,12 @@ async fn load_session<B: BridgeCalls>(
     }
 }
 
-fn install<B: BridgeCalls>(
+fn install<B: AgentControllerCalls>(
     calls: B,
     session: &Spawner,
     key: &SessionKey,
     thread: Option<SessionThreadId>,
-    response: bridge::LoadContextResponse,
+    response: agent_controller::LoadContextResponse,
     settings: RegistrySettings,
 ) -> Result<LoadedSession, RuntimeFailure> {
     let config = parse_session_config(&response.runtime_config_json).map_err(|failure| {
@@ -1296,10 +1297,10 @@ fn install<B: BridgeCalls>(
         RuntimeFailure::ConfigInvalid(failure)
     })?;
     let machine_table = parse_machine_table(&response.machine_table_json)
-        .map_err(|_| RuntimeFailure::MalformedBridgeAnswer)?;
+        .map_err(|_| RuntimeFailure::MalformedAgentControllerAnswer)?;
     let budgets = response
         .retry_budgets
-        .ok_or(RuntimeFailure::MalformedBridgeAnswer)?;
+        .ok_or(RuntimeFailure::MalformedAgentControllerAnswer)?;
     let retry_budgets = RetryBudgets {
         provider_reschedule: RescheduleBudget(budgets.provider_reschedule),
         compaction_reschedule: RescheduleBudget(budgets.compaction_reschedule),
@@ -1353,14 +1354,14 @@ struct Session<B> {
     commands: QueueSender<SessionCommand>,
     settings: RegistrySettings,
     held: Held,
-    first_load: Option<(SessionThreadId, bridge::LoadContextResponse)>,
+    first_load: Option<(SessionThreadId, agent_controller::LoadContextResponse)>,
     threads: BTreeMap<SessionThreadId, ThreadSlot>,
     next_attempt: u64,
     machine_messages: BTreeMap<RuntimeInputId, String>,
     deleted: Mark,
 }
 
-impl<B: BridgeCalls> Session<B> {
+impl<B: AgentControllerCalls> Session<B> {
     async fn run(mut self, mut commands: QueueReceiver<SessionCommand>) {
         let signal = self.spawner.signal();
         while let Ok(Some(command)) = commands.receive(&signal).await {
@@ -1433,7 +1434,7 @@ impl<B: BridgeCalls> Session<B> {
         }
     }
 
-    fn thread_slot(&mut self, scope: bridge::RuntimeScope) -> ThreadSlotAnswer {
+    fn thread_slot(&mut self, scope: agent_controller::RuntimeScope) -> ThreadSlotAnswer {
         let thread = SessionThreadId(scope.session_thread_id.clone());
         match self.threads.get(&thread).map(|slot| &slot.state) {
             Some(ThreadSlotState::Resident(handle)) => {
@@ -1645,13 +1646,13 @@ async fn reopen(closed: &[&ThreadHandle], signal: &StopSignal) {
 }
 
 struct ThreadStart {
-    scope: bridge::RuntimeScope,
-    first: Option<bridge::LoadContextResponse>,
+    scope: agent_controller::RuntimeScope,
+    first: Option<agent_controller::LoadContextResponse>,
     config: Arc<SessionConfig>,
     delivery: EncodedBytes,
 }
 
-async fn load_thread<B: BridgeCalls>(
+async fn load_thread<B: AgentControllerCalls>(
     calls: B,
     start: ThreadStart,
     thread: Spawner,
@@ -1668,30 +1669,34 @@ async fn load_thread<B: BridgeCalls>(
     let response = match first {
         Some(response) => response,
         None => {
-            let request = bridge::LoadContextRequest {
+            let request = agent_controller::LoadContextRequest {
                 scope: Some(scope.clone()),
-                ..bridge::LoadContextRequest::default()
+                ..agent_controller::LoadContextRequest::default()
             };
             race(&signal, calls.call::<LoadContext>(request, None))
                 .await
-                .unwrap_or(Err(RuntimeFailure::BridgeCall(GrpcCode::Cancelled)))?
+                .unwrap_or(Err(RuntimeFailure::AgentControllerCall(
+                    GrpcCode::Cancelled,
+                )))?
         }
     };
     let mut load = LoadAssembly::start(response)?;
     while let Some(continuation) = load.continuation() {
-        let request = bridge::ReadInputContentRequest {
+        let request = agent_controller::ReadInputContentRequest {
             scope: Some(scope.clone()),
             continuation: continuation.to_owned(),
         };
         let page = race(&signal, calls.call::<ReadInputContent>(request, None))
             .await
-            .unwrap_or(Err(RuntimeFailure::BridgeCall(GrpcCode::Cancelled)))?;
+            .unwrap_or(Err(RuntimeFailure::AgentControllerCall(
+                GrpcCode::Cancelled,
+            )))?;
         match page.outcome {
             Some(read_input_content_response::Outcome::Page(page)) => load.apply(page)?,
             Some(read_input_content_response::Outcome::Stale(_)) => {
                 return Err(RuntimeFailure::CustodyLost);
             }
-            None => return Err(RuntimeFailure::MalformedBridgeAnswer),
+            None => return Err(RuntimeFailure::MalformedAgentControllerAnswer),
         }
     }
     let ids = ScopeIds::of(&scope);
@@ -1739,7 +1744,7 @@ struct ScopeIds {
 }
 
 impl ScopeIds {
-    fn of(scope: &bridge::RuntimeScope) -> ScopeIds {
+    fn of(scope: &agent_controller::RuntimeScope) -> ScopeIds {
         let binding = scope.binding.clone().unwrap_or_default();
         ScopeIds {
             workspace: WorkspaceId(scope.workspace_id.clone()),
@@ -1775,7 +1780,7 @@ async fn watch_thread_load(
     let failure = match load.wait(&signal).await {
         Ok(Ok(Ok(_))) | Err(Stopped) => return,
         Ok(Ok(Err(failure))) => failure,
-        Ok(Err(_)) => RuntimeFailure::MalformedBridgeAnswer,
+        Ok(Err(_)) => RuntimeFailure::MalformedAgentControllerAnswer,
     };
     let loaded = SessionCommand::ThreadLoaded {
         thread,

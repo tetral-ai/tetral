@@ -1,6 +1,6 @@
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 
-use crate::bridge_policy::EncodedBytes;
+use crate::agent_controller_policy::EncodedBytes;
 use crate::failures::RuntimeFailure;
 use crate::thread::inputs::ThreadInputs;
 use crate::thread::measure::LoadScope;
@@ -14,21 +14,21 @@ const COMPACTION_KIND: &str = "compaction";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoredThread {
-    pub thread: bridge::LoadedThread,
-    pub history: Vec<bridge::LoadedEntry>,
-    pub fork_copy: Option<bridge::LoadedForkCopy>,
-    pub open_requests: Vec<bridge::LoadedModelRequest>,
-    pub latest_ended_request: Option<bridge::LoadedModelRequest>,
-    pub estimate_base: Option<bridge::LoadedModelRequest>,
-    pub waiting_calls: Vec<bridge::LoadedToolCall>,
-    pub machine_calls: Vec<bridge::LoadedMachineCall>,
-    pub prompt: Option<bridge::LoadedThreadPrompt>,
+    pub thread: agent_controller::LoadedThread,
+    pub history: Vec<agent_controller::LoadedEntry>,
+    pub fork_copy: Option<agent_controller::LoadedForkCopy>,
+    pub open_requests: Vec<agent_controller::LoadedModelRequest>,
+    pub latest_ended_request: Option<agent_controller::LoadedModelRequest>,
+    pub estimate_base: Option<agent_controller::LoadedModelRequest>,
+    pub waiting_calls: Vec<agent_controller::LoadedToolCall>,
+    pub machine_calls: Vec<agent_controller::LoadedMachineCall>,
+    pub prompt: Option<agent_controller::LoadedThreadPrompt>,
     pub inputs: ThreadInputs,
 }
 
 impl StoredThread {
     pub fn decode(
-        response: bridge::LoadContextResponse,
+        response: agent_controller::LoadContextResponse,
         scope: &LoadScope<'_>,
         delivery: EncodedBytes,
     ) -> Result<StoredThread, RuntimeFailure> {
@@ -36,7 +36,7 @@ impl StoredThread {
             .thread
             .clone()
             .filter(|thread| thread.session_thread_id == scope.thread.0)
-            .ok_or(RuntimeFailure::MalformedBridgeAnswer)?;
+            .ok_or(RuntimeFailure::MalformedAgentControllerAnswer)?;
         let inputs = ThreadInputs::from_load(&response, scope, delivery);
         let compaction = response
             .entries
@@ -71,7 +71,9 @@ impl StoredThread {
     }
 }
 
-fn without_provider_usage(mut request: bridge::LoadedModelRequest) -> bridge::LoadedModelRequest {
+fn without_provider_usage(
+    mut request: agent_controller::LoadedModelRequest,
+) -> agent_controller::LoadedModelRequest {
     if let Some(usage) = request.usage.as_mut() {
         usage.provider_usage_json = None;
     }

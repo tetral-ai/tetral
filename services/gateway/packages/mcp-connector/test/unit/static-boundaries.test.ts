@@ -12,7 +12,7 @@ import {
   MCP_REFRESH_HTTP_TIMEOUT_MS,
 } from "../../src/phase-budgets.js";
 import { MCP_CALL_TIMEOUT_SECONDS } from "../../src/client.js";
-import { MCP_COMMIT_RPC_TIMEOUT_MS, bridgeMcpCommitGrpcChannelOptions } from "../../src/bridge-client.js";
+import { MCP_COMMIT_RPC_TIMEOUT_MS, agentControllerMcpCommitGrpcChannelOptions } from "../../src/agent-controller-client.js";
 import {
   McpGrpcKeepaliveTimeMs,
   McpGrpcKeepaliveTimeoutMs,
@@ -59,7 +59,7 @@ describe("mcp-connector static boundaries", () => {
       "grpc.keepalive_time_ms": McpGrpcKeepaliveTimeMs,
       "grpc.keepalive_timeout_ms": McpGrpcKeepaliveTimeoutMs,
     });
-    expect(bridgeMcpCommitGrpcChannelOptions()).toMatchObject(mcpGrpcClientKeepaliveOptions());
+    expect(agentControllerMcpCommitGrpcChannelOptions()).toMatchObject(mcpGrpcClientKeepaliveOptions());
   });
 
   test("pins every individual claim-to-commit phase budget", () => {

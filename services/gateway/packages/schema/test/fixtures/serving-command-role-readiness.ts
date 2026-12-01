@@ -17,7 +17,7 @@ Object.assign(process.env, {
 	TETRAL_SERVICE_VERSION: "fixture",
 	TETRAL_ROLE_TOKEN: testRoleKeys.token("provider-gateway"),
 	TETRAL_ROLE_PUBLIC_KEY: testRoleKeys.publicKey,
-	TETRAL_AGENT_CONTROLLER_GRPC_ADDR: "bridge:9090",
+	TETRAL_AGENT_CONTROLLER_GRPC_ADDR: "agent-controller:9090",
 	TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: "x".repeat(32),
 	TETRAL_DATABASE_URL: databaseURL,
 	ENGINE_VAULT_KEY: "01".repeat(32),
@@ -79,7 +79,7 @@ function providerConfig(url: string): ProviderGatewayConfig {
 		drainTimeoutMs: 30000,cancelJoinTimeoutMs:5000,
 		databasePool: { max: 2, idleTimeout: 1, maxLifetime: 10, connectionTimeout: 2, statementTimeoutMs: 5_000 },
 		vaultKeyHex: "01".repeat(32),
-		bridgeApiGrpcAddress: "bridge:9090",
+		agentControllerGrpcAddress: "agent-controller:9090",
 		maxConcurrentTurns: 1,
 	};
 }

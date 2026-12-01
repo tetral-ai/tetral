@@ -10,7 +10,6 @@ import (
 const (
 	MaxInboundGRPCMessageBytes    = 64 * 1024
 	MaxOutboundGRPCMessageBytes   = 64 * 1024
-	MaxQueueLeaseGRPCMessageBytes = 4 * 1024 * 1024
 	MaxTaskResultGRPCMessageBytes = 4 * 1024 * 1024
 )
 

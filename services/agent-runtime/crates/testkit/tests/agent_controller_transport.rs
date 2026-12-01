@@ -1,27 +1,30 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use tetral_runtime_core::bridge_methods::{LoadContext, ReadAgentMail};
+use tetral_runtime_core::agent_controller_methods::{LoadContext, ReadAgentMail};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ports::{BridgeCalls, GatewayClient};
+use tetral_runtime_core::ports::{AgentControllerCalls, GatewayClient};
 use tetral_runtime_kernel::{Scope, Stopped, TaskFailure, race};
-use tetral_runtime_ports::bridge_calls::GrpcBridgeCalls;
+use tetral_runtime_ports::agent_controller_calls::GrpcAgentControllerCalls;
 use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
 use tetral_runtime_ports::transport::internal_channel;
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
-use tetral_runtime_server::config::{bridge_method_policies, parse_config};
+use tetral_runtime_server::config::{agent_controller_method_policies, parse_config};
 use tetral_runtime_testkit::held_server::HeldGrpcServer;
 use tetral_runtime_testkit::role_keys::shared_keys;
 use tetral_runtime_testkit::runtime_harness::runtime_settings;
 use tetral_runtime_testkit::{TestClock, run};
 
-fn environment(bridge_address: &str, overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
+fn environment(
+    agent_controller_address: &str,
+    overrides: &[(&str, &str)],
+) -> BTreeMap<String, String> {
     let mut values = runtime_settings(overrides);
     values.insert(
         "TETRAL_AGENT_CONTROLLER_GRPC_ADDR".to_owned(),
-        bridge_address.to_owned(),
+        agent_controller_address.to_owned(),
     );
     values
 }
@@ -51,13 +54,13 @@ fn a_held_load_context_carries_its_overridden_deadline_fails_the_caller_and_is_c
             &[("TETRAL_AGENT_CONTROLLER_LOAD_CONTEXT_TIMEOUT_MS", "50")],
         ))
         .unwrap();
-        let calls = GrpcBridgeCalls::new(
-            internal_channel(&config.bridge_address).unwrap(),
-            config.bridge_policies,
+        let calls = GrpcAgentControllerCalls::new(
+            internal_channel(&config.agent_controller_address).unwrap(),
+            config.agent_controller_policies,
             shared_keys().runtime_tokens(),
         );
         let (answer, held) = tokio::join!(
-            calls.call::<LoadContext>(bridge::LoadContextRequest::default(), None),
+            calls.call::<LoadContext>(agent_controller::LoadContextRequest::default(), None),
             server.next()
         );
         let carried = grpc_timeout(held.grpc_timeout.as_deref().unwrap());
@@ -72,7 +75,9 @@ fn a_held_load_context_carries_its_overridden_deadline_fails_the_caller_and_is_c
             (
                 "/tetral.agent_controller.v1.AgentControllerService/LoadContext",
                 true,
-                Err(RuntimeFailure::BridgeCall(GrpcCode::DeadlineExceeded))
+                Err(RuntimeFailure::AgentControllerCall(
+                    GrpcCode::DeadlineExceeded
+                ))
             )
         );
     });
@@ -87,13 +92,13 @@ fn open_calls_end_with_their_session_scope(
     end: End,
 ) -> (Result<(), TaskFailure>, Result<(), TaskFailure>) {
     run(TestClock::Real, async {
-        let mut bridge_server = HeldGrpcServer::start().await;
+        let mut agent_controller_server = HeldGrpcServer::start().await;
         let mut gateway_server = HeldGrpcServer::start().await;
-        let beyond_the_test = bridge_method_policies()
+        let beyond_the_test = agent_controller_method_policies()
             .with_override("ReadAgentMail", Duration::from_secs(3600))
             .unwrap();
-        let calls = GrpcBridgeCalls::new(
-            internal_channel(&bridge_server.address.to_string()).unwrap(),
+        let calls = GrpcAgentControllerCalls::new(
+            internal_channel(&agent_controller_server.address.to_string()).unwrap(),
             beyond_the_test,
             shared_keys().runtime_tokens(),
         );
@@ -102,12 +107,13 @@ fn open_calls_end_with_their_session_scope(
             shared_keys().runtime_tokens(),
         );
         let session = Scope::root();
-        let bridge_signal = session.signal();
+        let agent_controller_signal = session.signal();
         let gateway_signal = session.signal();
-        let bridge_task = session.spawn(async move {
+        let agent_controller_task = session.spawn(async move {
             let ended = race(
-                &bridge_signal,
-                calls.call::<ReadAgentMail>(bridge::ReadAgentMailRequest::default(), None),
+                &agent_controller_signal,
+                calls
+                    .call::<ReadAgentMail>(agent_controller::ReadAgentMailRequest::default(), None),
             )
             .await;
             assert!(matches!(ended, Err(Stopped)));
@@ -120,20 +126,23 @@ fn open_calls_end_with_their_session_scope(
             .await;
             assert!(matches!(ended, Err(Stopped)));
         });
-        let bridge_call = bridge_server.next().await;
+        let agent_controller_call = agent_controller_server.next().await;
         let gateway_call = gateway_server.next().await;
         match end {
             End::Close => session.close().await,
             End::Drop => drop(session),
         }
-        bridge_call.cancelled().await;
+        agent_controller_call.cancelled().await;
         gateway_call.cancelled().await;
-        (bridge_task.join().await, gateway_task.join().await)
+        (
+            agent_controller_task.join().await,
+            gateway_task.join().await,
+        )
     })
 }
 
 #[test]
-fn the_close_of_a_session_scope_cancels_its_open_bridge_call_and_gateway_stream() {
+fn the_close_of_a_session_scope_cancels_its_open_agent_controller_call_and_gateway_stream() {
     assert_eq!(
         open_calls_end_with_their_session_scope(End::Close),
         (Ok(()), Ok(()))
@@ -141,7 +150,7 @@ fn the_close_of_a_session_scope_cancels_its_open_bridge_call_and_gateway_stream(
 }
 
 #[test]
-fn the_drop_of_a_session_scope_cancels_its_open_bridge_call_and_gateway_stream() {
+fn the_drop_of_a_session_scope_cancels_its_open_agent_controller_call_and_gateway_stream() {
     assert_eq!(
         open_calls_end_with_their_session_scope(End::Drop),
         (Err(TaskFailure::Aborted), Err(TaskFailure::Aborted))

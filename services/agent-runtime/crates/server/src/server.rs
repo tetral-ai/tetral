@@ -2,9 +2,9 @@ use std::fmt::Write as _;
 use std::net::SocketAddr;
 
 use tetral_observability::{Cause, FieldValue, Metrics, write_failure};
-use tetral_runtime_core::bridge_policy::EncodedBytes;
+use tetral_runtime_core::agent_controller_policy::EncodedBytes;
 use tetral_runtime_core::ids::RuntimeProcessId;
-use tetral_runtime_core::ports::{BridgeCalls, TokenPort};
+use tetral_runtime_core::ports::{AgentControllerCalls, TokenPort};
 use tetral_runtime_core::session::{RegistrySettings, SessionCapacity, SessionRegistry};
 use tetral_runtime_kernel::{
     ColdStartFailure, ColdStartPhase, CommandFailure, ProcessPhase, ProcessStart, Scope, race,
@@ -93,7 +93,7 @@ pub async fn start_server<B, T, L>(
     level: L,
 ) -> Result<(), CommandFailure>
 where
-    B: BridgeCalls,
+    B: AgentControllerCalls,
     T: TokenPort + Send + Sync + 'static,
     L: FnOnce(RuntimeConfig, &Metrics) -> Result<ServerLevel<B, T>, StartFailure>,
 {
@@ -114,7 +114,7 @@ async fn run_server<B, T>(
     level: ServerLevel<B, T>,
 ) -> Result<(), CommandFailure>
 where
-    B: BridgeCalls,
+    B: AgentControllerCalls,
     T: TokenPort + Send + Sync + 'static,
 {
     let ServerLevel {

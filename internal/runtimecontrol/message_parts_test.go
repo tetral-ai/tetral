@@ -25,7 +25,7 @@ func requireSQLState(t *testing.T, name string, err error, code string) {
 }
 
 func TestPostgreSQLAssistantPartsAreAppendOnlyForTheServingAccount(t *testing.T) {
-	for _, workload := range []string{"bridge", "job_runner"} {
+	for _, workload := range []string{"agent-controller"} {
 		t.Run(workload, func(t *testing.T) {
 			ctx := context.Background()
 			_, admin := storagetest.NewPostgreSQLDBWithAdmin(t)

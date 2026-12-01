@@ -2,12 +2,13 @@ use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
 
-use tetral_runtime_core::bridge_policy::{
-    BridgeMethodPolicies, EncodedBytes, bridge_method_deadline, bridge_method_timeout_key,
+use tetral_runtime_core::agent_controller_policy::{
+    AgentControllerMethodPolicies, EncodedBytes, agent_controller_method_deadline,
+    agent_controller_method_timeout_key,
 };
 use tetral_runtime_kernel::{Instant, now};
 use tetral_runtime_server::config::{
-    ConfigError, ConfigProblem, bridge_method_policies, parse_config,
+    ConfigError, ConfigProblem, agent_controller_method_policies, parse_config,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -34,19 +35,19 @@ fn environment(overrides: &[(&str, &str)]) -> BTreeMap<String, String> {
 }
 
 fn deadline(
-    policies: &BridgeMethodPolicies,
+    policies: &AgentControllerMethodPolicies,
     method: &str,
     at: Instant,
     remaining: Option<Instant>,
     bytes: Option<u64>,
 ) -> Option<Duration> {
-    bridge_method_deadline(policies, method, at, remaining, bytes.map(EncodedBytes))
+    agent_controller_method_deadline(policies, method, at, remaining, bytes.map(EncodedBytes))
         .map(|end| end - at)
 }
 
 #[test]
 fn a_fixed_method_takes_its_timeout_an_earlier_caller_deadline_and_its_override() {
-    let policies = bridge_method_policies();
+    let policies = agent_controller_method_policies();
     let at = now();
     assert_eq!(
         deadline(&policies, "LoadContext", at, None, None),
@@ -77,7 +78,7 @@ fn a_fixed_method_takes_its_timeout_an_earlier_caller_deadline_and_its_override(
         "50",
     )]))
     .unwrap()
-    .bridge_policies;
+    .agent_controller_policies;
     assert_eq!(
         deadline(&overridden, "LoadContext", at, None, None),
         Some(Duration::from_millis(50))
@@ -86,7 +87,7 @@ fn a_fixed_method_takes_its_timeout_an_earlier_caller_deadline_and_its_override(
 
 #[test]
 fn write_event_adds_its_time_for_each_mib_rounded_up_to_its_largest_deadline() {
-    let policies = bridge_method_policies();
+    let policies = agent_controller_method_policies();
     let at = now();
     let sizes = [
         0,
@@ -110,7 +111,7 @@ fn write_event_adds_its_time_for_each_mib_rounded_up_to_its_largest_deadline() {
 
 #[test]
 fn a_remaining_provider_budget_method_takes_the_caller_deadline_and_without_one_is_a_defect() {
-    let policies = bridge_method_policies();
+    let policies = agent_controller_method_policies();
     let at = now();
     let remaining = at + Duration::from_millis(1_234);
     assert_eq!(
@@ -118,14 +119,14 @@ fn a_remaining_provider_budget_method_takes_the_caller_deadline_and_without_one_
         Some(Duration::from_millis(1_234))
     );
     let without = catch_unwind(AssertUnwindSafe(|| {
-        bridge_method_deadline(&policies, "ResolveAttachment", at, None, None)
+        agent_controller_method_deadline(&policies, "ResolveAttachment", at, None, None)
     }));
     assert!(without.is_err());
 }
 
 #[test]
 fn a_no_deadline_method_takes_the_caller_deadline_or_none() {
-    let policies = bridge_method_policies();
+    let policies = agent_controller_method_policies();
     let at = now();
     let remaining = at + Duration::from_millis(4_321);
     assert_eq!(
@@ -163,9 +164,9 @@ fn an_override_of_a_row_that_takes_none_is_refused_with_its_key() {
 fn the_registration_and_the_report_keep_their_keys() {
     assert_eq!(
         [
-            bridge_method_timeout_key("RegisterRuntimeProcess"),
-            bridge_method_timeout_key("ReportRuntimeProcess"),
-            bridge_method_timeout_key("WriteEvent"),
+            agent_controller_method_timeout_key("RegisterRuntimeProcess"),
+            agent_controller_method_timeout_key("ReportRuntimeProcess"),
+            agent_controller_method_timeout_key("WriteEvent"),
         ],
         [
             "TETRAL_RUNTIME_REGISTER_TIMEOUT_MS".to_owned(),

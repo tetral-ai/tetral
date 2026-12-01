@@ -51,17 +51,17 @@ const MCP_COMMIT_PAYLOAD_REJECTION_RESULT: PendingStoredRunMcpToolResponse = {
   refreshTriggered: false,
 };
 
-export const BridgeMcpCommitGrpcMessageBytes = 10 * 1024 * 1024 + 256 * 1024;
+export const AgentControllerMcpCommitGrpcMessageBytes = 10 * 1024 * 1024 + 256 * 1024;
 
-export function bridgeMcpCommitGrpcChannelOptions(): ChannelOptions {
+export function agentControllerMcpCommitGrpcChannelOptions(): ChannelOptions {
   return {
-    "grpc.max_receive_message_length": BridgeMcpCommitGrpcMessageBytes,
-    "grpc.max_send_message_length": BridgeMcpCommitGrpcMessageBytes,
+    "grpc.max_receive_message_length": AgentControllerMcpCommitGrpcMessageBytes,
+    "grpc.max_send_message_length": AgentControllerMcpCommitGrpcMessageBytes,
     ...mcpGrpcClientKeepaliveOptions(),
   };
 }
 
-export interface BridgeMcpToolResultClient {
+export interface AgentControllerMcpToolResultClient {
   claimMcpToolResult(
     request: ClaimMcpToolResultRequest,
     metadata: Metadata,
@@ -98,18 +98,18 @@ type McpToolRelinquishResult =
   | { readonly type: "duplicate" }
   | { readonly type: "stale" };
 
-class BridgeMcpResultContractError extends Error {
+class AgentControllerMcpResultContractError extends Error {
   constructor(operation: string) {
     super(`${operation} returned an invalid result variant`);
-    this.name = "BridgeMcpResultContractError";
+    this.name = "AgentControllerMcpResultContractError";
   }
 }
 
-export interface BridgeAPIMcpToolResultIdempotencyStoreOptions {
+export interface AgentControllerMcpToolResultIdempotencyStoreOptions {
   readonly logger?: Pick<McpConnectorLogger, "info"> | undefined;
   readonly address: string;
   readonly roleToken: string;
-  readonly client?: BridgeMcpToolResultClient;
+  readonly client?: AgentControllerMcpToolResultClient;
   readonly claimTimeoutMs?: number | undefined;
   readonly commitTimeoutMs?: number | undefined;
   readonly relinquishTimeoutMs?: number | undefined;
@@ -117,9 +117,9 @@ export interface BridgeAPIMcpToolResultIdempotencyStoreOptions {
   readonly sleep?: ((delayMs: number) => Promise<void>) | undefined;
 }
 
-export class BridgeAPIMcpToolResultIdempotencyStore implements McpIdempotencyStore {
+export class AgentControllerMcpToolResultIdempotencyStore implements McpIdempotencyStore {
   readonly #localClaims = new Set<string>();
-  private readonly client: BridgeMcpToolResultClient;
+  private readonly client: AgentControllerMcpToolResultClient;
   private readonly claimTimeoutMs: number;
   private readonly commitTimeoutMs: number;
   private readonly relinquishTimeoutMs: number;
@@ -127,8 +127,8 @@ export class BridgeAPIMcpToolResultIdempotencyStore implements McpIdempotencySto
   private readonly now: () => number;
   private readonly sleep: (delayMs: number) => Promise<void>;
 
-  constructor(private readonly options: BridgeAPIMcpToolResultIdempotencyStoreOptions) {
-    this.client = options.client ?? new AgentControllerServiceClient(options.address, credentials.createInsecure(), { ...bridgeMcpCommitGrpcChannelOptions(), interceptors: [traceparentClientInterceptor] });
+  constructor(private readonly options: AgentControllerMcpToolResultIdempotencyStoreOptions) {
+    this.client = options.client ?? new AgentControllerServiceClient(options.address, credentials.createInsecure(), { ...agentControllerMcpCommitGrpcChannelOptions(), interceptors: [traceparentClientInterceptor] });
     this.claimTimeoutMs = options.claimTimeoutMs ?? MCP_CLAIM_RPC_TIMEOUT_MS;
     this.commitTimeoutMs = options.commitTimeoutMs ?? MCP_COMMIT_RPC_TIMEOUT_MS;
     this.relinquishTimeoutMs =
@@ -138,11 +138,11 @@ export class BridgeAPIMcpToolResultIdempotencyStore implements McpIdempotencySto
   }
 
   beginDrain(deadline: Date): void {
-    drainBridgeCalls(this.client, deadline);
+    drainAgentControllerCalls(this.client, deadline);
   }
   close(): Promise<void> {
     this.stopping = true;
-    return closeBridgeCalls(this.client);
+    return closeAgentControllerCalls(this.client);
   }
   async claim(
     key: IdempotencyKey,
@@ -411,7 +411,7 @@ function mcpCommitFailureDisposition(error: unknown): McpCommitFailureDispositio
 }
 
 function mcpRelinquishTransportRetryable(error: unknown): boolean {
-  if (error instanceof BridgeMcpResultContractError) {
+  if (error instanceof AgentControllerMcpResultContractError) {
     return false;
   }
   const code = (error as Partial<ServiceError>).code;
@@ -419,7 +419,7 @@ function mcpRelinquishTransportRetryable(error: unknown): boolean {
     code === status.INTERNAL || code === status.UNKNOWN;
 }
 
-const bridgeCalls = new WeakMap<
+const agentControllerCalls = new WeakMap<
   object,
   {
     stopping: boolean;
@@ -430,14 +430,14 @@ const bridgeCalls = new WeakMap<
   }
 >();
 function callOwner(client: object) {
-  let owner = bridgeCalls.get(client);
+  let owner = agentControllerCalls.get(client);
   if (owner === undefined) {
     owner = { stopping: false, calls: new Map() };
-    bridgeCalls.set(client, owner);
+    agentControllerCalls.set(client, owner);
   }
   return owner;
 }
-async function trackedBridgeCall<T>(
+async function trackedAgentControllerCall<T>(
   client: object,
   method: string,
   request: unknown,
@@ -445,7 +445,7 @@ async function trackedBridgeCall<T>(
   options: CallOptions,
 ): Promise<T> {
   const owner = callOwner(client);
-  if (owner.stopping) throw new Error("MCP Bridge client closing");
+  if (owner.stopping) throw new Error("MCP Agent Controller client closing");
   if (owner.deadline !== undefined) {
     const configured =
       options.deadline instanceof Date
@@ -495,7 +495,7 @@ async function trackedBridgeCall<T>(
     if (call !== undefined) owner.calls.delete(call);
   }
 }
-function drainBridgeCalls(client: object, deadline: Date): void {
+function drainAgentControllerCalls(client: object, deadline: Date): void {
   const owner = callOwner(client);
   owner.deadline = Math.min(owner.deadline ?? Infinity, deadline.getTime());
   if (owner.timer !== undefined) clearTimeout(owner.timer);
@@ -506,7 +506,7 @@ function drainBridgeCalls(client: object, deadline: Date): void {
     Math.max(0, owner.deadline - Date.now()),
   );
 }
-function closeBridgeCalls(client: object): Promise<void> {
+function closeAgentControllerCalls(client: object): Promise<void> {
   const owner = callOwner(client);
   if (owner.closed !== undefined) return owner.closed;
   owner.stopping = true;
@@ -521,12 +521,12 @@ function closeBridgeCalls(client: object): Promise<void> {
 }
 
 function claimMcpToolResult(
-  client: BridgeMcpToolResultClient,
+  client: AgentControllerMcpToolResultClient,
   request: ClaimMcpToolResultRequest,
   metadata: Metadata,
   options: CallOptions,
 ): Promise<ClaimMcpToolResultResponse> {
-  return trackedBridgeCall<ClaimMcpToolResultResponse>(
+  return trackedAgentControllerCall<ClaimMcpToolResultResponse>(
     client,
     "claimMcpToolResult",
     request,
@@ -536,12 +536,12 @@ function claimMcpToolResult(
 }
 
 function commitMcpToolResult(
-  client: BridgeMcpToolResultClient,
+  client: AgentControllerMcpToolResultClient,
   request: CommitMcpToolResultRequest,
   metadata: Metadata,
   options: CallOptions,
 ): Promise<CommitMcpToolResultResponse> {
-  return trackedBridgeCall<CommitMcpToolResultResponse>(
+  return trackedAgentControllerCall<CommitMcpToolResultResponse>(
     client,
     "commitMcpToolResult",
     request,
@@ -551,12 +551,12 @@ function commitMcpToolResult(
 }
 
 function relinquishMcpToolResult(
-  client: BridgeMcpToolResultClient,
+  client: AgentControllerMcpToolResultClient,
   request: RelinquishMcpToolResultRequest,
   metadata: Metadata,
   options: CallOptions,
 ): Promise<RelinquishMcpToolResultResponse> {
-  return trackedBridgeCall<RelinquishMcpToolResultResponse>(
+  return trackedAgentControllerCall<RelinquishMcpToolResultResponse>(
     client,
     "relinquishMcpToolResult",
     request,
@@ -601,7 +601,7 @@ function parseMcpToolClaimResult(response: ClaimMcpToolResultResponse): McpToolC
     Number(response.inFlight !== undefined) +
     Number(response.stale !== undefined);
   if (variantCount !== 1) {
-    throw new BridgeMcpResultContractError("ClaimMcpToolResult");
+    throw new AgentControllerMcpResultContractError("ClaimMcpToolResult");
   }
   if (response.acquired !== undefined) {
     return {
@@ -627,7 +627,7 @@ function parseMcpToolCommitResult(response: CommitMcpToolResultResponse): McpToo
     Number(response.duplicate !== undefined) +
     Number(response.stale !== undefined);
   if (variantCount !== 1) {
-    throw new BridgeMcpResultContractError("CommitMcpToolResult");
+    throw new AgentControllerMcpResultContractError("CommitMcpToolResult");
   }
   if (response.committed !== undefined) {
     return { type: "committed", attachmentRef: response.committed.attachmentRef };
@@ -645,7 +645,7 @@ function materializeCommittedMcpToolResponse(
   const pendingAttachments = stored.response.attachments;
   if (pendingAttachments.length === 0) {
     if (attachmentRef !== "") {
-      throw new BridgeMcpResultContractError("CommitMcpToolResult");
+      throw new AgentControllerMcpResultContractError("CommitMcpToolResult");
     }
     return {
       ...stored.response,
@@ -653,7 +653,7 @@ function materializeCommittedMcpToolResponse(
     };
   }
   if (pendingAttachments.length !== 1 || attachmentRef === "") {
-    throw new BridgeMcpResultContractError("CommitMcpToolResult");
+    throw new AgentControllerMcpResultContractError("CommitMcpToolResult");
   }
   const attachment = pendingAttachments[0]!;
   return {
@@ -672,7 +672,7 @@ function parseMcpToolRelinquishResult(response: RelinquishMcpToolResultResponse)
     Number(response.duplicate !== undefined) +
     Number(response.stale !== undefined);
   if (variantCount !== 1) {
-    throw new BridgeMcpResultContractError("RelinquishMcpToolResult");
+    throw new AgentControllerMcpResultContractError("RelinquishMcpToolResult");
   }
   if (response.relinquished !== undefined) {
     return { type: "relinquished" };

@@ -6,7 +6,7 @@ import { beginServiceColdStart, completeServiceColdStart, createDiagnosticStream
 import type { Telemetry } from "@tetral/ts-observability";
 
 import { RoleTokenVerifier } from "@tetral/gateway-protocol/src/role-token.js";
-import { BridgeAPIMcpToolResultIdempotencyStore } from "./bridge-client.js";
+import { AgentControllerMcpToolResultIdempotencyStore } from "./agent-controller-client.js";
 import { McpSDKClient } from "./client.js";
 import { loadMcpConnectorConfigFromProcessEnv } from "./config.js";
 import { SQLMcpServerResolver } from "./server-resolver.js";
@@ -228,13 +228,13 @@ export async function runMcpConnectorCommand(options: {
           client.closeAll(shutdownDeadline ?? new Date(Date.now() + 5000)),
       });
     const roles = new RoleTokenVerifier(config.config.rolePublicKey);
-    const idempotencyStore = new BridgeAPIMcpToolResultIdempotencyStore({
+    const idempotencyStore = new AgentControllerMcpToolResultIdempotencyStore({
       logger,
-      address: config.config.bridgeApiGrpcAddress,
+      address: config.config.agentControllerGrpcAddress,
       roleToken: config.config.roleToken,
-      claimTimeoutMs: config.config.bridgePolicies.claimMcpToolResult,
-      commitTimeoutMs: config.config.bridgePolicies.commitMcpToolResult,
-      relinquishTimeoutMs: config.config.bridgePolicies.relinquishMcpToolResult,
+      claimTimeoutMs: config.config.agentControllerPolicies.claimMcpToolResult,
+      commitTimeoutMs: config.config.agentControllerPolicies.commitMcpToolResult,
+      relinquishTimeoutMs: config.config.agentControllerPolicies.relinquishMcpToolResult,
     });
     closes.push({
       phase: "grpc",

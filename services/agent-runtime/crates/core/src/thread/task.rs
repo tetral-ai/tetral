@@ -5,14 +5,14 @@ use tetral_runtime_kernel::{
     DEFAULT_QUEUE_BOUND, Instant, QueueReceiver, QueueSender, SendEnd, Slot, Slots, StopSignal,
     bounded_queue, now, race, slots,
 };
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 
-use crate::bridge_methods::HandBackThreadInputs;
+use crate::agent_controller_methods::HandBackThreadInputs;
 use crate::failures::RuntimeFailure;
 use crate::grpc_code::GrpcCode;
 use crate::ids::RuntimeInputId;
 use crate::machine_table::MachineChange;
-use crate::ports::BridgeCalls;
+use crate::ports::AgentControllerCalls;
 use crate::session_config::SessionConfig;
 use crate::thread::StoredThread;
 use crate::thread::inputs::{Acceptance, AcceptedInput, NoticeKind, QueuedNotice};
@@ -227,9 +227,9 @@ pub fn notice_reach(role: &str, notice: &QueuedNotice) -> NoticeReach {
     }
 }
 
-pub fn start_thread<B: BridgeCalls>(
+pub fn start_thread<B: AgentControllerCalls>(
     calls: B,
-    scope: bridge::RuntimeScope,
+    scope: agent_controller::RuntimeScope,
     stored: StoredThread,
     session_config: &Arc<SessionConfig>,
     signal: StopSignal,
@@ -270,7 +270,7 @@ enum Step {
 
 struct Thread<B> {
     calls: B,
-    scope: bridge::RuntimeScope,
+    scope: agent_controller::RuntimeScope,
     stored: StoredThread,
     agent: ThreadAgent,
     config: Arc<SessionConfig>,
@@ -279,7 +279,7 @@ struct Thread<B> {
     admission: Admission,
 }
 
-impl<B: BridgeCalls> Thread<B> {
+impl<B: AgentControllerCalls> Thread<B> {
     async fn run(mut self, mut commands: QueueReceiver<ThreadCommand>) {
         let signal = self.signal.clone();
         while let Ok(Some(command)) = commands.receive(&signal).await {
@@ -390,7 +390,7 @@ impl<B: BridgeCalls> Thread<B> {
     }
 
     async fn hand_back(&self) -> HandBack {
-        use bridge::hand_back_thread_inputs_response::Outcome;
+        use agent_controller::hand_back_thread_inputs_response::Outcome;
         let runtime_input_ids: Vec<String> = handed_back(&self.stored)
             .into_iter()
             .map(|input| input.0)
@@ -398,7 +398,7 @@ impl<B: BridgeCalls> Thread<B> {
         if runtime_input_ids.is_empty() {
             return HandBack::HandedBack;
         }
-        let request = bridge::HandBackThreadInputsRequest {
+        let request = agent_controller::HandBackThreadInputsRequest {
             scope: Some(self.scope.clone()),
             runtime_input_ids,
         };
@@ -407,7 +407,9 @@ impl<B: BridgeCalls> Thread<B> {
             self.calls.call::<HandBackThreadInputs>(request, None),
         )
         .await
-        .unwrap_or(Err(RuntimeFailure::BridgeCall(GrpcCode::Cancelled)));
+        .unwrap_or(Err(RuntimeFailure::AgentControllerCall(
+            GrpcCode::Cancelled,
+        )));
         match answered.map(|response| response.outcome) {
             Ok(Some(Outcome::HandedBack(_))) => HandBack::HandedBack,
             Ok(Some(Outcome::Stale(_))) => HandBack::Stale,

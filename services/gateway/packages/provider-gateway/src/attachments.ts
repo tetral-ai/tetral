@@ -26,25 +26,25 @@ import { roleMetadata } from "@tetral/gateway-protocol/src/role-token.js";
 import type { ProviderAttachmentFailure, ProviderAttachmentResolveInput, ProviderAttachmentResolver } from "./service.js";
 import { GatewayGrpcKeepaliveTimeMs, GatewayGrpcKeepaliveTimeoutMs } from "./bounds.js";
 
-export const BridgeAttachmentGrpcMessageBytes = 10 * 1024 * 1024 + 64 * 1024;
+export const AgentControllerAttachmentGrpcMessageBytes = 10 * 1024 * 1024 + 64 * 1024;
 
-export function bridgeAttachmentGrpcChannelOptions(): ChannelOptions {
+export function agentControllerAttachmentGrpcChannelOptions(): ChannelOptions {
   return {
-    "grpc.max_receive_message_length": BridgeAttachmentGrpcMessageBytes,
-    "grpc.max_send_message_length": BridgeAttachmentGrpcMessageBytes,
+    "grpc.max_receive_message_length": AgentControllerAttachmentGrpcMessageBytes,
+    "grpc.max_send_message_length": AgentControllerAttachmentGrpcMessageBytes,
     "grpc.keepalive_time_ms": GatewayGrpcKeepaliveTimeMs,
     "grpc.keepalive_timeout_ms": GatewayGrpcKeepaliveTimeoutMs,
     "grpc.keepalive_permit_without_calls": 0,
   };
 }
 
-export interface BridgeAPIAttachmentResolverOptions {
+export interface AgentControllerAttachmentResolverOptions {
   readonly address: string;
   readonly roleToken: string;
-  readonly client?: BridgeAttachmentClient;
+  readonly client?: AgentControllerAttachmentClient;
 }
 
-export interface BridgeAttachmentClient {
+export interface AgentControllerAttachmentClient {
   resolveTransientAttachment(
     request: ResolveTransientAttachmentRequest,
     metadata: Metadata,
@@ -53,14 +53,14 @@ export interface BridgeAttachmentClient {
   ): unknown;
 }
 
-export class BridgeAPIAttachmentResolver implements ProviderAttachmentResolver {
-  private readonly client: BridgeAttachmentClient;
+export class AgentControllerAttachmentResolver implements ProviderAttachmentResolver {
+  private readonly client: AgentControllerAttachmentClient;
   private readonly calls = new Map<ClientUnaryCall, Promise<void>>();
   private closing = false;
   private closed: Promise<void> | undefined;
 
-  constructor(private readonly options: BridgeAPIAttachmentResolverOptions) {
-    this.client = options.client ?? new AgentControllerServiceClient(options.address, credentials.createInsecure(), { ...bridgeAttachmentGrpcChannelOptions(), interceptors: [traceparentClientInterceptor] });
+  constructor(private readonly options: AgentControllerAttachmentResolverOptions) {
+    this.client = options.client ?? new AgentControllerServiceClient(options.address, credentials.createInsecure(), { ...agentControllerAttachmentGrpcChannelOptions(), interceptors: [traceparentClientInterceptor] });
   }
 
   close(): Promise<void> {
@@ -77,13 +77,13 @@ export class BridgeAPIAttachmentResolver implements ProviderAttachmentResolver {
   }
 
   private async call<Response>(
-    method: keyof BridgeAttachmentClient,
+    method: keyof AgentControllerAttachmentClient,
     request: unknown,
     metadata: Metadata,
     deadline: number,
     signal?: AbortSignal,
   ): Promise<Response> {
-    if (this.closing) throw new Error("Bridge attachment client closing");
+    if (this.closing) throw new Error("Agent Controller attachment client closing");
     signal?.throwIfAborted();
     if (!Number.isFinite(deadline) || deadline <= Date.now())
       throw new Error("Provider attachment deadline exhausted");
@@ -136,7 +136,7 @@ export class BridgeAPIAttachmentResolver implements ProviderAttachmentResolver {
       input.deadline ?? Date.now() + (input.request.limits?.timeoutMs ?? 30000);
     const metadata = roleMetadata(this.options.roleToken);
 
-    const scope = bridgeScope(input.request, input.runtimeId);
+    const scope = agentControllerScope(input.request, input.runtimeId);
 
     const resolved: ResolvedProviderRequestAttachment[] = [];
     const rejections: ProviderAttachmentRejection[] = [];
@@ -197,7 +197,7 @@ export class BridgeAPIAttachmentResolver implements ProviderAttachmentResolver {
         abortSignal,
       );
     } catch (error) {
-      return { ok: false, error: classifyAttachmentBridgeError(error), cause: error };
+      return { ok: false, error: classifyAttachmentAgentControllerError(error), cause: error };
     }
     abortSignal?.throwIfAborted();
     if (response.unavailable !== undefined && response.resolved === undefined) {
@@ -228,7 +228,7 @@ export class BridgeAPIAttachmentResolver implements ProviderAttachmentResolver {
   }
 }
 
-function bridgeScope(request: ProviderRequest, runtimeId: string): RuntimeScope {
+function agentControllerScope(request: ProviderRequest, runtimeId: string): RuntimeScope {
   return {
     workspaceId: request.workspaceId,
     sessionId: request.sessionId,
@@ -253,7 +253,7 @@ function sameTransientAttachmentMetadata(left: ProviderRequestAttachment, right:
     left.transient.detail === right.detail;
 }
 
-function attachmentBridgeError(): ProviderErrorInput {
+function attachmentAgentControllerError(): ProviderErrorInput {
   return {
     code: "attachment_unavailable",
     message: "Attachment bytes are not available to the provider request.",
@@ -263,13 +263,13 @@ function attachmentBridgeError(): ProviderErrorInput {
   };
 }
 
-function classifyAttachmentBridgeError(error: unknown): ProviderErrorInput {
+function classifyAttachmentAgentControllerError(error: unknown): ProviderErrorInput {
   const code = (error as Partial<ServiceError>).code;
   if (code === status.INVALID_ARGUMENT) {
     return providerRequestInvalidError();
   }
   if (code === status.UNAVAILABLE || code === status.DEADLINE_EXCEEDED) {
-    return attachmentBridgeError();
+    return attachmentAgentControllerError();
   }
   return {
     code: "provider_stream_error",

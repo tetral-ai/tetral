@@ -3,11 +3,12 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use tetral_observability::{DIAGNOSTIC_VARIABLES, DiagnosticConfig};
-use tetral_runtime_core::bridge_policy::{
-    BridgeMethodPolicies, MethodDeadline, PolicyError, bridge_method_timeout_key,
+use tetral_runtime_core::agent_controller_policy::{
+    AgentControllerMethodPolicies, MethodDeadline, PolicyError, agent_controller_method_timeout_key,
 };
 
-const BRIDGE_METHOD_POLICY: &str = include_str!("../../../bridge-method-policy.json");
+const AGENT_CONTROLLER_METHOD_POLICY: &str =
+    include_str!("../../../agent-controller-method-policy.json");
 
 const IDENTITY_LIMIT: usize = 253;
 const ADDRESS_LIMIT: usize = 512;
@@ -22,7 +23,7 @@ const ROLE_TOKEN: &str = "TETRAL_ROLE_TOKEN";
 const ROLE_PUBLIC_KEY: &str = "TETRAL_ROLE_PUBLIC_KEY";
 const DEPLOYMENT_ENVIRONMENT: &str = "TETRAL_DEPLOYMENT_ENVIRONMENT";
 const SERVICE_VERSION: &str = "TETRAL_SERVICE_VERSION";
-const BRIDGE_ADDR: &str = "TETRAL_AGENT_CONTROLLER_GRPC_ADDR";
+const AGENT_CONTROLLER_ADDR: &str = "TETRAL_AGENT_CONTROLLER_GRPC_ADDR";
 const GATEWAY_ADDR: &str = "TETRAL_GATEWAY_GRPC_ADDR";
 const REPORT_INTERVAL: &str = "TETRAL_RUNTIME_REPORT_INTERVAL_MS";
 const PROCESS_FRESHNESS: &str = "TETRAL_RUNTIME_PROCESS_FRESHNESS_MS";
@@ -39,7 +40,7 @@ const SETTINGS: &[(&str, Option<&str>)] = &[
     (ROLE_PUBLIC_KEY, None),
     (DEPLOYMENT_ENVIRONMENT, None),
     (SERVICE_VERSION, None),
-    (BRIDGE_ADDR, None),
+    (AGENT_CONTROLLER_ADDR, None),
     (GATEWAY_ADDR, None),
     (REPORT_INTERVAL, Some("2000")),
     (PROCESS_FRESHNESS, Some("10000")),
@@ -76,14 +77,14 @@ pub struct RuntimeConfig {
     pub grpc_listen: SocketAddr,
     pub http_listen: SocketAddr,
     pub role: RoleSettings,
-    pub bridge_address: String,
+    pub agent_controller_address: String,
     pub gateway_address: String,
     pub report_interval: Duration,
     pub process_freshness: Duration,
     pub capacity: SessionCount,
     pub thread_sweep_interval: Duration,
     pub thread_idle: Duration,
-    pub bridge_policies: BridgeMethodPolicies,
+    pub agent_controller_policies: AgentControllerMethodPolicies,
     pub diagnostics: DiagnosticConfig,
 }
 
@@ -123,10 +124,12 @@ impl ConfigProblem {
     }
 }
 
-pub fn bridge_method_policies() -> BridgeMethodPolicies {
-    match BridgeMethodPolicies::parse(BRIDGE_METHOD_POLICY) {
+pub fn agent_controller_method_policies() -> AgentControllerMethodPolicies {
+    match AgentControllerMethodPolicies::parse(AGENT_CONTROLLER_METHOD_POLICY) {
         Ok(policies) => policies,
-        Err(error) => panic!("the embedded bridge-method-policy.json does not parse: {error}"),
+        Err(error) => {
+            panic!("the embedded agent-controller-method-policy.json does not parse: {error}")
+        }
     }
 }
 
@@ -135,7 +138,7 @@ pub fn settings() -> Vec<Setting> {
         name: (*name).to_owned(),
         default: default.map(str::to_owned),
     });
-    let bridge = bridge_method_policies()
+    let agent_controller = agent_controller_method_policies()
         .methods()
         .filter_map(|(method, deadline)| {
             let timeout = match deadline {
@@ -146,12 +149,12 @@ pub fn settings() -> Vec<Setting> {
                 }
             };
             Some(Setting {
-                name: bridge_method_timeout_key(method),
+                name: agent_controller_method_timeout_key(method),
                 default: Some(timeout.as_millis().to_string()),
             })
         })
         .collect::<Vec<_>>();
-    fixed.chain(bridge).collect()
+    fixed.chain(agent_controller).collect()
 }
 
 pub fn environment_keys() -> Vec<String> {
@@ -161,9 +164,9 @@ pub fn environment_keys() -> Vec<String> {
         .collect();
     keys.extend(DIAGNOSTIC_VARIABLES.iter().map(|name| (*name).to_owned()));
     keys.extend(
-        bridge_method_policies()
+        agent_controller_method_policies()
             .methods()
-            .map(|(method, _)| bridge_method_timeout_key(method)),
+            .map(|(method, _)| agent_controller_method_timeout_key(method)),
     );
     keys
 }
@@ -236,16 +239,16 @@ fn positive_number(value: &str) -> Option<u64> {
         .filter(|number| *number <= LARGEST_SETTING_NUMBER)
 }
 
-fn with_bridge_overrides(
+fn with_agent_controller_overrides(
     values: &BTreeMap<String, String>,
-) -> Result<BridgeMethodPolicies, ConfigError> {
-    let mut policies = bridge_method_policies();
+) -> Result<AgentControllerMethodPolicies, ConfigError> {
+    let mut policies = agent_controller_method_policies();
     let methods: Vec<String> = policies
         .methods()
         .map(|(method, _)| method.to_owned())
         .collect();
     for method in methods {
-        let key = bridge_method_timeout_key(&method);
+        let key = agent_controller_method_timeout_key(&method);
         let Some(value) = values.get(&key) else {
             continue;
         };
@@ -287,7 +290,7 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
         token: environment.secret(ROLE_TOKEN)?,
         public_key: environment.secret(ROLE_PUBLIC_KEY)?,
     };
-    let bridge_address = environment.address(BRIDGE_ADDR)?;
+    let agent_controller_address = environment.address(AGENT_CONTROLLER_ADDR)?;
     let gateway_address = environment.address(GATEWAY_ADDR)?;
     let report_interval_ms = environment.positive(REPORT_INTERVAL)?;
     let process_freshness_ms = environment.positive(PROCESS_FRESHNESS)?;
@@ -295,9 +298,10 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
         .map_err(|_| problem(CAPACITY, ConfigProblem::Invalid))?;
     let thread_sweep_interval = Duration::from_millis(environment.positive(THREAD_SWEEP_INTERVAL)?);
     let thread_idle = Duration::from_millis(environment.positive(THREAD_IDLE)?);
-    let bridge_policies = with_bridge_overrides(values)?;
-    let report_key = bridge_method_timeout_key(REPORT_METHOD);
-    let Some(MethodDeadline::Fixed(report_timeout)) = bridge_policies.deadline_of(REPORT_METHOD)
+    let agent_controller_policies = with_agent_controller_overrides(values)?;
+    let report_key = agent_controller_method_timeout_key(REPORT_METHOD);
+    let Some(MethodDeadline::Fixed(report_timeout)) =
+        agent_controller_policies.deadline_of(REPORT_METHOD)
     else {
         return Err(problem(&report_key, ConfigProblem::NotFixed));
     };
@@ -322,14 +326,14 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
         grpc_listen,
         http_listen,
         role,
-        bridge_address,
+        agent_controller_address,
         gateway_address,
         report_interval,
         process_freshness,
         capacity: SessionCount(capacity),
         thread_sweep_interval,
         thread_idle,
-        bridge_policies,
+        agent_controller_policies,
         diagnostics,
     })
 }

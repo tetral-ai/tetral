@@ -1138,6 +1138,60 @@
         }
       }
     },
+    "notification_listener.disconnected": {
+      "level": "WARN",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "consumer.class": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "event.kind": "string",
+        "operation": "string",
+        "retryable": "boolean",
+        "terminal": "boolean"
+      },
+      "errors": {
+        "notification_listener_authentication": {
+          "class": "notification_listener_error",
+          "message_safe": "notification listener disconnected",
+          "cause": true
+        },
+        "notification_listener_endpoint_transport": {
+          "class": "notification_listener_error",
+          "message_safe": "notification listener disconnected",
+          "cause": true
+        },
+        "notification_listener_permission": {
+          "class": "notification_listener_error",
+          "message_safe": "notification listener disconnected",
+          "cause": true
+        },
+        "notification_listener_timeout": {
+          "class": "notification_listener_error",
+          "message_safe": "notification listener disconnected",
+          "cause": true
+        },
+        "notification_listener_unknown": {
+          "class": "notification_listener_error",
+          "message_safe": "notification listener disconnected",
+          "cause": true
+        }
+      }
+    },
+    "notification_listener.recovered": {
+      "level": "INFO",
+      "log_type": "app",
+      "audience": "operators",
+      "fields": {
+        "consumer.class": "string",
+        "operation": "string",
+        "outcome": "string",
+        "recovery.event": "string"
+      }
+    },
     "preview_stopped": {
       "level": "WARN",
       "log_type": "app",
@@ -1210,60 +1264,6 @@
           "message_safe": "provider credential rejected",
           "cause": true
         }
-      }
-    },
-    "queue.notification_listener.disconnected": {
-      "level": "WARN",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "consumer.class": "string",
-        "error.class": "string",
-        "error.code": "string",
-        "error.message": "string",
-        "error.message_safe": "string",
-        "event.kind": "string",
-        "operation": "string",
-        "retryable": "boolean",
-        "terminal": "boolean"
-      },
-      "errors": {
-        "notification_listener_authentication": {
-          "class": "queue_notification_listener_error",
-          "message_safe": "queue notification listener disconnected",
-          "cause": true
-        },
-        "notification_listener_endpoint_transport": {
-          "class": "queue_notification_listener_error",
-          "message_safe": "queue notification listener disconnected",
-          "cause": true
-        },
-        "notification_listener_permission": {
-          "class": "queue_notification_listener_error",
-          "message_safe": "queue notification listener disconnected",
-          "cause": true
-        },
-        "notification_listener_timeout": {
-          "class": "queue_notification_listener_error",
-          "message_safe": "queue notification listener disconnected",
-          "cause": true
-        },
-        "notification_listener_unknown": {
-          "class": "queue_notification_listener_error",
-          "message_safe": "queue notification listener disconnected",
-          "cause": true
-        }
-      }
-    },
-    "queue.notification_listener.recovered": {
-      "level": "INFO",
-      "log_type": "app",
-      "audience": "operators",
-      "fields": {
-        "consumer.class": "string",
-        "operation": "string",
-        "outcome": "string",
-        "recovery.event": "string"
       }
     },
     "request_events.listener_disconnected": {
@@ -1425,15 +1425,7 @@
       }
     }
   },
-  "operations": {
-    "/envoy.service.auth.v3.Authorization/Check": {
-      "long": false,
-      "errors": [
-        "cancelled",
-        "timeout"
-      ]
-    }
-  },
+  "operations": {},
   "metrics": {
     "computerhub_connections_started_total": {
       "type": "counter",

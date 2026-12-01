@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { McpBridgePolicyDefaults, McpClientPolicyDefaults, loadMcpConnectorConfigFromEnv } from "../../src/config.js";
+import { McpAgentControllerPolicyDefaults, McpClientPolicyDefaults, loadMcpConnectorConfigFromEnv } from "../../src/config.js";
 import { testRoleKeys } from "../../../protocol/test/unit/role-keys.js";
 
 describe("MCP connector config", () => {
@@ -14,16 +14,16 @@ describe("MCP connector config", () => {
     expect(result.ok).toBe(true);if(result.ok)expect(result.config.drainTimeoutMs).toBe(30000);
   });
 
-  test("Bridge policy defaults match the owning Runtime descriptor and preserve discovery", async () => {
-    const descriptor = await Bun.file(new URL("../../../../../agent-runtime/bridge-method-policy.json", import.meta.url)).json() as Array<{method:string;timeoutMs:number}>;
-    for (const [method, timeout] of Object.entries(McpBridgePolicyDefaults)) {
+  test("Agent Controller policy defaults match the owning Runtime descriptor and preserve discovery", async () => {
+    const descriptor = await Bun.file(new URL("../../../../../agent-runtime/agent-controller-method-policy.json", import.meta.url)).json() as Array<{method:string;timeoutMs:number}>;
+    for (const [method, timeout] of Object.entries(McpAgentControllerPolicyDefaults)) {
       expect(descriptor.find(entry => entry.method === method[0]!.toUpperCase()+method.slice(1))?.timeoutMs).toBe(timeout);
     }
     expect(McpClientPolicyDefaults.discoveryTimeoutMs).toBe(120000);
     const configured = loadMcpConnectorConfigFromEnv({...validEnv(), TETRAL_AGENT_CONTROLLER_CLAIM_MCP_TOOL_RESULT_TIMEOUT_MS:"7000", TETRAL_MCP_CONNECT_TIMEOUT_MS:"8000", TETRAL_MCP_DISCOVERY_TIMEOUT_MS:"45000"});
     expect(configured.ok).toBe(true);
     if (configured.ok) {
-      expect(configured.config.bridgePolicies.claimMcpToolResult).toBe(7000);
+      expect(configured.config.agentControllerPolicies.claimMcpToolResult).toBe(7000);
       expect(configured.config.clientPolicies.connectTimeoutMs).toBe(8000);
       expect(configured.config.clientPolicies.discoveryTimeoutMs).toBe(45000);
     }
@@ -43,7 +43,7 @@ describe("MCP connector config", () => {
       expect(config.config.grpcBindAddress).toBe("127.0.0.1:0");
       expect(config.config.httpBindAddress).toBe("127.0.0.1:0");
       expect([config.config.roleToken, config.config.rolePublicKey]).toEqual([testRoleKeys.token("mcp-connector"), testRoleKeys.publicKey]);
-      expect(config.config.bridgeApiGrpcAddress).toBe("bridge.internal.example:9090");
+      expect(config.config.agentControllerGrpcAddress).toBe("agent-controller.internal.example:9090");
       expect(config.config.runtimeBindingTokenHMACKey).toBe("gateway-runtime-binding-token-test-key-32");
       expect(config.config.databaseUrl).toBe("postgres://gateway-db");
       expect(config.config.vaultKeyHex).toMatch(/^[0-9a-f]{64}$/);
@@ -120,7 +120,7 @@ function validEnv(): Record<string, string> {
     TETRAL_SERVICE_VERSION: "test",
     TETRAL_ROLE_TOKEN: testRoleKeys.token("mcp-connector"),
     TETRAL_ROLE_PUBLIC_KEY: testRoleKeys.publicKey,
-    TETRAL_AGENT_CONTROLLER_GRPC_ADDR: "bridge.internal.example:9090",
+    TETRAL_AGENT_CONTROLLER_GRPC_ADDR: "agent-controller.internal.example:9090",
     TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: "gateway-runtime-binding-token-test-key-32",
     TETRAL_DATABASE_URL: "postgres://gateway-db",
     ENGINE_VAULT_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",

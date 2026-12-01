@@ -155,7 +155,7 @@ function validEnv(): Record<string, string> {
     TETRAL_SERVICE_VERSION: "unit",
     TETRAL_ROLE_TOKEN: testRoleKeys.token("mcp-connector"),
     TETRAL_ROLE_PUBLIC_KEY: testRoleKeys.publicKey,
-    TETRAL_AGENT_CONTROLLER_GRPC_ADDR: "bridge:9090",
+    TETRAL_AGENT_CONTROLLER_GRPC_ADDR: "agent-controller:9090",
     TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY: "x".repeat(32),
     TETRAL_DATABASE_URL: "postgres://gateway",
     ENGINE_VAULT_KEY: "01".repeat(32),

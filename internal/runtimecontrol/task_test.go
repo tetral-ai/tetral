@@ -10,7 +10,7 @@ import (
 )
 
 // The Runtime's runtime-service test reads these vectors as the payloads the
-// Job Runner delivers.
+// Agent Controller delivers.
 func TestCanonicalTaskNotificationPayloadVectors(t *testing.T) {
 	cases := []struct {
 		name           string

@@ -70,7 +70,7 @@ func TestRoleAuthenticatorAcceptsOnlyTheKeysTokensAndTheRuntimesStatedIdentity(t
 		{"another role cannot state a Runtime", stating("runtime-a"), runtimeAPIToken, Identity{}, false},
 		{"a token of another key", context.Background(), sign(otherPrivate, roletoken.RoleAgentController), Identity{}, false},
 		{"no token", context.Background(), "", Identity{}, false},
-		{"a token with its role altered", context.Background(), runtimeAPIToken[:len("tetral-role.")] + "cnVudGltZQ" + runtimeAPIToken[len("tetral-role.YnJpZGdl"):], Identity{}, false},
+		{"a token with its role altered", context.Background(), runtimeAPIToken[:len("tetral-role.")] + "cnVudGltZQ" + runtimeAPIToken[len("tetral-role.YWdlbnQtY29udHJvbGxlcg"):], Identity{}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			identity, err := authenticator.Authenticate(test.ctx, test.token)

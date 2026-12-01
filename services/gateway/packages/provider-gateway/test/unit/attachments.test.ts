@@ -3,9 +3,9 @@ import { describe, expect, test } from "bun:test";
 import { Metadata, status } from "@grpc/grpc-js";
 import { ProviderAttachmentRejectionReason } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import {
-  BridgeAPIAttachmentResolver,
-  BridgeAttachmentGrpcMessageBytes,
-  bridgeAttachmentGrpcChannelOptions,
+  AgentControllerAttachmentResolver,
+  AgentControllerAttachmentGrpcMessageBytes,
+  agentControllerAttachmentGrpcChannelOptions,
 } from "../../src/attachments.js";
 import { GatewayGrpcKeepaliveTimeMs, GatewayGrpcKeepaliveTimeoutMs } from "../../src/bounds.js";
 import { validProviderAttachment, validProviderRequest } from "./fixtures.js";
@@ -15,19 +15,19 @@ import type {
 } from "@tetral/gateway-protocol/src/gen-agent-controller/tetral/agent_controller/v1/agent_controller.js";
 import type { ServiceError } from "@grpc/grpc-js";
 
-describe("BridgeAPIAttachmentResolver", () => {
-  test("configures the Bridge channel for the 10 MiB attachment rail", () => {
-    expect(bridgeAttachmentGrpcChannelOptions()).toEqual({
-      "grpc.max_receive_message_length": BridgeAttachmentGrpcMessageBytes,
-      "grpc.max_send_message_length": BridgeAttachmentGrpcMessageBytes,
+describe("AgentControllerAttachmentResolver", () => {
+  test("configures the Agent Controller channel for the 10 MiB attachment rail", () => {
+    expect(agentControllerAttachmentGrpcChannelOptions()).toEqual({
+      "grpc.max_receive_message_length": AgentControllerAttachmentGrpcMessageBytes,
+      "grpc.max_send_message_length": AgentControllerAttachmentGrpcMessageBytes,
       "grpc.keepalive_time_ms": GatewayGrpcKeepaliveTimeMs,
       "grpc.keepalive_timeout_ms": GatewayGrpcKeepaliveTimeoutMs,
       "grpc.keepalive_permit_without_calls": 0,
     });
-    expect(BridgeAttachmentGrpcMessageBytes).toBeGreaterThan(10 * 1024 * 1024);
+    expect(AgentControllerAttachmentGrpcMessageBytes).toBeGreaterThan(10 * 1024 * 1024);
   });
-  test("resolves refs through Bridge with scoped binding identity", async () => {
-    const client = new RecordingBridgeAttachmentClient((request) =>
+  test("resolves refs through Agent Controller with scoped binding identity", async () => {
+    const client = new RecordingAgentControllerAttachmentClient((request) =>
       resolvedTransientAttachment(request, {
         mime: "image/png",
         filename: "image.png",
@@ -35,8 +35,8 @@ describe("BridgeAPIAttachmentResolver", () => {
         data: new Uint8Array([1, 2, 3]),
       })
     );
-    const resolver = new BridgeAPIAttachmentResolver({
-      address: "bridge.test:9090",
+    const resolver = new AgentControllerAttachmentResolver({
+      address: "agent-controller.test:9090",
       roleToken: "role-token",
       client,
     });
@@ -78,20 +78,20 @@ describe("BridgeAPIAttachmentResolver", () => {
     });
   });
 
-  test("a failed call to Bridge is handed on as the failure's cause", async () => {
+  test("a failed call to Agent Controller is handed on as the failure's cause", async () => {
     const unavailable = (text: string) => Object.assign(new Error(text), { code: status.UNAVAILABLE }) as ServiceError;
     const rows = [
-      { name: "the transient attachment call", attachment: validProviderAttachment(), client: new RecordingBridgeAttachmentClient(() => { throw unavailable("transient attachment blob read failed"); }), cause: "transient attachment blob read failed" },
+      { name: "the transient attachment call", attachment: validProviderAttachment(), client: new RecordingAgentControllerAttachmentClient(() => { throw unavailable("transient attachment blob read failed"); }), cause: "transient attachment blob read failed" },
     ];
     for (const row of rows) {
-      const resolver = new BridgeAPIAttachmentResolver({ address: "bridge.test:9090", roleToken: "role-token", client: row.client });
+      const resolver = new AgentControllerAttachmentResolver({ address: "agent-controller.test:9090", roleToken: "role-token", client: row.client });
       const result = await resolver.resolve({ request: validProviderRequest({ attachments: [row.attachment] }), runtimeId: "runtime-1" });
       expect(result, row.name).toMatchObject({ ok: false, error: { code: "attachment_unavailable" }, cause: expect.objectContaining({ message: row.cause }) });
     }
   });
 
   test("classifies mismatched transient metadata as an invalid provider request", async () => {
-    const client = new RecordingBridgeAttachmentClient((request) =>
+    const client = new RecordingAgentControllerAttachmentClient((request) =>
       resolvedTransientAttachment(request, {
         mime: "application/pdf",
         filename: "wrong.pdf",
@@ -99,8 +99,8 @@ describe("BridgeAPIAttachmentResolver", () => {
         data: new Uint8Array([1]),
       })
     );
-    const resolver = new BridgeAPIAttachmentResolver({
-      address: "bridge.test:9090",
+    const resolver = new AgentControllerAttachmentResolver({
+      address: "agent-controller.test:9090",
       roleToken: "role-token",
       client,
     });
@@ -116,7 +116,7 @@ describe("BridgeAPIAttachmentResolver", () => {
     });
   });
 
-  test("classifies temporary Bridge failures as retryable attachment errors", async () => {
+  test("classifies temporary Agent Controller failures as retryable attachment errors", async () => {
     const client = {
       resolveTransientAttachment(
         _request: ResolveTransientAttachmentRequest,
@@ -124,12 +124,12 @@ describe("BridgeAPIAttachmentResolver", () => {
         _options: CallOptions,
         callback: (error: ServiceError | null, response: ResolveTransientAttachmentResponse) => void,
       ): unknown {
-        callback(Object.assign(new Error("bridge unavailable"), { code: status.UNAVAILABLE }) as ServiceError, {} as ResolveTransientAttachmentResponse);
+        callback(Object.assign(new Error("agent controller unavailable"), { code: status.UNAVAILABLE }) as ServiceError, {} as ResolveTransientAttachmentResponse);
         return {};
       },
     };
-    const resolver = new BridgeAPIAttachmentResolver({
-      address: "bridge.test:9090",
+    const resolver = new AgentControllerAttachmentResolver({
+      address: "agent-controller.test:9090",
       roleToken: "role-token",
       client,
     });
@@ -146,12 +146,12 @@ describe("BridgeAPIAttachmentResolver", () => {
   });
 
   test("drops expired or consumed transient refs without terminalizing the provider request", async () => {
-    const client = new RecordingBridgeAttachmentClient(() => ({
+    const client = new RecordingAgentControllerAttachmentClient(() => ({
       resolved: undefined,
       unavailable: {},
     }));
-    const resolver = new BridgeAPIAttachmentResolver({
-      address: "bridge.test:9090",
+    const resolver = new AgentControllerAttachmentResolver({
+      address: "agent-controller.test:9090",
       roleToken: "role-token",
       client,
     });
@@ -172,7 +172,7 @@ describe("BridgeAPIAttachmentResolver", () => {
   });
 });
 
-class RecordingBridgeAttachmentClient {
+class RecordingAgentControllerAttachmentClient {
   readonly requests: ResolveTransientAttachmentRequest[] = [];
   readonly authorizations: unknown[][] = [];
 

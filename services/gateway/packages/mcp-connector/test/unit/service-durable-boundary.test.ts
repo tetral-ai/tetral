@@ -14,11 +14,11 @@ const BindingTokenKey = "0123456789abcdef0123456789abcdef";
 const executor: McpExecutorPayload = {
   mcpServerName: "github",
   toolName: "create_issue",
-  inputJson: '{"title":"Bridge authority"}',
+  inputJson: '{"title":"Agent Controller authority"}',
 };
 
 describe("MCP connector durable executor boundary", () => {
-  test("executes only the Bridge-derived server, tool, and canonical input", async () => {
+  test("executes only the AgentController-derived server, tool, and canonical input", async () => {
     const client = new RecordingMcpClient();
     const store = new RecordingStore({ status: "new", executor });
     const response = await createService(client, store).runMcpTool(validRunRequest(), authorizationMetadata());
@@ -29,7 +29,7 @@ describe("MCP connector durable executor boundary", () => {
       sessionThreadId: "thrd_1",
       mcpServerName: "github",
       toolName: "create_issue",
-      input: { title: "Bridge authority" },
+      input: { title: "Agent Controller authority" },
     }]);
     expect(store.claimContexts[0]?.claimId).toBe("mcpclaim_test");
     expect(store.storeContexts[0]?.claimId).toBe("mcpclaim_test");
@@ -62,7 +62,7 @@ describe("MCP connector durable executor boundary", () => {
     expect(staleClient.calls).toEqual([]);
   });
 
-  test("terminally settles malformed Bridge executor payload before provider execution", async () => {
+  test("terminally settles malformed Agent Controller executor payload before provider execution", async () => {
     const client = new RecordingMcpClient();
     const store = new RecordingStore({ status: "new", executor: { ...executor, inputJson: "[]" } });
     await expect(createService(client, store).runMcpTool(validRunRequest(), authorizationMetadata())).resolves.toMatchObject({

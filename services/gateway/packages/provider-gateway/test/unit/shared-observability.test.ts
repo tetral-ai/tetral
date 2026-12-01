@@ -173,7 +173,7 @@ describe("shared process diagnostics", () => {
     expect(lines[0]!.split("\n")).toHaveLength(2);
     expect(JSON.parse(lines[0]!)).toMatchObject({ message: "first  second", tool_result: "[REDACTED]" });
     expect(new TextEncoder().encode(lines[0]).byteLength).toBeLessThanOrEqual(2048);
-    logger.info({ event: "too-large", ...Object.fromEntries(["phase","reason","component","kind","message","operation","request.id","workspace.id","session.id","thread.id","job.id","queue.kind","binding.id","cleanup.id","provider.request.id","trace.id","span.id","input.kind","status","service.name","service.version","deployment.environment"].map((key) => [key,"x".repeat(1024)])) });
+    logger.info({ event: "too-large", ...Object.fromEntries(["phase","reason","component","kind","message","operation","request.id","workspace.id","session.id","thread.id","delivery.kind","runtime.id","binding.id","runtime.process.id","provider.request.id","trace.id","span.id","input.kind","status","service.name","service.version","deployment.environment"].map((key) => [key,"x".repeat(1024)])) });
     expect(lines).toHaveLength(1); expect(logger.stats().dropped).toBe(1);
   });
   test("approved existing transport and stream classifications survive the shared boundary", () => {

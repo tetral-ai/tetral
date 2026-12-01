@@ -20,7 +20,7 @@ use tetral_runtime_core::thread::inputs::{
 use tetral_runtime_core::thread::task::ThreadGone;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Instant, StopSignal, Stopped, now, within};
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tonic::{Request, Response, Status};
 
@@ -285,12 +285,12 @@ fn non_starting_input(
     }
 }
 
-fn load_scope(scope: &ControlScope<'_>) -> bridge::RuntimeScope {
-    bridge::RuntimeScope {
+fn load_scope(scope: &ControlScope<'_>) -> agent_controller::RuntimeScope {
+    agent_controller::RuntimeScope {
         workspace_id: scope.workspace_id.to_owned(),
         session_id: scope.session_id.to_owned(),
         session_thread_id: scope.session_thread_id.unwrap_or_default().to_owned(),
-        binding: Some(bridge::RuntimeBindingRef {
+        binding: Some(agent_controller::RuntimeBindingRef {
             binding_id: scope.binding_id.to_owned(),
             binding_generation: scope.binding_generation,
             target_runtime_id: scope.target_runtime_id.to_owned(),
@@ -306,7 +306,7 @@ fn deleted_while_waiting() -> agent_runtime::AcceptInputResponse {
 fn retryable_load(failure: &RuntimeFailure) -> bool {
     !matches!(
         failure,
-        RuntimeFailure::ConfigInvalid(_) | RuntimeFailure::MalformedBridgeAnswer
+        RuntimeFailure::ConfigInvalid(_) | RuntimeFailure::MalformedAgentControllerAnswer
     )
 }
 
@@ -585,9 +585,9 @@ impl AgentRuntimeService for RuntimeCommands {
         let scope = load_scope(&message.scope());
         let input = accepted_input(message);
         loop {
-            let load = bridge::LoadContextRequest {
+            let load = agent_controller::LoadContextRequest {
                 scope: Some(scope.clone()),
-                ..bridge::LoadContextRequest::default()
+                ..agent_controller::LoadContextRequest::default()
             };
             let ready = self
                 .registry

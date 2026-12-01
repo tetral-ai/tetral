@@ -1,5 +1,5 @@
 use crate::ids::{ContextSequence, DeliveryId, EventId, MessageSequence};
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum WriteAnswer<T> {
@@ -32,25 +32,25 @@ pub struct TerminationAck {
 pub struct RequestEndAck {
     pub request_end_event_id: EventId,
     pub disposition: Option<RequestEndDisposition>,
-    pub interrupt_tool_results: Vec<bridge::RuntimeInterruptToolResult>,
+    pub interrupt_tool_results: Vec<agent_controller::RuntimeInterruptToolResult>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum RequestEndDisposition {
-    Ordinary(bridge::RequestEndOrdinary),
-    Rescheduled(bridge::RequestEndRescheduled),
-    Compacted(bridge::RequestEndCompacted),
+    Ordinary(agent_controller::RequestEndOrdinary),
+    Rescheduled(agent_controller::RequestEndRescheduled),
+    Compacted(agent_controller::RequestEndCompacted),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AcceptedInputCommit {
-    Message(bridge::CommitInputsRequest),
-    TaskNotification(bridge::CommitTaskNotificationResultRequest),
+    Message(agent_controller::CommitInputsRequest),
+    TaskNotification(agent_controller::CommitTaskNotificationResultRequest),
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AcceptedInputAnswer {
-    MessageCommitted(bridge::CommitInputsCommitted),
+    MessageCommitted(agent_controller::CommitInputsCommitted),
     TaskNotificationCommitted {
         assigned_context_sequences: Vec<ContextSequence>,
     },
@@ -62,13 +62,13 @@ pub enum AcceptedInputAnswer {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskNotificationRejection {
-    Reason(bridge::TaskNotificationRejectionReason),
+    Reason(agent_controller::TaskNotificationRejectionReason),
     PayloadMismatch,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ControlInputAnswer {
-    Committed(bridge::CommitInputsCommitted),
+    Committed(agent_controller::CommitInputsCommitted),
     BarrierStale,
     Stale,
 }

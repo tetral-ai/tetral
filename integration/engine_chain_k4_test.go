@@ -178,7 +178,7 @@ func (c *engineChain) sendHeld(key, session, text, runtime string, acceptedBefor
 		}
 	}()
 	c.sendMessage(key, session, text)
-	c.eventually("Job Runner calling the held Runtime", 30*time.Second, func() (bool, string) {
+	c.eventually("Agent Controller calling the held Runtime", 30*time.Second, func() (bool, string) {
 		state := c.inputs(session)
 		return strings.Contains(state, "delivering"), state
 	})

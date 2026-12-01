@@ -103,7 +103,7 @@ func (s *PostgreSQLStore) CommitInputs(ctx context.Context, request *agentcontro
 			}
 			mutationCtx = runtimecontrol.WithInterruptCloseout(ctx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), request.GetScope().GetSessionThreadId(), key)
 		} else if request.GetInterruptRef() != nil {
-			return status.Error(codes.InvalidArgument, "interrupt lease authority is not valid for ordinary input")
+			return status.Error(codes.InvalidArgument, "interrupt delivery authority is not valid for ordinary input")
 		}
 		threadScope, err := runtimecontrol.LockThreadMutationTx(mutationCtx, tx, request.GetScope())
 		if err != nil {

@@ -3,18 +3,18 @@ use std::pin::pin;
 use std::time::Duration;
 
 use tetral_observability::{Cause, FieldValue, write_failure};
-use tetral_runtime_core::bridge_methods::{
-    BridgeMethod, RegisterRuntimeProcess, ReportRuntimeProcess,
+use tetral_runtime_core::agent_controller_methods::{
+    AgentControllerMethod, RegisterRuntimeProcess, ReportRuntimeProcess,
 };
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::RuntimeProcessId;
-use tetral_runtime_core::ports::BridgeCalls;
+use tetral_runtime_core::ports::AgentControllerCalls;
 use tetral_runtime_kernel::{
     AttemptEnd, Instant, RetryPolicy, Schedule, Spawner, Stopped, now, race, retry, sleep_until,
     within,
 };
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 
 use crate::state::{Readiness, RuntimeStateOwner};
 
@@ -66,14 +66,17 @@ pub struct Lifecycle<B> {
     pub capacity: u32,
 }
 
-fn operation_deadline<B: BridgeCalls, M: BridgeMethod>(calls: &B, request: &M::Request) -> Instant {
+fn operation_deadline<B: AgentControllerCalls, M: AgentControllerMethod>(
+    calls: &B,
+    request: &M::Request,
+) -> Instant {
     match calls.deadline::<M>(request, None) {
         Some(deadline) => deadline,
         None => panic!("the policy row of {} gives the method a deadline", M::NAME),
     }
 }
 
-async fn durable<B: BridgeCalls, M: BridgeMethod>(
+async fn durable<B: AgentControllerCalls, M: AgentControllerMethod>(
     calls: &B,
     root: &Spawner,
     request: M::Request,
@@ -89,9 +92,9 @@ async fn durable<B: BridgeCalls, M: BridgeMethod>(
         .await
     {
         AttemptEnd::Answered(answer) => answer,
-        AttemptEnd::DeadlinePassed | AttemptEnd::Panicked(_) | AttemptEnd::Cancelled => {
-            Err(RuntimeFailure::BridgeCall(GrpcCode::DeadlineExceeded))
-        }
+        AttemptEnd::DeadlinePassed | AttemptEnd::Panicked(_) | AttemptEnd::Cancelled => Err(
+            RuntimeFailure::AgentControllerCall(GrpcCode::DeadlineExceeded),
+        ),
     }
 }
 
@@ -102,8 +105,8 @@ fn retries_after_a_transient_failure(failure: &RuntimeFailure) -> bool {
     )
 }
 
-impl<B: BridgeCalls> Lifecycle<B> {
-    async fn operation<M: BridgeMethod>(
+impl<B: AgentControllerCalls> Lifecycle<B> {
+    async fn operation<M: AgentControllerMethod>(
         &self,
         request: &M::Request,
     ) -> Result<M::Response, RuntimeFailure> {
@@ -122,7 +125,7 @@ impl<B: BridgeCalls> Lifecycle<B> {
     }
 
     pub async fn register(&self) -> Result<Registration, LifecycleFailure> {
-        let request = bridge::RegisterRuntimeProcessRequest {
+        let request = agent_controller::RegisterRuntimeProcessRequest {
             runtime_process_id: self.process.0.clone(),
             address: self.address.clone(),
             capacity: match i32::try_from(self.capacity) {
@@ -139,7 +142,7 @@ impl<B: BridgeCalls> Lifecycle<B> {
             || answer.registration_receipt.is_empty()
         {
             return Err(LifecycleFailure::Registration(
-                RuntimeFailure::MalformedBridgeAnswer,
+                RuntimeFailure::MalformedAgentControllerAnswer,
             ));
         }
         Ok(Registration {
@@ -149,23 +152,24 @@ impl<B: BridgeCalls> Lifecycle<B> {
     }
 
     pub async fn report(&self, registration: &Registration) -> Result<(), LifecycleFailure> {
-        let request = bridge::ReportRuntimeProcessRequest {
+        let request = agent_controller::ReportRuntimeProcessRequest {
             runtime_process_id: registration.process.0.clone(),
             registration_receipt: registration.receipt.clone(),
-            phase: bridge::RuntimeProcessPhase::Accepting.into(),
+            phase: agent_controller::RuntimeProcessPhase::Accepting.into(),
         };
         match self.operation::<ReportRuntimeProcess>(&request).await {
             Ok(answer)
                 if answer.runtime_process_id == registration.process.0
-                    && answer.phase == i32::from(bridge::RuntimeProcessPhase::Accepting)
+                    && answer.phase
+                        == i32::from(agent_controller::RuntimeProcessPhase::Accepting)
                     && answer.current =>
             {
                 Ok(())
             }
             Ok(_) => Err(LifecycleFailure::Report(
-                RuntimeFailure::MalformedBridgeAnswer,
+                RuntimeFailure::MalformedAgentControllerAnswer,
             )),
-            Err(RuntimeFailure::BridgeCall(GrpcCode::FailedPrecondition)) => {
+            Err(RuntimeFailure::AgentControllerCall(GrpcCode::FailedPrecondition)) => {
                 Err(LifecycleFailure::Stale)
             }
             Err(failure) => Err(LifecycleFailure::Report(failure)),

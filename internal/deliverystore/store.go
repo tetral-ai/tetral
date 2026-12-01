@@ -873,7 +873,7 @@ func (s *PostgreSQLStore) finalizeRuntimeRecoveryDelivery(
 				return err
 			}
 			if !settled {
-				return runtimecontrol.PreparationError{Kind: "runtime_recovery_authority_lost", Message: "runtime recovery lease changed during finalization", Retryable: true}
+				return runtimecontrol.PreparationError{Kind: "runtime_recovery_authority_lost", Message: "the recovery's delivery call changed before its result was stored", Retryable: true}
 			}
 		}
 		finalized = RuntimeDeliveryResult{
@@ -1294,7 +1294,7 @@ func endExhaustedSubagentMailTx(ctx context.Context, tx *dbconnect.Tx, owed Owed
 		return RuntimeDeliveryResult{}, err
 	}
 	if !deadLettered {
-		return RuntimeDeliveryResult{}, runtimecontrol.PreparationError{Kind: "runtime_delivery_call_stale", Message: "sub-agent input finalization lost Queue custody", Retryable: true}
+		return RuntimeDeliveryResult{}, runtimecontrol.PreparationError{Kind: "runtime_delivery_call_stale", Message: "sub-agent input finalization lost its delivery call", Retryable: true}
 	}
 	result := RuntimeDeliveryExhaustedResult()
 	result.Settled = true
@@ -1565,7 +1565,7 @@ func runtimeCommandPlanForPayload(owed OwedWork, sessionThreadID, runtimeInputID
 		return plan, nil
 	case KindRuntimeInput:
 	default:
-		return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "invalid_runtime_work_payload", Message: "unsupported runtime command job", Retryable: false}
+		return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "invalid_runtime_work_payload", Message: "unsupported runtime command", Retryable: false}
 	}
 	switch owed.InputKind {
 	case "messages", "rejection":
@@ -1977,7 +1977,7 @@ func (s *PostgreSQLStore) prepareAgentMailCommandTx(
 		return RuntimeCommandPlan{}, err
 	}
 	if envelope.TargetThreadID != owed.SessionThreadID {
-		return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "invalid_runtime_work_payload", Message: "agent mail queue target does not match the stored envelope", Retryable: false}
+		return RuntimeCommandPlan{}, runtimecontrol.PreparationError{Kind: "invalid_runtime_work_payload", Message: "agent mail delivery target does not match the stored envelope", Retryable: false}
 	}
 	_, err = runtimecontrol.AdmitAgentMailDeliveryTx(
 		ctx,
@@ -2115,7 +2115,7 @@ func settleCurrentBindingAcceptedRuntimeInputTx(
 		return false, err
 	}
 	if !acked {
-		return false, runtimecontrol.PreparationError{Kind: "runtime_delivery_call_stale", Message: "runtime input queue lease is stale", Retryable: true}
+		return false, runtimecontrol.PreparationError{Kind: "runtime_delivery_call_stale", Message: "the input's delivery call is no longer the current one", Retryable: true}
 	}
 	return true, nil
 }
@@ -2146,7 +2146,7 @@ func parkTaskNotificationTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork
 		return false, err
 	}
 	if !updated {
-		return false, runtimecontrol.PreparationError{Kind: "delivery_authority_lost", Message: "task notification Queue lease is no longer owned", Retryable: true}
+		return false, runtimecontrol.PreparationError{Kind: "delivery_authority_lost", Message: "the task notification's delivery call is no longer the current one", Retryable: true}
 	}
 	return true, nil
 }

@@ -86,7 +86,7 @@ pub fn size_class(method: &str) -> SizeClass {
         .map_or(SizeClass::Default, |(_, class)| *class)
 }
 
-pub fn bridge_message_bounds(method: &str) -> MessageBounds {
+pub fn agent_controller_message_bounds(method: &str) -> MessageBounds {
     let bounds = transport_bounds();
     let both = match size_class(method) {
         SizeClass::Default => bounds.max_runtime_command_message_bytes,

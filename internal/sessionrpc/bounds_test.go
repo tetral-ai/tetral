@@ -15,9 +15,6 @@ func TestTransportFusesPinScopedMessageCapacity(t *testing.T) {
 	if MaxRuntimeCommandGRPCMessageBytes != 4*1024*1024 {
 		t.Fatalf("runtime command gRPC fuse = %d; want 4 MiB", MaxRuntimeCommandGRPCMessageBytes)
 	}
-	if MaxQueueLeaseGRPCMessageBytes != 4*1024*1024 {
-		t.Fatalf("queue Lease gRPC fuse = %d; want 4 MiB", MaxQueueLeaseGRPCMessageBytes)
-	}
 	if MaxAttachmentGRPCMessageBytes != 32*1024*1024 {
 		t.Fatalf("RuntimeAPI gRPC fuse = %d; want 32 MiB", MaxAttachmentGRPCMessageBytes)
 	}

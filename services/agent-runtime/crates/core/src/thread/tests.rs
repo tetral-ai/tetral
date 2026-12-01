@@ -1,9 +1,9 @@
 use prost::Message;
 use serde_json::{Value, json};
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 
-use crate::bridge_policy::EncodedBytes;
+use crate::agent_controller_policy::EncodedBytes;
 use crate::failures::RuntimeFailure;
 use crate::ids::{
     BindingGeneration, BindingId, EventId, RuntimeInputId, RuntimeProcessId, SessionId,
@@ -164,43 +164,45 @@ fn a_message_without_a_part_or_with_an_unstored_attachment_has_no_draft() {
     );
 }
 
-fn entry(sequence: i64, parts: &[&str], kind: &str) -> bridge::LoadedEntry {
-    bridge::LoadedEntry {
+fn entry(sequence: i64, parts: &[&str], kind: &str) -> agent_controller::LoadedEntry {
+    agent_controller::LoadedEntry {
         sequence,
         kind: kind.to_owned(),
         parts_json: parts.iter().map(|part| (*part).to_owned()).collect(),
         content_bytes: parts.iter().map(|part| part.len() as i64).sum(),
-        ..bridge::LoadedEntry::default()
+        ..agent_controller::LoadedEntry::default()
     }
 }
 
-fn input(id: &str, status: &str, content: &str) -> bridge::LoadedInput {
-    bridge::LoadedInput {
+fn input(id: &str, status: &str, content: &str) -> agent_controller::LoadedInput {
+    agent_controller::LoadedInput {
         runtime_input_id: id.to_owned(),
         input_kind: "messages".to_owned(),
         status: status.to_owned(),
         content_bytes: content.len() as i64,
         content_json: Some(content.to_owned()),
-        ..bridge::LoadedInput::default()
+        ..agent_controller::LoadedInput::default()
     }
 }
 
-fn without_content(mut entry: bridge::LoadedEntry) -> bridge::LoadedEntry {
+fn without_content(mut entry: agent_controller::LoadedEntry) -> agent_controller::LoadedEntry {
     entry.parts_json.clear();
     entry
 }
 
-fn input_without_content(mut input: bridge::LoadedInput) -> bridge::LoadedInput {
+fn input_without_content(
+    mut input: agent_controller::LoadedInput,
+) -> agent_controller::LoadedInput {
     input.content_json = None;
     input
 }
 
 fn page(
-    entries: Vec<bridge::EntryContent>,
-    contents: Vec<bridge::InputContent>,
+    entries: Vec<agent_controller::EntryContent>,
+    contents: Vec<agent_controller::InputContent>,
     continuation: &str,
-) -> bridge::InputContentPage {
-    bridge::InputContentPage {
+) -> agent_controller::InputContentPage {
+    agent_controller::InputContentPage {
         entries,
         contents,
         continuation: continuation.to_owned(),
@@ -208,8 +210,8 @@ fn page(
     }
 }
 
-fn parts(sequence: i64, first: i64, parts: &[&str]) -> bridge::EntryContent {
-    bridge::EntryContent {
+fn parts(sequence: i64, first: i64, parts: &[&str]) -> agent_controller::EntryContent {
+    agent_controller::EntryContent {
         sequence,
         parts_json: parts.iter().map(|part| (*part).to_owned()).collect(),
         fork_copy: false,
@@ -217,8 +219,8 @@ fn parts(sequence: i64, first: i64, parts: &[&str]) -> bridge::EntryContent {
     }
 }
 
-fn range(id: &str, offset: Option<i64>, content: &str) -> bridge::InputContent {
-    bridge::InputContent {
+fn range(id: &str, offset: Option<i64>, content: &str) -> agent_controller::InputContent {
+    agent_controller::InputContent {
         runtime_input_id: id.to_owned(),
         content_json: content.to_owned(),
         content_offset: offset,
@@ -226,9 +228,9 @@ fn range(id: &str, offset: Option<i64>, content: &str) -> bridge::InputContent {
 }
 
 fn assemble(
-    response: bridge::LoadContextResponse,
-    pages: Vec<bridge::InputContentPage>,
-) -> Result<bridge::LoadContextResponse, RuntimeFailure> {
+    response: agent_controller::LoadContextResponse,
+    pages: Vec<agent_controller::InputContentPage>,
+) -> Result<agent_controller::LoadContextResponse, RuntimeFailure> {
     let mut load = LoadAssembly::start(response)?;
     for page in pages {
         load.apply(page)?;
@@ -249,16 +251,16 @@ fn a_load_is_whole_only_when_every_part_and_every_range_came_in_order_at_its_sta
     );
     let content = text_message("a long message");
     let (head, tail) = content.split_at(10);
-    let whole = bridge::LoadContextResponse {
+    let whole = agent_controller::LoadContextResponse {
         entries: vec![first.clone(), second.clone()],
         inputs: vec![input("rin_01", "queued", &content)],
-        ..bridge::LoadContextResponse::default()
+        ..agent_controller::LoadContextResponse::default()
     };
-    let owing = bridge::LoadContextResponse {
+    let owing = agent_controller::LoadContextResponse {
         entries: vec![first.clone(), without_content(second.clone())],
         inputs: vec![input_without_content(input("rin_01", "queued", &content))],
         continuation: "c1".to_owned(),
-        ..bridge::LoadContextResponse::default()
+        ..agent_controller::LoadContextResponse::default()
     };
     let in_order = vec![
         page(
@@ -273,7 +275,7 @@ fn a_load_is_whole_only_when_every_part_and_every_range_came_in_order_at_its_sta
         ),
         page(vec![], vec![range("rin_01", Some(10), tail)], ""),
     ];
-    let cases: Vec<(&str, Vec<bridge::InputContentPage>)> = vec![
+    let cases: Vec<(&str, Vec<agent_controller::InputContentPage>)> = vec![
         ("in order", in_order.clone()),
         (
             "a part out of order",
@@ -316,7 +318,7 @@ fn a_load_is_whole_only_when_every_part_and_every_range_came_in_order_at_its_sta
         .into_iter()
         .map(|(name, pages)| (name, assemble(owing.clone(), pages)))
         .collect();
-    let malformed = Err(RuntimeFailure::MalformedBridgeAnswer);
+    let malformed = Err(RuntimeFailure::MalformedAgentControllerAnswer);
     assert_eq!(
         outcomes,
         vec![
@@ -348,11 +350,11 @@ fn accepted(id: &str, content: InputContent, run: Option<&str>) -> AcceptedInput
 fn a_load_takes_the_rows_that_fit_and_holds_back_every_row_after_one_that_would_not() {
     let ids = ids();
     let big = text_message(&"B".repeat(5000));
-    let committed_by_history = bridge::LoadedEntry {
+    let committed_by_history = agent_controller::LoadedEntry {
         input_key: Some("rin_00:0".to_owned()),
         ..entry(1, &["{}"], "user")
     };
-    let mut response = bridge::LoadContextResponse {
+    let mut response = agent_controller::LoadContextResponse {
         entries: vec![committed_by_history],
         inputs: vec![
             input("rin_00", "accepted", &text_message("in the history")),
@@ -361,16 +363,16 @@ fn a_load_takes_the_rows_that_fit_and_holds_back_every_row_after_one_that_would_
             input("rin_02", "queued", &big),
             input("rin_03", "queued", &text_message("C")),
             input("rin_04", "accepted", &text_message("D")),
-            bridge::LoadedInput {
+            agent_controller::LoadedInput {
                 input_kind: "machine_message".to_owned(),
                 ..input("rin_05", "queued", r#"{"change":"replaced"}"#)
             },
-            bridge::LoadedInput {
+            agent_controller::LoadedInput {
                 run_id: Some("evt_run".to_owned()),
                 ..input("rin_06", "queued", &big)
             },
         ],
-        ..bridge::LoadContextResponse::default()
+        ..agent_controller::LoadContextResponse::default()
     };
     let taken = ThreadInputs::from_load(&response, &scope(&ids), EncodedBytes(4096));
     assert_eq!(
@@ -421,8 +423,8 @@ fn a_load_takes_the_rows_that_fit_and_holds_back_every_row_after_one_that_would_
 #[test]
 fn a_held_or_committed_input_is_a_duplicate_but_at_the_first_delivery_of_a_row_a_load_took() {
     let ids = ids();
-    let response = bridge::LoadContextResponse {
-        entries: vec![bridge::LoadedEntry {
+    let response = agent_controller::LoadContextResponse {
+        entries: vec![agent_controller::LoadedEntry {
             notice_key: Some("input:rin_n0".to_owned()),
             ..entry(1, &["{}"], "runtime_notification")
         }],
@@ -431,7 +433,7 @@ fn a_held_or_committed_input_is_a_duplicate_but_at_the_first_delivery_of_a_row_a
             input("rin_0c", "committed", &text_message("C")),
             input("rin_0q", "queued", &text_message("Q")),
         ],
-        ..bridge::LoadContextResponse::default()
+        ..agent_controller::LoadContextResponse::default()
     };
     let mut inputs = ThreadInputs::from_load(&response, &scope(&ids), EncodedBytes(4096));
     let notice = |id: &str, payload: &str| QueuedNotice {
@@ -491,7 +493,7 @@ fn a_committed_notice_the_history_does_not_announce_is_queued_and_neither_an_ann
     let ids = ids();
     let replaced = r#"{"change":"replaced","row":{}}"#;
     let added = r#"{"change":"added","row":{}}"#;
-    let notice_row = |id: &str, status: &str, payload: &str| bridge::LoadedInput {
+    let notice_row = |id: &str, status: &str, payload: &str| agent_controller::LoadedInput {
         input_kind: "machine_message".to_owned(),
         ..input(id, status, payload)
     };
@@ -502,17 +504,17 @@ fn a_committed_notice_the_history_does_not_announce_is_queued_and_neither_an_ann
     };
     let mut outcomes = Vec::new();
     for role in ["subagent", "main"] {
-        let response = bridge::LoadContextResponse {
-            thread: Some(bridge::LoadedThread {
+        let response = agent_controller::LoadContextResponse {
+            thread: Some(agent_controller::LoadedThread {
                 role: role.to_owned(),
-                ..bridge::LoadedThread::default()
+                ..agent_controller::LoadedThread::default()
             }),
             entries: vec![
-                bridge::LoadedEntry {
+                agent_controller::LoadedEntry {
                     notice_key: Some("input:mm_announced".to_owned()),
                     ..entry(1, &["{}"], "runtime_notification")
                 },
-                bridge::LoadedEntry {
+                agent_controller::LoadedEntry {
                     notice_key: Some("input:mm_ended_announced".to_owned()),
                     ..entry(2, &["{}"], "runtime_notification")
                 },
@@ -527,7 +529,7 @@ fn a_committed_notice_the_history_does_not_announce_is_queued_and_neither_an_ann
                 notice_row("mm_ended_announced", "dead_lettered", replaced),
                 notice_row("mm_ended_added", "dead_lettered", added),
             ],
-            ..bridge::LoadContextResponse::default()
+            ..agent_controller::LoadContextResponse::default()
         };
         let mut inputs = ThreadInputs::from_load(&response, &scope(&ids), EncodedBytes(4096));
         let taken = (inputs.accepted().to_vec(), inputs.notices().to_vec());
@@ -569,15 +571,15 @@ fn a_committed_notice_the_history_does_not_announce_is_queued_and_neither_an_ann
 #[test]
 fn a_stored_thread_starts_its_history_at_its_latest_compaction_and_names_its_thread() {
     let ids = ids();
-    let thread = bridge::LoadedThread {
+    let thread = agent_controller::LoadedThread {
         session_thread_id: ids.thread.0.clone(),
         status: "idle".to_owned(),
-        ..bridge::LoadedThread::default()
+        ..agent_controller::LoadedThread::default()
     };
-    let fork_copy = bridge::LoadedForkCopy {
+    let fork_copy = agent_controller::LoadedForkCopy {
         parent_thread_id: "sthr_parent".to_owned(),
         entries: vec![entry(1, &["{}"], "user")],
-        ..bridge::LoadedForkCopy::default()
+        ..agent_controller::LoadedForkCopy::default()
     };
     let entries = vec![
         entry(1, &["{}"], "user"),
@@ -586,16 +588,16 @@ fn a_stored_thread_starts_its_history_at_its_latest_compaction_and_names_its_thr
         entry(4, &["{}"], "compaction"),
         entry(5, &["{}"], "user"),
     ];
-    let response = bridge::LoadContextResponse {
+    let response = agent_controller::LoadContextResponse {
         thread: Some(thread.clone()),
         entries: entries.clone(),
         fork_copy: Some(fork_copy.clone()),
-        ..bridge::LoadContextResponse::default()
+        ..agent_controller::LoadContextResponse::default()
     };
     let compacted =
         StoredThread::decode(response.clone(), &scope(&ids), EncodedBytes(4096)).unwrap();
     let uncompacted = StoredThread::decode(
-        bridge::LoadContextResponse {
+        agent_controller::LoadContextResponse {
             entries: entries[..1].to_vec(),
             ..response.clone()
         },
@@ -604,8 +606,8 @@ fn a_stored_thread_starts_its_history_at_its_latest_compaction_and_names_its_thr
     )
     .unwrap();
     let other_thread = StoredThread::decode(
-        bridge::LoadContextResponse {
-            thread: Some(bridge::LoadedThread {
+        agent_controller::LoadContextResponse {
+            thread: Some(agent_controller::LoadedThread {
                 session_thread_id: "sthr_other".to_owned(),
                 ..thread
             }),
@@ -623,7 +625,7 @@ fn a_stored_thread_starts_its_history_at_its_latest_compaction_and_names_its_thr
         (
             (entries[3..].to_vec(), None),
             (entries[..1].to_vec(), Some(fork_copy)),
-            Some(RuntimeFailure::MalformedBridgeAnswer),
+            Some(RuntimeFailure::MalformedAgentControllerAnswer),
         )
     );
 }
@@ -631,38 +633,38 @@ fn a_stored_thread_starts_its_history_at_its_latest_compaction_and_names_its_thr
 #[test]
 fn a_stored_thread_keeps_each_requests_identity_and_counts_and_not_the_providers_raw_usage() {
     let ids = ids();
-    let request = |id: &str, sequence: i64| bridge::LoadedModelRequest {
+    let request = |id: &str, sequence: i64| agent_controller::LoadedModelRequest {
         model_request_id: id.to_owned(),
         start_sequence: sequence,
         state: "completed".to_owned(),
-        usage: Some(bridge::RequestUsage {
+        usage: Some(agent_controller::RequestUsage {
             input_tokens: 45,
             output_tokens: 12,
             cache_read_input_tokens: Some(3),
             provider_usage_json: Some(
                 r#"{"input_tokens":45,"output_tokens":12,"vendor":{}}"#.to_owned(),
             ),
-            ..bridge::RequestUsage::default()
+            ..agent_controller::RequestUsage::default()
         }),
-        ..bridge::LoadedModelRequest::default()
+        ..agent_controller::LoadedModelRequest::default()
     };
     let stored = StoredThread::decode(
-        bridge::LoadContextResponse {
-            thread: Some(bridge::LoadedThread {
+        agent_controller::LoadContextResponse {
+            thread: Some(agent_controller::LoadedThread {
                 session_thread_id: ids.thread.0.clone(),
-                ..bridge::LoadedThread::default()
+                ..agent_controller::LoadedThread::default()
             }),
             open_requests: vec![request("mreq_open", 9)],
             latest_ended_request: Some(request("mreq_ended", 7)),
             latest_completed_request: Some(request("mreq_completed", 5)),
-            ..bridge::LoadContextResponse::default()
+            ..agent_controller::LoadContextResponse::default()
         },
         &scope(&ids),
         EncodedBytes(4096),
     )
     .unwrap();
-    let counted = |id: &str, sequence: i64| bridge::LoadedModelRequest {
-        usage: Some(bridge::RequestUsage {
+    let counted = |id: &str, sequence: i64| agent_controller::LoadedModelRequest {
+        usage: Some(agent_controller::RequestUsage {
             provider_usage_json: None,
             ..request(id, sequence).usage.unwrap()
         }),

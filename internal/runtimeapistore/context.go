@@ -47,7 +47,7 @@ func (s *PostgreSQLStore) LoadContext(ctx context.Context, request *agentcontrol
 		return nil, status.Error(codes.InvalidArgument, "load context request is required")
 	}
 	if request.GetRecoveryRef() == nil && (request.GetSourceEventId() != "" || request.GetHandoffId() != "") {
-		return nil, status.Error(codes.InvalidArgument, "recovery source requires exact Queue lease")
+		return nil, status.Error(codes.InvalidArgument, "recovery source requires the exact delivery call")
 	}
 	phase = "scope_validation"
 	var contents []loadedInputContent

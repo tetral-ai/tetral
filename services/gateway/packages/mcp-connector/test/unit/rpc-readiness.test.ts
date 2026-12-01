@@ -8,7 +8,7 @@ import { McpConnectorServiceClient, McpErrorKind, RunMcpToolStatus } from '@tetr
 import type { RunMcpToolRequest, RunMcpToolResponse } from '@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js';
 import { createRuntimeBindingTokenVerifier } from '@tetral/gateway-protocol/src/binding-token.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { BridgeAPIMcpToolResultIdempotencyStore } from '../../src/bridge-client.js';
+import { AgentControllerMcpToolResultIdempotencyStore } from '../../src/agent-controller-client.js';
 import { McpSDKClient, streamableHTTPTransportOptions } from '../../src/client.js';
 import { McpConnectorServiceShell } from '../../src/service.js';
 import { createJsonLogger } from '../../src/logger.js';
@@ -27,13 +27,13 @@ async function composition(sinkFails=false, loseAck=false, clock?: ClockCharges)
  const lines:string[]=[];const logger=createJsonLogger({write:line=>{if(sinkFails)throw new Error("fixture-sink-secret");lines.push(line);}});
  const peer=peerFor('github');peer.notificationsEnabled=false;const commits:CommitMcpToolResultRequest[]=[];const stored=new Map<string,string>();
  let rpc:McpConnectorServiceClient|undefined;
- const bridge=new Server();bridge.addService(AgentControllerServiceService,{
+ const agentController=new Server();agentController.addService(AgentControllerServiceService,{
   claimMcpToolResult:(call,callback)=>{const result=stored.get(call.request.toolUseEventId);clock?.claim();callback(null,result===undefined?{acquired:{mcpServerName:'work-github',toolName:peer.tools[0]!.name,inputJson:'{"nonce":"rpc-control"}'}}:{alreadyCompleted:{resultJson:result}});},
   commitMcpToolResult:(call,callback)=>{commits.push(call.request);stored.set(call.request.toolUseEventId,call.request.resultJson);if(loseAck&&commits.length===1){callback({code:status.UNAVAILABLE,message:'fixture-ack-sentinel'});return;}callback(null,loseAck?{duplicate:{attachmentRef:''}}:{committed:{attachmentRef:''}});},
   relinquishMcpToolResult:(_call,callback)=>callback(null,{relinquished:{}}),
  }as AgentControllerServiceServer);
- const port=await new Promise<number>((resolve,reject)=>bridge.bindAsync('127.0.0.1:0',ServerCredentials.createInsecure(),(error,port)=>error?reject(error):resolve(port)));
- const store=new BridgeAPIMcpToolResultIdempotencyStore({address:'127.0.0.1:'+port,roleToken: "role-token",logger});
+ const port=await new Promise<number>((resolve,reject)=>agentController.bindAsync('127.0.0.1:0',ServerCredentials.createInsecure(),(error,port)=>error?reject(error):resolve(port)));
+ const store=new AgentControllerMcpToolResultIdempotencyStore({address:'127.0.0.1:'+port,roleToken: "role-token",logger});
  let service!:McpConnectorServiceShell;
  const clientTimeouts:number[]=[];const sdkTimeouts:number[]=[];
  class ObservedSDK extends DiscoverySDKClient {
@@ -61,7 +61,7 @@ async function composition(sinkFails=false, loseAck=false, clock?: ClockCharges)
   return {outcome,cancel:()=>call.cancel()};
  };
  const runShell=(event:string,timeoutMs?:number)=>service.runMcpTool(request(event),metadata(),timeoutMs===undefined?undefined:{timeoutMs});
- return {peer,client,commits,run,start,runShell,clientTimeouts,sdkTimeouts,lines,logger,close:async()=>{rpc!.close();await service.shutdown(new Date(Date.now()+5000));await client.closeAll();await store.close();await server.shutdown();bridge.forceShutdown();await peer.close();}};
+ return {peer,client,commits,run,start,runShell,clientTimeouts,sdkTimeouts,lines,logger,close:async()=>{rpc!.close();await service.shutdown(new Date(Date.now()+5000));await client.closeAll();await store.close();await server.shutdown();agentController.forceShutdown();await peer.close();}};
 }
 function metadata(){const metadata=new Metadata();metadata.set('authorization','Bearer component-caller');return metadata;}
 function request(toolUseEventId:string):RunMcpToolRequest{
@@ -70,7 +70,7 @@ function request(toolUseEventId:string):RunMcpToolRequest{
  return {...identity,toolUseEventId,runtimeBindingToken:`rtbt_v1.${payload}.${createHmac('sha256',key).update(payload).digest('base64url')}`};
 }
 
-test('execution-created readiness reports outside initializer and Bridge verification re-lists published SDK client',async()=>{
+test('execution-created readiness reports outside initializer and AgentController verification re-lists published SDK client',async()=>{
  const f=await composition();try{await expect(f.run('sevt_rpc_cold')).resolves.toMatchObject({status:RunMcpToolStatus.RUN_MCP_TOOL_STATUS_COMPLETED});expect(f.peer.counts).toMatchObject({initialize:1,list:1,call:1});await f.run('sevt_rpc_warm');expect(f.peer.counts).toMatchObject({initialize:1,list:1,call:2});expect(f.commits.map(commit=>commit.toolUseEventId)).toEqual(['sevt_rpc_cold','sevt_rpc_warm']);const records=f.lines.map(line=>JSON.parse(line));for(const phase of ['server_resolution','credential_resolution','connect','readiness','tool_call','claim','execution','first_commit'])expect(records.some(record=>record.phase===phase&&record['workspace.id']==='wksp_rpc'&&record['session.id']==='sesn_rpc'&&typeof record['duration.ms']==='number')).toBe(true);const callRecord=records.find(record=>record.phase==='tool_call');expect(callRecord).toMatchObject({'mcp.tool_use_event_id':'sevt_rpc_cold',attempt:1});expect(callRecord['timeout.elapsed_ms']).toBeGreaterThanOrEqual(0);expect(callRecord['timeout.remaining_ms']).toBeGreaterThan(0);const claim=records.find(record=>record.phase==='claim');expect(callRecord['request.id']).toBe(claim['request.id']);expect(records.find(record=>record.phase==='first_commit')).toMatchObject({'request.id':claim['request.id'],'mcp.tool_use_event_id':'sevt_rpc_cold',outcome:'ack_received',attempt:1});expect(f.peer.trace()).toEqual([sent('initialize'),sent('tools/list'),sent('tools/call'),sent('tools/call')]);}finally{await f.close();}
 },10000);
 

@@ -1,6 +1,6 @@
 /**
  * Defines MCP Connector process-local gRPC keepalive options shared by its
- * listener and Bridge clients. Active calls ping at the same interval accepted
+ * listener and AgentController clients. Active calls ping at the same interval accepted
  * by the internal Go server policy; idle clients do not send pings.
  */
 import type { ChannelOptions, ServerOptions } from "@grpc/grpc-js";

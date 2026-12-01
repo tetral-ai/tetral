@@ -1,25 +1,25 @@
 use std::future::Future;
 
 use tetral_runtime_kernel::{Instant, Spawner, StopSignal};
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 
+use crate::agent_controller_methods::AgentControllerMethod;
 use crate::answers::{
     AcceptedInputAnswer, AcceptedInputCommit, AgentMail, ControlInputAnswer, EventAck, IdleAck,
     RequestEndAck, Role, TerminationAck, ToolResultAck, WriteAnswer,
 };
-use crate::bridge_methods::BridgeMethod;
 use crate::failures::{GatewayClientError, RuntimeFailure, SessionEventWriterError};
 use crate::ids::{BearerToken, RuntimeBindingToken};
 
-pub trait BridgeCalls: Clone + Send + Sync + 'static {
-    fn deadline<M: BridgeMethod>(
+pub trait AgentControllerCalls: Clone + Send + Sync + 'static {
+    fn deadline<M: AgentControllerMethod>(
         &self,
         request: &M::Request,
         remaining: Option<Instant>,
     ) -> Option<Instant>;
 
-    fn call<M: BridgeMethod>(
+    fn call<M: AgentControllerMethod>(
         &self,
         request: M::Request,
         remaining: Option<Instant>,
@@ -30,31 +30,31 @@ pub trait SessionEventWriter: Clone + Send + Sync + 'static {
     fn append(
         &self,
         owner: &Spawner,
-        request: bridge::WriteEventRequest,
+        request: agent_controller::WriteEventRequest,
     ) -> impl Future<Output = Result<WriteAnswer<EventAck>, SessionEventWriterError>> + Send;
 
     fn settle_tool_result(
         &self,
         owner: &Spawner,
-        request: bridge::SettleToolResultRequest,
+        request: agent_controller::SettleToolResultRequest,
     ) -> impl Future<Output = Result<WriteAnswer<ToolResultAck>, SessionEventWriterError>> + Send;
 
     fn write_request_end(
         &self,
         owner: &Spawner,
-        request: bridge::WriteRequestEndRequest,
+        request: agent_controller::WriteRequestEndRequest,
     ) -> impl Future<Output = Result<WriteAnswer<RequestEndAck>, SessionEventWriterError>> + Send;
 
     fn finish_idle(
         &self,
         owner: &Spawner,
-        request: bridge::FinishIdleRequest,
+        request: agent_controller::FinishIdleRequest,
     ) -> impl Future<Output = Result<WriteAnswer<IdleAck>, SessionEventWriterError>> + Send;
 
     fn commit_runtime_termination(
         &self,
         owner: &Spawner,
-        request: bridge::CommitRuntimeTerminationRequest,
+        request: agent_controller::CommitRuntimeTerminationRequest,
     ) -> impl Future<Output = Result<WriteAnswer<TerminationAck>, SessionEventWriterError>> + Send;
 }
 
@@ -62,7 +62,7 @@ pub trait ContextLoader: Clone + Send + Sync + 'static {
     fn refresh_runtime_binding_token(
         &self,
         signal: &StopSignal,
-        request: bridge::RefreshRuntimeBindingTokenRequest,
+        request: agent_controller::RefreshRuntimeBindingTokenRequest,
     ) -> impl Future<Output = Result<RuntimeBindingToken, RuntimeFailure>> + Send;
 
     fn commit_accepted_input(
@@ -74,13 +74,13 @@ pub trait ContextLoader: Clone + Send + Sync + 'static {
     fn commit_control_input(
         &self,
         signal: &StopSignal,
-        request: bridge::CommitInputsRequest,
+        request: agent_controller::CommitInputsRequest,
     ) -> impl Future<Output = Result<ControlInputAnswer, RuntimeFailure>> + Send;
 
     fn read_agent_mail(
         &self,
         signal: &StopSignal,
-        request: bridge::ReadAgentMailRequest,
+        request: agent_controller::ReadAgentMailRequest,
     ) -> impl Future<Output = Result<AgentMail, RuntimeFailure>> + Send;
 }
 

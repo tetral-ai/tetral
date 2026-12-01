@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use prost::Message;
 use serde_json::Value;
-use tetral_runtime_core::bridge_policy::EncodedBytes;
+use tetral_runtime_core::agent_controller_policy::EncodedBytes;
 use tetral_runtime_core::ids::RuntimeInputId;
 use tetral_runtime_core::ids::{
     BindingGeneration, BindingId, RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId,
@@ -12,7 +12,7 @@ use tetral_runtime_core::thread::StoredThread;
 use tetral_runtime_core::thread::load::LoadAssembly;
 use tetral_runtime_core::thread::measure::LoadScope;
 use tetral_runtime_core::thread::measure::{message_drafts, widest_message_command_bytes};
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_testkit::vectors::{
     accept_input_request, input_content_page, load_context_response, read_vector, vector_files,
@@ -21,7 +21,7 @@ use tetral_runtime_testkit::vectors::{
 const DELIVERY_BYTES: EncodedBytes = EncodedBytes(4_194_304);
 const HANDLER_TURNS: usize = 64;
 
-fn decoded(response: bridge::LoadContextResponse) -> StoredThread {
+fn decoded(response: agent_controller::LoadContextResponse) -> StoredThread {
     let thread = response
         .thread
         .as_ref()
@@ -307,14 +307,14 @@ fn each_kept_cold_load_vector_decodes_into_a_thread_that_holds_its_entries_calls
         .map(|(name, _)| (*name).to_owned())
         .collect();
     assert_eq!(
-        vector_files("bridge-context"),
+        vector_files("agent-controller-context"),
         named,
         "each vector has one expectation"
     );
     let observed: Vec<(&str, Held)> = expected
         .iter()
         .map(|(name, _)| {
-            let response = load_context_response(&read_vector("bridge-context", name));
+            let response = load_context_response(&read_vector("agent-controller-context", name));
             (*name, held(&decoded(response)))
         })
         .collect();
@@ -322,14 +322,14 @@ fn each_kept_cold_load_vector_decodes_into_a_thread_that_holds_its_entries_calls
 }
 
 #[test]
-fn the_draft_of_each_loaded_message_row_is_job_runners_command_and_its_widest_measure_bounds_it() {
+fn the_draft_of_each_loaded_message_row_is_agent_controllers_command_and_its_widest_measure_bounds_it() {
     let mut compared = Vec::new();
     for name in vector_files("queued-input") {
         let vector = read_vector("queued-input", &name);
         let steps = vector["steps"]
             .as_array()
             .expect("a vector lists its steps");
-        let loaded: Vec<bridge::LoadContextResponse> = steps
+        let loaded: Vec<agent_controller::LoadContextResponse> = steps
             .iter()
             .flat_map(|step| step["loads"].as_array().cloned().unwrap_or_default())
             .map(|load| load_context_response(&load["context"]))
@@ -407,7 +407,7 @@ use tetral_runtime_core::session::{
 };
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
 use tetral_runtime_core::thread::task::ThreadHandle;
-use tetral_runtime_testkit::fake_bridge::{CallEnd, HeldCall};
+use tetral_runtime_testkit::fake_agent_controller::{CallEnd, HeldCall};
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::{TestClock, registry_settings, run};
 
@@ -453,7 +453,7 @@ fn methods_of(calls: &[HeldCall]) -> Vec<&'static str> {
 }
 
 fn pending_calls(harness: &mut Harness) -> Vec<HeldCall> {
-    std::iter::from_fn(|| harness.bridge.try_next()).collect()
+    std::iter::from_fn(|| harness.agent_controller.try_next()).collect()
 }
 
 fn session_config() -> std::sync::Arc<SessionConfig> {
@@ -489,11 +489,11 @@ async fn thread_handle(harness: &Harness, session: &str, thread: &str) -> Option
         .resident(key(session), &signal)
         .await
         .ok()??;
-    let scope = bridge::RuntimeScope {
+    let scope = agent_controller::RuntimeScope {
         workspace_id: WORKSPACE.to_owned(),
         session_id: session.to_owned(),
         session_thread_id: thread.to_owned(),
-        binding: Some(bridge::RuntimeBindingRef {
+        binding: Some(agent_controller::RuntimeBindingRef {
             binding_id: binding(session),
             binding_generation: BINDING_GENERATION,
             target_runtime_id: RUNTIME_ID.to_owned(),
@@ -532,7 +532,7 @@ fn a_delivery_loads_its_thread_once_and_is_answered_by_what_the_thread_holds() {
             "rin_1",
             &messages_command(&["hello"]),
         ));
-        let held = harness.bridge.next().await;
+        let held = harness.agent_controller.next().await;
         let load_method = held.method;
         held.answer(&thread_load("sthr_q", "main"));
         let first = first.answer().await;
@@ -573,7 +573,11 @@ fn a_delivery_loads_its_thread_once_and_is_answered_by_what_the_thread_holds() {
             "rin_1",
             &messages_command(&["hello"]),
         ));
-        harness.bridge.next().await.fail(GrpcCode::Unavailable);
+        harness
+            .agent_controller
+            .next()
+            .await
+            .fail(GrpcCode::Unavailable);
         let retryable = retryable.answer().await;
         let lasting = harness.accept_input(input_request(
             "sesn_c",
@@ -583,7 +587,7 @@ fn a_delivery_loads_its_thread_once_and_is_answered_by_what_the_thread_holds() {
         ));
         let mut broken = thread_load("sthr_c", "main");
         broken.runtime_config_json = "not json".to_owned();
-        harness.bridge.next().await.answer(&broken);
+        harness.agent_controller.next().await.answer(&broken);
         let lasting = lasting.answer().await;
         let not_in_memory = (
             harness
@@ -656,8 +660,8 @@ fn loaded_entry(
     input_key: Option<&str>,
     parts: &[&str],
     with_content: bool,
-) -> bridge::LoadedEntry {
-    bridge::LoadedEntry {
+) -> agent_controller::LoadedEntry {
+    agent_controller::LoadedEntry {
         sequence,
         kind: kind.to_owned(),
         input_key: input_key.map(str::to_owned),
@@ -667,7 +671,7 @@ fn loaded_entry(
             vec![]
         },
         content_bytes: parts.iter().map(|part| part.len() as i64).sum(),
-        ..bridge::LoadedEntry::default()
+        ..agent_controller::LoadedEntry::default()
     }
 }
 
@@ -678,8 +682,8 @@ fn loaded_row(
     content: &str,
     with_content: bool,
     order: i64,
-) -> bridge::LoadedInput {
-    bridge::LoadedInput {
+) -> agent_controller::LoadedInput {
+    agent_controller::LoadedInput {
         runtime_input_id: id.to_owned(),
         input_kind: "messages".to_owned(),
         status: status.to_owned(),
@@ -687,21 +691,21 @@ fn loaded_row(
         content_bytes: content.len() as i64,
         content_json: with_content.then(|| content.to_owned()),
         accept_order: order,
-        ..bridge::LoadedInput::default()
+        ..agent_controller::LoadedInput::default()
     }
 }
 
 enum Answered {
-    Page(bridge::InputContentPage),
+    Page(agent_controller::InputContentPage),
     Fails(GrpcCode),
 }
 
 fn page(
-    entries: Vec<bridge::EntryContent>,
-    contents: Vec<bridge::InputContent>,
+    entries: Vec<agent_controller::EntryContent>,
+    contents: Vec<agent_controller::InputContent>,
     continuation: &str,
 ) -> Answered {
-    Answered::Page(bridge::InputContentPage {
+    Answered::Page(agent_controller::InputContentPage {
         entries,
         contents,
         continuation: continuation.to_owned(),
@@ -709,8 +713,8 @@ fn page(
     })
 }
 
-fn entry_part(sequence: i64, index: i64, part: &str) -> bridge::EntryContent {
-    bridge::EntryContent {
+fn entry_part(sequence: i64, index: i64, part: &str) -> agent_controller::EntryContent {
+    agent_controller::EntryContent {
         sequence,
         parts_json: vec![part.to_owned()],
         fork_copy: false,
@@ -718,8 +722,8 @@ fn entry_part(sequence: i64, index: i64, part: &str) -> bridge::EntryContent {
     }
 }
 
-fn row_content(id: &str, offset: Option<i64>, content: &str) -> bridge::InputContent {
-    bridge::InputContent {
+fn row_content(id: &str, offset: Option<i64>, content: &str) -> agent_controller::InputContent {
+    agent_controller::InputContent {
         runtime_input_id: id.to_owned(),
         content_json: content.to_owned(),
         content_offset: offset,
@@ -735,7 +739,7 @@ struct LoadCall {
 async fn deliver_through(
     harness: &mut Harness,
     request: agent_runtime::AcceptInputRequest,
-    load: Option<bridge::LoadContextResponse>,
+    load: Option<agent_controller::LoadContextResponse>,
     pages: Vec<Answered>,
 ) -> (Answer<agent_runtime::AcceptInputResponse>, Vec<LoadCall>) {
     let call = harness.accept_input(request);
@@ -747,7 +751,7 @@ async fn deliver_through(
         if expected == 0 {
             break;
         }
-        let held = harness.bridge.next().await;
+        let held = harness.agent_controller.next().await;
         match held.method {
             "LoadContext" => {
                 calls.push(LoadCall {
@@ -758,15 +762,17 @@ async fn deliver_through(
                 held.answer(&response);
             }
             "ReadInputContent" => {
-                let request: bridge::ReadInputContentRequest = held.request();
+                let request: agent_controller::ReadInputContentRequest = held.request();
                 calls.push(LoadCall {
                     method: held.method,
                     continuation: Some(request.continuation),
                 });
                 match pages.next().expect("the delivery reads each answer once") {
                     Answered::Page(page) => {
-                        held.answer(&bridge::ReadInputContentResponse {
-                            outcome: Some(bridge::read_input_content_response::Outcome::Page(page)),
+                        held.answer(&agent_controller::ReadInputContentResponse {
+                            outcome: Some(
+                                agent_controller::read_input_content_response::Outcome::Page(page),
+                            ),
                         });
                     }
                     Answered::Fails(code) => {
@@ -782,9 +788,9 @@ async fn deliver_through(
 }
 
 struct PagedLoad {
-    load: bridge::LoadContextResponse,
+    load: agent_controller::LoadContextResponse,
     pages: Vec<Answered>,
-    entries: Vec<bridge::LoadedEntry>,
+    entries: Vec<agent_controller::LoadedEntry>,
 }
 
 fn paged_load(last_range: fn(&str, usize) -> Answered) -> PagedLoad {
@@ -1031,10 +1037,10 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
 async fn deliver_loaded(
     harness: &mut Harness,
     request: agent_runtime::AcceptInputRequest,
-    load: bridge::LoadContextResponse,
+    load: agent_controller::LoadContextResponse,
 ) -> Answer<agent_runtime::AcceptInputResponse> {
     let call = harness.accept_input(request);
-    let held = harness.bridge.next().await;
+    let held = harness.agent_controller.next().await;
     assert_eq!(
         held.method, "LoadContext",
         "a delivery for a thread that is not in memory loads it"
@@ -1043,7 +1049,11 @@ async fn deliver_loaded(
     call.answer().await
 }
 
-fn committed_load(thread: &str, role: &str, committed: &str) -> bridge::LoadContextResponse {
+fn committed_load(
+    thread: &str,
+    role: &str,
+    committed: &str,
+) -> agent_controller::LoadContextResponse {
     let mut load = thread_load(thread, role);
     load.inputs = vec![loaded_row(
         committed,
@@ -1195,7 +1205,7 @@ fn a_machine_removal_accepted_while_its_session_loads_is_in_effect_once_the_sess
                 "rin_done",
                 &messages_command(&["done"]),
             ));
-            let held = harness.bridge.next().await;
+            let held = harness.agent_controller.next().await;
             let load = held.method;
             let scope = harness.root.child();
             let commands = std::sync::Arc::clone(&harness.commands);
@@ -1458,11 +1468,11 @@ fn a_machine_message_changes_the_table_of_its_session_in_memory_and_reaches_each
     });
 }
 
-fn handed_back(ids: Vec<String>) -> bridge::HandBackThreadInputsResponse {
-    bridge::HandBackThreadInputsResponse {
+fn handed_back(ids: Vec<String>) -> agent_controller::HandBackThreadInputsResponse {
+    agent_controller::HandBackThreadInputsResponse {
         outcome: Some(
-            bridge::hand_back_thread_inputs_response::Outcome::HandedBack(
-                bridge::HandBackThreadInputsHandedBack {
+            agent_controller::hand_back_thread_inputs_response::Outcome::HandedBack(
+                agent_controller::HandBackThreadInputsHandedBack {
                     runtime_input_ids: ids,
                 },
             ),
@@ -1471,14 +1481,14 @@ fn handed_back(ids: Vec<String>) -> bridge::HandBackThreadInputsResponse {
 }
 
 async fn hand_back_held(harness: &mut Harness) -> (HeldCall, (String, Vec<String>)) {
-    let held = tokio::time::timeout(Duration::from_secs(5), harness.bridge.next())
+    let held = tokio::time::timeout(Duration::from_secs(5), harness.agent_controller.next())
         .await
         .expect("a leaving thread that owes rows hands them back");
     assert_eq!(
         held.method, "HandBackThreadInputs",
         "a leaving thread hands back its own rows"
     );
-    let request: bridge::HandBackThreadInputsRequest = held.request();
+    let request: agent_controller::HandBackThreadInputsRequest = held.request();
     let thread = request
         .scope
         .map(|scope| scope.session_thread_id)
@@ -1502,7 +1512,7 @@ fn a_cleanup_is_busy_while_a_thread_loads_or_holds_an_input_and_otherwise_each_t
             ))
             .answer();
         harness
-            .bridge
+            .agent_controller
             .next()
             .await
             .answer(&thread_load("sthr_b", "main"));
@@ -1524,7 +1534,7 @@ fn a_cleanup_is_busy_while_a_thread_loads_or_holds_an_input_and_otherwise_each_t
             "rin_done",
             &messages_command(&["done"]),
         ));
-        let held_load = harness.bridge.next().await;
+        let held_load = harness.agent_controller.next().await;
         let while_loading = harness
             .cleanup(cleanup_request("sesn_l", BINDING_GENERATION, "cleanup_l"))
             .answer()
@@ -1733,7 +1743,7 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
         let waiting_on_the_leaving_session = methods_of(&pending_calls(&mut harness));
         held.answer(&handed_back(vec!["machine_message:mmsg_s2".to_owned()]));
         let cleaned = cleanup.answer().await;
-        let reload = tokio::time::timeout(Duration::from_secs(5), harness.bridge.next())
+        let reload = tokio::time::timeout(Duration::from_secs(5), harness.agent_controller.next())
             .await
             .expect("the delivery that held the ended residency asks readiness again");
         let reload_method = reload.method;
@@ -1816,7 +1826,7 @@ fn a_thread_load_that_two_deliveries_wait_for_runs_once_and_outlives_the_first_o
             "rin_1",
             &messages_command(&["one"]),
         ));
-        let held = harness.bridge.next().await;
+        let held = harness.agent_controller.next().await;
         let second = harness.accept_input(input_request(
             "sesn_w",
             "sthr_w_child",
@@ -1869,7 +1879,7 @@ fn a_thread_with_nothing_pending_leaves_memory_after_its_idle_time_and_its_next_
             ))
             .answer();
         harness
-            .bridge
+            .agent_controller
             .next()
             .await
             .answer(&thread_load("sthr_i_busy", "subagent"));
@@ -2195,7 +2205,7 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
             current.binding_id = "bind_replacement".to_owned();
             current.binding_generation = BINDING_GENERATION + 1;
             let call = harness.accept_input(current.clone());
-            let held = harness.bridge.next().await;
+            let held = harness.agent_controller.next().await;
             assert_eq!(held.method, "LoadContext");
             let mut early = None;
             if meets == LateMeets::TheReplacementsLoad {
@@ -2518,22 +2528,24 @@ async fn replay(
         );
         let call = harness.accept_input(command);
         for load in step["loads"].as_array().cloned().unwrap_or_default() {
-            let held = harness.bridge.next().await;
+            let held = harness.agent_controller.next().await;
             assert_eq!(
                 held.method, "LoadContext",
                 "a recorded load starts with LoadContext"
             );
             held.answer(&load_context_response(&load["context"]));
             for page in load["pages"].as_array().cloned().unwrap_or_default() {
-                let held = harness.bridge.next().await;
+                let held = harness.agent_controller.next().await;
                 assert_eq!(
                     held.method, "ReadInputContent",
                     "a recorded page answers ReadInputContent"
                 );
-                held.answer(&bridge::ReadInputContentResponse {
-                    outcome: Some(bridge::read_input_content_response::Outcome::Page(
-                        input_content_page(&page),
-                    )),
+                held.answer(&agent_controller::ReadInputContentResponse {
+                    outcome: Some(
+                        agent_controller::read_input_content_response::Outcome::Page(
+                            input_content_page(&page),
+                        ),
+                    ),
                 });
             }
         }
@@ -2555,7 +2567,7 @@ async fn replay(
 }
 
 #[test]
-fn the_runtime_given_job_runners_recorded_commands_and_bridges_recorded_loads_never_takes_the_message_that_cannot_fit()
+fn the_runtime_given_agent_controllers_recorded_commands_and_loads_never_takes_the_message_that_cannot_fit()
  {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
@@ -2651,7 +2663,7 @@ fn cold_load_with_config(session: &str, runtime_config: &str) -> ColdLoadOutcome
         ));
         let mut broken = thread_load("sthr_x", "main");
         broken.runtime_config_json = runtime_config.to_owned();
-        harness.bridge.next().await.answer(&broken);
+        harness.agent_controller.next().await.answer(&broken);
         let answer = call.answer().await;
         let resident = harness
             .registry
@@ -2730,11 +2742,13 @@ async fn owing_a_hand_back(
     (loaded, replaced)
 }
 
-fn hand_back_stale() -> bridge::HandBackThreadInputsResponse {
-    bridge::HandBackThreadInputsResponse {
-        outcome: Some(bridge::hand_back_thread_inputs_response::Outcome::Stale(
-            bridge::HandBackThreadInputsStale {},
-        )),
+fn hand_back_stale() -> agent_controller::HandBackThreadInputsResponse {
+    agent_controller::HandBackThreadInputsResponse {
+        outcome: Some(
+            agent_controller::hand_back_thread_inputs_response::Outcome::Stale(
+                agent_controller::HandBackThreadInputsStale {},
+            ),
+        ),
     }
 }
 
@@ -2902,13 +2916,14 @@ fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles
             Occupancy, THREAD_QUEUE_BOUND, ThreadGone, start_thread,
         };
         let root = tetral_runtime_kernel::Scope::root();
-        let (calls, _bridge) = tetral_runtime_testkit::fake_bridge::fake_bridge(
-            tetral_runtime_server::config::bridge_method_policies(),
-        );
+        let (calls, _agent_controller) =
+            tetral_runtime_testkit::fake_agent_controller::fake_agent_controller(
+                tetral_runtime_server::config::agent_controller_method_policies(),
+            );
         let stored = decoded(thread_load("sthr_q", "main"));
         let (handle, commands) = start_thread(
             calls,
-            bridge::RuntimeScope::default(),
+            agent_controller::RuntimeScope::default(),
             stored,
             &session_config(),
             root.signal(),
@@ -2960,12 +2975,13 @@ fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles
             .map(|index| format!("rin_{index:03}"))
             .collect();
         drop(task);
-        let (calls, _bridge) = tetral_runtime_testkit::fake_bridge::fake_bridge(
-            tetral_runtime_server::config::bridge_method_policies(),
-        );
+        let (calls, _agent_controller) =
+            tetral_runtime_testkit::fake_agent_controller::fake_agent_controller(
+                tetral_runtime_server::config::agent_controller_method_policies(),
+            );
         let (closing, commands) = start_thread(
             calls,
-            bridge::RuntimeScope::default(),
+            agent_controller::RuntimeScope::default(),
             decoded(thread_load("sthr_c", "main")),
             &session_config(),
             root.signal(),
@@ -3087,7 +3103,7 @@ fn a_thread_holding_an_input_makes_an_expired_cleanup_busy_and_the_cleanup_of_a_
             ))
             .answer();
         harness
-            .bridge
+            .agent_controller
             .next()
             .await
             .answer(&thread_load("sthr_d", "main"));
@@ -3220,7 +3236,7 @@ fn a_deletion_admitted_during_an_expired_release_ends_its_residency_at_once_and_
                             .map(|answer| answer.into_inner())
                             .map_err(|status| (status.code(), status.message().to_owned()));
                     }
-                    call = harness.bridge.next() => {
+                    call = harness.agent_controller.next() => {
                         calls.push(call.method);
                         call.fail(GrpcCode::FailedPrecondition);
                     }
@@ -3229,7 +3245,7 @@ fn a_deletion_admitted_during_an_expired_release_ends_its_residency_at_once_and_
         })
         .await
         .ok();
-        while let Some(call) = harness.bridge.try_next() {
+        while let Some(call) = harness.agent_controller.try_next() {
             calls.push(call.method);
         }
         let after = (
@@ -3341,7 +3357,7 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                 &messages_command(&["waiting"]),
             ))
             .answer();
-        let held = harness.bridge.next().await;
+        let held = harness.agent_controller.next().await;
         let held_method = held.method;
         let expired = harness
             .cleanup(cleanup_request(
@@ -3360,7 +3376,7 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
             loop {
                 tokio::select! {
                     answered = &mut delivery => break answered,
-                    call = harness.bridge.next() => {
+                    call = harness.agent_controller.next() => {
                         later_calls.push(call.method);
                         neighbour_while_held.push(
                             tokio::time::timeout(
@@ -3444,7 +3460,7 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                                 .map(|answer| answer.into_inner())
                                 .map_err(|status| (status.code(), status.message().to_owned()));
                         }
-                        call = harness.bridge.next() => {
+                        call = harness.agent_controller.next() => {
                             calls.push(call.method);
                             call.fail(GrpcCode::FailedPrecondition);
                         }
@@ -3544,7 +3560,7 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
                     ))
                     .answer(),
             );
-            let mut held = Some(harness.bridge.next().await);
+            let mut held = Some(harness.agent_controller.next().await);
             let mut load_end = None;
             let mut answered = None;
             if order == FirstLoad::PublishedFirst {
@@ -3650,7 +3666,7 @@ fn a_machine_notice_loaded_cold_is_the_same_notice_delivered_hot_and_only_the_ma
         let payload = machine_message("replaced", "comp_laptop");
         let with_notice = |thread: &str, role: &str, committed: &str| {
             let mut load = committed_load(thread, role, committed);
-            load.inputs.push(bridge::LoadedInput {
+            load.inputs.push(agent_controller::LoadedInput {
                 input_kind: "machine_message".to_owned(),
                 ..loaded_row("mmsg_r", "accepted", None, &payload, true, 2)
             });
@@ -3891,7 +3907,7 @@ fn a_drive_sync_report_a_load_took_is_accepted_at_its_first_hot_delivery_and_dup
         let mut harness = start(&recorded);
         let report = r#"{"task_id":null,"computer_id":"comp_laptop","drive_sync":{"committed":1,"deleted":0,"rejected":[],"not_synced":[]}}"#;
         let mut load = committed_load("sthr_d", "main", "rin_done");
-        load.inputs.push(bridge::LoadedInput {
+        load.inputs.push(agent_controller::LoadedInput {
             input_kind: "drive_sync".to_owned(),
             ..loaded_row("drive_sync:dsr_1", "queued", None, report, true, 2)
         });
@@ -3952,12 +3968,13 @@ async fn thread_steps(steps: &[ThreadStep]) -> (Vec<String>, Option<Vec<String>>
     use tetral_runtime_core::thread::inputs::{AcceptedInput, InputContent};
     use tetral_runtime_core::thread::task::start_thread;
     let root = tetral_runtime_kernel::Scope::root();
-    let (calls, _bridge) = tetral_runtime_testkit::fake_bridge::fake_bridge(
-        tetral_runtime_server::config::bridge_method_policies(),
-    );
+    let (calls, _agent_controller) =
+        tetral_runtime_testkit::fake_agent_controller::fake_agent_controller(
+            tetral_runtime_server::config::agent_controller_method_policies(),
+        );
     let (handle, commands) = start_thread(
         calls,
-        bridge::RuntimeScope::default(),
+        agent_controller::RuntimeScope::default(),
         decoded(thread_load("sthr_s", "main")),
         &session_config(),
         root.signal(),
@@ -4078,7 +4095,7 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
             let answered = loop {
                 tokio::select! {
                     answered = &mut delivery => break answered,
-                    held = harness.bridge.next() => {
+                    held = harness.agent_controller.next() => {
                         loads.push(held.method);
                         held.answer(&committed_load("sthr_sesn_p", "main", "rin_done"));
                     }
@@ -4151,7 +4168,7 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
                                 .map(|answer| answer.into_inner())
                                 .map_err(|status| (status.code(), status.message().to_owned()));
                         }
-                        call = harness.bridge.next() => {
+                        call = harness.agent_controller.next() => {
                             loads.push(call.method);
                             call.answer(&committed_load("sthr_sesn_q", "main", "rin_done"));
                         }
@@ -4175,7 +4192,7 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
                 loop {
                     tokio::select! {
                         answered = &mut fresh => break answered,
-                        call = harness.bridge.next() => {
+                        call = harness.agent_controller.next() => {
                             reloads.push(call.method);
                             call.answer(&committed_load("sthr_sesn_q", "main", "rin_done"));
                         }
@@ -4194,7 +4211,7 @@ fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_co
             )
         })
     };
-    let (file, line) = tetral_runtime_testkit::fake_bridge::panic_site();
+    let (file, line) = tetral_runtime_testkit::fake_agent_controller::panic_site();
     let failed = cleanup_rejected(agent_runtime::CleanupSessionFailure::CleanupFailed, true);
     assert_eq!(
         (outcomes, queued_at_the_fault),
@@ -4258,17 +4275,18 @@ fn each_command_still_queued_at_a_thread_task_that_panics_ends_unanswered_and_a_
     use tetral_runtime_core::thread::task::{Occupancy, ThreadGone, start_thread};
     run(TestClock::RealOnOneThread, async {
         let root = tetral_runtime_kernel::Scope::root();
-        let (calls, mut bridge) = tetral_runtime_testkit::fake_bridge::fake_bridge(
-            tetral_runtime_server::config::bridge_method_policies(),
-        );
+        let (calls, mut agent_controller) =
+            tetral_runtime_testkit::fake_agent_controller::fake_agent_controller(
+                tetral_runtime_server::config::agent_controller_method_policies(),
+            );
         let mut load = thread_load("sthr_x", "main");
-        load.inputs.push(bridge::LoadedInput {
+        load.inputs.push(agent_controller::LoadedInput {
             input_kind: "drive_sync".to_owned(),
             ..loaded_row("drive_sync:dsr_x", "accepted", None, "{}", true, 1)
         });
         let (handle, commands) = start_thread(
             calls,
-            bridge::RuntimeScope::default(),
+            agent_controller::RuntimeScope::default(),
             decoded(load),
             &session_config(),
             root.signal(),
@@ -4296,7 +4314,7 @@ fn each_command_still_queued_at_a_thread_task_that_panics_ends_unanswered_and_a_
             let queued = root.spawn(async move { c.state(&signal).await.map(|_| ()) });
             (deferred, handing, queued)
         };
-        let held = bridge.next().await;
+        let held = agent_controller.next().await;
         let method = held.method;
         held.panic();
         let ended = (
@@ -4354,7 +4372,7 @@ fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_a
                 &messages_command(&["done"]),
             ))
             .answer();
-        let held = harness.bridge.next().await;
+        let held = harness.agent_controller.next().await;
         let during_load = harness.apply(apply(3, "Operate with care.")).answer().await;
         let load_end = held.answer(&committed_load("sthr_child", "subagent", "rin_done"));
         let child = child_delivery.await;
@@ -4383,7 +4401,7 @@ fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_a
             .flatten();
         let reader = harness.root.spawn({
             let signal = signal.clone();
-            let scope = bridge::RuntimeScope {
+            let scope = agent_controller::RuntimeScope {
                 session_thread_id: "sthr_reader".to_owned(),
                 ..load("sesn_s").scope.unwrap_or_default()
             };
@@ -4395,7 +4413,7 @@ fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_a
                 }
             }
         });
-        let reader_load = harness.bridge.next().await;
+        let reader_load = harness.agent_controller.next().await;
         let during_reader_load = harness.apply(apply(5, "Operate briefly.")).answer().await;
         let reader_load_end =
             reader_load.answer(&committed_load("sthr_reader", "subagent", "rin_none"));

@@ -11,9 +11,9 @@ import (
 
 // AppendNonStartingInputTx is the one writer of a new Inbox row of an input
 // kind that never starts a run (runtimeinput.IsNonStarting). In the
-// caller's transaction it inserts the row queued, unbound and without events,
-// and enqueues its runtime_input job; Job Runner delivers the input only to a
-// Runtime that already holds the Session.
+// caller's transaction it inserts the row queued, unbound and without events;
+// the row itself is the owed work, and Agent Controller delivers the input
+// only to a Runtime that already holds the Session.
 func AppendNonStartingInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, sessionThreadID, runtimeInputID, inputKind string, now time.Time) error {
 	if !runtimeinput.IsNonStarting(inputKind) {
 		return PreparationError{Kind: "runtime_inbox_invariant", Message: "input kind starts a run", Retryable: false}

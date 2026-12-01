@@ -446,7 +446,7 @@ func AdmitAgentMailDeliveryTx(
 		}
 	}
 	if inboxStatus != "accepted" {
-		job := InputIdentity{
+		owed := InputIdentity{
 			WorkspaceID:     targetScope.GetWorkspaceId(),
 			SessionID:       targetScope.GetSessionId(),
 			SessionThreadID: targetScope.GetSessionThreadId(),
@@ -456,7 +456,7 @@ func AdmitAgentMailDeliveryTx(
 			SequenceFrom:    receivedSequence,
 			SequenceTo:      receivedSequence,
 		}
-		if err := claimAgentMailInboxDeliveryTx(ctx, tx, job, binding, now); err != nil {
+		if err := claimAgentMailInboxDeliveryTx(ctx, tx, owed, binding, now); err != nil {
 			return admittedAgentMailDelivery{}, err
 		}
 	}
@@ -470,14 +470,14 @@ func AdmitAgentMailDeliveryTx(
 func claimAgentMailInboxDeliveryTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	job InputIdentity,
+	owed InputIdentity,
 	binding Binding,
 	now time.Time,
 ) error {
-	if len(job.EventIDs) != 1 || job.SequenceFrom <= 0 || job.SequenceTo != job.SequenceFrom {
+	if len(owed.EventIDs) != 1 || owed.SequenceFrom <= 0 || owed.SequenceTo != owed.SequenceFrom {
 		return PreparationError{Kind: "runtime_inbox_custody_invalid", Message: "agent mail projection identity is invalid", Retryable: false}
 	}
-	eventIDsJSON, err := json.Marshal(job.EventIDs)
+	eventIDsJSON, err := json.Marshal(owed.EventIDs)
 	if err != nil {
 		return err
 	}
@@ -495,8 +495,8 @@ func claimAgentMailInboxDeliveryTx(
 		    OR (status='delivering' AND event_ids_json=$5 AND sequence_from=$6 AND sequence_to=$6
 		        AND binding_id=$7 AND binding_generation=$8 AND target_runtime_id=$9)
 		  )`,
-		job.WorkspaceID, job.SessionID, job.SessionThreadID, job.RuntimeInputID,
-		string(eventIDsJSON), job.SequenceFrom, binding.BindingID, binding.BindingGeneration,
+		owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, owed.RuntimeInputID,
+		string(eventIDsJSON), owed.SequenceFrom, binding.BindingID, binding.BindingGeneration,
 		binding.RuntimeID, now,
 	)
 	if err != nil {

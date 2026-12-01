@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Deserializer};
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::runtime_interrupt_tool_result;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -24,7 +24,7 @@ pub fn read_tool_error(error_json: &str) -> Option<RuntimeToolError> {
         .filter(|error| !error.kind.is_empty())
 }
 
-pub(crate) fn are_well_formed(results: &[bridge::RuntimeInterruptToolResult]) -> bool {
+pub(crate) fn are_well_formed(results: &[agent_controller::RuntimeInterruptToolResult]) -> bool {
     let mut targets = HashSet::new();
     results.iter().all(|result| {
         let outcome_ok = match &result.outcome {

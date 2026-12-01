@@ -24,7 +24,7 @@ func TestRuntimeAPIMethodPolicyListsExactlyTheRuntimeAPIRPCs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := os.ReadFile(filepath.Join(root, "services/agent-runtime/bridge-method-policy.json"))
+	policy, err := os.ReadFile(filepath.Join(root, "services/agent-runtime/agent-controller-method-policy.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,25 +38,25 @@ func runtimeAPIMethodCensusProblems(t *testing.T, proto string, policy []byte) [
 	rpcs := runtimeAPIServiceRPCs(t, proto)
 	var rows []runtimeAPIMethodPolicyRow
 	if err := json.Unmarshal(policy, &rows); err != nil {
-		t.Fatalf("bridge-method-policy.json: %v", err)
+		t.Fatalf("agent-controller-method-policy.json: %v", err)
 	}
 	var problems []string
 	listed := map[string]bool{}
 	for _, row := range rows {
 		if listed[row.Method] {
-			problems = append(problems, "bridge-method-policy.json lists "+row.Method+" twice")
+			problems = append(problems, "agent-controller-method-policy.json lists "+row.Method+" twice")
 		}
 		listed[row.Method] = true
 		if !slices.Contains(rpcs, row.Method) {
-			problems = append(problems, "bridge-method-policy.json lists "+row.Method+", which AgentControllerService does not declare")
+			problems = append(problems, "agent-controller-method-policy.json lists "+row.Method+", which AgentControllerService does not declare")
 		}
 		if row.Path != runtimeAPIServicePath+row.Method {
-			problems = append(problems, "bridge-method-policy.json gives "+row.Method+" the path "+row.Path)
+			problems = append(problems, "agent-controller-method-policy.json gives "+row.Method+" the path "+row.Path)
 		}
 	}
 	for _, rpc := range rpcs {
 		if !listed[rpc] {
-			problems = append(problems, "AgentControllerService declares "+rpc+", which bridge-method-policy.json does not list")
+			problems = append(problems, "AgentControllerService declares "+rpc+", which agent-controller-method-policy.json does not list")
 		}
 	}
 	return problems
@@ -86,7 +86,7 @@ func TestRuntimeAPIMethodCensusNamesTheMethodThatBreaksIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy, err := os.ReadFile(filepath.Join(root, "services/agent-runtime/bridge-method-policy.json"))
+	policy, err := os.ReadFile(filepath.Join(root, "services/agent-runtime/agent-controller-method-policy.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestRuntimeAPIMethodCensusNamesTheMethodThatBreaksIt(t *testing.T) {
 		proto string
 		want  string
 	}{
-		{name: "an RPC without its row", proto: unlisted, want: "AgentControllerService declares UnlistedProbe, which bridge-method-policy.json does not list"},
+		{name: "an RPC without its row", proto: unlisted, want: "AgentControllerService declares UnlistedProbe, which agent-controller-method-policy.json does not list"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			problems := runtimeAPIMethodCensusProblems(t, tc.proto, policy)

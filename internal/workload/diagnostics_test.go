@@ -101,7 +101,7 @@ func TestDiagnosticLimiterRecoveryAndContentBounds(t *testing.T) {
 	}
 	before := output.Len()
 	attrs := []any{}
-	for _, key := range []string{"phase", "reason", "component", "kind", "message", "operation", "request.id", "workspace.id", "session.id", "thread.id", "job.id", "queue.kind", "binding.id", "cleanup.id", "provider.request.id", "trace.id", "span.id", "input.kind", "status"} {
+	for _, key := range []string{"phase", "reason", "component", "kind", "message", "operation", "request.id", "workspace.id", "session.id", "thread.id", "delivery.kind", "runtime.id", "binding.id", "runtime.process.id", "provider.request.id", "trace.id", "span.id", "input.kind", "status"} {
 		attrs = append(attrs, key, strings.Repeat("x", 1024))
 	}
 	logger.Info("oversize", attrs...)
@@ -176,7 +176,7 @@ func TestProductionDiagnosticPipeBackpressureHasFixedResourcesAndBoundedClose(t 
 	owner := NewProcessLogger(observed, "test", "local", "unit", DefaultDiagnosticConfig())
 	// Enough bounded data to fill a real pipe while its reader is paused.
 	attrs := []any{}
-	for _, key := range []string{"phase", "reason", "component", "kind", "message", "operation", "request.id", "workspace.id", "session.id", "thread.id", "job.id", "queue.kind"} {
+	for _, key := range []string{"phase", "reason", "component", "kind", "message", "operation", "request.id", "workspace.id", "session.id", "thread.id", "delivery.kind", "runtime.id"} {
 		attrs = append(attrs, key, strings.Repeat("x", 1024))
 	}
 	owner.Logger.Info("backpressure", attrs...)

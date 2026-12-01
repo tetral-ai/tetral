@@ -1,27 +1,27 @@
 use prost::Message;
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 
-pub trait BridgeMethod: Send + 'static {
+pub trait AgentControllerMethod: Send + 'static {
     const NAME: &'static str;
     type Request: Message + Clone + Default + Send + Sync + 'static;
     type Response: Message + Default + Send + 'static;
 }
 
-macro_rules! bridge_methods {
+macro_rules! agent_controller_methods {
     ($($marker:ident: $request:ident => $response:ident;)*) => {
         $(
             pub struct $marker;
 
-            impl BridgeMethod for $marker {
+            impl AgentControllerMethod for $marker {
                 const NAME: &'static str = stringify!($marker);
-                type Request = bridge::$request;
-                type Response = bridge::$response;
+                type Request = agent_controller::$request;
+                type Response = agent_controller::$response;
             }
         )*
     };
 }
 
-bridge_methods! {
+agent_controller_methods! {
     LoadContext: LoadContextRequest => LoadContextResponse;
     ReadInputContent: ReadInputContentRequest => ReadInputContentResponse;
     RefreshRuntimeBindingToken: RefreshRuntimeBindingTokenRequest => RefreshRuntimeBindingTokenResponse;

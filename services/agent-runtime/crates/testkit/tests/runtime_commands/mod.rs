@@ -15,12 +15,12 @@ use tetral_runtime_core::session::{
 };
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Scope, Task};
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
-use tetral_runtime_server::config::bridge_method_policies;
+use tetral_runtime_server::config::agent_controller_method_policies;
 use tetral_runtime_server::grpc_server::RequestScope;
 use tetral_runtime_server::handlers::RuntimeCommands;
-use tetral_runtime_testkit::fake_bridge::{FakeBridge, fake_bridge};
+use tetral_runtime_testkit::fake_agent_controller::{FakeAgentController, fake_agent_controller};
 use tetral_runtime_testkit::registry_settings;
 use tetral_runtime_testkit::runtime_harness::{FLUSH_BUDGET, Recorded, shaped};
 use tonic::{Response, Status};
@@ -36,7 +36,7 @@ pub struct Harness {
     pub root: Scope,
     pub registry: SessionRegistry,
     pub commands: Arc<RuntimeCommands>,
-    pub bridge: FakeBridge,
+    pub agent_controller: FakeAgentController,
     pub metrics: Metrics,
 }
 
@@ -71,7 +71,7 @@ pub fn start_as(
     process: &str,
 ) -> Harness {
     let root = Scope::root();
-    let (calls, bridge) = fake_bridge(bridge_method_policies());
+    let (calls, agent_controller) = fake_agent_controller(agent_controller_method_policies());
     let metrics = recorded.telemetry.metrics();
     let registry = SessionRegistry::start(&root.spawner(), calls, &metrics, settings);
     let commands = Arc::new(RuntimeCommands::new(
@@ -83,7 +83,7 @@ pub fn start_as(
         root,
         registry,
         commands,
-        bridge,
+        agent_controller,
         metrics,
     }
 }
@@ -162,7 +162,7 @@ impl Harness {
         budgets: RetryBudgets,
     ) -> SessionHandle {
         let waiting = self.wait_ready(&self.root, session);
-        let held = self.bridge.next().await;
+        let held = self.agent_controller.next().await;
         assert_eq!(held.method, "LoadContext");
         held.answer(&loaded(config, machines, budgets));
         waiting
@@ -189,15 +189,15 @@ pub fn key(session: &str) -> SessionKey {
     }
 }
 
-pub fn load(session: &str) -> bridge::LoadContextRequest {
-    bridge::LoadContextRequest {
-        scope: Some(bridge::RuntimeScope {
+pub fn load(session: &str) -> agent_controller::LoadContextRequest {
+    agent_controller::LoadContextRequest {
+        scope: Some(agent_controller::RuntimeScope {
             workspace_id: WORKSPACE.to_owned(),
             session_id: session.to_owned(),
             session_thread_id: format!("sthr_{session}"),
-            ..bridge::RuntimeScope::default()
+            ..agent_controller::RuntimeScope::default()
         }),
-        ..bridge::LoadContextRequest::default()
+        ..agent_controller::LoadContextRequest::default()
     }
 }
 
@@ -208,15 +208,19 @@ pub fn budgets(provider: i64, compaction: i64) -> RetryBudgets {
     }
 }
 
-pub fn loaded(config: &str, machines: &str, budgets: RetryBudgets) -> bridge::LoadContextResponse {
-    bridge::LoadContextResponse {
+pub fn loaded(
+    config: &str,
+    machines: &str,
+    budgets: RetryBudgets,
+) -> agent_controller::LoadContextResponse {
+    agent_controller::LoadContextResponse {
         runtime_config_json: config.to_owned(),
         machine_table_json: machines.to_owned(),
-        retry_budgets: Some(bridge::RetryBudgets {
+        retry_budgets: Some(agent_controller::RetryBudgets {
             provider_reschedule: budgets.provider_reschedule.0,
             compaction_reschedule: budgets.compaction_reschedule.0,
         }),
-        ..bridge::LoadContextResponse::default()
+        ..agent_controller::LoadContextResponse::default()
     }
 }
 
@@ -406,13 +410,13 @@ pub fn input_request(
     }
 }
 
-pub fn thread_load(thread: &str, role: &str) -> bridge::LoadContextResponse {
-    bridge::LoadContextResponse {
-        thread: Some(bridge::LoadedThread {
+pub fn thread_load(thread: &str, role: &str) -> agent_controller::LoadContextResponse {
+    agent_controller::LoadContextResponse {
+        thread: Some(agent_controller::LoadedThread {
             session_thread_id: thread.to_owned(),
             role: role.to_owned(),
             status: "idle".to_owned(),
-            ..bridge::LoadedThread::default()
+            ..agent_controller::LoadedThread::default()
         }),
         ..loaded(
             &config(1, "Operate.", true),

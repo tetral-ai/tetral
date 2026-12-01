@@ -1,4 +1,4 @@
-pub mod fake_bridge;
+pub mod fake_agent_controller;
 pub mod held_server;
 pub mod role_keys;
 pub mod runtime_harness;
@@ -8,7 +8,7 @@ use std::future::Future;
 use std::sync::Once;
 use std::time::Duration;
 
-use tetral_runtime_core::bridge_policy::EncodedBytes;
+use tetral_runtime_core::agent_controller_policy::EncodedBytes;
 use tetral_runtime_core::session::{RegistrySettings, SessionCapacity};
 use tetral_runtime_ports::transport::runtime_command_message_bytes;
 

@@ -7,7 +7,7 @@ import type { Telemetry } from "@tetral/ts-observability";
 import { createProviderGatewayApp } from "./app.js";
 import { causeOf, semanticErrorFields } from "@tetral/ts-observability";
 import { loadProviderGatewayConfigFromProcessEnv } from "./config.js";
-import { BridgeAPIAttachmentResolver } from "./attachments.js";
+import { AgentControllerAttachmentResolver } from "./attachments.js";
 import { createJsonLogger, providerGatewayDeclarations, startupFailureLogRecord } from "./logger.js";
 import {
   CachedPlatformCredentialPool,
@@ -274,8 +274,8 @@ export async function buildProviderGatewayCommandDependencies(input: {
     fetch: providerTransport.fetch,
     logger: input.logger,
   });
-  const attachmentResolver = new BridgeAPIAttachmentResolver({
-    address: input.config.bridgeApiGrpcAddress,
+  const attachmentResolver = new AgentControllerAttachmentResolver({
+    address: input.config.agentControllerGrpcAddress,
     roleToken: input.config.roleToken,
   });
   let previewPublisher;

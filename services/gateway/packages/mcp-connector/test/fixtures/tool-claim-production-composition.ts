@@ -10,7 +10,7 @@ import type {
 	RunMcpToolRequest,
 	RunMcpToolStatus,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-import { BridgeAPIMcpToolResultIdempotencyStore } from "../../src/bridge-client.js";
+import { AgentControllerMcpToolResultIdempotencyStore } from "../../src/agent-controller-client.js";
 import { McpSDKClient } from "../../src/client.js";
 import { SQLMcpCredentialResolver } from "../../src/credential.js";
 import type { McpCredentialSQL } from "../../src/credential.js";
@@ -22,7 +22,7 @@ import type {
 } from "../../src/service.js";
 import { McpConnectorServiceShell } from "../../src/service.js";
 
-const bridgeAddress = process.argv[2];
+const agentControllerAddress = process.argv[2];
 const gatewayTokenPath = process.argv[3];
 const toolUseEventIdArgument = process.argv[4];
 const cleanupToolUseEventIdArgument = process.argv[5];
@@ -33,7 +33,7 @@ const databaseURL = process.env.TETRAL_TEST_DATABASE_URL;
 const runtimeDatabaseURL = process.env.TETRAL_TEST_RUNTIME_DATABASE_URL;
 const databaseSchema = process.env.TETRAL_TEST_DATABASE_SCHEMA;
 if (
-	bridgeAddress === undefined ||
+	agentControllerAddress === undefined ||
 	gatewayTokenPath === undefined ||
 	toolUseEventIdArgument === undefined ||
 	cleanupToolUseEventIdArgument === undefined ||
@@ -45,7 +45,7 @@ if (
 	databaseSchema === undefined
 ) {
 	throw new Error(
-		"usage: tool-claim-production-composition <bridge-address> <gateway-token-path> <tool-use-event-id> <cleanup-tool-use-event-id> <cancelled-tool-use-event-id> <oauth-success-tool-use-event-id> <oauth-failure-tool-use-event-id> with test database URLs and TETRAL_TEST_DATABASE_SCHEMA",
+		"usage: tool-claim-production-composition <agent-controller-address> <gateway-token-path> <tool-use-event-id> <cleanup-tool-use-event-id> <cancelled-tool-use-event-id> <oauth-success-tool-use-event-id> <oauth-failure-tool-use-event-id> with test database URLs and TETRAL_TEST_DATABASE_SCHEMA",
 	);
 }
 const toolUseEventId: string = toolUseEventIdArgument;
@@ -138,8 +138,8 @@ class TakeoverMcpClient implements McpClient {
 const runtimeId = "runtime_mcp_production_composition";
 const bindingKey = "mcp-production-composition-binding-key";
 const client = new TakeoverMcpClient();
-const idempotencyStore = new BridgeAPIMcpToolResultIdempotencyStore({
-	address: bridgeAddress,
+const idempotencyStore = new AgentControllerMcpToolResultIdempotencyStore({
+	address: agentControllerAddress,
 	roleToken: (await readFile(gatewayTokenPath!, "utf8")).trim(),
 	sleep: async () => undefined,
 });

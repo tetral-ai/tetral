@@ -4,35 +4,39 @@ use std::sync::Arc;
 use http::uri::PathAndQuery;
 use prost::Message;
 use tetral_observability::current_traceparent;
-use tetral_runtime_core::bridge_methods::BridgeMethod;
-use tetral_runtime_core::bridge_policy::{
-    BridgeMethodPolicies, EncodedBytes, bridge_method_deadline,
+use tetral_runtime_core::agent_controller_methods::AgentControllerMethod;
+use tetral_runtime_core::agent_controller_policy::{
+    AgentControllerMethodPolicies, EncodedBytes, agent_controller_method_deadline,
 };
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ports::{BridgeCalls, TokenPort};
+use tetral_runtime_core::ports::{AgentControllerCalls, TokenPort};
 use tetral_runtime_kernel::{Instant, now, within};
 use tonic::client::Grpc;
 use tonic::metadata::MetadataValue;
 use tonic::transport::Channel;
 use tonic_prost::ProstCodec;
 
-use crate::transport::bridge_message_bounds;
+use crate::transport::agent_controller_message_bounds;
 
 const TRACEPARENT: &str = "traceparent";
 const AUTHORIZATION: &str = "authorization";
 pub(crate) const RUNTIME_ID: &str = "tetral-runtime-id";
 
 #[derive(Clone)]
-pub struct GrpcBridgeCalls<T: TokenPort> {
+pub struct GrpcAgentControllerCalls<T: TokenPort> {
     channel: Channel,
-    policies: Arc<BridgeMethodPolicies>,
+    policies: Arc<AgentControllerMethodPolicies>,
     tokens: T,
 }
 
-impl<T: TokenPort> GrpcBridgeCalls<T> {
-    pub fn new(channel: Channel, policies: BridgeMethodPolicies, tokens: T) -> GrpcBridgeCalls<T> {
-        GrpcBridgeCalls {
+impl<T: TokenPort> GrpcAgentControllerCalls<T> {
+    pub fn new(
+        channel: Channel,
+        policies: AgentControllerMethodPolicies,
+        tokens: T,
+    ) -> GrpcAgentControllerCalls<T> {
+        GrpcAgentControllerCalls {
             channel,
             policies: Arc::new(policies),
             tokens,
@@ -45,13 +49,13 @@ pub(crate) fn encoded_bytes<R: Message>(request: &R) -> EncodedBytes {
 }
 
 pub(crate) fn status_failure(status: &tonic::Status) -> RuntimeFailure {
-    RuntimeFailure::BridgeCall(GrpcCode::from_number(status.code() as i32))
+    RuntimeFailure::AgentControllerCall(GrpcCode::from_number(status.code() as i32))
 }
 
 pub(crate) fn bearer(token: &str) -> Result<MetadataValue<tonic::metadata::Ascii>, RuntimeFailure> {
     format!("bearer {token}")
         .parse()
-        .map_err(|_| RuntimeFailure::BridgeCall(GrpcCode::Unauthenticated))
+        .map_err(|_| RuntimeFailure::AgentControllerCall(GrpcCode::Unauthenticated))
 }
 
 pub(crate) fn caller<T: TokenPort, R>(
@@ -61,20 +65,20 @@ pub(crate) fn caller<T: TokenPort, R>(
     let runtime_id = tokens
         .runtime_id()
         .parse()
-        .map_err(|_| RuntimeFailure::BridgeCall(GrpcCode::Unauthenticated))?;
+        .map_err(|_| RuntimeFailure::AgentControllerCall(GrpcCode::Unauthenticated))?;
     let metadata = outgoing.metadata_mut();
     metadata.insert(AUTHORIZATION, bearer(&tokens.outbound_token().0)?);
     metadata.insert(RUNTIME_ID, runtime_id);
     Ok(())
 }
 
-impl<T: TokenPort> BridgeCalls for GrpcBridgeCalls<T> {
-    fn deadline<M: BridgeMethod>(
+impl<T: TokenPort> AgentControllerCalls for GrpcAgentControllerCalls<T> {
+    fn deadline<M: AgentControllerMethod>(
         &self,
         request: &M::Request,
         remaining: Option<Instant>,
     ) -> Option<Instant> {
-        bridge_method_deadline(
+        agent_controller_method_deadline(
             &self.policies,
             M::NAME,
             now(),
@@ -83,20 +87,20 @@ impl<T: TokenPort> BridgeCalls for GrpcBridgeCalls<T> {
         )
     }
 
-    fn call<M: BridgeMethod>(
+    fn call<M: AgentControllerMethod>(
         &self,
         request: M::Request,
         remaining: Option<Instant>,
     ) -> impl Future<Output = Result<M::Response, RuntimeFailure>> + Send + 'static {
         let deadline = self.deadline::<M>(&request, remaining);
         let Some(path) = self.policies.path_of(M::NAME) else {
-            panic!("a Bridge call names a method that the policy table does not list");
+            panic!("an Agent Controller call names a method that the policy table does not list");
         };
         let path = match PathAndQuery::try_from(path) {
             Ok(path) => path,
             Err(_) => panic!("a path of the policy table is not a request path"),
         };
-        let bounds = bridge_message_bounds(M::NAME);
+        let bounds = agent_controller_message_bounds(M::NAME);
         let traceparent = current_traceparent().map(|traceparent| traceparent.to_string());
         let channel = self.channel.clone();
         let tokens = self.tokens.clone();
@@ -116,7 +120,7 @@ impl<T: TokenPort> BridgeCalls for GrpcBridgeCalls<T> {
                 client
                     .ready()
                     .await
-                    .map_err(|_| RuntimeFailure::BridgeCall(GrpcCode::Unavailable))?;
+                    .map_err(|_| RuntimeFailure::AgentControllerCall(GrpcCode::Unavailable))?;
                 client
                     .unary(
                         outgoing,
@@ -142,7 +146,7 @@ pub(crate) async fn within_deadline<T, F>(
 where
     F: Future<Output = Result<T, RuntimeFailure>>,
 {
-    let past_its_deadline = RuntimeFailure::BridgeCall(GrpcCode::DeadlineExceeded);
+    let past_its_deadline = RuntimeFailure::AgentControllerCall(GrpcCode::DeadlineExceeded);
     within(deadline, exchange)
         .await
         .unwrap_or(Err(past_its_deadline))

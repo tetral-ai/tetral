@@ -1,5 +1,5 @@
 export * from "./bounds.js";
-export * from "./bridge-client.js";
+export * from "./agent-controller-client.js";
 export * from "./adapters/registry.js";
 export * from "./adapters/types.js";
 export * from "./server-resolver.js";

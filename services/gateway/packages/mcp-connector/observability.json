@@ -572,7 +572,7 @@
           "tool_error",
           "unspecified"
         ],
-        "tool": "MCP tool name from the Bridge-returned executor payload (any name an installed MCP server exposes, up to the shared ID byte bound); empty string when the call settled before an executor was resolved"
+        "tool": "MCP tool name from the AgentController-returned executor payload (any name an installed MCP server exposes, up to the shared ID byte bound); empty string when the call settled before an executor was resolved"
       },
       "type": "summary"
     },
@@ -603,7 +603,7 @@
           "tool_error",
           "unspecified"
         ],
-        "tool": "MCP tool name from the Bridge-returned executor payload (any name an installed MCP server exposes, up to the shared ID byte bound); empty string when the call settled before an executor was resolved"
+        "tool": "MCP tool name from the AgentController-returned executor payload (any name an installed MCP server exposes, up to the shared ID byte bound); empty string when the call settled before an executor was resolved"
       },
       "type": "counter"
     },

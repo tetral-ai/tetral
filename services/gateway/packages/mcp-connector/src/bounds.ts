@@ -41,7 +41,7 @@ export function validateRunMcpToolRequest(request: RunMcpToolRequest): Validatio
   return { ok: true };
 }
 
-/** Validates the provider executor facts returned by Bridge from the durable Tool declaration. */
+/** Validates the provider executor facts returned by AgentController from the durable Tool declaration. */
 export function validateMcpExecutorPayload(payload: McpExecutorPayload): ValidationResult {
   if (
     invalidBytes(payload.mcpServerName, MaxIdBytes) ||

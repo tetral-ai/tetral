@@ -10,8 +10,8 @@ use tetral_observability::{
     Declarations, Metrics, RecordSink, Telemetry, TelemetryOptions, UndeclaredPolicy,
     start_server_span,
 };
-use tetral_runtime_core::bridge_methods::{
-    BridgeMethod, ListChildThreads, LoadContext, ReadInputContent, RegisterRuntimeProcess,
+use tetral_runtime_core::agent_controller_methods::{
+    AgentControllerMethod, ListChildThreads, LoadContext, ReadInputContent, RegisterRuntimeProcess,
     WriteEvent,
 };
 use tetral_runtime_core::failures::RuntimeFailure;
@@ -19,21 +19,23 @@ use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{
     BindingGeneration, BindingId, RuntimeProcessId, SessionId, WorkspaceId,
 };
-use tetral_runtime_core::ports::{BridgeCalls, GatewayClient, ProviderEvents, SessionEventWriter};
+use tetral_runtime_core::ports::{
+    AgentControllerCalls, GatewayClient, ProviderEvents, SessionEventWriter,
+};
 use tetral_runtime_core::session::{BindingFence, SessionHandle, SessionKey, SessionRegistry};
 use tetral_runtime_core::session_config::parse_session_config;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Instant, Scope, Spawner, now, race, sleep};
-use tetral_runtime_ports::bridge_calls::GrpcBridgeCalls;
+use tetral_runtime_ports::agent_controller_calls::GrpcAgentControllerCalls;
 use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
-use tetral_runtime_ports::session_event_writer::BridgeSessionEventWriter;
+use tetral_runtime_ports::session_event_writer::AgentControllerSessionEventWriter;
 use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::internal_channel;
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_server::SERVICE;
-use tetral_runtime_server::config::{bridge_method_policies, settings};
+use tetral_runtime_server::config::{agent_controller_method_policies, settings};
 use tetral_runtime_server::grpc_server::{
     RequestScope, RuntimeHandlers, runtime_grpc, runtime_handlers, serve_runtime_grpc,
 };
@@ -53,7 +55,7 @@ struct Probe {
     root: Scope,
     scopes: HashMap<String, Scope>,
     keys: RoleKeys,
-    bridge: Option<GrpcBridgeCalls<RoleTokens>>,
+    agent_controller: Option<GrpcAgentControllerCalls<RoleTokens>>,
     gateway: Option<GrpcGatewayClient<RoleTokens>>,
     commands: Option<ServedCommands>,
     metrics: Metrics,
@@ -62,18 +64,18 @@ struct Probe {
 
 struct ServedCommands {
     registry: SessionRegistry,
-    loads: watch::Sender<bridge::LoadContextResponse>,
+    loads: watch::Sender<agent_controller::LoadContextResponse>,
     applied: watch::Receiver<String>,
     sessions: HashMap<String, SessionHandle>,
 }
 
 #[derive(Clone)]
 struct LoadAnswers {
-    loads: watch::Receiver<bridge::LoadContextResponse>,
+    loads: watch::Receiver<agent_controller::LoadContextResponse>,
 }
 
-impl BridgeCalls for LoadAnswers {
-    fn deadline<M: BridgeMethod>(
+impl AgentControllerCalls for LoadAnswers {
+    fn deadline<M: AgentControllerMethod>(
         &self,
         _request: &M::Request,
         remaining: Option<Instant>,
@@ -81,7 +83,7 @@ impl BridgeCalls for LoadAnswers {
         remaining
     }
 
-    fn call<M: BridgeMethod>(
+    fn call<M: AgentControllerMethod>(
         &self,
         _request: M::Request,
         _remaining: Option<Instant>,
@@ -89,9 +91,10 @@ impl BridgeCalls for LoadAnswers {
         let bytes = self.loads.borrow().encode_to_vec();
         async move {
             if M::NAME != LoadContext::NAME {
-                return Err(RuntimeFailure::BridgeCall(GrpcCode::Unimplemented));
+                return Err(RuntimeFailure::AgentControllerCall(GrpcCode::Unimplemented));
             }
-            M::Response::decode(bytes.as_slice()).map_err(|_| RuntimeFailure::MalformedBridgeAnswer)
+            M::Response::decode(bytes.as_slice())
+                .map_err(|_| RuntimeFailure::MalformedAgentControllerAnswer)
         }
     }
 }
@@ -171,8 +174,8 @@ fn reply(output: &Output, id: &str, mut body: Value) {
     let _ = output.send(body);
 }
 
-async fn call<M: BridgeMethod>(
-    calls: GrpcBridgeCalls<RoleTokens>,
+async fn call<M: AgentControllerMethod>(
+    calls: GrpcAgentControllerCalls<RoleTokens>,
     request: M::Request,
     view: fn(&M::Response) -> Value,
 ) -> Value {
@@ -202,9 +205,9 @@ fn size_view<R: Message>(response: &R) -> Value {
     json!({"bytes": response.encoded_len()})
 }
 
-fn content_view(response: &bridge::ReadInputContentResponse) -> Value {
+fn content_view(response: &agent_controller::ReadInputContentResponse) -> Value {
     match &response.outcome {
-        Some(bridge::read_input_content_response::Outcome::Page(page)) => json!({
+        Some(agent_controller::read_input_content_response::Outcome::Page(page)) => json!({
             "contents": page
                 .contents
                 .iter()
@@ -220,13 +223,13 @@ fn content_view(response: &bridge::ReadInputContentResponse) -> Value {
     }
 }
 
-fn agent_message(id: &str, text_bytes: usize) -> bridge::WriteEventRequest {
+fn agent_message(id: &str, text_bytes: usize) -> agent_controller::WriteEventRequest {
     let text = "t".repeat(text_bytes.saturating_sub(2));
     let identity = id.bytes().fold(0_u128, |identity, byte| {
         identity.wrapping_mul(31).wrapping_add(u128::from(byte))
     });
-    bridge::WriteEventRequest {
-        scope: Some(bridge::RuntimeScope {
+    agent_controller::WriteEventRequest {
+        scope: Some(agent_controller::RuntimeScope {
             workspace_id: "workspace-probe".to_owned(),
             session_id: "session-probe".to_owned(),
             session_thread_id: "thread-probe".to_owned(),
@@ -238,14 +241,14 @@ fn agent_message(id: &str, text_bytes: usize) -> bridge::WriteEventRequest {
         event_type: "agent.message".to_owned(),
         payload_json: json!({"type": "agent.message", "content": [{"type": "text", "text": text}]})
             .to_string(),
-        assistant_context_delta: Some(bridge::RuntimeContextDelta {
-            parts: vec![bridge::RuntimeContextPart {
-                content: Some(bridge::runtime_context_part::Content::Text(
-                    bridge::RuntimeContextText { text },
+        assistant_context_delta: Some(agent_controller::RuntimeContextDelta {
+            parts: vec![agent_controller::RuntimeContextPart {
+                content: Some(agent_controller::runtime_context_part::Content::Text(
+                    agent_controller::RuntimeContextText { text },
                 )),
             }],
         }),
-        ..bridge::WriteEventRequest::default()
+        ..agent_controller::WriteEventRequest::default()
     }
 }
 
@@ -337,8 +340,8 @@ impl Probe {
                     .collect();
                 reply(&self.output, &id, json!({"settings": rows}));
             }
-            "bridge" => {
-                let mut policies = bridge_method_policies();
+            "agent_controller" => {
+                let mut policies = agent_controller_method_policies();
                 if let Some(overrides) = step["overrides"].as_object() {
                     for (method, timeout) in overrides {
                         let timeout = Duration::from_millis(timeout.as_u64().unwrap_or_default());
@@ -350,9 +353,11 @@ impl Probe {
                 }
                 let channel = match internal_channel(&text(&step, "address")) {
                     Ok(channel) => channel,
-                    Err(error) => panic!("the probe's Bridge address is refused: {error}"),
+                    Err(error) => {
+                        panic!("the probe's Agent Controller address is refused: {error}")
+                    }
                 };
-                self.bridge = Some(GrpcBridgeCalls::new(
+                self.agent_controller = Some(GrpcAgentControllerCalls::new(
                     channel,
                     policies,
                     self.keys.runtime_tokens(),
@@ -361,7 +366,7 @@ impl Probe {
             }
             "call" => self.call(&id, &step),
             "write_event" => {
-                let calls = self.bridge();
+                let calls = self.agent_controller();
                 let spawner = self.spawner(&step);
                 let output = self.output.clone();
                 let request =
@@ -371,7 +376,7 @@ impl Probe {
                     let started = now();
                     let deadline = calls.deadline::<WriteEvent>(&request, None);
                     let request_bytes = request.encoded_len();
-                    let writer = BridgeSessionEventWriter::new(calls);
+                    let writer = AgentControllerSessionEventWriter::new(calls);
                     let body = match writer.append(&writer_spawner, request).await {
                         Ok(_) => json!({"outcome": "answer"}),
                         Err(error) => json!({"outcome": "failure", "code": error.code.name()}),
@@ -411,7 +416,8 @@ impl Probe {
             }
             "stream" => self.stream(&id, &step),
             "serve_runtime_commands" => {
-                let (loads, answers) = watch::channel(bridge::LoadContextResponse::default());
+                let (loads, answers) =
+                    watch::channel(agent_controller::LoadContextResponse::default());
                 let (recorded, applied) = watch::channel(String::new());
                 let registry = SessionRegistry::start(
                     &self.root.spawner(),
@@ -443,15 +449,17 @@ impl Probe {
             "ready" => {
                 let signal = self.root.signal();
                 let served = self.served();
-                served.loads.send_replace(bridge::LoadContextResponse {
-                    runtime_config_json: text(&step, "config_json"),
-                    machine_table_json: text(&step, "machine_table_json"),
-                    retry_budgets: Some(bridge::RetryBudgets {
-                        provider_reschedule: 3,
-                        compaction_reschedule: 2,
-                    }),
-                    ..bridge::LoadContextResponse::default()
-                });
+                served
+                    .loads
+                    .send_replace(agent_controller::LoadContextResponse {
+                        runtime_config_json: text(&step, "config_json"),
+                        machine_table_json: text(&step, "machine_table_json"),
+                        retry_budgets: Some(agent_controller::RetryBudgets {
+                            provider_reschedule: 3,
+                            compaction_reschedule: 2,
+                        }),
+                        ..agent_controller::LoadContextResponse::default()
+                    });
                 let session = text(&step, "session");
                 let key = SessionKey {
                     workspace: WorkspaceId(text(&step, "workspace")),
@@ -467,7 +475,7 @@ impl Probe {
                                 step["binding_generation"].as_i64().unwrap_or_default(),
                             ),
                         },
-                        bridge::LoadContextRequest::default(),
+                        agent_controller::LoadContextRequest::default(),
                         &signal,
                     )
                     .await;
@@ -546,15 +554,15 @@ impl Probe {
         address.map(|address| address.to_string())
     }
 
-    fn bridge(&self) -> GrpcBridgeCalls<RoleTokens> {
-        match &self.bridge {
+    fn agent_controller(&self) -> GrpcAgentControllerCalls<RoleTokens> {
+        match &self.agent_controller {
             Some(calls) => calls.clone(),
-            None => panic!("a Bridge step follows the step bridge"),
+            None => panic!("an Agent Controller step follows the step agent_controller"),
         }
     }
 
     fn call(&mut self, id: &str, step: &Value) {
-        let calls = self.bridge();
+        let calls = self.agent_controller();
         let spawner = self.spawner(step);
         let output = self.output.clone();
         let id = id.to_owned();
@@ -565,25 +573,29 @@ impl Probe {
             let work = async move {
                 match method.as_str() {
                     "LoadContext" => {
-                        call::<LoadContext>(calls, bridge::LoadContextRequest::default(), size_view)
-                            .await
+                        call::<LoadContext>(
+                            calls,
+                            agent_controller::LoadContextRequest::default(),
+                            size_view,
+                        )
+                        .await
                     }
                     "RegisterRuntimeProcess" => {
-                        let request = bridge::RegisterRuntimeProcessRequest {
+                        let request = agent_controller::RegisterRuntimeProcessRequest {
                             runtime_process_id: pad.map(padding).unwrap_or_default(),
                             ..Default::default()
                         };
                         call::<RegisterRuntimeProcess>(calls, request, size_view).await
                     }
                     "ListChildThreads" => {
-                        let request = bridge::ListChildThreadsRequest {
+                        let request = agent_controller::ListChildThreadsRequest {
                             scope: None,
                             parent_thread_id: pad.map(padding).unwrap_or_default(),
                         };
                         call::<ListChildThreads>(calls, request, size_view).await
                     }
                     "ReadInputContent" => {
-                        let request = bridge::ReadInputContentRequest {
+                        let request = agent_controller::ReadInputContentRequest {
                             scope: None,
                             continuation: pad.map(padding).unwrap_or_default(),
                         };
@@ -675,7 +687,7 @@ fn main() -> ExitCode {
             root: Scope::root(),
             scopes: HashMap::new(),
             keys: RoleKeys::generate(),
-            bridge: None,
+            agent_controller: None,
             gateway: None,
             commands: None,
             metrics: telemetry.metrics(),

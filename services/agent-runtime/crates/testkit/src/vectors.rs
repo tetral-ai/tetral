@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use ring::digest::{SHA256, digest};
 use serde_json::{Map, Value};
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 
 pub fn testdata() -> PathBuf {
@@ -167,9 +167,9 @@ fn object(value: &Value) -> &Map<String, Value> {
         .unwrap_or_else(|| panic!("a message is a JSON object, not {value}"))
 }
 
-pub fn load_context_response(value: &Value) -> bridge::LoadContextResponse {
+pub fn load_context_response(value: &Value) -> agent_controller::LoadContextResponse {
     let mut fields = Fields::of(object(value));
-    let response = bridge::LoadContextResponse {
+    let response = agent_controller::LoadContextResponse {
         runtime_binding_token: fields.string("runtime_binding_token"),
         thread: fields.message("thread", loaded_thread),
         open_requests: fields.list("open_requests", model_request),
@@ -190,9 +190,9 @@ pub fn load_context_response(value: &Value) -> bridge::LoadContextResponse {
     response
 }
 
-fn loaded_thread(value: &Value) -> bridge::LoadedThread {
+fn loaded_thread(value: &Value) -> agent_controller::LoadedThread {
     let mut fields = Fields::of(object(value));
-    let thread = bridge::LoadedThread {
+    let thread = agent_controller::LoadedThread {
         session_thread_id: fields.string("session_thread_id"),
         role: fields.string("role"),
         visibility: fields.string("visibility"),
@@ -215,9 +215,9 @@ fn loaded_thread(value: &Value) -> bridge::LoadedThread {
     thread
 }
 
-fn turn_error(value: &Value) -> bridge::TurnError {
+fn turn_error(value: &Value) -> agent_controller::TurnError {
     let mut fields = Fields::of(object(value));
-    let error = bridge::TurnError {
+    let error = agent_controller::TurnError {
         error_type: fields.string("error_type"),
         message: fields.string("message"),
         retry_status: fields.string("retry_status"),
@@ -227,9 +227,9 @@ fn turn_error(value: &Value) -> bridge::TurnError {
     error
 }
 
-fn stop_reason(value: &Value) -> bridge::IdleStopReason {
+fn stop_reason(value: &Value) -> agent_controller::IdleStopReason {
     let mut fields = Fields::of(object(value));
-    let reason = bridge::IdleStopReason {
+    let reason = agent_controller::IdleStopReason {
         r#type: fields.string("type"),
         event_ids: fields.strings("event_ids"),
     };
@@ -237,9 +237,9 @@ fn stop_reason(value: &Value) -> bridge::IdleStopReason {
     reason
 }
 
-fn model_request(value: &Value) -> bridge::LoadedModelRequest {
+fn model_request(value: &Value) -> agent_controller::LoadedModelRequest {
     let mut fields = Fields::of(object(value));
-    let request = bridge::LoadedModelRequest {
+    let request = agent_controller::LoadedModelRequest {
         model_request_id: fields.string("model_request_id"),
         request_kind: fields.string("request_kind"),
         context_through_message_sequence: fields.integer("context_through_message_sequence"),
@@ -256,9 +256,9 @@ fn model_request(value: &Value) -> bridge::LoadedModelRequest {
     request
 }
 
-fn usage(value: &Value) -> bridge::RequestUsage {
+fn usage(value: &Value) -> agent_controller::RequestUsage {
     let mut fields = Fields::of(object(value));
-    let usage = bridge::RequestUsage {
+    let usage = agent_controller::RequestUsage {
         input_tokens: fields.integer("input_tokens"),
         input_uncached_tokens: fields.optional_integer("input_uncached_tokens"),
         cache_read_input_tokens: fields.optional_integer("cache_read_input_tokens"),
@@ -272,9 +272,9 @@ fn usage(value: &Value) -> bridge::RequestUsage {
     usage
 }
 
-fn tool_call(value: &Value) -> bridge::LoadedToolCall {
+fn tool_call(value: &Value) -> agent_controller::LoadedToolCall {
     let mut fields = Fields::of(object(value));
-    let call = bridge::LoadedToolCall {
+    let call = agent_controller::LoadedToolCall {
         tool_use_event_id: fields.string("tool_use_event_id"),
         model_request_id: fields.string("model_request_id"),
         model_tool_call_id: fields.string("model_tool_call_id"),
@@ -292,9 +292,9 @@ fn tool_call(value: &Value) -> bridge::LoadedToolCall {
     call
 }
 
-fn machine_call(value: &Value) -> bridge::LoadedMachineCall {
+fn machine_call(value: &Value) -> agent_controller::LoadedMachineCall {
     let mut fields = Fields::of(object(value));
-    let call = bridge::LoadedMachineCall {
+    let call = agent_controller::LoadedMachineCall {
         tool_use_event_id: fields.string("tool_use_event_id"),
         tool_kind: fields.string("tool_kind"),
         tool_name: fields.string("tool_name"),
@@ -306,9 +306,9 @@ fn machine_call(value: &Value) -> bridge::LoadedMachineCall {
     call
 }
 
-fn entry(value: &Value) -> bridge::LoadedEntry {
+fn entry(value: &Value) -> agent_controller::LoadedEntry {
     let mut fields = Fields::of(object(value));
-    let entry = bridge::LoadedEntry {
+    let entry = agent_controller::LoadedEntry {
         sequence: fields.integer("sequence"),
         kind: fields.string("kind"),
         source: fields.optional_string("source"),
@@ -322,9 +322,9 @@ fn entry(value: &Value) -> bridge::LoadedEntry {
     entry
 }
 
-fn fork_copy(value: &Value) -> bridge::LoadedForkCopy {
+fn fork_copy(value: &Value) -> agent_controller::LoadedForkCopy {
     let mut fields = Fields::of(object(value));
-    let copy = bridge::LoadedForkCopy {
+    let copy = agent_controller::LoadedForkCopy {
         parent_thread_id: fields.string("parent_thread_id"),
         parent_boundary_event_id: fields.string("parent_boundary_event_id"),
         entries: fields.list("entries", entry),
@@ -333,9 +333,9 @@ fn fork_copy(value: &Value) -> bridge::LoadedForkCopy {
     copy
 }
 
-fn input(value: &Value) -> bridge::LoadedInput {
+fn input(value: &Value) -> agent_controller::LoadedInput {
     let mut fields = Fields::of(object(value));
-    let input = bridge::LoadedInput {
+    let input = agent_controller::LoadedInput {
         runtime_input_id: fields.string("runtime_input_id"),
         input_kind: fields.string("input_kind"),
         status: fields.string("status"),
@@ -349,9 +349,9 @@ fn input(value: &Value) -> bridge::LoadedInput {
     input
 }
 
-fn retry_budgets(value: &Value) -> bridge::RetryBudgets {
+fn retry_budgets(value: &Value) -> agent_controller::RetryBudgets {
     let mut fields = Fields::of(object(value));
-    let budgets = bridge::RetryBudgets {
+    let budgets = agent_controller::RetryBudgets {
         provider_reschedule: fields.integer("provider_reschedule"),
         compaction_reschedule: fields.integer("compaction_reschedule"),
     };
@@ -359,9 +359,9 @@ fn retry_budgets(value: &Value) -> bridge::RetryBudgets {
     budgets
 }
 
-fn thread_prompt(value: &Value) -> bridge::LoadedThreadPrompt {
+fn thread_prompt(value: &Value) -> agent_controller::LoadedThreadPrompt {
     let mut fields = Fields::of(object(value));
-    let prompt = bridge::LoadedThreadPrompt {
+    let prompt = agent_controller::LoadedThreadPrompt {
         prompt_version: fields.integer("prompt_version"),
         system_segments_json: fields.string("system_segments_json"),
         tool_definitions_json: fields.string("tool_definitions_json"),
@@ -371,12 +371,12 @@ fn thread_prompt(value: &Value) -> bridge::LoadedThreadPrompt {
     prompt
 }
 
-pub fn input_content_page(value: &Value) -> bridge::InputContentPage {
+pub fn input_content_page(value: &Value) -> agent_controller::InputContentPage {
     let mut fields = Fields::of(object(value));
-    let page = bridge::InputContentPage {
+    let page = agent_controller::InputContentPage {
         contents: fields.list("contents", |value| {
             let mut fields = Fields::of(object(value));
-            let content = bridge::InputContent {
+            let content = agent_controller::InputContent {
                 runtime_input_id: fields.string("runtime_input_id"),
                 content_json: fields.string("content_json"),
                 content_offset: fields.optional_integer("content_offset"),
@@ -387,7 +387,7 @@ pub fn input_content_page(value: &Value) -> bridge::InputContentPage {
         continuation: fields.string("continuation"),
         entries: fields.list("entries", |value| {
             let mut fields = Fields::of(object(value));
-            let content = bridge::EntryContent {
+            let content = agent_controller::EntryContent {
                 sequence: fields.integer("sequence"),
                 parts_json: fields.strings("parts_json"),
                 fork_copy: fields.boolean("fork_copy"),

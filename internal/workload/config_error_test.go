@@ -18,7 +18,7 @@ func TestConfigErrorReportsSafeMessage(t *testing.T) {
 }
 
 func TestAsConfigErrorDetectsDirectAndWrapped(t *testing.T) {
-	direct := workload.NewConfigError("TETRAL_QUEUE_GRPC_ADDR is required")
+	direct := workload.NewConfigError("TETRAL_AGENT_CONTROLLER_GRPC_ADDR is required")
 	if got, ok := workload.AsConfigError(direct); !ok || got.Error() != direct.Error() {
 		t.Fatalf("AsConfigError(direct) = (%v, %v); want the same ConfigError", got, ok)
 	}

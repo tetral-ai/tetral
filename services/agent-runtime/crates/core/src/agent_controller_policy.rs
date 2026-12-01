@@ -19,7 +19,7 @@ pub enum MethodDeadline {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BridgeMethodPolicies {
+pub struct AgentControllerMethodPolicies {
     rows: BTreeMap<String, MethodRow>,
 }
 
@@ -33,15 +33,17 @@ const SERVICE_PATH: &str = "/tetral.agent_controller.v1.AgentControllerService/"
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PolicyError {
-    #[error("bridge-method-policy.json does not parse: {0}")]
+    #[error("agent-controller-method-policy.json does not parse: {0}")]
     Unreadable(String),
-    #[error("bridge-method-policy.json lists {0} twice")]
+    #[error("agent-controller-method-policy.json lists {0} twice")]
     Repeated(String),
-    #[error("bridge-method-policy.json gives {method} the kind {kind} without the values it needs")]
+    #[error(
+        "agent-controller-method-policy.json gives {method} the kind {kind} without the values it needs"
+    )]
     Incomplete { method: String, kind: String },
-    #[error("bridge-method-policy.json gives {0} a path outside AgentControllerService")]
+    #[error("agent-controller-method-policy.json gives {0} a path outside AgentControllerService")]
     Path(String),
-    #[error("{0} names a method that bridge-method-policy.json does not list")]
+    #[error("{0} names a method that agent-controller-method-policy.json does not list")]
     UnknownMethod(String),
     #[error("{0} names a method whose deadline takes no override")]
     NotOverridable(String),
@@ -64,8 +66,8 @@ struct PolicyRow {
     max_timeout_ms: Option<u64>,
 }
 
-impl BridgeMethodPolicies {
-    pub fn parse(text: &str) -> Result<BridgeMethodPolicies, PolicyError> {
+impl AgentControllerMethodPolicies {
+    pub fn parse(text: &str) -> Result<AgentControllerMethodPolicies, PolicyError> {
         let rows: Vec<PolicyRow> = serde_json::from_str(text)
             .map_err(|error| PolicyError::Unreadable(error.to_string()))?;
         let mut table = BTreeMap::new();
@@ -107,7 +109,7 @@ impl BridgeMethodPolicies {
                 return Err(PolicyError::Repeated(row.method));
             }
         }
-        Ok(BridgeMethodPolicies { rows: table })
+        Ok(AgentControllerMethodPolicies { rows: table })
     }
 
     pub fn methods(&self) -> impl Iterator<Item = (&str, MethodDeadline)> {
@@ -128,7 +130,7 @@ impl BridgeMethodPolicies {
         mut self,
         method: &str,
         timeout: Duration,
-    ) -> Result<BridgeMethodPolicies, PolicyError> {
+    ) -> Result<AgentControllerMethodPolicies, PolicyError> {
         match self.rows.get_mut(method).map(|row| &mut row.deadline) {
             None => Err(PolicyError::UnknownMethod(method.to_owned())),
             Some(MethodDeadline::Fixed(fixed)) => {
@@ -146,7 +148,7 @@ impl BridgeMethodPolicies {
     }
 }
 
-pub fn bridge_method_timeout_key(method: &str) -> String {
+pub fn agent_controller_method_timeout_key(method: &str) -> String {
     match method {
         "RegisterRuntimeProcess" => "TETRAL_RUNTIME_REGISTER_TIMEOUT_MS".to_owned(),
         "ReportRuntimeProcess" => "TETRAL_RUNTIME_REPORT_TIMEOUT_MS".to_owned(),
@@ -164,22 +166,22 @@ pub fn bridge_method_timeout_key(method: &str) -> String {
     }
 }
 
-pub fn bridge_method_deadline(
-    policies: &BridgeMethodPolicies,
+pub fn agent_controller_method_deadline(
+    policies: &AgentControllerMethodPolicies,
     method: &str,
     now: Instant,
     remaining: Option<Instant>,
     request_bytes: Option<EncodedBytes>,
 ) -> Option<Instant> {
     let Some(policy) = policies.deadline_of(method) else {
-        panic!("a Bridge call names a method that the policy table does not list");
+        panic!("an Agent Controller call names a method that the policy table does not list");
     };
     let timeout = match policy {
         MethodDeadline::NoDeadline => return remaining,
         MethodDeadline::RemainingProviderBudget => {
             let Some(remaining) = remaining else {
                 panic!(
-                    "a Bridge call whose deadline is the provider's remaining budget was made without that budget"
+                    "an Agent Controller call whose deadline is the provider's remaining budget was made without that budget"
                 );
             };
             return Some(remaining);
@@ -191,7 +193,7 @@ pub fn bridge_method_deadline(
             largest,
         } => {
             let Some(EncodedBytes(bytes)) = request_bytes else {
-                panic!("a size-scaled Bridge call was made without its encoded size");
+                panic!("a size-scaled Agent Controller call was made without its encoded size");
             };
             let per_mib_ms = u64::try_from(per_mib.as_millis()).unwrap_or(u64::MAX);
             let scaled_ms = per_mib_ms.saturating_mul(bytes).div_ceil(MIB);

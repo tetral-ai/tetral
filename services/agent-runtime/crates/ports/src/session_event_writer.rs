@@ -1,18 +1,18 @@
+use tetral_runtime_core::agent_controller_methods::{
+    AgentControllerMethod, CommitRuntimeTermination, FinishIdle, SettleToolResult, WriteEvent,
+    WriteRequestEnd,
+};
 use tetral_runtime_core::answers::{
     EventAck, IdleAck, RequestEndAck, RequestEndDisposition, TerminationAck, ToolResultAck,
     WriteAnswer,
 };
-use tetral_runtime_core::bridge_methods::{
-    BridgeMethod, CommitRuntimeTermination, FinishIdle, SettleToolResult, WriteEvent,
-    WriteRequestEnd,
-};
 use tetral_runtime_core::failures::{RuntimeFailure, SessionEventWriterError, UnknownStatus};
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{EventId, MessageSequence};
-use tetral_runtime_core::ports::{BridgeCalls, SessionEventWriter};
+use tetral_runtime_core::ports::{AgentControllerCalls, SessionEventWriter};
 use tetral_runtime_core::retry_policies::session_event_writer_retry_policy;
 use tetral_runtime_kernel::{AttemptEnd, Spawner, retry};
-use tetral_runtime_protocol::tetral::agent_controller::v1 as bridge;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::{
     commit_runtime_termination_response, finish_idle_response, settle_tool_result_response,
     write_event_response, write_request_end_committed, write_request_end_duplicate,
@@ -27,13 +27,13 @@ const APPROVAL_REVIEW_FAILURE: &str = "approval_review.failure";
 const WRITER_COMPONENT: &str = "session-event-writer";
 
 #[derive(Clone)]
-pub struct BridgeSessionEventWriter<B: BridgeCalls> {
+pub struct AgentControllerSessionEventWriter<B: AgentControllerCalls> {
     calls: B,
 }
 
-impl<B: BridgeCalls> BridgeSessionEventWriter<B> {
-    pub fn new(calls: B) -> BridgeSessionEventWriter<B> {
-        BridgeSessionEventWriter { calls }
+impl<B: AgentControllerCalls> AgentControllerSessionEventWriter<B> {
+    pub fn new(calls: B) -> AgentControllerSessionEventWriter<B> {
+        AgentControllerSessionEventWriter { calls }
     }
 
     async fn durable<M, T>(
@@ -44,7 +44,7 @@ impl<B: BridgeCalls> BridgeSessionEventWriter<B> {
         answer: impl Fn(M::Response) -> Result<T, SessionEventWriterError>,
     ) -> Result<T, SessionEventWriterError>
     where
-        M: BridgeMethod,
+        M: AgentControllerMethod,
     {
         let policy = session_event_writer_retry_policy();
         let signal = owner.signal();
@@ -84,7 +84,7 @@ fn by_the_general_table(
 
 fn request_end_failure(failure: &RuntimeFailure) -> SessionEventWriterError {
     match failure {
-        RuntimeFailure::BridgeCall(GrpcCode::AlreadyExists) => {
+        RuntimeFailure::AgentControllerCall(GrpcCode::AlreadyExists) => {
             SessionEventWriterError::of_superseded_write()
         }
         _ => SessionEventWriterError::of_runtime_failure(failure, UnknownStatus::Unknown),
@@ -128,7 +128,7 @@ fn event_ack(
 fn event_answer(
     preallocated: Option<&EventId>,
     carries_context: bool,
-    response: bridge::WriteEventResponse,
+    response: agent_controller::WriteEventResponse,
 ) -> Result<WriteAnswer<EventAck>, SessionEventWriterError> {
     match response.outcome {
         Some(write_event_response::Outcome::Committed(committed)) => {
@@ -159,7 +159,7 @@ enum RequestEndKind {
     Compacted,
 }
 
-fn request_end_kind(request: &bridge::WriteRequestEndRequest) -> RequestEndKind {
+fn request_end_kind(request: &agent_controller::WriteRequestEndRequest) -> RequestEndKind {
     if request.reschedule.is_some() {
         RequestEndKind::Rescheduled
     } else if request.compaction_context.is_some() && !request.is_error {
@@ -200,8 +200,8 @@ fn checked_disposition(
 }
 
 fn checked_interrupt_results(
-    results: Vec<bridge::RuntimeInterruptToolResult>,
-) -> Result<Vec<bridge::RuntimeInterruptToolResult>, SessionEventWriterError> {
+    results: Vec<agent_controller::RuntimeInterruptToolResult>,
+) -> Result<Vec<agent_controller::RuntimeInterruptToolResult>, SessionEventWriterError> {
     if are_well_formed(&results) {
         Ok(results)
     } else {
@@ -213,7 +213,7 @@ fn request_end_ack(
     expected: RequestEndKind,
     event_id: String,
     disposition: Option<RequestEndDisposition>,
-    interrupt_tool_results: Vec<bridge::RuntimeInterruptToolResult>,
+    interrupt_tool_results: Vec<agent_controller::RuntimeInterruptToolResult>,
 ) -> Result<RequestEndAck, SessionEventWriterError> {
     Ok(RequestEndAck {
         request_end_event_id: persisted(event_id)?,
@@ -254,11 +254,11 @@ fn request_end_disposition_of_duplicate(
     })
 }
 
-impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
+impl<B: AgentControllerCalls> SessionEventWriter for AgentControllerSessionEventWriter<B> {
     async fn append(
         &self,
         owner: &Spawner,
-        request: bridge::WriteEventRequest,
+        request: agent_controller::WriteEventRequest,
     ) -> Result<WriteAnswer<EventAck>, SessionEventWriterError> {
         let preallocated = request.preallocated_event_id.clone().map(EventId);
         let carries_context =
@@ -276,7 +276,7 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
     async fn settle_tool_result(
         &self,
         owner: &Spawner,
-        request: bridge::SettleToolResultRequest,
+        request: agent_controller::SettleToolResultRequest,
     ) -> Result<WriteAnswer<ToolResultAck>, SessionEventWriterError> {
         self.durable::<SettleToolResult, _>(
             owner,
@@ -299,7 +299,7 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
     async fn write_request_end(
         &self,
         owner: &Spawner,
-        request: bridge::WriteRequestEndRequest,
+        request: agent_controller::WriteRequestEndRequest,
     ) -> Result<WriteAnswer<RequestEndAck>, SessionEventWriterError> {
         let expected = request_end_kind(&request);
         self.durable::<WriteRequestEnd, _>(owner, request, request_end_failure, |response| {
@@ -330,7 +330,7 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
     async fn finish_idle(
         &self,
         owner: &Spawner,
-        request: bridge::FinishIdleRequest,
+        request: agent_controller::FinishIdleRequest,
     ) -> Result<WriteAnswer<IdleAck>, SessionEventWriterError> {
         self.durable::<FinishIdle, _>(
             owner,
@@ -357,7 +357,7 @@ impl<B: BridgeCalls> SessionEventWriter for BridgeSessionEventWriter<B> {
     async fn commit_runtime_termination(
         &self,
         owner: &Spawner,
-        request: bridge::CommitRuntimeTerminationRequest,
+        request: agent_controller::CommitRuntimeTerminationRequest,
     ) -> Result<WriteAnswer<TerminationAck>, SessionEventWriterError> {
         self.durable::<CommitRuntimeTermination, _>(
             owner,

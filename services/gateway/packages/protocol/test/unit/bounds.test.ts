@@ -36,7 +36,7 @@ const approvalReviewerOutputSchemaJson = await readFile(
 );
 
 describe("Gateway protocol bounds", () => {
-  test("preserves real Bridge Start ACK identity separately from new Gateway content IDs", () => {
+  test("preserves real AgentController Start ACK identity separately from new Gateway content IDs", () => {
     expect(validateProviderRequest(validProviderRequest({modelRequestStartEventId:"evt_07105b47741e2ac3"}))).toEqual({ok:true});
     for(const modelRequestStartEventId of ["", "x".repeat(MaxIdBytes+1), "evt_\ud800"])
       expectInvalid(validateProviderRequest(validProviderRequest({modelRequestStartEventId})));

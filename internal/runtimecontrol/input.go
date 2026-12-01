@@ -25,14 +25,14 @@ type InputFinalization struct {
 	Status          string
 }
 
-func LockRuntimeInboxFinalizationTx(ctx context.Context, tx *dbconnect.Tx, job InputIdentity) (InputFinalization, error) {
+func LockRuntimeInboxFinalizationTx(ctx context.Context, tx *dbconnect.Tx, owed InputIdentity) (InputFinalization, error) {
 	var row InputFinalization
 	var eventIDsJSON string
 	err := tx.QueryRow(ctx, `SELECT session_thread_id, input_kind, rejection_reason_code,
 		event_ids_json, sequence_from, sequence_to, status
 		FROM session_runtime_inbox
 		WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3
-		FOR UPDATE`, job.WorkspaceID, job.SessionID, job.RuntimeInputID).Scan(
+		FOR UPDATE`, owed.WorkspaceID, owed.SessionID, owed.RuntimeInputID).Scan(
 		&row.ThreadID, &row.InputKind, &row.RejectionReason, &eventIDsJSON,
 		&row.SequenceFrom, &row.SequenceTo, &row.Status,
 	)
@@ -45,76 +45,76 @@ func LockRuntimeInboxFinalizationTx(ctx context.Context, tx *dbconnect.Tx, job I
 	if err := json.Unmarshal([]byte(eventIDsJSON), &row.EventIDs); err != nil || row.EventIDs == nil {
 		return InputFinalization{}, InvalidRuntimeFinalizationIdentity("runtime Inbox event identity is invalid")
 	}
-	if row.ThreadID != job.SessionThreadID {
-		return InputFinalization{}, InvalidRuntimeFinalizationIdentity("runtime Inbox thread conflicts with Queue custody")
+	if row.ThreadID != owed.SessionThreadID {
+		return InputFinalization{}, InvalidRuntimeFinalizationIdentity("runtime Inbox thread conflicts with delivery custody")
 	}
 
-	switch job.InputKind {
+	switch owed.InputKind {
 	case "agent_mail":
-		if row.InputKind != "agent_mail" || len(job.EventIDs) != 0 || job.SequenceFrom != 0 || job.SequenceTo != 0 {
-			return InputFinalization{}, InvalidRuntimeFinalizationIdentity("agent mail Queue identity conflicts with Inbox custody")
+		if row.InputKind != "agent_mail" || len(owed.EventIDs) != 0 || owed.SequenceFrom != 0 || owed.SequenceTo != 0 {
+			return InputFinalization{}, InvalidRuntimeFinalizationIdentity("agent mail delivery identity conflicts with Inbox custody")
 		}
 		if row.Status == "dead_lettered" {
 			return row, nil
 		}
-		if err := validateAgentMailFinalizationIdentityTx(ctx, tx, job, row); err != nil {
+		if err := validateAgentMailFinalizationIdentityTx(ctx, tx, owed, row); err != nil {
 			return InputFinalization{}, err
 		}
 	case "task_notification":
-		if row.InputKind != "task_notification" || len(job.EventIDs) != 0 || len(row.EventIDs) != 0 ||
-			job.SequenceFrom != 0 || job.SequenceTo != 0 || row.SequenceFrom.Valid || row.SequenceTo.Valid {
-			return InputFinalization{}, InvalidRuntimeFinalizationIdentity("task notification Queue identity conflicts with Inbox custody")
+		if row.InputKind != "task_notification" || len(owed.EventIDs) != 0 || len(row.EventIDs) != 0 ||
+			owed.SequenceFrom != 0 || owed.SequenceTo != 0 || row.SequenceFrom.Valid || row.SequenceTo.Valid {
+			return InputFinalization{}, InvalidRuntimeFinalizationIdentity("task notification delivery identity conflicts with Inbox custody")
 		}
 		if row.Status == "dead_lettered" {
 			return row, nil
 		}
-		if err := validateTaskNotificationFinalizationIdentityTx(ctx, tx, job); err != nil {
+		if err := validateTaskNotificationFinalizationIdentityTx(ctx, tx, owed); err != nil {
 			return InputFinalization{}, err
 		}
 	case runtimeinput.KindMachineMessage, runtimeinput.KindDriveSync:
-		if row.InputKind != job.InputKind || len(job.EventIDs) != 0 || len(row.EventIDs) != 0 ||
-			job.SequenceFrom != 0 || job.SequenceTo != 0 || row.SequenceFrom.Valid || row.SequenceTo.Valid {
-			return InputFinalization{}, InvalidRuntimeFinalizationIdentity(job.InputKind + " Queue identity conflicts with Inbox custody")
+		if row.InputKind != owed.InputKind || len(owed.EventIDs) != 0 || len(row.EventIDs) != 0 ||
+			owed.SequenceFrom != 0 || owed.SequenceTo != 0 || row.SequenceFrom.Valid || row.SequenceTo.Valid {
+			return InputFinalization{}, InvalidRuntimeFinalizationIdentity(owed.InputKind + " delivery identity conflicts with Inbox custody")
 		}
 	default:
-		kindMatches := row.InputKind == job.InputKind
-		if job.InputKind == "messages" && row.InputKind == "rejection" {
+		kindMatches := row.InputKind == owed.InputKind
+		if owed.InputKind == "messages" && row.InputKind == "rejection" {
 			kindMatches = row.RejectionReason.Valid && (row.RejectionReason.String == "runtime_command_payload_too_large" || row.RejectionReason.String == "runtime_command_rejected")
 		}
-		if !kindMatches || len(job.EventIDs) == 0 || !slices.Equal(row.EventIDs, job.EventIDs) ||
-			!row.SequenceFrom.Valid || !row.SequenceTo.Valid || row.SequenceFrom.Int64 != job.SequenceFrom || row.SequenceTo.Int64 != job.SequenceTo ||
-			job.SequenceTo-job.SequenceFrom+1 != int64(len(job.EventIDs)) {
-			return InputFinalization{}, InvalidRuntimeFinalizationIdentity("runtime Queue identity conflicts with Inbox custody")
+		if !kindMatches || len(owed.EventIDs) == 0 || !slices.Equal(row.EventIDs, owed.EventIDs) ||
+			!row.SequenceFrom.Valid || !row.SequenceTo.Valid || row.SequenceFrom.Int64 != owed.SequenceFrom || row.SequenceTo.Int64 != owed.SequenceTo ||
+			owed.SequenceTo-owed.SequenceFrom+1 != int64(len(owed.EventIDs)) {
+			return InputFinalization{}, InvalidRuntimeFinalizationIdentity("runtime delivery identity conflicts with Inbox custody")
 		}
 	}
 	return row, nil
 }
 
-func validateAgentMailFinalizationIdentityTx(ctx context.Context, tx *dbconnect.Tx, job InputIdentity, inbox InputFinalization) error {
-	deliveryID := strings.TrimPrefix(job.RuntimeInputID, "agent_mail:")
-	if deliveryID == "" || deliveryID == job.RuntimeInputID {
+func validateAgentMailFinalizationIdentityTx(ctx context.Context, tx *dbconnect.Tx, owed InputIdentity, inbox InputFinalization) error {
+	deliveryID := strings.TrimPrefix(owed.RuntimeInputID, "agent_mail:")
+	if deliveryID == "" || deliveryID == owed.RuntimeInputID {
 		return InvalidRuntimeFinalizationIdentity("agent mail runtime input id is invalid")
 	}
 	if inbox.Status == "committed" {
-		_, err := committedAgentMailSourceEventTx(ctx, tx, job, inbox)
+		_, err := committedAgentMailSourceEventTx(ctx, tx, owed, inbox)
 		return err
 	}
-	envelope, err := LoadStoredAgentMailEnvelopeByDeliveryTx(ctx, tx, job.WorkspaceID, job.SessionID, deliveryID)
+	envelope, err := LoadStoredAgentMailEnvelopeByDeliveryTx(ctx, tx, owed.WorkspaceID, owed.SessionID, deliveryID)
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
 			return InvalidRuntimeFinalizationIdentity("agent mail envelope is missing")
 		}
 		return err
 	}
-	if envelope.TargetThreadID != job.SessionThreadID || envelope.SourceThreadID == "" {
-		return InvalidRuntimeFinalizationIdentity("agent mail envelope conflicts with Queue custody")
+	if envelope.TargetThreadID != owed.SessionThreadID || envelope.SourceThreadID == "" {
+		return InvalidRuntimeFinalizationIdentity("agent mail envelope conflicts with delivery custody")
 	}
 	if inbox.Status == "queued" {
 		if len(inbox.EventIDs) == 0 && !inbox.SequenceFrom.Valid && !inbox.SequenceTo.Valid {
 			return nil
 		}
 	}
-	receivedEventID := StableRuntimeID("agent_mail_received_event", job.WorkspaceID, job.SessionID, job.SessionThreadID, deliveryID)
+	receivedEventID := StableRuntimeID("agent_mail_received_event", owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, deliveryID)
 	if len(inbox.EventIDs) != 1 || inbox.EventIDs[0] != receivedEventID || !inbox.SequenceFrom.Valid || !inbox.SequenceTo.Valid || inbox.SequenceFrom.Int64 != inbox.SequenceTo.Int64 {
 		return InvalidRuntimeFinalizationIdentity("agent mail received identity conflicts with Inbox custody")
 	}
@@ -124,11 +124,11 @@ func validateAgentMailFinalizationIdentityTx(ctx context.Context, tx *dbconnect.
 func committedAgentMailSourceEventTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
-	job InputIdentity,
+	owed InputIdentity,
 	inbox InputFinalization,
 ) (string, error) {
-	deliveryID := strings.TrimPrefix(job.RuntimeInputID, "agent_mail:")
-	if deliveryID == "" || deliveryID == job.RuntimeInputID || len(inbox.EventIDs) != 1 ||
+	deliveryID := strings.TrimPrefix(owed.RuntimeInputID, "agent_mail:")
+	if deliveryID == "" || deliveryID == owed.RuntimeInputID || len(inbox.EventIDs) != 1 ||
 		!inbox.SequenceFrom.Valid || !inbox.SequenceTo.Valid || inbox.SequenceFrom.Int64 != inbox.SequenceTo.Int64 {
 		return "", InvalidRuntimeFinalizationIdentity("committed agent mail identity is invalid")
 	}
@@ -136,7 +136,7 @@ func committedAgentMailSourceEventTx(
 	err := tx.QueryRow(ctx, `SELECT sequence FROM session_messages
 		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND input_key=$4
 		FOR UPDATE`,
-		job.WorkspaceID, job.SessionID, job.SessionThreadID, job.RuntimeInputID,
+		owed.WorkspaceID, owed.SessionID, owed.SessionThreadID, owed.RuntimeInputID,
 	).Scan(&messageSequence)
 	if dbconnect.IsNoRows(err) {
 		return "", InvalidRuntimeFinalizationIdentity("committed agent mail Message relation is missing")
@@ -147,8 +147,8 @@ func committedAgentMailSourceEventTx(
 	return inbox.EventIDs[0], nil
 }
 
-func validateTaskNotificationFinalizationIdentityTx(ctx context.Context, tx *dbconnect.Tx, job InputIdentity) error {
-	taskID := TaskNotificationTaskID(job.RuntimeInputID)
+func validateTaskNotificationFinalizationIdentityTx(ctx context.Context, tx *dbconnect.Tx, owed InputIdentity) error {
+	taskID := TaskNotificationTaskID(owed.RuntimeInputID)
 	if taskID == "" {
 		return InvalidRuntimeFinalizationIdentity("task notification runtime input id is invalid")
 	}
@@ -163,7 +163,7 @@ func validateTaskNotificationFinalizationIdentityTx(ctx context.Context, tx *dbc
 		)
 		FROM session_background_tasks task
 		WHERE task.workspace_id=$1 AND task.session_id=$2 AND task.task_id=$3 FOR UPDATE`,
-		job.WorkspaceID, job.SessionID, taskID,
+		owed.WorkspaceID, owed.SessionID, taskID,
 	).Scan(&threadID, &sourceToolUseEventID, &taskStatus, &terminalResultJSON, &sourceExists)
 	if dbconnect.IsNoRows(err) {
 		return InvalidRuntimeFinalizationIdentity("task notification source is missing")
@@ -171,9 +171,9 @@ func validateTaskNotificationFinalizationIdentityTx(ctx context.Context, tx *dbc
 	if err != nil {
 		return err
 	}
-	if threadID != job.SessionThreadID || sourceToolUseEventID == "" || !sourceExists || !ValidBackgroundTaskTerminalStatus(taskStatus) ||
+	if threadID != owed.SessionThreadID || sourceToolUseEventID == "" || !sourceExists || !ValidBackgroundTaskTerminalStatus(taskStatus) ||
 		!terminalResultJSON.Valid || !json.Valid([]byte(terminalResultJSON.String)) {
-		return InvalidRuntimeFinalizationIdentity("task notification source conflicts with Queue custody")
+		return InvalidRuntimeFinalizationIdentity("task notification source conflicts with delivery custody")
 	}
 	return nil
 }

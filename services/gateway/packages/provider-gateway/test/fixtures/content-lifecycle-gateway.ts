@@ -6,7 +6,7 @@ import { publicStreamingScript, type PublicStreamingScenario } from "../../../..
 import { createNatsPreviewPublisher } from "../../src/providers/preview-nats.js";
 import type { PreviewNatsConfig } from "../../src/providers/preview-config.js";
 import { createPublicStreamingPublisherControls, type PublicPublisherControl } from "../../../../../../integration/testdata/public-streaming-publisher.js";
-import { BridgeAPIAttachmentResolver } from "../../src/attachments.js";
+import { AgentControllerAttachmentResolver } from "../../src/attachments.js";
 import { Metadata, Server, status } from "@grpc/grpc-js";
 import { createProviderGatewayApp } from "../../src/app.js";
 import { createProviderClientRegistry } from "../../src/providers/clients.js";
@@ -34,8 +34,8 @@ export interface ContentLifecycleGatewayFixtureOptions {
  readonly memorySampleIntervalMs?:number;
  readonly scenario?:ContentLifecycleScenario;
  readonly followupScenario?:ContentLifecycleScenario;
- readonly bridgeAddress?:string;
- readonly bridgeToken?:string;
+ readonly agentControllerAddress?:string;
+ readonly agentControllerToken?:string;
  readonly blockCount?:number;
  readonly emptyRecords?:number;
  readonly textCodeUnits?:number;
@@ -67,7 +67,7 @@ export function contentLifecycleRequest(overrides:Partial<ProviderRequest>={},id
 }
 export function contentLifecycleMetadata(runtimeId:string=ContentLifecycleRuntimeId):Metadata {const metadata=new Metadata();metadata.set("authorization",`bearer ${testRoleKeys.token("runtime")}`);metadata.set("tetral-runtime-id",runtimeId);return metadata;}
 export async function createContentLifecycleGatewayFixture(options:ContentLifecycleGatewayFixtureOptions={}) {
- if((options.bridgeAddress===undefined)!==(options.bridgeToken===undefined)||options.bridgeToken==="")throw new Error("fixture Bridge address/token required together");
+ if((options.agentControllerAddress===undefined)!==(options.agentControllerToken===undefined)||options.agentControllerToken==="")throw new Error("fixture Agent Controller address/token required together");
  if(options.holdFirstWriteCallback&&!options.measureResources)throw new Error("held write observation requires resource observation");
  const scenario=options.scenario??"interleaved", fragmentCodeUnits=options.fragmentCodeUnits??8192, textCodeUnits=options.textCodeUnits??8*1024*1024;
  if(!Number.isSafeInteger(fragmentCodeUnits)||fragmentCodeUnits<1||fragmentCodeUnits>65536||!Number.isSafeInteger(textCodeUnits)||textCodeUnits<0||textCodeUnits>16*1024*1024)throw new Error("invalid fixture controls");
@@ -219,10 +219,10 @@ export async function createContentLifecycleGatewayFixture(options:ContentLifecy
    return originalAddService.call(this,definition,implementation);
   };
  }
- let attachmentResolver:BridgeAPIAttachmentResolver|undefined;
- if(options.bridgeAddress!==undefined) {
-  if(options.bridgeToken===undefined||options.bridgeToken.length===0)throw new Error("fixture Bridge token required");
-  attachmentResolver=new BridgeAPIAttachmentResolver({address:options.bridgeAddress,roleToken:options.bridgeToken});
+ let attachmentResolver:AgentControllerAttachmentResolver|undefined;
+ if(options.agentControllerAddress!==undefined) {
+  if(options.agentControllerToken===undefined||options.agentControllerToken.length===0)throw new Error("fixture Agent Controller token required");
+  attachmentResolver=new AgentControllerAttachmentResolver({address:options.agentControllerAddress,roleToken:options.agentControllerToken});
  }
  if(options.previewPublisherControls!==undefined&&options.previewNats===undefined)throw new Error("publisher controls require actual NATS configuration");
  const publisherControls=options.previewPublisherControls===undefined?undefined:createPublicStreamingPublisherControls(options.previewPublisherControls.holdInitialConnect,options.previewPublisherControls.holdAfterNativeConnect);
@@ -318,7 +318,7 @@ function* sseScript(scenario:ContentLifecycleScenario,textCodeUnits:number,fragm
  }
  yield event({type:"message_delta",delta:{stop_reason:scenario==="interleaved"||durable||scenario==="tool-before-text"?"tool_use":"end_turn",stop_sequence:null},usage:{output_tokens:4}});yield event({type:"message_stop"});
 }
-function fixtureConfig():ProviderGatewayConfig {return {deploymentEnvironment:"test",diagnostics:{level:"info",maxRecordBytes:16384,summaryIntervalMs:30000,burst:1,traceSampleRatio:1,dbSlowQueryMs:250},serviceVersion:"test",grpcBindAddress:"127.0.0.1:0",httpBindAddress:"127.0.0.1:0",roleToken:testRoleKeys.token("provider-gateway"),rolePublicKey:testRoleKeys.publicKey,runtimeBindingTokenHMACKey:ContentLifecycleBindingKey,databaseUrl:"postgres://fixture.invalid/tetral",databasePool:{max:10,idleTimeout:30,maxLifetime:1800,connectionTimeout:30,statementTimeoutMs:30000},drainTimeoutMs:30000,cancelJoinTimeoutMs:5000,vaultKeyHex:MasterKey,bridgeApiGrpcAddress:"127.0.0.1:1",maxConcurrentTurns:8};}
+function fixtureConfig():ProviderGatewayConfig {return {deploymentEnvironment:"test",diagnostics:{level:"info",maxRecordBytes:16384,summaryIntervalMs:30000,burst:1,traceSampleRatio:1,dbSlowQueryMs:250},serviceVersion:"test",grpcBindAddress:"127.0.0.1:0",httpBindAddress:"127.0.0.1:0",roleToken:testRoleKeys.token("provider-gateway"),rolePublicKey:testRoleKeys.publicKey,runtimeBindingTokenHMACKey:ContentLifecycleBindingKey,databaseUrl:"postgres://fixture.invalid/tetral",databasePool:{max:10,idleTimeout:30,maxLifetime:1800,connectionTimeout:30,statementTimeoutMs:30000},drainTimeoutMs:30000,cancelJoinTimeoutMs:5000,vaultKeyHex:MasterKey,agentControllerGrpcAddress:"127.0.0.1:1",maxConcurrentTurns:8};}
 
 function gate(held:boolean):{readonly wait:Promise<void>;readonly release:()=>void}{let release=()=>{};const wait=held?new Promise<void>(resolve=>{release=resolve;}):Promise.resolve();return {wait,release};}
 

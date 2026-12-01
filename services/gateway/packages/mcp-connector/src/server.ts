@@ -5,7 +5,7 @@
  * process's dedicated internal listener. Runtime-facing RunMcpTool carries
  * bounded JSON input and refs-only results; ListMcpTools carries scoped
  * configured Server requests and tool definitions and admits no caller. Raw decoded media leaves the
- * connector only through its separate Bridge commit client. This adapter applies
+ * connector only through its separate AgentController commit client. This adapter applies
  * symmetric message limits and preserves only intentional service status errors,
  * mapping every unexpected failure to a bounded internal error. The process
  * command creates and controls the listener; generated handlers call the service

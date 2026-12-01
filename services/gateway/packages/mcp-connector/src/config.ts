@@ -19,7 +19,7 @@ interface McpConnectorConfig {
   readonly httpBindAddress: string;
   readonly roleToken: string;
   readonly rolePublicKey: string;
-  readonly bridgeApiGrpcAddress: string;
+  readonly agentControllerGrpcAddress: string;
   readonly runtimeBindingTokenHMACKey: string;
   readonly databaseUrl: string;
   readonly databasePool: DatabasePoolConfig;
@@ -29,12 +29,12 @@ interface McpConnectorConfig {
   };
   readonly drainTimeoutMs: number;
   readonly cancelJoinTimeoutMs: number;
-  readonly bridgePolicies: McpBridgePolicies;
+  readonly agentControllerPolicies: McpAgentControllerPolicies;
   readonly clientPolicies: McpClientPolicies;
   readonly vaultKeyHex: string;
 }
 
-export const McpBridgePolicyDefaults = Object.freeze({
+export const McpAgentControllerPolicyDefaults = Object.freeze({
   claimMcpToolResult: 10000,
   commitMcpToolResult: 10000,
   relinquishMcpToolResult: 10000,
@@ -47,8 +47,8 @@ export const McpClientPolicyDefaults = Object.freeze({
   idleTimeoutMs: MCP_SESSION_IDLE_TIMEOUT_MS,
   discoveryTimeoutMs: MCP_DISCOVERY_TIMEOUT_MS,
 });
-export type McpBridgePolicies = Readonly<
-  Record<keyof typeof McpBridgePolicyDefaults, number>
+export type McpAgentControllerPolicies = Readonly<
+  Record<keyof typeof McpAgentControllerPolicyDefaults, number>
 >;
 export type McpClientPolicies = Readonly<
   Record<keyof typeof McpClientPolicyDefaults, number>
@@ -69,12 +69,12 @@ function parseLifecyclePolicies(
   env: Readonly<Record<string, string | undefined>>,
 ):
   | {
-      readonly bridgePolicies: McpBridgePolicies;
+      readonly agentControllerPolicies: McpAgentControllerPolicies;
       readonly clientPolicies: McpClientPolicies;
     }
   | undefined {
   const parsed: Record<string, number> = {
-    ...McpBridgePolicyDefaults,
+    ...McpAgentControllerPolicyDefaults,
     ...McpClientPolicyDefaults,
   };
   for (const [method, key] of Object.entries(lifecyclePolicyKeys)) {
@@ -91,7 +91,7 @@ function parseLifecyclePolicies(
   if (parsed.executionTimeoutMs! > MCP_EXECUTION_TIMEOUT_MS || parsed.commitMcpToolResult! > MCP_FIRST_COMMIT_RESERVE_MS ||
       parsed.executionTimeoutMs! + parsed.commitMcpToolResult! > MCP_CLAIM_LEASE_SECONDS * 1000) return undefined;
   return {
-    bridgePolicies: {
+    agentControllerPolicies: {
       claimMcpToolResult: parsed.claimMcpToolResult!,
       commitMcpToolResult: parsed.commitMcpToolResult!,
       relinquishMcpToolResult: parsed.relinquishMcpToolResult!,
@@ -206,7 +206,7 @@ function loadMcpConnectorConfig(env: Record<string, string | undefined>): McpCon
       httpBindAddress: env.TETRAL_MCP_CONNECTOR_HTTP_ADDR,
       roleToken: env.TETRAL_ROLE_TOKEN,
       rolePublicKey: env.TETRAL_ROLE_PUBLIC_KEY,
-      bridgeApiGrpcAddress: env.TETRAL_AGENT_CONTROLLER_GRPC_ADDR,
+      agentControllerGrpcAddress: env.TETRAL_AGENT_CONTROLLER_GRPC_ADDR,
       runtimeBindingTokenHMACKey: env.TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY,
       databaseUrl: env.TETRAL_DATABASE_URL,
       databasePool,
