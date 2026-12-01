@@ -24,15 +24,10 @@ import (
 const natsConnectTimeout = time.Second
 const natsReconnectWait = time.Second
 
-// The broker deployment and parser/admission reservation use the same ceiling.
-// A fresh connection is checked before any subscription is admitted.
 const natsBrokerPayloadCeiling = 1024 * 1024
 const maxNATSDiscoveredServers = 64
 const maxNATSServerAddressBytes = 2048
 
-// Each shared-channel slot is charged at the broker ceiling, independently of
-// the smaller valid private frame bound. Reserve two additional payloads for
-// the pinned parser/admission copy and one for the current dispatcher message.
 func nativePreviewChannelCapacity(c StreamConfig) (int, error) {
 	if c.SubscriptionMaxBytes < 3*natsBrokerPayloadCeiling || c.SubscriptionMaxFrames < 3 {
 		return 0, errors.New("native preview budget must cover parser, admission and dispatcher storage")
@@ -40,11 +35,6 @@ func nativePreviewChannelCapacity(c StreamConfig) (int, error) {
 	return min(c.SubscriptionMaxBytes/natsBrokerPayloadCeiling-3, c.SubscriptionMaxFrames-3), nil
 }
 
-// NATSConfig is the typed subscriber configuration. Zero ConnectTimeout,
-// ReconnectWait, PingInterval and MaxPingsOutstanding select the owning
-// defaults; negative or out-of-range values are rejected before credentials or
-// network startup. ReconnectWait is the supervisor's fresh-connection retry
-// interval: the client itself never reconnects.
 type NATSConfig struct {
 	Servers                                           []string
 	UserPath, PasswordPath, CAPath, CertPath, KeyPath string
@@ -168,9 +158,6 @@ type natsPreviewSubscription struct {
 	closeDone    chan struct{}
 }
 
-// NewNATSPreviewTransport starts the process-owned subscriber supervisor and
-// native dispatcher. A nil metrics set is replaced by an unobserved one, and a
-// nil logger by the event-stream component logger.
 func NewNATSPreviewTransport(ctx context.Context, config NATSConfig, streamConfig StreamConfig, metrics *PreviewMetrics, logger *slog.Logger) (*NATSPreviewTransport, error) {
 	config = config.heartbeatDefaults()
 	if err := config.validateHeartbeat(); err != nil {
@@ -201,8 +188,7 @@ func NewNATSPreviewTransport(ctx context.Context, config NATSConfig, streamConfi
 	if logger == nil {
 		logger = workload.ComponentLogger("event-stream")
 	}
-	// Read at startup even if the broker is unavailable: invalid local credential
-	// configuration must never masquerade as a recoverable broker outage.
+
 	if _, _, err := readNATSCredentials(config); err != nil {
 		return nil, err
 	}
@@ -283,8 +269,7 @@ func (t *NATSPreviewTransport) installLocked(connection *nats.Conn, s *natsPrevi
 	if connection.MaxPayload() <= 0 || connection.MaxPayload() > natsBrokerPayloadCeiling {
 		return errors.New("NATS broker payload ceiling exceeds native preview reservation")
 	}
-	// The provided process channel exists before SUB. ChanSubscribe has no
-	// per-subscription linked queue or callback worker in the pinned client.
+
 	sub, err := connection.ChanSubscribe(s.subject, t.nativeQueue)
 	if err != nil {
 		return err
@@ -309,9 +294,7 @@ func (s *natsPreviewSubscription) Close() error {
 	if subscription != nil {
 		err = subscription.Unsubscribe()
 	}
-	// Adds happen only under owner.mu while the registration is open.
-	// Queued messages retain their process credits and are discarded by the
-	// dispatcher using the old Subscription identity; they never reach a rejoin.
+
 	s.callbacks.Wait()
 	close(s.closeDone)
 	return err
@@ -320,8 +303,7 @@ func (s *natsPreviewSubscription) Close() error {
 func (t *NATSPreviewTransport) dispatchNative() {
 	defer close(t.dispatchDone)
 	defer func() {
-		// Connection.Close clears every native channel subscription before this
-		// drain. Never close the shared channel: the official client owns sends.
+
 		for {
 			select {
 			case message := <-t.nativeQueue:
@@ -400,8 +382,7 @@ func (t *NATSPreviewTransport) loss(connection *nats.Conn, subscription *nats.Su
 			if s.subscription != nil {
 				nativeSubscriptions = append(nativeSubscriptions, s.subscription)
 			}
-			// Replace the native identity on loss. Otherwise an old queued
-			// request_open could enter the hub after its generation was reset.
+
 			s.subscription = nil
 			s.recovering = true
 			targets = append(targets, s)
@@ -431,8 +412,7 @@ func (t *NATSPreviewTransport) retire(reason string) {
 	t.mu.Lock()
 	connection := t.connection
 	t.mu.Unlock()
-	// Reset native identities and notify the hub before Close: the supervisor
-	// may otherwise replace the connection before its async close callback runs.
+
 	t.loss(connection, nil, reason)
 	if connection != nil {
 		connection.Close()
@@ -455,8 +435,7 @@ func (t *NATSPreviewTransport) connect() (*nats.Conn, error) {
 		}
 	}()
 	heartbeat := t.config.heartbeatDefaults()
-	// The client never redials (NoReconnect); after loss the supervisor builds a
-	// fresh connection, so every socket belongs to this attempt's owner.
+
 	options := []nats.Option{nats.SkipHostLookup(), nats.Name("tetral-event-stream"), nats.UserInfo(user, password), nats.Timeout(t.config.ConnectTimeout), nats.PingInterval(heartbeat.PingInterval), nats.MaxPingsOutstanding(heartbeat.MaxPingsOutstanding), nats.NoReconnect(),
 		nats.DisconnectErrHandler(func(connection *nats.Conn, _ error) {
 			t.metrics.disconnects.Add(1)
@@ -537,7 +516,7 @@ func (t *NATSPreviewTransport) supervise() {
 		}
 		if connection != nil && connection.IsConnected() && t.trust != nil {
 			server, _ := url.Parse(t.config.Servers[0])
-			if _, err := t.trust.ClientTLSConfig(server.Hostname(), ""); err != nil {
+			if _, err := t.trust.ClientTLSConfig(server.Hostname()); err != nil {
 				t.retire("credentials_expired")
 				connection = nil
 			}
@@ -571,8 +550,6 @@ func (t *NATSPreviewTransport) supervise() {
 	}
 }
 
-// Retain verified discovered DNS addresses for a subsequent fresh connection,
-// including when the original seed is unavailable. No URL credentials survive.
 func (t *NATSPreviewTransport) rememberServersLocked(advertised []string) {
 	seen := make(map[string]struct{}, len(t.servers))
 	for _, server := range t.servers {
@@ -598,7 +575,7 @@ func (t *NATSPreviewTransport) Close() {
 	t.closed = true
 	connection := t.connection
 	t.mu.Unlock()
-	// Stop native sends first, then cancel and join our supervisor/dispatcher.
+
 	if connection != nil {
 		connection.Close()
 	}
@@ -633,7 +610,7 @@ func (d *natsTLSDialer) Dial(network, address string) (net.Conn, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid NATS broker address")
 	}
-	config, _, err := d.owner.ClientTLSConfigSnapshot(host, "")
+	config, _, err := d.owner.ClientTLSConfigSnapshot(host)
 	if err != nil {
 		return nil, err
 	}
@@ -663,11 +640,6 @@ func (d *natsContextDialer) Dial(network, address string) (net.Conn, error) {
 	return d.initial.register(connection)
 }
 
-// NATS resets socket deadlines while reading INFO. The attempt owner closes
-// every provisional socket at the single attempt deadline so DNS/TLS/INFO and
-// multiple seeds cannot each consume another full budget. A successful socket
-// leaves this owner at finish(). The client never redials (NoReconnect); after
-// loss the supervisor builds a fresh connection with a new attempt owner.
 type natsConnectAttempt struct {
 	ctx         context.Context
 	mu          sync.Mutex

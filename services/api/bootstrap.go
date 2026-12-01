@@ -14,8 +14,6 @@ const defaultShutdownTimeout = 10 * time.Second
 
 type RunWorkloadFunc func(context.Context, workload.Config) error
 
-// Run is the service-local api process bootstrap. cmd/tetral-api is
-// intentionally thin: it supplies os env/stderr and exits with the mapped code.
 func Run(ctx context.Context, env Env, stderr io.Writer, buildApplication BuildApplicationFunc, runWorkload RunWorkloadFunc) error {
 	diagnostics, diagnosticErr := workload.DiagnosticConfigFromEnv(env.Getenv)
 	diagnosticOwner := workload.NewProcessLogger(stderr, "api", env.Getenv(EnvDeploymentEnvironment), env.Getenv(EnvServiceVersion), diagnostics)
@@ -76,14 +74,6 @@ func runPublicAndMetricsHTTP(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	tlsOwner, tlsConfig, err := cfg.HTTPTransport.Open(ctx)
-	if err != nil {
-		return workload.NewConfigError("native HTTP credential preparation failed")
-	}
-	if tlsOwner != nil {
-		defer func() { _ = tlsOwner.Close() }()
-	}
-
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make(chan error, 2)
@@ -94,7 +84,6 @@ func runPublicAndMetricsHTTP(
 			ServiceVersion:        cfg.ServiceVersion,
 			ListenAddress:         cfg.ListenAddress,
 			ListenConfigKey:       EnvHTTPAddress,
-			TLSConfig:             tlsConfig,
 			Metrics:               metrics,
 			Handler:               publicHandler,
 			Readiness:             readiness,
@@ -127,7 +116,6 @@ func runPublicAndMetricsHTTP(
 	return firstErr
 }
 
-// BuildHTTPHandler installs health/readiness probes around the public API router.
 func BuildHTTPHandler(readiness *workload.Readiness, apiRouter http.Handler) http.Handler {
 	healthRouter := workload.HealthRouter(readiness)
 	notFound := http.HandlerFunc(http.NotFound)

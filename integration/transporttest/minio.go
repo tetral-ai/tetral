@@ -36,9 +36,7 @@ func NewMinIO(t *testing.T) *MinIO {
 			t.Errorf("MinIO fixture cleanup: %v", err)
 		}
 	})
-	// MinIO interprets certificate subdirectories as additional SNI identities.
-	// Keep retained projected generations outside that directory, so retirement
-	// does not accidentally leave an old certificate selectable by SNI.
+
 	Must(0, Project(filepath.Join(m.Directory, "leaf"), "initial", map[string][]byte{"public.crt": m.Leaf.Certificate, "private.key": m.Leaf.Key}))
 	Must(0, os.Mkdir(filepath.Join(m.Directory, "certs"), 0700))
 	for _, file := range []string{"public.crt", "private.key"} {
@@ -49,7 +47,7 @@ func NewMinIO(t *testing.T) *MinIO {
 	m.Endpoint = "https://" + Must(m.Container.Address(ctx, 9000))
 	owner := Must(transportsecurity.Open(ctx, transportsecurity.Config{CAPath: filepath.Join(m.Directory, "ca.pem")}))
 	defer func() { _ = owner.Close() }()
-	config := Must(owner.ClientTLSConfig("minio.transport.test", ""))
+	config := Must(owner.ClientTLSConfig("minio.transport.test"))
 	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{TLSClientConfig: config}}
 	if err := Await(ctx, func() bool {
 		request, err := http.NewRequestWithContext(ctx, "GET", m.Endpoint+"/minio/health/live", nil)
@@ -74,11 +72,9 @@ func (m *MinIO) TLS(t *testing.T) *tls.Config {
 	t.Helper()
 	owner := Must(transportsecurity.Open(t.Context(), transportsecurity.Config{CAPath: filepath.Join(m.Directory, "ca.pem")}))
 	t.Cleanup(func() { _ = owner.Close() })
-	return Must(owner.ClientTLSConfig("minio.transport.test", ""))
+	return Must(owner.ClientTLSConfig("minio.transport.test"))
 }
 
-// Reload uses the selected MinIO release's certificate reload signal after a
-// complete projected leaf/key generation. Tests observe a fresh handshake.
 func (m *MinIO) Reload(t *testing.T, name string, leaf Leaf) {
 	t.Helper()
 	Must(0, Project(filepath.Join(m.Directory, "leaf"), name, map[string][]byte{"public.crt": leaf.Certificate, "private.key": leaf.Key}))

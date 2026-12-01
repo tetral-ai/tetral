@@ -286,7 +286,11 @@ The at-most-one-MiB document is an explicit change set: `federation_rules`,
 Rules carry exact HTTPS trust configuration; identities explicitly distinguish
 `human` from `service`; grants name an existing Engine workspace and the sole
 assignable role. Callers do not provide security revisions. See the typed DTOs
-in [policy.go](../../internal/auth/policy.go) for complete fields.
+in [policy.go](../../internal/auth/policy.go) for complete fields. The command prints the
+changes it applied, an empty array for an import that changes nothing; it
+never prints a `security_config`, an assertion, an opaque token, a connection
+string or a digest. A failure prints one fixed message, never the driver's or
+the decoder's text, which can hold a credential or an untrusted policy field.
 
 Whole-document validation precedes changes. Imports prelock affected roots in
 rule/identity/grant order and atomically apply them; unchanged rows preserve
@@ -362,11 +366,6 @@ the existing held native Check transaction completing during graceful drain.
 | `TETRAL_AUTH_HTTP_ADDR` | `:8080` | public routes plus `/health` and `/ready`; `/metrics` is `404` |
 | `TETRAL_AUTH_METRICS_ADDR` | `:8081` | must differ from HTTP and gRPC; `/metrics`, `/health`, `/ready` |
 | `TETRAL_AUTH_GRPC_ADDR` | `:9095` | separate Check and gRPC health listener |
-| `TETRAL_AUTH_GRPC_TRANSPORT` | `plaintext` when unset | `plaintext` for the standard routed profile or `native-mtls` for the hardened Auth/edge hop |
-| `TETRAL_AUTH_GRPC_TLS_CA_PATH`, `TETRAL_AUTH_GRPC_TLS_CERT_PATH`, `TETRAL_AUTH_GRPC_TLS_KEY_PATH` | none | all required for `native-mtls`; rejected for plaintext |
-| `TETRAL_AUTH_GRPC_TLS_EDGE_CLIENT_URI` | none | required for `native-mtls` and must be `spiffe://<trust-domain>/ns/envoy-gateway-system/sa/tetral-public-edge`; only the trust domain is configurable, unlike `TETRAL_HTTP_TLS_EDGE_CLIENT_URI`, which accepts any SPIFFE path |
-| `TETRAL_HTTP_TRANSPORT` | `plaintext` | public Auth HTTP only: `plaintext` or `native-mtls` |
-| `TETRAL_HTTP_TLS_CA_PATH`, `TETRAL_HTTP_TLS_CERT_PATH`, `TETRAL_HTTP_TLS_KEY_PATH`, `TETRAL_HTTP_TLS_EDGE_CLIENT_URI` | none | complete trust/leaf/edge role for native HTTP; metrics stay internal |
 | `TETRAL_AUTH_JWKS_CACHE_TTL_SECONDS` | 600 | integer 1–600 |
 | `TETRAL_AUTH_EXCHANGE_BODY_BYTES` | 32768 | integer 1024–65536 |
 | `TETRAL_AUTH_EXCHANGE_CONCURRENCY` | 32 | integer 1–32 |
@@ -377,23 +376,11 @@ the existing held native Check transaction completing during graceful drain.
 Exchange admission includes parsing and body draining within the configured
 read deadline. A rejected request terminates its body read and connection
 without consuming a full drain budget outside a slot. The limiter retains no
-assertions or caller identifiers. Bootstrap requires an existing configured
-workspace, a strong `ENGINE_API_KEY`, and a valid Ed25519 private signing key.
-Startup verifies config, canonical schema and the serving role before refreshing
-the bootstrap key once. The workspace must already exist. HTTP and Check borrow
-the same authority resolver and signer; constructing the adapter does not create
-workspaces or repeat bootstrap writes. Native Check credentials reload complete
-mounted generations through `internal/transportsecurity`, require the exact edge
-client role, and never retry a failed TLS connection as plaintext. The hardened
-edge verifies the exact Auth DNS name `auth.tetral-system.svc.cluster.local`.
-Every new native RPC verifies the established peer against current trust, exact
-edge role and certificate validity. CA overlap keeps the listener and admitted
-requests alive. Operators distribute overlap trust, rotate leaves and observe
-fresh handshakes, then replace/drain old Auth Pods within the ten-second listener
-budget before removing old trust. Retirement does not silently stop the whole
-Auth process. A missed drain cannot admit a new Check on an old connection:
-retired or expired peer certificates produce transport unavailability, and the
-edge returns `503` without a principal.
+assertions or caller identifiers. Startup verifies config, canonical schema
+and the database account. HTTP and Check borrow the same authority resolver and
+signer; constructing the adapter creates no workspace. The Check listener
+serves plain gRPC and admits only a caller whose role token carries the
+`entry` role; another caller is refused before any check.
 
 ## Seams
 

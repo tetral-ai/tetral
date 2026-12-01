@@ -13,7 +13,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/auth"
 	"github.com/tetral-ai/tetral/internal/drive"
-	"github.com/tetral-ai/tetral/internal/transportsecurity"
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
@@ -55,7 +54,6 @@ type Env interface {
 }
 
 type Config struct {
-	HTTPTransport         transportsecurity.HTTPConfig
 	HTTPAddress           string
 	MetricsAddress        string
 	DatabaseURL           string
@@ -87,13 +85,8 @@ func ConfigFromEnv(env Env) (Config, error) {
 	if env == nil {
 		return Config{}, workload.NewConfigError("environment is required")
 	}
-	httpTransport, err := transportsecurity.HTTPConfigFromEnv(env.Getenv)
-	if err != nil {
-		return Config{}, workload.NewConfigError(err.Error())
-	}
 	resource := workload.ResourceConfigFromEnv(env.Getenv)
 	cfg := Config{
-		HTTPTransport:         httpTransport,
 		HTTPAddress:           valueOrDefault(env.Getenv(EnvHTTPAddress), DefaultHTTPAddress),
 		MetricsAddress:        valueOrDefault(env.Getenv(EnvMetricsAddress), DefaultMetricsAddress),
 		DatabaseURL:           strings.TrimSpace(env.Getenv(EnvDatabaseURL)),
@@ -112,6 +105,7 @@ func ConfigFromEnv(env Env) (Config, error) {
 	if rawKey == "" {
 		return Config{}, workload.NewConfigError(EnvInternalPrincipalPublicKey + " is required")
 	}
+	var err error
 	cfg.PrincipalVerifier, err = auth.NewInternalPrincipalVerifierFromBase64(rawKey)
 	if err != nil {
 		return Config{}, workload.NewConfigError(EnvInternalPrincipalPublicKey + " must be a base64 Ed25519 public key")

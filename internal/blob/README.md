@@ -52,6 +52,13 @@ that cannot seek would otherwise go aws-chunked in one chunk of its whole
 length, which S3-compatible providers refuse (MinIO takes chunks of at most
 16 MiB).
 
+The protected store keeps one HTTP pool per trust generation and dials the
+store directly over HTTPS. A response body admitted under a generation keeps
+that generation until it reaches EOF, is closed or is retired after a bound; a
+new request always takes the current generation and never returns to a retired
+one. Trust past its expiry admits no new operation, even on an established
+connection.
+
 - `Put` is create-only (`If-None-Match: *`). A collision answers 412
   `PreconditionFailed` on AWS and 409 `Conflict`, `AlreadyExists` or
   `ObjectExists` on some compatible providers; each becomes a

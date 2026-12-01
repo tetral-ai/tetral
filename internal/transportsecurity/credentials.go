@@ -16,8 +16,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"google.golang.org/grpc/credentials"
-
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
@@ -297,12 +295,12 @@ func load(cfg Config) (*generation, error) {
 	return g, nil
 }
 
-func (o *Owner) ClientTLSConfig(serverDNS, peerURI string) (*tls.Config, error) {
-	config, _, err := o.ClientTLSConfigSnapshot(serverDNS, peerURI)
+func (o *Owner) ClientTLSConfig(serverDNS string) (*tls.Config, error) {
+	config, _, err := o.ClientTLSConfigSnapshot(serverDNS)
 	return config, err
 }
 
-func (o *Owner) ClientTLSConfigSnapshot(serverDNS, peerURI string) (*tls.Config, time.Time, error) {
+func (o *Owner) ClientTLSConfigSnapshot(serverDNS string) (*tls.Config, time.Time, error) {
 	if serverDNS == "" || net.ParseIP(serverDNS) != nil {
 		return nil, time.Time{}, errors.New("TLS expected server DNS name is required")
 	}
@@ -314,90 +312,5 @@ func (o *Owner) ClientTLSConfigSnapshot(serverDNS, peerURI string) (*tls.Config,
 	if g.leaf != nil {
 		c.Certificates = []tls.Certificate{*g.leaf}
 	}
-	if peerURI != "" {
-		c.NextProtos = []string{"h2"}
-		c.MinVersion = tls.VersionTLS13
-		c.VerifyConnection = func(s tls.ConnectionState) error { return requireURI(s, peerURI) }
-	}
 	return c, g.expires, nil
-}
-func requireURI(s tls.ConnectionState, want string) error {
-	if len(s.PeerCertificates) == 0 {
-		return errors.New("TLS peer certificate is missing")
-	}
-	for _, uri := range s.PeerCertificates[0].URIs {
-		if uri.String() == want {
-			return nil
-		}
-	}
-	return errors.New("TLS peer role is not allowed")
-}
-
-func (o *Owner) ServerTLSConfig(peerURI string) (*tls.Config, error) {
-	if peerURI == "" {
-		return nil, errors.New("TLS server requires the exact client role identity")
-	}
-	makeConfig := func() (*tls.Config, error) {
-		g, err := o.snapshot()
-		if err != nil {
-			return nil, err
-		}
-		if g.leaf == nil {
-			return nil, errors.New("TLS server leaf is required")
-		}
-		return &tls.Config{
-			MinVersion:             tls.VersionTLS13,
-			Certificates:           []tls.Certificate{*g.leaf},
-			SessionTicketsDisabled: true,
-			ClientCAs:              g.roots,
-			ClientAuth:             tls.RequireAndVerifyClientCert,
-			VerifyConnection:       func(s tls.ConnectionState) error { return requireURI(s, peerURI) },
-		}, nil
-	}
-	c, err := makeConfig()
-	if err != nil {
-		return nil, err
-	}
-	c.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) { return makeConfig() }
-	return c, nil
-}
-
-func (o *Owner) GRPCServerCredentials(peerURI string) (credentials.TransportCredentials, error) {
-	c, err := o.ServerTLSConfig(peerURI)
-	if err != nil {
-		return nil, err
-	}
-	return credentials.NewTLS(c), nil
-}
-func (o *Owner) GRPCClientCredentials(serverDNS, peerURI string) (credentials.TransportCredentials, error) {
-	if _, err := o.ClientTLSConfig(serverDNS, peerURI); err != nil {
-		return nil, err
-	}
-	return &clientCredentials{owner: o, dns: serverDNS, uri: peerURI}, nil
-}
-
-type clientCredentials struct {
-	owner    *Owner
-	dns, uri string
-}
-
-func (c *clientCredentials) ClientHandshake(ctx context.Context, _ string, raw net.Conn) (net.Conn, credentials.AuthInfo, error) {
-	cfg, err := c.owner.ClientTLSConfig(c.dns, c.uri)
-	if err != nil {
-		return nil, nil, err
-	}
-	return credentials.NewTLS(cfg).ClientHandshake(ctx, c.dns, raw)
-}
-func (*clientCredentials) ServerHandshake(net.Conn) (net.Conn, credentials.AuthInfo, error) {
-	return nil, nil, errors.New("client credentials cannot accept connections")
-}
-func (c *clientCredentials) Info() credentials.ProtocolInfo {
-	return credentials.ProtocolInfo{SecurityProtocol: "tls", SecurityVersion: "1.3", ServerName: c.dns}
-}
-func (c *clientCredentials) Clone() credentials.TransportCredentials { copy := *c; return &copy }
-func (c *clientCredentials) OverrideServerName(name string) error {
-	if name != c.dns {
-		return fmt.Errorf("TLS server name override is not permitted")
-	}
-	return nil
 }

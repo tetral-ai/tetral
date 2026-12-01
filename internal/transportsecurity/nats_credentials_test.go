@@ -21,11 +21,11 @@ func TestNATSCredentialTrustRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = owner.Close() }()
-	config, err := owner.ClientTLSConfig("broker.nats.test", "")
+	config, err := owner.ClientTLSConfig("broker.nats.test")
 	if err != nil || config.ServerName != "broker.nats.test" || len(config.Certificates) != 1 || config.InsecureSkipVerify || len(config.NextProtos) != 0 {
 		t.Fatalf("native NATS TLS snapshot=%+v err=%v", config, err)
 	}
-	if _, err := owner.ClientTLSConfig("127.0.0.1", ""); err == nil {
+	if _, err := owner.ClientTLSConfig("127.0.0.1"); err == nil {
 		t.Fatal("IP destination bypassed required DNS verification")
 	}
 	var retire atomic.Int64
@@ -49,7 +49,7 @@ func TestNATSCredentialTrustRetirement(t *testing.T) {
 	if err := owner.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := owner.ClientTLSConfig("broker.nats.test", ""); err == nil {
+	if _, err := owner.ClientTLSConfig("broker.nats.test"); err == nil {
 		t.Fatal("closed NATS credential owner admits connection")
 	}
 }

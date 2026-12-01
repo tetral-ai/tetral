@@ -43,7 +43,7 @@ func OpenDSN(ctx context.Context, dsn, caPath, serverName string) (OpenResult, e
 	if err != nil {
 		return OpenResult{}, workload.WithStartupFailureCause(workload.StartupFailureCauseConfiguration, err)
 	}
-	if _, err = owner.ClientTLSConfig(serverName, ""); err != nil {
+	if _, err = owner.ClientTLSConfig(serverName); err != nil {
 		_ = owner.Close()
 		return OpenResult{}, workload.WithStartupFailureCause(workload.StartupFailureCauseConfiguration, err)
 	}
@@ -70,7 +70,7 @@ func OpenProtectedConfig(ctx context.Context, dsn, caPath, serverName string) (*
 		_ = owner.Close()
 		return nil, nil, errors.New("protected PostgreSQL requires a TCP endpoint")
 	}
-	config.TLSConfig, err = owner.ClientTLSConfig(serverName, "")
+	config.TLSConfig, err = owner.ClientTLSConfig(serverName)
 	config.Fallbacks = nil
 	if err != nil {
 		_ = owner.Close()
@@ -131,7 +131,7 @@ func openDSN(ctx context.Context, envVarName string, dsn string, tlsOwner *trans
 		if strings.HasPrefix(cfg.Host, "/") {
 			return OpenResult{}, errors.New("protected PostgreSQL requires a TCP endpoint")
 		}
-		cfg.TLSConfig, err = tlsOwner.ClientTLSConfig(serverName, "")
+		cfg.TLSConfig, err = tlsOwner.ClientTLSConfig(serverName)
 		if err != nil {
 			return OpenResult{}, err
 		}
@@ -142,7 +142,7 @@ func openDSN(ctx context.Context, envVarName string, dsn string, tlsOwner *trans
 			}
 			return nil
 		}), stdlib.OptionBeforeConnect(func(_ context.Context, config *pgx.ConnConfig) error {
-			currentTLS, currentErr := tlsOwner.ClientTLSConfig(serverName, "")
+			currentTLS, currentErr := tlsOwner.ClientTLSConfig(serverName)
 			config.TLSConfig = currentTLS
 			config.Fallbacks = nil
 			return currentErr

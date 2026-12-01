@@ -63,13 +63,6 @@ func Run(ctx context.Context, cfg Config, runtime Runtime) error {
 		workload.WithMetricsCollector("instruction_pressure", instructionPressure(runtime.Database)),
 		workload.WithMetricsCollector("request_pressure", requestPressure(runtime.Database)),
 	)
-	tlsOwner, tlsConfig, err := cfg.HTTPTransport.Open(ctx)
-	if err != nil {
-		return workload.NewConfigError("native HTTP credential preparation failed")
-	}
-	if tlsOwner != nil {
-		defer func() { _ = tlsOwner.Close() }()
-	}
 	readiness.MarkReady()
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -88,8 +81,8 @@ func Run(ctx context.Context, cfg Config, runtime Runtime) error {
 		stopStreams()
 	}()
 	defer func() { <-eventsDone; <-requestsDone; <-drained; <-streamsDone }()
-	listener := func(address, key string, handler http.Handler, tls bool) workload.Config {
-		config := workload.Config{
+	listener := func(address, key string, handler http.Handler) workload.Config {
+		return workload.Config{
 			Metrics:               httpMetrics.Operations,
 			ServiceName:           ServiceName,
 			DeploymentEnvironment: cfg.DeploymentEnvironment,
@@ -102,14 +95,10 @@ func Run(ctx context.Context, cfg Config, runtime Runtime) error {
 			ShutdownTimeout:       cfg.StreamDrainWindow + ShutdownTimeout,
 			Logger:                logger,
 		}
-		if tls {
-			config.TLSConfig = tlsConfig
-		}
-		return config
 	}
 	results := make(chan error, 2)
-	go func() { results <- runHTTP(runCtx, listener(cfg.HTTPAddress, EnvHTTPAddress, public, true)) }()
-	go func() { results <- runHTTP(runCtx, listener(cfg.MetricsAddress, EnvMetricsAddress, metrics, false)) }()
+	go func() { results <- runHTTP(runCtx, listener(cfg.HTTPAddress, EnvHTTPAddress, public)) }()
+	go func() { results <- runHTTP(runCtx, listener(cfg.MetricsAddress, EnvMetricsAddress, metrics)) }()
 	var firstErr error
 	for range 2 {
 		if err := <-results; err != nil && firstErr == nil {

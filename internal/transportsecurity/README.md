@@ -1,10 +1,10 @@
 # transportsecurity
 
 Loads TLS material from files and keeps the current complete generation for
-the database, object-store and NATS clients and the services' own listeners.
+the database, object-store and NATS clients.
 
 - A certificate and key are optional together: without them a generation only
-  verifies servers; with them it also serves mutual TLS.
+  verifies servers; with them it also presents a client certificate.
 - `Open` validates the first material before it starts watching the files. The
   caller owns `Close`; the context passed to `Open` bounds startup only.
 - A malformed update keeps the previous generation. Every handshake still checks

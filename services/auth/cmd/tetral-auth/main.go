@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"log/slog"
 	"net"
 	"net/http"
@@ -58,13 +57,6 @@ func run(ctx context.Context, env tetralauth.Env) error {
 		workload.WithMetricsCollector("auth_token_pruning", app.PruningMetrics),
 		workload.WithMetricsCollector("auth_api_key_usage", app.UsageMetrics),
 	)
-	httpCredentials, httpTLS, err := cfg.HTTPTransport.Open(ctx)
-	if err != nil {
-		return workload.LogStartupFailure(logger, "auth", workload.WithStartupFailureCause(workload.StartupFailureCauseConfiguration, err))
-	}
-	if httpCredentials != nil {
-		defer workload.ProcessCleanup(ctx, func() { _ = httpCredentials.Close() })
-	}
 	grpcServer, err := tetralauth.OpenExternalAuthorizationServer(ctx, cfg, app.ExternalAuthorization, logger, httpMetrics.Operations)
 	if err != nil {
 		return workload.LogStartupFailure(logger, "auth", err)
@@ -86,7 +78,7 @@ func run(ctx context.Context, env tetralauth.Env) error {
 	results := make(chan error, 2)
 	go func() { results <- grpcServer.Run(runCtx, readiness) }()
 	go func() {
-		results <- runPublicAndMetricsHTTP(runCtx, cfg, readiness, logger, handler, metricsHandler, boundHTTPListeners{public: publicListener, metrics: metricsListener, tls: httpTLS, operationMetrics: httpMetrics.Operations})
+		results <- runPublicAndMetricsHTTP(runCtx, cfg, readiness, logger, handler, metricsHandler, boundHTTPListeners{public: publicListener, metrics: metricsListener, operationMetrics: httpMetrics.Operations})
 	}()
 	var firstErr error
 	for range 2 {
@@ -101,7 +93,6 @@ func run(ctx context.Context, env tetralauth.Env) error {
 type boundHTTPListeners struct {
 	public, metrics  net.Listener
 	operationMetrics *workload.OperationMetrics
-	tls              *tls.Config
 }
 
 func runPublicAndMetricsHTTP(
@@ -122,7 +113,6 @@ func runPublicAndMetricsHTTP(
 	go func() {
 		publicConfig := tetralauth.WorkloadConfig(cfg, publicHandler, readiness, logger)
 		publicConfig.Listener = listeners.public
-		publicConfig.TLSConfig = listeners.tls
 		publicConfig.Metrics = listeners.operationMetrics
 		results <- runWorkload(runCtx, publicConfig)
 	}()

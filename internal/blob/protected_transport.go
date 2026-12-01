@@ -13,9 +13,6 @@ import (
 	"github.com/tetral-ai/tetral/internal/transportsecurity"
 )
 
-// protectedTransport owns only this store's HTTP pool generations. An admitted
-// response body pins its immutable trust until EOF/Close or bounded retirement.
-// New requests never return to a retired transport after an old body completes.
 type protectedTransport struct {
 	mu               sync.Mutex
 	owner            *transportsecurity.Owner
@@ -55,7 +52,7 @@ func (c *trackedTLSConnection) Close() error {
 func newHTTPGeneration(config *tls.Config, expires time.Time) *httpGeneration {
 	g := &httpGeneration{config: config, expires: expires, connections: map[*trackedTLSConnection]struct{}{}, done: make(chan struct{})}
 	g.transport = http.DefaultTransport.(*http.Transport).Clone()
-	// Store transport is direct HTTPS; CONNECT proxies are separate TLS owners.
+
 	g.transport.Proxy = nil
 	g.transport.ForceAttemptHTTP2 = false
 	g.transport.DialTLSContext = func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -95,7 +92,7 @@ func (g *httpGeneration) close() {
 	}
 }
 func newProtectedTransport(owner *transportsecurity.Owner, serverName string) (*protectedTransport, error) {
-	config, expires, err := owner.ClientTLSConfigSnapshot(serverName, "")
+	config, expires, err := owner.ClientTLSConfigSnapshot(serverName)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +108,7 @@ func (p *protectedTransport) activateLocked() {
 	if p.stopped {
 		return
 	}
-	config, expires, err := p.owner.ClientTLSConfigSnapshot(p.serverName, "")
+	config, expires, err := p.owner.ClientTLSConfigSnapshot(p.serverName)
 	if err != nil {
 		return
 	}
@@ -173,8 +170,8 @@ func (p *protectedTransport) RoundTrip(request *http.Request) (*http.Response, e
 		p.mu.Unlock()
 		return nil, errors.New("object-store transport owner is closed")
 	}
-	// Expired trust cannot admit new operations even on an established socket.
-	if _, err := p.owner.ClientTLSConfig(p.serverName, ""); err != nil {
+
+	if _, err := p.owner.ClientTLSConfig(p.serverName); err != nil {
 		p.mu.Unlock()
 		return nil, err
 	}

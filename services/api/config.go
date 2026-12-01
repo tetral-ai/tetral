@@ -1,7 +1,6 @@
 package tetralapi
 
 import (
-	"github.com/tetral-ai/tetral/internal/transportsecurity"
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
@@ -19,14 +18,11 @@ const (
 	defaultMetricsPort = "8081"
 )
 
-// Env reads process configuration from the deployment environment.
 type Env interface {
 	Getenv(string) string
 }
 
-// Config is the service-local api workload configuration.
 type Config struct {
-	HTTPTransport         transportsecurity.HTTPConfig
 	ListenAddress         string
 	MetricsAddress        string
 	VaultKey              string
@@ -35,8 +31,6 @@ type Config struct {
 	ServiceVersion        string
 }
 
-// ConfigFromEnv loads only process and workload-level configuration. Domain
-// packages receive typed config from wiring.go rather than reading env directly.
 func ConfigFromEnv(env Env) (Config, error) {
 	listenAddress := env.Getenv(EnvHTTPAddress)
 	if listenAddress == "" {
@@ -58,12 +52,7 @@ func ConfigFromEnv(env Env) (Config, error) {
 		dataDir = defaultDataDir
 	}
 	resource := workload.ResourceConfigFromEnv(env.Getenv)
-	httpTransport, err := transportsecurity.HTTPConfigFromEnv(env.Getenv)
-	if err != nil {
-		return Config{}, workload.NewConfigError(err.Error())
-	}
 	return Config{
-		HTTPTransport:         httpTransport,
 		ListenAddress:         listenAddress,
 		MetricsAddress:        metricsAddress,
 		VaultKey:              env.Getenv(EnvVaultKey),

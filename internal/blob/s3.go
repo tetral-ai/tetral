@@ -61,7 +61,7 @@ func newS3BlobStore(ctx context.Context, cfg *Config, protected bool) (*S3BlobSt
 		if err != nil {
 			return nil, err
 		}
-		if _, err = owner.ClientTLSConfig(cfg.TLSServerName, ""); err != nil {
+		if _, err = owner.ClientTLSConfig(cfg.TLSServerName); err != nil {
 			_ = owner.Close()
 			return nil, err
 		}

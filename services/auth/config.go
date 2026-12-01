@@ -6,7 +6,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/auth"
 	internalgrpcauth "github.com/tetral-ai/tetral/internal/internalgrpc/auth"
-	"github.com/tetral-ai/tetral/internal/transportsecurity"
 	"github.com/tetral-ai/tetral/internal/workload"
 )
 
@@ -29,7 +28,6 @@ type Env interface {
 }
 
 type Config struct {
-	HTTPTransport                  transportsecurity.HTTPConfig
 	JWKSCacheTTL                   time.Duration
 	ExchangeLimits                 ExchangeLimits
 	GRPCAddress                    string
@@ -65,10 +63,6 @@ func ConfigFromEnv(env Env) (Config, error) {
 		return Config{}, workload.NewConfigError(EnvGRPCAddress + " must be separate from HTTP and metrics listeners")
 	}
 	checkCallers, err := internalgrpcauth.AuthenticatorFromEnv(env)
-	if err != nil {
-		return Config{}, workload.NewConfigError(err.Error())
-	}
-	httpTransport, err := transportsecurity.HTTPConfigFromEnv(env.Getenv)
 	if err != nil {
 		return Config{}, workload.NewConfigError(err.Error())
 	}
@@ -113,7 +107,6 @@ func ConfigFromEnv(env Env) (Config, error) {
 	limits.BodyReadTimeout = time.Duration(readMS) * time.Millisecond
 
 	return Config{
-		HTTPTransport:                  httpTransport,
 		JWKSCacheTTL:                   time.Duration(cacheTTL) * time.Second,
 		ExchangeLimits:                 limits,
 		GRPCAddress:                    grpcAddress,

@@ -683,24 +683,8 @@ IDs or the raw error. The process
 logger bounds repeated diagnostics and emits suppression summaries independently
 of business delivery.
 
-## Public backend TLS
+## Public listener
 
-`TETRAL_HTTP_TRANSPORT` defaults to `plaintext` for the standard routed profile.
-The hardened profile selects `native-mtls` on the existing business listener and
-requires `TETRAL_HTTP_TLS_CA_PATH`, `TETRAL_HTTP_TLS_CERT_PATH`,
-`TETRAL_HTTP_TLS_KEY_PATH` and the exact `TETRAL_HTTP_TLS_EDGE_CLIENT_URI`.
-The server verifies the edge client certificate and full role URI before HTTP
-admission; Envoy verifies this service's DNS/server identity independently.
-There is no additional plaintext business listener. Health/metrics use their
-separate restricted listener.
-
-Mount the complete CA/certificate/key directories read-only without `subPath`.
-The shared validated loader activates valid generations for fresh TLS handshakes,
-preserves established requests during leaf renewal, and retains valid last-known-good
-material after malformed replacement. Its observer closes only after the public
-listener and admitted requests join. CA replacement follows the
-[native CA rotation order](../../deploy/cert-manager/README.md); at this
-receiver, old connections drain through the service's bounded drain/join and
-restart, because removing trust alone does not retire an established connection.
-The [deployment guide](../../deploy/helm/tetral/README.md) owns Secret
-projections, native role issuance and profile prerequisites.
+The public listener serves plain HTTP; the public entry (`services/entry`)
+reaches it on the same machine or network. Health and metrics use their
+separate listener.

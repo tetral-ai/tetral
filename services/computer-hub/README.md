@@ -689,7 +689,6 @@ names a workspace.
 | `TETRAL_COMPUTER_HUB_STREAM_DRAIN_WINDOW` | `10s` | the time over which a stopping replica spreads the stream-only `disconnect`s of its streams; a positive Go duration of at most `15s`, so the drain fits the 30-second termination grace period; Helm `computerHub.streamDrainWindow` |
 | `TETRAL_COMPUTER_HUB_DRIVE_UPLOAD_BUDGET_BYTES_PER_MINUTE` | `500000000` | the per-minute amount of each Workspace's drive upload budget, shared with `api` through `drive_upload_budgets` (`internal/drive`); an integer of at least `65536`, the least a request counts; Helm `drives.uploadBudgetBytesPerMinute` |
 | `TETRAL_BLOB_*` | | the blob store settings `api` and Bridge use (`internal/blob`) |
-| `TETRAL_HTTP_TRANSPORT`, `TETRAL_HTTP_TLS_*` | | the public listener's native TLS from the edge (`internal/transportsecurity`) |
 
 Startup reads the configuration, opens the database, verifies the schema and
 the serving role, opens the blob store, and then serves; each failure is one

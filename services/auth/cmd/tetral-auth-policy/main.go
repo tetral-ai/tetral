@@ -1,5 +1,3 @@
-// tetral-auth-policy applies an explicit Auth policy change set through a
-// protected administrative connection. It never migrates schema or seeds policy.
 package main
 
 import (
@@ -20,7 +18,6 @@ import (
 
 func main() {
 	if err := run(context.Background(), os.Getenv, os.Stdin, os.Stdout); err != nil {
-		// Driver and JSON errors can contain credentials or untrusted policy fields.
 		_, _ = io.WriteString(os.Stderr, "Auth policy import failed; check the policy document, administrative privileges, schema readiness, and protected PostgreSQL connection.\n")
 		os.Exit(1)
 	}
@@ -45,7 +42,7 @@ func run(ctx context.Context, getenv func(string) string, input io.Reader, outpu
 	name := getenv("TETRAL_DATABASE_TLS_SERVER_NAME")
 	db := sql.OpenDB(stdlib.GetConnector(*config, stdlib.OptionBeforeConnect(func(_ context.Context, next *pgx.ConnConfig) error {
 		var refreshErr error
-		next.TLSConfig, refreshErr = owner.ClientTLSConfig(name, "")
+		next.TLSConfig, refreshErr = owner.ClientTLSConfig(name)
 		next.Fallbacks = nil
 		return refreshErr
 	})))
@@ -58,8 +55,7 @@ func run(ctx context.Context, getenv func(string) string, input io.Reader, outpu
 	if err != nil {
 		return err
 	}
-	// No security_config, assertion, opaque token, connection string or digest
-	// is ever emitted. Empty/no-op imports report an empty changes array.
+
 	if changes == nil {
 		changes = []auth.PolicyChange{}
 	}

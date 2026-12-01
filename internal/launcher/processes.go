@@ -156,7 +156,6 @@ func (p plan) environment(prog program) ([]string, error) {
 		"TETRAL_ROLE_PUBLIC_KEY":        p.secrets.RolePublicKey,
 		"TETRAL_ROLE_TOKEN":             token,
 		"TETRAL_BLOB_DIRECTORY":         p.home.objectsDir(),
-		"TETRAL_HTTP_TRANSPORT":         "plaintext",
 	}
 	if p.settings.DatabaseCAPath != "" {
 		serverName, err := p.settings.databaseServerName()
