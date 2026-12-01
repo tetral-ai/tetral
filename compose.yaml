@@ -1,0 +1,28 @@
+name: tetral
+
+services:
+  postgres:
+    image: ghcr.io/tetral-ai/mirror/postgres:18-alpine@sha256:a9179d97e3070f520dcf323675c7d34598066ff242ebd0105d9dfbee1b797d17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "127.0.0.1:${TETRAL_POSTGRES_PORT:-7799}:5432"
+    volumes:
+      - postgres:/var/lib/postgresql
+    configs:
+      - source: tetral-account
+        target: /docker-entrypoint-initdb.d/tetral-account.sql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "tetral", "-d", "tetral"]
+      interval: 2s
+      retries: 30
+
+configs:
+  tetral-account:
+    content: |
+      CREATE ROLE tetral LOGIN PASSWORD 'tetral' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+      CREATE DATABASE tetral OWNER tetral;
+
+volumes:
+  postgres:

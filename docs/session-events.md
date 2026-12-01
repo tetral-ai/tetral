@@ -56,9 +56,9 @@ message that an interrupt cancelled or whose deliveries ran out does not.
 ## Images and documents
 
 Engine stores an image or a document for a limited time, the attachment
-lifetime. The deployment sets it (the Helm value `imageStore.lifetimeSeconds`),
-and the default is one hour (3600 seconds), counted from when the attachment
-was stored.
+lifetime. The API's setting `TETRAL_API_ATTACHMENT_LIFETIME_SECONDS` sets it
+(`tetral-server start` keeps the default), and the default is one hour (3600
+seconds), counted from when the attachment was stored.
 
 - Within the lifetime, the list and the stream return the original block, with
   its bytes as a `base64` source (or a `text` source for a plain-text

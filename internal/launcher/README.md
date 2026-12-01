@@ -1,0 +1,70 @@
+# internal/launcher
+
+`tetral-server` (`cmd/tetral-server`) and everything it does: the home folder,
+the schema, the keys, the accounts it makes, and starting and stopping the
+processes. It does not supervise: a process that dies stays dead until the
+next `start`.
+
+## Home
+
+`--home` (default `.tetral-server` in the current directory):
+
+| Path | Written by | Holds |
+| --- | --- | --- |
+| `settings.json` | `init` | `database_url`, `database_ca_path`, `port_base`; a later `init` with other values is refused |
+| `secrets/` | `init`, once each | the keys below, mode 0600; never rewritten |
+| `runtimes/<id>.json` | `init` writes `runtime-1.json` when it makes the folder; a person adds more | `id`, `grpc_address`, `http_address`, `capacity` |
+| `logs/<name>.log` | `start`; `init` writes `init.log` | each process's records, appended |
+| `run/<name>.pid` | `start` | PID and program name of each started process |
+| `objects/` | the services | the folder object store |
+| `data/` | the API | its data directory |
+
+A Runtime file's `id` may not be a service's name or hold a slash or a space,
+and two files may not name the same Runtime. A home with no Runtime file starts
+every service and no Runtime.
+
+## Keys
+
+| File | Reader |
+| --- | --- |
+| `role.key` | `start`, which signs each process's role token from it and passes the token as `TETRAL_ROLE_TOKEN`; no token is written to a file |
+| `role.pub` | every process (`TETRAL_ROLE_PUBLIC_KEY`), to verify a caller's role token |
+| `principal.key` | Auth, to sign the internal principal |
+| `principal.pub` | API, Event Stream and Computer Hub, to verify it |
+| `binding.key` | Bridge, Provider Gateway and MCP Connector (`TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY`) |
+| `vault.key` | API, Provider Gateway, MCP Connector (`ENGINE_VAULT_KEY`) and `provider-key add`, which encrypts with it |
+| `page-token.key` | Computer Hub (`TETRAL_COMPUTER_HUB_PAGE_TOKEN_KEY`) |
+
+Each key reaches its processes in their environment only, never on a command
+line. A repeated `init` keeps every key, so tokens, principals and stored
+secrets stay valid.
+
+## Commands
+
+- `init` makes the folders, settings and keys, then applies the schema with
+  the settings' account. It takes the database address from
+  `TETRAL_DATABASE_URL` (the compose file's database when unset), never from
+  an argument, since the address holds the password and writes the migration's records to `logs/init.log`.
+  With `--database-ca PATH`, every connection, its own and each process's
+  (`TETRAL_DATABASE_TLS_CA_PATH` and `TETRAL_DATABASE_TLS_SERVER_NAME`),
+  verifies the server against that CA for the address's host name; an
+  address whose host is an IP address or a socket is refused.
+  It starts no container and makes no workspace, key or agent. An `init`
+  interrupted after its files and before the schema commits leaves the schema
+  absent; running it again finishes it.
+- `start` refuses while a recorded process still runs. It starts every program
+  detached, in its own session, with its log and PID file, and waits up to
+  120 s for each readiness address (the entry: its port accepting); if one
+  fails it stops the ones it started and fails. Ports are the settings' base
+  plus a fixed offset per service (0 the entry, the public API); a Runtime
+  listens where its file says.
+- `stop` sends SIGTERM together to each process named by a PID file whose
+  program name still matches, and nothing else, and sends SIGKILL to any
+  still running after 60 s, the Gateway's shutdown allocation and the longest
+  of the programs it starts (Bridge's is 50 s). A start that fails stops the
+  ones it started the same way. The database is left as it is.
+- `workspace create NAME` makes the workspace and its first API key in one
+  transaction (`auth.CreateWorkspaceWithKey`) and prints the key once. An
+  existing name is refused and no key is made.
+- `provider-key add PROVIDER [--key-id ID]` reads a model key from standard
+  input, encrypts it with `vault.key` and stores it in the platform key pool.

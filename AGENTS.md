@@ -9,31 +9,32 @@ is restated here.
 
 | Doc | What it holds |
 |-----|---------------|
-| `README.md` | The front page: what Tetral is, how to install it, where to go next. |
+| `README.md` | The front page: what Tetral is, how to run it on one machine, where to go next. |
 | `services/<name>/README.md` | Per-service contract: responsibilities, lifecycle, seams, testing. `services/api` also holds the boot environment, the workspace isolation model, and `/v1` surface status. |
-| `internal/{drive,imagestore,instance,protocol}/doc.go` | New Go-package responsibilities, lifecycle invariants, file maps and update dependencies. |
-| `internal/<name>/README.md` | Shared-package contracts: process lifecycle and diagnostics (`internal/workload`), Runtime configuration and control, the computer-hub steps that span packages (`internal/hubflow`), TypeScript observability and database pools. |
-| `integration/<name>/README.md` | Cross-process test harnesses: the test clients (`integration/enginetest`) and the edge's secret helper (`integration/envoy-gateway-secret-helper`). |
-| `deploy/**/README.md` | Installation and deployment contracts for the Helm chart (`deploy/helm/tetral`), the raw manifests and any separately installed dependency. |
+| `internal/protocol/doc.go` | The protocol package's responsibilities, lifecycle invariants, file map and update dependencies. |
+| `internal/<name>/README.md` | Shared-package contracts: process lifecycle and diagnostics (`internal/workload`), Runtime configuration and control, the computer-hub steps that span packages (`internal/hubflow`), the launcher (`internal/launcher`), TypeScript observability and database pools. |
+| `integration/<name>/README.md` | Cross-process test harnesses: the test clients (`integration/enginetest`). |
 | `cli/README.md` | The Tetral CLI: its Cargo workspace, crates, state owners, dependencies, and build and test commands; each crate's own `README.md` is its orientation. |
 | `protocol/README.md` | The protocol between the CLI and Engine: connections, tool execution, the MCP proxy, drive transfer and drives on a machine, with every limit, timeout and error code; its schemas and fixtures sit beside it. |
-| `docs/*.md` | Cross-service guides, for example testing and CI ownership, bootstrap, authentication (`docs/authentication.md`), reading a Session's events (`docs/session-events.md`), and the service-stack upgrade from the previous release (`docs/upgrade-service-stack.md`). |
+| `docs/*.md` | Cross-service guides, for example testing and CI ownership, authentication (`docs/authentication.md`) and reading a Session's events (`docs/session-events.md`). |
 | `CONTRIBUTING.md` | The pre-PR self-check every contribution runs. |
 
 ## Service map
 
 | Service | Role |
 |---------|------|
+| `cmd/tetral-server` | The launcher: `init`, `start`, `stop`, `workspace create`, `provider-key add` (`internal/launcher`). |
+| `services/entry` | The public entry: the one address clients use; checks credentials through Auth and forwards by path. |
 | `services/auth` | API-key and federated bearer authentication; current workspace authority; signed principals; token exchange and `/v1/api_keys`. |
 | `services/api` | Public REST control plane (sessions and their computers, drives, agents, vaults). |
 | `services/queue` | Durable job queue: lease, transition, wake. |
 | `services/bridge` | Runtime RPC APIs, context loading, declaration and result settlement, attachment reads. |
 | `services/job-runner` | Queue consumption, Runtime placement/delivery, binding-loss recovery and Session cleanup. |
-| `services/agent-runtime` | Hot in-pod Runtime (agent loop, tools): the Rust workspace (`Cargo.toml`, `crates/`) whose binary its image ships, and the files other services read beside it. |
-| `services/gateway` | Provider lowering and MCP connector packages, deployed as independent workloads. |
+| `services/agent-runtime` | The Runtime process (agent loop, tools): the Rust workspace (`Cargo.toml`, `crates/`) whose binary its image ships, and the files other services read beside it. |
+| `services/gateway` | Provider lowering and MCP connector packages, each its own process. |
 | `services/event-stream` | Read-only public event list and SSE. |
 | `services/computer-hub` | The machine side: CLI connections under `/v1/client/`, instances and their connection credentials, instance requests and Session preparation reports. |
-| `services/cleanup` | Scheduled cleanup. |
+| `services/cleanup` | Resident cleanup: idle Session scheduling, retention, the computer side's clock and daily drive cleanup. |
 
 ## Build and test
 
@@ -45,8 +46,8 @@ its CI runs) runs both; any other change runs Engine's.
 
 - Engine: run `make test-affected` and `make lint` before pushing. The root
   `Dockerfile` builds one image holding every Go service binary, listed one by
-  one so that the image is a declared set; each manifest names the binary it
-  runs, so the image has no default command, and its distroless base carries
+  one so that the image is a declared set; whoever runs the image names the
+  binary, so the image has no default command, and its distroless base carries
   CA certificates and a non-root user, no shell.
 - The CLI: run `python3 scripts/verify-cli.py <profile> --evidence-dir <dir>`
   from the repository root; `--help` lists the profiles and `cli/README.md`
@@ -56,8 +57,8 @@ Local test prerequisites include Python 3 (`python3` on PATH) and `jq` for the
 release command fixtures, in addition to Go (the version `go.mod` names) and
 Bun (the version each Bun workspace's `packageManager` names, 1.3.14; the
 runner uses the `bun` on PATH without checking it), and `rustup` for the CLI and the Runtime's Rust workspace. `make lint` and the runner's `go-static`
-group need golangci-lint v2.11.4, deployment evidence needs `helm` (CI uses
-v4.2.0), and the dependencies Affected and Full start run in Docker.
+group need golangci-lint v2.11.4, and the dependencies Affected and Full start
+run in Docker.
 
 Go (the root module, run from the repository root; the CLI's reference control
 server is a module of its own, see `cli/README.md`): `make build` / `make test` /

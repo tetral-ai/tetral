@@ -39,9 +39,7 @@ already provisioned authority; they do not create authority or change the actor.
 
 `workspace_id` is optional when the identity has exactly one eligible workspace
 grant. No eligible grant denies the exchange; multiple eligible grants require
-an explicit selection. The selector `default` means the deployment's configured
-Engine default workspace and requires a grant for that exact workspace. Engine
-does not infer an organization default from external SDK or provider semantics.
+an explicit selection. Engine does not infer an organization default from external SDK or provider semantics.
 
 A successful response contains an opaque `access_token`, `token_type: "Bearer"`,
 and integer `expires_in`. It sets `Cache-Control: no-store` and `Pragma: no-cache`.
@@ -49,13 +47,13 @@ Use the token as `Authorization: Bearer <token>` on workspace API requests. Keep
 assertions and tokens out of URLs and logs. The exchange endpoint authenticates
 the assertion itself and requires no existing Engine API key or bearer token.
 
-The public edge routes only `POST` on the exact `/v1/oauth/token` path to Auth
+The public entry (`services/entry`) routes only `POST` on the exact `/v1/oauth/token` path to Auth
 without a credential check. For every other API route it sends the Bearer token
 or API key to Auth's gRPC Check, then removes `Authorization`, `X-Api-Key` and
 untrusted `X-Tetral-*` and `X-Original-*` headers before forwarding. API, Auth
 API-key and Event Stream handlers receive only the signed
 `X-Tetral-Internal-Principal`, never the public credential. The
-[edge contract](../deploy/envoy-gateway/README.md) owns these routes and header
+[entry's contract](../services/entry/README.md) owns these routes and header
 rules. Issuer connectivity and trust must be installed before enabling
 federation.
 
