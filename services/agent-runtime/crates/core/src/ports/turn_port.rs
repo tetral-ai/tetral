@@ -1,0 +1,218 @@
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tetral_runtime_kernel::Spawner;
+
+use crate::context::ContextEntry;
+use crate::failures::TurnWriteError;
+use crate::ids::{
+    ContextSequence, EventId, Milliseconds, ModelRequestId, RetryAttempt, RunId, RuntimeInputId,
+    TokenCount, WriteId,
+};
+use crate::ports::context_port::{InterruptIdentity, InterruptReceipt};
+use crate::scope::ThreadScope;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WriteAnswer<T> {
+    Committed(T),
+    Duplicate(T),
+    BarrierStale,
+    Stale,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunStart {
+    pub write: WriteId,
+    pub inputs: Vec<RuntimeInputId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunStarted {
+    pub run: RunId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestStart {
+    pub write: WriteId,
+    pub request: ModelRequestId,
+    pub through: ContextSequence,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestStarted {
+    pub event: EventId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReasoningBlock {
+    pub text: Arc<str>,
+    pub provider_metadata: Option<Arc<str>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CompletedBlock {
+    ThinkingStarted {
+        event: EventId,
+    },
+    Text {
+        event: EventId,
+        reasoning: Vec<ReasoningBlock>,
+        text: Arc<str>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockWrite {
+    pub write: WriteId,
+    pub request: ModelRequestId,
+    pub block: CompletedBlock,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockWritten {
+    pub event: EventId,
+    pub sequence: Option<ContextSequence>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub input: TokenCount,
+    pub input_uncached: Option<TokenCount>,
+    pub cache_read: Option<TokenCount>,
+    pub cache_creation: Option<TokenCount>,
+    pub output: TokenCount,
+    pub reasoning_output: Option<TokenCount>,
+    pub total: Option<TokenCount>,
+    pub provider_usage: Option<Arc<str>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestErrorKind {
+    Provider,
+    GatewayStream,
+    GatewayProtocol,
+    RuntimeLost,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnStop {
+    EndTurn,
+    RetriesExhausted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorType {
+    ModelRequestFailed,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnError {
+    pub error_type: ErrorType,
+    pub message: Arc<str>,
+    pub stop: TurnStop,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RequestOutcome {
+    Completed {
+        finish: Arc<str>,
+        usage: Usage,
+        trailing: Vec<ReasoningBlock>,
+    },
+    Rescheduled {
+        error: RequestErrorKind,
+        attempt: RetryAttempt,
+        backoff: Milliseconds,
+    },
+    Failed {
+        error: RequestErrorKind,
+        turn_error: TurnError,
+    },
+    Interrupted {
+        interrupt: InterruptIdentity,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestEnd {
+    pub write: WriteId,
+    pub request: ModelRequestId,
+    pub outcome: RequestOutcome,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestEnded {
+    pub event: EventId,
+    pub sealed: Option<ContextSequence>,
+    pub retry_in: Option<Duration>,
+    pub cut_notice: Option<Arc<ContextEntry>>,
+    pub interrupt: Option<InterruptReceipt>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdleWritten {
+    pub event: EventId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Termination {
+    pub write: WriteId,
+    pub error_type: ErrorType,
+    pub code: Arc<str>,
+    pub message: Arc<str>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Terminated {
+    pub failure_event: EventId,
+    pub closeout_event: EventId,
+}
+
+pub type WriteResult<T> = Result<WriteAnswer<T>, TurnWriteError>;
+
+pub trait TurnPort: Clone + Send + Sync + 'static {
+    fn start_run(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        start: RunStart,
+    ) -> impl Future<Output = WriteResult<RunStarted>> + Send;
+
+    fn start_request(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        start: RequestStart,
+    ) -> impl Future<Output = WriteResult<RequestStarted>> + Send;
+
+    fn write_block(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        write: BlockWrite,
+    ) -> impl Future<Output = WriteResult<BlockWritten>> + Send;
+
+    fn end_request(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        end: RequestEnd,
+    ) -> impl Future<Output = WriteResult<RequestEnded>> + Send;
+
+    fn finish_idle(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        run: &RunId,
+        stop: TurnStop,
+    ) -> impl Future<Output = WriteResult<IdleWritten>> + Send;
+
+    fn terminate(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        termination: Termination,
+    ) -> impl Future<Output = WriteResult<Terminated>> + Send;
+}

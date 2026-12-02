@@ -6,19 +6,25 @@ use tetral_runtime_kernel::{
     bounded_queue, now, slots,
 };
 
+use crate::ids::{ContextSequence, RuntimeInputId};
 use crate::session_config::SessionConfig;
-use crate::thread::StoredThread;
 use crate::thread::inputs::{Acceptance, AcceptedInput, NoticeKind, QueuedNotice};
+use crate::thread::snapshot::{ThreadRole, ThreadSnapshot};
 
 pub const THREAD_QUEUE_BOUND: usize = DEFAULT_QUEUE_BOUND;
 const THREAD_CONTROL_BOUND: usize = 8;
-const REVIEWER_ROLE: &str = "reviewer";
-
 #[derive(Clone)]
 pub struct ThreadHandle {
     commands: QueueSender<ThreadCommand>,
     places: Slots,
-    role: String,
+    role: ThreadRole,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadHoldings {
+    pub accepted: Vec<RuntimeInputId>,
+    pub notices: Vec<RuntimeInputId>,
+    pub history: Vec<ContextSequence>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,7 +80,7 @@ enum ThreadCommand {
         idle: Duration,
         reply: QueueSender<Departure>,
     },
-    State(QueueSender<StoredThread>),
+    Holdings(QueueSender<ThreadHoldings>),
     Configure {
         config: Arc<SessionConfig>,
         reply: QueueSender<()>,
@@ -83,8 +89,8 @@ enum ThreadCommand {
 }
 
 impl ThreadHandle {
-    pub fn role(&self) -> &str {
-        &self.role
+    pub fn role(&self) -> ThreadRole {
+        self.role
     }
 
     pub async fn accept(
@@ -132,8 +138,8 @@ impl ThreadHandle {
         .await
     }
 
-    pub async fn state(&self, signal: &StopSignal) -> Result<StoredThread, ThreadGone> {
-        self.ask(ThreadCommand::State, signal, None).await
+    pub async fn holdings(&self, signal: &StopSignal) -> Result<ThreadHoldings, ThreadGone> {
+        self.ask(ThreadCommand::Holdings, signal, None).await
     }
 
     pub async fn configure(
@@ -185,20 +191,20 @@ fn thread_gone<T>(answered: Result<T, SendEnd>) -> Result<T, ThreadGone> {
     }
 }
 
-pub fn notice_reach(role: &str, notice: &QueuedNotice) -> NoticeReach {
-    match notice.kind {
-        NoticeKind::MachineMessage if role != REVIEWER_ROLE => NoticeReach::Reaches,
+pub fn notice_reach(role: ThreadRole, notice: &QueuedNotice) -> NoticeReach {
+    match notice.kind() {
+        NoticeKind::MachineMessage if role != ThreadRole::Reviewer => NoticeReach::Reaches,
         NoticeKind::MachineMessage | NoticeKind::DriveSync => NoticeReach::Skips,
     }
 }
 
 pub fn start_thread(
-    stored: StoredThread,
+    stored: ThreadSnapshot,
     session_config: &Arc<SessionConfig>,
     signal: StopSignal,
 ) -> (ThreadHandle, impl Future<Output = ()> + Send + 'static) {
     let (commands, receiver) = bounded_queue(THREAD_QUEUE_BOUND + THREAD_CONTROL_BOUND);
-    let role = stored.thread.role.clone();
+    let role = stored.facts.role;
     let agent = ThreadAgent::Main;
     let thread = Thread {
         stored,
@@ -224,7 +230,7 @@ enum Step {
 }
 
 struct Thread {
-    stored: StoredThread,
+    stored: ThreadSnapshot,
     agent: ThreadAgent,
     config: Arc<SessionConfig>,
     signal: StopSignal,
@@ -263,7 +269,7 @@ impl Thread {
             ThreadCommand::LeaveIfIdle { idle, reply } => {
                 let departure = match self.occupancy() {
                     Occupancy::Free
-                        if self.stored.waiting_calls.is_empty()
+                        if self.stored.facts.waiting_calls == 0
                             && now().duration_since(self.last_activity) >= idle =>
                     {
                         Departure::Left
@@ -275,8 +281,28 @@ impl Thread {
                     return Step::Depart;
                 }
             }
-            ThreadCommand::State(reply) => {
-                answer(&reply, self.stored.clone(), signal).await;
+            ThreadCommand::Holdings(reply) => {
+                let inputs = &self.stored.inputs;
+                let holdings = ThreadHoldings {
+                    accepted: inputs
+                        .accepted()
+                        .iter()
+                        .map(|held| held.id.clone())
+                        .collect(),
+                    notices: inputs
+                        .notices()
+                        .iter()
+                        .map(|held| held.id.clone())
+                        .collect(),
+                    history: self
+                        .stored
+                        .history
+                        .view()
+                        .iter()
+                        .map(|entry| entry.sequence)
+                        .collect(),
+                };
+                answer(&reply, holdings, signal).await;
             }
             ThreadCommand::Configure { config, reply } => {
                 if config.generation > self.config.generation {
@@ -298,7 +324,7 @@ impl Thread {
     }
 
     fn occupancy(&self) -> Occupancy {
-        if self.stored.inputs.accepted().is_empty() && self.stored.thread.run_id.is_none() {
+        if self.stored.inputs.accepted().is_empty() && self.stored.facts.run.is_none() {
             Occupancy::Free
         } else {
             Occupancy::Busy

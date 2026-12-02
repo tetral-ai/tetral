@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use tetral_observability::{DIAGNOSTIC_VARIABLES, DiagnosticConfig};
-use tetral_runtime_core::agent_controller_policy::{
+use tetral_runtime_ports::agent_controller_policy::{
     AgentControllerMethodPolicies, MethodDeadline, PolicyError, agent_controller_method_timeout_key,
 };
 

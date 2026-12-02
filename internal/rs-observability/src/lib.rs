@@ -42,3 +42,4 @@ pub use server_span::{ServerSpan, start_server_span};
 pub use sink::{RecordSink, RecordedLines};
 pub use spans::{SpanExport, Traceparent};
 pub use telemetry::{InstallError, Metrics, Telemetry, TelemetryOptions};
+pub use time::wall_time;

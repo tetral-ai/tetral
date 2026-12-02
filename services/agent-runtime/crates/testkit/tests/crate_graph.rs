@@ -17,7 +17,7 @@ fn each_crate_depends_on_exactly_the_crates_its_layer_may_reach() {
         (PROTOCOL, BTreeSet::new()),
         (GRPC, BTreeSet::from([PROTOCOL])),
         (KERNEL, BTreeSet::from([OBSERVABILITY])),
-        (CORE, BTreeSet::from([KERNEL, PROTOCOL, OBSERVABILITY])),
+        (CORE, BTreeSet::from([KERNEL, OBSERVABILITY])),
         (
             PORTS,
             BTreeSet::from([KERNEL, PROTOCOL, GRPC, CORE, OBSERVABILITY]),
@@ -120,6 +120,13 @@ const NETWORK_CRATES: [&str; 17] = [
     "opentelemetry-otlp",
 ];
 
+const WIRE_FORMAT_CRATES: [&str; 4] = [
+    "prost",
+    "prost-types",
+    "tetral-runtime-protocol",
+    "tetral-runtime-grpc",
+];
+
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -169,6 +176,9 @@ fn dependency_problems(member: &str, manifest: &str) -> Vec<String> {
                 problems.push(format!(
                     "{member} names {name}, a gRPC, HTTP or network crate"
                 ));
+            }
+            if member == "crates/core/Cargo.toml" && WIRE_FORMAT_CRATES.contains(&name) {
+                problems.push(format!("{member} names {name}, a wire format crate"));
             }
         }
     }
@@ -292,8 +302,8 @@ fn repository_files() -> RepositoryFiles {
 }
 
 #[test]
-fn every_dependency_is_one_exact_workspace_version_with_no_feature_and_core_names_no_network_crate()
-{
+fn every_dependency_is_one_exact_workspace_version_with_no_feature_and_core_names_no_network_or_wire_format_crate()
+ {
     let RepositoryFiles {
         workspace,
         members,
@@ -359,6 +369,20 @@ fn each_broken_copy_of_the_manifests_fails_with_its_cause() {
     assert_eq!(
         repository_problems(&workspace, &tonic_in_core, &commands),
         vec!["crates/core/Cargo.toml names tonic, a gRPC, HTTP or network crate".to_owned()]
+    );
+    let wire_format_in_core = with_core(&|manifest| {
+        manifest.replacen(
+            "[dev-dependencies]\n",
+            "[dev-dependencies]\nprost = { workspace = true }\ntetral-runtime-protocol = { workspace = true }\n",
+            1,
+        )
+    });
+    assert_eq!(
+        repository_problems(&workspace, &wire_format_in_core, &commands),
+        vec![
+            "crates/core/Cargo.toml names prost, a wire format crate".to_owned(),
+            "crates/core/Cargo.toml names tetral-runtime-protocol, a wire format crate".to_owned(),
+        ]
     );
     let ranged = workspace.replacen("tokio = { version = \"=", "tokio = { version = \"^", 1);
     assert_ne!(

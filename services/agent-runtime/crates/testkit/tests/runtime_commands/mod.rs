@@ -8,8 +8,11 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use tetral_observability::Metrics;
 use tetral_runtime_core::ids::{
-    BindingGeneration, BindingId, RescheduleBudget, RuntimeProcessId, SessionId, WorkspaceId,
+    BindingGeneration, BindingId, RescheduleBudget, RuntimeProcessId, SessionId, SessionThreadId,
+    TargetRuntimeId, WorkspaceId,
 };
+use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
+use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::session::{
     BindingFence, RegistrySettings, RetryBudgets, SessionHandle, SessionKey, SessionRegistry,
 };
@@ -73,7 +76,12 @@ pub fn start_as(
     let root = Scope::root();
     let (calls, agent_controller) = fake_agent_controller(agent_controller_method_policies());
     let metrics = recorded.telemetry.metrics();
-    let registry = SessionRegistry::start(&root.spawner(), calls, &metrics, settings);
+    let registry = SessionRegistry::start(
+        &root.spawner(),
+        tetral_runtime_testkit::agent_controller_adapter(calls),
+        &metrics,
+        settings,
+    );
     let commands = Arc::new(RuntimeCommands::new(
         registry.clone(),
         runtime.to_owned(),
@@ -195,15 +203,20 @@ pub fn key(session: &str) -> SessionKey {
     }
 }
 
-pub fn load(session: &str) -> agent_controller::LoadContextRequest {
-    agent_controller::LoadContextRequest {
-        scope: Some(agent_controller::RuntimeScope {
-            workspace_id: WORKSPACE.to_owned(),
-            session_id: session.to_owned(),
-            session_thread_id: format!("sthr_{session}"),
-            ..agent_controller::RuntimeScope::default()
-        }),
-        ..agent_controller::LoadContextRequest::default()
+pub fn load(session: &str) -> ThreadLoad {
+    ThreadLoad {
+        scope: ThreadScope {
+            workspace: WorkspaceId(WORKSPACE.to_owned()),
+            session: SessionId(session.to_owned()),
+            thread: SessionThreadId(format!("sthr_{session}")),
+            binding: Binding {
+                id: BindingId(String::new()),
+                generation: BindingGeneration(0),
+                runtime: TargetRuntimeId(String::new()),
+                process: RuntimeProcessId(String::new()),
+            },
+        },
+        cause: LoadCause::Delivery,
     }
 }
 

@@ -79,7 +79,9 @@ single-threaded Tokio runtime and then starts the thread `tetral-span-export`,
 which runs that runtime with a one-second export timer and a ten-second export
 timeout. The recorder reads the
 wall clock for `time` and the monotonic clock for limiter windows; an
-observation reads the monotonic clock for its duration. `flush_records`,
+observation reads the monotonic clock for its duration. `wall_time` is that
+one read of the wall clock, for a program whose own lints refuse the system
+clock and which must state or read a time another process shares. `flush_records`,
 `flush_spans` and `shutdown` block the caller for at most their budget.
 
 ## Where each concern lives

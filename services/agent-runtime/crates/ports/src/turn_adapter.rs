@@ -1,0 +1,563 @@
+use serde_json::json;
+use tetral_runtime_core::failures::{RuntimeFailure, TurnWriteError};
+use tetral_runtime_core::grpc_code::GrpcCode;
+use tetral_runtime_core::ids::{ContextSequence, EventId, RunId};
+use tetral_runtime_core::ports::TurnPort;
+use tetral_runtime_core::ports::turn_port::{
+    BlockWrite, BlockWritten, CompletedBlock, ErrorType, IdleWritten, ReasoningBlock, RequestEnd,
+    RequestEnded, RequestErrorKind, RequestOutcome, RequestStart, RequestStarted, RunStart,
+    RunStarted, Terminated, Termination, TurnStop, Usage, WriteAnswer, WriteResult,
+};
+use tetral_runtime_core::retry_policies::session_event_writer_retry_policy;
+use tetral_runtime_core::scope::ThreadScope;
+use tetral_runtime_kernel::{AttemptEnd, Spawner, retry, wall_now};
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
+use tetral_runtime_protocol::tetral::agent_controller::v1::{
+    commit_runtime_termination_response, finish_idle_response, runtime_context_part,
+    write_event_response, write_request_end_committed, write_request_end_duplicate,
+    write_request_end_response,
+};
+use time::format_description::well_known::Rfc3339;
+use time::{Duration as WallDuration, OffsetDateTime};
+
+use crate::agent_controller_adapter::AgentControllerAdapter;
+use crate::agent_controller_calls::AgentControllerCalls;
+use crate::agent_controller_methods::{
+    AgentControllerMethod, CommitRuntimeTermination, FinishIdle, WriteEvent, WriteRequestEnd,
+};
+use crate::context_adapter::is_sequence;
+use crate::scope_wire::wire_scope;
+use crate::thread_load::time_until;
+use crate::tool_results::are_well_formed;
+
+const WRITER_COMPONENT: &str = "session-event-writer";
+const RUN_STARTED: &str = "session.status_running";
+const REQUEST_STARTED: &str = "span.model_request_start";
+const THINKING: &str = "agent.thinking";
+const MESSAGE: &str = "agent.message";
+const AGENT_REQUEST: &str = "agent_provider_request";
+const INTERRUPTED: &str = "runtime_interrupted";
+const TERMINAL_RETRY_STATUS: &str = "terminal";
+
+fn general(failure: &RuntimeFailure) -> TurnWriteError {
+    match failure {
+        RuntimeFailure::AgentControllerCall(GrpcCode::AlreadyExists) => {
+            TurnWriteError::of_declaration_conflict()
+        }
+        _ => TurnWriteError::of_runtime_failure(failure),
+    }
+}
+
+fn request_end_failure(failure: &RuntimeFailure) -> TurnWriteError {
+    match failure {
+        RuntimeFailure::AgentControllerCall(GrpcCode::AlreadyExists) => {
+            TurnWriteError::of_superseded_write()
+        }
+        _ => TurnWriteError::of_runtime_failure(failure),
+    }
+}
+
+fn persisted(id: String) -> Result<EventId, TurnWriteError> {
+    if id.is_empty() {
+        return Err(TurnWriteError::of_malformed_answer());
+    }
+    Ok(EventId(id))
+}
+
+fn type_only(event_type: &str) -> String {
+    json!({ "type": event_type }).to_string()
+}
+
+fn reasoning_part(block: &ReasoningBlock) -> agent_controller::RuntimeContextPart {
+    agent_controller::RuntimeContextPart {
+        content: Some(runtime_context_part::Content::Reasoning(
+            agent_controller::RuntimeContextReasoning {
+                text: block.text.to_string(),
+                provider_metadata_json: block
+                    .provider_metadata
+                    .as_ref()
+                    .map(|metadata| metadata.to_string()),
+            },
+        )),
+    }
+}
+
+fn wire_usage(usage: &Usage) -> agent_controller::RequestUsage {
+    agent_controller::RequestUsage {
+        input_tokens: usage.input.0,
+        input_uncached_tokens: usage.input_uncached.map(|count| count.0),
+        cache_read_input_tokens: usage.cache_read.map(|count| count.0),
+        cache_creation_input_tokens: usage.cache_creation.map(|count| count.0),
+        output_tokens: usage.output.0,
+        reasoning_output_tokens: usage.reasoning_output.map(|count| count.0),
+        total_tokens: usage.total.map(|count| count.0),
+        provider_usage_json: usage.provider_usage.as_ref().map(|usage| usage.to_string()),
+    }
+}
+
+fn error_kind(kind: RequestErrorKind) -> &'static str {
+    match kind {
+        RequestErrorKind::Provider => "provider_error",
+        RequestErrorKind::GatewayStream => "gateway_stream_error",
+        RequestErrorKind::GatewayProtocol => "gateway_protocol_error",
+        RequestErrorKind::RuntimeLost => "runtime_lost",
+    }
+}
+
+fn error_type(error: ErrorType) -> &'static str {
+    match error {
+        ErrorType::ModelRequestFailed => "model_request_failed_error",
+        ErrorType::Unknown => "unknown_error",
+    }
+}
+
+fn stop_name(stop: TurnStop) -> &'static str {
+    match stop {
+        TurnStop::EndTurn => "end_turn",
+        TurnStop::RetriesExhausted => "retries_exhausted",
+    }
+}
+
+fn event_request(
+    scope: &ThreadScope,
+    write: String,
+    event_type: &str,
+    payload_json: String,
+) -> agent_controller::WriteEventRequest {
+    agent_controller::WriteEventRequest {
+        scope: Some(wire_scope(scope)),
+        runtime_write_id: write,
+        event_type: event_type.to_owned(),
+        payload_json,
+        ..agent_controller::WriteEventRequest::default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrittenEvent {
+    pub event: EventId,
+    pub sequence: Option<i64>,
+}
+
+fn event_answer(
+    response: agent_controller::WriteEventResponse,
+) -> Result<WriteAnswer<WrittenEvent>, TurnWriteError> {
+    match response.outcome {
+        Some(write_event_response::Outcome::Committed(committed)) => {
+            Ok(WriteAnswer::Committed(WrittenEvent {
+                event: persisted(committed.event_id)?,
+                sequence: committed.assigned_message_sequence,
+            }))
+        }
+        Some(write_event_response::Outcome::Duplicate(duplicate)) => {
+            Ok(WriteAnswer::Duplicate(WrittenEvent {
+                event: persisted(duplicate.event_id)?,
+                sequence: duplicate.assigned_message_sequence,
+            }))
+        }
+        Some(write_event_response::Outcome::Stale(_)) => Ok(WriteAnswer::Stale),
+        None => Err(TurnWriteError::of_malformed_answer()),
+    }
+}
+
+fn mapped<T, U>(
+    answer: WriteAnswer<T>,
+    map: impl FnOnce(T) -> Result<U, TurnWriteError>,
+) -> WriteResult<U> {
+    Ok(match answer {
+        WriteAnswer::Committed(value) => WriteAnswer::Committed(map(value)?),
+        WriteAnswer::Duplicate(value) => WriteAnswer::Duplicate(map(value)?),
+        WriteAnswer::BarrierStale => WriteAnswer::BarrierStale,
+        WriteAnswer::Stale => WriteAnswer::Stale,
+    })
+}
+
+fn without_sequence(answer: WrittenEvent) -> Result<EventId, TurnWriteError> {
+    match answer.sequence {
+        None => Ok(answer.event),
+        Some(_) => Err(TurnWriteError::of_malformed_answer()),
+    }
+}
+
+enum Disposition {
+    Ordinary(Option<i64>),
+    Rescheduled(String),
+    Compacted,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    AnEnd,
+    ARetry,
+}
+
+fn request_ended(
+    asked: Asked,
+    event_id: String,
+    disposition: Option<Disposition>,
+    interrupt_tool_results: &[agent_controller::RuntimeInterruptToolResult],
+) -> Result<RequestEnded, TurnWriteError> {
+    if !are_well_formed(interrupt_tool_results) {
+        return Err(TurnWriteError::of_malformed_answer());
+    }
+    let (sealed, retry_in) = match (asked, disposition) {
+        (Asked::AnEnd, Some(Disposition::Ordinary(None))) => (None, None),
+        (Asked::AnEnd, Some(Disposition::Ordinary(Some(sequence)))) if is_sequence(sequence) => {
+            (Some(ContextSequence(sequence)), None)
+        }
+        (Asked::ARetry, Some(Disposition::Rescheduled(deadline))) => (
+            None,
+            Some(time_until(&deadline).map_err(|_| TurnWriteError::of_malformed_answer())?),
+        ),
+        _ => return Err(TurnWriteError::of_malformed_answer()),
+    };
+    Ok(RequestEnded {
+        event: persisted(event_id)?,
+        sealed,
+        retry_in,
+        cut_notice: None,
+        interrupt: None,
+    })
+}
+
+impl<B: AgentControllerCalls> AgentControllerAdapter<B> {
+    async fn durable<M, T>(
+        &self,
+        owner: &Spawner,
+        request: M::Request,
+        failed: impl Fn(&RuntimeFailure) -> TurnWriteError,
+        answer: impl Fn(M::Response) -> Result<T, TurnWriteError>,
+    ) -> Result<T, TurnWriteError>
+    where
+        M: AgentControllerMethod,
+    {
+        let policy = session_event_writer_retry_policy();
+        let signal = owner.signal();
+        retry(&signal, &policy, |_| {
+            let request = request.clone();
+            let answer = &answer;
+            let failed = &failed;
+            async move {
+                let Some(deadline) = self.calls.deadline::<M>(&request, None) else {
+                    panic!("a session event write has a method whose row gives no deadline");
+                };
+                let attempt = owner.spawn_durable(
+                    WRITER_COMPONENT,
+                    deadline,
+                    self.calls.call::<M>(request, None),
+                );
+                match attempt.end().await {
+                    AttemptEnd::Answered(Ok(response)) => answer(response),
+                    AttemptEnd::Answered(Err(failure)) => Err(failed(&failure)),
+                    AttemptEnd::DeadlinePassed
+                    | AttemptEnd::Panicked(_)
+                    | AttemptEnd::Cancelled => Err(TurnWriteError::of_attempt_past_its_deadline()),
+                }
+            }
+        })
+        .await
+    }
+
+    pub async fn write_event(
+        &self,
+        owner: &Spawner,
+        request: agent_controller::WriteEventRequest,
+    ) -> WriteResult<WrittenEvent> {
+        let preallocated = request.preallocated_event_id.clone();
+        self.durable::<WriteEvent, _>(owner, request, general, |response| {
+            let answer = event_answer(response)?;
+            mapped(answer, |answer| match &preallocated {
+                Some(expected) if *expected != answer.event.0 => {
+                    Err(TurnWriteError::of_answer_for_another_event())
+                }
+                Some(_) | None => Ok(answer),
+            })
+        })
+        .await
+    }
+}
+
+impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
+    async fn start_run(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        start: RunStart,
+    ) -> WriteResult<RunStarted> {
+        let mut request = event_request(scope, start.write.0, RUN_STARTED, type_only(RUN_STARTED));
+        request.run_input_ids = start.inputs.into_iter().map(|input| input.0).collect();
+        mapped(self.write_event(owner, request).await?, |answer| {
+            Ok(RunStarted {
+                run: RunId(without_sequence(answer)?.0),
+            })
+        })
+    }
+
+    async fn start_request(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        start: RequestStart,
+    ) -> WriteResult<RequestStarted> {
+        let mut request = event_request(
+            scope,
+            start.write.0,
+            REQUEST_STARTED,
+            type_only(REQUEST_STARTED),
+        );
+        request.model_request_id = start.request.0;
+        request.request_kind = AGENT_REQUEST.to_owned();
+        request.context_through_message_sequence = Some(start.through.0);
+        mapped(self.write_event(owner, request).await?, |answer| {
+            Ok(RequestStarted {
+                event: without_sequence(answer)?,
+            })
+        })
+    }
+
+    async fn write_block(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        write: BlockWrite,
+    ) -> WriteResult<BlockWritten> {
+        let request = match write.block {
+            CompletedBlock::ThinkingStarted { event } => {
+                let mut request =
+                    event_request(scope, write.write.0, THINKING, type_only(THINKING));
+                request.preallocated_event_id = Some(event.0);
+                request
+            }
+            CompletedBlock::Text {
+                event,
+                reasoning,
+                text,
+            } => {
+                let payload = json!({
+                    "type": MESSAGE,
+                    "content": [{ "type": "text", "text": &*text }],
+                });
+                let mut request = event_request(scope, write.write.0, MESSAGE, payload.to_string());
+                let mut parts: Vec<_> = reasoning.iter().map(reasoning_part).collect();
+                parts.push(agent_controller::RuntimeContextPart {
+                    content: Some(runtime_context_part::Content::Text(
+                        agent_controller::RuntimeContextText {
+                            text: text.to_string(),
+                        },
+                    )),
+                });
+                request.assistant_context_delta =
+                    Some(agent_controller::RuntimeContextDelta { parts });
+                request.preallocated_event_id = Some(event.0);
+                request
+            }
+        };
+        let carries_context = request.assistant_context_delta.is_some();
+        let mut request = request;
+        request.model_request_id = write.request.0;
+        mapped(self.write_event(owner, request).await?, |answer| {
+            let sequence = match (carries_context, answer.sequence) {
+                (false, None) => None,
+                (true, Some(sequence)) if is_sequence(sequence) => Some(ContextSequence(sequence)),
+                _ => return Err(TurnWriteError::of_malformed_answer()),
+            };
+            Ok(BlockWritten {
+                event: answer.event,
+                sequence,
+            })
+        })
+    }
+
+    async fn end_request(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        end: RequestEnd,
+    ) -> WriteResult<RequestEnded> {
+        let mut request = agent_controller::WriteRequestEndRequest {
+            scope: Some(wire_scope(scope)),
+            runtime_write_id: end.write.0,
+            model_request_id: end.request.0,
+            ..agent_controller::WriteRequestEndRequest::default()
+        };
+        let asked = match end.outcome {
+            RequestOutcome::Rescheduled { .. } => Asked::ARetry,
+            RequestOutcome::Completed { .. }
+            | RequestOutcome::Failed { .. }
+            | RequestOutcome::Interrupted { .. } => Asked::AnEnd,
+        };
+        match end.outcome {
+            RequestOutcome::Completed {
+                finish,
+                usage,
+                trailing,
+            } => {
+                request.finish_reason = finish.to_string();
+                request.usage = Some(wire_usage(&usage));
+                if !trailing.is_empty() {
+                    request.trailing_context_delta = Some(agent_controller::RuntimeContextDelta {
+                        parts: trailing.iter().map(reasoning_part).collect(),
+                    });
+                }
+            }
+            RequestOutcome::Rescheduled {
+                error,
+                attempt,
+                backoff,
+            } => {
+                let backoff_ms = i64::try_from(backoff.0).unwrap_or(i64::MAX);
+                let deadline = OffsetDateTime::from(wall_now())
+                    .checked_add(WallDuration::milliseconds(backoff_ms))
+                    .and_then(|deadline| deadline.format(&Rfc3339).ok());
+                let Some(deadline) = deadline else {
+                    panic!("a retry's deadline is a time that the calendar holds");
+                };
+                request.is_error = true;
+                request.error_kind = error_kind(error).to_owned();
+                request.reschedule = Some(agent_controller::RequestEndReschedule {
+                    attempt: i32::try_from(attempt.0).unwrap_or(i32::MAX),
+                    deadline,
+                    backoff_ms,
+                });
+            }
+            RequestOutcome::Failed { error, turn_error } => {
+                request.is_error = true;
+                request.error_kind = error_kind(error).to_owned();
+                request.turn_error = Some(agent_controller::TurnError {
+                    error_type: error_type(turn_error.error_type).to_owned(),
+                    message: turn_error.message.to_string(),
+                    retry_status: TERMINAL_RETRY_STATUS.to_owned(),
+                    stop_reason: stop_name(turn_error.stop).to_owned(),
+                });
+            }
+            RequestOutcome::Interrupted { interrupt } => {
+                request.is_error = true;
+                request.error_kind = INTERRUPTED.to_owned();
+                request.interrupt_settlement =
+                    Some(agent_controller::RequestEndInterruptSettlement {
+                        runtime_input_id: interrupt.input.0,
+                        interrupt_ref: Some(agent_controller::InterruptRef {
+                            call_id: interrupt.call.0,
+                        }),
+                    });
+            }
+        }
+        self.durable::<WriteRequestEnd, _>(owner, request, request_end_failure, |response| {
+            match response.outcome {
+                Some(write_request_end_response::Outcome::Committed(committed)) => {
+                    let disposition = committed.disposition.map(|disposition| match disposition {
+                        write_request_end_committed::Disposition::Ordinary(ordinary) => {
+                            Disposition::Ordinary(ordinary.sealed_message_sequence)
+                        }
+                        write_request_end_committed::Disposition::Rescheduled(rescheduled) => {
+                            Disposition::Rescheduled(rescheduled.effective_deadline)
+                        }
+                        write_request_end_committed::Disposition::Compacted(_) => {
+                            Disposition::Compacted
+                        }
+                    });
+                    Ok(WriteAnswer::Committed(request_ended(
+                        asked,
+                        committed.request_end_event_id,
+                        disposition,
+                        &committed.interrupt_tool_results,
+                    )?))
+                }
+                Some(write_request_end_response::Outcome::Duplicate(duplicate)) => {
+                    let disposition = duplicate.disposition.map(|disposition| match disposition {
+                        write_request_end_duplicate::Disposition::Ordinary(ordinary) => {
+                            Disposition::Ordinary(ordinary.sealed_message_sequence)
+                        }
+                        write_request_end_duplicate::Disposition::Rescheduled(rescheduled) => {
+                            Disposition::Rescheduled(rescheduled.effective_deadline)
+                        }
+                        write_request_end_duplicate::Disposition::Compacted(_) => {
+                            Disposition::Compacted
+                        }
+                    });
+                    Ok(WriteAnswer::Duplicate(request_ended(
+                        asked,
+                        duplicate.request_end_event_id,
+                        disposition,
+                        &duplicate.interrupt_tool_results,
+                    )?))
+                }
+                Some(write_request_end_response::Outcome::Stale(_)) => Ok(WriteAnswer::Stale),
+                None => Err(TurnWriteError::of_malformed_answer()),
+            }
+        })
+        .await
+    }
+
+    async fn finish_idle(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        run: &RunId,
+        stop: TurnStop,
+    ) -> WriteResult<IdleWritten> {
+        let request = agent_controller::FinishIdleRequest {
+            scope: Some(wire_scope(scope)),
+            run_id: run.0.clone(),
+            stop_reason: Some(agent_controller::IdleStopReason {
+                r#type: stop_name(stop).to_owned(),
+                event_ids: Vec::new(),
+            }),
+            ..agent_controller::FinishIdleRequest::default()
+        };
+        self.durable::<FinishIdle, _>(owner, request, general, |response| match response.outcome {
+            Some(finish_idle_response::Outcome::Committed(committed)) => {
+                Ok(WriteAnswer::Committed(IdleWritten {
+                    event: persisted(committed.idle_event_id)?,
+                }))
+            }
+            Some(finish_idle_response::Outcome::Duplicate(duplicate)) => {
+                Ok(WriteAnswer::Duplicate(IdleWritten {
+                    event: persisted(duplicate.idle_event_id)?,
+                }))
+            }
+            Some(finish_idle_response::Outcome::Stale(_)) => Ok(WriteAnswer::Stale),
+            None => Err(TurnWriteError::of_malformed_answer()),
+        })
+        .await
+    }
+
+    async fn terminate(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        termination: Termination,
+    ) -> WriteResult<Terminated> {
+        let request = agent_controller::CommitRuntimeTerminationRequest {
+            scope: Some(wire_scope(scope)),
+            runtime_write_id: termination.write.0,
+            failure: Some(agent_controller::RuntimeFailure {
+                r#type: error_type(termination.error_type).to_owned(),
+                code: termination.code.to_string(),
+                message: termination.message.to_string(),
+                reason: String::new(),
+            }),
+        };
+        self.durable::<CommitRuntimeTermination, _>(owner, request, general, |response| {
+            match response.outcome {
+                Some(commit_runtime_termination_response::Outcome::Committed(committed)) => {
+                    Ok(WriteAnswer::Committed(Terminated {
+                        failure_event: persisted(committed.failure_event_id)?,
+                        closeout_event: persisted(committed.closeout_event_id)?,
+                    }))
+                }
+                Some(commit_runtime_termination_response::Outcome::Duplicate(duplicate)) => {
+                    Ok(WriteAnswer::Duplicate(Terminated {
+                        failure_event: persisted(duplicate.failure_event_id)?,
+                        closeout_event: persisted(duplicate.closeout_event_id)?,
+                    }))
+                }
+                Some(commit_runtime_termination_response::Outcome::Stale(_)) => {
+                    Ok(WriteAnswer::Stale)
+                }
+                None => Err(TurnWriteError::of_malformed_answer()),
+            }
+        })
+        .await
+    }
+}

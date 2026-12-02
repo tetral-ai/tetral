@@ -2,14 +2,14 @@ use std::future::Future;
 use std::sync::Arc;
 
 use prost::Message;
-use tetral_runtime_core::agent_controller_methods::AgentControllerMethod;
-use tetral_runtime_core::agent_controller_policy::{
-    AgentControllerMethodPolicies, EncodedBytes, agent_controller_method_deadline,
-};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ports::AgentControllerCalls;
 use tetral_runtime_kernel::{Instant, now};
+use tetral_runtime_ports::agent_controller_calls::AgentControllerCalls;
+use tetral_runtime_ports::agent_controller_methods::AgentControllerMethod;
+use tetral_runtime_ports::agent_controller_policy::{
+    AgentControllerMethodPolicies, EncodedBytes, agent_controller_method_deadline,
+};
 use tokio::sync::{mpsc, oneshot};
 
 #[derive(Clone)]

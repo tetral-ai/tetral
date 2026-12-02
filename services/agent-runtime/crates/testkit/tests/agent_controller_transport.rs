@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use tetral_runtime_core::agent_controller_methods::{LoadContext, ReadAgentMail};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ports::{AgentControllerCalls, GatewayClient};
 use tetral_runtime_kernel::{Scope, Stopped, TaskFailure, race};
-use tetral_runtime_ports::agent_controller_calls::GrpcAgentControllerCalls;
+use tetral_runtime_ports::agent_controller_calls::{
+    AgentControllerCalls, GrpcAgentControllerCalls,
+};
+use tetral_runtime_ports::agent_controller_methods::{LoadContext, ReadInputContent};
 use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
 use tetral_runtime_ports::transport::internal_channel;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
@@ -95,7 +96,7 @@ fn open_calls_end_with_their_session_scope(
         let mut agent_controller_server = HeldGrpcServer::start().await;
         let mut gateway_server = HeldGrpcServer::start().await;
         let beyond_the_test = agent_controller_method_policies()
-            .with_override("ReadAgentMail", Duration::from_secs(3600))
+            .with_override("ReadInputContent", Duration::from_secs(3600))
             .unwrap();
         let calls = GrpcAgentControllerCalls::new(
             internal_channel(&agent_controller_server.address.to_string()).unwrap(),
@@ -112,8 +113,10 @@ fn open_calls_end_with_their_session_scope(
         let agent_controller_task = session.spawn(async move {
             let ended = race(
                 &agent_controller_signal,
-                calls
-                    .call::<ReadAgentMail>(agent_controller::ReadAgentMailRequest::default(), None),
+                calls.call::<ReadInputContent>(
+                    agent_controller::ReadInputContentRequest::default(),
+                    None,
+                ),
             )
             .await;
             assert!(matches!(ended, Err(Stopped)));

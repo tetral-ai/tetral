@@ -1,0 +1,445 @@
+use std::future::Future;
+use std::sync::Arc;
+
+use prost::Message;
+use ring::digest::{SHA256, digest};
+use serde::Serialize;
+use serde_json::Value;
+use tetral_runtime_core::failures::RuntimeFailure;
+use tetral_runtime_core::grpc_code::GrpcCode;
+use tetral_runtime_core::ids::{
+    ContextSequence, PromptVersion, RescheduleBudget, RuntimeBindingToken, RuntimeInputId,
+};
+use tetral_runtime_core::ports::ContextPort;
+use tetral_runtime_core::ports::context_port::{
+    InputCommit, InterruptCommit, InterruptIdentity, InterruptReceipt, LoadCause, NoticeAppend,
+    NoticeCommit, PromptStore, PromptWrite, RecoverySource, SessionFacts, SessionLoad, ThreadLoad,
+};
+use tetral_runtime_core::prompt::{CacheHint, FrozenPrompt, SegmentKind};
+use tetral_runtime_core::retry_policies::input_commit_retry_policy;
+use tetral_runtime_core::scope::ThreadScope;
+use tetral_runtime_core::thread::snapshot::ThreadSnapshot;
+use tetral_runtime_kernel::{StopSignal, race, retry};
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
+use tetral_runtime_protocol::tetral::agent_controller::v1::{
+    append_runtime_notification_response, commit_inputs_committed, commit_inputs_response,
+    read_input_content_response, store_thread_prompt_response,
+};
+
+use crate::agent_controller_adapter::{AgentControllerAdapter, FirstThreadLoad};
+use crate::agent_controller_calls::AgentControllerCalls;
+use crate::agent_controller_methods::{
+    AppendRuntimeNotification, CommitInputs, LoadContext, ReadInputContent, StoreThreadPrompt,
+};
+use crate::load_assembly::LoadAssembly;
+use crate::scope_wire::wire_scope;
+use crate::thread_load::{context_entry, thread_snapshot};
+use crate::tool_results::are_well_formed;
+
+const MALFORMED: RuntimeFailure = RuntimeFailure::MalformedAgentControllerAnswer;
+const LARGEST_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+
+pub(crate) fn is_sequence(sequence: i64) -> bool {
+    (1..=LARGEST_SAFE_INTEGER).contains(&sequence)
+}
+
+fn load_request(load: &ThreadLoad) -> agent_controller::LoadContextRequest {
+    let mut request = agent_controller::LoadContextRequest {
+        scope: Some(wire_scope(&load.scope)),
+        ..agent_controller::LoadContextRequest::default()
+    };
+    if let LoadCause::Recovery {
+        recovery,
+        call,
+        source,
+    } = &load.cause
+    {
+        request.recovery_ref = Some(agent_controller::RecoveryRef {
+            recovery_id: recovery.0.clone(),
+            call_id: call.0.clone(),
+        });
+        match source {
+            RecoverySource::Loss(event) => request.source_event_id = event.0.clone(),
+            RecoverySource::Handoff(handoff) => request.handoff_id = handoff.0.clone(),
+        }
+    }
+    request
+}
+
+#[derive(Serialize)]
+struct WireSegment<'a> {
+    kind: &'static str,
+    cache: &'static str,
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WireTool<'a> {
+    name: &'a str,
+    description: &'a str,
+    input_schema: Value,
+}
+
+fn prompt_json(prompt: &FrozenPrompt) -> (String, String) {
+    let segments: Vec<WireSegment<'_>> = prompt
+        .segments
+        .iter()
+        .map(|segment| WireSegment {
+            kind: match segment.kind {
+                SegmentKind::Base => "base",
+                SegmentKind::Agent => "agent",
+                SegmentKind::Drives => "drives",
+                SegmentKind::Computers => "computers",
+            },
+            cache: match segment.cache {
+                CacheHint::Stable => "stable",
+                CacheHint::Session => "session",
+            },
+            text: &segment.text,
+        })
+        .collect();
+    let tools: Vec<WireTool<'_>> = prompt
+        .tools
+        .iter()
+        .map(|tool| WireTool {
+            name: &tool.name,
+            description: &tool.description,
+            input_schema: match serde_json::from_str::<Value>(&tool.input_schema) {
+                Ok(schema) => schema,
+                Err(_) => panic!("a tool's input schema is JSON"),
+            },
+        })
+        .collect();
+    let encoded = |encoded: serde_json::Result<String>| match encoded {
+        Ok(text) => text,
+        Err(_) => panic!("a frozen prompt encodes as JSON"),
+    };
+    (
+        encoded(serde_json::to_string(&segments)),
+        encoded(serde_json::to_string(&tools)),
+    )
+}
+
+struct ReceiptFrame {
+    total_bytes: i64,
+    digest: Vec<u8>,
+}
+
+enum ReceiptRead {
+    Whole(agent_controller::CommitInputsCommitted),
+    Stale,
+}
+
+impl<B: AgentControllerCalls> AgentControllerAdapter<B> {
+    async fn committed(
+        &self,
+        signal: &StopSignal,
+        request: agent_controller::CommitInputsRequest,
+    ) -> Result<agent_controller::CommitInputsResponse, RuntimeFailure> {
+        let policy = input_commit_retry_policy();
+        retry(signal, &policy, |_| {
+            let call = self.calls.call::<CommitInputs>(request.clone(), None);
+            async move {
+                race(signal, call)
+                    .await
+                    .unwrap_or(Err(RuntimeFailure::AgentControllerCall(
+                        GrpcCode::Cancelled,
+                    )))
+            }
+        })
+        .await
+    }
+
+    async fn read_receipt(
+        &self,
+        signal: &StopSignal,
+        scope: &ThreadScope,
+        first: String,
+    ) -> Result<ReceiptRead, RuntimeFailure> {
+        let mut joined = Vec::new();
+        let mut frame: Option<ReceiptFrame> = None;
+        let mut continuation = first;
+        loop {
+            let request = agent_controller::ReadInputContentRequest {
+                scope: Some(wire_scope(scope)),
+                continuation,
+            };
+            let read = race(signal, self.calls.call::<ReadInputContent>(request, None))
+                .await
+                .unwrap_or(Err(RuntimeFailure::AgentControllerCall(
+                    GrpcCode::Cancelled,
+                )))?;
+            let page = match read.outcome {
+                Some(read_input_content_response::Outcome::Page(page)) => page,
+                Some(read_input_content_response::Outcome::Stale(_)) => {
+                    return Ok(ReceiptRead::Stale);
+                }
+                None => return Err(MALFORMED),
+            };
+            let range = match page.receipt {
+                Some(range) if page.contents.is_empty() && page.entries.is_empty() => range,
+                Some(_) | None => return Err(MALFORMED),
+            };
+            let stated = frame.get_or_insert_with(|| ReceiptFrame {
+                total_bytes: range.total_bytes,
+                digest: range.digest.clone(),
+            });
+            let at = i64::try_from(joined.len()).map_err(|_| MALFORMED)?;
+            let reaches = i64::try_from(range.data.len())
+                .ok()
+                .and_then(|length| at.checked_add(length));
+            if range.offset != at
+                || range.total_bytes != stated.total_bytes
+                || range.digest != stated.digest
+                || range.data.is_empty()
+                || reaches.is_none_or(|end| end > stated.total_bytes)
+            {
+                return Err(MALFORMED);
+            }
+            joined.extend_from_slice(&range.data);
+            let complete = reaches == Some(stated.total_bytes);
+            match (complete, page.continuation.is_empty()) {
+                (true, true) => break,
+                (false, false) => continuation = page.continuation,
+                (true, false) | (false, true) => return Err(MALFORMED),
+            }
+        }
+        match frame {
+            Some(stated) if digest(&SHA256, &joined).as_ref() == stated.digest.as_slice() => {
+                agent_controller::CommitInputsCommitted::decode(joined.as_slice())
+                    .map(ReceiptRead::Whole)
+                    .map_err(|_| MALFORMED)
+            }
+            Some(_) | None => Err(MALFORMED),
+        }
+    }
+}
+
+fn interrupt_receipt(
+    applied: agent_controller::CommitInputsInterruptApplication,
+) -> Result<InterruptReceipt, RuntimeFailure> {
+    if !are_well_formed(&applied.interrupt_tool_results) {
+        return Err(MALFORMED);
+    }
+    Ok(InterruptReceipt {
+        cancelled: applied
+            .cancelled_runtime_input_ids
+            .into_iter()
+            .map(RuntimeInputId)
+            .collect(),
+        committed: applied
+            .committed_entries
+            .iter()
+            .map(context_entry)
+            .collect::<Result<Vec<_>, RuntimeFailure>>()?,
+    })
+}
+
+impl<B: AgentControllerCalls> ContextPort for AgentControllerAdapter<B> {
+    type First = FirstThreadLoad;
+
+    fn load_session(
+        &self,
+        load: ThreadLoad,
+    ) -> impl Future<Output = Result<SessionLoad<FirstThreadLoad>, RuntimeFailure>> + Send + 'static
+    {
+        let call = self.calls.call::<LoadContext>(load_request(&load), None);
+        async move {
+            let mut response = call.await?;
+            let budgets = response.retry_budgets.take().ok_or(MALFORMED)?;
+            let facts = SessionFacts {
+                binding_token: RuntimeBindingToken(std::mem::take(
+                    &mut response.runtime_binding_token,
+                )),
+                config_json: std::mem::take(&mut response.runtime_config_json).into(),
+                machine_table_json: std::mem::take(&mut response.machine_table_json).into(),
+                provider_reschedule: RescheduleBudget(budgets.provider_reschedule),
+                compaction_reschedule: RescheduleBudget(budgets.compaction_reschedule),
+            };
+            Ok(SessionLoad {
+                facts,
+                first: FirstThreadLoad(response),
+            })
+        }
+    }
+
+    fn load_thread(
+        &self,
+        load: ThreadLoad,
+        first: Option<FirstThreadLoad>,
+    ) -> impl Future<Output = Result<ThreadSnapshot, RuntimeFailure>> + Send + 'static {
+        let calls = self.calls.clone();
+        let delivery = self.delivery;
+        async move {
+            let response = match first {
+                Some(FirstThreadLoad(response)) => response,
+                None => calls.call::<LoadContext>(load_request(&load), None).await?,
+            };
+            let mut assembly = LoadAssembly::start(response)?;
+            while let Some(continuation) = assembly.continuation() {
+                let request = agent_controller::ReadInputContentRequest {
+                    scope: Some(wire_scope(&load.scope)),
+                    continuation: continuation.to_owned(),
+                };
+                match calls.call::<ReadInputContent>(request, None).await?.outcome {
+                    Some(read_input_content_response::Outcome::Page(page)) => {
+                        assembly.apply(page)?;
+                    }
+                    Some(read_input_content_response::Outcome::Stale(_)) => {
+                        return Err(RuntimeFailure::CustodyLost);
+                    }
+                    None => return Err(MALFORMED),
+                }
+            }
+            thread_snapshot(assembly.finish()?, &load.scope, delivery)
+        }
+    }
+
+    async fn commit_input(
+        &self,
+        signal: &StopSignal,
+        scope: &ThreadScope,
+        input: &RuntimeInputId,
+    ) -> Result<InputCommit, RuntimeFailure> {
+        let request = agent_controller::CommitInputsRequest {
+            scope: Some(wire_scope(scope)),
+            runtime_input_id: input.0.clone(),
+            ..agent_controller::CommitInputsRequest::default()
+        };
+        match self.committed(signal, request).await?.outcome {
+            Some(commit_inputs_response::Outcome::Committed(
+                agent_controller::CommitInputsCommitted {
+                    application: Some(commit_inputs_committed::Application::Context(applied)),
+                },
+            )) if applied
+                .assigned_context_sequences
+                .iter()
+                .all(|sequence| is_sequence(*sequence)) =>
+            {
+                Ok(InputCommit::Committed(
+                    applied
+                        .assigned_context_sequences
+                        .into_iter()
+                        .map(ContextSequence)
+                        .collect(),
+                ))
+            }
+            Some(commit_inputs_response::Outcome::Stale(_)) => Ok(InputCommit::Stale),
+            Some(commit_inputs_response::Outcome::BarrierStale(_)) => Ok(InputCommit::BarrierStale),
+            Some(commit_inputs_response::Outcome::Committed(_)) | None => Err(MALFORMED),
+        }
+    }
+
+    async fn commit_interrupt(
+        &self,
+        signal: &StopSignal,
+        scope: &ThreadScope,
+        interrupt: &InterruptIdentity,
+    ) -> Result<InterruptCommit, RuntimeFailure> {
+        let request = agent_controller::CommitInputsRequest {
+            scope: Some(wire_scope(scope)),
+            runtime_input_id: interrupt.input.0.clone(),
+            interrupt_ref: Some(agent_controller::InterruptRef {
+                call_id: interrupt.call.0.clone(),
+            }),
+            ..agent_controller::CommitInputsRequest::default()
+        };
+        let committed = match self.committed(signal, request).await?.outcome {
+            Some(commit_inputs_response::Outcome::Committed(committed)) => committed,
+            Some(commit_inputs_response::Outcome::Stale(_)) => return Ok(InterruptCommit::Stale),
+            Some(commit_inputs_response::Outcome::BarrierStale(_)) => {
+                return Ok(InterruptCommit::BarrierStale);
+            }
+            None => return Err(MALFORMED),
+        };
+        let application = match committed.application {
+            Some(commit_inputs_committed::Application::ReceiptContinuation(first)) => {
+                match self.read_receipt(signal, scope, first).await? {
+                    ReceiptRead::Whole(whole) => whole.application,
+                    ReceiptRead::Stale => return Ok(InterruptCommit::Stale),
+                }
+            }
+            application => application,
+        };
+        match application {
+            Some(commit_inputs_committed::Application::Interrupt(applied)) => {
+                Ok(InterruptCommit::Committed(interrupt_receipt(applied)?))
+            }
+            Some(_) | None => Err(MALFORMED),
+        }
+    }
+
+    async fn store_prompt(
+        &self,
+        scope: &ThreadScope,
+        prompt: &FrozenPrompt,
+        announced: &Arc<str>,
+        write: PromptWrite,
+    ) -> Result<PromptStore, RuntimeFailure> {
+        let (system_segments_json, tool_definitions_json) = prompt_json(prompt);
+        let request = agent_controller::StoreThreadPromptRequest {
+            scope: Some(wire_scope(scope)),
+            system_segments_json,
+            tool_definitions_json,
+            announced_state_json: announced.to_string(),
+            expected_prompt_version: match write {
+                PromptWrite::First => None,
+                PromptWrite::Replacing(version) => Some(version.0),
+            },
+        };
+        let stored = self.calls.call::<StoreThreadPrompt>(request, None).await?;
+        match stored.outcome {
+            Some(store_thread_prompt_response::Outcome::Stored(stored))
+                if stored.prompt_version >= 1 =>
+            {
+                Ok(PromptStore::Stored(PromptVersion(stored.prompt_version)))
+            }
+            Some(store_thread_prompt_response::Outcome::Exists(_)) => Ok(PromptStore::Exists),
+            Some(store_thread_prompt_response::Outcome::Conflict(_)) => Ok(PromptStore::Conflict),
+            Some(store_thread_prompt_response::Outcome::Stale(_)) => Ok(PromptStore::Stale),
+            Some(store_thread_prompt_response::Outcome::Stored(_)) | None => Err(MALFORMED),
+        }
+    }
+
+    async fn append_notice(
+        &self,
+        scope: &ThreadScope,
+        notice: NoticeAppend,
+    ) -> Result<NoticeCommit, RuntimeFailure> {
+        let request = agent_controller::AppendRuntimeNotificationRequest {
+            scope: Some(wire_scope(scope)),
+            notice_key: notice.key.0,
+            text: notice.text.to_string(),
+            announced_state_json: notice.announced.to_string(),
+            expected_prompt_version: notice.expected.0,
+        };
+        let appended = self
+            .calls
+            .call::<AppendRuntimeNotification>(request, None)
+            .await?;
+        let sequence = |sequence: i64| match sequence {
+            0 => Ok(None),
+            sequence if is_sequence(sequence) => Ok(Some(ContextSequence(sequence))),
+            _ => Err(MALFORMED),
+        };
+        match appended.outcome {
+            Some(append_runtime_notification_response::Outcome::Committed(committed)) => {
+                Ok(NoticeCommit::Committed {
+                    sequence: sequence(committed.message_sequence)?,
+                    text: committed.text.map(Into::into),
+                })
+            }
+            Some(append_runtime_notification_response::Outcome::Duplicate(duplicate)) => Ok(
+                NoticeCommit::Duplicate(sequence(duplicate.message_sequence)?),
+            ),
+            Some(append_runtime_notification_response::Outcome::Conflict(_)) => {
+                Ok(NoticeCommit::Conflict)
+            }
+            Some(append_runtime_notification_response::Outcome::Stale(_)) => {
+                Ok(NoticeCommit::Stale)
+            }
+            None => Err(MALFORMED),
+        }
+    }
+}

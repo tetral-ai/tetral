@@ -16,8 +16,12 @@ pub(crate) fn record_time(at: SystemTime) -> String {
     )
 }
 
+pub fn wall_time() -> SystemTime {
+    SystemTime::now()
+}
+
 pub(crate) fn now() -> String {
-    record_time(SystemTime::now())
+    record_time(wall_time())
 }
 
 fn civil_date(days_since_epoch: u64) -> (u64, u64, u64) {

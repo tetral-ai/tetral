@@ -1,43 +1,137 @@
 use std::future::Future;
 use std::time::Duration;
 
-use prost::Message;
 use serde_json::json;
 use tetral_observability::{Telemetry, TelemetryOptions};
 use tetral_runtime_kernel::{Instant, now, within};
 
 use super::*;
-use crate::agent_controller_methods::AgentControllerMethod;
+use crate::ids::{HandoffId, SessionThreadId, TargetRuntimeId};
+use crate::ports::context_port::{
+    InputCommit, InterruptCommit, InterruptIdentity, LoadCause, NoticeAppend, NoticeCommit,
+    PromptStore, PromptWrite,
+};
+use crate::ports::process_port::{
+    BindingRelease, ProcessPhase, ProcessRegistration, ProcessReport,
+};
+use crate::prompt::FrozenPrompt;
+use crate::scope::{Binding, ThreadScope};
+use crate::thread::snapshot::ThreadSnapshot;
 
 const ANSWER_WAIT: Duration = Duration::from_secs(1);
 const REPLY_BOUND: usize = 1;
+const ONLY_THE_COLD_LOAD: &str = "the registry's tests answer only the cold load";
 
 #[derive(Clone)]
 struct CannedAgentController {
-    response: agent_controller::LoadContextResponse,
+    facts: SessionFacts,
 }
 
-impl AgentControllerCalls for CannedAgentController {
-    fn deadline<M: AgentControllerMethod>(
+async fn unasked<T: Send + 'static>() -> T {
+    panic!("{ONLY_THE_COLD_LOAD}")
+}
+
+impl ContextPort for CannedAgentController {
+    type First = ();
+
+    fn load_session(
         &self,
-        _request: &M::Request,
-        remaining: Option<Instant>,
-    ) -> Option<Instant> {
-        remaining
+        _load: ThreadLoad,
+    ) -> impl Future<Output = Result<SessionLoad<()>, RuntimeFailure>> + Send + 'static {
+        let facts = self.facts.clone();
+        async move { Ok(SessionLoad { facts, first: () }) }
     }
 
-    fn call<M: AgentControllerMethod>(
+    fn load_thread(
         &self,
-        _request: M::Request,
-        _remaining: Option<Instant>,
-    ) -> impl Future<Output = Result<M::Response, RuntimeFailure>> + Send + 'static {
-        let bytes = self.response.encode_to_vec();
-        async move {
-            match M::Response::decode(bytes.as_slice()) {
-                Ok(response) => Ok(response),
-                Err(_) => panic!("the registry's tests answer only the cold load"),
-            }
-        }
+        _load: ThreadLoad,
+        _first: Option<()>,
+    ) -> impl Future<Output = Result<ThreadSnapshot, RuntimeFailure>> + Send + 'static {
+        unasked()
+    }
+
+    async fn commit_input(
+        &self,
+        _signal: &StopSignal,
+        _scope: &ThreadScope,
+        _input: &RuntimeInputId,
+    ) -> Result<InputCommit, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn commit_interrupt(
+        &self,
+        _signal: &StopSignal,
+        _scope: &ThreadScope,
+        _interrupt: &InterruptIdentity,
+    ) -> Result<InterruptCommit, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn store_prompt(
+        &self,
+        _scope: &ThreadScope,
+        _prompt: &FrozenPrompt,
+        _announced: &Arc<str>,
+        _write: PromptWrite,
+    ) -> Result<PromptStore, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn append_notice(
+        &self,
+        _scope: &ThreadScope,
+        _notice: NoticeAppend,
+    ) -> Result<NoticeCommit, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+}
+
+impl ProcessPort for CannedAgentController {
+    async fn register(
+        &self,
+        _owner: &Spawner,
+        _registration: ProcessRegistration,
+    ) -> Result<RegistrationReceipt, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn report(
+        &self,
+        _owner: &Spawner,
+        _report: ProcessReport,
+    ) -> Result<ProcessPhase, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    fn check_bindings(
+        &self,
+        _process: &RuntimeProcessId,
+        _receipt: &RegistrationReceipt,
+        _bindings: Vec<BindingAddress>,
+    ) -> impl Future<Output = Result<Vec<BindingPresence>, RuntimeFailure>> + Send + 'static {
+        unasked()
+    }
+
+    async fn release_binding(&self, _release: BindingRelease) -> Result<HandoffId, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+}
+
+fn load_of(key: &SessionKey, binding_generation: i64) -> ThreadLoad {
+    ThreadLoad {
+        scope: ThreadScope {
+            workspace: key.workspace.clone(),
+            session: key.session.clone(),
+            thread: SessionThreadId("sthr_main".to_owned()),
+            binding: Binding {
+                id: fence(binding_generation).binding,
+                generation: BindingGeneration(binding_generation),
+                runtime: TargetRuntimeId("runtime".to_owned()),
+                process: RuntimeProcessId("process".to_owned()),
+            },
+        },
+        cause: LoadCause::Delivery,
     }
 }
 
@@ -163,20 +257,17 @@ impl Harness {
         let root = Scope::root();
         let (messages, inbox) = bounded_queue(DEFAULT_QUEUE_BOUND);
         let calls = CannedAgentController {
-            response: agent_controller::LoadContextResponse {
-                runtime_config_json: config_text(2),
-                machine_table_json: "[]".to_owned(),
-                retry_budgets: Some(agent_controller::RetryBudgets {
-                    provider_reschedule: 3,
-                    compaction_reschedule: 2,
-                }),
-                ..agent_controller::LoadContextResponse::default()
+            facts: SessionFacts {
+                binding_token: RuntimeBindingToken("token".to_owned()),
+                config_json: config_text(2).into(),
+                machine_table_json: "[]".into(),
+                provider_reschedule: RescheduleBudget(3),
+                compaction_reschedule: RescheduleBudget(2),
             },
         };
         let settings = RegistrySettings {
             capacity,
             bindings_per_check: BINDINGS_PER_CHECK,
-            delivery: EncodedBytes(4_194_304),
             thread_sweep_interval: Duration::from_millis(60_000),
             thread_idle: Duration::from_millis(1_800_000),
         };
@@ -235,9 +326,9 @@ impl Harness {
     ) -> QueueReceiver<ReadyReply> {
         let (reply, answer) = bounded_queue(REPLY_BOUND);
         let ready = RegistryMessage::Ready {
+            load: load_of(&key, binding_generation),
             key,
             fence: fence(binding_generation),
-            load: agent_controller::LoadContextRequest::default(),
             deadline,
             reply,
         };
@@ -1108,6 +1199,7 @@ fn a_no_residency_answer_ends_the_memo_and_the_fence_of_its_residency_before_its
                     provider_reschedule: RescheduleBudget(3),
                     compaction_reschedule: RescheduleBudget(2),
                 },
+                binding_token: RuntimeBindingToken("token".to_owned()),
             };
             answer(&reply, context, &h.signal).await;
             let SessionCommand::Apply { reply, .. } = received(&mut session_task, &h.signal).await

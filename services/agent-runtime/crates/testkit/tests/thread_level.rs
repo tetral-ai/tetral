@@ -2,16 +2,25 @@ use std::collections::BTreeSet;
 
 use prost::Message;
 use serde_json::Value;
-use tetral_runtime_core::agent_controller_policy::EncodedBytes;
+use tetral_runtime_core::context::EntryKind;
 use tetral_runtime_core::ids::RuntimeInputId;
 use tetral_runtime_core::ids::{
     BindingGeneration, BindingId, RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId,
     WorkspaceId,
 };
-use tetral_runtime_core::thread::StoredThread;
-use tetral_runtime_core::thread::load::LoadAssembly;
-use tetral_runtime_core::thread::measure::LoadScope;
-use tetral_runtime_core::thread::measure::{message_drafts, widest_message_command_bytes};
+use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
+use tetral_runtime_core::scope::{Binding, ThreadScope};
+use tetral_runtime_core::thread::inputs::{
+    InputContent, MessagePart, UserMessage, delivered_messages, stored_messages,
+};
+use tetral_runtime_core::thread::snapshot::{
+    IdleStop, RequestOutcomeKind, ThreadSnapshot, ThreadStatus,
+};
+use tetral_runtime_core::thread::task::ThreadHoldings;
+use tetral_runtime_ports::agent_controller_policy::EncodedBytes;
+use tetral_runtime_ports::command_measure::widest_message_command_bytes;
+use tetral_runtime_ports::load_assembly::LoadAssembly;
+use tetral_runtime_ports::thread_load::thread_snapshot;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_testkit::vectors::{
@@ -21,31 +30,37 @@ use tetral_runtime_testkit::vectors::{
 const DELIVERY_BYTES: EncodedBytes = EncodedBytes(4_194_304);
 const HANDLER_TURNS: usize = 64;
 
-fn decoded(response: agent_controller::LoadContextResponse) -> StoredThread {
+fn thread_scope(session: &str, thread: &str, binding: &str, generation: i64) -> ThreadScope {
+    ThreadScope {
+        workspace: WorkspaceId(WORKSPACE.to_owned()),
+        session: SessionId(session.to_owned()),
+        thread: SessionThreadId(thread.to_owned()),
+        binding: Binding {
+            id: BindingId(binding.to_owned()),
+            generation: BindingGeneration(generation),
+            runtime: TargetRuntimeId(RUNTIME_ID.to_owned()),
+            process: RuntimeProcessId(PROCESS.to_owned()),
+        },
+    }
+}
+
+fn decoded(response: agent_controller::LoadContextResponse) -> ThreadSnapshot {
     let thread = response
         .thread
         .as_ref()
-        .map(|thread| SessionThreadId(thread.session_thread_id.clone()))
+        .map(|thread| thread.session_thread_id.clone())
         .expect("a vector names its thread");
-    let workspace = WorkspaceId("default".to_owned());
-    let session = SessionId("sesn_vector".to_owned());
-    let binding = BindingId("bind_vector".to_owned());
-    let generation = BindingGeneration(1);
-    let runtime = TargetRuntimeId(RUNTIME_ID.to_owned());
-    let process = RuntimeProcessId(PROCESS.to_owned());
-    let scope = LoadScope {
-        workspace: &workspace,
-        session: &session,
-        thread: &thread,
-        binding: &binding,
-        generation: &generation,
-        runtime: &runtime,
-        process: &process,
-    };
+    let scope = thread_scope("sesn_vector", &thread, "bind_vector", 1);
     let whole = LoadAssembly::start(response)
         .and_then(LoadAssembly::finish)
         .expect("a vector is a whole load");
-    StoredThread::decode(whole, &scope, DELIVERY_BYTES).expect("a vector decodes into its thread")
+    thread_snapshot(whole, &scope, DELIVERY_BYTES).expect("a vector decodes into its thread")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Estimate {
+    None,
+    FromACompletedRequest,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -57,67 +72,77 @@ struct Held {
     fork_copy: Option<Vec<(i64, &'static str)>>,
     open: Vec<&'static str>,
     ended: Option<(&'static str, &'static str)>,
-    estimate_base: Option<&'static str>,
-    waiting: Vec<(&'static str, &'static str, Option<&'static str>)>,
+    estimate_base: Estimate,
+    waiting: usize,
     inputs: Vec<(&'static str, &'static str)>,
 }
 
-fn held(thread: &StoredThread) -> Held {
+fn held(thread: &ThreadSnapshot) -> Held {
     let text = |value: &str| -> &'static str { Box::leak(value.to_owned().into_boxed_str()) };
+    let kind = |kind: EntryKind| match kind {
+        EntryKind::User => "user",
+        EntryKind::Assistant => "assistant",
+        EntryKind::Notification => "runtime_notification",
+        EntryKind::Compaction => "compaction",
+    };
+    let stop = |stop: IdleStop| match stop {
+        IdleStop::EndTurn => "end_turn",
+        IdleStop::RetriesExhausted => "retries_exhausted",
+        IdleStop::RequiresAction => "requires_action",
+    };
     Held {
-        status: text(&thread.thread.status),
-        run: thread.thread.run_id.as_deref().map(text),
-        stop: thread
-            .thread
-            .stop_reason
-            .as_ref()
-            .map(|stop| text(&stop.r#type)),
+        status: match thread.facts.status {
+            ThreadStatus::Idle => "idle",
+            ThreadStatus::Running => "running",
+            ThreadStatus::Rescheduling => "rescheduling",
+            ThreadStatus::Closed => "closed_for_runtime",
+            ThreadStatus::Ended => "ended",
+        },
+        run: thread.facts.run.as_ref().map(|run| text(&run.id.0)),
+        stop: thread.facts.stop.map(stop),
         history: thread
             .history
+            .view()
             .iter()
-            .map(|entry| (entry.sequence, text(&entry.kind), entry.parts_json.len()))
+            .map(|entry| (entry.sequence.0, kind(entry.kind), entry.parts.len()))
             .collect(),
-        fork_copy: thread.fork_copy.as_ref().map(|copy| {
-            copy.entries
+        fork_copy: (!thread.inherited.is_empty()).then(|| {
+            thread
+                .inherited
                 .iter()
-                .map(|entry| (entry.sequence, text(&entry.kind)))
+                .map(|entry| (entry.sequence.0, kind(entry.kind)))
                 .collect()
         }),
         open: thread
-            .open_requests
+            .requests
+            .open
             .iter()
-            .map(|request| text(&request.model_request_id))
+            .map(|request| text(&request.id.0))
             .collect(),
-        ended: thread
-            .latest_ended_request
-            .as_ref()
-            .map(|request| (text(&request.model_request_id), text(&request.state))),
-        estimate_base: thread
-            .estimate_base
-            .as_ref()
-            .map(|request| text(&request.model_request_id)),
-        waiting: thread
-            .waiting_calls
-            .iter()
-            .map(|call| {
-                (
-                    text(&call.tool_use_event_id),
-                    text(&call.status),
-                    call.decision.as_deref().map(text),
-                )
-            })
-            .collect(),
+        ended: thread.requests.latest_ended.as_ref().map(|request| {
+            (
+                text(&request.id.0),
+                match request.outcome {
+                    RequestOutcomeKind::Completed => "completed",
+                    RequestOutcomeKind::Failed => "failed",
+                    RequestOutcomeKind::Interrupted => "interrupted",
+                },
+            )
+        }),
+        estimate_base: match thread.requests.estimate_base {
+            Some(_) => Estimate::FromACompletedRequest,
+            None => Estimate::None,
+        },
+        waiting: thread.facts.waiting_calls,
         inputs: thread
             .inputs
             .accepted()
             .iter()
             .map(|input| {
                 let kind = match &input.content {
-                    tetral_runtime_core::thread::inputs::InputContent::Messages(_) => "messages",
-                    tetral_runtime_core::thread::inputs::InputContent::Rejection => "rejection",
-                    tetral_runtime_core::thread::inputs::InputContent::Stored { kind, .. } => {
-                        text(kind)
-                    }
+                    InputContent::Messages(_) => "messages",
+                    InputContent::Rejection => "rejection",
+                    InputContent::Stored { kind } => text(kind),
                 };
                 (text(&input.id.0), kind)
             })
@@ -134,8 +159,8 @@ fn idle(stop: Option<&'static str>) -> Held {
         fork_copy: None,
         open: vec![],
         ended: None,
-        estimate_base: None,
-        waiting: vec![],
+        estimate_base: Estimate::None,
+        waiting: 0,
         inputs: vec![],
     }
 }
@@ -148,15 +173,16 @@ fn running() -> Held {
     }
 }
 
-fn completed_request(
-    request: &'static str,
-) -> (Option<(&'static str, &'static str)>, Option<&'static str>) {
-    (Some((request, "completed")), Some(request))
+fn completed_request(request: &'static str) -> (Option<(&'static str, &'static str)>, Estimate) {
+    (
+        Some((request, "completed")),
+        Estimate::FromACompletedRequest,
+    )
 }
 
 fn expectations() -> Vec<(&'static str, Held)> {
     let (ended, estimate_base) = completed_request("request");
-    let pending_read = vec![("evt_0000000000000004", "pending", None)];
+    let one_waiting_call = 1;
     let child = Held {
         fork_copy: Some(vec![(1, "user")]),
         ..idle(None)
@@ -168,7 +194,7 @@ fn expectations() -> Vec<(&'static str, Held)> {
             Held {
                 history: vec![(1, "assistant", 3), (2, "runtime_notification", 1)],
                 ended: Some(("request", "failed")),
-                waiting: pending_read.clone(),
+                waiting: one_waiting_call,
                 ..running()
             },
         ),
@@ -187,7 +213,7 @@ fn expectations() -> Vec<(&'static str, Held)> {
                 history: vec![(1, "assistant", 3)],
                 ended,
                 estimate_base,
-                waiting: vec![("evt_0000000000000004", "resolving", Some("allow"))],
+                waiting: one_waiting_call,
                 inputs: vec![("rin_0000000000000005", "tool_confirmation")],
                 ..running()
             },
@@ -198,7 +224,7 @@ fn expectations() -> Vec<(&'static str, Held)> {
                 history: vec![(1, "assistant", 3)],
                 ended,
                 estimate_base,
-                waiting: vec![("evt_0000000000000004", "resolving", Some("deny"))],
+                waiting: one_waiting_call,
                 inputs: vec![("rin_0000000000000005", "tool_confirmation")],
                 ..running()
             },
@@ -245,7 +271,7 @@ fn expectations() -> Vec<(&'static str, Held)> {
                 history: vec![(1, "assistant", 3)],
                 ended,
                 estimate_base,
-                waiting: pending_read.clone(),
+                waiting: one_waiting_call,
                 ..running()
             },
         ),
@@ -273,7 +299,7 @@ fn expectations() -> Vec<(&'static str, Held)> {
                 history: vec![(1, "assistant", 3)],
                 ended,
                 estimate_base,
-                waiting: pending_read,
+                waiting: one_waiting_call,
                 ..running()
             },
         ),
@@ -349,26 +375,19 @@ fn the_draft_of_each_loaded_message_row_is_agent_controllers_command_and_its_wid
             else {
                 continue;
             };
-            let drafts = message_drafts(row.content_json.as_deref().unwrap_or_default())
+            let drafts = stored_messages(row.content_json.as_deref().unwrap_or_default())
                 .expect("a stored message row has a draft");
-            let sent: Value = serde_json::from_str(messages).expect("a command holds JSON");
-            let scope_ids = (
-                WorkspaceId(command.workspace_id.clone()),
-                SessionId(command.session_id.clone()),
-                SessionThreadId(command.session_thread_id.clone()),
-                BindingId(command.binding_id.clone()),
-                BindingGeneration(command.binding_generation),
-                TargetRuntimeId(command.target_runtime_id.clone()),
-                RuntimeProcessId(command.runtime_process_id.clone()),
-            );
-            let scope = LoadScope {
-                workspace: &scope_ids.0,
-                session: &scope_ids.1,
-                thread: &scope_ids.2,
-                binding: &scope_ids.3,
-                generation: &scope_ids.4,
-                runtime: &scope_ids.5,
-                process: &scope_ids.6,
+            let sent = delivered_messages(messages).expect("a command holds its messages");
+            let scope = ThreadScope {
+                workspace: WorkspaceId(command.workspace_id.clone()),
+                session: SessionId(command.session_id.clone()),
+                thread: SessionThreadId(command.session_thread_id.clone()),
+                binding: Binding {
+                    id: BindingId(command.binding_id.clone()),
+                    generation: BindingGeneration(command.binding_generation),
+                    runtime: TargetRuntimeId(command.target_runtime_id.clone()),
+                    process: RuntimeProcessId(command.runtime_process_id.clone()),
+                },
             };
             let widest = widest_message_command_bytes(
                 &scope,
@@ -379,7 +398,7 @@ fn the_draft_of_each_loaded_message_row_is_agent_controllers_command_and_its_wid
             widened.input_order = (1 << 53) - 1;
             compared.push((
                 format!("{name} {}", command.runtime_input_id),
-                sent["messages"] == Value::Array(drafts),
+                sent == drafts,
                 widest == EncodedBytes(widened.encoded_len() as u64),
                 widest.0 >= command.encoded_len() as u64,
             ));
@@ -461,10 +480,10 @@ fn session_config() -> std::sync::Arc<SessionConfig> {
     )
 }
 
-async fn thread_state(harness: &Harness, session: &str, thread: &str) -> Option<StoredThread> {
+async fn thread_state(harness: &Harness, session: &str, thread: &str) -> Option<ThreadHoldings> {
     thread_handle(harness, session, thread)
         .await?
-        .state(&harness.root.signal())
+        .holdings(&harness.root.signal())
         .await
         .ok()
 }
@@ -488,34 +507,20 @@ async fn thread_handle(harness: &Harness, session: &str, thread: &str) -> Option
         .resident(key(session), &signal)
         .await
         .ok()??;
-    let scope = agent_controller::RuntimeScope {
-        workspace_id: WORKSPACE.to_owned(),
-        session_id: session.to_owned(),
-        session_thread_id: thread.to_owned(),
-        binding: Some(agent_controller::RuntimeBindingRef {
-            binding_id: binding(session),
-            binding_generation: BINDING_GENERATION,
-            target_runtime_id: RUNTIME_ID.to_owned(),
-            runtime_process_id: PROCESS.to_owned(),
-        }),
+    let load = ThreadLoad {
+        scope: thread_scope(session, thread, &binding(session), BINDING_GENERATION),
+        cause: LoadCause::Delivery,
     };
-    match handle.thread(scope, &signal).await.ok()? {
+    match handle.thread(load, &signal).await.ok()? {
         ThreadReadiness::Ready(thread) => Some(thread),
         ThreadReadiness::Failed(_) => None,
     }
 }
 
-fn accepted_ids(state: &Option<StoredThread>) -> Vec<String> {
+fn accepted_ids(state: &Option<ThreadHoldings>) -> Vec<String> {
     state
         .as_ref()
-        .map(|state| {
-            state
-                .inputs
-                .accepted()
-                .iter()
-                .map(|input| input.id.0.clone())
-                .collect()
-        })
+        .map(|state| state.accepted.iter().map(|id| id.0.clone()).collect())
         .unwrap_or_default()
 }
 
@@ -906,6 +911,10 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
             deliver_through(&mut harness, delivery(), Some(whole.load), whole.pages).await;
         let state = thread_state(&harness, "sesn_k", "sthr_k").await;
         let history = state.as_ref().map(|state| state.history.clone());
+        let expected_sequences: Vec<_> = expected_history
+            .iter()
+            .map(|entry| tetral_runtime_core::ids::ContextSequence(entry.sequence))
+            .collect();
         let committed_again = harness
             .accept_input(input_request(
                 "sesn_k",
@@ -1002,7 +1011,7 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
                 (
                     accepted(),
                     read_calls(&all),
-                    Some(expected_history),
+                    Some(expected_sequences),
                     vec!["rin_1".to_owned(), "rin_2".to_owned()],
                     duplicate(),
                 ),
@@ -1166,14 +1175,7 @@ async fn computers(harness: &Harness, session: &str) -> Option<Vec<String>> {
 async fn notices(harness: &Harness, session: &str, thread: &str) -> Vec<String> {
     thread_state(harness, session, thread)
         .await
-        .map(|state| {
-            state
-                .inputs
-                .notices()
-                .iter()
-                .map(|notice| notice.id.0.clone())
-                .collect()
-        })
+        .map(|state| state.notices.into_iter().map(|id| id.0).collect())
         .unwrap_or_default()
 }
 
@@ -1315,7 +1317,8 @@ fn a_machine_message_changes_the_table_of_its_session_in_memory_and_reaches_each
         let resident = (
             idle_thread_in_memory(&mut harness, "sesn_m", "sthr_main", "main").await,
             idle_thread_in_memory(&mut harness, "sesn_m", "sthr_child", "subagent").await,
-            idle_thread_in_memory(&mut harness, "sesn_m", "sthr_reviewer", "reviewer").await,
+            idle_thread_in_memory(&mut harness, "sesn_m", "sthr_reviewer", "approval_reviewer")
+                .await,
             idle_thread_in_memory(&mut harness, "sesn_n", "sthr_n_child", "subagent").await,
         );
         let send = |session: &str, thread: &str, input: &str, kind: &str, payload: &str| {
@@ -2076,7 +2079,7 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
                     let _ = old.thread_context(&signal).await;
                 }
                 if let Some(old_thread) = &old_thread {
-                    let _ = old_thread.state(&signal).await;
+                    let _ = old_thread.holdings(&signal).await;
                 }
             }
             let released = match resident_before {
@@ -2118,10 +2121,9 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
             let before = (
                 thread_state(&harness, session, thread).await.map(|state| {
                     state
-                        .inputs
-                        .accepted()
-                        .iter()
-                        .map(|row| row.id.0.clone())
+                        .accepted
+                        .into_iter()
+                        .map(|id| id.0)
                         .collect::<Vec<_>>()
                 }),
                 notices(&harness, session, thread).await,
@@ -2133,10 +2135,9 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
             let after = (
                 thread_state(&harness, session, thread).await.map(|state| {
                     state
-                        .inputs
-                        .accepted()
-                        .iter()
-                        .map(|row| row.id.0.clone())
+                        .accepted
+                        .into_iter()
+                        .map(|id| id.0)
                         .collect::<Vec<_>>()
                 }),
                 notices(&harness, session, thread).await,
@@ -2802,9 +2803,9 @@ fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles
         let (handle, commands) = start_thread(stored, &session_config(), root.signal());
         let input = |index: usize| AcceptedInput {
             id: RuntimeInputId(format!("rin_{index:03}")),
-            content: InputContent::Messages(vec![
-                serde_json::json!({"parts": [{"text": "queued", "type": "text"}]}),
-            ]),
+            content: InputContent::Messages(vec![UserMessage {
+                parts: vec![MessagePart::Text("queued".into())],
+            }]),
             run: None,
         };
         let mut waiting = Vec::new();
@@ -2832,16 +2833,9 @@ fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles
             answers.push(waiter.join().await.ok());
         }
         let held: Vec<String> = handle
-            .state(&root.signal())
+            .holdings(&root.signal())
             .await
-            .map(|state| {
-                state
-                    .inputs
-                    .accepted()
-                    .iter()
-                    .map(|input| input.id.0.clone())
-                    .collect()
-            })
+            .map(|held| held.accepted.into_iter().map(|id| id.0).collect())
             .unwrap_or_default();
         let expected: Vec<String> = (0..THREAD_QUEUE_BOUND)
             .map(|index| format!("rin_{index:03}"))
@@ -3228,14 +3222,13 @@ fn a_non_starting_input_that_its_session_has_not_taken_by_its_deadline_is_refuse
         let notices = |thread: Option<ThreadHandle>, signal: tetral_runtime_kernel::StopSignal| async move {
             match thread {
                 Some(thread) => thread
-                    .state(&signal)
+                    .holdings(&signal)
                     .await
                     .map(|state| {
                         state
-                            .inputs
-                            .notices()
-                            .iter()
-                            .map(|notice| notice.id.0.clone())
+                            .notices
+                            .into_iter()
+                            .map(|id| id.0)
                             .filter(|id| id.starts_with("drive_sync:"))
                             .collect::<Vec<String>>()
                     })
@@ -3403,14 +3396,11 @@ async fn thread_steps(steps: &[ThreadStep]) -> (Vec<String>, Option<Vec<String>>
                 .unwrap_or_else(|_| "still waiting".to_owned()),
         );
     }
-    let held = handle.state(&root.signal()).await.ok().map(|state| {
-        state
-            .inputs
-            .accepted()
-            .iter()
-            .map(|input| input.id.0.clone())
-            .collect()
-    });
+    let held = handle
+        .holdings(&root.signal())
+        .await
+        .ok()
+        .map(|held| held.accepted.into_iter().map(|id| id.0).collect());
     drop(task);
     root.close().await;
     (answers, held)
@@ -3505,13 +3495,11 @@ fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_a
             .flatten();
         let reader = harness.root.spawn({
             let signal = signal.clone();
-            let scope = agent_controller::RuntimeScope {
-                session_thread_id: "sthr_reader".to_owned(),
-                ..load("sesn_s").scope.unwrap_or_default()
-            };
+            let mut reader = load("sesn_s");
+            reader.scope.thread = SessionThreadId("sthr_reader".to_owned());
             async move {
                 let session = session?;
-                match session.thread(scope, &signal).await.ok()? {
+                match session.thread(reader, &signal).await.ok()? {
                     ThreadReadiness::Ready(first) => first.config(&signal).await.ok(),
                     ThreadReadiness::Failed(_) => None,
                 }

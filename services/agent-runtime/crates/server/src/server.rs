@@ -2,15 +2,17 @@ use std::fmt::Write as _;
 use std::net::SocketAddr;
 
 use tetral_observability::{Cause, FieldValue, Metrics, write_failure};
-use tetral_runtime_core::agent_controller_policy::EncodedBytes;
 use tetral_runtime_core::ids::RuntimeProcessId;
-use tetral_runtime_core::ports::{AgentControllerCalls, TokenPort};
+use tetral_runtime_core::ports::TokenPort;
 use tetral_runtime_core::session::{
     BINDINGS_PER_CHECK, RegistrySettings, SessionCapacity, SessionRegistry,
 };
 use tetral_runtime_kernel::{
     ColdStartFailure, ColdStartPhase, CommandFailure, ProcessPhase, ProcessStart, Scope, race,
 };
+use tetral_runtime_ports::agent_controller_adapter::AgentControllerAdapter;
+use tetral_runtime_ports::agent_controller_calls::AgentControllerCalls;
+use tetral_runtime_ports::agent_controller_policy::EncodedBytes;
 use tetral_runtime_ports::transport::runtime_command_message_bytes;
 use tokio::net::TcpListener;
 
@@ -156,11 +158,15 @@ where
     let settings = RegistrySettings {
         capacity: SessionCapacity(config.capacity.0),
         bindings_per_check: BINDINGS_PER_CHECK,
-        delivery: EncodedBytes(runtime_command_message_bytes() as u64),
         thread_sweep_interval: config.thread_sweep_interval,
         thread_idle: config.thread_idle,
     };
-    let registry = SessionRegistry::start(&root, ports.calls.clone(), &start.metrics, settings);
+    let agent_controller = AgentControllerAdapter::new(
+        ports.calls,
+        EncodedBytes(runtime_command_message_bytes() as u64),
+    );
+    let registry =
+        SessionRegistry::start(&root, agent_controller.clone(), &start.metrics, settings);
     let handlers =
         RuntimeCommands::new(registry.clone(), config.runtime_id.clone(), process.clone());
     let grpc = runtime_grpc(
@@ -182,7 +188,7 @@ where
     drop(scope.spawn(serve_runtime_http(http_listener, http, root.clone())));
     record_started();
     let lifecycle = Lifecycle {
-        calls: ports.calls,
+        process_port: agent_controller,
         root,
         process,
         report_interval: config.report_interval,

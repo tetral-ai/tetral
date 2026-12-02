@@ -1,9 +1,8 @@
 use http::uri::PathAndQuery;
 use prost::Message;
 use tetral_observability::current_traceparent;
-use tetral_runtime_core::failures::GatewayClientError;
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ports::{GatewayClient, ProviderEvents, TokenPort};
+use tetral_runtime_core::ports::TokenPort;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tonic::Streaming;
 use tonic::client::Grpc;
@@ -16,6 +15,61 @@ use crate::transport::gateway_message_bounds;
 const STREAM_PROVIDER_REQUEST: &str =
     "/tetral.provider_gateway.v1.ProviderGatewayService/StreamProviderRequest";
 const TRACEPARENT: &str = "traceparent";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum GatewayClientError {
+    #[error("the provider stream was cancelled")]
+    Cancelled,
+    #[error("the provider request broke the Gateway's protocol with the gRPC status {}", .0.metric_name())]
+    Protocol(GrpcCode),
+    #[error("the Gateway is unavailable with the gRPC status {}", .0.metric_name())]
+    Unavailable(GrpcCode),
+    #[error("the provider stream failed with the gRPC status {}", .0.metric_name())]
+    Stream(GrpcCode),
+}
+
+impl GatewayClientError {
+    pub fn of_status(code: GrpcCode, size_failure: bool) -> GatewayClientError {
+        match code {
+            GrpcCode::Cancelled => GatewayClientError::Cancelled,
+            _ if size_failure => GatewayClientError::Protocol(code),
+            GrpcCode::InvalidArgument => GatewayClientError::Protocol(code),
+            GrpcCode::Unavailable | GrpcCode::DeadlineExceeded | GrpcCode::ResourceExhausted => {
+                GatewayClientError::Unavailable(code)
+            }
+            _ => GatewayClientError::Stream(code),
+        }
+    }
+
+    pub fn code(&self) -> &'static str {
+        match self {
+            GatewayClientError::Cancelled => "gateway_cancelled",
+            GatewayClientError::Protocol(_) => "gateway_protocol_error",
+            GatewayClientError::Unavailable(_) => "gateway_unavailable",
+            GatewayClientError::Stream(_) => "gateway_stream_error",
+        }
+    }
+
+    pub fn grpc_code(&self) -> GrpcCode {
+        match self {
+            GatewayClientError::Cancelled => GrpcCode::Cancelled,
+            GatewayClientError::Protocol(code)
+            | GatewayClientError::Unavailable(code)
+            | GatewayClientError::Stream(code) => *code,
+        }
+    }
+
+    pub fn retryable(&self) -> bool {
+        matches!(self, GatewayClientError::Unavailable(_))
+    }
+
+    pub fn fatal(&self) -> bool {
+        matches!(
+            self,
+            GatewayClientError::Protocol(_) | GatewayClientError::Stream(GrpcCode::Internal)
+        )
+    }
+}
 
 #[derive(Clone)]
 pub struct GrpcGatewayClient<T: TokenPort> {
@@ -41,8 +95,10 @@ fn transport(status: &tonic::Status) -> GatewayClientError {
     GatewayClientError::of_status(GrpcCode::from_number(status.code() as i32), size_failure)
 }
 
-impl ProviderEvents for GrpcProviderEvents {
-    async fn next(&mut self) -> Option<Result<gateway::ProviderStreamEvent, GatewayClientError>> {
+impl GrpcProviderEvents {
+    pub async fn next(
+        &mut self,
+    ) -> Option<Result<gateway::ProviderStreamEvent, GatewayClientError>> {
         match self.stream.message().await {
             Ok(Some(event)) => Some(Ok(event)),
             Ok(None) => None,
@@ -51,10 +107,8 @@ impl ProviderEvents for GrpcProviderEvents {
     }
 }
 
-impl<T: TokenPort> GatewayClient for GrpcGatewayClient<T> {
-    type Events = GrpcProviderEvents;
-
-    async fn stream_provider_request(
+impl<T: TokenPort> GrpcGatewayClient<T> {
+    pub async fn stream_provider_request(
         &self,
         request: gateway::ProviderRequest,
     ) -> Result<GrpcProviderEvents, GatewayClientError> {

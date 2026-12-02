@@ -8,31 +8,26 @@ use tetral_runtime_kernel::{
     DEFAULT_QUEUE_BOUND, Defect, Instant, Mark, QueueReceiver, QueueSender, Scope, SendEnd,
     SharedWork, Spawner, StopSignal, Stopped, Task, TaskFailure, bounded_queue, now, race, sleep,
 };
-use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
-use tetral_runtime_protocol::tetral::agent_controller::v1::read_input_content_response;
 
-use crate::agent_controller_methods::{CheckRuntimeBindings, LoadContext, ReadInputContent};
-use crate::agent_controller_policy::EncodedBytes;
 use crate::failures::RuntimeFailure;
 use crate::grpc_code::GrpcCode;
 use crate::ids::{
     BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest,
-    RegistrationReceipt, RequestIdentity, RescheduleBudget, RuntimeInputId, RuntimeProcessId,
-    SessionId, SessionThreadId, TargetRuntimeId, WorkspaceId,
+    RegistrationReceipt, RequestIdentity, RescheduleBudget, RuntimeBindingToken, RuntimeInputId,
+    RuntimeProcessId, SessionId, SessionThreadId, WorkspaceId,
 };
 use crate::machine_table::{
     MachineMessage, MachineRow, apply_machine_message, parse_machine_table,
 };
-use crate::ports::AgentControllerCalls;
+use crate::ports::context_port::{SessionFacts, SessionLoad, ThreadLoad};
+use crate::ports::process_port::{BindingAddress, BindingPresence};
+use crate::ports::{ContextPort, ProcessPort};
 use crate::session_config::{ConfigParseFailure, SessionConfig, parse_session_config};
-use crate::thread::StoredThread;
-use crate::thread::inputs::{Acceptance, NoticeKind, QueuedNotice};
-use crate::thread::load::LoadAssembly;
-use crate::thread::measure::LoadScope;
+use crate::thread::inputs::{Acceptance, NoticeBody, QueuedNotice};
+use crate::thread::snapshot::ThreadRole;
 use crate::thread::task::{Departure, NoticeReach, ThreadHandle, notice_reach, start_thread};
 
 const COMPONENT: &str = "agent-runtime";
-const MAIN_ROLE: &str = "main";
 const TASK_DEFECT: &str = "task.defect";
 const ACTIVE_SESSIONS: (&str, &str) = (
     "runtime_active_sessions",
@@ -62,6 +57,7 @@ pub struct ThreadContext {
     pub config: Arc<SessionConfig>,
     pub machine_table: Arc<[MachineRow]>,
     pub retry_budgets: RetryBudgets,
+    pub binding_token: RuntimeBindingToken,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -111,7 +107,6 @@ pub struct Registration {
 pub struct RegistrySettings {
     pub capacity: SessionCapacity,
     pub bindings_per_check: BindingsPerCheck,
-    pub delivery: EncodedBytes,
     pub thread_sweep_interval: Duration,
     pub thread_idle: Duration,
 }
@@ -126,13 +121,13 @@ pub enum ThreadReadiness {
 pub enum NonStartingInput {
     MachineMessage {
         id: RuntimeInputId,
-        message: MachineMessage,
-        payload: String,
+        message: Arc<MachineMessage>,
+        digest: ContentDigest,
     },
     DriveSync {
         id: RuntimeInputId,
         thread: SessionThreadId,
-        payload: String,
+        digest: ContentDigest,
     },
 }
 
@@ -219,7 +214,7 @@ enum SessionCommand {
     },
     ThreadContext(QueueSender<ThreadContext>),
     Thread {
-        scope: agent_controller::RuntimeScope,
+        load: ThreadLoad,
         reply: QueueSender<ThreadSlotAnswer>,
     },
     ThreadLoaded {
@@ -370,7 +365,7 @@ enum RegistryMessage {
     Ready {
         key: SessionKey,
         fence: BindingFence,
-        load: agent_controller::LoadContextRequest,
+        load: ThreadLoad,
         deadline: Option<Instant>,
         reply: QueueSender<ReadyReply>,
     },
@@ -446,11 +441,11 @@ impl SessionHandle {
 
     pub async fn thread(
         &self,
-        scope: agent_controller::RuntimeScope,
+        load: ThreadLoad,
         signal: &StopSignal,
     ) -> Result<ThreadReadiness, SessionGone> {
         match self
-            .ask(|reply| SessionCommand::Thread { scope, reply }, signal)
+            .ask(|reply| SessionCommand::Thread { load, reply }, signal)
             .await?
         {
             ThreadSlotAnswer::Resident(handle) => Ok(ThreadReadiness::Ready(handle)),
@@ -506,7 +501,7 @@ impl SessionHandle {
 }
 
 impl SessionRegistry {
-    pub fn start<B: AgentControllerCalls>(
+    pub fn start<B: ContextPort + ProcessPort>(
         root: &Spawner,
         calls: B,
         metrics: &tetral_observability::Metrics,
@@ -527,7 +522,7 @@ impl SessionRegistry {
         &self,
         key: SessionKey,
         fence: BindingFence,
-        load: agent_controller::LoadContextRequest,
+        load: ThreadLoad,
         deadline: Option<Instant>,
         signal: &StopSignal,
     ) -> Result<SessionHandle, ReadinessFailure> {
@@ -639,7 +634,7 @@ struct Registry<B> {
     per_check: BindingsPerCheck,
 }
 
-impl<B: AgentControllerCalls> Registry<B> {
+impl<B: ContextPort + ProcessPort> Registry<B> {
     fn new(
         root: &Spawner,
         calls: B,
@@ -967,7 +962,7 @@ impl<B: AgentControllerCalls> Registry<B> {
         &mut self,
         key: SessionKey,
         fence: BindingFence,
-        load: agent_controller::LoadContextRequest,
+        load: ThreadLoad,
         reply: QueueSender<ReadyReply>,
         signal: &StopSignal,
     ) {
@@ -994,7 +989,7 @@ impl<B: AgentControllerCalls> Registry<B> {
         &mut self,
         key: SessionKey,
         fence: BindingFence,
-        load: agent_controller::LoadContextRequest,
+        load: ThreadLoad,
         reply: QueueSender<ReadyReply>,
     ) {
         self.next_residency += 1;
@@ -1230,17 +1225,17 @@ impl<B: AgentControllerCalls> Registry<B> {
 }
 
 impl CheckedBinding {
-    fn address(&self) -> agent_controller::RuntimeBindingCheck {
-        agent_controller::RuntimeBindingCheck {
-            workspace_id: self.key.workspace.0.clone(),
-            session_id: self.key.session.0.clone(),
-            binding_id: self.fence.binding.0.clone(),
-            binding_generation: self.fence.generation.0,
+    fn address(&self) -> BindingAddress {
+        BindingAddress {
+            workspace: self.key.workspace.clone(),
+            session: self.key.session.clone(),
+            binding: self.fence.binding.clone(),
+            generation: self.fence.generation.clone(),
         }
     }
 }
 
-async fn absent_bindings<B: AgentControllerCalls>(
+async fn absent_bindings<B: ProcessPort>(
     calls: B,
     registration: Registration,
     asked: Vec<CheckedBinding>,
@@ -1249,42 +1244,24 @@ async fn absent_bindings<B: AgentControllerCalls>(
 ) -> (Vec<CheckedBinding>, CheckRound) {
     let mut absent = Vec::new();
     for batch in asked.chunks(per_check.0.get()) {
-        let request = agent_controller::CheckRuntimeBindingsRequest {
-            runtime_process_id: registration.process.0.clone(),
-            registration_receipt: registration.receipt.0.clone(),
-            bindings: batch.iter().map(CheckedBinding::address).collect(),
-        };
-        let call = calls.call::<CheckRuntimeBindings>(request, None);
-        let Ok(Ok(response)) = race(signal, call).await else {
+        let call = calls.check_bindings(
+            &registration.process,
+            &registration.receipt,
+            batch.iter().map(CheckedBinding::address).collect(),
+        );
+        let Ok(Ok(standing)) = race(signal, call).await else {
             return (absent, CheckRound::CutShort);
         };
-        let Some(gone) = absent_of(batch, &response) else {
+        if standing.len() != batch.len() {
             return (absent, CheckRound::CutShort);
-        };
-        absent.extend(gone);
+        }
+        for (checked, presence) in batch.iter().zip(standing) {
+            if presence == BindingPresence::Absent {
+                absent.push(checked.clone());
+            }
+        }
     }
     (absent, CheckRound::Whole)
-}
-
-fn absent_of(
-    batch: &[CheckedBinding],
-    response: &agent_controller::CheckRuntimeBindingsResponse,
-) -> Option<Vec<CheckedBinding>> {
-    if response.bindings.len() != batch.len() {
-        return None;
-    }
-    let mut absent = Vec::new();
-    for (checked, standing) in batch.iter().zip(&response.bindings) {
-        if standing.binding.as_ref() != Some(&checked.address()) {
-            return None;
-        }
-        match agent_controller::RuntimeBindingPresence::try_from(standing.presence) {
-            Ok(agent_controller::RuntimeBindingPresence::Absent) => absent.push(checked.clone()),
-            Ok(agent_controller::RuntimeBindingPresence::Present) => {}
-            Ok(agent_controller::RuntimeBindingPresence::Unspecified) | Err(_) => return None,
-        }
-    }
-    Some(absent)
 }
 
 fn config_flight(request: &ConfigRequest) -> FlightKey {
@@ -1383,46 +1360,48 @@ async fn watch_session(
     }
 }
 
-async fn load_session<B: AgentControllerCalls>(
+async fn load_session<B: ContextPort>(
     calls: B,
     key: SessionKey,
-    load: agent_controller::LoadContextRequest,
+    load: ThreadLoad,
     session: Spawner,
     settings: RegistrySettings,
 ) -> Result<LoadedSession, ReadinessFailure> {
     let signal = session.signal();
-    let thread = load
-        .scope
-        .as_ref()
-        .map(|scope| SessionThreadId(scope.session_thread_id.clone()));
-    match race(&signal, calls.call::<LoadContext>(load, None)).await {
-        Ok(Ok(response)) => install(calls, &session, &key, thread, response, settings)
-            .map_err(ReadinessFailure::Failed),
+    match race(&signal, calls.load_session(load.clone())).await {
+        Ok(Ok(loaded)) => {
+            install(calls, &session, &key, load, loaded, settings).map_err(ReadinessFailure::Failed)
+        }
         Ok(Err(failure)) => Err(ReadinessFailure::Failed(failure)),
         Err(Stopped) => Err(ReadinessFailure::Aborted),
     }
 }
 
-fn install<B: AgentControllerCalls>(
+fn install<B: ContextPort>(
     calls: B,
     session: &Spawner,
     key: &SessionKey,
-    thread: Option<SessionThreadId>,
-    response: agent_controller::LoadContextResponse,
+    load: ThreadLoad,
+    loaded: SessionLoad<B::First>,
     settings: RegistrySettings,
 ) -> Result<LoadedSession, RuntimeFailure> {
-    let config = parse_session_config(&response.runtime_config_json).map_err(|failure| {
+    let SessionLoad { facts, first } = loaded;
+    let SessionFacts {
+        binding_token,
+        config_json,
+        machine_table_json,
+        provider_reschedule,
+        compaction_reschedule,
+    } = facts;
+    let config = parse_session_config(&config_json).map_err(|failure| {
         record_parse_failed(key, &failure);
         RuntimeFailure::ConfigInvalid(failure)
     })?;
-    let machine_table = parse_machine_table(&response.machine_table_json)
+    let machine_table = parse_machine_table(&machine_table_json)
         .map_err(|_| RuntimeFailure::MalformedAgentControllerAnswer)?;
-    let budgets = response
-        .retry_budgets
-        .ok_or(RuntimeFailure::MalformedAgentControllerAnswer)?;
     let retry_budgets = RetryBudgets {
-        provider_reschedule: RescheduleBudget(budgets.provider_reschedule),
-        compaction_reschedule: RescheduleBudget(budgets.compaction_reschedule),
+        provider_reschedule,
+        compaction_reschedule,
     };
     let (commands, receiver) = bounded_queue(DEFAULT_QUEUE_BOUND);
     let deleted = Mark::default();
@@ -1430,6 +1409,7 @@ fn install<B: AgentControllerCalls>(
         config: Arc::new(config),
         machine_table: machine_table.into(),
         retry_budgets,
+        binding_token,
     };
     let state = Session {
         calls,
@@ -1437,7 +1417,7 @@ fn install<B: AgentControllerCalls>(
         commands: commands.clone(),
         settings,
         held,
-        first_load: thread.map(|thread| (thread, response)),
+        first_load: Some((load, first)),
         threads: BTreeMap::new(),
         next_attempt: 0,
         machine_messages: BTreeMap::new(),
@@ -1453,6 +1433,7 @@ struct Held {
     config: Arc<SessionConfig>,
     machine_table: Arc<[MachineRow]>,
     retry_budgets: RetryBudgets,
+    binding_token: RuntimeBindingToken,
 }
 
 struct ThreadSlot {
@@ -1466,19 +1447,19 @@ enum ThreadSlotState {
     Resident(ThreadHandle),
 }
 
-struct Session<B> {
+struct Session<B: ContextPort> {
     calls: B,
     spawner: Spawner,
     commands: QueueSender<SessionCommand>,
     settings: RegistrySettings,
     held: Held,
-    first_load: Option<(SessionThreadId, agent_controller::LoadContextResponse)>,
+    first_load: Option<(ThreadLoad, B::First)>,
     threads: BTreeMap<SessionThreadId, ThreadSlot>,
     next_attempt: u64,
-    machine_messages: BTreeMap<RuntimeInputId, String>,
+    machine_messages: BTreeMap<RuntimeInputId, ContentDigest>,
 }
 
-impl<B: AgentControllerCalls> Session<B> {
+impl<B: ContextPort> Session<B> {
     async fn run(mut self, mut commands: QueueReceiver<SessionCommand>) {
         let signal = self.spawner.signal();
         while let Ok(Some(command)) = commands.receive(&signal).await {
@@ -1504,11 +1485,12 @@ impl<B: AgentControllerCalls> Session<B> {
                         config: Arc::clone(&self.held.config),
                         machine_table: Arc::clone(&self.held.machine_table),
                         retry_budgets: self.held.retry_budgets,
+                        binding_token: self.held.binding_token.clone(),
                     };
                     answer(&reply, context, &signal).await;
                 }
-                SessionCommand::Thread { scope, reply } => {
-                    let slot = self.thread_slot(scope);
+                SessionCommand::Thread { load, reply } => {
+                    let slot = self.thread_slot(load);
                     answer(&reply, slot, &signal).await;
                 }
                 SessionCommand::ThreadLoaded {
@@ -1544,8 +1526,8 @@ impl<B: AgentControllerCalls> Session<B> {
         }
     }
 
-    fn thread_slot(&mut self, scope: agent_controller::RuntimeScope) -> ThreadSlotAnswer {
-        let thread = SessionThreadId(scope.session_thread_id.clone());
+    fn thread_slot(&mut self, load: ThreadLoad) -> ThreadSlotAnswer {
+        let thread = load.scope.thread.clone();
         match self.threads.get(&thread).map(|slot| &slot.state) {
             Some(ThreadSlotState::Resident(handle)) => {
                 return ThreadSlotAnswer::Resident(handle.clone());
@@ -1555,24 +1537,20 @@ impl<B: AgentControllerCalls> Session<B> {
         }
         self.next_attempt += 1;
         let attempt = self.next_attempt;
-        let first = match self.first_load.take() {
-            Some((first, response)) if first == thread => Some(response),
-            Some(other) => {
-                self.first_load = Some(other);
-                None
-            }
-            None => None,
-        };
+        let first = self
+            .first_load
+            .take()
+            .filter(|(first, _)| *first == load)
+            .map(|(_, first)| first);
         let thread_scope = self.spawner.child();
         let load = SharedWork::start(
             &thread_scope,
             load_thread(
                 self.calls.clone(),
                 ThreadStart {
-                    scope,
+                    load,
                     first,
                     config: Arc::clone(&self.held.config),
-                    delivery: self.settings.delivery,
                 },
                 thread_scope.spawner(),
                 self.commands.clone(),
@@ -1640,21 +1618,21 @@ impl<B: AgentControllerCalls> Session<B> {
             NonStartingInput::MachineMessage {
                 id,
                 message,
-                payload,
+                digest,
             } => {
                 match self.machine_messages.get(&id) {
-                    Some(held) if *held != payload => return Acceptance::IdentityConflict,
+                    Some(held) if *held != digest => return Acceptance::IdentityConflict,
                     Some(_) => {}
                     None => {
                         self.held.machine_table =
                             apply_machine_message(&self.held.machine_table, &message).into();
-                        self.machine_messages.insert(id.clone(), payload.clone());
+                        self.machine_messages.insert(id.clone(), digest);
                     }
                 }
                 let notice = QueuedNotice {
                     id,
-                    kind: NoticeKind::MachineMessage,
-                    payload,
+                    digest,
+                    body: NoticeBody::MachineMessage(message),
                 };
                 let mut answer = Acceptance::Accepted;
                 for (_, handle) in self.resident() {
@@ -1662,7 +1640,7 @@ impl<B: AgentControllerCalls> Session<B> {
                         continue;
                     }
                     let accepted = handle.accept_notice(notice.clone(), signal, None).await;
-                    if handle.role() == MAIN_ROLE
+                    if handle.role() == ThreadRole::Main
                         && let Ok(acceptance) = accepted
                     {
                         answer = acceptance;
@@ -1670,11 +1648,7 @@ impl<B: AgentControllerCalls> Session<B> {
                 }
                 answer
             }
-            NonStartingInput::DriveSync {
-                id,
-                thread,
-                payload,
-            } => {
+            NonStartingInput::DriveSync { id, thread, digest } => {
                 let Some(ThreadSlotState::Resident(handle)) =
                     self.threads.get(&thread).map(|slot| &slot.state)
                 else {
@@ -1682,8 +1656,8 @@ impl<B: AgentControllerCalls> Session<B> {
                 };
                 let notice = QueuedNotice {
                     id,
-                    kind: NoticeKind::DriveSync,
-                    payload,
+                    digest,
+                    body: NoticeBody::DriveSync,
                 };
                 handle
                     .accept_notice(notice, signal, None)
@@ -1694,6 +1668,7 @@ impl<B: AgentControllerCalls> Session<B> {
     }
 
     async fn sweep(&mut self, signal: &StopSignal) {
+        self.first_load = None;
         for (thread, handle) in self.resident() {
             if let Ok(Departure::Left) = handle
                 .leave_if_idle(self.settings.thread_idle, signal)
@@ -1705,65 +1680,34 @@ impl<B: AgentControllerCalls> Session<B> {
     }
 }
 
-struct ThreadStart {
-    scope: agent_controller::RuntimeScope,
-    first: Option<agent_controller::LoadContextResponse>,
+struct ThreadStart<First> {
+    load: ThreadLoad,
+    first: Option<First>,
     config: Arc<SessionConfig>,
-    delivery: EncodedBytes,
 }
 
-async fn load_thread<B: AgentControllerCalls>(
+async fn load_thread<B: ContextPort>(
     calls: B,
-    start: ThreadStart,
+    start: ThreadStart<B::First>,
     thread: Spawner,
     session: QueueSender<SessionCommand>,
     attempt: u64,
 ) -> Result<ThreadHandle, RuntimeFailure> {
     let ThreadStart {
-        scope,
+        load,
         first,
         config,
-        delivery,
     } = start;
     let signal = thread.signal();
-    let response = match first {
-        Some(response) => response,
-        None => {
-            let request = agent_controller::LoadContextRequest {
-                scope: Some(scope.clone()),
-                ..agent_controller::LoadContextRequest::default()
-            };
-            race(&signal, calls.call::<LoadContext>(request, None))
-                .await
-                .unwrap_or(Err(RuntimeFailure::AgentControllerCall(
-                    GrpcCode::Cancelled,
-                )))?
-        }
-    };
-    let mut load = LoadAssembly::start(response)?;
-    while let Some(continuation) = load.continuation() {
-        let request = agent_controller::ReadInputContentRequest {
-            scope: Some(scope.clone()),
-            continuation: continuation.to_owned(),
-        };
-        let page = race(&signal, calls.call::<ReadInputContent>(request, None))
-            .await
-            .unwrap_or(Err(RuntimeFailure::AgentControllerCall(
-                GrpcCode::Cancelled,
-            )))?;
-        match page.outcome {
-            Some(read_input_content_response::Outcome::Page(page)) => load.apply(page)?,
-            Some(read_input_content_response::Outcome::Stale(_)) => {
-                return Err(RuntimeFailure::CustodyLost);
-            }
-            None => return Err(RuntimeFailure::MalformedAgentControllerAnswer),
-        }
-    }
-    let ids = ScopeIds::of(&scope);
-    let stored = StoredThread::decode(load.finish()?, &ids.load_scope(), delivery)?;
-    let (handle, run) = start_thread(stored, &config, signal.clone());
+    let scope = load.scope.clone();
+    let snapshot = race(&signal, calls.load_thread(load, first))
+        .await
+        .unwrap_or(Err(RuntimeFailure::AgentControllerCall(
+            GrpcCode::Cancelled,
+        )))?;
+    let (handle, run) = start_thread(snapshot, &config, signal.clone());
     let task = thread.spawn(run);
-    let thread_id = ids.thread.clone();
+    let thread_id = scope.thread.clone();
     let _ = session
         .ask_before(
             |reply| SessionCommand::ThreadLoaded {
@@ -1777,8 +1721,8 @@ async fn load_thread<B: AgentControllerCalls>(
         )
         .await;
     let key = SessionKey {
-        workspace: ids.workspace.clone(),
-        session: ids.session.clone(),
+        workspace: scope.workspace.clone(),
+        session: scope.session.clone(),
     };
     drop(thread.spawn(async move {
         if let Ok(Err(TaskFailure::Defect(defect))) = race(&signal, task.join()).await {
@@ -1791,43 +1735,6 @@ async fn load_thread<B: AgentControllerCalls>(
         }
     }));
     Ok(handle)
-}
-
-struct ScopeIds {
-    workspace: WorkspaceId,
-    session: SessionId,
-    thread: SessionThreadId,
-    binding: BindingId,
-    generation: BindingGeneration,
-    runtime: TargetRuntimeId,
-    process: RuntimeProcessId,
-}
-
-impl ScopeIds {
-    fn of(scope: &agent_controller::RuntimeScope) -> ScopeIds {
-        let binding = scope.binding.clone().unwrap_or_default();
-        ScopeIds {
-            workspace: WorkspaceId(scope.workspace_id.clone()),
-            session: SessionId(scope.session_id.clone()),
-            thread: SessionThreadId(scope.session_thread_id.clone()),
-            binding: BindingId(binding.binding_id),
-            generation: BindingGeneration(binding.binding_generation),
-            runtime: TargetRuntimeId(binding.target_runtime_id),
-            process: RuntimeProcessId(binding.runtime_process_id),
-        }
-    }
-
-    fn load_scope(&self) -> LoadScope<'_> {
-        LoadScope {
-            workspace: &self.workspace,
-            session: &self.session,
-            thread: &self.thread,
-            binding: &self.binding,
-            generation: &self.generation,
-            runtime: &self.runtime,
-            process: &self.process,
-        }
-    }
 }
 
 async fn watch_thread_load(

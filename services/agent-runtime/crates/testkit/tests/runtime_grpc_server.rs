@@ -7,12 +7,12 @@ use std::time::Duration;
 
 use http::{HeaderValue, Request, Response};
 use serde_json::{Value, json};
-use tetral_runtime_core::agent_controller_methods::WriteEvent;
-use tetral_runtime_core::ports::AgentControllerCalls;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_client::AgentRuntimeServiceClient;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Scope, now, race, within};
+use tetral_runtime_ports::agent_controller_calls::AgentControllerCalls;
 use tetral_runtime_ports::agent_controller_calls::GrpcAgentControllerCalls;
+use tetral_runtime_ports::agent_controller_methods::WriteEvent;
 use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::internal_channel;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;

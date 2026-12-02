@@ -10,25 +10,26 @@ use tetral_observability::{
     Declarations, Metrics, RecordSink, Telemetry, TelemetryOptions, UndeclaredPolicy,
     start_server_span,
 };
-use tetral_runtime_core::agent_controller_methods::{
-    AgentControllerMethod, ListChildThreads, LoadContext, ReadInputContent, RegisterRuntimeProcess,
-    WriteEvent,
-};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{
-    BindingGeneration, BindingId, RuntimeProcessId, SessionId, WorkspaceId,
+    BindingGeneration, BindingId, RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId,
+    WorkspaceId,
 };
-use tetral_runtime_core::ports::{
-    AgentControllerCalls, GatewayClient, ProviderEvents, SessionEventWriter,
-};
+use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
+use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::session::{BindingFence, SessionHandle, SessionKey, SessionRegistry};
 use tetral_runtime_core::session_config::parse_session_config;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Instant, Scope, Spawner, now, race, sleep};
-use tetral_runtime_ports::agent_controller_calls::GrpcAgentControllerCalls;
+use tetral_runtime_ports::agent_controller_calls::{
+    AgentControllerCalls, GrpcAgentControllerCalls,
+};
+use tetral_runtime_ports::agent_controller_methods::{
+    AgentControllerMethod, ListChildThreads, LoadContext, ReadInputContent, RegisterRuntimeProcess,
+    WriteEvent,
+};
 use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
-use tetral_runtime_ports::session_event_writer::AgentControllerSessionEventWriter;
 use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::internal_channel;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
@@ -376,8 +377,8 @@ impl Probe {
                     let started = now();
                     let deadline = calls.deadline::<WriteEvent>(&request, None);
                     let request_bytes = request.encoded_len();
-                    let writer = AgentControllerSessionEventWriter::new(calls);
-                    let body = match writer.append(&writer_spawner, request).await {
+                    let writer = tetral_runtime_testkit::agent_controller_adapter(calls);
+                    let body = match writer.write_event(&writer_spawner, request).await {
                         Ok(_) => json!({"outcome": "answer"}),
                         Err(error) => json!({"outcome": "failure", "code": error.code.name()}),
                     };
@@ -421,7 +422,9 @@ impl Probe {
                 let (recorded, applied) = watch::channel(String::new());
                 let registry = SessionRegistry::start(
                     &self.root.spawner(),
-                    LoadAnswers { loads: answers },
+                    tetral_runtime_testkit::agent_controller_adapter(LoadAnswers {
+                        loads: answers,
+                    }),
                     &self.metrics,
                     tetral_runtime_testkit::registry_settings(),
                 );
@@ -465,21 +468,27 @@ impl Probe {
                     workspace: WorkspaceId(text(&step, "workspace")),
                     session: SessionId(session.clone()),
                 };
-                let ready = served
-                    .registry
-                    .ready(
-                        key,
-                        BindingFence {
-                            binding: BindingId(text(&step, "binding_id")),
-                            generation: BindingGeneration(
-                                step["binding_generation"].as_i64().unwrap_or_default(),
-                            ),
+                let fence = BindingFence {
+                    binding: BindingId(text(&step, "binding_id")),
+                    generation: BindingGeneration(
+                        step["binding_generation"].as_i64().unwrap_or_default(),
+                    ),
+                };
+                let load = ThreadLoad {
+                    scope: ThreadScope {
+                        workspace: key.workspace.clone(),
+                        session: key.session.clone(),
+                        thread: SessionThreadId(String::new()),
+                        binding: Binding {
+                            id: fence.binding.clone(),
+                            generation: fence.generation.clone(),
+                            runtime: TargetRuntimeId(String::new()),
+                            process: RuntimeProcessId(String::new()),
                         },
-                        agent_controller::LoadContextRequest::default(),
-                        None,
-                        &signal,
-                    )
-                    .await;
+                    },
+                    cause: LoadCause::Delivery,
+                };
+                let ready = served.registry.ready(key, fence, load, None, &signal).await;
                 let resident = ready.is_ok();
                 if let Ok(handle) = ready {
                     served.sessions.insert(session, handle);

@@ -1,69 +1,96 @@
+use std::sync::Arc;
+
 use prost::Message;
-use serde_json::{Value, json};
+use serde_json::json;
+use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind};
+use tetral_runtime_core::failures::RuntimeFailure;
+use tetral_runtime_core::ids::{
+    BindingGeneration, BindingId, ContextSequence, ModelRequestId, RunId, RuntimeInputId,
+    RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId, TokenCount, WorkspaceId,
+};
+use tetral_runtime_core::machine_table::parse_machine_message;
+use tetral_runtime_core::scope::{Binding, ThreadScope};
+use tetral_runtime_core::thread::inputs::{
+    Acceptance, AcceptedInput, DraftFailure, InputContent, MessagePart, NoticeBody, QueuedNotice,
+    ThreadInputs, UserMessage, delivered_messages, stored_messages,
+};
+use tetral_runtime_core::thread::snapshot::{
+    EndedRequest, EstimateBase, OpenRequest, RequestFacts, RequestOutcomeKind,
+};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 
 use crate::agent_controller_policy::EncodedBytes;
-use crate::failures::RuntimeFailure;
-use crate::ids::{
-    BindingGeneration, BindingId, EventId, RuntimeInputId, RuntimeProcessId, SessionId,
-    SessionThreadId, TargetRuntimeId, WorkspaceId,
-};
-use crate::thread::StoredThread;
-use crate::thread::inputs::{
-    Acceptance, AcceptedInput, InputContent, NoticeKind, QueuedNotice, ThreadInputs,
-};
-use crate::thread::load::LoadAssembly;
-use crate::thread::measure::{
-    CommandFit, DraftFailure, LoadScope, fit_under_load, message_drafts,
-    widest_message_command_bytes,
-};
+use crate::command_measure::{CommandFit, fit_under_load, widest_message_command_bytes};
+use crate::load_assembly::LoadAssembly;
+use crate::scope_wire::content_digest;
+use crate::thread_load::thread_snapshot;
 
-struct Ids {
-    workspace: WorkspaceId,
-    session: SessionId,
-    thread: SessionThreadId,
-    binding: BindingId,
-    generation: BindingGeneration,
-    runtime: TargetRuntimeId,
-    process: RuntimeProcessId,
-}
+const TEXT_PART: &str = r#"{"type":"text","text":"part"}"#;
 
-fn ids() -> Ids {
-    Ids {
+fn scope() -> ThreadScope {
+    ThreadScope {
         workspace: WorkspaceId("default".to_owned()),
         session: SessionId("sesn_01".to_owned()),
         thread: SessionThreadId("sthr_01".to_owned()),
-        binding: BindingId("bind_01".to_owned()),
-        generation: BindingGeneration(7),
-        runtime: TargetRuntimeId("runtime-1".to_owned()),
-        process: RuntimeProcessId("process-1".to_owned()),
+        binding: Binding {
+            id: BindingId("bind_01".to_owned()),
+            generation: BindingGeneration(7),
+            runtime: TargetRuntimeId("runtime-1".to_owned()),
+            process: RuntimeProcessId("process-1".to_owned()),
+        },
     }
 }
 
-fn scope(ids: &Ids) -> LoadScope<'_> {
-    LoadScope {
-        workspace: &ids.workspace,
-        session: &ids.session,
-        thread: &ids.thread,
-        binding: &ids.binding,
-        generation: &ids.generation,
-        runtime: &ids.runtime,
-        process: &ids.process,
+fn thread_of(role: &str) -> Option<agent_controller::LoadedThread> {
+    Some(agent_controller::LoadedThread {
+        session_thread_id: scope().thread.0,
+        role: role.to_owned(),
+        status: "idle".to_owned(),
+        ..agent_controller::LoadedThread::default()
+    })
+}
+
+fn inputs_of(response: &agent_controller::LoadContextResponse) -> ThreadInputs {
+    let mut response = response.clone();
+    if response.thread.is_none() {
+        response.thread = thread_of("main");
     }
+    thread_snapshot(response, &scope(), EncodedBytes(4096))
+        .unwrap()
+        .inputs
 }
 
 fn text_message(text: &str) -> String {
     json!([{"type": "user.message", "content": [{"type": "text", "text": text}]}]).to_string()
 }
 
-fn text_draft(text: &str) -> Value {
-    json!({"parts": [{"text": text, "truncated": false, "type": "text"}]})
+fn text_draft(text: &str) -> UserMessage {
+    UserMessage {
+        parts: vec![MessagePart::Text(text.into())],
+    }
+}
+
+fn command(input: &str, order: i64, messages_json: String) -> agent_runtime::AcceptInputRequest {
+    let scope = scope();
+    agent_runtime::AcceptInputRequest {
+        workspace_id: scope.workspace.0,
+        session_id: scope.session.0,
+        session_thread_id: scope.thread.0,
+        binding_id: scope.binding.id.0,
+        binding_generation: scope.binding.generation.0,
+        target_runtime_id: scope.binding.runtime.0,
+        runtime_input_id: input.to_owned(),
+        input_order: order,
+        content: Some(agent_runtime::accept_input_request::Content::MessagesJson(
+            messages_json,
+        )),
+        runtime_process_id: scope.binding.process.0,
+    }
 }
 
 #[test]
 fn the_widest_measure_is_the_encoded_size_of_the_command_with_its_input_order_at_its_widest() {
-    let ids = ids();
     let content = json!([
         {"type": "user.message", "content": [
             {"type": "text", "text": "line\u{2028}break \"quoted\" \\ \u{1} \u{8}\t"},
@@ -73,69 +100,41 @@ fn the_widest_measure_is_the_encoded_size_of_the_command_with_its_input_order_at
         {"content": [{"type": "document", "source": {"type": "attachment", "attachment_id": "file_02", "media_type": "application/pdf"}}]}
     ])
     .to_string();
-    let drafts = message_drafts(&content).unwrap();
+    let drafts = stored_messages(&content).unwrap();
     let go_encoded = concat!(
         r#"{"messages":[{"parts":[{"text":"line\u2028break \"quoted\" \\ \u0001 \b\t","truncated":false,"type":"text"},"#,
         r#"{"attachmentRef":"file_01","mimeType":"image/png","type":"media"}]},"#,
         r#"{"parts":[{"attachmentRef":"file_02","mimeType":"application/pdf","type":"media"}]}]}"#
     );
-    let command = agent_runtime::AcceptInputRequest {
-        workspace_id: ids.workspace.0.clone(),
-        session_id: ids.session.0.clone(),
-        session_thread_id: ids.thread.0.clone(),
-        binding_id: ids.binding.0.clone(),
-        binding_generation: ids.generation.0,
-        target_runtime_id: ids.runtime.0.clone(),
-        runtime_input_id: "rin_01".to_owned(),
-        input_order: (1 << 53) - 1,
-        content: Some(agent_runtime::accept_input_request::Content::MessagesJson(
-            go_encoded.to_owned(),
-        )),
-        runtime_process_id: ids.process.0.clone(),
-    };
+    let sent = command("rin_01", (1 << 53) - 1, go_encoded.to_owned());
     assert_eq!(
         (
-            widest_message_command_bytes(
-                &scope(&ids),
-                &RuntimeInputId("rin_01".to_owned()),
-                &drafts
-            ),
-            serde_json::from_str::<Value>(go_encoded).unwrap()["messages"].clone(),
+            widest_message_command_bytes(&scope(), &RuntimeInputId("rin_01".to_owned()), &drafts),
+            delivered_messages(go_encoded),
         ),
-        (
-            EncodedBytes(command.encoded_len() as u64),
-            Value::Array(drafts),
-        )
+        (EncodedBytes(sent.encoded_len() as u64), Some(drafts))
     );
 }
 
 #[test]
 fn a_command_fits_up_to_the_size_of_a_delivery_and_is_held_where_only_its_input_order_could_pass_it()
  {
-    let ids = ids();
     let input = RuntimeInputId("rin_01".to_owned());
-    let drafts = vec![text_draft(&"x".repeat(1000))];
-    let measured = widest_message_command_bytes(&scope(&ids), &input, &drafts);
-    let sent = agent_runtime::AcceptInputRequest {
-        workspace_id: ids.workspace.0.clone(),
-        session_id: ids.session.0.clone(),
-        session_thread_id: ids.thread.0.clone(),
-        binding_id: ids.binding.0.clone(),
-        binding_generation: ids.generation.0,
-        target_runtime_id: ids.runtime.0.clone(),
-        runtime_input_id: input.0.clone(),
-        input_order: 1,
-        content: Some(agent_runtime::accept_input_request::Content::MessagesJson(
-            json!({ "messages": drafts }).to_string(),
-        )),
-        runtime_process_id: ids.process.0.clone(),
-    };
+    let text = "x".repeat(1000);
+    let drafts = vec![text_draft(&text)];
+    let measured = widest_message_command_bytes(&scope(), &input, &drafts);
+    let sent = command(
+        "rin_01",
+        1,
+        json!({"messages": [{"parts": [{"text": text, "truncated": false, "type": "text"}]}]})
+            .to_string(),
+    );
     let exact = EncodedBytes(sent.encoded_len() as u64);
     assert_eq!(
         (
             measured.0 - exact.0,
-            fit_under_load(&scope(&ids), &input, &drafts, measured),
-            fit_under_load(&scope(&ids), &input, &drafts, exact),
+            fit_under_load(&scope(), &input, &drafts, measured),
+            fit_under_load(&scope(), &input, &drafts, exact),
         ),
         (7, CommandFit::Fits, CommandFit::DoesNotFit)
     );
@@ -151,7 +150,7 @@ fn a_message_without_a_part_or_with_an_unstored_attachment_has_no_draft() {
             .to_string(),
     ]
     .iter()
-    .map(|content| message_drafts(content).err())
+    .map(|content| stored_messages(content).err())
     .collect();
     assert_eq!(
         outcomes,
@@ -279,7 +278,7 @@ fn a_load_is_whole_only_when_every_part_and_every_range_came_in_order_at_its_sta
         ("in order", in_order.clone()),
         (
             "a part out of order",
-            vec![page(vec![parts(2, 1, &["{}"])], vec![], "")],
+            vec![page(vec![parts(2, 1, &[TEXT_PART])], vec![], "")],
         ),
         ("a range at another offset", {
             let mut pages = in_order.clone();
@@ -342,17 +341,35 @@ fn accepted(id: &str, content: InputContent, run: Option<&str>) -> AcceptedInput
     AcceptedInput {
         id: RuntimeInputId(id.to_owned()),
         content,
-        run: run.map(|run| EventId(run.to_owned())),
+        run: run.map(|run| RunId(run.to_owned())),
+    }
+}
+
+const REPLACED: &str = r#"{"change":"replaced","row":{"computerId":"comp_1","kind":"cloud","workingDirectory":"/work","driveExclude":[]}}"#;
+const ADDED: &str = r#"{"change":"added","row":{"computerId":"comp_1","kind":"cloud","workingDirectory":"/work","driveExclude":[]}}"#;
+
+fn machine_notice(id: &str, payload: &str) -> QueuedNotice {
+    QueuedNotice {
+        id: RuntimeInputId(id.to_owned()),
+        digest: content_digest(payload.as_bytes()),
+        body: NoticeBody::MachineMessage(Arc::new(parse_machine_message(payload).unwrap())),
+    }
+}
+
+fn drive_notice(id: &str, payload: &str) -> QueuedNotice {
+    QueuedNotice {
+        id: RuntimeInputId(id.to_owned()),
+        digest: content_digest(payload.as_bytes()),
+        body: NoticeBody::DriveSync,
     }
 }
 
 #[test]
 fn a_load_takes_the_rows_that_fit_and_holds_back_every_row_after_one_that_would_not() {
-    let ids = ids();
     let big = text_message(&"B".repeat(5000));
     let committed_by_history = agent_controller::LoadedEntry {
         input_key: Some("rin_00:0".to_owned()),
-        ..entry(1, &["{}"], "user")
+        ..entry(1, &[TEXT_PART], "user")
     };
     let mut response = agent_controller::LoadContextResponse {
         entries: vec![committed_by_history],
@@ -365,7 +382,7 @@ fn a_load_takes_the_rows_that_fit_and_holds_back_every_row_after_one_that_would_
             input("rin_04", "accepted", &text_message("D")),
             agent_controller::LoadedInput {
                 input_kind: "machine_message".to_owned(),
-                ..input("rin_05", "queued", r#"{"change":"replaced"}"#)
+                ..input("rin_05", "queued", REPLACED)
             },
             agent_controller::LoadedInput {
                 run_id: Some("evt_run".to_owned()),
@@ -374,7 +391,7 @@ fn a_load_takes_the_rows_that_fit_and_holds_back_every_row_after_one_that_would_
         ],
         ..agent_controller::LoadContextResponse::default()
     };
-    let taken = ThreadInputs::from_load(&response, &scope(&ids), EncodedBytes(4096));
+    let taken = inputs_of(&response);
     assert_eq!(
         (taken.accepted().to_vec(), taken.notices().to_vec()),
         (
@@ -399,7 +416,7 @@ fn a_load_takes_the_rows_that_fit_and_holds_back_every_row_after_one_that_would_
         )
     );
     response.inputs.remove(3);
-    let after_the_end = ThreadInputs::from_load(&response, &scope(&ids), EncodedBytes(4096));
+    let after_the_end = inputs_of(&response);
     assert_eq!(
         (
             after_the_end
@@ -411,22 +428,17 @@ fn a_load_takes_the_rows_that_fit_and_holds_back_every_row_after_one_that_would_
         ),
         (
             vec!["rin_01", "rin_03", "rin_04", "rin_06"],
-            vec![QueuedNotice {
-                id: RuntimeInputId("rin_05".to_owned()),
-                kind: NoticeKind::MachineMessage,
-                payload: r#"{"change":"replaced"}"#.to_owned(),
-            }],
+            vec![machine_notice("rin_05", REPLACED)],
         )
     );
 }
 
 #[test]
 fn a_held_or_committed_input_is_a_duplicate_but_at_the_first_delivery_of_a_row_a_load_took() {
-    let ids = ids();
     let response = agent_controller::LoadContextResponse {
         entries: vec![agent_controller::LoadedEntry {
             notice_key: Some("input:rin_n0".to_owned()),
-            ..entry(1, &["{}"], "runtime_notification")
+            ..entry(1, &[TEXT_PART], "runtime_notification")
         }],
         inputs: vec![
             input("rin_01", "accepted", &text_message("A")),
@@ -435,12 +447,7 @@ fn a_held_or_committed_input_is_a_duplicate_but_at_the_first_delivery_of_a_row_a
         ],
         ..agent_controller::LoadContextResponse::default()
     };
-    let mut inputs = ThreadInputs::from_load(&response, &scope(&ids), EncodedBytes(4096));
-    let notice = |id: &str, payload: &str| QueuedNotice {
-        id: RuntimeInputId(id.to_owned()),
-        kind: NoticeKind::DriveSync,
-        payload: payload.to_owned(),
-    };
+    let mut inputs = inputs_of(&response);
     assert_eq!(
         [
             inputs.accept(accepted(
@@ -456,10 +463,10 @@ fn a_held_or_committed_input_is_a_duplicate_but_at_the_first_delivery_of_a_row_a
             inputs.accept(accepted("rin_0c", InputContent::Rejection, None)),
             inputs.accept(accepted("rin_02", InputContent::Rejection, None)),
             inputs.accept(accepted("rin_02", InputContent::Rejection, None)),
-            inputs.accept_notice(notice("rin_n0", "{}")),
-            inputs.accept_notice(notice("rin_n1", "{}")),
-            inputs.accept_notice(notice("rin_n1", "{}")),
-            inputs.accept_notice(notice("rin_n1", r#"{"other":1}"#)),
+            inputs.accept_notice(drive_notice("rin_n0", "{}")),
+            inputs.accept_notice(drive_notice("rin_n1", "{}")),
+            inputs.accept_notice(drive_notice("rin_n1", "{}")),
+            inputs.accept_notice(drive_notice("rin_n1", r#"{"other":1}"#)),
             inputs.accept(accepted(
                 "rin_0q",
                 InputContent::Messages(vec![text_draft("Q")]),
@@ -490,48 +497,38 @@ fn a_held_or_committed_input_is_a_duplicate_but_at_the_first_delivery_of_a_row_a
 #[test]
 fn a_committed_notice_the_history_does_not_announce_is_queued_and_neither_an_announced_one_nor_a_committed_input_is_taken_again()
  {
-    let ids = ids();
-    let replaced = r#"{"change":"replaced","row":{}}"#;
-    let added = r#"{"change":"added","row":{}}"#;
     let notice_row = |id: &str, status: &str, payload: &str| agent_controller::LoadedInput {
         input_kind: "machine_message".to_owned(),
         ..input(id, status, payload)
     };
-    let notice = |id: &str| QueuedNotice {
-        id: RuntimeInputId(id.to_owned()),
-        kind: NoticeKind::MachineMessage,
-        payload: replaced.to_owned(),
-    };
+    let notice = |id: &str| machine_notice(id, REPLACED);
     let mut outcomes = Vec::new();
     for role in ["subagent", "main"] {
         let response = agent_controller::LoadContextResponse {
-            thread: Some(agent_controller::LoadedThread {
-                role: role.to_owned(),
-                ..agent_controller::LoadedThread::default()
-            }),
+            thread: thread_of(role),
             entries: vec![
                 agent_controller::LoadedEntry {
                     notice_key: Some("input:mm_announced".to_owned()),
-                    ..entry(1, &["{}"], "runtime_notification")
+                    ..entry(1, &[TEXT_PART], "runtime_notification")
                 },
                 agent_controller::LoadedEntry {
                     notice_key: Some("input:mm_ended_announced".to_owned()),
-                    ..entry(2, &["{}"], "runtime_notification")
+                    ..entry(2, &[TEXT_PART], "runtime_notification")
                 },
             ],
             inputs: vec![
                 input("rin_c", "committed", &text_message("C")),
                 input("rin_ended", "dead_lettered", &text_message("E")),
-                notice_row("mm_announced", "committed", replaced),
-                notice_row("mm_new", "committed", replaced),
-                notice_row("mm_ended", "dead_lettered", replaced),
-                notice_row("mm_cancelled", "cancelled", replaced),
-                notice_row("mm_ended_announced", "dead_lettered", replaced),
-                notice_row("mm_ended_added", "dead_lettered", added),
+                notice_row("mm_announced", "committed", REPLACED),
+                notice_row("mm_new", "committed", REPLACED),
+                notice_row("mm_ended", "dead_lettered", REPLACED),
+                notice_row("mm_cancelled", "cancelled", REPLACED),
+                notice_row("mm_ended_announced", "dead_lettered", REPLACED),
+                notice_row("mm_ended_added", "dead_lettered", ADDED),
             ],
             ..agent_controller::LoadContextResponse::default()
         };
-        let mut inputs = ThreadInputs::from_load(&response, &scope(&ids), EncodedBytes(4096));
+        let mut inputs = inputs_of(&response);
         let taken = (inputs.accepted().to_vec(), inputs.notices().to_vec());
         let again = [
             inputs.accept(accepted("rin_c", InputContent::Rejection, None)),
@@ -568,75 +565,89 @@ fn a_committed_notice_the_history_does_not_announce_is_queued_and_neither_an_ann
     );
 }
 
+fn text_entry(sequence: i64, kind: EntryKind) -> Arc<ContextEntry> {
+    Arc::new(ContextEntry {
+        sequence: ContextSequence(sequence),
+        kind,
+        input: None,
+        notice: None,
+        request: None,
+        parts: vec![ContextPart::Text("part".into())],
+    })
+}
+
 #[test]
-fn a_stored_thread_starts_its_history_at_its_latest_compaction_and_names_its_thread() {
-    let ids = ids();
-    let thread = agent_controller::LoadedThread {
-        session_thread_id: ids.thread.0.clone(),
-        status: "idle".to_owned(),
-        ..agent_controller::LoadedThread::default()
-    };
+fn a_loaded_thread_starts_its_history_at_its_latest_compaction_and_names_its_thread() {
     let fork_copy = agent_controller::LoadedForkCopy {
         parent_thread_id: "sthr_parent".to_owned(),
-        entries: vec![entry(1, &["{}"], "user")],
+        entries: vec![entry(1, &[TEXT_PART], "user")],
         ..agent_controller::LoadedForkCopy::default()
     };
     let entries = vec![
-        entry(1, &["{}"], "user"),
-        entry(2, &["{}"], "compaction"),
-        entry(3, &["{}"], "assistant"),
-        entry(4, &["{}"], "compaction"),
-        entry(5, &["{}"], "user"),
+        entry(1, &[TEXT_PART], "user"),
+        entry(2, &[TEXT_PART], "compaction"),
+        entry(3, &[TEXT_PART], "assistant"),
+        entry(4, &[TEXT_PART], "compaction"),
+        entry(5, &[TEXT_PART], "user"),
     ];
     let response = agent_controller::LoadContextResponse {
-        thread: Some(thread.clone()),
+        thread: thread_of("main"),
         entries: entries.clone(),
-        fork_copy: Some(fork_copy.clone()),
+        fork_copy: Some(fork_copy),
         ..agent_controller::LoadContextResponse::default()
     };
-    let compacted =
-        StoredThread::decode(response.clone(), &scope(&ids), EncodedBytes(4096)).unwrap();
-    let uncompacted = StoredThread::decode(
+    let compacted = thread_snapshot(response.clone(), &scope(), EncodedBytes(4096)).unwrap();
+    let uncompacted = thread_snapshot(
         agent_controller::LoadContextResponse {
             entries: entries[..1].to_vec(),
             ..response.clone()
         },
-        &scope(&ids),
+        &scope(),
         EncodedBytes(4096),
     )
     .unwrap();
-    let other_thread = StoredThread::decode(
+    let other_thread = thread_snapshot(
         agent_controller::LoadContextResponse {
             thread: Some(agent_controller::LoadedThread {
                 session_thread_id: "sthr_other".to_owned(),
-                ..thread
+                ..thread_of("main").unwrap()
             }),
             ..response
         },
-        &scope(&ids),
+        &scope(),
         EncodedBytes(4096),
     );
     assert_eq!(
         (
-            (compacted.history, compacted.fork_copy),
-            (uncompacted.history, uncompacted.fork_copy),
+            (compacted.history.view().to_vec(), compacted.inherited),
+            (uncompacted.history.view().to_vec(), uncompacted.inherited),
             other_thread.err(),
         ),
         (
-            (entries[3..].to_vec(), None),
-            (entries[..1].to_vec(), Some(fork_copy)),
+            (
+                vec![
+                    text_entry(4, EntryKind::Compaction),
+                    text_entry(5, EntryKind::User)
+                ],
+                vec![]
+            ),
+            (
+                vec![text_entry(1, EntryKind::User)],
+                vec![text_entry(1, EntryKind::User)]
+            ),
             Some(RuntimeFailure::MalformedAgentControllerAnswer),
         )
     );
 }
 
 #[test]
-fn a_stored_thread_keeps_each_requests_identity_and_counts_and_not_the_providers_raw_usage() {
-    let ids = ids();
-    let request = |id: &str, sequence: i64| agent_controller::LoadedModelRequest {
+fn a_loaded_thread_keeps_each_requests_identity_and_counts_and_not_the_providers_raw_usage() {
+    let request = |id: &str, state: &str| agent_controller::LoadedModelRequest {
         model_request_id: id.to_owned(),
-        start_sequence: sequence,
-        state: "completed".to_owned(),
+        start_event_id: format!("evt_{id}"),
+        context_through_message_sequence: 4,
+        state: state.to_owned(),
+        run_id: Some("evt_run".to_owned()),
         usage: Some(agent_controller::RequestUsage {
             input_tokens: 45,
             output_tokens: 12,
@@ -648,38 +659,36 @@ fn a_stored_thread_keeps_each_requests_identity_and_counts_and_not_the_providers
         }),
         ..agent_controller::LoadedModelRequest::default()
     };
-    let stored = StoredThread::decode(
+    let loaded = thread_snapshot(
         agent_controller::LoadContextResponse {
-            thread: Some(agent_controller::LoadedThread {
-                session_thread_id: ids.thread.0.clone(),
-                ..agent_controller::LoadedThread::default()
-            }),
-            open_requests: vec![request("mreq_open", 9)],
-            latest_ended_request: Some(request("mreq_ended", 7)),
-            latest_completed_request: Some(request("mreq_completed", 5)),
+            thread: thread_of("main"),
+            open_requests: vec![request("mreq_open", "open")],
+            latest_ended_request: Some(request("mreq_ended", "failed")),
+            latest_completed_request: Some(request("mreq_completed", "completed")),
             ..agent_controller::LoadContextResponse::default()
         },
-        &scope(&ids),
+        &scope(),
         EncodedBytes(4096),
     )
     .unwrap();
-    let counted = |id: &str, sequence: i64| agent_controller::LoadedModelRequest {
-        usage: Some(agent_controller::RequestUsage {
-            provider_usage_json: None,
-            ..request(id, sequence).usage.unwrap()
-        }),
-        ..request(id, sequence)
-    };
     assert_eq!(
-        (
-            stored.open_requests,
-            stored.latest_ended_request,
-            stored.estimate_base
-        ),
-        (
-            vec![counted("mreq_open", 9)],
-            Some(counted("mreq_ended", 7)),
-            Some(counted("mreq_completed", 5)),
-        )
+        loaded.requests,
+        RequestFacts {
+            open: Some(OpenRequest {
+                id: ModelRequestId("mreq_open".to_owned()),
+                start_event: tetral_runtime_core::ids::EventId("evt_mreq_open".to_owned()),
+                through: ContextSequence(4),
+            }),
+            latest_ended: Some(EndedRequest {
+                id: ModelRequestId("mreq_ended".to_owned()),
+                outcome: RequestOutcomeKind::Failed,
+                run: Some(RunId("evt_run".to_owned())),
+            }),
+            estimate_base: Some(EstimateBase {
+                input: TokenCount(45),
+                output: TokenCount(12),
+                through: ContextSequence(4),
+            }),
+        }
     );
 }

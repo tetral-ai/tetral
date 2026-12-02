@@ -24,17 +24,14 @@ macro_rules! agent_controller_methods {
 agent_controller_methods! {
     LoadContext: LoadContextRequest => LoadContextResponse;
     ReadInputContent: ReadInputContentRequest => ReadInputContentResponse;
-    RefreshRuntimeBindingToken: RefreshRuntimeBindingTokenRequest => RefreshRuntimeBindingTokenResponse;
     CommitInputs: CommitInputsRequest => CommitInputsResponse;
-    CommitTaskNotificationResult: CommitTaskNotificationResultRequest => CommitTaskNotificationResultResponse;
-    ReadAgentMail: ReadAgentMailRequest => ReadAgentMailResponse;
     WriteEvent: WriteEventRequest => WriteEventResponse;
-    SettleToolResult: SettleToolResultRequest => SettleToolResultResponse;
     WriteRequestEnd: WriteRequestEndRequest => WriteRequestEndResponse;
     FinishIdle: FinishIdleRequest => FinishIdleResponse;
     CommitRuntimeTermination: CommitRuntimeTerminationRequest => CommitRuntimeTerminationResponse;
     RegisterRuntimeProcess: RegisterRuntimeProcessRequest => RegisterRuntimeProcessResponse;
     ReportRuntimeProcess: ReportRuntimeProcessRequest => ReportRuntimeProcessResponse;
+    ReleaseRuntimeBinding: ReleaseRuntimeBindingRequest => ReleaseRuntimeBindingResponse;
     ListChildThreads: ListChildThreadsRequest => ListChildThreadsResponse;
     StoreThreadPrompt: StoreThreadPromptRequest => StoreThreadPromptResponse;
     AppendRuntimeNotification: AppendRuntimeNotificationRequest => AppendRuntimeNotificationResponse;

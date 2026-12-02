@@ -6,12 +6,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-prost = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tetral-observability = { workspace = true }
 tetral-runtime-kernel = { workspace = true }
-tetral-runtime-protocol = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

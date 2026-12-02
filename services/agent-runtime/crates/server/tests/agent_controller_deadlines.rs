@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
 
-use tetral_runtime_core::agent_controller_policy::{
+use tetral_runtime_kernel::{Instant, now};
+use tetral_runtime_ports::agent_controller_policy::{
     AgentControllerMethodPolicies, EncodedBytes, agent_controller_method_deadline,
     agent_controller_method_timeout_key,
 };
-use tetral_runtime_kernel::{Instant, now};
 use tetral_runtime_server::config::{
     ConfigError, ConfigProblem, agent_controller_method_policies, parse_config,
 };

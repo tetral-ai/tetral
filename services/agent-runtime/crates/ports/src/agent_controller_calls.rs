@@ -4,24 +4,38 @@ use std::sync::Arc;
 use http::uri::PathAndQuery;
 use prost::Message;
 use tetral_observability::current_traceparent;
-use tetral_runtime_core::agent_controller_methods::AgentControllerMethod;
-use tetral_runtime_core::agent_controller_policy::{
-    AgentControllerMethodPolicies, EncodedBytes, agent_controller_method_deadline,
-};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ports::{AgentControllerCalls, TokenPort};
+use tetral_runtime_core::ports::TokenPort;
 use tetral_runtime_kernel::{Instant, now, within};
 use tonic::client::Grpc;
 use tonic::metadata::MetadataValue;
 use tonic::transport::Channel;
 use tonic_prost::ProstCodec;
 
+use crate::agent_controller_methods::AgentControllerMethod;
+use crate::agent_controller_policy::{
+    AgentControllerMethodPolicies, EncodedBytes, agent_controller_method_deadline,
+};
 use crate::transport::agent_controller_message_bounds;
 
 const TRACEPARENT: &str = "traceparent";
 const AUTHORIZATION: &str = "authorization";
 pub(crate) const RUNTIME_ID: &str = "tetral-runtime-id";
+
+pub trait AgentControllerCalls: Clone + Send + Sync + 'static {
+    fn deadline<M: AgentControllerMethod>(
+        &self,
+        request: &M::Request,
+        remaining: Option<Instant>,
+    ) -> Option<Instant>;
+
+    fn call<M: AgentControllerMethod>(
+        &self,
+        request: M::Request,
+        remaining: Option<Instant>,
+    ) -> impl Future<Output = Result<M::Response, RuntimeFailure>> + Send + 'static;
+}
 
 #[derive(Clone)]
 pub struct GrpcAgentControllerCalls<T: TokenPort> {

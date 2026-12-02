@@ -1,5 +1,5 @@
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 pub use tokio::time::Instant;
 
@@ -17,6 +17,10 @@ impl<T> DeadlinePassed<T> {
 
 pub fn now() -> Instant {
     Instant::now()
+}
+
+pub fn wall_now() -> SystemTime {
+    tetral_observability::wall_time()
 }
 
 pub async fn sleep(duration: Duration) {

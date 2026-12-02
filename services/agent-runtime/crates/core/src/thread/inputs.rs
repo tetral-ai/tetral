@@ -1,28 +1,43 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
-use serde_json::{Map, Value};
-use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
+use serde::Deserialize;
 
-use crate::agent_controller_policy::EncodedBytes;
-use crate::ids::{EventId, RuntimeInputId};
-use crate::machine_table::MachineChange;
-use crate::thread::measure::{CommandFit, LoadScope, fit_under_load, message_drafts};
+use crate::ids::{AttachmentId, ContentDigest, MediaType, RunId, RuntimeInputId};
+use crate::machine_table::MachineMessage;
 
-const NOTICE_KEY_PREFIX: &str = "input:";
-const MAIN_ROLE: &str = "main";
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MessagePart {
+    Text(Arc<str>),
+    Media {
+        attachment: AttachmentId,
+        media_type: MediaType,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserMessage {
+    pub parts: Vec<MessagePart>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputContent {
-    Messages(Vec<Value>),
+    Messages(Vec<UserMessage>),
     Rejection,
-    Stored { kind: String, content: String },
+    Stored { kind: Arc<str> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcceptedInput {
     pub id: RuntimeInputId,
     pub content: InputContent,
-    pub run: Option<EventId>,
+    pub run: Option<RunId>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum NoticeBody {
+    MachineMessage(Arc<MachineMessage>),
+    DriveSync,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,11 +46,20 @@ pub enum NoticeKind {
     DriveSync,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct QueuedNotice {
     pub id: RuntimeInputId,
-    pub kind: NoticeKind,
-    pub payload: String,
+    pub digest: ContentDigest,
+    pub body: NoticeBody,
+}
+
+impl QueuedNotice {
+    pub fn kind(&self) -> NoticeKind {
+        match self.body {
+            NoticeBody::MachineMessage(_) => NoticeKind::MachineMessage,
+            NoticeBody::DriveSync => NoticeKind::DriveSync,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +69,13 @@ pub enum Acceptance {
     IdentityConflict,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    ByRuntime,
+    NotYet,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ThreadInputs {
     accepted: Vec<AcceptedInput>,
     notices: Vec<QueuedNotice>,
@@ -53,103 +83,34 @@ pub struct ThreadInputs {
     undelivered: BTreeSet<RuntimeInputId>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Selection {
-    Taking,
-    HeldBack,
-}
-
 impl ThreadInputs {
-    pub fn from_load(
-        response: &agent_controller::LoadContextResponse,
-        scope: &LoadScope<'_>,
-        delivery: EncodedBytes,
-    ) -> ThreadInputs {
-        let mut inputs = ThreadInputs {
-            committed: committed_inputs(&response.entries),
+    pub fn holding(committed: BTreeSet<RuntimeInputId>) -> ThreadInputs {
+        ThreadInputs {
+            committed,
             ..ThreadInputs::default()
-        };
-        let main = response
-            .thread
-            .as_ref()
-            .is_some_and(|thread| thread.role == MAIN_ROLE);
-        let mut selection = Selection::Taking;
-        for row in &response.inputs {
-            let id = RuntimeInputId(row.runtime_input_id.clone());
-            let notice = notice_kind(&row.input_kind);
-            if row.status == "committed" && notice.is_none() {
-                inputs.committed.insert(id);
-                continue;
-            }
-            if inputs.committed.contains(&id) {
-                continue;
-            }
-            if !matches!(
-                row.status.as_str(),
-                "queued" | "delivering" | "accepted" | "committed"
-            ) {
-                let payload = row.content_json.clone().unwrap_or_default();
-                if !main
-                    && notice == Some(NoticeKind::MachineMessage)
-                    && MachineChange::of_payload(&payload) == Some(MachineChange::Replaced)
-                {
-                    inputs.notices.push(QueuedNotice {
-                        id,
-                        kind: NoticeKind::MachineMessage,
-                        payload,
-                    });
-                }
-                continue;
-            }
-            let accepted_by_a_runtime =
-                matches!(row.status.as_str(), "accepted" | "committed") || row.run_id.is_some();
-            if selection == Selection::HeldBack && !accepted_by_a_runtime {
-                continue;
-            }
-            let content = row.content_json.clone().unwrap_or_default();
-            if !accepted_by_a_runtime {
-                inputs.undelivered.insert(id.clone());
-            }
-            if let Some(kind) = notice {
-                inputs.notices.push(QueuedNotice {
-                    id,
-                    kind,
-                    payload: content,
-                });
-                continue;
-            }
-            let content = match row.input_kind.as_str() {
-                "messages" => match message_drafts(&content) {
-                    Ok(drafts)
-                        if accepted_by_a_runtime
-                            || fit_under_load(scope, &id, &drafts, delivery)
-                                == CommandFit::Fits =>
-                    {
-                        InputContent::Messages(drafts)
-                    }
-                    Ok(_) | Err(_) if accepted_by_a_runtime => InputContent::Stored {
-                        kind: row.input_kind.clone(),
-                        content,
-                    },
-                    Ok(_) | Err(_) => {
-                        inputs.undelivered.remove(&id);
-                        selection = Selection::HeldBack;
-                        continue;
-                    }
-                },
-                "rejection" => InputContent::Rejection,
-                kind => InputContent::Stored {
-                    kind: kind.to_owned(),
-                    content,
-                },
-            };
-            inputs.accepted.push(AcceptedInput {
-                id,
-                content,
-                run: row.run_id.clone().map(EventId),
-            });
         }
-        inputs
+    }
+
+    pub fn hold_committed(&mut self, id: RuntimeInputId) {
+        self.committed.insert(id);
+    }
+
+    pub fn has_committed(&self, id: &RuntimeInputId) -> bool {
+        self.committed.contains(id)
+    }
+
+    pub fn load(&mut self, input: AcceptedInput, delivery: Delivery) {
+        if delivery == Delivery::NotYet {
+            self.undelivered.insert(input.id.clone());
+        }
+        self.accepted.push(input);
+    }
+
+    pub fn load_notice(&mut self, notice: QueuedNotice, delivery: Delivery) {
+        if delivery == Delivery::NotYet {
+            self.undelivered.insert(notice.id.clone());
+        }
+        self.notices.push(notice);
     }
 
     pub fn accept(&mut self, input: AcceptedInput) -> Acceptance {
@@ -171,7 +132,7 @@ impl ThreadInputs {
             return Acceptance::Duplicate;
         }
         match self.notices.iter().find(|held| held.id == notice.id) {
-            Some(held) if held.kind == notice.kind && held.payload == notice.payload => {
+            Some(held) if held.kind() == notice.kind() && held.digest == notice.digest => {
                 self.first_delivery(&notice.id)
             }
             Some(_) => Acceptance::IdentityConflict,
@@ -197,47 +158,158 @@ impl ThreadInputs {
     pub fn notices(&self) -> &[QueuedNotice] {
         &self.notices
     }
-}
 
-fn notice_kind(input_kind: &str) -> Option<NoticeKind> {
-    match input_kind {
-        "machine_message" => Some(NoticeKind::MachineMessage),
-        "drive_sync" => Some(NoticeKind::DriveSync),
-        _ => None,
+    pub fn confirm(&mut self, id: &RuntimeInputId) {
+        self.accepted.retain(|held| held.id != *id);
+        self.notices.retain(|held| held.id != *id);
+        self.undelivered.remove(id);
+        self.committed.insert(id.clone());
     }
-}
 
-fn committed_inputs(entries: &[agent_controller::LoadedEntry]) -> BTreeSet<RuntimeInputId> {
-    let mut committed = BTreeSet::new();
-    for entry in entries {
-        if let Some(key) = &entry.input_key {
-            if let Some((input, position)) = key.rsplit_once(':')
-                && !position.is_empty()
-                && position.bytes().all(|byte| byte.is_ascii_digit())
-            {
-                committed.insert(RuntimeInputId(input.to_owned()));
+    pub fn cancel(&mut self, id: &RuntimeInputId) {
+        self.accepted.retain(|held| held.id != *id);
+        self.undelivered.remove(id);
+        self.committed.insert(id.clone());
+    }
+
+    pub fn claim(&mut self, ids: &[RuntimeInputId], run: &RunId) {
+        for held in &mut self.accepted {
+            if ids.contains(&held.id) {
+                held.run = Some(run.clone());
             }
-            committed.insert(RuntimeInputId(key.clone()));
-        }
-        if let Some(input) = entry
-            .notice_key
-            .as_deref()
-            .and_then(|key| key.strip_prefix(NOTICE_KEY_PREFIX))
-        {
-            committed.insert(RuntimeInputId(input.to_owned()));
         }
     }
-    committed
 }
 
-pub fn delivered_messages(messages_json: &str) -> Option<Vec<Value>> {
-    let mut command: Map<String, Value> = serde_json::from_str(messages_json).ok()?;
-    match command.remove("messages") {
-        Some(Value::Array(drafts))
-            if command.is_empty() && !drafts.is_empty() && drafts.iter().all(Value::is_object) =>
-        {
-            Some(drafts)
-        }
-        _ => None,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum DraftFailure {
+    #[error("a message input's content does not parse")]
+    Malformed,
+    #[error("a message input's attachment is not a stored reference")]
+    Attachment,
+    #[error("a message input holds no part")]
+    Empty,
+}
+
+#[derive(Deserialize)]
+struct StoredMessage {
+    #[serde(default, rename = "type")]
+    kind: String,
+    #[serde(default)]
+    content: Vec<StoredBlock>,
+}
+
+#[derive(Deserialize)]
+struct StoredBlock {
+    #[serde(default, rename = "type")]
+    kind: String,
+    #[serde(default)]
+    text: String,
+    source: Option<StoredSource>,
+}
+
+#[derive(Deserialize)]
+struct StoredSource {
+    #[serde(default, rename = "type")]
+    kind: String,
+    #[serde(default)]
+    attachment_id: String,
+    #[serde(default)]
+    media_type: String,
+}
+
+pub fn stored_messages(content_json: &str) -> Result<Vec<UserMessage>, DraftFailure> {
+    let items: Vec<StoredMessage> =
+        serde_json::from_str(content_json).map_err(|_| DraftFailure::Malformed)?;
+    items.into_iter().map(stored_message).collect()
+}
+
+fn stored_message(message: StoredMessage) -> Result<UserMessage, DraftFailure> {
+    if !message.kind.is_empty() && message.kind != "user.message" {
+        return Err(DraftFailure::Malformed);
     }
+    let mut parts = Vec::with_capacity(message.content.len());
+    for block in message.content {
+        match block.kind.as_str() {
+            "text" => parts.push(MessagePart::Text(block.text.into())),
+            "image" | "document" => {
+                let source = block
+                    .source
+                    .filter(|source| {
+                        source.kind == "attachment"
+                            && !source.attachment_id.is_empty()
+                            && !source.media_type.is_empty()
+                    })
+                    .ok_or(DraftFailure::Attachment)?;
+                parts.push(MessagePart::Media {
+                    attachment: AttachmentId(source.attachment_id),
+                    media_type: MediaType(source.media_type),
+                });
+            }
+            _ => {}
+        }
+    }
+    if parts.is_empty() {
+        return Err(DraftFailure::Empty);
+    }
+    Ok(UserMessage { parts })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeliveredCommand {
+    messages: Vec<DeliveredDraft>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeliveredDraft {
+    parts: Vec<DeliveredPart>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", deny_unknown_fields)]
+enum DeliveredPart {
+    #[serde(rename = "text")]
+    Text { text: String, truncated: bool },
+    #[serde(rename = "media", rename_all = "camelCase")]
+    Media {
+        attachment_ref: String,
+        mime_type: String,
+    },
+}
+
+pub fn delivered_messages(messages_json: &str) -> Option<Vec<UserMessage>> {
+    let command: DeliveredCommand = serde_json::from_str(messages_json).ok()?;
+    if command.messages.is_empty() {
+        return None;
+    }
+    let mut messages = Vec::with_capacity(command.messages.len());
+    for draft in command.messages {
+        let mut parts = Vec::with_capacity(draft.parts.len());
+        for part in draft.parts {
+            parts.push(match part {
+                DeliveredPart::Text {
+                    text,
+                    truncated: false,
+                } => MessagePart::Text(text.into()),
+                DeliveredPart::Text {
+                    truncated: true, ..
+                } => return None,
+                DeliveredPart::Media {
+                    attachment_ref,
+                    mime_type,
+                } if !attachment_ref.is_empty() && !mime_type.is_empty() => MessagePart::Media {
+                    attachment: AttachmentId(attachment_ref),
+                    media_type: MediaType(mime_type),
+                },
+                DeliveredPart::Media { .. } => return None,
+            });
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        messages.push(UserMessage { parts });
+    }
+    Some(messages)
 }

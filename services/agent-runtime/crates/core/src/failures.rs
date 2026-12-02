@@ -9,18 +9,19 @@ pub enum WriterErrorCode {
     SchemaMismatch,
     AckMismatch,
     Superseded,
+    DeclarationConflict,
     Unrepairable,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum UnknownStatus {
-    Unknown,
-    Unavailable,
+pub enum WriteFailureClass {
+    OutcomeUnknown,
+    Refused,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("a session event write failed with {}", .code.name())]
-pub struct SessionEventWriterError {
+pub struct TurnWriteError {
     pub code: WriterErrorCode,
     pub retryable: bool,
 }
@@ -37,61 +38,6 @@ pub enum RuntimeFailure {
     ConfigInvalid(ConfigParseFailure),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum GatewayClientError {
-    #[error("the provider stream was cancelled")]
-    Cancelled,
-    #[error("the provider request broke the Gateway's protocol with the gRPC status {}", .0.metric_name())]
-    Protocol(GrpcCode),
-    #[error("the Gateway is unavailable with the gRPC status {}", .0.metric_name())]
-    Unavailable(GrpcCode),
-    #[error("the provider stream failed with the gRPC status {}", .0.metric_name())]
-    Stream(GrpcCode),
-}
-
-impl GatewayClientError {
-    pub fn of_status(code: GrpcCode, size_failure: bool) -> GatewayClientError {
-        match code {
-            GrpcCode::Cancelled => GatewayClientError::Cancelled,
-            _ if size_failure => GatewayClientError::Protocol(code),
-            GrpcCode::InvalidArgument => GatewayClientError::Protocol(code),
-            GrpcCode::Unavailable | GrpcCode::DeadlineExceeded | GrpcCode::ResourceExhausted => {
-                GatewayClientError::Unavailable(code)
-            }
-            _ => GatewayClientError::Stream(code),
-        }
-    }
-
-    pub fn code(&self) -> &'static str {
-        match self {
-            GatewayClientError::Cancelled => "gateway_cancelled",
-            GatewayClientError::Protocol(_) => "gateway_protocol_error",
-            GatewayClientError::Unavailable(_) => "gateway_unavailable",
-            GatewayClientError::Stream(_) => "gateway_stream_error",
-        }
-    }
-
-    pub fn grpc_code(&self) -> GrpcCode {
-        match self {
-            GatewayClientError::Cancelled => GrpcCode::Cancelled,
-            GatewayClientError::Protocol(code)
-            | GatewayClientError::Unavailable(code)
-            | GatewayClientError::Stream(code) => *code,
-        }
-    }
-
-    pub fn retryable(&self) -> bool {
-        matches!(self, GatewayClientError::Unavailable(_))
-    }
-
-    pub fn fatal(&self) -> bool {
-        matches!(
-            self,
-            GatewayClientError::Protocol(_) | GatewayClientError::Stream(GrpcCode::Internal)
-        )
-    }
-}
-
 impl WriterErrorCode {
     pub fn name(self) -> &'static str {
         match self {
@@ -101,20 +47,36 @@ impl WriterErrorCode {
             WriterErrorCode::SchemaMismatch => "schema_mismatch",
             WriterErrorCode::AckMismatch => "ack_mismatch",
             WriterErrorCode::Superseded => "superseded",
+            WriterErrorCode::DeclarationConflict => "declaration_conflict",
             WriterErrorCode::Unrepairable => "unrepairable",
         }
     }
 }
 
-impl SessionEventWriterError {
-    pub fn of_attempt_past_its_deadline() -> SessionEventWriterError {
-        SessionEventWriterError {
+impl TurnWriteError {
+    pub fn class(&self) -> WriteFailureClass {
+        if self.retryable {
+            WriteFailureClass::OutcomeUnknown
+        } else {
+            WriteFailureClass::Refused
+        }
+    }
+
+    pub fn of_declaration_conflict() -> TurnWriteError {
+        TurnWriteError {
+            code: WriterErrorCode::DeclarationConflict,
+            retryable: false,
+        }
+    }
+
+    pub fn of_attempt_past_its_deadline() -> TurnWriteError {
+        TurnWriteError {
             code: WriterErrorCode::Timeout,
             retryable: true,
         }
     }
 
-    pub fn of_transport(code: GrpcCode, unknown: UnknownStatus) -> SessionEventWriterError {
+    fn of_transport(code: GrpcCode) -> TurnWriteError {
         let retryable = matches!(
             code,
             GrpcCode::Unavailable
@@ -122,48 +84,42 @@ impl SessionEventWriterError {
                 | GrpcCode::Internal
                 | GrpcCode::Unknown
         );
-        let code = match (code, unknown) {
-            (GrpcCode::DeadlineExceeded, _) => WriterErrorCode::Timeout,
-            (GrpcCode::Unavailable | GrpcCode::Aborted | GrpcCode::ResourceExhausted, _) => {
+        let code = match code {
+            GrpcCode::DeadlineExceeded => WriterErrorCode::Timeout,
+            GrpcCode::Unavailable | GrpcCode::Aborted | GrpcCode::ResourceExhausted => {
                 WriterErrorCode::Unavailable
             }
-            (GrpcCode::Unknown, UnknownStatus::Unavailable) => WriterErrorCode::Unavailable,
             _ => WriterErrorCode::Unknown,
         };
-        SessionEventWriterError { code, retryable }
+        TurnWriteError { code, retryable }
     }
 
-    pub fn of_superseded_write() -> SessionEventWriterError {
-        SessionEventWriterError {
+    pub fn of_superseded_write() -> TurnWriteError {
+        TurnWriteError {
             code: WriterErrorCode::Superseded,
             retryable: false,
         }
     }
 
-    pub fn of_answer_for_another_event() -> SessionEventWriterError {
-        SessionEventWriterError {
+    pub fn of_answer_for_another_event() -> TurnWriteError {
+        TurnWriteError {
             code: WriterErrorCode::AckMismatch,
             retryable: false,
         }
     }
 
-    pub fn of_runtime_failure(
-        failure: &RuntimeFailure,
-        unknown: UnknownStatus,
-    ) -> SessionEventWriterError {
+    pub fn of_runtime_failure(failure: &RuntimeFailure) -> TurnWriteError {
         match failure {
-            RuntimeFailure::AgentControllerCall(code) => {
-                SessionEventWriterError::of_transport(*code, unknown)
-            }
+            RuntimeFailure::AgentControllerCall(code) => TurnWriteError::of_transport(*code),
             RuntimeFailure::MalformedAgentControllerAnswer | RuntimeFailure::ConfigInvalid(_) => {
-                SessionEventWriterError::of_malformed_answer()
+                TurnWriteError::of_malformed_answer()
             }
-            RuntimeFailure::CustodyLost => SessionEventWriterError::of_superseded_write(),
+            RuntimeFailure::CustodyLost => TurnWriteError::of_superseded_write(),
         }
     }
 
-    pub fn of_malformed_answer() -> SessionEventWriterError {
-        SessionEventWriterError {
+    pub fn of_malformed_answer() -> TurnWriteError {
+        TurnWriteError {
             code: WriterErrorCode::SchemaMismatch,
             retryable: false,
         }

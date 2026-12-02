@@ -1,48 +1,53 @@
 # Runtime core
 
 `tetral-runtime-core` holds the Runtime's types and the traits of its ports.
-It does no I/O: the ports are implemented in `crates/ports`, the kernel's
-primitives come from `crates/kernel`, and the messages of the protocols from
-`crates/protocol`.
+It does no I/O and names no wire format: it depends on neither `prost` nor
+`crates/protocol`. The ports are implemented in `crates/ports`, which alone
+turns the protocols' messages into the types of this crate, and the kernel's
+primitives come from `crates/kernel`.
 
 ## Ports
 
+Each port states what the Runtime asks for in the types of this crate. None
+names a gRPC method, a proto message or a field of one.
+
 | Trait | Operations | Error |
 | --- | --- | --- |
-| `AgentControllerCalls` | `deadline` and `call` of one method of `AgentControllerService` | `RuntimeFailure` with the gRPC status of the answer, or `DEADLINE_EXCEEDED` for a call past its deadline |
-| `SessionEventWriter` | `append`, `settle_tool_result`, `write_request_end`, `finish_idle`, `commit_runtime_termination` | `SessionEventWriterError` |
-| `ContextLoader` | `refresh_runtime_binding_token`, `commit_accepted_input`, `commit_control_input`, `read_agent_mail` | `RuntimeFailure` |
-| `GatewayClient` | `stream_provider_request` | `GatewayClientError` |
+| `ContextPort` | `load_session`, `load_thread`, `commit_input`, `commit_interrupt`, `store_prompt`, `append_notice` | `RuntimeFailure` |
+| `TurnPort` | `start_run`, `start_request`, `write_block`, `end_request`, `finish_idle`, `terminate` | `TurnWriteError` |
+| `ModelPort` | `request`, which answers a `ModelStream` whose `next` gives one `ModelEvent` at a time | `ModelFailure` |
+| `ToolPort` | `specs`, `execute`, `cancel` | none: a call answers a `ToolOutcome` |
+| `ProcessPort` | `register`, `report`, `check_bindings`, `release_binding` | `RuntimeFailure` |
 | `TokenPort` | `outbound_token`, `runtime_id`, `role_of` | none: `role_of` answers the role a token verifies with, or none |
 
-A call of `AgentControllerCalls` is a future that owns everything it needs. Its caller
-races it against the stop signal of its Scope, or runs it as an attempt of a
-durable write on the Spawner that a write of `SessionEventWriter` takes as its
-owner, so that a stop does not cut the attempt.
+`load_session` reads a Session's facts and keeps the rest of the same answer
+as the load of the thread that asked: `load_thread` takes it as `first` and
+asks Agent Controller nothing, so the first delivery to a Session costs one
+load. A thread is loaded as a `ThreadSnapshot`: its facts, its requests, its
+history as shared `ContextEntry` values, its stored prompt and its inputs.
 
-A write answers `Committed`, `Duplicate` or `Stale`. A commit of an accepted
-input and of a control input answers `BarrierStale` as an answer of its own.
+A write of `TurnPort` runs as an attempt of a durable write on the Spawner it
+takes as its owner, so that a stop does not cut the attempt. It answers
+`Committed`, `Duplicate`, `BarrierStale` or `Stale`. A commit of an input and
+of an interrupt answers `BarrierStale` as an answer of its own, and a
+committed interrupt answers its `InterruptReceipt`: the inputs it cancelled
+and the entries it committed.
 
-## Deadlines of Agent Controller calls
-
-`AgentControllerMethodPolicies::parse` reads `agent-controller-method-policy.json`, whose rows have
-one of four kinds: `fixed`, `size_scaled`, `remaining_provider_budget` and
-`no_deadline`. `agent_controller_method_deadline` gives the deadline of one call from its
-row, the time of the call, the caller's remaining deadline and the size of the
-encoded request. An override of `timeoutMs` applies to a `fixed` or a
-`size_scaled` row; a row of the other two kinds refuses it.
+A request of `ModelPort` is bounded by `MAX_MODEL_REQUEST_BYTES`, 64 MiB of
+encoded request. A `ModelFailure` names where it came from and one of three
+classes: `Retryable`, `EndsTurn` or `Terminates`.
 
 ## Errors and retries
 
-`SessionEventWriterError` has the codes `unavailable`, `timeout`, `unknown`,
-`schema_mismatch`, `ack_mismatch`, `superseded` and `unrepairable`. It is
-retryable exactly when the outcome of its attempt is unknown: the attempt
-passed its deadline, or Agent Controller's transport answered `UNAVAILABLE`,
-`DEADLINE_EXCEEDED`, `INTERNAL` or `UNKNOWN`. Its code is `timeout` for
-`DEADLINE_EXCEEDED` and for a passed deadline, `unavailable` for `UNAVAILABLE`,
-`ABORTED` and `RESOURCE_EXHAUSTED`, and `unknown` for every other status, but
-`UNKNOWN` is `unavailable` for a tool settlement and for an
-`approval_review.failure` event.
+`TurnWriteError` has the codes `unavailable`, `timeout`, `unknown`,
+`schema_mismatch`, `ack_mismatch`, `superseded`, `declaration_conflict` and
+`unrepairable`. It is retryable exactly when the outcome of its attempt is
+unknown: the attempt passed its deadline, or Agent Controller's transport
+answered `UNAVAILABLE`, `DEADLINE_EXCEEDED`, `INTERNAL` or `UNKNOWN`. Its code
+is `timeout` for `DEADLINE_EXCEEDED` and for a passed deadline, `unavailable`
+for `UNAVAILABLE`, `ABORTED` and `RESOURCE_EXHAUSTED`, and `unknown` for every
+other status. `class` reads the same split: `OutcomeUnknown` for a retryable
+error and `Refused` for every other.
 
 `session_event_writer_retry_policy` makes 3 attempts, 100 ms before the second
 and 300 ms before the third, of a retryable error. `input_commit_retry_policy`

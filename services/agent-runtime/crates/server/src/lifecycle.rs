@@ -3,23 +3,16 @@ use std::pin::pin;
 use std::time::Duration;
 
 use tetral_observability::{Cause, FieldValue, write_failure};
-use tetral_runtime_core::agent_controller_methods::{
-    AgentControllerMethod, RegisterRuntimeProcess, ReportRuntimeProcess,
-};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ids::{RegistrationReceipt, RuntimeProcessId};
-use tetral_runtime_core::ports::AgentControllerCalls;
+use tetral_runtime_core::ids::RuntimeProcessId;
+use tetral_runtime_core::ports::ProcessPort;
+use tetral_runtime_core::ports::process_port::{ProcessPhase, ProcessRegistration, ProcessReport};
 use tetral_runtime_core::session::Registration;
-use tetral_runtime_kernel::{
-    AttemptEnd, Instant, RetryPolicy, Schedule, Spawner, Stopped, now, race, retry, sleep_until,
-    within,
-};
-use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
+use tetral_runtime_kernel::{Instant, Spawner, Stopped, now, race, sleep_until, within};
 
 use crate::state::{Readiness, RuntimeStateOwner};
 
-const LIFECYCLE_SPACING: Duration = Duration::from_millis(100);
 const LIFECYCLE_COMPONENT: &str = "runtime-lifecycle";
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -52,8 +45,8 @@ impl LifecycleFailure {
     }
 }
 
-pub struct Lifecycle<B> {
-    pub calls: B,
+pub struct Lifecycle<P> {
+    pub process_port: P,
     pub root: Spawner,
     pub process: RuntimeProcessId,
     pub report_interval: Duration,
@@ -62,107 +55,33 @@ pub struct Lifecycle<B> {
     pub capacity: u32,
 }
 
-fn operation_deadline<B: AgentControllerCalls, M: AgentControllerMethod>(
-    calls: &B,
-    request: &M::Request,
-) -> Instant {
-    match calls.deadline::<M>(request, None) {
-        Some(deadline) => deadline,
-        None => panic!("the policy row of {} gives the method a deadline", M::NAME),
-    }
-}
-
-async fn durable<B: AgentControllerCalls, M: AgentControllerMethod>(
-    calls: &B,
-    root: &Spawner,
-    request: M::Request,
-    deadline: Instant,
-) -> Result<M::Response, RuntimeFailure> {
-    match root
-        .spawn_durable(
-            LIFECYCLE_COMPONENT,
-            deadline,
-            calls.call::<M>(request, Some(deadline)),
-        )
-        .end()
-        .await
-    {
-        AttemptEnd::Answered(answer) => answer,
-        AttemptEnd::DeadlinePassed | AttemptEnd::Panicked(_) | AttemptEnd::Cancelled => Err(
-            RuntimeFailure::AgentControllerCall(GrpcCode::DeadlineExceeded),
-        ),
-    }
-}
-
-fn retries_after_a_transient_failure(failure: &RuntimeFailure) -> bool {
-    matches!(
-        failure.grpc_code(),
-        Some(GrpcCode::Unavailable | GrpcCode::DeadlineExceeded)
-    )
-}
-
-impl<B: AgentControllerCalls> Lifecycle<B> {
-    async fn operation<M: AgentControllerMethod>(
-        &self,
-        request: &M::Request,
-    ) -> Result<M::Response, RuntimeFailure> {
-        let deadline = operation_deadline::<B, M>(&self.calls, request);
-        let policy = RetryPolicy {
-            schedule: Schedule::Every {
-                spacing: LIFECYCLE_SPACING,
-                starting_before: deadline,
-            },
-            retries: retries_after_a_transient_failure,
-        };
-        retry(&self.root.signal(), &policy, |_| {
-            durable::<B, M>(&self.calls, &self.root, request.clone(), deadline)
-        })
-        .await
-    }
-
+impl<P: ProcessPort> Lifecycle<P> {
     pub async fn register(&self) -> Result<Registration, LifecycleFailure> {
-        let request = agent_controller::RegisterRuntimeProcessRequest {
-            runtime_process_id: self.process.0.clone(),
+        let registration = ProcessRegistration {
+            process: self.process.clone(),
             address: self.address.clone(),
-            capacity: match i32::try_from(self.capacity) {
-                Ok(capacity) => capacity,
-                Err(_) => panic!("the configuration bounds the capacity below the largest i32"),
-            },
+            capacity: self.capacity,
         };
-        let answer = self
-            .operation::<RegisterRuntimeProcess>(&request)
+        let receipt = self
+            .process_port
+            .register(&self.root, registration)
             .await
             .map_err(LifecycleFailure::Registration)?;
-        if answer.runtime_process_id != self.process.0
-            || answer.registration_order < 1
-            || answer.registration_receipt.is_empty()
-        {
-            return Err(LifecycleFailure::Registration(
-                RuntimeFailure::MalformedAgentControllerAnswer,
-            ));
-        }
         Ok(Registration {
             process: self.process.clone(),
-            receipt: RegistrationReceipt(answer.registration_receipt),
+            receipt,
         })
     }
 
     pub async fn report(&self, registration: &Registration) -> Result<(), LifecycleFailure> {
-        let request = agent_controller::ReportRuntimeProcessRequest {
-            runtime_process_id: registration.process.0.clone(),
-            registration_receipt: registration.receipt.0.clone(),
-            phase: agent_controller::RuntimeProcessPhase::Accepting.into(),
+        let report = ProcessReport {
+            process: registration.process.clone(),
+            receipt: registration.receipt.clone(),
+            phase: ProcessPhase::Accepting,
         };
-        match self.operation::<ReportRuntimeProcess>(&request).await {
-            Ok(answer)
-                if answer.runtime_process_id == registration.process.0
-                    && answer.phase
-                        == i32::from(agent_controller::RuntimeProcessPhase::Accepting)
-                    && answer.current =>
-            {
-                Ok(())
-            }
-            Ok(_) => Err(LifecycleFailure::Report(
+        match self.process_port.report(&self.root, report).await {
+            Ok(ProcessPhase::Accepting) => Ok(()),
+            Ok(ProcessPhase::Draining) => Err(LifecycleFailure::Report(
                 RuntimeFailure::MalformedAgentControllerAnswer,
             )),
             Err(RuntimeFailure::AgentControllerCall(GrpcCode::FailedPrecondition)) => {

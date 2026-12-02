@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 
-use crate::failures::RuntimeFailure;
+use tetral_runtime_core::failures::RuntimeFailure;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Place {

@@ -1,0 +1,102 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::context::{Context, ContextEntry};
+use crate::ids::{
+    ContextSequence, EventId, ModelRequestId, RetryAttempt, RunId, SessionThreadId, TokenCount,
+};
+use crate::prompt::StoredPrompt;
+use crate::thread::inputs::ThreadInputs;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThreadRole {
+    Main,
+    SubAgent,
+    Reviewer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThreadStatus {
+    Idle,
+    Running,
+    Rescheduling,
+    Closed,
+    Ended,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunStanding {
+    Open,
+    Interrupted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenRun {
+    pub id: RunId,
+    pub standing: RunStanding,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdleStop {
+    EndTurn,
+    RetriesExhausted,
+    RequiresAction,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadFacts {
+    pub thread: SessionThreadId,
+    pub role: ThreadRole,
+    pub status: ThreadStatus,
+    pub run: Option<OpenRun>,
+    pub owed_error: Option<IdleStop>,
+    pub provider_attempts: RetryAttempt,
+    pub retry_in: Option<Duration>,
+    pub stop: Option<IdleStop>,
+    pub waiting_calls: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenRequest {
+    pub id: ModelRequestId,
+    pub start_event: EventId,
+    pub through: ContextSequence,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestOutcomeKind {
+    Completed,
+    Failed,
+    Interrupted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndedRequest {
+    pub id: ModelRequestId,
+    pub outcome: RequestOutcomeKind,
+    pub run: Option<RunId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EstimateBase {
+    pub input: TokenCount,
+    pub output: TokenCount,
+    pub through: ContextSequence,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RequestFacts {
+    pub open: Option<OpenRequest>,
+    pub latest_ended: Option<EndedRequest>,
+    pub estimate_base: Option<EstimateBase>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThreadSnapshot {
+    pub facts: ThreadFacts,
+    pub requests: RequestFacts,
+    pub inherited: Vec<Arc<ContextEntry>>,
+    pub history: Context,
+    pub prompt: Option<StoredPrompt>,
+    pub inputs: ThreadInputs,
+}

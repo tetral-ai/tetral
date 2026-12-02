@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use prost::Message;
@@ -6,9 +7,12 @@ use ring::digest::{SHA256, digest};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
     BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest,
-    RequestIdentity, RuntimeInputId, RuntimeProcessId, SessionId, SessionThreadId, WorkspaceId,
+    RequestIdentity, RuntimeInputId, RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId,
+    WorkspaceId,
 };
 use tetral_runtime_core::machine_table::parse_machine_message;
+use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
+use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::session::{
     Admission, BindingFence, CleanupAnswer, CleanupReason, CleanupRequest, ConfigAnswer,
     ConfigRejection, ConfigRequest, FenceCheck, NonStartingEnd, NonStartingInput, ReadinessFailure,
@@ -20,10 +24,10 @@ use tetral_runtime_core::thread::inputs::{
 use tetral_runtime_core::thread::task::ThreadGone;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Instant, StopSignal, Stopped, now, within};
-use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tonic::{Request, Response, Status};
 
+use tetral_runtime_ports::scope_wire::content_digest;
 use tetral_runtime_ports::transport::runtime_config_message_bytes;
 
 use crate::grpc_server::{DEFECT_MESSAGE, RequestScope};
@@ -269,33 +273,33 @@ fn non_starting_input(
     request: &agent_runtime::AcceptNonStartingInputRequest,
 ) -> Option<NonStartingInput> {
     let id = RuntimeInputId(request.runtime_input_id.clone());
-    let payload = request.payload_json.clone();
+    let digest = content_digest(request.payload_json.as_bytes());
     match request.input_kind.as_str() {
         MACHINE_MESSAGE => Some(NonStartingInput::MachineMessage {
             id,
-            message: parse_machine_message(&payload).ok()?,
-            payload,
+            message: Arc::new(parse_machine_message(&request.payload_json).ok()?),
+            digest,
         }),
         DRIVE_SYNC => Some(NonStartingInput::DriveSync {
             id,
             thread: SessionThreadId(request.session_thread_id.clone()),
-            payload,
+            digest,
         }),
         _ => None,
     }
 }
 
-fn load_scope(scope: &ControlScope<'_>) -> agent_controller::RuntimeScope {
-    agent_controller::RuntimeScope {
-        workspace_id: scope.workspace_id.to_owned(),
-        session_id: scope.session_id.to_owned(),
-        session_thread_id: scope.session_thread_id.unwrap_or_default().to_owned(),
-        binding: Some(agent_controller::RuntimeBindingRef {
-            binding_id: scope.binding_id.to_owned(),
-            binding_generation: scope.binding_generation,
-            target_runtime_id: scope.target_runtime_id.to_owned(),
-            runtime_process_id: scope.runtime_process_id.to_owned(),
-        }),
+fn thread_scope(scope: &ControlScope<'_>) -> ThreadScope {
+    ThreadScope {
+        workspace: WorkspaceId(scope.workspace_id.to_owned()),
+        session: SessionId(scope.session_id.to_owned()),
+        thread: SessionThreadId(scope.session_thread_id.unwrap_or_default().to_owned()),
+        binding: Binding {
+            id: BindingId(scope.binding_id.to_owned()),
+            generation: BindingGeneration(scope.binding_generation),
+            runtime: TargetRuntimeId(scope.target_runtime_id.to_owned()),
+            process: RuntimeProcessId(scope.runtime_process_id.to_owned()),
+        },
     }
 }
 
@@ -573,16 +577,15 @@ impl AgentRuntimeService for RuntimeCommands {
             }
             Checked::Passed(key, fence) => (key, fence),
         };
-        let scope = load_scope(&message.scope());
+        let load = ThreadLoad {
+            scope: thread_scope(&message.scope()),
+            cause: LoadCause::Delivery,
+        };
         let input = accepted_input(message);
         loop {
-            let load = agent_controller::LoadContextRequest {
-                scope: Some(scope.clone()),
-                ..agent_controller::LoadContextRequest::default()
-            };
             let ready = self
                 .registry
-                .ready(key.clone(), fence.clone(), load, deadline, &signal)
+                .ready(key.clone(), fence.clone(), load.clone(), deadline, &signal)
                 .await;
             let session = match ready {
                 Ok(session) => session,
@@ -607,7 +610,7 @@ impl AgentRuntimeService for RuntimeCommands {
                 }
                 Err(ReadinessFailure::Aborted) => return Err(stopped(Stopped)),
             };
-            let thread = match session.thread(scope.clone(), &signal).await {
+            let thread = match session.thread(load.clone(), &signal).await {
                 Ok(ThreadReadiness::Ready(thread)) => thread,
                 Ok(ThreadReadiness::Failed(failure)) => {
                     let retryable = retryable_load(&failure);
