@@ -15,7 +15,9 @@ use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
 use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::session::{
     BindingFence, RegistrySettings, RetryBudgets, SessionHandle, SessionKey, SessionRegistry,
+    ThreadReadiness,
 };
+use tetral_runtime_core::thread::task::{ThreadHandle, ThreadHoldings};
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Scope, Task};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
@@ -24,8 +26,10 @@ use tetral_runtime_server::config::agent_controller_method_policies;
 use tetral_runtime_server::grpc_server::RequestScope;
 use tetral_runtime_server::handlers::RuntimeCommands;
 use tetral_runtime_testkit::fake_agent_controller::{FakeAgentController, fake_agent_controller};
+use tetral_runtime_testkit::fake_gateway::{FakeGateway, fake_gateway};
 use tetral_runtime_testkit::registry_settings;
 use tetral_runtime_testkit::runtime_harness::{FLUSH_BUDGET, Recorded, shaped};
+use tetral_runtime_testkit::stored_thread::{TurnWrites, apart_from_turn_writes};
 use tonic::{Response, Status};
 
 pub const WORKSPACE: &str = "default";
@@ -40,7 +44,9 @@ pub struct Harness {
     pub registry: SessionRegistry,
     pub commands: Arc<RuntimeCommands>,
     pub agent_controller: FakeAgentController,
+    pub gateway: FakeGateway,
     pub metrics: Metrics,
+    pub taking_turn_writes: Option<Task<()>>,
 }
 
 pub struct Call<T> {
@@ -73,12 +79,48 @@ pub fn start_as(
     runtime: &str,
     process: &str,
 ) -> Harness {
+    start_taking(
+        recorded,
+        settings,
+        (runtime, process),
+        Some(TurnWrites::HeldUnanswered),
+    )
+}
+
+pub fn start_with_every_call(recorded: &Recorded, settings: RegistrySettings) -> Harness {
+    start_taking(recorded, settings, (RUNTIME_ID, PROCESS), None)
+}
+
+pub fn start_storing_turns(recorded: &Recorded, settings: RegistrySettings) -> Harness {
+    start_taking(
+        recorded,
+        settings,
+        (RUNTIME_ID, PROCESS),
+        Some(TurnWrites::Stored),
+    )
+}
+
+fn start_taking(
+    recorded: &Recorded,
+    settings: RegistrySettings,
+    (runtime, process): (&str, &str),
+    turn_writes: Option<TurnWrites>,
+) -> Harness {
     let root = Scope::root();
     let (calls, agent_controller) = fake_agent_controller(agent_controller_method_policies());
+    let (agent_controller, taking_turn_writes) = match turn_writes {
+        Some(turn_writes) => {
+            let (apart, taking) =
+                apart_from_turn_writes(&root.spawner(), agent_controller, turn_writes);
+            (apart, Some(taking))
+        }
+        None => (agent_controller, None),
+    };
+    let (streams, gateway) = fake_gateway();
     let metrics = recorded.telemetry.metrics();
     let registry = SessionRegistry::start(
         &root.spawner(),
-        tetral_runtime_testkit::agent_controller_adapter(calls),
+        tetral_runtime_testkit::session_ports(calls, streams),
         &metrics,
         settings,
     );
@@ -92,7 +134,9 @@ pub fn start_as(
         registry,
         commands,
         agent_controller,
+        gateway,
         metrics,
+        taking_turn_writes,
     }
 }
 
@@ -458,4 +502,47 @@ pub fn config_records(recorded: &Recorded) -> Vec<Value> {
         })
         .map(shaped)
         .collect()
+}
+
+pub fn thread_scope(session: &str, thread: &str, binding: &str, generation: i64) -> ThreadScope {
+    ThreadScope {
+        workspace: WorkspaceId(WORKSPACE.to_owned()),
+        session: SessionId(session.to_owned()),
+        thread: SessionThreadId(thread.to_owned()),
+        binding: Binding {
+            id: BindingId(binding.to_owned()),
+            generation: BindingGeneration(generation),
+            runtime: TargetRuntimeId(RUNTIME_ID.to_owned()),
+            process: RuntimeProcessId(PROCESS.to_owned()),
+        },
+    }
+}
+
+pub async fn thread_state(
+    harness: &Harness,
+    session: &str,
+    thread: &str,
+) -> Option<ThreadHoldings> {
+    thread_handle(harness, session, thread)
+        .await?
+        .holdings(&harness.root.signal())
+        .await
+        .ok()
+}
+
+pub async fn thread_handle(harness: &Harness, session: &str, thread: &str) -> Option<ThreadHandle> {
+    let signal = harness.root.signal();
+    let handle = harness
+        .registry
+        .resident(key(session), &signal)
+        .await
+        .ok()??;
+    let load = ThreadLoad {
+        scope: thread_scope(session, thread, &binding(session), BINDING_GENERATION),
+        cause: LoadCause::Delivery,
+    };
+    match handle.thread(load, &signal).await.ok()? {
+        ThreadReadiness::Ready(thread) => Some(thread),
+        ThreadReadiness::Failed(_) => None,
+    }
 }

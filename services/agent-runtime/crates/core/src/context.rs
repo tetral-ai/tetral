@@ -62,8 +62,14 @@ impl Context {
         &self.entries
     }
 
-    pub fn append(&mut self, entry: Arc<ContextEntry>) {
-        self.entries.push(entry);
+    pub fn place(&mut self, entry: Arc<ContextEntry>) {
+        match self
+            .entries
+            .binary_search_by_key(&entry.sequence, |held| held.sequence)
+        {
+            Ok(held) => self.entries[held] = entry,
+            Err(position) => self.entries.insert(position, entry),
+        }
     }
 
     pub fn through(&self) -> ContextSequence {
@@ -79,24 +85,31 @@ impl Context {
     }
 
     pub fn committed_inputs(&self) -> BTreeSet<RuntimeInputId> {
-        let mut committed = BTreeSet::new();
-        for entry in &self.entries {
-            if let Some(InputKey(key)) = &entry.input {
-                if let Some((input, position)) = key.rsplit_once(':')
-                    && !position.is_empty()
-                    && position.bytes().all(|byte| byte.is_ascii_digit())
-                {
-                    committed.insert(RuntimeInputId(input.to_owned()));
-                }
-                committed.insert(RuntimeInputId(key.clone()));
-            }
-            if let Some(input) = entry
-                .notice
-                .as_ref()
-                .and_then(|key| key.0.strip_prefix(NOTICE_INPUT_PREFIX))
+        self.entries
+            .iter()
+            .flat_map(|entry| entry.committed_inputs())
+            .collect()
+    }
+}
+
+impl ContextEntry {
+    pub fn committed_inputs(&self) -> Vec<RuntimeInputId> {
+        let mut committed = Vec::new();
+        if let Some(InputKey(key)) = &self.input {
+            if let Some((input, position)) = key.rsplit_once(':')
+                && !position.is_empty()
+                && position.bytes().all(|byte| byte.is_ascii_digit())
             {
-                committed.insert(RuntimeInputId(input.to_owned()));
+                committed.push(RuntimeInputId(input.to_owned()));
             }
+            committed.push(RuntimeInputId(key.clone()));
+        }
+        if let Some(input) = self
+            .notice
+            .as_ref()
+            .and_then(|key| key.0.strip_prefix(NOTICE_INPUT_PREFIX))
+        {
+            committed.push(RuntimeInputId(input.to_owned()));
         }
         committed
     }

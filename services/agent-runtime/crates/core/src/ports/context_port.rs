@@ -7,7 +7,7 @@ use crate::context::ContextEntry;
 use crate::failures::RuntimeFailure;
 use crate::ids::{
     ContextSequence, DeliveryCallId, EventId, HandoffId, NoticeKey, PromptVersion, RecoveryId,
-    RescheduleBudget, RuntimeBindingToken, RuntimeInputId,
+    RescheduleBudget, RuntimeInputId,
 };
 use crate::prompt::FrozenPrompt;
 use crate::scope::ThreadScope;
@@ -37,7 +37,6 @@ pub struct ThreadLoad {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionFacts {
-    pub binding_token: RuntimeBindingToken,
     pub config_json: Arc<str>,
     pub machine_table_json: Arc<str>,
     pub provider_reschedule: RescheduleBudget,
@@ -57,7 +56,7 @@ pub struct InterruptIdentity {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputCommit {
-    Committed(Vec<ContextSequence>),
+    Committed(Vec<Arc<ContextEntry>>),
     BarrierStale,
     Stale,
 }

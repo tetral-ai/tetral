@@ -13,6 +13,8 @@ use tetral_runtime_kernel::{
 use tetral_runtime_ports::agent_controller_adapter::AgentControllerAdapter;
 use tetral_runtime_ports::agent_controller_calls::AgentControllerCalls;
 use tetral_runtime_ports::agent_controller_policy::EncodedBytes;
+use tetral_runtime_ports::gateway_client::ProviderStreams;
+use tetral_runtime_ports::model_adapter::GatewayModel;
 use tetral_runtime_ports::transport::runtime_command_message_bytes;
 use tokio::net::TcpListener;
 
@@ -28,14 +30,15 @@ const COMPONENT: &str = "agent-runtime";
 const STARTUP_MESSAGE: &str = "runtime startup failed";
 pub const UNKNOWN_CAUSE: &str = "unknown";
 
-pub struct ServerPorts<B, T> {
+pub struct ServerPorts<B, T, G> {
     pub calls: B,
     pub tokens: T,
+    pub gateway: G,
 }
 
-pub struct ServerLevel<B, T> {
+pub struct ServerLevel<B, T, G> {
     pub config: RuntimeConfig,
-    pub ports: ServerPorts<B, T>,
+    pub ports: ServerPorts<B, T, G>,
     pub grpc_listen: SocketAddr,
     pub http_listen: SocketAddr,
     state: (RuntimeState, RuntimeStateOwner),
@@ -70,12 +73,12 @@ impl CauseCategory {
     }
 }
 
-impl<B, T> ServerLevel<B, T> {
+impl<B, T, G> ServerLevel<B, T, G> {
     pub fn new(
         config: RuntimeConfig,
-        ports: ServerPorts<B, T>,
+        ports: ServerPorts<B, T, G>,
         metrics: &Metrics,
-    ) -> ServerLevel<B, T> {
+    ) -> ServerLevel<B, T, G> {
         ServerLevel {
             grpc_listen: config.grpc_listen,
             http_listen: config.http_listen,
@@ -90,7 +93,7 @@ impl<B, T> ServerLevel<B, T> {
     }
 }
 
-pub async fn start_server<B, T, L>(
+pub async fn start_server<B, T, G, L>(
     scope: Scope,
     mut start: ProcessStart,
     parsed: Result<RuntimeConfig, ConfigError>,
@@ -99,7 +102,8 @@ pub async fn start_server<B, T, L>(
 where
     B: AgentControllerCalls,
     T: TokenPort + Send + Sync + 'static,
-    L: FnOnce(RuntimeConfig, &Metrics) -> Result<ServerLevel<B, T>, StartFailure>,
+    G: ProviderStreams,
+    L: FnOnce(RuntimeConfig, &Metrics) -> Result<ServerLevel<B, T, G>, StartFailure>,
 {
     let config = match parsed {
         Ok(config) => config,
@@ -112,14 +116,15 @@ where
     }
 }
 
-async fn run_server<B, T>(
+async fn run_server<B, T, G>(
     scope: Scope,
     mut start: ProcessStart,
-    level: ServerLevel<B, T>,
+    level: ServerLevel<B, T, G>,
 ) -> Result<(), CommandFailure>
 where
     B: AgentControllerCalls,
     T: TokenPort + Send + Sync + 'static,
+    G: ProviderStreams,
 {
     let ServerLevel {
         config,
@@ -160,13 +165,19 @@ where
         bindings_per_check: BINDINGS_PER_CHECK,
         thread_sweep_interval: config.thread_sweep_interval,
         thread_idle: config.thread_idle,
+        provider_stream_limit: config.provider_stream_timeout,
     };
+    let model = GatewayModel::new(ports.calls.clone(), ports.gateway);
     let agent_controller = AgentControllerAdapter::new(
         ports.calls,
         EncodedBytes(runtime_command_message_bytes() as u64),
     );
-    let registry =
-        SessionRegistry::start(&root, agent_controller.clone(), &start.metrics, settings);
+    let registry = SessionRegistry::start(
+        &root,
+        (agent_controller.clone(), model),
+        &start.metrics,
+        settings,
+    );
     let handlers =
         RuntimeCommands::new(registry.clone(), config.runtime_id.clone(), process.clone());
     let grpc = runtime_grpc(

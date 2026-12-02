@@ -6,7 +6,9 @@ use tetral_runtime_grpc::tetral::provider_gateway::v1::provider_gateway_service_
     ProviderGatewayService, ProviderGatewayServiceServer,
 };
 use tetral_runtime_kernel::{Scope, race};
-use tetral_runtime_ports::gateway_client::{GatewayClientError, GrpcGatewayClient};
+use tetral_runtime_ports::gateway_client::{
+    EncodedProviderRequest, GatewayClientError, GrpcGatewayClient, ProviderEvents, ProviderStreams,
+};
 use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::{gateway_message_bounds, internal_channel};
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
@@ -103,7 +105,8 @@ async fn ended(
     client: &GrpcGatewayClient<RoleTokens>,
     request: gateway::ProviderRequest,
 ) -> Result<usize, GatewayClientError> {
-    let mut events = client.stream_provider_request(request).await?;
+    let encoded = EncodedProviderRequest::of(&request)?;
+    let mut events = client.stream_provider_request(encoded).await?;
     let mut count = 0;
     while let Some(event) = events.next().await {
         event?;

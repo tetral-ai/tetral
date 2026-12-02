@@ -475,7 +475,18 @@ changes provider-context eligibility while retaining the original audit events.
   An interrupt received while the request is open carries only its admitted
   source envelope. The service derives and terminalizes the locked unfinished-Tool
   census in the nested input transaction. The response carries only the
-  operation-specific interrupt Tool outcomes needed by the caller.
+  operation-specific interrupt Tool outcomes needed by the caller, and the
+  stored entry that says the reply was cut (`cut_reply_entry`) when that end
+  appended one; the caller reads the rest of the interrupt's receipt with a
+  `CommitInputs` under the same interrupt identity, which answers the stored
+  receipt.
+  `WriteEvent`, `WriteRequestEnd` and `FinishIdle` of a thread whose interrupt
+  is accepted and not committed answer `refused_by_interrupt`, with nothing
+  written, in place of a status: the caller stops writing and closes its run
+  with that interrupt. A `CommitInputs` that commits context answers the
+  entries it stored (`committed_entries`), on the commit, on its repeat and
+  in a paged receipt, read from the context rows in the answering transaction
+  and stored nowhere a second time.
   The reschedule leg increments the thread row's attempt counter and writes rescheduled
   status only when the ceiling admits. Private `LoadContext` direct facts pair
   that accepted attempt with the effective deadline from the request-end receipt

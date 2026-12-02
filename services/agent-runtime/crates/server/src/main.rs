@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use tetral_observability::{Cause, Metrics};
 use tetral_runtime_kernel::{ProcessIdentity, run_process};
 use tetral_runtime_ports::agent_controller_calls::GrpcAgentControllerCalls;
+use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
 use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::internal_channel;
 use tetral_runtime_server::SERVICE;
@@ -34,7 +35,8 @@ fn main() -> ExitCode {
     )
 }
 
-type ProductionLevel = ServerLevel<GrpcAgentControllerCalls<RoleTokens>, RoleTokens>;
+type ProductionLevel =
+    ServerLevel<GrpcAgentControllerCalls<RoleTokens>, RoleTokens, GrpcGatewayClient<RoleTokens>>;
 
 fn production_level(
     config: RuntimeConfig,
@@ -58,9 +60,16 @@ fn production_level(
         config.agent_controller_policies.clone(),
         tokens.clone(),
     );
+    let gateway = internal_channel(&config.gateway_address)
+        .map(|channel| GrpcGatewayClient::new(channel, tokens.clone()))
+        .map_err(|error| dependency(Cause::of(&error)))?;
     Ok(ServerLevel::new(
         config,
-        ServerPorts { calls, tokens },
+        ServerPorts {
+            calls,
+            tokens,
+            gateway,
+        },
         metrics,
     ))
 }

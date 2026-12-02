@@ -65,6 +65,11 @@ pub fn fake_agent_controller(
     )
 }
 
+pub fn held_calls() -> (mpsc::UnboundedSender<HeldCall>, FakeAgentController) {
+    let (sender, receiver) = mpsc::unbounded_channel();
+    (sender, FakeAgentController { calls: receiver })
+}
+
 impl FakeAgentController {
     pub async fn next(&mut self) -> HeldCall {
         self.calls

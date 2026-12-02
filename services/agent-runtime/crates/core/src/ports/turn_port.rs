@@ -92,6 +92,7 @@ pub enum RequestErrorKind {
     Provider,
     GatewayStream,
     GatewayProtocol,
+    RuntimePersistence,
     RuntimeLost,
 }
 
@@ -157,11 +158,16 @@ pub struct IdleWritten {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TerminationCause {
+    Provider { code: Arc<str>, message: Arc<str> },
+    InvalidSequence,
+    InputCommitExhausted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Termination {
     pub write: WriteId,
-    pub error_type: ErrorType,
-    pub code: Arc<str>,
-    pub message: Arc<str>,
+    pub cause: TerminationCause,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,7 +1,9 @@
 pub mod fake_agent_controller;
+pub mod fake_gateway;
 pub mod held_server;
 pub mod role_keys;
 pub mod runtime_harness;
+pub mod stored_thread;
 pub mod vectors;
 
 use std::future::Future;
@@ -12,6 +14,8 @@ use tetral_runtime_core::session::{BINDINGS_PER_CHECK, RegistrySettings, Session
 use tetral_runtime_ports::agent_controller_adapter::AgentControllerAdapter;
 use tetral_runtime_ports::agent_controller_calls::AgentControllerCalls;
 use tetral_runtime_ports::agent_controller_policy::EncodedBytes;
+use tetral_runtime_ports::gateway_client::ProviderStreams;
+use tetral_runtime_ports::model_adapter::GatewayModel;
 use tetral_runtime_ports::transport::runtime_command_message_bytes;
 
 use tetral_observability as _;
@@ -61,9 +65,20 @@ pub fn registry_settings() -> RegistrySettings {
         bindings_per_check: BINDINGS_PER_CHECK,
         thread_sweep_interval: Duration::from_millis(60_000),
         thread_idle: Duration::from_millis(1_800_000),
+        provider_stream_limit: Duration::from_millis(1_800_000),
     }
 }
 
 pub fn agent_controller_adapter<B: AgentControllerCalls>(calls: B) -> AgentControllerAdapter<B> {
     AgentControllerAdapter::new(calls, EncodedBytes(runtime_command_message_bytes() as u64))
+}
+
+pub fn session_ports<B: AgentControllerCalls, G: ProviderStreams>(
+    calls: B,
+    gateway: G,
+) -> (AgentControllerAdapter<B>, GatewayModel<B, G>) {
+    (
+        agent_controller_adapter(calls.clone()),
+        GatewayModel::new(calls, gateway),
+    )
 }

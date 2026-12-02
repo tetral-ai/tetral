@@ -531,12 +531,14 @@ pub mod runtime_interrupt_tool_result {
         Cancelled(super::RuntimeInterruptToolCancelled),
     }
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CommitInputsContextApplication {
     #[prost(int64, repeated, tag="1")]
     pub assigned_context_sequences: ::prost::alloc::vec::Vec<i64>,
     #[prost(string, repeated, tag="2")]
     pub pending_attachment_json: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(message, repeated, tag="3")]
+    pub committed_entries: ::prost::alloc::vec::Vec<LoadedEntry>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CommitInputsInterruptApplication {
@@ -940,7 +942,7 @@ pub struct RuntimeToolDeclaration {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WriteEventResponse {
-    #[prost(oneof="write_event_response::Outcome", tags="1, 2, 3")]
+    #[prost(oneof="write_event_response::Outcome", tags="1, 2, 3, 4")]
     pub outcome: ::core::option::Option<write_event_response::Outcome>,
 }
 /// Nested message and enum types in `WriteEventResponse`.
@@ -953,7 +955,12 @@ pub mod write_event_response {
         Duplicate(super::WriteEventDuplicate),
         #[prost(message, tag="3")]
         Stale(super::WriteEventStale),
+        #[prost(message, tag="4")]
+        RefusedByInterrupt(super::WriteRefusedByInterrupt),
     }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WriteRefusedByInterrupt {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WriteEventCommitted {
@@ -1060,7 +1067,7 @@ pub struct RequestEndInterruptSettlement {
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct WriteRequestEndResponse {
-    #[prost(oneof="write_request_end_response::Outcome", tags="1, 2, 3")]
+    #[prost(oneof="write_request_end_response::Outcome", tags="1, 2, 3, 4")]
     pub outcome: ::core::option::Option<write_request_end_response::Outcome>,
 }
 /// Nested message and enum types in `WriteRequestEndResponse`.
@@ -1073,6 +1080,8 @@ pub mod write_request_end_response {
         Duplicate(super::WriteRequestEndDuplicate),
         #[prost(message, tag="3")]
         Stale(super::WriteRequestEndStale),
+        #[prost(message, tag="4")]
+        RefusedByInterrupt(super::WriteRefusedByInterrupt),
     }
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1081,6 +1090,8 @@ pub struct WriteRequestEndCommitted {
     pub request_end_event_id: ::prost::alloc::string::String,
     #[prost(message, repeated, tag="5")]
     pub interrupt_tool_results: ::prost::alloc::vec::Vec<RuntimeInterruptToolResult>,
+    #[prost(message, optional, tag="7")]
+    pub cut_reply_entry: ::core::option::Option<LoadedEntry>,
     #[prost(oneof="write_request_end_committed::Disposition", tags="2, 3, 4")]
     pub disposition: ::core::option::Option<write_request_end_committed::Disposition>,
 }
@@ -1102,6 +1113,8 @@ pub struct WriteRequestEndDuplicate {
     pub request_end_event_id: ::prost::alloc::string::String,
     #[prost(message, repeated, tag="5")]
     pub interrupt_tool_results: ::prost::alloc::vec::Vec<RuntimeInterruptToolResult>,
+    #[prost(message, optional, tag="7")]
+    pub cut_reply_entry: ::core::option::Option<LoadedEntry>,
     #[prost(oneof="write_request_end_duplicate::Disposition", tags="2, 3, 4")]
     pub disposition: ::core::option::Option<write_request_end_duplicate::Disposition>,
 }
@@ -1159,7 +1172,7 @@ pub struct FinishIdleRequest {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct FinishIdleResponse {
-    #[prost(oneof="finish_idle_response::Outcome", tags="1, 2, 3")]
+    #[prost(oneof="finish_idle_response::Outcome", tags="1, 2, 3, 4")]
     pub outcome: ::core::option::Option<finish_idle_response::Outcome>,
 }
 /// Nested message and enum types in `FinishIdleResponse`.
@@ -1172,6 +1185,8 @@ pub mod finish_idle_response {
         Duplicate(super::FinishIdleDuplicate),
         #[prost(message, tag="3")]
         Stale(super::FinishIdleStale),
+        #[prost(message, tag="4")]
+        RefusedByInterrupt(super::WriteRefusedByInterrupt),
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

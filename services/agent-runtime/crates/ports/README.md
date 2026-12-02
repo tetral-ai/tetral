@@ -25,10 +25,40 @@ compaction, the inputs that fit a delivery, and a 32-byte digest in place of a
 notice's payload. A row that would not fit a delivery is held back with every
 row after it (`command_measure.rs`).
 
-A request end is read against what was asked: a retry must be answered
-`rescheduled` with an RFC 3339 deadline, and every other end `ordinary`. An
-answer without its event ID, with a sequence outside 1 to 2^53 - 1, or with an
-interrupt tool result that is not well formed, is a `schema_mismatch`.
+A request end is read against what was asked: a retry is answered
+`rescheduled` with an RFC 3339 deadline, or `ordinary` when the retry was not
+given, and every other end `ordinary`. An answer without its event ID, with a
+sequence outside 1 to 2^53 - 1, or with an interrupt tool result that is not
+well formed, is a `schema_mismatch`. An event, a request end or an idle that
+the thread's interrupt refuses is answered `BarrierStale`. A committed input
+carries the entries it stored, which must be as many as its sequences and in
+their order. A request end that settles an interrupt carries the entry that
+says the reply was cut, and the adapter then reads that interrupt's receipt
+under the same identity.
+
+A termination is sent in one of the three forms that Agent Controller admits:
+a provider failure with its code and message, `runtime_invalid_sequence` and
+`runtime_persistence_exhausted`.
+
+## Gateway
+
+`ProviderStreams` is the one seam to `ProviderGatewayService`:
+`stream_provider_request` of one `EncodedProviderRequest`, answered by a
+stream of events. `GrpcGatewayClient` implements it over a codec that sends
+the request's bytes as they are, and the testkit's fake implements it in
+memory. `EncodedProviderRequest::of` is the only way to make one: it encodes
+the request once and refuses one above the Gateway's send bound
+(`maxProviderRequestMessageBytes` of the content limits), so a request above
+the bound reaches no Gateway.
+
+`GatewayModel` implements `ModelPort` over the two seams. For each request it
+asks `RefreshRuntimeBindingToken` for the thread's binding, builds the
+`ProviderRequest` from the frozen prompt and the history, and streams it.
+Each frame must carry the sequence after the one before it. A provider error
+becomes a `ModelFailure` of the provider, retryable when the Gateway says
+`retryable` and not `fatal`; an unreachable Gateway is retryable; a refusal
+of the Gateway, a frame out of order and an event that this Runtime does not
+read are final.
 
 ## Deadlines of Agent Controller calls
 

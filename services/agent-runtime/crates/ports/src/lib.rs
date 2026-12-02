@@ -8,6 +8,7 @@ pub mod command_measure;
 mod context_adapter;
 pub mod gateway_client;
 pub mod load_assembly;
+pub mod model_adapter;
 mod process_adapter;
 pub mod scope_wire;
 pub mod thread_load;

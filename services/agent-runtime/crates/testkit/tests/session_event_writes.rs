@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use prost::Message;
 
-use tetral_runtime_core::context::{ContextEntry, EntryKind};
+use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind};
 use tetral_runtime_core::failures::{RuntimeFailure, TurnWriteError, WriterErrorCode};
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{
@@ -15,8 +15,9 @@ use tetral_runtime_core::ports::context_port::{
     InputCommit, InterruptCommit, InterruptIdentity, InterruptReceipt,
 };
 use tetral_runtime_core::ports::turn_port::{
-    BlockWrite, BlockWritten, CompletedBlock, ErrorType, RequestEnd, RequestErrorKind,
-    RequestOutcome, Termination, TurnError, TurnStop, Usage, WriteAnswer,
+    BlockWrite, BlockWritten, CompletedBlock, ErrorType, RequestEnd, RequestEnded,
+    RequestErrorKind, RequestOutcome, Termination, TerminationCause, TurnError, TurnStop, Usage,
+    WriteAnswer,
 };
 use tetral_runtime_core::ports::{ContextPort, TurnPort};
 use tetral_runtime_core::scope::{Binding, ThreadScope};
@@ -402,13 +403,42 @@ fn inputs_committed(
     ))
 }
 
-fn context_application(sequences: Vec<i64>) -> Option<commit_inputs_committed::Application> {
+fn stored_entry(sequence: i64) -> agent_controller::LoadedEntry {
+    agent_controller::LoadedEntry {
+        sequence,
+        kind: "user".to_owned(),
+        input_key: Some(format!("rin_01:{sequence}")),
+        parts_json: vec![r#"{"type":"text","text":"hello"}"#.to_owned()],
+        ..Default::default()
+    }
+}
+
+fn entry(sequence: i64) -> Arc<ContextEntry> {
+    Arc::new(ContextEntry {
+        sequence: ContextSequence(sequence),
+        kind: EntryKind::User,
+        input: Some(InputKey(format!("rin_01:{sequence}"))),
+        notice: None,
+        request: None,
+        parts: vec![ContextPart::Text("hello".into())],
+    })
+}
+
+fn context_application_of(
+    sequences: Vec<i64>,
+    entries: Vec<i64>,
+) -> Option<commit_inputs_committed::Application> {
     Some(commit_inputs_committed::Application::Context(
         agent_controller::CommitInputsContextApplication {
             assigned_context_sequences: sequences,
+            committed_entries: entries.into_iter().map(stored_entry).collect(),
             ..Default::default()
         },
     ))
+}
+
+fn context_application(sequences: Vec<i64>) -> Option<commit_inputs_committed::Application> {
+    context_application_of(sequences.clone(), sequences)
 }
 
 fn interrupt_application(
@@ -526,6 +556,22 @@ fn a_commit_names_its_input_and_only_an_interrupt_names_its_call_and_each_answer
                 vec![Ok(inputs_committed(context_application(vec![0])))],
             )
             .await,
+            commit_answered(
+                Commit::Input,
+                vec![Ok(inputs_committed(context_application_of(
+                    vec![3, 4],
+                    vec![3],
+                )))],
+            )
+            .await,
+            commit_answered(
+                Commit::Input,
+                vec![Ok(inputs_committed(context_application_of(
+                    vec![3, 4],
+                    vec![4, 3],
+                )))],
+            )
+            .await,
             commit_answered(Commit::Input, vec![Ok(inputs_committed(None))]).await,
             commit_answered(
                 Commit::Input,
@@ -582,8 +628,8 @@ fn a_commit_names_its_input_and_only_an_interrupt_names_its_call_and_each_answer
                 (Ok(Committed::Input(InputCommit::Stale)), vec![input()]),
                 (
                     Ok(Committed::Input(InputCommit::Committed(vec![
-                        ContextSequence(3),
-                        ContextSequence(4)
+                        entry(3),
+                        entry(4)
                     ]))),
                     vec![input()]
                 ),
@@ -591,6 +637,8 @@ fn a_commit_names_its_input_and_only_an_interrupt_names_its_call_and_each_answer
                     Ok(Committed::Input(InputCommit::Committed(vec![]))),
                     vec![input()]
                 ),
+                (malformed(), vec![input()]),
+                (malformed(), vec![input()]),
                 (malformed(), vec![input()]),
                 (malformed(), vec![input()]),
                 (malformed(), vec![input()]),
@@ -874,9 +922,7 @@ fn interrupted_end() -> RequestEnd {
 fn termination() -> Termination {
     Termination {
         write: WriteId(WRITE_ID.to_owned()),
-        error_type: ErrorType::Unknown,
-        code: "runtime_defect".into(),
-        message: "internal error".into(),
+        cause: TerminationCause::InvalidSequence,
     }
 }
 
@@ -977,6 +1023,7 @@ fn request_end(
             request_end_event_id: event_id.to_owned(),
             disposition,
             interrupt_tool_results,
+            cut_reply_entry: None,
         })
     } else {
         write_request_end_response::Outcome::Duplicate(agent_controller::WriteRequestEndDuplicate {
@@ -993,6 +1040,7 @@ fn request_end(
                 }
             }),
             interrupt_tool_results,
+            cut_reply_entry: None,
         })
     };
     agent_controller::WriteRequestEndResponse {
@@ -1061,7 +1109,7 @@ async fn request_end_answer(
 const PAST: &str = "2026-11-28T12:00:01Z";
 
 #[test]
-fn a_request_end_answer_without_its_event_id_or_the_disposition_its_request_needs_ends_the_write_with_schema_mismatch()
+fn a_request_end_answer_without_its_event_id_or_the_disposition_its_request_admits_ends_the_write_with_schema_mismatch_and_a_retry_answered_as_an_end_is_a_retry_denied()
  {
     run(TestClock::Paused, async {
         let mut seen = Vec::new();
@@ -1114,7 +1162,7 @@ fn a_request_end_answer_without_its_event_id_or_the_disposition_its_request_need
                 )
                 .await,
                 answer(failed_end(), "evt-end", ordinary(None), vec![]).await,
-                answer(interrupted_end(), "evt-end", ordinary(Some(7)), vec![]).await,
+                answer(retrying_end(), "evt-end", ordinary(Some(7)), vec![]).await,
                 answer(
                     retrying_end(),
                     "evt-end",
@@ -1141,7 +1189,7 @@ fn a_request_end_answer_without_its_event_id_or_the_disposition_its_request_need
                 schema(),
                 schema(),
                 schema(),
-                schema(),
+                ended(None, false),
                 schema(),
                 schema(),
                 schema(),
@@ -1279,10 +1327,22 @@ fn a_reschedule_deadline_is_read_as_an_rfc_3339_time_and_an_interrupt_tool_error
 fn a_request_end_states_its_outcome_as_the_stored_request_reads_it() {
     run(TestClock::Paused, async {
         let mut sent = Vec::new();
+        let failed_for_good = RequestEnd {
+            outcome: RequestOutcome::Failed {
+                error: RequestErrorKind::GatewayProtocol,
+                turn_error: TurnError {
+                    error_type: ErrorType::Unknown,
+                    message: "internal error".into(),
+                    stop: TurnStop::EndTurn,
+                },
+            },
+            ..completed_end()
+        };
         for end in [
             completed_end(),
             retrying_end(),
             failed_end(),
+            failed_for_good,
             interrupted_end(),
         ] {
             let (writer, mut agent_controller) = adapter();
@@ -1341,8 +1401,22 @@ fn a_request_end_states_its_outcome_as_the_stored_request_reads_it() {
                     Some((
                         text("model_request_failed_error"),
                         text("the model request failed"),
-                        text("terminal"),
+                        text("exhausted"),
                         text("retries_exhausted"),
+                    )),
+                    None
+                ),
+                (
+                    true,
+                    text("gateway_protocol_error"),
+                    text(""),
+                    false,
+                    None,
+                    Some((
+                        text("unknown_error"),
+                        text("internal error"),
+                        text("terminal"),
+                        text("end_turn"),
                     )),
                     None
                 ),
@@ -1775,6 +1849,223 @@ fn an_interrupt_commit_answered_by_its_receipt_is_joined_and_applied_once_and_a_
                     ),
                 ]
             )
+        );
+    });
+}
+
+#[test]
+fn a_write_that_the_threads_interrupt_refuses_is_answered_so_for_an_event_a_request_end_and_an_idle()
+ {
+    run(TestClock::Paused, async {
+        let refused = agent_controller::WriteRefusedByInterrupt::default;
+        let block = answered(
+            |writer, owner| async move { writer.write_block(&owner, &scope(), text_block()).await },
+            agent_controller::WriteEventResponse {
+                outcome: Some(write_event_response::Outcome::RefusedByInterrupt(refused())),
+            },
+        )
+        .await;
+        let end =
+            answered(
+                |writer, owner| async move {
+                    writer.end_request(&owner, &scope(), completed_end()).await
+                },
+                agent_controller::WriteRequestEndResponse {
+                    outcome: Some(write_request_end_response::Outcome::RefusedByInterrupt(
+                        refused(),
+                    )),
+                },
+            )
+            .await;
+        let idle = answered(
+            |writer, owner| async move {
+                writer
+                    .finish_idle(
+                        &owner,
+                        &scope(),
+                        &RunId("evt-run".to_owned()),
+                        TurnStop::EndTurn,
+                    )
+                    .await
+            },
+            agent_controller::FinishIdleResponse {
+                outcome: Some(finish_idle_response::Outcome::RefusedByInterrupt(refused())),
+            },
+        )
+        .await;
+        assert_eq!(
+            (block, end, idle),
+            (
+                Ok(WriteAnswer::BarrierStale),
+                Ok(WriteAnswer::BarrierStale),
+                Ok(WriteAnswer::BarrierStale)
+            )
+        );
+    });
+}
+
+async fn interrupted_end_answered(
+    receipt: Result<agent_controller::CommitInputsResponse, GrpcCode>,
+) -> (
+    Result<WriteAnswer<RequestEnded>, TurnWriteError>,
+    agent_controller::CommitInputsRequest,
+) {
+    let (writer, mut agent_controller) = adapter();
+    let thread = Scope::root();
+    let owner = thread.spawner();
+    let asking = thread.spawn(async move {
+        writer
+            .end_request(&owner, &scope(), interrupted_end())
+            .await
+    });
+    let cut = agent_controller::LoadedEntry {
+        sequence: 8,
+        kind: "runtime_notification".to_owned(),
+        input_key: Some("reply_cut:mreq_01".to_owned()),
+        parts_json: vec![r#"{"type":"text","text":"cut"}"#.to_owned()],
+        ..Default::default()
+    };
+    let _ = agent_controller
+        .next()
+        .await
+        .answer(&agent_controller::WriteRequestEndResponse {
+            outcome: Some(write_request_end_response::Outcome::Committed(
+                agent_controller::WriteRequestEndCommitted {
+                    request_end_event_id: "evt-end".to_owned(),
+                    disposition: ordinary(Some(7)),
+                    interrupt_tool_results: vec![],
+                    cut_reply_entry: Some(cut),
+                },
+            )),
+        });
+    let held = agent_controller.next().await;
+    let asked = held.request::<agent_controller::CommitInputsRequest>();
+    let _ = match receipt {
+        Ok(response) => held.answer(&response),
+        Err(code) => held.fail(code),
+    };
+    let end = asking.join().await.expect("the asking task ends");
+    thread.close().await;
+    (end, asked)
+}
+
+#[test]
+fn a_request_end_that_settles_an_interrupt_carries_the_entry_that_says_the_reply_was_cut_and_the_interrupts_receipt_read_under_its_identity()
+ {
+    run(TestClock::Paused, async {
+        let receipt = inputs_answer(commit_inputs_response::Outcome::Committed(receipt_of(&[
+            "rin_b",
+        ])));
+        let seen = vec![
+            interrupted_end_answered(Ok(receipt)).await,
+            interrupted_end_answered(Ok(stale())).await,
+            interrupted_end_answered(Ok(barrier_stale())).await,
+            interrupted_end_answered(Err(GrpcCode::InvalidArgument)).await,
+        ];
+        let asked = agent_controller::CommitInputsRequest {
+            scope: Some(wire_scope(&scope())),
+            runtime_input_id: "rin_interrupt".to_owned(),
+            interrupt_ref: Some(agent_controller::InterruptRef {
+                call_id: "call-1".to_owned(),
+            }),
+            ..Default::default()
+        };
+        let ended = RequestEnded {
+            event: EventId("evt-end".to_owned()),
+            sealed: Some(ContextSequence(7)),
+            retry_in: None,
+            cut_notice: Some(Arc::new(ContextEntry {
+                sequence: ContextSequence(8),
+                kind: EntryKind::Notification,
+                input: Some(InputKey("reply_cut:mreq_01".to_owned())),
+                notice: None,
+                request: None,
+                parts: vec![ContextPart::Text("cut".into())],
+            })),
+            interrupt: Some(InterruptReceipt {
+                cancelled: vec![RuntimeInputId("rin_b".to_owned())],
+                committed: vec![Arc::new(ContextEntry {
+                    sequence: ContextSequence(7),
+                    kind: EntryKind::User,
+                    input: Some(InputKey("rin_taken:0".to_owned())),
+                    notice: None,
+                    request: None,
+                    parts: vec![],
+                })],
+            }),
+        };
+        assert_eq!(
+            seen,
+            vec![
+                (Ok(WriteAnswer::Committed(ended)), asked.clone()),
+                (Ok(WriteAnswer::Stale), asked.clone()),
+                (
+                    Err(error(WriterErrorCode::SchemaMismatch, false)),
+                    asked.clone()
+                ),
+                (Err(error(WriterErrorCode::Unknown, false)), asked),
+            ]
+        );
+    });
+}
+
+#[test]
+fn a_termination_states_its_cause_in_the_form_that_agent_controller_admits() {
+    run(TestClock::Paused, async {
+        let mut sent = Vec::new();
+        for cause in [
+            TerminationCause::Provider {
+                code: "provider_request_invalid".into(),
+                message: "the provider refused the request".into(),
+            },
+            TerminationCause::InvalidSequence,
+            TerminationCause::InputCommitExhausted,
+        ] {
+            let (writer, mut agent_controller) = adapter();
+            let thread = Scope::root();
+            let owner = thread.spawner();
+            let termination = Termination {
+                write: WriteId(WRITE_ID.to_owned()),
+                cause,
+            };
+            let _asking =
+                thread.spawn(async move { writer.terminate(&owner, &scope(), termination).await });
+            let held = agent_controller.next().await;
+            let request = held.request::<agent_controller::CommitRuntimeTerminationRequest>();
+            let _ = held.fail(GrpcCode::InvalidArgument);
+            thread.close().await;
+            sent.push(request.failure.map(|failure| {
+                (
+                    failure.r#type,
+                    failure.code,
+                    failure.message,
+                    failure.reason,
+                )
+            }));
+        }
+        let text = str::to_owned;
+        assert_eq!(
+            sent,
+            vec![
+                Some((
+                    text("provider"),
+                    text("provider_request_invalid"),
+                    text("the provider refused the request"),
+                    text("")
+                )),
+                Some((
+                    text("runtime"),
+                    text("runtime_invalid_sequence"),
+                    text("internal error"),
+                    text("runtime_contract_validation")
+                )),
+                Some((
+                    text("runtime"),
+                    text("runtime_persistence_exhausted"),
+                    text("internal error"),
+                    text("runtime_input_commit_exhausted")
+                )),
+            ]
         );
     });
 }

@@ -6,13 +6,19 @@ use tetral_observability::{Telemetry, TelemetryOptions};
 use tetral_runtime_kernel::{Instant, now, within};
 
 use super::*;
+use crate::ids::RunId;
 use crate::ids::{HandoffId, SessionThreadId, TargetRuntimeId};
 use crate::ports::context_port::{
     InputCommit, InterruptCommit, InterruptIdentity, LoadCause, NoticeAppend, NoticeCommit,
     PromptStore, PromptWrite,
 };
+use crate::ports::model_port::{ModelEvent, ModelFailure, ModelRequest, ModelStream};
 use crate::ports::process_port::{
     BindingRelease, ProcessPhase, ProcessRegistration, ProcessReport,
+};
+use crate::ports::turn_port::{
+    BlockWrite, BlockWritten, IdleWritten, RequestEnd, RequestEnded, RequestStart, RequestStarted,
+    RunStart, RunStarted, Terminated, Termination, TurnStop, WriteResult,
 };
 use crate::prompt::FrozenPrompt;
 use crate::scope::{Binding, ThreadScope};
@@ -83,6 +89,79 @@ impl ContextPort for CannedAgentController {
         _scope: &ThreadScope,
         _notice: NoticeAppend,
     ) -> Result<NoticeCommit, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+}
+
+impl TurnPort for CannedAgentController {
+    async fn start_run(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _start: RunStart,
+    ) -> WriteResult<RunStarted> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn start_request(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _start: RequestStart,
+    ) -> WriteResult<RequestStarted> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn write_block(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _write: BlockWrite,
+    ) -> WriteResult<BlockWritten> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn end_request(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _end: RequestEnd,
+    ) -> WriteResult<RequestEnded> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn finish_idle(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _run: &RunId,
+        _stop: TurnStop,
+    ) -> WriteResult<IdleWritten> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn terminate(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _termination: Termination,
+    ) -> WriteResult<Terminated> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+}
+
+struct NoModelStream;
+
+impl ModelStream for NoModelStream {
+    async fn next(&mut self) -> Option<Result<ModelEvent, ModelFailure>> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+}
+
+impl ModelPort for CannedAgentController {
+    type Stream = NoModelStream;
+
+    async fn request(&self, _request: ModelRequest<'_>) -> Result<NoModelStream, ModelFailure> {
         panic!("{ONLY_THE_COLD_LOAD}")
     }
 }
@@ -187,7 +266,7 @@ struct Held {
 
 struct Harness {
     root: Scope,
-    registry: Registry<CannedAgentController>,
+    registry: Registry<CannedAgentController, CannedAgentController>,
     inbox: QueueReceiver<RegistryMessage>,
     held: Vec<RegistryMessage>,
     signal: StopSignal,
@@ -258,7 +337,6 @@ impl Harness {
         let (messages, inbox) = bounded_queue(DEFAULT_QUEUE_BOUND);
         let calls = CannedAgentController {
             facts: SessionFacts {
-                binding_token: RuntimeBindingToken("token".to_owned()),
                 config_json: config_text(2).into(),
                 machine_table_json: "[]".into(),
                 provider_reschedule: RescheduleBudget(3),
@@ -270,10 +348,11 @@ impl Harness {
             bindings_per_check: BINDINGS_PER_CHECK,
             thread_sweep_interval: Duration::from_millis(60_000),
             thread_idle: Duration::from_millis(1_800_000),
+            provider_stream_limit: Duration::from_millis(1_800_000),
         };
         let registry = Registry::new(
             &root.spawner(),
-            calls,
+            (calls.clone(), calls),
             &telemetry.metrics(),
             messages,
             settings,
@@ -1199,7 +1278,6 @@ fn a_no_residency_answer_ends_the_memo_and_the_fence_of_its_residency_before_its
                     provider_reschedule: RescheduleBudget(3),
                     compaction_reschedule: RescheduleBudget(2),
                 },
-                binding_token: RuntimeBindingToken("token".to_owned()),
             };
             answer(&reply, context, &h.signal).await;
             let SessionCommand::Apply { reply, .. } = received(&mut session_task, &h.signal).await

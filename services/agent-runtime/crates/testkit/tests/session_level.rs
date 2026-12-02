@@ -34,6 +34,7 @@ mod runtime_commands;
 use runtime_commands::*;
 
 const REGISTRY_TASKS: usize = 2;
+const HARNESS_TASKS: usize = 1;
 const TASKS_OF_A_RESIDENT_SESSION: usize = 2;
 const S_BUDGETS: RetryBudgets = RetryBudgets {
     provider_reschedule: RescheduleBudget(5),
@@ -200,9 +201,9 @@ fn a_cleanup_drops_its_session_and_no_other_and_its_fence_and_memo_answer_no_mor
             ),
             (
                 "runtime_active_sessions 3".to_owned(),
-                REGISTRY_TASKS + 3 * TASKS_OF_A_RESIDENT_SESSION,
+                REGISTRY_TASKS + HARNESS_TASKS + 3 * TASKS_OF_A_RESIDENT_SESSION,
                 "runtime_active_sessions 2".to_owned(),
-                REGISTRY_TASKS + 2 * TASKS_OF_A_RESIDENT_SESSION,
+                REGISTRY_TASKS + HARNESS_TASKS + 2 * TASKS_OF_A_RESIDENT_SESSION,
                 (
                     Err(SessionGone),
                     Ok(resident_values(&t_next, &t_machines, T_BUDGETS))

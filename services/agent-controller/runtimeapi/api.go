@@ -127,6 +127,9 @@ func (s Server) WriteEvent(ctx context.Context, request *agentcontrollerv1.Write
 		return nil, err
 	}
 	response, err := store.WriteEvent(ctx, request)
+	if runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
+		return &agentcontrollerv1.WriteEventResponse{Outcome: &agentcontrollerv1.WriteEventResponse_RefusedByInterrupt{RefusedByInterrupt: &agentcontrollerv1.WriteRefusedByInterrupt{}}}, nil
+	}
 	if runtimecontrol.IsScopeSupersededError(err) {
 		return &agentcontrollerv1.WriteEventResponse{Outcome: &agentcontrollerv1.WriteEventResponse_Stale{Stale: &agentcontrollerv1.WriteEventStale{}}}, nil
 	}
@@ -147,6 +150,9 @@ func (s Server) WriteRequestEnd(ctx context.Context, request *agentcontrollerv1.
 		return nil, err
 	}
 	response, err := store.WriteRequestEnd(ctx, request)
+	if runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
+		return &agentcontrollerv1.WriteRequestEndResponse{Outcome: &agentcontrollerv1.WriteRequestEndResponse_RefusedByInterrupt{RefusedByInterrupt: &agentcontrollerv1.WriteRefusedByInterrupt{}}}, nil
+	}
 	if runtimecontrol.IsScopeSupersededError(err) {
 		return &agentcontrollerv1.WriteRequestEndResponse{Outcome: &agentcontrollerv1.WriteRequestEndResponse_Stale{Stale: &agentcontrollerv1.WriteRequestEndStale{}}}, nil
 	}
@@ -159,6 +165,9 @@ func (s Server) FinishIdle(ctx context.Context, request *agentcontrollerv1.Finis
 		return nil, err
 	}
 	response, err := store.FinishIdle(ctx, request)
+	if runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
+		return &agentcontrollerv1.FinishIdleResponse{Outcome: &agentcontrollerv1.FinishIdleResponse_RefusedByInterrupt{RefusedByInterrupt: &agentcontrollerv1.WriteRefusedByInterrupt{}}}, nil
+	}
 	if runtimecontrol.IsScopeSupersededError(err) {
 		return &agentcontrollerv1.FinishIdleResponse{Outcome: &agentcontrollerv1.FinishIdleResponse_Stale{Stale: &agentcontrollerv1.FinishIdleStale{}}}, nil
 	}

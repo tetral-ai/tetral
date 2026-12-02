@@ -68,29 +68,23 @@ or a defect of its task. `ApplyRuntimeConfig` is taken by the Session task in
 the order of its messages and replaces the installed configuration whole. The
 order of deliveries is Agent Controller's (`delivery`).
 
-The turn data and execution flow for each thread is:
+A thread task runs one turn at a time (`crates/core/README.md`, Thread
+level): it starts the run, commits its delivered inputs, stores the prompt
+once, asks the model through the Gateway and stores the reply as it arrives,
+ends the request and goes idle. Each of those steps is a durable write that
+Agent Controller answers before the task changes what it holds, and each
+write's identity is derived from stored facts, so the same turn run again
+names the same writes. A thread that cannot tell whether a write landed leaves
+memory and is loaded again; nothing it held is the truth.
 
 ```text
-durable Events / Messages / Tool facts
-  -> durable turn load
-  -> ThreadTurnCheckpoint + read-only views
-  -> ThreadState
-  -> pure Reducer
-  -> ThreadTurnTransition
-       checkpoint + state + stable nextStep
-       optional one-time dispatch
-  -> ThreadLoop captures dispatch on its stack
-  -> Provider / Tool / Agent Controller operation
-  -> durable ACK
-  -> next committed ThreadTurnFact
+delivered input
+  -> run start -> input commits -> prompt (once per thread)
+  -> model request start -> binding token -> Gateway stream
+       -> thinking / text blocks, written as they arrive
+  -> request end: completed | retry (wait, ask again) | failed
+  -> idle (end_turn | retries_exhausted), or one termination of the thread
 ```
-
-Cold preload installs a checkpoint and views and derives a stable snapshot; it
-never replays a hot dispatch. Ordinary input such as a message or task
-notification updates the accepted-input view and signals the run slot. It does
-not mutate the current Request/Tool lifecycle or replace a dispatch already
-captured by ThreadLoop. Explicit interrupt and shutdown use their control paths
-and may cancel current execution.
 
 `ContextManager` is adjacent to, not inside, the turn state machine. It supplies
 provider-visible context after durable ACKs. A model Request ID identifies the

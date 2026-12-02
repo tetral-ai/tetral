@@ -198,9 +198,9 @@ type ModelRequestEnd struct {
 }
 
 type ModelRequestEnded struct {
-	EventID         string
-	Request         ModelRequestRow
-	ReplyCutEntered bool
+	EventID          string
+	Request          ModelRequestRow
+	ReplyCutSequence int64
 }
 
 func EndModelRequestTx(ctx context.Context, tx *dbconnect.Tx, end ModelRequestEnd) (ModelRequestEnded, error) {
@@ -277,7 +277,7 @@ func EndModelRequestTx(ctx context.Context, tx *dbconnect.Tx, end ModelRequestEn
 		if end.State == ModelRequestInterrupted {
 			text = ReplyCutInterruptedText
 		}
-		ended.ReplyCutEntered, err = AppendReplyCutTx(ctx, tx, scope, end.ModelRequestID, text, end.Now)
+		ended.ReplyCutSequence, err = AppendReplyCutTx(ctx, tx, scope, end.ModelRequestID, text, end.Now)
 		if err != nil {
 			return ModelRequestEnded{}, err
 		}
@@ -308,7 +308,7 @@ func modelRequestEndPayloadJSON(startEventID string, isError bool, usage Usage) 
 	})
 }
 
-func AppendReplyCutTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, modelRequestID string, text string, now time.Time) (bool, error) {
+func AppendReplyCutTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, modelRequestID string, text string, now time.Time) (int64, error) {
 	var parts int64
 	err := tx.QueryRow(ctx,
 		`SELECT next_part_index FROM session_messages
@@ -316,14 +316,14 @@ func AppendReplyCutTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrol
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), modelRequestID,
 	).Scan(&parts)
 	if dbconnect.IsNoRows(err) || (err == nil && parts == 0) {
-		return false, nil
+		return 0, nil
 	}
 	if err != nil {
-		return false, err
+		return 0, err
 	}
-	_, inserted, err := InsertHistoryEntryTx(ctx, tx, HistoryEntry{
+	sequence, _, err := InsertHistoryEntryTx(ctx, tx, HistoryEntry{
 		Scope: scope, Kind: "runtime_notification", InputKey: "reply_cut:" + modelRequestID,
 		Parts: []map[string]any{TextPart(text)}, Now: now,
 	})
-	return inserted, err
+	return sequence, err
 }

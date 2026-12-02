@@ -23,6 +23,7 @@ missing, out of its bounds or of another form fails the parse with a
 | `TETRAL_RUNTIME_PROCESS_FRESHNESS_MS` | 10000 | a positive integer of at most 2147483647 |
 | `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS` | 60000 | a positive integer of at most 2147483647 |
 | `TETRAL_RUNTIME_THREAD_IDLE_MS` | 1800000 | a positive integer of at most 2147483647 |
+| `TETRAL_RUNTIME_PROVIDER_STREAM_TIMEOUT_MS` | 1800000 | a positive integer of at most 2147483647: the longest a model request's stream may run, and the timeout that the request names to the Gateway |
 | `TETRAL_AGENT_CONTROLLER_<METHOD>_TIMEOUT_MS`, `TETRAL_RUNTIME_REGISTER_TIMEOUT_MS`, `TETRAL_RUNTIME_REPORT_TIMEOUT_MS` | the row's `timeoutMs` in `agent-controller-method-policy.json` | a positive integer of at most 2147483647, for a `fixed` or a `size_scaled` row only |
 
 The diagnostic variables of `tetral-observability` are parsed through the

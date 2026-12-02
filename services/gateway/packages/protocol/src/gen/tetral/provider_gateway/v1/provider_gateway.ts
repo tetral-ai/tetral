@@ -80,6 +80,8 @@ export enum SystemSegmentKind {
   SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE = 2,
   SYSTEM_SEGMENT_KIND_AGENT = 3,
   SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY = 5,
+  SYSTEM_SEGMENT_KIND_DRIVES = 7,
+  SYSTEM_SEGMENT_KIND_COMPUTERS = 8,
   UNRECOGNIZED = -1,
 }
 
@@ -100,6 +102,12 @@ export function systemSegmentKindFromJSON(object: any): SystemSegmentKind {
     case 5:
     case "SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY":
       return SystemSegmentKind.SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY;
+    case 7:
+    case "SYSTEM_SEGMENT_KIND_DRIVES":
+      return SystemSegmentKind.SYSTEM_SEGMENT_KIND_DRIVES;
+    case 8:
+    case "SYSTEM_SEGMENT_KIND_COMPUTERS":
+      return SystemSegmentKind.SYSTEM_SEGMENT_KIND_COMPUTERS;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -119,6 +127,10 @@ export function systemSegmentKindToJSON(object: SystemSegmentKind): string {
       return "SYSTEM_SEGMENT_KIND_AGENT";
     case SystemSegmentKind.SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY:
       return "SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY";
+    case SystemSegmentKind.SYSTEM_SEGMENT_KIND_DRIVES:
+      return "SYSTEM_SEGMENT_KIND_DRIVES";
+    case SystemSegmentKind.SYSTEM_SEGMENT_KIND_COMPUTERS:
+      return "SYSTEM_SEGMENT_KIND_COMPUTERS";
     case SystemSegmentKind.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";

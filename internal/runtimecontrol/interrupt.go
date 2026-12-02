@@ -105,7 +105,7 @@ func RequireModelRequestStartAllowedTx(ctx context.Context, tx *dbconnect.Tx, sc
 	}
 	for _, custody := range active {
 		if custody.inboxStatus == "delivering" || custody.inboxStatus == "accepted" {
-			return status.Error(codes.FailedPrecondition, "a model request cannot start while the thread's interrupt is delivered and not committed")
+			return ThreadInterruptBarrierStaleError(status.Error(codes.FailedPrecondition, "a model request cannot start while the thread's interrupt is delivered and not committed"))
 		}
 	}
 	return nil

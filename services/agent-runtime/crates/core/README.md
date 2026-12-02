@@ -33,9 +33,59 @@ of an interrupt answers `BarrierStale` as an answer of its own, and a
 committed interrupt answers its `InterruptReceipt`: the inputs it cancelled
 and the entries it committed.
 
-A request of `ModelPort` is bounded by `MAX_MODEL_REQUEST_BYTES`, 64 MiB of
-encoded request. A `ModelFailure` names where it came from and one of three
-classes: `Retryable`, `EndsTurn` or `Terminates`.
+A `ModelRequest` borrows the thread's frozen prompt and its history as shared
+entries, and carries no credential: the port's implementation asks for what it
+sends with. A `ModelFailure` names where it came from and one of three
+classes. `Retryable` is a provider failure that says so, a Gateway that could
+not be reached, and a stream that ended before its last event. `Terminates`
+is a provider failure that no retry mends and whose code starts with
+`provider_`, except `provider_key_unavailable`, `provider_rate_limited`,
+`provider_timeout`, `provider_stream_error`, `provider_unavailable` and
+`provider_cancelled`. Every other failure is `EndsTurn`.
+
+## Thread level
+
+A thread in memory is one task (`thread/task.rs`) that owns its
+`ThreadSnapshot` and takes its messages from one queue. While it has a
+delivered input, an open run or a held interrupt it runs a turn
+(`thread/turn.rs`), one `async fn` from the run's start to its idle. A wait
+for a durable write serves the queue and is cut by nothing; the wait for the
+model and the wait before a retry also end when an interrupt is delivered or
+the stop signal fires.
+
+A turn starts its run, commits each delivered input in order and places the
+entries that the commit answers, stores the prompt once per thread
+(`thread/prompt_build.rs`), starts a model request and reads its stream. A
+thinking block's start and a text block are written as they arrive; a
+reasoning block is written with the text that follows it, and one that no
+text follows with the request's end. The stream is bounded by the thread's
+stream limit, and one that passes it is dropped and counts as a stream that
+ended early.
+
+Each write's identity is derived from what is stored, so a turn that runs
+again after a reload names the same writes: `run:<first input>` for a run,
+`mreq_<run>_<last sequence>_<attempt>` for a model request, and
+`<request>:start`, `<request>:block:<event>`, `<request>:end` and
+`terminate:<request, run or thread>` for the writes under them.
+
+| A request ends | The turn |
+| --- | --- |
+| with its last event | ends the request as completed and goes idle `end_turn` |
+| `Retryable`, attempts left | ends the request with a retry, waits the time that the answer gives, and asks again with the next attempt; the wait is the provider's retry-after, or 1 s doubled per earlier attempt up to 64 s, and never more than 120 s |
+| `Retryable`, no attempt left | ends the request as failed with one error and goes idle `retries_exhausted` |
+| `EndsTurn` | ends the request as failed with one error after the one attempt and goes idle `end_turn`; the next input runs its own turn |
+| `Terminates` | commits one termination of the thread and leaves memory |
+
+The error that a developer reads carries the provider's message for a provider
+failure and `internal error` for every other.
+
+| A write is answered | The thread |
+| --- | --- |
+| committed or duplicate | applies the fact and goes on |
+| as of a stale binding | makes no further call and leaves memory |
+| refused by the thread's interrupt | writes nothing more, waits for that interrupt's delivery and closes the run with it |
+| with an outcome that stays unknown | leaves memory and is loaded again from what is stored |
+| with a refusal | commits one termination that names an input commit that was exhausted, or an invalid sequence for every other write, and leaves memory; a termination that cannot be stored is not tried again |
 
 ## Errors and retries
 

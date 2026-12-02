@@ -45,6 +45,7 @@ func (s *PostgreSQLStore) CommitInputs(ctx context.Context, request *agentcontro
 	var declarationDigest string
 	var duplicate bool
 	var typedResult *commitInputsTypedResult
+	var contextEntries []*agentcontrollerv1.LoadedEntry
 	if err := s.withScopeTx(ctx, request.GetScope(), "runtimeapi.commit_inputs", func(tx *dbconnect.Tx) error {
 		mutationCtx := ctx
 		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId()); err != nil {
@@ -91,6 +92,9 @@ func (s *PostgreSQLStore) CommitInputs(ctx context.Context, request *agentcontro
 				return err
 			}
 			duplicate = true
+			if contextEntries, err = committedContextEntriesTx(ctx, tx, request.GetScope(), typedResult.assignedContextSequences); err != nil {
+				return err
+			}
 			observation, err = declarationApplicationObservationTx(ctx, tx, request.GetScope())
 			return err
 		}
@@ -134,6 +138,9 @@ func (s *PostgreSQLStore) CommitInputs(ctx context.Context, request *agentcontro
 		); err != nil {
 			return err
 		}
+		if contextEntries, err = committedContextEntriesTx(ctx, tx, request.GetScope(), typedResult.assignedContextSequences); err != nil {
+			return err
+		}
 		observation, err = declarationApplicationObservationTx(ctx, tx, request.GetScope())
 		return err
 	}); err != nil {
@@ -168,8 +175,12 @@ func (s *PostgreSQLStore) CommitInputs(ctx context.Context, request *agentcontro
 	if typedResult == nil {
 		return nil, status.Error(codes.Internal, "commit inputs result is unavailable")
 	}
+	committed := commitInputsCommittedResult(inputKind, typedResult)
+	if applied := committed.GetContext(); applied != nil {
+		applied.CommittedEntries = contextEntries
+	}
 	whole := &agentcontrollerv1.CommitInputsResponse{Outcome: &agentcontrollerv1.CommitInputsResponse_Committed{
-		Committed: commitInputsCommittedResult(inputKind, typedResult),
+		Committed: committed,
 	}}
 	if proto.Size(whole) <= loadAnswerLimitBytes {
 		return whole, nil
@@ -350,6 +361,20 @@ type commitInputsTypedResult struct {
 	interruptToolResults     []*agentcontrollerv1.RuntimeInterruptToolResult
 	cancelledRuntimeInputIDs []string
 	committedEntries         []*agentcontrollerv1.LoadedEntry
+}
+
+func committedContextEntriesTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, sequences []int64) ([]*agentcontrollerv1.LoadedEntry, error) {
+	if len(sequences) == 0 {
+		return nil, nil
+	}
+	entries, err := loadThreadEntriesTx(ctx, tx, scope, sequences)
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) != len(sequences) {
+		return nil, status.Error(codes.FailedPrecondition, "a committed input's entries are gone")
+	}
+	return entries, nil
 }
 
 func marshalCommitInputsReplay(inputKind string, result *commitInputsTypedResult) (string, error) {

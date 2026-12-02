@@ -1,15 +1,22 @@
+use std::future::Future;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tetral_runtime_kernel::{
-    DEFAULT_QUEUE_BOUND, Instant, QueueReceiver, QueueSender, SendEnd, Slot, Slots, StopSignal,
-    bounded_queue, now, slots,
+    DEFAULT_QUEUE_BOUND, Either, Instant, QueueReceiver, QueueSender, SendEnd, Slot, Slots,
+    Spawner, StopSignal, bounded_queue, either, now, slots,
 };
 
-use crate::ids::{ContextSequence, RuntimeInputId};
+use crate::ids::{ContextSequence, RescheduleBudget, RuntimeInputId};
+use crate::machine_table::MachineRow;
+use crate::ports::context_port::InterruptIdentity;
+use crate::ports::{ContextPort, ModelPort, TurnPort};
+use crate::scope::ThreadScope;
 use crate::session_config::SessionConfig;
 use crate::thread::inputs::{Acceptance, AcceptedInput, NoticeKind, QueuedNotice};
-use crate::thread::snapshot::{ThreadRole, ThreadSnapshot};
+use crate::thread::snapshot::{ThreadRole, ThreadSnapshot, ThreadStatus};
+use crate::thread::turn::{Desk, RunEnd, run_turn};
 
 pub const THREAD_QUEUE_BOUND: usize = DEFAULT_QUEUE_BOUND;
 const THREAD_CONTROL_BOUND: usize = 8;
@@ -47,6 +54,16 @@ pub enum Departure {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThreadExit {
+    Left,
+    Stopped,
+    CustodyLost,
+    Reload,
+    Terminated,
+    Dropped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThreadAgent {
     Main,
 }
@@ -65,7 +82,13 @@ pub enum NoticeReach {
     Skips,
 }
 
-enum ThreadCommand {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterruptAcceptance {
+    Accepted,
+    Duplicate,
+}
+
+pub(super) enum ThreadCommand {
     Accept {
         input: AcceptedInput,
         reply: QueueSender<Acceptance>,
@@ -76,6 +99,10 @@ enum ThreadCommand {
         reply: QueueSender<Acceptance>,
         slot: Slot,
     },
+    Interrupt {
+        interrupt: InterruptIdentity,
+        reply: QueueSender<InterruptAcceptance>,
+    },
     LeaveIfIdle {
         idle: Duration,
         reply: QueueSender<Departure>,
@@ -83,6 +110,7 @@ enum ThreadCommand {
     Holdings(QueueSender<ThreadHoldings>),
     Configure {
         config: Arc<SessionConfig>,
+        machine_table: Arc<[MachineRow]>,
         reply: QueueSender<()>,
     },
     Config(QueueSender<Arc<SessionConfig>>),
@@ -125,6 +153,20 @@ impl ThreadHandle {
         .await
     }
 
+    pub async fn interrupt(
+        &self,
+        interrupt: InterruptIdentity,
+        signal: &StopSignal,
+        deadline: Option<Instant>,
+    ) -> Result<InterruptAcceptance, ThreadGone> {
+        self.ask(
+            |reply| ThreadCommand::Interrupt { interrupt, reply },
+            signal,
+            deadline,
+        )
+        .await
+    }
+
     pub async fn leave_if_idle(
         &self,
         idle: Duration,
@@ -145,10 +187,15 @@ impl ThreadHandle {
     pub async fn configure(
         &self,
         config: Arc<SessionConfig>,
+        machine_table: Arc<[MachineRow]>,
         signal: &StopSignal,
     ) -> Result<(), ThreadGone> {
         self.ask(
-            |reply| ThreadCommand::Configure { config, reply },
+            |reply| ThreadCommand::Configure {
+                config,
+                machine_table,
+                reply,
+            },
             signal,
             None,
         )
@@ -198,20 +245,49 @@ pub fn notice_reach(role: ThreadRole, notice: &QueuedNotice) -> NoticeReach {
     }
 }
 
-pub fn start_thread(
-    stored: ThreadSnapshot,
-    session_config: &Arc<SessionConfig>,
-    signal: StopSignal,
-) -> (ThreadHandle, impl Future<Output = ()> + Send + 'static) {
+pub struct ThreadSetup<B, M> {
+    pub scope: ThreadScope,
+    pub stored: ThreadSnapshot,
+    pub config: Arc<SessionConfig>,
+    pub machine_table: Arc<[MachineRow]>,
+    pub provider_retries: RescheduleBudget,
+    pub stream_limit: Duration,
+    pub calls: B,
+    pub model: M,
+    pub owner: Spawner,
+}
+
+pub fn start_thread<B, M>(
+    setup: ThreadSetup<B, M>,
+) -> (
+    ThreadHandle,
+    impl Future<Output = ThreadExit> + Send + 'static,
+)
+where
+    B: ContextPort + TurnPort,
+    M: ModelPort,
+{
     let (commands, receiver) = bounded_queue(THREAD_QUEUE_BOUND + THREAD_CONTROL_BOUND);
-    let role = stored.facts.role;
+    let role = setup.stored.facts.role;
     let agent = ThreadAgent::Main;
-    let thread = Thread {
-        stored,
-        agent,
-        config: agent.config(session_config),
+    let signal = setup.owner.signal();
+    let desk = Desk {
+        scope: setup.scope,
+        calls: setup.calls,
+        model: setup.model,
+        owner: setup.owner,
         signal,
+        provider_retries: setup.provider_retries,
+        stream_limit: setup.stream_limit,
+    };
+    let thread = Resident {
+        stored: setup.stored,
+        agent,
+        config: agent.config(&setup.config),
+        machine_table: setup.machine_table,
         last_activity: now(),
+        interrupt: None,
+        activity: Activity::Resting,
     };
     (
         ThreadHandle {
@@ -219,8 +295,14 @@ pub fn start_thread(
             places: slots(THREAD_QUEUE_BOUND),
             role,
         },
-        thread.run(receiver),
+        run_thread(desk, thread, receiver),
     )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Activity {
+    Resting,
+    InATurn,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -229,23 +311,104 @@ enum Step {
     Depart,
 }
 
-struct Thread {
-    stored: ThreadSnapshot,
+pub(super) struct Resident {
+    pub(super) stored: ThreadSnapshot,
     agent: ThreadAgent,
-    config: Arc<SessionConfig>,
-    signal: StopSignal,
+    pub(super) config: Arc<SessionConfig>,
+    pub(super) machine_table: Arc<[MachineRow]>,
     last_activity: Instant,
+    pub(super) interrupt: Option<InterruptIdentity>,
+    pub(super) activity: Activity,
 }
 
-impl Thread {
-    async fn run(mut self, mut commands: QueueReceiver<ThreadCommand>) {
-        let signal = self.signal.clone();
-        while let Ok(Some(command)) = commands.receive(&signal).await {
-            if self.handle(command, &signal).await == Step::Depart {
-                break;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Cut {
+    Interrupted,
+    Stopped,
+}
+
+async fn run_thread<B, M>(
+    desk: Desk<B, M>,
+    mut thread: Resident,
+    mut commands: QueueReceiver<ThreadCommand>,
+) -> ThreadExit
+where
+    B: ContextPort + TurnPort,
+    M: ModelPort,
+{
+    let exit = loop {
+        if thread.has_a_turn_to_take() {
+            thread.activity = Activity::InATurn;
+            let end = run_turn(&desk, &mut thread, &mut commands).await;
+            thread.activity = Activity::Resting;
+            thread.last_activity = now();
+            match end {
+                RunEnd::Settled => continue,
+                RunEnd::Leaves(exit) => break exit,
             }
         }
-        commands.depart();
+        match commands.receive(&desk.signal).await {
+            Ok(Some(command)) => {
+                if thread.handle(command, &desk.signal).await == Step::Depart {
+                    break ThreadExit::Left;
+                }
+            }
+            Ok(None) | Err(_) => break ThreadExit::Stopped,
+        }
+    };
+    commands.depart();
+    exit
+}
+
+pub(super) async fn through<W: Future>(
+    thread: &mut Resident,
+    commands: &mut QueueReceiver<ThreadCommand>,
+    signal: &StopSignal,
+    wait: W,
+) -> W::Output {
+    let mut wait = pin!(wait);
+    loop {
+        match either(wait.as_mut(), commands.receive(signal)).await {
+            Either::First(output) => return output,
+            Either::Second(Ok(Some(command))) => {
+                thread.handle(command, signal).await;
+            }
+            Either::Second(Ok(None) | Err(_)) => return wait.await,
+        }
+    }
+}
+
+pub(super) async fn until_cut<W: Future>(
+    thread: &mut Resident,
+    commands: &mut QueueReceiver<ThreadCommand>,
+    signal: &StopSignal,
+    wait: W,
+) -> Result<W::Output, Cut> {
+    let mut wait = pin!(wait);
+    loop {
+        if thread.interrupt.is_some() {
+            return Err(Cut::Interrupted);
+        }
+        match either(wait.as_mut(), commands.receive(signal)).await {
+            Either::First(output) => return Ok(output),
+            Either::Second(Ok(Some(command))) => {
+                thread.handle(command, signal).await;
+            }
+            Either::Second(Ok(None) | Err(_)) => return Err(Cut::Stopped),
+        }
+    }
+}
+
+impl Resident {
+    fn has_a_turn_to_take(&self) -> bool {
+        match self.stored.facts.status {
+            ThreadStatus::Closed | ThreadStatus::Ended => false,
+            ThreadStatus::Idle | ThreadStatus::Running | ThreadStatus::Rescheduling => {
+                self.stored.facts.run.is_some()
+                    || self.interrupt.is_some()
+                    || self.stored.inputs.has_a_delivered_input()
+            }
+        }
     }
 
     async fn handle(&mut self, command: ThreadCommand, signal: &StopSignal) -> Step {
@@ -264,6 +427,15 @@ impl Thread {
                 let acceptance = self.stored.inputs.accept_notice(notice);
                 self.admitted(acceptance);
                 drop(slot);
+                answer(&reply, acceptance, signal).await;
+            }
+            ThreadCommand::Interrupt { interrupt, reply } => {
+                let acceptance = match &self.interrupt {
+                    Some(held) if held.input == interrupt.input => InterruptAcceptance::Duplicate,
+                    Some(_) | None => InterruptAcceptance::Accepted,
+                };
+                self.interrupt = Some(interrupt);
+                self.last_activity = now();
                 answer(&reply, acceptance, signal).await;
             }
             ThreadCommand::LeaveIfIdle { idle, reply } => {
@@ -304,10 +476,15 @@ impl Thread {
                 };
                 answer(&reply, holdings, signal).await;
             }
-            ThreadCommand::Configure { config, reply } => {
+            ThreadCommand::Configure {
+                config,
+                machine_table,
+                reply,
+            } => {
                 if config.generation > self.config.generation {
                     self.config = self.agent.config(&config);
                 }
+                self.machine_table = machine_table;
                 answer(&reply, (), signal).await;
             }
             ThreadCommand::Config(reply) => {
@@ -324,7 +501,11 @@ impl Thread {
     }
 
     fn occupancy(&self) -> Occupancy {
-        if self.stored.inputs.accepted().is_empty() && self.stored.facts.run.is_none() {
+        if self.activity == Activity::Resting
+            && self.stored.inputs.accepted().is_empty()
+            && self.stored.facts.run.is_none()
+            && self.interrupt.is_none()
+        {
             Occupancy::Free
         } else {
             Occupancy::Busy

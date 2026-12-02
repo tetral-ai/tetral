@@ -2,6 +2,7 @@
 
 mod clock;
 mod defect;
+mod either;
 mod mark;
 mod process;
 mod queue;
@@ -12,6 +13,7 @@ mod stop;
 
 pub use clock::{DeadlinePassed, Instant, now, sleep, sleep_until, wall_now, within};
 pub use defect::{Defect, capture_panic_location, install_panic_hook, write_task_defect};
+pub use either::{Either, either};
 pub use mark::Mark;
 pub use process::{ProcessIdentity, ProcessStart, run_process};
 pub use queue::{

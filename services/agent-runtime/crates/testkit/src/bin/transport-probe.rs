@@ -29,7 +29,9 @@ use tetral_runtime_ports::agent_controller_methods::{
     AgentControllerMethod, ListChildThreads, LoadContext, ReadInputContent, RegisterRuntimeProcess,
     WriteEvent,
 };
-use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
+use tetral_runtime_ports::gateway_client::{
+    EncodedProviderRequest, GrpcGatewayClient, ProviderEvents, ProviderStreams,
+};
 use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::internal_channel;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
@@ -422,9 +424,10 @@ impl Probe {
                 let (recorded, applied) = watch::channel(String::new());
                 let registry = SessionRegistry::start(
                     &self.root.spawner(),
-                    tetral_runtime_testkit::agent_controller_adapter(LoadAnswers {
-                        loads: answers,
-                    }),
+                    tetral_runtime_testkit::session_ports(
+                        LoadAnswers { loads: answers },
+                        tetral_runtime_testkit::fake_gateway::fake_gateway().0,
+                    ),
                     &self.metrics,
                     tetral_runtime_testkit::registry_settings(),
                 );
@@ -639,7 +642,11 @@ impl Probe {
         drop(spawner.spawn(async move {
             let started = now();
             let mut sizes = Vec::new();
-            let end = match client.stream_provider_request(request).await {
+            let streamed = match EncodedProviderRequest::of(&request) {
+                Ok(encoded) => client.stream_provider_request(encoded).await,
+                Err(error) => Err(error),
+            };
+            let end = match streamed {
                 Err(error) => json!(error.grpc_code().metric_name()),
                 Ok(mut events) => loop {
                     if take.is_some_and(|take| sizes.len() >= take) {

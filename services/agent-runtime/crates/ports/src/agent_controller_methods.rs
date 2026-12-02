@@ -24,6 +24,7 @@ macro_rules! agent_controller_methods {
 agent_controller_methods! {
     LoadContext: LoadContextRequest => LoadContextResponse;
     ReadInputContent: ReadInputContentRequest => ReadInputContentResponse;
+    RefreshRuntimeBindingToken: RefreshRuntimeBindingTokenRequest => RefreshRuntimeBindingTokenResponse;
     CommitInputs: CommitInputsRequest => CommitInputsResponse;
     WriteEvent: WriteEventRequest => WriteEventResponse;
     WriteRequestEnd: WriteRequestEndRequest => WriteRequestEndResponse;

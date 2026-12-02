@@ -7,9 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ids::{
-    ContextSequence, PromptVersion, RescheduleBudget, RuntimeBindingToken, RuntimeInputId,
-};
+use tetral_runtime_core::ids::{ContextSequence, PromptVersion, RescheduleBudget, RuntimeInputId};
 use tetral_runtime_core::ports::ContextPort;
 use tetral_runtime_core::ports::context_port::{
     InputCommit, InterruptCommit, InterruptIdentity, InterruptReceipt, LoadCause, NoticeAppend,
@@ -249,9 +247,6 @@ impl<B: AgentControllerCalls> ContextPort for AgentControllerAdapter<B> {
             let mut response = call.await?;
             let budgets = response.retry_budgets.take().ok_or(MALFORMED)?;
             let facts = SessionFacts {
-                binding_token: RuntimeBindingToken(std::mem::take(
-                    &mut response.runtime_binding_token,
-                )),
                 config_json: std::mem::take(&mut response.runtime_config_json).into(),
                 machine_table_json: std::mem::take(&mut response.machine_table_json).into(),
                 provider_reschedule: RescheduleBudget(budgets.provider_reschedule),
@@ -312,18 +307,23 @@ impl<B: AgentControllerCalls> ContextPort for AgentControllerAdapter<B> {
                 agent_controller::CommitInputsCommitted {
                     application: Some(commit_inputs_committed::Application::Context(applied)),
                 },
-            )) if applied
-                .assigned_context_sequences
-                .iter()
-                .all(|sequence| is_sequence(*sequence)) =>
-            {
-                Ok(InputCommit::Committed(
-                    applied
-                        .assigned_context_sequences
-                        .into_iter()
-                        .map(ContextSequence)
-                        .collect(),
-                ))
+            )) => {
+                let entries = applied
+                    .committed_entries
+                    .iter()
+                    .map(context_entry)
+                    .collect::<Result<Vec<_>, RuntimeFailure>>()?;
+                let assigned = applied.assigned_context_sequences;
+                if entries.len() != assigned.len()
+                    || entries
+                        .iter()
+                        .zip(&assigned)
+                        .any(|(entry, sequence)| entry.sequence.0 != *sequence)
+                    || !assigned.iter().all(|sequence| is_sequence(*sequence))
+                {
+                    return Err(MALFORMED);
+                }
+                Ok(InputCommit::Committed(entries))
             }
             Some(commit_inputs_response::Outcome::Stale(_)) => Ok(InputCommit::Stale),
             Some(commit_inputs_response::Outcome::BarrierStale(_)) => Ok(InputCommit::BarrierStale),

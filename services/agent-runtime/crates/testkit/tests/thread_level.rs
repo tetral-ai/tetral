@@ -5,10 +5,9 @@ use serde_json::Value;
 use tetral_runtime_core::context::EntryKind;
 use tetral_runtime_core::ids::RuntimeInputId;
 use tetral_runtime_core::ids::{
-    BindingGeneration, BindingId, RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId,
-    WorkspaceId,
+    BindingGeneration, BindingId, RescheduleBudget, RuntimeProcessId, SessionId, SessionThreadId,
+    TargetRuntimeId, WorkspaceId,
 };
-use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
 use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::thread::inputs::{
     InputContent, MessagePart, UserMessage, delivered_messages, stored_messages,
@@ -29,20 +28,6 @@ use tetral_runtime_testkit::vectors::{
 
 const DELIVERY_BYTES: EncodedBytes = EncodedBytes(4_194_304);
 const HANDLER_TURNS: usize = 64;
-
-fn thread_scope(session: &str, thread: &str, binding: &str, generation: i64) -> ThreadScope {
-    ThreadScope {
-        workspace: WorkspaceId(WORKSPACE.to_owned()),
-        session: SessionId(session.to_owned()),
-        thread: SessionThreadId(thread.to_owned()),
-        binding: Binding {
-            id: BindingId(binding.to_owned()),
-            generation: BindingGeneration(generation),
-            runtime: TargetRuntimeId(RUNTIME_ID.to_owned()),
-            process: RuntimeProcessId(PROCESS.to_owned()),
-        },
-    }
-}
 
 fn decoded(response: agent_controller::LoadContextResponse) -> ThreadSnapshot {
     let thread = response
@@ -424,8 +409,13 @@ use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server
 
 use tetral_runtime_core::session::{RegistrySettings, SessionCapacity, ThreadReadiness};
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
-use tetral_runtime_core::thread::task::ThreadHandle;
-use tetral_runtime_testkit::fake_agent_controller::{CallEnd, HeldCall};
+use tetral_runtime_core::thread::task::{ThreadExit, ThreadHandle, ThreadSetup, start_thread};
+use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
+use tetral_runtime_server::config::agent_controller_method_policies;
+use tetral_runtime_testkit::fake_agent_controller::{
+    CallEnd, FakeAgentController, HeldCall, fake_agent_controller,
+};
+use tetral_runtime_testkit::fake_gateway::{FakeGateway, HeldRequest, fake_gateway};
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::{TestClock, registry_settings, run};
 
@@ -480,12 +470,42 @@ fn session_config() -> std::sync::Arc<SessionConfig> {
     )
 }
 
-async fn thread_state(harness: &Harness, session: &str, thread: &str) -> Option<ThreadHoldings> {
-    thread_handle(harness, session, thread)
-        .await?
-        .holdings(&harness.root.signal())
-        .await
-        .ok()
+fn thread_alone(
+    root: &tetral_runtime_kernel::Scope,
+    thread: &str,
+) -> (
+    ThreadHandle,
+    impl Future<Output = ThreadExit> + Send + 'static,
+    FakeAgentController,
+    FakeGateway,
+) {
+    let (calls, agent_controller) = fake_agent_controller(agent_controller_method_policies());
+    let (streams, gateway) = fake_gateway();
+    let (calls, model) = tetral_runtime_testkit::session_ports(calls, streams);
+    let (handle, commands) = start_thread(ThreadSetup {
+        scope: thread_scope("sesn_vector", thread, "bind_vector", 1),
+        stored: decoded(thread_load(thread, "main")),
+        config: session_config(),
+        machine_table: Vec::new().into(),
+        provider_retries: RescheduleBudget(3),
+        stream_limit: Duration::from_millis(1_800_000),
+        calls,
+        model,
+        owner: root.spawner(),
+    });
+    (handle, commands, agent_controller, gateway)
+}
+
+fn model_context(held: &HeldRequest) -> Vec<String> {
+    held.request()
+        .context
+        .into_iter()
+        .flat_map(|entry| entry.content)
+        .filter_map(|item| match item.value {
+            Some(gateway::provider_context_item::Value::Text(text)) => Some(text.text),
+            _ => None,
+        })
+        .collect()
 }
 
 async fn thread_config(
@@ -498,23 +518,6 @@ async fn thread_config(
         .config(&harness.root.signal())
         .await
         .ok()
-}
-
-async fn thread_handle(harness: &Harness, session: &str, thread: &str) -> Option<ThreadHandle> {
-    let signal = harness.root.signal();
-    let handle = harness
-        .registry
-        .resident(key(session), &signal)
-        .await
-        .ok()??;
-    let load = ThreadLoad {
-        scope: thread_scope(session, thread, &binding(session), BINDING_GENERATION),
-        cause: LoadCause::Delivery,
-    };
-    match handle.thread(load, &signal).await.ok()? {
-        ThreadReadiness::Ready(thread) => Some(thread),
-        ThreadReadiness::Failed(_) => None,
-    }
 }
 
 fn accepted_ids(state: &Option<ThreadHoldings>) -> Vec<String> {
@@ -1767,7 +1770,7 @@ fn a_thread_with_nothing_pending_leaves_memory_after_its_idle_time_and_its_next_
             thread_idle: Duration::from_millis(5000),
             ..registry_settings()
         };
-        let mut harness = start_with(&recorded, settings);
+        let mut harness = start_storing_turns(&recorded, settings);
         let idle = idle_thread_in_memory(&mut harness, "sesn_i", "sthr_i_idle", "main").await;
         let holding = harness
             .accept_input(input_request(
@@ -1783,6 +1786,7 @@ fn a_thread_with_nothing_pending_leaves_memory_after_its_idle_time_and_its_next_
             .await
             .answer(&thread_load("sthr_i_busy", "subagent"));
         let holding = holding.await;
+        let asked_of_the_model = model_context(&harness.gateway.next().await);
         tokio::time::sleep(Duration::from_millis(4000)).await;
         let before_idle_time = (
             accepted_ids(&thread_state(&harness, "sesn_i", "sthr_i_idle").await),
@@ -1794,15 +1798,23 @@ fn a_thread_with_nothing_pending_leaves_memory_after_its_idle_time_and_its_next_
             thread_state(&harness, "sesn_i", "sthr_i_busy"),
         )
         .await
-        .map(|state| accepted_ids(&state));
+        .map(|state| state.is_some());
         let reloaded = idle_thread_in_memory(&mut harness, "sesn_i", "sthr_i_idle", "main").await;
         assert_eq!(
-            (idle, holding, before_idle_time, busy_kept, reloaded),
+            (
+                idle,
+                holding,
+                asked_of_the_model,
+                before_idle_time,
+                busy_kept,
+                reloaded
+            ),
             (
                 duplicate(),
                 accepted(),
+                vec!["rin_1".to_owned()],
                 (vec![], vec![]),
-                Ok(vec!["rin_1".to_owned()]),
+                Ok(true),
                 duplicate(),
             )
         );
@@ -2797,10 +2809,9 @@ fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles
  {
     run(TestClock::Paused, async {
         use tetral_runtime_core::thread::inputs::{Acceptance, AcceptedInput, InputContent};
-        use tetral_runtime_core::thread::task::{THREAD_QUEUE_BOUND, ThreadGone, start_thread};
+        use tetral_runtime_core::thread::task::{THREAD_QUEUE_BOUND, ThreadGone};
         let root = tetral_runtime_kernel::Scope::root();
-        let stored = decoded(thread_load("sthr_q", "main"));
-        let (handle, commands) = start_thread(stored, &session_config(), root.signal());
+        let (handle, commands, _agent_controller, _gateway) = thread_alone(&root, "sthr_q");
         let input = |index: usize| AcceptedInput {
             id: RuntimeInputId(format!("rin_{index:03}")),
             content: InputContent::Messages(vec![UserMessage {
@@ -3358,13 +3369,8 @@ enum ThreadStep {
 
 async fn thread_steps(steps: &[ThreadStep]) -> (Vec<String>, Option<Vec<String>>) {
     use tetral_runtime_core::thread::inputs::{AcceptedInput, InputContent};
-    use tetral_runtime_core::thread::task::start_thread;
     let root = tetral_runtime_kernel::Scope::root();
-    let (handle, commands) = start_thread(
-        decoded(thread_load("sthr_s", "main")),
-        &session_config(),
-        root.signal(),
-    );
+    let (handle, commands, _agent_controller, _gateway) = thread_alone(&root, "sthr_s");
     let mut waiting = Vec::new();
     for step in steps.iter().copied() {
         let handle = handle.clone();

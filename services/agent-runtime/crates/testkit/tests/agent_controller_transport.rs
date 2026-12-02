@@ -8,7 +8,9 @@ use tetral_runtime_ports::agent_controller_calls::{
     AgentControllerCalls, GrpcAgentControllerCalls,
 };
 use tetral_runtime_ports::agent_controller_methods::{LoadContext, ReadInputContent};
-use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
+use tetral_runtime_ports::gateway_client::{
+    EncodedProviderRequest, GrpcGatewayClient, ProviderStreams,
+};
 use tetral_runtime_ports::transport::internal_channel;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
@@ -124,7 +126,10 @@ fn open_calls_end_with_their_session_scope(
         let gateway_task = session.spawn(async move {
             let ended = race(
                 &gateway_signal,
-                gateway.stream_provider_request(gateway::ProviderRequest::default()),
+                gateway.stream_provider_request(
+                    EncodedProviderRequest::of(&gateway::ProviderRequest::default())
+                        .expect("an empty request is within the bound"),
+                ),
             )
             .await;
             assert!(matches!(ended, Err(Stopped)));

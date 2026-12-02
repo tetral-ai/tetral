@@ -2,13 +2,11 @@ use std::future::Future;
 use std::sync::Arc;
 
 use crate::context::ContextEntry;
-use crate::ids::{EventId, Milliseconds, ModelRequestId, RuntimeBindingToken, TokenCount};
+use crate::ids::{EventId, Milliseconds, ModelRequestId, TokenCount};
 use crate::ports::turn_port::{ReasoningBlock, RequestErrorKind, Usage};
 use crate::prompt::FrozenPrompt;
 use crate::scope::ThreadScope;
 use crate::thread::snapshot::ThreadRole;
-
-pub const MAX_MODEL_REQUEST_BYTES: u64 = 67_108_864;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModelLimits {
@@ -20,7 +18,6 @@ pub struct ModelRequest<'a> {
     pub scope: &'a ThreadScope,
     pub request: &'a ModelRequestId,
     pub start_event: &'a EventId,
-    pub binding_token: &'a RuntimeBindingToken,
     pub model: &'a str,
     pub role: ThreadRole,
     pub prompt: &'a FrozenPrompt,
@@ -67,21 +64,27 @@ pub struct ModelFailure {
     pub class: FailureClass,
     pub kind: RequestErrorKind,
     pub code: Arc<str>,
+    pub message: Arc<str>,
     pub retry_after: Option<Milliseconds>,
 }
 
-const TURN_ENDING_PROVIDER_CODES: [&str; 10] = [
-    "credential_required",
-    "credential_unavailable",
-    "platform_keys_exhausted",
+const TURN_ENDING_PROVIDER_CODES: [&str; 6] = [
     "provider_key_unavailable",
     "provider_rate_limited",
     "provider_timeout",
     "provider_stream_error",
     "provider_unavailable",
     "provider_cancelled",
-    "attachment_unavailable",
 ];
+const TERMINATING_CODE_PREFIX: &str = "provider_";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderFailure<'a> {
+    pub code: &'a str,
+    pub message: &'a str,
+    pub retryability: Retryability,
+    pub retry_after: Option<Milliseconds>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Retryability {
@@ -90,24 +93,22 @@ pub enum Retryability {
 }
 
 impl ModelFailure {
-    pub fn of_provider(
-        code: &str,
-        retryability: Retryability,
-        retry_after: Option<Milliseconds>,
-    ) -> ModelFailure {
-        let class = match retryability {
+    pub fn of_provider(failure: ProviderFailure<'_>) -> ModelFailure {
+        let code = failure.code;
+        let rejects_for_good = code.starts_with(TERMINATING_CODE_PREFIX)
+            && !TURN_ENDING_PROVIDER_CODES.contains(&code);
+        let class = match failure.retryability {
             Retryability::Retryable => FailureClass::Retryable,
-            Retryability::Final if TURN_ENDING_PROVIDER_CODES.contains(&code) => {
-                FailureClass::EndsTurn
-            }
-            Retryability::Final => FailureClass::Terminates,
+            Retryability::Final if rejects_for_good => FailureClass::Terminates,
+            Retryability::Final => FailureClass::EndsTurn,
         };
         ModelFailure {
             origin: FailureOrigin::Provider,
             class,
             kind: RequestErrorKind::Provider,
             code: code.into(),
-            retry_after,
+            message: failure.message.into(),
+            retry_after: failure.retry_after,
         }
     }
 
@@ -124,6 +125,7 @@ impl ModelFailure {
             },
             kind,
             code: code.into(),
+            message: "".into(),
             retry_after: None,
         }
     }
@@ -134,8 +136,25 @@ impl ModelFailure {
             class: FailureClass::EndsTurn,
             kind: RequestErrorKind::GatewayStream,
             code: "gateway_cancelled".into(),
+            message: "".into(),
             retry_after: None,
         }
+    }
+
+    pub fn of_a_lost_runtime() -> ModelFailure {
+        ModelFailure::of_transport(
+            "runtime_lost",
+            RequestErrorKind::RuntimeLost,
+            Retryability::Retryable,
+        )
+    }
+
+    pub fn of_a_stream_cut_short() -> ModelFailure {
+        ModelFailure::of_transport(
+            "gateway_stream_error",
+            RequestErrorKind::GatewayStream,
+            Retryability::Retryable,
+        )
     }
 }
 

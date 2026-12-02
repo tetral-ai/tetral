@@ -155,6 +155,20 @@ impl ThreadInputs {
         &self.accepted
     }
 
+    pub fn delivered(&self) -> Vec<RuntimeInputId> {
+        self.accepted
+            .iter()
+            .filter(|held| !self.undelivered.contains(&held.id))
+            .map(|held| held.id.clone())
+            .collect()
+    }
+
+    pub fn has_a_delivered_input(&self) -> bool {
+        self.accepted
+            .iter()
+            .any(|held| !self.undelivered.contains(&held.id))
+    }
+
     pub fn notices(&self) -> &[QueuedNotice] {
         &self.notices
     }

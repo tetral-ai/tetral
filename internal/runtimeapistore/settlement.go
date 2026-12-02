@@ -338,6 +338,16 @@ func (s *PostgreSQLStore) WriteRequestEnd(ctx context.Context, request *agentcon
 		if err != nil {
 			return err
 		}
+		if ended.ReplyCutSequence > 0 {
+			cut, err := loadThreadEntriesTx(ctx, tx, request.GetScope(), []int64{ended.ReplyCutSequence})
+			if err != nil {
+				return err
+			}
+			if len(cut) != 1 {
+				return status.Error(codes.Internal, "the entry that says a reply was cut is missing")
+			}
+			facts.CutReplyEntry = cut[0]
+		}
 		facts.Disposition = "ordinary"
 		if facts.CompactionEventID != "" {
 			facts.Disposition = "compacted"
@@ -447,6 +457,7 @@ func requestEndCommittedResult(facts requestEndDurableFacts) *agentcontrollerv1.
 	result := &agentcontrollerv1.WriteRequestEndCommitted{
 		RequestEndEventId:    facts.RequestEndEventID,
 		InterruptToolResults: facts.InterruptToolResults,
+		CutReplyEntry:        facts.CutReplyEntry,
 	}
 	switch facts.Disposition {
 	case "ordinary":
@@ -463,6 +474,7 @@ func requestEndDuplicateResult(facts requestEndDurableFacts) *agentcontrollerv1.
 	result := &agentcontrollerv1.WriteRequestEndDuplicate{
 		RequestEndEventId:    facts.RequestEndEventID,
 		InterruptToolResults: facts.InterruptToolResults,
+		CutReplyEntry:        facts.CutReplyEntry,
 	}
 	switch facts.Disposition {
 	case "ordinary":
@@ -491,6 +503,7 @@ func unmarshalRequestEndReplay(raw string) (requestEndDurableFacts, error) {
 	facts := requestEndDurableFacts{
 		RequestEndEventID:    stored.GetRequestEndEventId(),
 		InterruptToolResults: append([]*agentcontrollerv1.RuntimeInterruptToolResult(nil), stored.GetInterruptToolResults()...),
+		CutReplyEntry:        stored.GetCutReplyEntry(),
 	}
 	switch disposition := stored.GetDisposition().(type) {
 	case *agentcontrollerv1.WriteRequestEndCommitted_Ordinary:

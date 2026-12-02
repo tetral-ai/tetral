@@ -22,16 +22,18 @@ use tetral_runtime_server::state::{Readiness, RuntimeState};
 use tetral_runtime_testkit::fake_agent_controller::{
     FakeAgentController, FakeAgentControllerCalls, HeldCall, fake_agent_controller, panic_site,
 };
+use tetral_runtime_testkit::fake_gateway::{FakeGatewayStreams, fake_gateway};
 use tetral_runtime_testkit::role_keys::shared_keys;
 use tetral_runtime_testkit::runtime_harness::{
     Recorded, process_start, recorded_telemetry, runtime_harness_config, shaped,
 };
+use tetral_runtime_testkit::stored_thread::{TurnWrites, apart_from_turn_writes};
 use tetral_runtime_testkit::{TestClock, run};
 use tokio::sync::oneshot;
 use tonic::Code;
 use tonic::metadata::MetadataValue;
 
-type FakeLevel<T> = ServerLevel<FakeAgentControllerCalls, T>;
+type FakeLevel<T> = ServerLevel<FakeAgentControllerCalls, T, FakeGatewayStreams>;
 type Started = tetral_runtime_kernel::Task<Result<(), CommandFailure>>;
 type Sample = (String, Vec<(String, String)>, f64);
 
@@ -71,17 +73,27 @@ fn start_with<T: TokenPort>(
     grpc_listen: SocketAddr,
     tokens: T,
 ) -> Running {
+    let root = Scope::root();
     let (calls, agent_controller) = fake_agent_controller(agent_controller_method_policies());
+    let (agent_controller, _taking_turn_writes) = apart_from_turn_writes(
+        &root.spawner(),
+        agent_controller,
+        TurnWrites::HeldUnanswered,
+    );
     let (state_sender, state) = oneshot::channel();
     let level =
         move |config: RuntimeConfig, metrics: &Metrics| -> Result<FakeLevel<T>, StartFailure> {
-            let mut level = ServerLevel::new(config, ServerPorts { calls, tokens }, metrics);
+            let ports = ServerPorts {
+                calls,
+                tokens,
+                gateway: fake_gateway().0,
+            };
+            let mut level = ServerLevel::new(config, ports, metrics);
             level.grpc_listen = grpc_listen;
             level.http_listen = LOCAL;
             let _ = state_sender.send((level.state(), metrics.clone()));
             Ok(level)
         };
-    let root = Scope::root();
     let started = root.spawn(start_server(
         root.child(),
         process_start(&recorded.telemetry),

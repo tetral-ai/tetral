@@ -46,6 +46,19 @@ struct WireDriveExclude {
     paths: Vec<String>,
 }
 
+fn networking_type(networking: &Value) -> Option<&str> {
+    networking.get("type").and_then(Value::as_str)
+}
+
+impl MachineRow {
+    pub fn networking_type(&self) -> &str {
+        self.networking
+            .as_ref()
+            .and_then(networking_type)
+            .unwrap_or_default()
+    }
+}
+
 pub fn parse_machine_table(text: &str) -> Result<Vec<MachineRow>, MachineTableParseFailure> {
     let rows: Vec<WireRow> = serde_json::from_str(text).map_err(|_| MachineTableParseFailure)?;
     rows.into_iter().map(machine_row).collect()
@@ -114,7 +127,7 @@ pub fn apply_machine_message(table: &[MachineRow], message: &MachineMessage) -> 
 fn machine_row(row: WireRow) -> Result<MachineRow, MachineTableParseFailure> {
     let kind = match (row.kind.as_str(), &row.networking) {
         ("cloud", None) => MachineKind::Cloud,
-        ("user", Some(_)) => MachineKind::User,
+        ("user", Some(networking)) if networking_type(networking).is_some() => MachineKind::User,
         _ => return Err(MachineTableParseFailure),
     };
     Ok(MachineRow {

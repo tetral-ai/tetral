@@ -792,6 +792,7 @@ export interface RuntimeInterruptToolResult {
 export interface CommitInputsContextApplication {
   assignedContextSequences: number[];
   pendingAttachmentJson: string[];
+  committedEntries: LoadedEntry[];
 }
 
 export interface CommitInputsInterruptApplication {
@@ -1032,6 +1033,10 @@ export interface WriteEventResponse {
   committed?: WriteEventCommitted | undefined;
   duplicate?: WriteEventDuplicate | undefined;
   stale?: WriteEventStale | undefined;
+  refusedByInterrupt?: WriteRefusedByInterrupt | undefined;
+}
+
+export interface WriteRefusedByInterrupt {
 }
 
 export interface WriteEventCommitted {
@@ -1102,6 +1107,7 @@ export interface WriteRequestEndResponse {
   committed?: WriteRequestEndCommitted | undefined;
   duplicate?: WriteRequestEndDuplicate | undefined;
   stale?: WriteRequestEndStale | undefined;
+  refusedByInterrupt?: WriteRefusedByInterrupt | undefined;
 }
 
 export interface WriteRequestEndCommitted {
@@ -1110,6 +1116,7 @@ export interface WriteRequestEndCommitted {
   rescheduled?: RequestEndRescheduled | undefined;
   compacted?: RequestEndCompacted | undefined;
   interruptToolResults: RuntimeInterruptToolResult[];
+  cutReplyEntry: LoadedEntry | undefined;
 }
 
 export interface WriteRequestEndDuplicate {
@@ -1118,6 +1125,7 @@ export interface WriteRequestEndDuplicate {
   rescheduled?: RequestEndRescheduled | undefined;
   compacted?: RequestEndCompacted | undefined;
   interruptToolResults: RuntimeInterruptToolResult[];
+  cutReplyEntry: LoadedEntry | undefined;
 }
 
 export interface WriteRequestEndStale {
@@ -1153,6 +1161,7 @@ export interface FinishIdleResponse {
   committed?: FinishIdleCommitted | undefined;
   duplicate?: FinishIdleDuplicate | undefined;
   stale?: FinishIdleStale | undefined;
+  refusedByInterrupt?: WriteRefusedByInterrupt | undefined;
 }
 
 export interface FinishIdleCommitted {
@@ -7123,7 +7132,7 @@ export const RuntimeInterruptToolResult: MessageFns<RuntimeInterruptToolResult> 
 };
 
 function createBaseCommitInputsContextApplication(): CommitInputsContextApplication {
-  return { assignedContextSequences: [], pendingAttachmentJson: [] };
+  return { assignedContextSequences: [], pendingAttachmentJson: [], committedEntries: [] };
 }
 
 export const CommitInputsContextApplication: MessageFns<CommitInputsContextApplication> = {
@@ -7135,6 +7144,9 @@ export const CommitInputsContextApplication: MessageFns<CommitInputsContextAppli
     writer.join();
     for (const v of message.pendingAttachmentJson) {
       writer.uint32(18).string(v!);
+    }
+    for (const v of message.committedEntries) {
+      LoadedEntry.encode(v!, writer.uint32(26).fork()).join();
     }
     return writer;
   },
@@ -7172,6 +7184,14 @@ export const CommitInputsContextApplication: MessageFns<CommitInputsContextAppli
           message.pendingAttachmentJson.push(reader.string());
           continue;
         }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.committedEntries.push(LoadedEntry.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -7193,6 +7213,11 @@ export const CommitInputsContextApplication: MessageFns<CommitInputsContextAppli
         : globalThis.Array.isArray(object?.pending_attachment_json)
         ? object.pending_attachment_json.map((e: any) => globalThis.String(e))
         : [],
+      committedEntries: globalThis.Array.isArray(object?.committedEntries)
+        ? object.committedEntries.map((e: any) => LoadedEntry.fromJSON(e))
+        : globalThis.Array.isArray(object?.committed_entries)
+        ? object.committed_entries.map((e: any) => LoadedEntry.fromJSON(e))
+        : [],
     };
   },
 
@@ -7203,6 +7228,9 @@ export const CommitInputsContextApplication: MessageFns<CommitInputsContextAppli
     }
     if (message.pendingAttachmentJson?.length) {
       obj.pendingAttachmentJson = message.pendingAttachmentJson;
+    }
+    if (message.committedEntries?.length) {
+      obj.committedEntries = message.committedEntries.map((e) => LoadedEntry.toJSON(e));
     }
     return obj;
   },
@@ -7216,6 +7244,7 @@ export const CommitInputsContextApplication: MessageFns<CommitInputsContextAppli
     const message = createBaseCommitInputsContextApplication();
     message.assignedContextSequences = object.assignedContextSequences?.map((e) => e) || [];
     message.pendingAttachmentJson = object.pendingAttachmentJson?.map((e) => e) || [];
+    message.committedEntries = object.committedEntries?.map((e) => LoadedEntry.fromPartial(e)) || [];
     return message;
   },
 };
@@ -11168,7 +11197,7 @@ export const RuntimeToolDeclaration: MessageFns<RuntimeToolDeclaration> = {
 };
 
 function createBaseWriteEventResponse(): WriteEventResponse {
-  return { committed: undefined, duplicate: undefined, stale: undefined };
+  return { committed: undefined, duplicate: undefined, stale: undefined, refusedByInterrupt: undefined };
 }
 
 export const WriteEventResponse: MessageFns<WriteEventResponse> = {
@@ -11181,6 +11210,9 @@ export const WriteEventResponse: MessageFns<WriteEventResponse> = {
     }
     if (message.stale !== undefined) {
       WriteEventStale.encode(message.stale, writer.uint32(26).fork()).join();
+    }
+    if (message.refusedByInterrupt !== undefined) {
+      WriteRefusedByInterrupt.encode(message.refusedByInterrupt, writer.uint32(34).fork()).join();
     }
     return writer;
   },
@@ -11216,6 +11248,14 @@ export const WriteEventResponse: MessageFns<WriteEventResponse> = {
           message.stale = WriteEventStale.decode(reader, reader.uint32());
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.refusedByInterrupt = WriteRefusedByInterrupt.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -11230,6 +11270,11 @@ export const WriteEventResponse: MessageFns<WriteEventResponse> = {
       committed: isSet(object.committed) ? WriteEventCommitted.fromJSON(object.committed) : undefined,
       duplicate: isSet(object.duplicate) ? WriteEventDuplicate.fromJSON(object.duplicate) : undefined,
       stale: isSet(object.stale) ? WriteEventStale.fromJSON(object.stale) : undefined,
+      refusedByInterrupt: isSet(object.refusedByInterrupt)
+        ? WriteRefusedByInterrupt.fromJSON(object.refusedByInterrupt)
+        : isSet(object.refused_by_interrupt)
+        ? WriteRefusedByInterrupt.fromJSON(object.refused_by_interrupt)
+        : undefined,
     };
   },
 
@@ -11243,6 +11288,9 @@ export const WriteEventResponse: MessageFns<WriteEventResponse> = {
     }
     if (message.stale !== undefined) {
       obj.stale = WriteEventStale.toJSON(message.stale);
+    }
+    if (message.refusedByInterrupt !== undefined) {
+      obj.refusedByInterrupt = WriteRefusedByInterrupt.toJSON(message.refusedByInterrupt);
     }
     return obj;
   },
@@ -11261,6 +11309,52 @@ export const WriteEventResponse: MessageFns<WriteEventResponse> = {
     message.stale = (object.stale !== undefined && object.stale !== null)
       ? WriteEventStale.fromPartial(object.stale)
       : undefined;
+    message.refusedByInterrupt = (object.refusedByInterrupt !== undefined && object.refusedByInterrupt !== null)
+      ? WriteRefusedByInterrupt.fromPartial(object.refusedByInterrupt)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseWriteRefusedByInterrupt(): WriteRefusedByInterrupt {
+  return {};
+}
+
+export const WriteRefusedByInterrupt: MessageFns<WriteRefusedByInterrupt> = {
+  encode(_: WriteRefusedByInterrupt, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): WriteRefusedByInterrupt {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseWriteRefusedByInterrupt();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): WriteRefusedByInterrupt {
+    return {};
+  },
+
+  toJSON(_: WriteRefusedByInterrupt): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<WriteRefusedByInterrupt>, I>>(base?: I): WriteRefusedByInterrupt {
+    return WriteRefusedByInterrupt.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<WriteRefusedByInterrupt>, I>>(_: I): WriteRefusedByInterrupt {
+    const message = createBaseWriteRefusedByInterrupt();
     return message;
   },
 };
@@ -12377,7 +12471,7 @@ export const RequestEndInterruptSettlement: MessageFns<RequestEndInterruptSettle
 };
 
 function createBaseWriteRequestEndResponse(): WriteRequestEndResponse {
-  return { committed: undefined, duplicate: undefined, stale: undefined };
+  return { committed: undefined, duplicate: undefined, stale: undefined, refusedByInterrupt: undefined };
 }
 
 export const WriteRequestEndResponse: MessageFns<WriteRequestEndResponse> = {
@@ -12390,6 +12484,9 @@ export const WriteRequestEndResponse: MessageFns<WriteRequestEndResponse> = {
     }
     if (message.stale !== undefined) {
       WriteRequestEndStale.encode(message.stale, writer.uint32(26).fork()).join();
+    }
+    if (message.refusedByInterrupt !== undefined) {
+      WriteRefusedByInterrupt.encode(message.refusedByInterrupt, writer.uint32(34).fork()).join();
     }
     return writer;
   },
@@ -12425,6 +12522,14 @@ export const WriteRequestEndResponse: MessageFns<WriteRequestEndResponse> = {
           message.stale = WriteRequestEndStale.decode(reader, reader.uint32());
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.refusedByInterrupt = WriteRefusedByInterrupt.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -12439,6 +12544,11 @@ export const WriteRequestEndResponse: MessageFns<WriteRequestEndResponse> = {
       committed: isSet(object.committed) ? WriteRequestEndCommitted.fromJSON(object.committed) : undefined,
       duplicate: isSet(object.duplicate) ? WriteRequestEndDuplicate.fromJSON(object.duplicate) : undefined,
       stale: isSet(object.stale) ? WriteRequestEndStale.fromJSON(object.stale) : undefined,
+      refusedByInterrupt: isSet(object.refusedByInterrupt)
+        ? WriteRefusedByInterrupt.fromJSON(object.refusedByInterrupt)
+        : isSet(object.refused_by_interrupt)
+        ? WriteRefusedByInterrupt.fromJSON(object.refused_by_interrupt)
+        : undefined,
     };
   },
 
@@ -12452,6 +12562,9 @@ export const WriteRequestEndResponse: MessageFns<WriteRequestEndResponse> = {
     }
     if (message.stale !== undefined) {
       obj.stale = WriteRequestEndStale.toJSON(message.stale);
+    }
+    if (message.refusedByInterrupt !== undefined) {
+      obj.refusedByInterrupt = WriteRefusedByInterrupt.toJSON(message.refusedByInterrupt);
     }
     return obj;
   },
@@ -12470,6 +12583,9 @@ export const WriteRequestEndResponse: MessageFns<WriteRequestEndResponse> = {
     message.stale = (object.stale !== undefined && object.stale !== null)
       ? WriteRequestEndStale.fromPartial(object.stale)
       : undefined;
+    message.refusedByInterrupt = (object.refusedByInterrupt !== undefined && object.refusedByInterrupt !== null)
+      ? WriteRefusedByInterrupt.fromPartial(object.refusedByInterrupt)
+      : undefined;
     return message;
   },
 };
@@ -12481,6 +12597,7 @@ function createBaseWriteRequestEndCommitted(): WriteRequestEndCommitted {
     rescheduled: undefined,
     compacted: undefined,
     interruptToolResults: [],
+    cutReplyEntry: undefined,
   };
 }
 
@@ -12500,6 +12617,9 @@ export const WriteRequestEndCommitted: MessageFns<WriteRequestEndCommitted> = {
     }
     for (const v of message.interruptToolResults) {
       RuntimeInterruptToolResult.encode(v!, writer.uint32(42).fork()).join();
+    }
+    if (message.cutReplyEntry !== undefined) {
+      LoadedEntry.encode(message.cutReplyEntry, writer.uint32(58).fork()).join();
     }
     return writer;
   },
@@ -12551,6 +12671,14 @@ export const WriteRequestEndCommitted: MessageFns<WriteRequestEndCommitted> = {
           message.interruptToolResults.push(RuntimeInterruptToolResult.decode(reader, reader.uint32()));
           continue;
         }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.cutReplyEntry = LoadedEntry.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -12575,6 +12703,11 @@ export const WriteRequestEndCommitted: MessageFns<WriteRequestEndCommitted> = {
         : globalThis.Array.isArray(object?.interrupt_tool_results)
         ? object.interrupt_tool_results.map((e: any) => RuntimeInterruptToolResult.fromJSON(e))
         : [],
+      cutReplyEntry: isSet(object.cutReplyEntry)
+        ? LoadedEntry.fromJSON(object.cutReplyEntry)
+        : isSet(object.cut_reply_entry)
+        ? LoadedEntry.fromJSON(object.cut_reply_entry)
+        : undefined,
     };
   },
 
@@ -12594,6 +12727,9 @@ export const WriteRequestEndCommitted: MessageFns<WriteRequestEndCommitted> = {
     }
     if (message.interruptToolResults?.length) {
       obj.interruptToolResults = message.interruptToolResults.map((e) => RuntimeInterruptToolResult.toJSON(e));
+    }
+    if (message.cutReplyEntry !== undefined) {
+      obj.cutReplyEntry = LoadedEntry.toJSON(message.cutReplyEntry);
     }
     return obj;
   },
@@ -12615,6 +12751,9 @@ export const WriteRequestEndCommitted: MessageFns<WriteRequestEndCommitted> = {
       : undefined;
     message.interruptToolResults = object.interruptToolResults?.map((e) => RuntimeInterruptToolResult.fromPartial(e)) ||
       [];
+    message.cutReplyEntry = (object.cutReplyEntry !== undefined && object.cutReplyEntry !== null)
+      ? LoadedEntry.fromPartial(object.cutReplyEntry)
+      : undefined;
     return message;
   },
 };
@@ -12626,6 +12765,7 @@ function createBaseWriteRequestEndDuplicate(): WriteRequestEndDuplicate {
     rescheduled: undefined,
     compacted: undefined,
     interruptToolResults: [],
+    cutReplyEntry: undefined,
   };
 }
 
@@ -12645,6 +12785,9 @@ export const WriteRequestEndDuplicate: MessageFns<WriteRequestEndDuplicate> = {
     }
     for (const v of message.interruptToolResults) {
       RuntimeInterruptToolResult.encode(v!, writer.uint32(42).fork()).join();
+    }
+    if (message.cutReplyEntry !== undefined) {
+      LoadedEntry.encode(message.cutReplyEntry, writer.uint32(58).fork()).join();
     }
     return writer;
   },
@@ -12696,6 +12839,14 @@ export const WriteRequestEndDuplicate: MessageFns<WriteRequestEndDuplicate> = {
           message.interruptToolResults.push(RuntimeInterruptToolResult.decode(reader, reader.uint32()));
           continue;
         }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.cutReplyEntry = LoadedEntry.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -12720,6 +12871,11 @@ export const WriteRequestEndDuplicate: MessageFns<WriteRequestEndDuplicate> = {
         : globalThis.Array.isArray(object?.interrupt_tool_results)
         ? object.interrupt_tool_results.map((e: any) => RuntimeInterruptToolResult.fromJSON(e))
         : [],
+      cutReplyEntry: isSet(object.cutReplyEntry)
+        ? LoadedEntry.fromJSON(object.cutReplyEntry)
+        : isSet(object.cut_reply_entry)
+        ? LoadedEntry.fromJSON(object.cut_reply_entry)
+        : undefined,
     };
   },
 
@@ -12739,6 +12895,9 @@ export const WriteRequestEndDuplicate: MessageFns<WriteRequestEndDuplicate> = {
     }
     if (message.interruptToolResults?.length) {
       obj.interruptToolResults = message.interruptToolResults.map((e) => RuntimeInterruptToolResult.toJSON(e));
+    }
+    if (message.cutReplyEntry !== undefined) {
+      obj.cutReplyEntry = LoadedEntry.toJSON(message.cutReplyEntry);
     }
     return obj;
   },
@@ -12760,6 +12919,9 @@ export const WriteRequestEndDuplicate: MessageFns<WriteRequestEndDuplicate> = {
       : undefined;
     message.interruptToolResults = object.interruptToolResults?.map((e) => RuntimeInterruptToolResult.fromPartial(e)) ||
       [];
+    message.cutReplyEntry = (object.cutReplyEntry !== undefined && object.cutReplyEntry !== null)
+      ? LoadedEntry.fromPartial(object.cutReplyEntry)
+      : undefined;
     return message;
   },
 };
@@ -13240,7 +13402,7 @@ export const FinishIdleRequest: MessageFns<FinishIdleRequest> = {
 };
 
 function createBaseFinishIdleResponse(): FinishIdleResponse {
-  return { committed: undefined, duplicate: undefined, stale: undefined };
+  return { committed: undefined, duplicate: undefined, stale: undefined, refusedByInterrupt: undefined };
 }
 
 export const FinishIdleResponse: MessageFns<FinishIdleResponse> = {
@@ -13253,6 +13415,9 @@ export const FinishIdleResponse: MessageFns<FinishIdleResponse> = {
     }
     if (message.stale !== undefined) {
       FinishIdleStale.encode(message.stale, writer.uint32(26).fork()).join();
+    }
+    if (message.refusedByInterrupt !== undefined) {
+      WriteRefusedByInterrupt.encode(message.refusedByInterrupt, writer.uint32(34).fork()).join();
     }
     return writer;
   },
@@ -13288,6 +13453,14 @@ export const FinishIdleResponse: MessageFns<FinishIdleResponse> = {
           message.stale = FinishIdleStale.decode(reader, reader.uint32());
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.refusedByInterrupt = WriteRefusedByInterrupt.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -13302,6 +13475,11 @@ export const FinishIdleResponse: MessageFns<FinishIdleResponse> = {
       committed: isSet(object.committed) ? FinishIdleCommitted.fromJSON(object.committed) : undefined,
       duplicate: isSet(object.duplicate) ? FinishIdleDuplicate.fromJSON(object.duplicate) : undefined,
       stale: isSet(object.stale) ? FinishIdleStale.fromJSON(object.stale) : undefined,
+      refusedByInterrupt: isSet(object.refusedByInterrupt)
+        ? WriteRefusedByInterrupt.fromJSON(object.refusedByInterrupt)
+        : isSet(object.refused_by_interrupt)
+        ? WriteRefusedByInterrupt.fromJSON(object.refused_by_interrupt)
+        : undefined,
     };
   },
 
@@ -13315,6 +13493,9 @@ export const FinishIdleResponse: MessageFns<FinishIdleResponse> = {
     }
     if (message.stale !== undefined) {
       obj.stale = FinishIdleStale.toJSON(message.stale);
+    }
+    if (message.refusedByInterrupt !== undefined) {
+      obj.refusedByInterrupt = WriteRefusedByInterrupt.toJSON(message.refusedByInterrupt);
     }
     return obj;
   },
@@ -13332,6 +13513,9 @@ export const FinishIdleResponse: MessageFns<FinishIdleResponse> = {
       : undefined;
     message.stale = (object.stale !== undefined && object.stale !== null)
       ? FinishIdleStale.fromPartial(object.stale)
+      : undefined;
+    message.refusedByInterrupt = (object.refusedByInterrupt !== undefined && object.refusedByInterrupt !== null)
+      ? WriteRefusedByInterrupt.fromPartial(object.refusedByInterrupt)
       : undefined;
     return message;
   },

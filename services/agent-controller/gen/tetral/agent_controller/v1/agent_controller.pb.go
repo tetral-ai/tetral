@@ -3836,6 +3836,7 @@ type CommitInputsContextApplication struct {
 	state                    protoimpl.MessageState `protogen:"open.v1"`
 	AssignedContextSequences []int64                `protobuf:"varint,1,rep,packed,name=assigned_context_sequences,json=assignedContextSequences,proto3" json:"assigned_context_sequences,omitempty"`
 	PendingAttachmentJson    []string               `protobuf:"bytes,2,rep,name=pending_attachment_json,json=pendingAttachmentJson,proto3" json:"pending_attachment_json,omitempty"`
+	CommittedEntries         []*LoadedEntry         `protobuf:"bytes,3,rep,name=committed_entries,json=committedEntries,proto3" json:"committed_entries,omitempty"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -3880,6 +3881,13 @@ func (x *CommitInputsContextApplication) GetAssignedContextSequences() []int64 {
 func (x *CommitInputsContextApplication) GetPendingAttachmentJson() []string {
 	if x != nil {
 		return x.PendingAttachmentJson
+	}
+	return nil
+}
+
+func (x *CommitInputsContextApplication) GetCommittedEntries() []*LoadedEntry {
+	if x != nil {
+		return x.CommittedEntries
 	}
 	return nil
 }
@@ -6608,6 +6616,7 @@ type WriteEventResponse struct {
 	//	*WriteEventResponse_Committed
 	//	*WriteEventResponse_Duplicate
 	//	*WriteEventResponse_Stale
+	//	*WriteEventResponse_RefusedByInterrupt
 	Outcome       isWriteEventResponse_Outcome `protobuf_oneof:"outcome"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6677,6 +6686,15 @@ func (x *WriteEventResponse) GetStale() *WriteEventStale {
 	return nil
 }
 
+func (x *WriteEventResponse) GetRefusedByInterrupt() *WriteRefusedByInterrupt {
+	if x != nil {
+		if x, ok := x.Outcome.(*WriteEventResponse_RefusedByInterrupt); ok {
+			return x.RefusedByInterrupt
+		}
+	}
+	return nil
+}
+
 type isWriteEventResponse_Outcome interface {
 	isWriteEventResponse_Outcome()
 }
@@ -6693,11 +6711,53 @@ type WriteEventResponse_Stale struct {
 	Stale *WriteEventStale `protobuf:"bytes,3,opt,name=stale,proto3,oneof"`
 }
 
+type WriteEventResponse_RefusedByInterrupt struct {
+	RefusedByInterrupt *WriteRefusedByInterrupt `protobuf:"bytes,4,opt,name=refused_by_interrupt,json=refusedByInterrupt,proto3,oneof"`
+}
+
 func (*WriteEventResponse_Committed) isWriteEventResponse_Outcome() {}
 
 func (*WriteEventResponse_Duplicate) isWriteEventResponse_Outcome() {}
 
 func (*WriteEventResponse_Stale) isWriteEventResponse_Outcome() {}
+
+func (*WriteEventResponse_RefusedByInterrupt) isWriteEventResponse_Outcome() {}
+
+type WriteRefusedByInterrupt struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WriteRefusedByInterrupt) Reset() {
+	*x = WriteRefusedByInterrupt{}
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[93]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WriteRefusedByInterrupt) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WriteRefusedByInterrupt) ProtoMessage() {}
+
+func (x *WriteRefusedByInterrupt) ProtoReflect() protoreflect.Message {
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[93]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WriteRefusedByInterrupt.ProtoReflect.Descriptor instead.
+func (*WriteRefusedByInterrupt) Descriptor() ([]byte, []int) {
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{93}
+}
 
 type WriteEventCommitted struct {
 	state                   protoimpl.MessageState `protogen:"open.v1"`
@@ -6709,7 +6769,7 @@ type WriteEventCommitted struct {
 
 func (x *WriteEventCommitted) Reset() {
 	*x = WriteEventCommitted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[93]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6721,7 +6781,7 @@ func (x *WriteEventCommitted) String() string {
 func (*WriteEventCommitted) ProtoMessage() {}
 
 func (x *WriteEventCommitted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[93]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6734,7 +6794,7 @@ func (x *WriteEventCommitted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteEventCommitted.ProtoReflect.Descriptor instead.
 func (*WriteEventCommitted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{93}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *WriteEventCommitted) GetEventId() string {
@@ -6761,7 +6821,7 @@ type WriteEventDuplicate struct {
 
 func (x *WriteEventDuplicate) Reset() {
 	*x = WriteEventDuplicate{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[94]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6773,7 +6833,7 @@ func (x *WriteEventDuplicate) String() string {
 func (*WriteEventDuplicate) ProtoMessage() {}
 
 func (x *WriteEventDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[94]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6786,7 +6846,7 @@ func (x *WriteEventDuplicate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteEventDuplicate.ProtoReflect.Descriptor instead.
 func (*WriteEventDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{94}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *WriteEventDuplicate) GetEventId() string {
@@ -6811,7 +6871,7 @@ type WriteEventStale struct {
 
 func (x *WriteEventStale) Reset() {
 	*x = WriteEventStale{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[95]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6823,7 +6883,7 @@ func (x *WriteEventStale) String() string {
 func (*WriteEventStale) ProtoMessage() {}
 
 func (x *WriteEventStale) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[95]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6836,7 +6896,7 @@ func (x *WriteEventStale) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteEventStale.ProtoReflect.Descriptor instead.
 func (*WriteEventStale) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{95}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{96}
 }
 
 type SettleToolResultRequest struct {
@@ -6849,7 +6909,7 @@ type SettleToolResultRequest struct {
 
 func (x *SettleToolResultRequest) Reset() {
 	*x = SettleToolResultRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[96]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6861,7 +6921,7 @@ func (x *SettleToolResultRequest) String() string {
 func (*SettleToolResultRequest) ProtoMessage() {}
 
 func (x *SettleToolResultRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[96]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6874,7 +6934,7 @@ func (x *SettleToolResultRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettleToolResultRequest.ProtoReflect.Descriptor instead.
 func (*SettleToolResultRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{96}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *SettleToolResultRequest) GetScope() *RuntimeScope {
@@ -6905,7 +6965,7 @@ type SettleToolResultResponse struct {
 
 func (x *SettleToolResultResponse) Reset() {
 	*x = SettleToolResultResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[97]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6917,7 +6977,7 @@ func (x *SettleToolResultResponse) String() string {
 func (*SettleToolResultResponse) ProtoMessage() {}
 
 func (x *SettleToolResultResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[97]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6930,7 +6990,7 @@ func (x *SettleToolResultResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettleToolResultResponse.ProtoReflect.Descriptor instead.
 func (*SettleToolResultResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{97}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *SettleToolResultResponse) GetOutcome() isSettleToolResultResponse_Outcome {
@@ -6997,7 +7057,7 @@ type ToolResultCommitted struct {
 
 func (x *ToolResultCommitted) Reset() {
 	*x = ToolResultCommitted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[98]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7009,7 +7069,7 @@ func (x *ToolResultCommitted) String() string {
 func (*ToolResultCommitted) ProtoMessage() {}
 
 func (x *ToolResultCommitted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[98]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7022,7 +7082,7 @@ func (x *ToolResultCommitted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolResultCommitted.ProtoReflect.Descriptor instead.
 func (*ToolResultCommitted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{98}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{99}
 }
 
 type ToolResultDuplicate struct {
@@ -7033,7 +7093,7 @@ type ToolResultDuplicate struct {
 
 func (x *ToolResultDuplicate) Reset() {
 	*x = ToolResultDuplicate{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[99]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7045,7 +7105,7 @@ func (x *ToolResultDuplicate) String() string {
 func (*ToolResultDuplicate) ProtoMessage() {}
 
 func (x *ToolResultDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[99]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7058,7 +7118,7 @@ func (x *ToolResultDuplicate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolResultDuplicate.ProtoReflect.Descriptor instead.
 func (*ToolResultDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{99}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{100}
 }
 
 type ToolResultStale struct {
@@ -7069,7 +7129,7 @@ type ToolResultStale struct {
 
 func (x *ToolResultStale) Reset() {
 	*x = ToolResultStale{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[100]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7081,7 +7141,7 @@ func (x *ToolResultStale) String() string {
 func (*ToolResultStale) ProtoMessage() {}
 
 func (x *ToolResultStale) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[100]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7094,7 +7154,7 @@ func (x *ToolResultStale) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolResultStale.ProtoReflect.Descriptor instead.
 func (*ToolResultStale) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{100}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{101}
 }
 
 type WriteRequestEndRequest struct {
@@ -7121,7 +7181,7 @@ type WriteRequestEndRequest struct {
 
 func (x *WriteRequestEndRequest) Reset() {
 	*x = WriteRequestEndRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[101]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7133,7 +7193,7 @@ func (x *WriteRequestEndRequest) String() string {
 func (*WriteRequestEndRequest) ProtoMessage() {}
 
 func (x *WriteRequestEndRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[101]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7146,7 +7206,7 @@ func (x *WriteRequestEndRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteRequestEndRequest.ProtoReflect.Descriptor instead.
 func (*WriteRequestEndRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{101}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *WriteRequestEndRequest) GetScope() *RuntimeScope {
@@ -7273,7 +7333,7 @@ type TurnError struct {
 
 func (x *TurnError) Reset() {
 	*x = TurnError{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[102]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7285,7 +7345,7 @@ func (x *TurnError) String() string {
 func (*TurnError) ProtoMessage() {}
 
 func (x *TurnError) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[102]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7298,7 +7358,7 @@ func (x *TurnError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TurnError.ProtoReflect.Descriptor instead.
 func (*TurnError) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{102}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *TurnError) GetErrorType() string {
@@ -7339,7 +7399,7 @@ type RequestEndInterruptSettlement struct {
 
 func (x *RequestEndInterruptSettlement) Reset() {
 	*x = RequestEndInterruptSettlement{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[103]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7351,7 +7411,7 @@ func (x *RequestEndInterruptSettlement) String() string {
 func (*RequestEndInterruptSettlement) ProtoMessage() {}
 
 func (x *RequestEndInterruptSettlement) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[103]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7364,7 +7424,7 @@ func (x *RequestEndInterruptSettlement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestEndInterruptSettlement.ProtoReflect.Descriptor instead.
 func (*RequestEndInterruptSettlement) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{103}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *RequestEndInterruptSettlement) GetRuntimeInputId() string {
@@ -7388,6 +7448,7 @@ type WriteRequestEndResponse struct {
 	//	*WriteRequestEndResponse_Committed
 	//	*WriteRequestEndResponse_Duplicate
 	//	*WriteRequestEndResponse_Stale
+	//	*WriteRequestEndResponse_RefusedByInterrupt
 	Outcome       isWriteRequestEndResponse_Outcome `protobuf_oneof:"outcome"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7395,7 +7456,7 @@ type WriteRequestEndResponse struct {
 
 func (x *WriteRequestEndResponse) Reset() {
 	*x = WriteRequestEndResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[104]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7407,7 +7468,7 @@ func (x *WriteRequestEndResponse) String() string {
 func (*WriteRequestEndResponse) ProtoMessage() {}
 
 func (x *WriteRequestEndResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[104]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7420,7 +7481,7 @@ func (x *WriteRequestEndResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteRequestEndResponse.ProtoReflect.Descriptor instead.
 func (*WriteRequestEndResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{104}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *WriteRequestEndResponse) GetOutcome() isWriteRequestEndResponse_Outcome {
@@ -7457,6 +7518,15 @@ func (x *WriteRequestEndResponse) GetStale() *WriteRequestEndStale {
 	return nil
 }
 
+func (x *WriteRequestEndResponse) GetRefusedByInterrupt() *WriteRefusedByInterrupt {
+	if x != nil {
+		if x, ok := x.Outcome.(*WriteRequestEndResponse_RefusedByInterrupt); ok {
+			return x.RefusedByInterrupt
+		}
+	}
+	return nil
+}
+
 type isWriteRequestEndResponse_Outcome interface {
 	isWriteRequestEndResponse_Outcome()
 }
@@ -7473,11 +7543,17 @@ type WriteRequestEndResponse_Stale struct {
 	Stale *WriteRequestEndStale `protobuf:"bytes,3,opt,name=stale,proto3,oneof"`
 }
 
+type WriteRequestEndResponse_RefusedByInterrupt struct {
+	RefusedByInterrupt *WriteRefusedByInterrupt `protobuf:"bytes,4,opt,name=refused_by_interrupt,json=refusedByInterrupt,proto3,oneof"`
+}
+
 func (*WriteRequestEndResponse_Committed) isWriteRequestEndResponse_Outcome() {}
 
 func (*WriteRequestEndResponse_Duplicate) isWriteRequestEndResponse_Outcome() {}
 
 func (*WriteRequestEndResponse_Stale) isWriteRequestEndResponse_Outcome() {}
+
+func (*WriteRequestEndResponse_RefusedByInterrupt) isWriteRequestEndResponse_Outcome() {}
 
 type WriteRequestEndCommitted struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
@@ -7489,13 +7565,14 @@ type WriteRequestEndCommitted struct {
 	//	*WriteRequestEndCommitted_Compacted
 	Disposition          isWriteRequestEndCommitted_Disposition `protobuf_oneof:"disposition"`
 	InterruptToolResults []*RuntimeInterruptToolResult          `protobuf:"bytes,5,rep,name=interrupt_tool_results,json=interruptToolResults,proto3" json:"interrupt_tool_results,omitempty"`
+	CutReplyEntry        *LoadedEntry                           `protobuf:"bytes,7,opt,name=cut_reply_entry,json=cutReplyEntry,proto3" json:"cut_reply_entry,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
 
 func (x *WriteRequestEndCommitted) Reset() {
 	*x = WriteRequestEndCommitted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[105]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7507,7 +7584,7 @@ func (x *WriteRequestEndCommitted) String() string {
 func (*WriteRequestEndCommitted) ProtoMessage() {}
 
 func (x *WriteRequestEndCommitted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[105]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7520,7 +7597,7 @@ func (x *WriteRequestEndCommitted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteRequestEndCommitted.ProtoReflect.Descriptor instead.
 func (*WriteRequestEndCommitted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{105}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *WriteRequestEndCommitted) GetRequestEndEventId() string {
@@ -7571,6 +7648,13 @@ func (x *WriteRequestEndCommitted) GetInterruptToolResults() []*RuntimeInterrupt
 	return nil
 }
 
+func (x *WriteRequestEndCommitted) GetCutReplyEntry() *LoadedEntry {
+	if x != nil {
+		return x.CutReplyEntry
+	}
+	return nil
+}
+
 type isWriteRequestEndCommitted_Disposition interface {
 	isWriteRequestEndCommitted_Disposition()
 }
@@ -7603,13 +7687,14 @@ type WriteRequestEndDuplicate struct {
 	//	*WriteRequestEndDuplicate_Compacted
 	Disposition          isWriteRequestEndDuplicate_Disposition `protobuf_oneof:"disposition"`
 	InterruptToolResults []*RuntimeInterruptToolResult          `protobuf:"bytes,5,rep,name=interrupt_tool_results,json=interruptToolResults,proto3" json:"interrupt_tool_results,omitempty"`
+	CutReplyEntry        *LoadedEntry                           `protobuf:"bytes,7,opt,name=cut_reply_entry,json=cutReplyEntry,proto3" json:"cut_reply_entry,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
 
 func (x *WriteRequestEndDuplicate) Reset() {
 	*x = WriteRequestEndDuplicate{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[106]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7621,7 +7706,7 @@ func (x *WriteRequestEndDuplicate) String() string {
 func (*WriteRequestEndDuplicate) ProtoMessage() {}
 
 func (x *WriteRequestEndDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[106]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7634,7 +7719,7 @@ func (x *WriteRequestEndDuplicate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteRequestEndDuplicate.ProtoReflect.Descriptor instead.
 func (*WriteRequestEndDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{106}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *WriteRequestEndDuplicate) GetRequestEndEventId() string {
@@ -7685,6 +7770,13 @@ func (x *WriteRequestEndDuplicate) GetInterruptToolResults() []*RuntimeInterrupt
 	return nil
 }
 
+func (x *WriteRequestEndDuplicate) GetCutReplyEntry() *LoadedEntry {
+	if x != nil {
+		return x.CutReplyEntry
+	}
+	return nil
+}
+
 type isWriteRequestEndDuplicate_Disposition interface {
 	isWriteRequestEndDuplicate_Disposition()
 }
@@ -7715,7 +7807,7 @@ type WriteRequestEndStale struct {
 
 func (x *WriteRequestEndStale) Reset() {
 	*x = WriteRequestEndStale{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[107]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7727,7 +7819,7 @@ func (x *WriteRequestEndStale) String() string {
 func (*WriteRequestEndStale) ProtoMessage() {}
 
 func (x *WriteRequestEndStale) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[107]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7740,7 +7832,7 @@ func (x *WriteRequestEndStale) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteRequestEndStale.ProtoReflect.Descriptor instead.
 func (*WriteRequestEndStale) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{107}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{108}
 }
 
 type RequestEndOrdinary struct {
@@ -7752,7 +7844,7 @@ type RequestEndOrdinary struct {
 
 func (x *RequestEndOrdinary) Reset() {
 	*x = RequestEndOrdinary{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[108]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7764,7 +7856,7 @@ func (x *RequestEndOrdinary) String() string {
 func (*RequestEndOrdinary) ProtoMessage() {}
 
 func (x *RequestEndOrdinary) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[108]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7777,7 +7869,7 @@ func (x *RequestEndOrdinary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestEndOrdinary.ProtoReflect.Descriptor instead.
 func (*RequestEndOrdinary) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{108}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *RequestEndOrdinary) GetSealedMessageSequence() int64 {
@@ -7796,7 +7888,7 @@ type RequestEndRescheduled struct {
 
 func (x *RequestEndRescheduled) Reset() {
 	*x = RequestEndRescheduled{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[109]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7808,7 +7900,7 @@ func (x *RequestEndRescheduled) String() string {
 func (*RequestEndRescheduled) ProtoMessage() {}
 
 func (x *RequestEndRescheduled) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[109]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7821,7 +7913,7 @@ func (x *RequestEndRescheduled) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestEndRescheduled.ProtoReflect.Descriptor instead.
 func (*RequestEndRescheduled) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{109}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *RequestEndRescheduled) GetEffectiveDeadline() string {
@@ -7841,7 +7933,7 @@ type RequestEndCompacted struct {
 
 func (x *RequestEndCompacted) Reset() {
 	*x = RequestEndCompacted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[110]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7853,7 +7945,7 @@ func (x *RequestEndCompacted) String() string {
 func (*RequestEndCompacted) ProtoMessage() {}
 
 func (x *RequestEndCompacted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[110]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7866,7 +7958,7 @@ func (x *RequestEndCompacted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestEndCompacted.ProtoReflect.Descriptor instead.
 func (*RequestEndCompacted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{110}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *RequestEndCompacted) GetCompactionEventId() string {
@@ -7894,7 +7986,7 @@ type RequestEndReschedule struct {
 
 func (x *RequestEndReschedule) Reset() {
 	*x = RequestEndReschedule{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[111]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7906,7 +7998,7 @@ func (x *RequestEndReschedule) String() string {
 func (*RequestEndReschedule) ProtoMessage() {}
 
 func (x *RequestEndReschedule) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[111]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7919,7 +8011,7 @@ func (x *RequestEndReschedule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestEndReschedule.ProtoReflect.Descriptor instead.
 func (*RequestEndReschedule) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{111}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *RequestEndReschedule) GetAttempt() int32 {
@@ -7955,7 +8047,7 @@ type FinishIdleRequest struct {
 
 func (x *FinishIdleRequest) Reset() {
 	*x = FinishIdleRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[112]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7967,7 +8059,7 @@ func (x *FinishIdleRequest) String() string {
 func (*FinishIdleRequest) ProtoMessage() {}
 
 func (x *FinishIdleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[112]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7980,7 +8072,7 @@ func (x *FinishIdleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinishIdleRequest.ProtoReflect.Descriptor instead.
 func (*FinishIdleRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{112}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *FinishIdleRequest) GetScope() *RuntimeScope {
@@ -8018,6 +8110,7 @@ type FinishIdleResponse struct {
 	//	*FinishIdleResponse_Committed
 	//	*FinishIdleResponse_Duplicate
 	//	*FinishIdleResponse_Stale
+	//	*FinishIdleResponse_RefusedByInterrupt
 	Outcome       isFinishIdleResponse_Outcome `protobuf_oneof:"outcome"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -8025,7 +8118,7 @@ type FinishIdleResponse struct {
 
 func (x *FinishIdleResponse) Reset() {
 	*x = FinishIdleResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[113]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8037,7 +8130,7 @@ func (x *FinishIdleResponse) String() string {
 func (*FinishIdleResponse) ProtoMessage() {}
 
 func (x *FinishIdleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[113]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8050,7 +8143,7 @@ func (x *FinishIdleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinishIdleResponse.ProtoReflect.Descriptor instead.
 func (*FinishIdleResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{113}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *FinishIdleResponse) GetOutcome() isFinishIdleResponse_Outcome {
@@ -8087,6 +8180,15 @@ func (x *FinishIdleResponse) GetStale() *FinishIdleStale {
 	return nil
 }
 
+func (x *FinishIdleResponse) GetRefusedByInterrupt() *WriteRefusedByInterrupt {
+	if x != nil {
+		if x, ok := x.Outcome.(*FinishIdleResponse_RefusedByInterrupt); ok {
+			return x.RefusedByInterrupt
+		}
+	}
+	return nil
+}
+
 type isFinishIdleResponse_Outcome interface {
 	isFinishIdleResponse_Outcome()
 }
@@ -8103,11 +8205,17 @@ type FinishIdleResponse_Stale struct {
 	Stale *FinishIdleStale `protobuf:"bytes,3,opt,name=stale,proto3,oneof"`
 }
 
+type FinishIdleResponse_RefusedByInterrupt struct {
+	RefusedByInterrupt *WriteRefusedByInterrupt `protobuf:"bytes,4,opt,name=refused_by_interrupt,json=refusedByInterrupt,proto3,oneof"`
+}
+
 func (*FinishIdleResponse_Committed) isFinishIdleResponse_Outcome() {}
 
 func (*FinishIdleResponse_Duplicate) isFinishIdleResponse_Outcome() {}
 
 func (*FinishIdleResponse_Stale) isFinishIdleResponse_Outcome() {}
+
+func (*FinishIdleResponse_RefusedByInterrupt) isFinishIdleResponse_Outcome() {}
 
 type FinishIdleCommitted struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -8118,7 +8226,7 @@ type FinishIdleCommitted struct {
 
 func (x *FinishIdleCommitted) Reset() {
 	*x = FinishIdleCommitted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[114]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8130,7 +8238,7 @@ func (x *FinishIdleCommitted) String() string {
 func (*FinishIdleCommitted) ProtoMessage() {}
 
 func (x *FinishIdleCommitted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[114]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8143,7 +8251,7 @@ func (x *FinishIdleCommitted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinishIdleCommitted.ProtoReflect.Descriptor instead.
 func (*FinishIdleCommitted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{114}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *FinishIdleCommitted) GetIdleEventId() string {
@@ -8162,7 +8270,7 @@ type FinishIdleDuplicate struct {
 
 func (x *FinishIdleDuplicate) Reset() {
 	*x = FinishIdleDuplicate{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[115]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8174,7 +8282,7 @@ func (x *FinishIdleDuplicate) String() string {
 func (*FinishIdleDuplicate) ProtoMessage() {}
 
 func (x *FinishIdleDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[115]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8187,7 +8295,7 @@ func (x *FinishIdleDuplicate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinishIdleDuplicate.ProtoReflect.Descriptor instead.
 func (*FinishIdleDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{115}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *FinishIdleDuplicate) GetIdleEventId() string {
@@ -8205,7 +8313,7 @@ type FinishIdleStale struct {
 
 func (x *FinishIdleStale) Reset() {
 	*x = FinishIdleStale{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[116]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8217,7 +8325,7 @@ func (x *FinishIdleStale) String() string {
 func (*FinishIdleStale) ProtoMessage() {}
 
 func (x *FinishIdleStale) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[116]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8230,7 +8338,7 @@ func (x *FinishIdleStale) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FinishIdleStale.ProtoReflect.Descriptor instead.
 func (*FinishIdleStale) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{116}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{117}
 }
 
 type CreateSubagentThreadRequest struct {
@@ -8247,7 +8355,7 @@ type CreateSubagentThreadRequest struct {
 
 func (x *CreateSubagentThreadRequest) Reset() {
 	*x = CreateSubagentThreadRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[117]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8259,7 +8367,7 @@ func (x *CreateSubagentThreadRequest) String() string {
 func (*CreateSubagentThreadRequest) ProtoMessage() {}
 
 func (x *CreateSubagentThreadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[117]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8272,7 +8380,7 @@ func (x *CreateSubagentThreadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSubagentThreadRequest.ProtoReflect.Descriptor instead.
 func (*CreateSubagentThreadRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{117}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *CreateSubagentThreadRequest) GetScope() *RuntimeScope {
@@ -8330,7 +8438,7 @@ type CreateSubagentThreadResponse struct {
 
 func (x *CreateSubagentThreadResponse) Reset() {
 	*x = CreateSubagentThreadResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[118]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8342,7 +8450,7 @@ func (x *CreateSubagentThreadResponse) String() string {
 func (*CreateSubagentThreadResponse) ProtoMessage() {}
 
 func (x *CreateSubagentThreadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[118]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8355,7 +8463,7 @@ func (x *CreateSubagentThreadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSubagentThreadResponse.ProtoReflect.Descriptor instead.
 func (*CreateSubagentThreadResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{118}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *CreateSubagentThreadResponse) GetOutcome() isCreateSubagentThreadResponse_Outcome {
@@ -8408,7 +8516,7 @@ type CreateSubagentThreadCommitted struct {
 
 func (x *CreateSubagentThreadCommitted) Reset() {
 	*x = CreateSubagentThreadCommitted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[119]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8420,7 +8528,7 @@ func (x *CreateSubagentThreadCommitted) String() string {
 func (*CreateSubagentThreadCommitted) ProtoMessage() {}
 
 func (x *CreateSubagentThreadCommitted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[119]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8433,7 +8541,7 @@ func (x *CreateSubagentThreadCommitted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSubagentThreadCommitted.ProtoReflect.Descriptor instead.
 func (*CreateSubagentThreadCommitted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{119}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *CreateSubagentThreadCommitted) GetChildThreadId() string {
@@ -8452,7 +8560,7 @@ type CreateSubagentThreadDuplicate struct {
 
 func (x *CreateSubagentThreadDuplicate) Reset() {
 	*x = CreateSubagentThreadDuplicate{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[120]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8464,7 +8572,7 @@ func (x *CreateSubagentThreadDuplicate) String() string {
 func (*CreateSubagentThreadDuplicate) ProtoMessage() {}
 
 func (x *CreateSubagentThreadDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[120]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8477,7 +8585,7 @@ func (x *CreateSubagentThreadDuplicate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSubagentThreadDuplicate.ProtoReflect.Descriptor instead.
 func (*CreateSubagentThreadDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{120}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *CreateSubagentThreadDuplicate) GetChildThreadId() string {
@@ -8497,7 +8605,7 @@ type EnsureApprovalReviewerTrunkRequest struct {
 
 func (x *EnsureApprovalReviewerTrunkRequest) Reset() {
 	*x = EnsureApprovalReviewerTrunkRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[121]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8509,7 +8617,7 @@ func (x *EnsureApprovalReviewerTrunkRequest) String() string {
 func (*EnsureApprovalReviewerTrunkRequest) ProtoMessage() {}
 
 func (x *EnsureApprovalReviewerTrunkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[121]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8522,7 +8630,7 @@ func (x *EnsureApprovalReviewerTrunkRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use EnsureApprovalReviewerTrunkRequest.ProtoReflect.Descriptor instead.
 func (*EnsureApprovalReviewerTrunkRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{121}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *EnsureApprovalReviewerTrunkRequest) GetScope() *RuntimeScope {
@@ -8553,7 +8661,7 @@ type EnsureApprovalReviewerTrunkResponse struct {
 
 func (x *EnsureApprovalReviewerTrunkResponse) Reset() {
 	*x = EnsureApprovalReviewerTrunkResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[122]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8565,7 +8673,7 @@ func (x *EnsureApprovalReviewerTrunkResponse) String() string {
 func (*EnsureApprovalReviewerTrunkResponse) ProtoMessage() {}
 
 func (x *EnsureApprovalReviewerTrunkResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[122]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8578,7 +8686,7 @@ func (x *EnsureApprovalReviewerTrunkResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use EnsureApprovalReviewerTrunkResponse.ProtoReflect.Descriptor instead.
 func (*EnsureApprovalReviewerTrunkResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{122}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *EnsureApprovalReviewerTrunkResponse) GetOutcome() isEnsureApprovalReviewerTrunkResponse_Outcome {
@@ -8648,7 +8756,7 @@ type EnsureApprovalReviewerTrunkCommitted struct {
 
 func (x *EnsureApprovalReviewerTrunkCommitted) Reset() {
 	*x = EnsureApprovalReviewerTrunkCommitted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[123]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8660,7 +8768,7 @@ func (x *EnsureApprovalReviewerTrunkCommitted) String() string {
 func (*EnsureApprovalReviewerTrunkCommitted) ProtoMessage() {}
 
 func (x *EnsureApprovalReviewerTrunkCommitted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[123]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8673,7 +8781,7 @@ func (x *EnsureApprovalReviewerTrunkCommitted) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use EnsureApprovalReviewerTrunkCommitted.ProtoReflect.Descriptor instead.
 func (*EnsureApprovalReviewerTrunkCommitted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{123}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *EnsureApprovalReviewerTrunkCommitted) GetReviewerThreadId() string {
@@ -8692,7 +8800,7 @@ type EnsureApprovalReviewerTrunkDuplicate struct {
 
 func (x *EnsureApprovalReviewerTrunkDuplicate) Reset() {
 	*x = EnsureApprovalReviewerTrunkDuplicate{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[124]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8704,7 +8812,7 @@ func (x *EnsureApprovalReviewerTrunkDuplicate) String() string {
 func (*EnsureApprovalReviewerTrunkDuplicate) ProtoMessage() {}
 
 func (x *EnsureApprovalReviewerTrunkDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[124]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8717,7 +8825,7 @@ func (x *EnsureApprovalReviewerTrunkDuplicate) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use EnsureApprovalReviewerTrunkDuplicate.ProtoReflect.Descriptor instead.
 func (*EnsureApprovalReviewerTrunkDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{124}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *EnsureApprovalReviewerTrunkDuplicate) GetReviewerThreadId() string {
@@ -8735,7 +8843,7 @@ type EnsureApprovalReviewerTrunkStale struct {
 
 func (x *EnsureApprovalReviewerTrunkStale) Reset() {
 	*x = EnsureApprovalReviewerTrunkStale{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[125]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8747,7 +8855,7 @@ func (x *EnsureApprovalReviewerTrunkStale) String() string {
 func (*EnsureApprovalReviewerTrunkStale) ProtoMessage() {}
 
 func (x *EnsureApprovalReviewerTrunkStale) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[125]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8760,7 +8868,7 @@ func (x *EnsureApprovalReviewerTrunkStale) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnsureApprovalReviewerTrunkStale.ProtoReflect.Descriptor instead.
 func (*EnsureApprovalReviewerTrunkStale) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{125}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{126}
 }
 
 type EnsureApprovalReviewerSidecarRequest struct {
@@ -8773,7 +8881,7 @@ type EnsureApprovalReviewerSidecarRequest struct {
 
 func (x *EnsureApprovalReviewerSidecarRequest) Reset() {
 	*x = EnsureApprovalReviewerSidecarRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[126]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8785,7 +8893,7 @@ func (x *EnsureApprovalReviewerSidecarRequest) String() string {
 func (*EnsureApprovalReviewerSidecarRequest) ProtoMessage() {}
 
 func (x *EnsureApprovalReviewerSidecarRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[126]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8798,7 +8906,7 @@ func (x *EnsureApprovalReviewerSidecarRequest) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use EnsureApprovalReviewerSidecarRequest.ProtoReflect.Descriptor instead.
 func (*EnsureApprovalReviewerSidecarRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{126}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *EnsureApprovalReviewerSidecarRequest) GetScope() *RuntimeScope {
@@ -8829,7 +8937,7 @@ type EnsureApprovalReviewerSidecarResponse struct {
 
 func (x *EnsureApprovalReviewerSidecarResponse) Reset() {
 	*x = EnsureApprovalReviewerSidecarResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[127]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8841,7 +8949,7 @@ func (x *EnsureApprovalReviewerSidecarResponse) String() string {
 func (*EnsureApprovalReviewerSidecarResponse) ProtoMessage() {}
 
 func (x *EnsureApprovalReviewerSidecarResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[127]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8854,7 +8962,7 @@ func (x *EnsureApprovalReviewerSidecarResponse) ProtoReflect() protoreflect.Mess
 
 // Deprecated: Use EnsureApprovalReviewerSidecarResponse.ProtoReflect.Descriptor instead.
 func (*EnsureApprovalReviewerSidecarResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{127}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *EnsureApprovalReviewerSidecarResponse) GetOutcome() isEnsureApprovalReviewerSidecarResponse_Outcome {
@@ -8925,7 +9033,7 @@ type EnsureApprovalReviewerSidecarCommitted struct {
 
 func (x *EnsureApprovalReviewerSidecarCommitted) Reset() {
 	*x = EnsureApprovalReviewerSidecarCommitted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[128]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8937,7 +9045,7 @@ func (x *EnsureApprovalReviewerSidecarCommitted) String() string {
 func (*EnsureApprovalReviewerSidecarCommitted) ProtoMessage() {}
 
 func (x *EnsureApprovalReviewerSidecarCommitted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[128]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8950,7 +9058,7 @@ func (x *EnsureApprovalReviewerSidecarCommitted) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use EnsureApprovalReviewerSidecarCommitted.ProtoReflect.Descriptor instead.
 func (*EnsureApprovalReviewerSidecarCommitted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{128}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *EnsureApprovalReviewerSidecarCommitted) GetReviewerThreadId() string {
@@ -8969,7 +9077,7 @@ type EnsureApprovalReviewerSidecarDuplicate struct {
 
 func (x *EnsureApprovalReviewerSidecarDuplicate) Reset() {
 	*x = EnsureApprovalReviewerSidecarDuplicate{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[129]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8981,7 +9089,7 @@ func (x *EnsureApprovalReviewerSidecarDuplicate) String() string {
 func (*EnsureApprovalReviewerSidecarDuplicate) ProtoMessage() {}
 
 func (x *EnsureApprovalReviewerSidecarDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[129]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8994,7 +9102,7 @@ func (x *EnsureApprovalReviewerSidecarDuplicate) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use EnsureApprovalReviewerSidecarDuplicate.ProtoReflect.Descriptor instead.
 func (*EnsureApprovalReviewerSidecarDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{129}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *EnsureApprovalReviewerSidecarDuplicate) GetReviewerThreadId() string {
@@ -9012,7 +9120,7 @@ type EnsureApprovalReviewerSidecarStale struct {
 
 func (x *EnsureApprovalReviewerSidecarStale) Reset() {
 	*x = EnsureApprovalReviewerSidecarStale{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[130]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9024,7 +9132,7 @@ func (x *EnsureApprovalReviewerSidecarStale) String() string {
 func (*EnsureApprovalReviewerSidecarStale) ProtoMessage() {}
 
 func (x *EnsureApprovalReviewerSidecarStale) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[130]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9037,7 +9145,7 @@ func (x *EnsureApprovalReviewerSidecarStale) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use EnsureApprovalReviewerSidecarStale.ProtoReflect.Descriptor instead.
 func (*EnsureApprovalReviewerSidecarStale) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{130}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{131}
 }
 
 type AdmitApprovalReviewInputRequest struct {
@@ -9051,7 +9159,7 @@ type AdmitApprovalReviewInputRequest struct {
 
 func (x *AdmitApprovalReviewInputRequest) Reset() {
 	*x = AdmitApprovalReviewInputRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[131]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9063,7 +9171,7 @@ func (x *AdmitApprovalReviewInputRequest) String() string {
 func (*AdmitApprovalReviewInputRequest) ProtoMessage() {}
 
 func (x *AdmitApprovalReviewInputRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[131]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9076,7 +9184,7 @@ func (x *AdmitApprovalReviewInputRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdmitApprovalReviewInputRequest.ProtoReflect.Descriptor instead.
 func (*AdmitApprovalReviewInputRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{131}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{132}
 }
 
 func (x *AdmitApprovalReviewInputRequest) GetScope() *RuntimeScope {
@@ -9114,7 +9222,7 @@ type AdmitApprovalReviewInputResponse struct {
 
 func (x *AdmitApprovalReviewInputResponse) Reset() {
 	*x = AdmitApprovalReviewInputResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[132]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9126,7 +9234,7 @@ func (x *AdmitApprovalReviewInputResponse) String() string {
 func (*AdmitApprovalReviewInputResponse) ProtoMessage() {}
 
 func (x *AdmitApprovalReviewInputResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[132]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9139,7 +9247,7 @@ func (x *AdmitApprovalReviewInputResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdmitApprovalReviewInputResponse.ProtoReflect.Descriptor instead.
 func (*AdmitApprovalReviewInputResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{132}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *AdmitApprovalReviewInputResponse) GetOutcome() isAdmitApprovalReviewInputResponse_Outcome {
@@ -9207,7 +9315,7 @@ type AdmitApprovalReviewInputCommitted struct {
 
 func (x *AdmitApprovalReviewInputCommitted) Reset() {
 	*x = AdmitApprovalReviewInputCommitted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[133]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9219,7 +9327,7 @@ func (x *AdmitApprovalReviewInputCommitted) String() string {
 func (*AdmitApprovalReviewInputCommitted) ProtoMessage() {}
 
 func (x *AdmitApprovalReviewInputCommitted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[133]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9232,7 +9340,7 @@ func (x *AdmitApprovalReviewInputCommitted) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use AdmitApprovalReviewInputCommitted.ProtoReflect.Descriptor instead.
 func (*AdmitApprovalReviewInputCommitted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{133}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *AdmitApprovalReviewInputCommitted) GetRuntimeInputId() string {
@@ -9251,7 +9359,7 @@ type AdmitApprovalReviewInputDuplicate struct {
 
 func (x *AdmitApprovalReviewInputDuplicate) Reset() {
 	*x = AdmitApprovalReviewInputDuplicate{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[134]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9263,7 +9371,7 @@ func (x *AdmitApprovalReviewInputDuplicate) String() string {
 func (*AdmitApprovalReviewInputDuplicate) ProtoMessage() {}
 
 func (x *AdmitApprovalReviewInputDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[134]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9276,7 +9384,7 @@ func (x *AdmitApprovalReviewInputDuplicate) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use AdmitApprovalReviewInputDuplicate.ProtoReflect.Descriptor instead.
 func (*AdmitApprovalReviewInputDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{134}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{135}
 }
 
 func (x *AdmitApprovalReviewInputDuplicate) GetRuntimeInputId() string {
@@ -9294,7 +9402,7 @@ type AdmitApprovalReviewInputStale struct {
 
 func (x *AdmitApprovalReviewInputStale) Reset() {
 	*x = AdmitApprovalReviewInputStale{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[135]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9306,7 +9414,7 @@ func (x *AdmitApprovalReviewInputStale) String() string {
 func (*AdmitApprovalReviewInputStale) ProtoMessage() {}
 
 func (x *AdmitApprovalReviewInputStale) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[135]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9319,7 +9427,7 @@ func (x *AdmitApprovalReviewInputStale) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdmitApprovalReviewInputStale.ProtoReflect.Descriptor instead.
 func (*AdmitApprovalReviewInputStale) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{135}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{136}
 }
 
 type ResolveChildThreadRequest struct {
@@ -9332,7 +9440,7 @@ type ResolveChildThreadRequest struct {
 
 func (x *ResolveChildThreadRequest) Reset() {
 	*x = ResolveChildThreadRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[136]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9344,7 +9452,7 @@ func (x *ResolveChildThreadRequest) String() string {
 func (*ResolveChildThreadRequest) ProtoMessage() {}
 
 func (x *ResolveChildThreadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[136]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9357,7 +9465,7 @@ func (x *ResolveChildThreadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveChildThreadRequest.ProtoReflect.Descriptor instead.
 func (*ResolveChildThreadRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{136}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{137}
 }
 
 func (x *ResolveChildThreadRequest) GetScope() *RuntimeScope {
@@ -9386,7 +9494,7 @@ type ResolveChildThreadResponse struct {
 
 func (x *ResolveChildThreadResponse) Reset() {
 	*x = ResolveChildThreadResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[137]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9398,7 +9506,7 @@ func (x *ResolveChildThreadResponse) String() string {
 func (*ResolveChildThreadResponse) ProtoMessage() {}
 
 func (x *ResolveChildThreadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[137]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9411,7 +9519,7 @@ func (x *ResolveChildThreadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveChildThreadResponse.ProtoReflect.Descriptor instead.
 func (*ResolveChildThreadResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{137}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{138}
 }
 
 func (x *ResolveChildThreadResponse) GetOutcome() isResolveChildThreadResponse_Outcome {
@@ -9449,7 +9557,7 @@ type ResolveChildThreadResolved struct {
 
 func (x *ResolveChildThreadResolved) Reset() {
 	*x = ResolveChildThreadResolved{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[138]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9461,7 +9569,7 @@ func (x *ResolveChildThreadResolved) String() string {
 func (*ResolveChildThreadResolved) ProtoMessage() {}
 
 func (x *ResolveChildThreadResolved) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[138]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9474,7 +9582,7 @@ func (x *ResolveChildThreadResolved) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveChildThreadResolved.ProtoReflect.Descriptor instead.
 func (*ResolveChildThreadResolved) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{138}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{139}
 }
 
 func (x *ResolveChildThreadResolved) GetChild() *ChildThreadFact {
@@ -9494,7 +9602,7 @@ type ListChildThreadsRequest struct {
 
 func (x *ListChildThreadsRequest) Reset() {
 	*x = ListChildThreadsRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[139]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9506,7 +9614,7 @@ func (x *ListChildThreadsRequest) String() string {
 func (*ListChildThreadsRequest) ProtoMessage() {}
 
 func (x *ListChildThreadsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[139]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9519,7 +9627,7 @@ func (x *ListChildThreadsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListChildThreadsRequest.ProtoReflect.Descriptor instead.
 func (*ListChildThreadsRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{139}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *ListChildThreadsRequest) GetScope() *RuntimeScope {
@@ -9548,7 +9656,7 @@ type ListChildThreadsResponse struct {
 
 func (x *ListChildThreadsResponse) Reset() {
 	*x = ListChildThreadsResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[140]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9560,7 +9668,7 @@ func (x *ListChildThreadsResponse) String() string {
 func (*ListChildThreadsResponse) ProtoMessage() {}
 
 func (x *ListChildThreadsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[140]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9573,7 +9681,7 @@ func (x *ListChildThreadsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListChildThreadsResponse.ProtoReflect.Descriptor instead.
 func (*ListChildThreadsResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{140}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{141}
 }
 
 func (x *ListChildThreadsResponse) GetOutcome() isListChildThreadsResponse_Outcome {
@@ -9611,7 +9719,7 @@ type ListChildThreadsCompleted struct {
 
 func (x *ListChildThreadsCompleted) Reset() {
 	*x = ListChildThreadsCompleted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[141]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9623,7 +9731,7 @@ func (x *ListChildThreadsCompleted) String() string {
 func (*ListChildThreadsCompleted) ProtoMessage() {}
 
 func (x *ListChildThreadsCompleted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[141]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9636,7 +9744,7 @@ func (x *ListChildThreadsCompleted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListChildThreadsCompleted.ProtoReflect.Descriptor instead.
 func (*ListChildThreadsCompleted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{141}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{142}
 }
 
 func (x *ListChildThreadsCompleted) GetChildren() []*ChildThreadFact {
@@ -9661,7 +9769,7 @@ type ChildThreadFact struct {
 
 func (x *ChildThreadFact) Reset() {
 	*x = ChildThreadFact{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[142]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9673,7 +9781,7 @@ func (x *ChildThreadFact) String() string {
 func (*ChildThreadFact) ProtoMessage() {}
 
 func (x *ChildThreadFact) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[142]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9686,7 +9794,7 @@ func (x *ChildThreadFact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChildThreadFact.ProtoReflect.Descriptor instead.
 func (*ChildThreadFact) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{142}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{143}
 }
 
 func (x *ChildThreadFact) GetChildThreadId() string {
@@ -9751,7 +9859,7 @@ type DeliverInterAgentMailRequest struct {
 
 func (x *DeliverInterAgentMailRequest) Reset() {
 	*x = DeliverInterAgentMailRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[143]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9763,7 +9871,7 @@ func (x *DeliverInterAgentMailRequest) String() string {
 func (*DeliverInterAgentMailRequest) ProtoMessage() {}
 
 func (x *DeliverInterAgentMailRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[143]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9776,7 +9884,7 @@ func (x *DeliverInterAgentMailRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeliverInterAgentMailRequest.ProtoReflect.Descriptor instead.
 func (*DeliverInterAgentMailRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{143}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{144}
 }
 
 func (x *DeliverInterAgentMailRequest) GetScope() *RuntimeScope {
@@ -9827,7 +9935,7 @@ type DeliverInterAgentMailResponse struct {
 
 func (x *DeliverInterAgentMailResponse) Reset() {
 	*x = DeliverInterAgentMailResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[144]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9839,7 +9947,7 @@ func (x *DeliverInterAgentMailResponse) String() string {
 func (*DeliverInterAgentMailResponse) ProtoMessage() {}
 
 func (x *DeliverInterAgentMailResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[144]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9852,7 +9960,7 @@ func (x *DeliverInterAgentMailResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeliverInterAgentMailResponse.ProtoReflect.Descriptor instead.
 func (*DeliverInterAgentMailResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{144}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{145}
 }
 
 func (x *DeliverInterAgentMailResponse) GetOutcome() isDeliverInterAgentMailResponse_Outcome {
@@ -9904,7 +10012,7 @@ type DeliverInterAgentMailCommitted struct {
 
 func (x *DeliverInterAgentMailCommitted) Reset() {
 	*x = DeliverInterAgentMailCommitted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[145]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[146]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9916,7 +10024,7 @@ func (x *DeliverInterAgentMailCommitted) String() string {
 func (*DeliverInterAgentMailCommitted) ProtoMessage() {}
 
 func (x *DeliverInterAgentMailCommitted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[145]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[146]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9929,7 +10037,7 @@ func (x *DeliverInterAgentMailCommitted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeliverInterAgentMailCommitted.ProtoReflect.Descriptor instead.
 func (*DeliverInterAgentMailCommitted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{145}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{146}
 }
 
 type DeliverInterAgentMailDuplicate struct {
@@ -9940,7 +10048,7 @@ type DeliverInterAgentMailDuplicate struct {
 
 func (x *DeliverInterAgentMailDuplicate) Reset() {
 	*x = DeliverInterAgentMailDuplicate{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[146]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[147]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9952,7 +10060,7 @@ func (x *DeliverInterAgentMailDuplicate) String() string {
 func (*DeliverInterAgentMailDuplicate) ProtoMessage() {}
 
 func (x *DeliverInterAgentMailDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[146]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[147]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9965,7 +10073,7 @@ func (x *DeliverInterAgentMailDuplicate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeliverInterAgentMailDuplicate.ProtoReflect.Descriptor instead.
 func (*DeliverInterAgentMailDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{146}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{147}
 }
 
 type ReadAgentMailRequest struct {
@@ -9978,7 +10086,7 @@ type ReadAgentMailRequest struct {
 
 func (x *ReadAgentMailRequest) Reset() {
 	*x = ReadAgentMailRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[147]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[148]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9990,7 +10098,7 @@ func (x *ReadAgentMailRequest) String() string {
 func (*ReadAgentMailRequest) ProtoMessage() {}
 
 func (x *ReadAgentMailRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[147]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[148]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10003,7 +10111,7 @@ func (x *ReadAgentMailRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadAgentMailRequest.ProtoReflect.Descriptor instead.
 func (*ReadAgentMailRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{147}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{148}
 }
 
 func (x *ReadAgentMailRequest) GetScope() *RuntimeScope {
@@ -10033,7 +10141,7 @@ type ReadAgentMailResponse struct {
 
 func (x *ReadAgentMailResponse) Reset() {
 	*x = ReadAgentMailResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[148]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[149]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10045,7 +10153,7 @@ func (x *ReadAgentMailResponse) String() string {
 func (*ReadAgentMailResponse) ProtoMessage() {}
 
 func (x *ReadAgentMailResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[148]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[149]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10058,7 +10166,7 @@ func (x *ReadAgentMailResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadAgentMailResponse.ProtoReflect.Descriptor instead.
 func (*ReadAgentMailResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{148}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{149}
 }
 
 func (x *ReadAgentMailResponse) GetOutcome() isReadAgentMailResponse_Outcome {
@@ -10112,7 +10220,7 @@ type ReadAgentMailFound struct {
 
 func (x *ReadAgentMailFound) Reset() {
 	*x = ReadAgentMailFound{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[149]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[150]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10124,7 +10232,7 @@ func (x *ReadAgentMailFound) String() string {
 func (*ReadAgentMailFound) ProtoMessage() {}
 
 func (x *ReadAgentMailFound) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[149]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[150]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10137,7 +10245,7 @@ func (x *ReadAgentMailFound) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadAgentMailFound.ProtoReflect.Descriptor instead.
 func (*ReadAgentMailFound) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{149}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{150}
 }
 
 func (x *ReadAgentMailFound) GetDeliveryId() string {
@@ -10162,7 +10270,7 @@ type ReadAgentMailEmpty struct {
 
 func (x *ReadAgentMailEmpty) Reset() {
 	*x = ReadAgentMailEmpty{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[150]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[151]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10174,7 +10282,7 @@ func (x *ReadAgentMailEmpty) String() string {
 func (*ReadAgentMailEmpty) ProtoMessage() {}
 
 func (x *ReadAgentMailEmpty) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[150]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[151]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10187,7 +10295,7 @@ func (x *ReadAgentMailEmpty) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadAgentMailEmpty.ProtoReflect.Descriptor instead.
 func (*ReadAgentMailEmpty) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{150}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{151}
 }
 
 type ChildInterruptTarget struct {
@@ -10203,7 +10311,7 @@ type ChildInterruptTarget struct {
 
 func (x *ChildInterruptTarget) Reset() {
 	*x = ChildInterruptTarget{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[151]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[152]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10215,7 +10323,7 @@ func (x *ChildInterruptTarget) String() string {
 func (*ChildInterruptTarget) ProtoMessage() {}
 
 func (x *ChildInterruptTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[151]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[152]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10228,7 +10336,7 @@ func (x *ChildInterruptTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChildInterruptTarget.ProtoReflect.Descriptor instead.
 func (*ChildInterruptTarget) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{151}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{152}
 }
 
 func (x *ChildInterruptTarget) GetChildThreadId() string {
@@ -10278,7 +10386,7 @@ type AdmitChildInterruptRequest struct {
 
 func (x *AdmitChildInterruptRequest) Reset() {
 	*x = AdmitChildInterruptRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[152]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[153]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10290,7 +10398,7 @@ func (x *AdmitChildInterruptRequest) String() string {
 func (*AdmitChildInterruptRequest) ProtoMessage() {}
 
 func (x *AdmitChildInterruptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[152]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[153]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10303,7 +10411,7 @@ func (x *AdmitChildInterruptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdmitChildInterruptRequest.ProtoReflect.Descriptor instead.
 func (*AdmitChildInterruptRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{152}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{153}
 }
 
 func (x *AdmitChildInterruptRequest) GetScope() *RuntimeScope {
@@ -10347,7 +10455,7 @@ type AdmitChildInterruptResponse struct {
 
 func (x *AdmitChildInterruptResponse) Reset() {
 	*x = AdmitChildInterruptResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[153]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[154]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10359,7 +10467,7 @@ func (x *AdmitChildInterruptResponse) String() string {
 func (*AdmitChildInterruptResponse) ProtoMessage() {}
 
 func (x *AdmitChildInterruptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[153]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[154]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10372,7 +10480,7 @@ func (x *AdmitChildInterruptResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdmitChildInterruptResponse.ProtoReflect.Descriptor instead.
 func (*AdmitChildInterruptResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{153}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{154}
 }
 
 func (x *AdmitChildInterruptResponse) GetOutcome() isAdmitChildInterruptResponse_Outcome {
@@ -10425,7 +10533,7 @@ type AdmitChildInterruptCommitted struct {
 
 func (x *AdmitChildInterruptCommitted) Reset() {
 	*x = AdmitChildInterruptCommitted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[154]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[155]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10437,7 +10545,7 @@ func (x *AdmitChildInterruptCommitted) String() string {
 func (*AdmitChildInterruptCommitted) ProtoMessage() {}
 
 func (x *AdmitChildInterruptCommitted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[154]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[155]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10450,7 +10558,7 @@ func (x *AdmitChildInterruptCommitted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdmitChildInterruptCommitted.ProtoReflect.Descriptor instead.
 func (*AdmitChildInterruptCommitted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{154}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{155}
 }
 
 func (x *AdmitChildInterruptCommitted) GetControlOperationId() string {
@@ -10469,7 +10577,7 @@ type AdmitChildInterruptDuplicate struct {
 
 func (x *AdmitChildInterruptDuplicate) Reset() {
 	*x = AdmitChildInterruptDuplicate{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[155]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[156]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10481,7 +10589,7 @@ func (x *AdmitChildInterruptDuplicate) String() string {
 func (*AdmitChildInterruptDuplicate) ProtoMessage() {}
 
 func (x *AdmitChildInterruptDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[155]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[156]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10494,7 +10602,7 @@ func (x *AdmitChildInterruptDuplicate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdmitChildInterruptDuplicate.ProtoReflect.Descriptor instead.
 func (*AdmitChildInterruptDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{155}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{156}
 }
 
 func (x *AdmitChildInterruptDuplicate) GetControlOperationId() string {
@@ -10514,7 +10622,7 @@ type AwaitChildInterruptRequest struct {
 
 func (x *AwaitChildInterruptRequest) Reset() {
 	*x = AwaitChildInterruptRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[156]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[157]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10526,7 +10634,7 @@ func (x *AwaitChildInterruptRequest) String() string {
 func (*AwaitChildInterruptRequest) ProtoMessage() {}
 
 func (x *AwaitChildInterruptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[156]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[157]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10539,7 +10647,7 @@ func (x *AwaitChildInterruptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AwaitChildInterruptRequest.ProtoReflect.Descriptor instead.
 func (*AwaitChildInterruptRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{156}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{157}
 }
 
 func (x *AwaitChildInterruptRequest) GetScope() *RuntimeScope {
@@ -10567,7 +10675,7 @@ type ChildInterruptTargetOutcome struct {
 
 func (x *ChildInterruptTargetOutcome) Reset() {
 	*x = ChildInterruptTargetOutcome{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[157]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[158]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10579,7 +10687,7 @@ func (x *ChildInterruptTargetOutcome) String() string {
 func (*ChildInterruptTargetOutcome) ProtoMessage() {}
 
 func (x *ChildInterruptTargetOutcome) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[157]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[158]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10592,7 +10700,7 @@ func (x *ChildInterruptTargetOutcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChildInterruptTargetOutcome.ProtoReflect.Descriptor instead.
 func (*ChildInterruptTargetOutcome) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{157}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{158}
 }
 
 func (x *ChildInterruptTargetOutcome) GetChildThreadId() string {
@@ -10628,7 +10736,7 @@ type AwaitChildInterruptResponse struct {
 
 func (x *AwaitChildInterruptResponse) Reset() {
 	*x = AwaitChildInterruptResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[158]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[159]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10640,7 +10748,7 @@ func (x *AwaitChildInterruptResponse) String() string {
 func (*AwaitChildInterruptResponse) ProtoMessage() {}
 
 func (x *AwaitChildInterruptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[158]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[159]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10653,7 +10761,7 @@ func (x *AwaitChildInterruptResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AwaitChildInterruptResponse.ProtoReflect.Descriptor instead.
 func (*AwaitChildInterruptResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{158}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{159}
 }
 
 func (x *AwaitChildInterruptResponse) GetOutcome() isAwaitChildInterruptResponse_Outcome {
@@ -10691,7 +10799,7 @@ type AwaitChildInterruptCompleted struct {
 
 func (x *AwaitChildInterruptCompleted) Reset() {
 	*x = AwaitChildInterruptCompleted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[159]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[160]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10703,7 +10811,7 @@ func (x *AwaitChildInterruptCompleted) String() string {
 func (*AwaitChildInterruptCompleted) ProtoMessage() {}
 
 func (x *AwaitChildInterruptCompleted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[159]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[160]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10716,7 +10824,7 @@ func (x *AwaitChildInterruptCompleted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AwaitChildInterruptCompleted.ProtoReflect.Descriptor instead.
 func (*AwaitChildInterruptCompleted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{159}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{160}
 }
 
 func (x *AwaitChildInterruptCompleted) GetTargets() []*ChildInterruptTargetOutcome {
@@ -10736,7 +10844,7 @@ type CloseChildControlRequest struct {
 
 func (x *CloseChildControlRequest) Reset() {
 	*x = CloseChildControlRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[160]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[161]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10748,7 +10856,7 @@ func (x *CloseChildControlRequest) String() string {
 func (*CloseChildControlRequest) ProtoMessage() {}
 
 func (x *CloseChildControlRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[160]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[161]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10761,7 +10869,7 @@ func (x *CloseChildControlRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseChildControlRequest.ProtoReflect.Descriptor instead.
 func (*CloseChildControlRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{160}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{161}
 }
 
 func (x *CloseChildControlRequest) GetScope() *RuntimeScope {
@@ -10792,7 +10900,7 @@ type CloseChildControlResponse struct {
 
 func (x *CloseChildControlResponse) Reset() {
 	*x = CloseChildControlResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[161]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[162]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10804,7 +10912,7 @@ func (x *CloseChildControlResponse) String() string {
 func (*CloseChildControlResponse) ProtoMessage() {}
 
 func (x *CloseChildControlResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[161]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[162]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10817,7 +10925,7 @@ func (x *CloseChildControlResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseChildControlResponse.ProtoReflect.Descriptor instead.
 func (*CloseChildControlResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{161}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{162}
 }
 
 func (x *CloseChildControlResponse) GetOutcome() isCloseChildControlResponse_Outcome {
@@ -10885,7 +10993,7 @@ type CloseChildControlCommitted struct {
 
 func (x *CloseChildControlCommitted) Reset() {
 	*x = CloseChildControlCommitted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[162]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[163]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10897,7 +11005,7 @@ func (x *CloseChildControlCommitted) String() string {
 func (*CloseChildControlCommitted) ProtoMessage() {}
 
 func (x *CloseChildControlCommitted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[162]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[163]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10910,7 +11018,7 @@ func (x *CloseChildControlCommitted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseChildControlCommitted.ProtoReflect.Descriptor instead.
 func (*CloseChildControlCommitted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{162}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{163}
 }
 
 func (x *CloseChildControlCommitted) GetChildren() []*ChildLifecycleResult {
@@ -10929,7 +11037,7 @@ type CloseChildControlDuplicate struct {
 
 func (x *CloseChildControlDuplicate) Reset() {
 	*x = CloseChildControlDuplicate{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[163]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[164]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10941,7 +11049,7 @@ func (x *CloseChildControlDuplicate) String() string {
 func (*CloseChildControlDuplicate) ProtoMessage() {}
 
 func (x *CloseChildControlDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[163]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[164]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10954,7 +11062,7 @@ func (x *CloseChildControlDuplicate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseChildControlDuplicate.ProtoReflect.Descriptor instead.
 func (*CloseChildControlDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{163}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{164}
 }
 
 func (x *CloseChildControlDuplicate) GetChildren() []*ChildLifecycleResult {
@@ -10972,7 +11080,7 @@ type CloseChildControlStale struct {
 
 func (x *CloseChildControlStale) Reset() {
 	*x = CloseChildControlStale{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[164]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[165]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10984,7 +11092,7 @@ func (x *CloseChildControlStale) String() string {
 func (*CloseChildControlStale) ProtoMessage() {}
 
 func (x *CloseChildControlStale) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[164]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[165]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10997,7 +11105,7 @@ func (x *CloseChildControlStale) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseChildControlStale.ProtoReflect.Descriptor instead.
 func (*CloseChildControlStale) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{164}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{165}
 }
 
 type CloseApprovalReviewerRequest struct {
@@ -11013,7 +11121,7 @@ type CloseApprovalReviewerRequest struct {
 
 func (x *CloseApprovalReviewerRequest) Reset() {
 	*x = CloseApprovalReviewerRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[165]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[166]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11025,7 +11133,7 @@ func (x *CloseApprovalReviewerRequest) String() string {
 func (*CloseApprovalReviewerRequest) ProtoMessage() {}
 
 func (x *CloseApprovalReviewerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[165]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[166]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11038,7 +11146,7 @@ func (x *CloseApprovalReviewerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseApprovalReviewerRequest.ProtoReflect.Descriptor instead.
 func (*CloseApprovalReviewerRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{165}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{166}
 }
 
 func (x *CloseApprovalReviewerRequest) GetScope() *RuntimeScope {
@@ -11090,7 +11198,7 @@ type CloseApprovalReviewerResponse struct {
 
 func (x *CloseApprovalReviewerResponse) Reset() {
 	*x = CloseApprovalReviewerResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[166]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[167]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11102,7 +11210,7 @@ func (x *CloseApprovalReviewerResponse) String() string {
 func (*CloseApprovalReviewerResponse) ProtoMessage() {}
 
 func (x *CloseApprovalReviewerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[166]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[167]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11115,7 +11223,7 @@ func (x *CloseApprovalReviewerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseApprovalReviewerResponse.ProtoReflect.Descriptor instead.
 func (*CloseApprovalReviewerResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{166}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{167}
 }
 
 func (x *CloseApprovalReviewerResponse) GetOutcome() isCloseApprovalReviewerResponse_Outcome {
@@ -11182,7 +11290,7 @@ type CloseApprovalReviewerCommitted struct {
 
 func (x *CloseApprovalReviewerCommitted) Reset() {
 	*x = CloseApprovalReviewerCommitted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[167]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[168]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11194,7 +11302,7 @@ func (x *CloseApprovalReviewerCommitted) String() string {
 func (*CloseApprovalReviewerCommitted) ProtoMessage() {}
 
 func (x *CloseApprovalReviewerCommitted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[167]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[168]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11207,7 +11315,7 @@ func (x *CloseApprovalReviewerCommitted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseApprovalReviewerCommitted.ProtoReflect.Descriptor instead.
 func (*CloseApprovalReviewerCommitted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{167}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{168}
 }
 
 type CloseApprovalReviewerDuplicate struct {
@@ -11218,7 +11326,7 @@ type CloseApprovalReviewerDuplicate struct {
 
 func (x *CloseApprovalReviewerDuplicate) Reset() {
 	*x = CloseApprovalReviewerDuplicate{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[168]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[169]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11230,7 +11338,7 @@ func (x *CloseApprovalReviewerDuplicate) String() string {
 func (*CloseApprovalReviewerDuplicate) ProtoMessage() {}
 
 func (x *CloseApprovalReviewerDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[168]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[169]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11243,7 +11351,7 @@ func (x *CloseApprovalReviewerDuplicate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseApprovalReviewerDuplicate.ProtoReflect.Descriptor instead.
 func (*CloseApprovalReviewerDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{168}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{169}
 }
 
 type CloseApprovalReviewerStale struct {
@@ -11254,7 +11362,7 @@ type CloseApprovalReviewerStale struct {
 
 func (x *CloseApprovalReviewerStale) Reset() {
 	*x = CloseApprovalReviewerStale{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[169]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[170]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11266,7 +11374,7 @@ func (x *CloseApprovalReviewerStale) String() string {
 func (*CloseApprovalReviewerStale) ProtoMessage() {}
 
 func (x *CloseApprovalReviewerStale) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[169]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[170]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11279,7 +11387,7 @@ func (x *CloseApprovalReviewerStale) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseApprovalReviewerStale.ProtoReflect.Descriptor instead.
 func (*CloseApprovalReviewerStale) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{169}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{170}
 }
 
 type ChildLifecycleResult struct {
@@ -11292,7 +11400,7 @@ type ChildLifecycleResult struct {
 
 func (x *ChildLifecycleResult) Reset() {
 	*x = ChildLifecycleResult{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[170]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[171]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11304,7 +11412,7 @@ func (x *ChildLifecycleResult) String() string {
 func (*ChildLifecycleResult) ProtoMessage() {}
 
 func (x *ChildLifecycleResult) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[170]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[171]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11317,7 +11425,7 @@ func (x *ChildLifecycleResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChildLifecycleResult.ProtoReflect.Descriptor instead.
 func (*ChildLifecycleResult) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{170}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{171}
 }
 
 func (x *ChildLifecycleResult) GetChildThreadId() string {
@@ -11345,7 +11453,7 @@ type MarkChildThreadActiveRequest struct {
 
 func (x *MarkChildThreadActiveRequest) Reset() {
 	*x = MarkChildThreadActiveRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[171]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[172]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11357,7 +11465,7 @@ func (x *MarkChildThreadActiveRequest) String() string {
 func (*MarkChildThreadActiveRequest) ProtoMessage() {}
 
 func (x *MarkChildThreadActiveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[171]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[172]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11370,7 +11478,7 @@ func (x *MarkChildThreadActiveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkChildThreadActiveRequest.ProtoReflect.Descriptor instead.
 func (*MarkChildThreadActiveRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{171}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{172}
 }
 
 func (x *MarkChildThreadActiveRequest) GetScope() *RuntimeScope {
@@ -11408,7 +11516,7 @@ type MarkChildThreadActiveResponse struct {
 
 func (x *MarkChildThreadActiveResponse) Reset() {
 	*x = MarkChildThreadActiveResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[172]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[173]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11420,7 +11528,7 @@ func (x *MarkChildThreadActiveResponse) String() string {
 func (*MarkChildThreadActiveResponse) ProtoMessage() {}
 
 func (x *MarkChildThreadActiveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[172]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[173]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11433,7 +11541,7 @@ func (x *MarkChildThreadActiveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkChildThreadActiveResponse.ProtoReflect.Descriptor instead.
 func (*MarkChildThreadActiveResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{172}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{173}
 }
 
 func (x *MarkChildThreadActiveResponse) GetOutcome() isMarkChildThreadActiveResponse_Outcome {
@@ -11501,7 +11609,7 @@ type MarkChildThreadActiveCommitted struct {
 
 func (x *MarkChildThreadActiveCommitted) Reset() {
 	*x = MarkChildThreadActiveCommitted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[173]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[174]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11513,7 +11621,7 @@ func (x *MarkChildThreadActiveCommitted) String() string {
 func (*MarkChildThreadActiveCommitted) ProtoMessage() {}
 
 func (x *MarkChildThreadActiveCommitted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[173]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[174]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11526,7 +11634,7 @@ func (x *MarkChildThreadActiveCommitted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkChildThreadActiveCommitted.ProtoReflect.Descriptor instead.
 func (*MarkChildThreadActiveCommitted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{173}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{174}
 }
 
 func (x *MarkChildThreadActiveCommitted) GetDisposition() ChildLifecycleDisposition {
@@ -11545,7 +11653,7 @@ type MarkChildThreadActiveDuplicate struct {
 
 func (x *MarkChildThreadActiveDuplicate) Reset() {
 	*x = MarkChildThreadActiveDuplicate{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[174]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[175]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11557,7 +11665,7 @@ func (x *MarkChildThreadActiveDuplicate) String() string {
 func (*MarkChildThreadActiveDuplicate) ProtoMessage() {}
 
 func (x *MarkChildThreadActiveDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[174]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[175]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11570,7 +11678,7 @@ func (x *MarkChildThreadActiveDuplicate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkChildThreadActiveDuplicate.ProtoReflect.Descriptor instead.
 func (*MarkChildThreadActiveDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{174}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{175}
 }
 
 func (x *MarkChildThreadActiveDuplicate) GetDisposition() ChildLifecycleDisposition {
@@ -11588,7 +11696,7 @@ type MarkChildThreadActiveStale struct {
 
 func (x *MarkChildThreadActiveStale) Reset() {
 	*x = MarkChildThreadActiveStale{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[175]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[176]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11600,7 +11708,7 @@ func (x *MarkChildThreadActiveStale) String() string {
 func (*MarkChildThreadActiveStale) ProtoMessage() {}
 
 func (x *MarkChildThreadActiveStale) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[175]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[176]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11613,7 +11721,7 @@ func (x *MarkChildThreadActiveStale) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MarkChildThreadActiveStale.ProtoReflect.Descriptor instead.
 func (*MarkChildThreadActiveStale) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{175}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{176}
 }
 
 type ToolVisibleLimits struct {
@@ -11626,7 +11734,7 @@ type ToolVisibleLimits struct {
 
 func (x *ToolVisibleLimits) Reset() {
 	*x = ToolVisibleLimits{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[176]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[177]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11638,7 +11746,7 @@ func (x *ToolVisibleLimits) String() string {
 func (*ToolVisibleLimits) ProtoMessage() {}
 
 func (x *ToolVisibleLimits) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[176]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[177]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11651,7 +11759,7 @@ func (x *ToolVisibleLimits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolVisibleLimits.ProtoReflect.Descriptor instead.
 func (*ToolVisibleLimits) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{176}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{177}
 }
 
 func (x *ToolVisibleLimits) GetVisibleBytes() int64 {
@@ -11683,7 +11791,7 @@ type AdmitToolCallRequest struct {
 
 func (x *AdmitToolCallRequest) Reset() {
 	*x = AdmitToolCallRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[177]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[178]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11695,7 +11803,7 @@ func (x *AdmitToolCallRequest) String() string {
 func (*AdmitToolCallRequest) ProtoMessage() {}
 
 func (x *AdmitToolCallRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[177]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[178]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11708,7 +11816,7 @@ func (x *AdmitToolCallRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdmitToolCallRequest.ProtoReflect.Descriptor instead.
 func (*AdmitToolCallRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{177}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{178}
 }
 
 func (x *AdmitToolCallRequest) GetScope() *RuntimeScope {
@@ -11776,7 +11884,7 @@ type AdmitToolCallResponse struct {
 
 func (x *AdmitToolCallResponse) Reset() {
 	*x = AdmitToolCallResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[178]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[179]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11788,7 +11896,7 @@ func (x *AdmitToolCallResponse) String() string {
 func (*AdmitToolCallResponse) ProtoMessage() {}
 
 func (x *AdmitToolCallResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[178]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[179]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11801,7 +11909,7 @@ func (x *AdmitToolCallResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdmitToolCallResponse.ProtoReflect.Descriptor instead.
 func (*AdmitToolCallResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{178}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{179}
 }
 
 func (x *AdmitToolCallResponse) GetOutcome() isAdmitToolCallResponse_Outcome {
@@ -11899,7 +12007,7 @@ type ToolCallAdmitted struct {
 
 func (x *ToolCallAdmitted) Reset() {
 	*x = ToolCallAdmitted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[179]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[180]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11911,7 +12019,7 @@ func (x *ToolCallAdmitted) String() string {
 func (*ToolCallAdmitted) ProtoMessage() {}
 
 func (x *ToolCallAdmitted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[179]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[180]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11924,7 +12032,7 @@ func (x *ToolCallAdmitted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCallAdmitted.ProtoReflect.Descriptor instead.
 func (*ToolCallAdmitted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{179}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{180}
 }
 
 func (x *ToolCallAdmitted) GetTaskId() string {
@@ -11944,7 +12052,7 @@ type ToolCallTooLarge struct {
 
 func (x *ToolCallTooLarge) Reset() {
 	*x = ToolCallTooLarge{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[180]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[181]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11956,7 +12064,7 @@ func (x *ToolCallTooLarge) String() string {
 func (*ToolCallTooLarge) ProtoMessage() {}
 
 func (x *ToolCallTooLarge) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[180]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[181]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11969,7 +12077,7 @@ func (x *ToolCallTooLarge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCallTooLarge.ProtoReflect.Descriptor instead.
 func (*ToolCallTooLarge) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{180}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{181}
 }
 
 func (x *ToolCallTooLarge) GetLimit() string {
@@ -11994,7 +12102,7 @@ type ToolCallComputerNotAttached struct {
 
 func (x *ToolCallComputerNotAttached) Reset() {
 	*x = ToolCallComputerNotAttached{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[181]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[182]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12006,7 +12114,7 @@ func (x *ToolCallComputerNotAttached) String() string {
 func (*ToolCallComputerNotAttached) ProtoMessage() {}
 
 func (x *ToolCallComputerNotAttached) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[181]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[182]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12019,7 +12127,7 @@ func (x *ToolCallComputerNotAttached) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCallComputerNotAttached.ProtoReflect.Descriptor instead.
 func (*ToolCallComputerNotAttached) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{181}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{182}
 }
 
 type ToolCallStale struct {
@@ -12030,7 +12138,7 @@ type ToolCallStale struct {
 
 func (x *ToolCallStale) Reset() {
 	*x = ToolCallStale{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[182]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[183]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12042,7 +12150,7 @@ func (x *ToolCallStale) String() string {
 func (*ToolCallStale) ProtoMessage() {}
 
 func (x *ToolCallStale) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[182]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[183]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12055,7 +12163,7 @@ func (x *ToolCallStale) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCallStale.ProtoReflect.Descriptor instead.
 func (*ToolCallStale) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{182}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{183}
 }
 
 type AdmitToolControlRequest struct {
@@ -12072,7 +12180,7 @@ type AdmitToolControlRequest struct {
 
 func (x *AdmitToolControlRequest) Reset() {
 	*x = AdmitToolControlRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[183]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[184]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12084,7 +12192,7 @@ func (x *AdmitToolControlRequest) String() string {
 func (*AdmitToolControlRequest) ProtoMessage() {}
 
 func (x *AdmitToolControlRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[183]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[184]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12097,7 +12205,7 @@ func (x *AdmitToolControlRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdmitToolControlRequest.ProtoReflect.Descriptor instead.
 func (*AdmitToolControlRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{183}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{184}
 }
 
 func (x *AdmitToolControlRequest) GetScope() *RuntimeScope {
@@ -12157,7 +12265,7 @@ type AdmitToolControlResponse struct {
 
 func (x *AdmitToolControlResponse) Reset() {
 	*x = AdmitToolControlResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[184]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[185]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12169,7 +12277,7 @@ func (x *AdmitToolControlResponse) String() string {
 func (*AdmitToolControlResponse) ProtoMessage() {}
 
 func (x *AdmitToolControlResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[184]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[185]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12182,7 +12290,7 @@ func (x *AdmitToolControlResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdmitToolControlResponse.ProtoReflect.Descriptor instead.
 func (*AdmitToolControlResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{184}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{185}
 }
 
 func (x *AdmitToolControlResponse) GetOutcome() isAdmitToolControlResponse_Outcome {
@@ -12266,7 +12374,7 @@ type CancelToolCallRequest struct {
 
 func (x *CancelToolCallRequest) Reset() {
 	*x = CancelToolCallRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[185]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[186]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12278,7 +12386,7 @@ func (x *CancelToolCallRequest) String() string {
 func (*CancelToolCallRequest) ProtoMessage() {}
 
 func (x *CancelToolCallRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[185]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[186]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12291,7 +12399,7 @@ func (x *CancelToolCallRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelToolCallRequest.ProtoReflect.Descriptor instead.
 func (*CancelToolCallRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{185}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{186}
 }
 
 func (x *CancelToolCallRequest) GetScope() *RuntimeScope {
@@ -12321,7 +12429,7 @@ type CancelToolCallResponse struct {
 
 func (x *CancelToolCallResponse) Reset() {
 	*x = CancelToolCallResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[186]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[187]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12333,7 +12441,7 @@ func (x *CancelToolCallResponse) String() string {
 func (*CancelToolCallResponse) ProtoMessage() {}
 
 func (x *CancelToolCallResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[186]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[187]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12346,7 +12454,7 @@ func (x *CancelToolCallResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelToolCallResponse.ProtoReflect.Descriptor instead.
 func (*CancelToolCallResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{186}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{187}
 }
 
 func (x *CancelToolCallResponse) GetOutcome() isCancelToolCallResponse_Outcome {
@@ -12398,7 +12506,7 @@ type ToolCallCancelled struct {
 
 func (x *ToolCallCancelled) Reset() {
 	*x = ToolCallCancelled{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[187]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[188]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12410,7 +12518,7 @@ func (x *ToolCallCancelled) String() string {
 func (*ToolCallCancelled) ProtoMessage() {}
 
 func (x *ToolCallCancelled) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[187]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[188]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12423,7 +12531,7 @@ func (x *ToolCallCancelled) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCallCancelled.ProtoReflect.Descriptor instead.
 func (*ToolCallCancelled) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{187}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{188}
 }
 
 type AwaitToolCallRequest struct {
@@ -12436,7 +12544,7 @@ type AwaitToolCallRequest struct {
 
 func (x *AwaitToolCallRequest) Reset() {
 	*x = AwaitToolCallRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[188]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[189]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12448,7 +12556,7 @@ func (x *AwaitToolCallRequest) String() string {
 func (*AwaitToolCallRequest) ProtoMessage() {}
 
 func (x *AwaitToolCallRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[188]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[189]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12461,7 +12569,7 @@ func (x *AwaitToolCallRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AwaitToolCallRequest.ProtoReflect.Descriptor instead.
 func (*AwaitToolCallRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{188}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{189}
 }
 
 func (x *AwaitToolCallRequest) GetScope() *RuntimeScope {
@@ -12491,7 +12599,7 @@ type AwaitToolCallResponse struct {
 
 func (x *AwaitToolCallResponse) Reset() {
 	*x = AwaitToolCallResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[189]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[190]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12503,7 +12611,7 @@ func (x *AwaitToolCallResponse) String() string {
 func (*AwaitToolCallResponse) ProtoMessage() {}
 
 func (x *AwaitToolCallResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[189]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[190]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12516,7 +12624,7 @@ func (x *AwaitToolCallResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AwaitToolCallResponse.ProtoReflect.Descriptor instead.
 func (*AwaitToolCallResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{189}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{190}
 }
 
 func (x *AwaitToolCallResponse) GetOutcome() isAwaitToolCallResponse_Outcome {
@@ -12569,7 +12677,7 @@ type ToolCallSettled struct {
 
 func (x *ToolCallSettled) Reset() {
 	*x = ToolCallSettled{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[190]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[191]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12581,7 +12689,7 @@ func (x *ToolCallSettled) String() string {
 func (*ToolCallSettled) ProtoMessage() {}
 
 func (x *ToolCallSettled) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[190]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[191]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12594,7 +12702,7 @@ func (x *ToolCallSettled) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCallSettled.ProtoReflect.Descriptor instead.
 func (*ToolCallSettled) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{190}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{191}
 }
 
 func (x *ToolCallSettled) GetSettlementJson() string {
@@ -12615,7 +12723,7 @@ type RegisterRuntimeProcessRequest struct {
 
 func (x *RegisterRuntimeProcessRequest) Reset() {
 	*x = RegisterRuntimeProcessRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[191]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[192]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12627,7 +12735,7 @@ func (x *RegisterRuntimeProcessRequest) String() string {
 func (*RegisterRuntimeProcessRequest) ProtoMessage() {}
 
 func (x *RegisterRuntimeProcessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[191]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[192]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12640,7 +12748,7 @@ func (x *RegisterRuntimeProcessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterRuntimeProcessRequest.ProtoReflect.Descriptor instead.
 func (*RegisterRuntimeProcessRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{191}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{192}
 }
 
 func (x *RegisterRuntimeProcessRequest) GetRuntimeProcessId() string {
@@ -12675,7 +12783,7 @@ type RegisterRuntimeProcessResponse struct {
 
 func (x *RegisterRuntimeProcessResponse) Reset() {
 	*x = RegisterRuntimeProcessResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[192]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[193]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12687,7 +12795,7 @@ func (x *RegisterRuntimeProcessResponse) String() string {
 func (*RegisterRuntimeProcessResponse) ProtoMessage() {}
 
 func (x *RegisterRuntimeProcessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[192]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[193]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12700,7 +12808,7 @@ func (x *RegisterRuntimeProcessResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterRuntimeProcessResponse.ProtoReflect.Descriptor instead.
 func (*RegisterRuntimeProcessResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{192}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{193}
 }
 
 func (x *RegisterRuntimeProcessResponse) GetRuntimeProcessId() string {
@@ -12735,7 +12843,7 @@ type ReportRuntimeProcessRequest struct {
 
 func (x *ReportRuntimeProcessRequest) Reset() {
 	*x = ReportRuntimeProcessRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[193]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[194]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12747,7 +12855,7 @@ func (x *ReportRuntimeProcessRequest) String() string {
 func (*ReportRuntimeProcessRequest) ProtoMessage() {}
 
 func (x *ReportRuntimeProcessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[193]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[194]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12760,7 +12868,7 @@ func (x *ReportRuntimeProcessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportRuntimeProcessRequest.ProtoReflect.Descriptor instead.
 func (*ReportRuntimeProcessRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{193}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{194}
 }
 
 func (x *ReportRuntimeProcessRequest) GetRuntimeProcessId() string {
@@ -12795,7 +12903,7 @@ type ReportRuntimeProcessResponse struct {
 
 func (x *ReportRuntimeProcessResponse) Reset() {
 	*x = ReportRuntimeProcessResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[194]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[195]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12807,7 +12915,7 @@ func (x *ReportRuntimeProcessResponse) String() string {
 func (*ReportRuntimeProcessResponse) ProtoMessage() {}
 
 func (x *ReportRuntimeProcessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[194]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[195]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12820,7 +12928,7 @@ func (x *ReportRuntimeProcessResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportRuntimeProcessResponse.ProtoReflect.Descriptor instead.
 func (*ReportRuntimeProcessResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{194}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{195}
 }
 
 func (x *ReportRuntimeProcessResponse) GetRuntimeProcessId() string {
@@ -12858,7 +12966,7 @@ type ReleaseRuntimeBindingRequest struct {
 
 func (x *ReleaseRuntimeBindingRequest) Reset() {
 	*x = ReleaseRuntimeBindingRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[195]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[196]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12870,7 +12978,7 @@ func (x *ReleaseRuntimeBindingRequest) String() string {
 func (*ReleaseRuntimeBindingRequest) ProtoMessage() {}
 
 func (x *ReleaseRuntimeBindingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[195]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[196]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12883,7 +12991,7 @@ func (x *ReleaseRuntimeBindingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseRuntimeBindingRequest.ProtoReflect.Descriptor instead.
 func (*ReleaseRuntimeBindingRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{195}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{196}
 }
 
 func (x *ReleaseRuntimeBindingRequest) GetWorkspaceId() string {
@@ -12940,7 +13048,7 @@ type ReleaseRuntimeBindingResponse struct {
 
 func (x *ReleaseRuntimeBindingResponse) Reset() {
 	*x = ReleaseRuntimeBindingResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[196]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[197]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12952,7 +13060,7 @@ func (x *ReleaseRuntimeBindingResponse) String() string {
 func (*ReleaseRuntimeBindingResponse) ProtoMessage() {}
 
 func (x *ReleaseRuntimeBindingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[196]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[197]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12965,7 +13073,7 @@ func (x *ReleaseRuntimeBindingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseRuntimeBindingResponse.ProtoReflect.Descriptor instead.
 func (*ReleaseRuntimeBindingResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{196}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{197}
 }
 
 func (x *ReleaseRuntimeBindingResponse) GetOperationId() string {
@@ -13007,7 +13115,7 @@ type RuntimeHandoffThread struct {
 
 func (x *RuntimeHandoffThread) Reset() {
 	*x = RuntimeHandoffThread{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[197]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[198]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13019,7 +13127,7 @@ func (x *RuntimeHandoffThread) String() string {
 func (*RuntimeHandoffThread) ProtoMessage() {}
 
 func (x *RuntimeHandoffThread) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[197]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[198]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13032,7 +13140,7 @@ func (x *RuntimeHandoffThread) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeHandoffThread.ProtoReflect.Descriptor instead.
 func (*RuntimeHandoffThread) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{197}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{198}
 }
 
 func (x *RuntimeHandoffThread) GetSessionThreadId() string {
@@ -13069,7 +13177,7 @@ type StoreThreadPromptRequest struct {
 
 func (x *StoreThreadPromptRequest) Reset() {
 	*x = StoreThreadPromptRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[198]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[199]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13081,7 +13189,7 @@ func (x *StoreThreadPromptRequest) String() string {
 func (*StoreThreadPromptRequest) ProtoMessage() {}
 
 func (x *StoreThreadPromptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[198]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[199]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13094,7 +13202,7 @@ func (x *StoreThreadPromptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoreThreadPromptRequest.ProtoReflect.Descriptor instead.
 func (*StoreThreadPromptRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{198}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{199}
 }
 
 func (x *StoreThreadPromptRequest) GetScope() *RuntimeScope {
@@ -13147,7 +13255,7 @@ type StoreThreadPromptResponse struct {
 
 func (x *StoreThreadPromptResponse) Reset() {
 	*x = StoreThreadPromptResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[199]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[200]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13159,7 +13267,7 @@ func (x *StoreThreadPromptResponse) String() string {
 func (*StoreThreadPromptResponse) ProtoMessage() {}
 
 func (x *StoreThreadPromptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[199]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[200]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13172,7 +13280,7 @@ func (x *StoreThreadPromptResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoreThreadPromptResponse.ProtoReflect.Descriptor instead.
 func (*StoreThreadPromptResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{199}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{200}
 }
 
 func (x *StoreThreadPromptResponse) GetOutcome() isStoreThreadPromptResponse_Outcome {
@@ -13255,7 +13363,7 @@ type StoreThreadPromptStored struct {
 
 func (x *StoreThreadPromptStored) Reset() {
 	*x = StoreThreadPromptStored{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[200]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[201]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13267,7 +13375,7 @@ func (x *StoreThreadPromptStored) String() string {
 func (*StoreThreadPromptStored) ProtoMessage() {}
 
 func (x *StoreThreadPromptStored) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[200]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[201]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13280,7 +13388,7 @@ func (x *StoreThreadPromptStored) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoreThreadPromptStored.ProtoReflect.Descriptor instead.
 func (*StoreThreadPromptStored) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{200}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{201}
 }
 
 func (x *StoreThreadPromptStored) GetPromptVersion() int64 {
@@ -13298,7 +13406,7 @@ type StoreThreadPromptExists struct {
 
 func (x *StoreThreadPromptExists) Reset() {
 	*x = StoreThreadPromptExists{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[201]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[202]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13310,7 +13418,7 @@ func (x *StoreThreadPromptExists) String() string {
 func (*StoreThreadPromptExists) ProtoMessage() {}
 
 func (x *StoreThreadPromptExists) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[201]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[202]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13323,7 +13431,7 @@ func (x *StoreThreadPromptExists) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoreThreadPromptExists.ProtoReflect.Descriptor instead.
 func (*StoreThreadPromptExists) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{201}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{202}
 }
 
 type StoreThreadPromptConflict struct {
@@ -13334,7 +13442,7 @@ type StoreThreadPromptConflict struct {
 
 func (x *StoreThreadPromptConflict) Reset() {
 	*x = StoreThreadPromptConflict{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[202]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[203]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13346,7 +13454,7 @@ func (x *StoreThreadPromptConflict) String() string {
 func (*StoreThreadPromptConflict) ProtoMessage() {}
 
 func (x *StoreThreadPromptConflict) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[202]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[203]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13359,7 +13467,7 @@ func (x *StoreThreadPromptConflict) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoreThreadPromptConflict.ProtoReflect.Descriptor instead.
 func (*StoreThreadPromptConflict) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{202}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{203}
 }
 
 type StoreThreadPromptStale struct {
@@ -13370,7 +13478,7 @@ type StoreThreadPromptStale struct {
 
 func (x *StoreThreadPromptStale) Reset() {
 	*x = StoreThreadPromptStale{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[203]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[204]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13382,7 +13490,7 @@ func (x *StoreThreadPromptStale) String() string {
 func (*StoreThreadPromptStale) ProtoMessage() {}
 
 func (x *StoreThreadPromptStale) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[203]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[204]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13395,7 +13503,7 @@ func (x *StoreThreadPromptStale) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StoreThreadPromptStale.ProtoReflect.Descriptor instead.
 func (*StoreThreadPromptStale) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{203}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{204}
 }
 
 type AppendRuntimeNotificationRequest struct {
@@ -13411,7 +13519,7 @@ type AppendRuntimeNotificationRequest struct {
 
 func (x *AppendRuntimeNotificationRequest) Reset() {
 	*x = AppendRuntimeNotificationRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[204]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[205]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13423,7 +13531,7 @@ func (x *AppendRuntimeNotificationRequest) String() string {
 func (*AppendRuntimeNotificationRequest) ProtoMessage() {}
 
 func (x *AppendRuntimeNotificationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[204]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[205]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13436,7 +13544,7 @@ func (x *AppendRuntimeNotificationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppendRuntimeNotificationRequest.ProtoReflect.Descriptor instead.
 func (*AppendRuntimeNotificationRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{204}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{205}
 }
 
 func (x *AppendRuntimeNotificationRequest) GetScope() *RuntimeScope {
@@ -13489,7 +13597,7 @@ type AppendRuntimeNotificationResponse struct {
 
 func (x *AppendRuntimeNotificationResponse) Reset() {
 	*x = AppendRuntimeNotificationResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[205]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[206]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13501,7 +13609,7 @@ func (x *AppendRuntimeNotificationResponse) String() string {
 func (*AppendRuntimeNotificationResponse) ProtoMessage() {}
 
 func (x *AppendRuntimeNotificationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[205]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[206]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13514,7 +13622,7 @@ func (x *AppendRuntimeNotificationResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use AppendRuntimeNotificationResponse.ProtoReflect.Descriptor instead.
 func (*AppendRuntimeNotificationResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{205}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{206}
 }
 
 func (x *AppendRuntimeNotificationResponse) GetOutcome() isAppendRuntimeNotificationResponse_Outcome {
@@ -13598,7 +13706,7 @@ type AppendRuntimeNotificationCommitted struct {
 
 func (x *AppendRuntimeNotificationCommitted) Reset() {
 	*x = AppendRuntimeNotificationCommitted{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[206]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[207]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13610,7 +13718,7 @@ func (x *AppendRuntimeNotificationCommitted) String() string {
 func (*AppendRuntimeNotificationCommitted) ProtoMessage() {}
 
 func (x *AppendRuntimeNotificationCommitted) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[206]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[207]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13623,7 +13731,7 @@ func (x *AppendRuntimeNotificationCommitted) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use AppendRuntimeNotificationCommitted.ProtoReflect.Descriptor instead.
 func (*AppendRuntimeNotificationCommitted) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{206}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{207}
 }
 
 func (x *AppendRuntimeNotificationCommitted) GetMessageSequence() int64 {
@@ -13649,7 +13757,7 @@ type AppendRuntimeNotificationDuplicate struct {
 
 func (x *AppendRuntimeNotificationDuplicate) Reset() {
 	*x = AppendRuntimeNotificationDuplicate{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[207]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[208]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13661,7 +13769,7 @@ func (x *AppendRuntimeNotificationDuplicate) String() string {
 func (*AppendRuntimeNotificationDuplicate) ProtoMessage() {}
 
 func (x *AppendRuntimeNotificationDuplicate) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[207]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[208]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13674,7 +13782,7 @@ func (x *AppendRuntimeNotificationDuplicate) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use AppendRuntimeNotificationDuplicate.ProtoReflect.Descriptor instead.
 func (*AppendRuntimeNotificationDuplicate) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{207}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{208}
 }
 
 func (x *AppendRuntimeNotificationDuplicate) GetMessageSequence() int64 {
@@ -13692,7 +13800,7 @@ type AppendRuntimeNotificationConflict struct {
 
 func (x *AppendRuntimeNotificationConflict) Reset() {
 	*x = AppendRuntimeNotificationConflict{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[208]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[209]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13704,7 +13812,7 @@ func (x *AppendRuntimeNotificationConflict) String() string {
 func (*AppendRuntimeNotificationConflict) ProtoMessage() {}
 
 func (x *AppendRuntimeNotificationConflict) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[208]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[209]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13717,7 +13825,7 @@ func (x *AppendRuntimeNotificationConflict) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use AppendRuntimeNotificationConflict.ProtoReflect.Descriptor instead.
 func (*AppendRuntimeNotificationConflict) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{208}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{209}
 }
 
 type AppendRuntimeNotificationStale struct {
@@ -13728,7 +13836,7 @@ type AppendRuntimeNotificationStale struct {
 
 func (x *AppendRuntimeNotificationStale) Reset() {
 	*x = AppendRuntimeNotificationStale{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[209]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[210]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13740,7 +13848,7 @@ func (x *AppendRuntimeNotificationStale) String() string {
 func (*AppendRuntimeNotificationStale) ProtoMessage() {}
 
 func (x *AppendRuntimeNotificationStale) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[209]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[210]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13753,7 +13861,7 @@ func (x *AppendRuntimeNotificationStale) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppendRuntimeNotificationStale.ProtoReflect.Descriptor instead.
 func (*AppendRuntimeNotificationStale) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{209}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{210}
 }
 
 type CheckRuntimeBindingsRequest struct {
@@ -13767,7 +13875,7 @@ type CheckRuntimeBindingsRequest struct {
 
 func (x *CheckRuntimeBindingsRequest) Reset() {
 	*x = CheckRuntimeBindingsRequest{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[210]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[211]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13779,7 +13887,7 @@ func (x *CheckRuntimeBindingsRequest) String() string {
 func (*CheckRuntimeBindingsRequest) ProtoMessage() {}
 
 func (x *CheckRuntimeBindingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[210]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[211]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13792,7 +13900,7 @@ func (x *CheckRuntimeBindingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckRuntimeBindingsRequest.ProtoReflect.Descriptor instead.
 func (*CheckRuntimeBindingsRequest) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{210}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{211}
 }
 
 func (x *CheckRuntimeBindingsRequest) GetRuntimeProcessId() string {
@@ -13828,7 +13936,7 @@ type RuntimeBindingCheck struct {
 
 func (x *RuntimeBindingCheck) Reset() {
 	*x = RuntimeBindingCheck{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[211]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[212]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13840,7 +13948,7 @@ func (x *RuntimeBindingCheck) String() string {
 func (*RuntimeBindingCheck) ProtoMessage() {}
 
 func (x *RuntimeBindingCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[211]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[212]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13853,7 +13961,7 @@ func (x *RuntimeBindingCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeBindingCheck.ProtoReflect.Descriptor instead.
 func (*RuntimeBindingCheck) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{211}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{212}
 }
 
 func (x *RuntimeBindingCheck) GetWorkspaceId() string {
@@ -13893,7 +14001,7 @@ type CheckRuntimeBindingsResponse struct {
 
 func (x *CheckRuntimeBindingsResponse) Reset() {
 	*x = CheckRuntimeBindingsResponse{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[212]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[213]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13905,7 +14013,7 @@ func (x *CheckRuntimeBindingsResponse) String() string {
 func (*CheckRuntimeBindingsResponse) ProtoMessage() {}
 
 func (x *CheckRuntimeBindingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[212]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[213]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13918,7 +14026,7 @@ func (x *CheckRuntimeBindingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckRuntimeBindingsResponse.ProtoReflect.Descriptor instead.
 func (*CheckRuntimeBindingsResponse) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{212}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{213}
 }
 
 func (x *CheckRuntimeBindingsResponse) GetBindings() []*RuntimeBindingStanding {
@@ -13938,7 +14046,7 @@ type RuntimeBindingStanding struct {
 
 func (x *RuntimeBindingStanding) Reset() {
 	*x = RuntimeBindingStanding{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[213]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[214]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13950,7 +14058,7 @@ func (x *RuntimeBindingStanding) String() string {
 func (*RuntimeBindingStanding) ProtoMessage() {}
 
 func (x *RuntimeBindingStanding) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[213]
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[214]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13963,7 +14071,7 @@ func (x *RuntimeBindingStanding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeBindingStanding.ProtoReflect.Descriptor instead.
 func (*RuntimeBindingStanding) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{213}
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{214}
 }
 
 func (x *RuntimeBindingStanding) GetBinding() *RuntimeBindingCheck {
@@ -14271,10 +14379,11 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\x11tool_use_event_id\x18\x01 \x01(\tR\x0etoolUseEventId\x12N\n" +
 	"\x05error\x18\x02 \x01(\v26.tetral.agent_controller.v1.RuntimeInterruptToolFailedH\x00R\x05error\x12Y\n" +
 	"\tcancelled\x18\x03 \x01(\v29.tetral.agent_controller.v1.RuntimeInterruptToolCancelledH\x00R\tcancelledB\t\n" +
-	"\aoutcome\"\x96\x01\n" +
+	"\aoutcome\"\xec\x01\n" +
 	"\x1eCommitInputsContextApplication\x12<\n" +
 	"\x1aassigned_context_sequences\x18\x01 \x03(\x03R\x18assignedContextSequences\x126\n" +
-	"\x17pending_attachment_json\x18\x02 \x03(\tR\x15pendingAttachmentJson\"\xa5\x02\n" +
+	"\x17pending_attachment_json\x18\x02 \x03(\tR\x15pendingAttachmentJson\x12T\n" +
+	"\x11committed_entries\x18\x03 \x03(\v2'.tetral.agent_controller.v1.LoadedEntryR\x10committedEntries\"\xa5\x02\n" +
 	" CommitInputsInterruptApplication\x12l\n" +
 	"\x16interrupt_tool_results\x18\x01 \x03(\v26.tetral.agent_controller.v1.RuntimeInterruptToolResultR\x14interruptToolResults\x12=\n" +
 	"\x1bcancelled_runtime_input_ids\x18\x02 \x03(\tR\x18cancelledRuntimeInputIds\x12T\n" +
@@ -14446,12 +14555,14 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\x0fmcp_server_name\x18\b \x01(\tH\x01R\rmcpServerName\x88\x01\x01\x12`\n" +
 	"\x11leading_reasoning\x18\t \x03(\v23.tetral.agent_controller.v1.RuntimeContextReasoningR\x10leadingReasoningB\x1f\n" +
 	"\x1d_distinct_provider_input_jsonB\x12\n" +
-	"\x10_mcp_server_name\"\x86\x02\n" +
+	"\x10_mcp_server_name\"\xef\x02\n" +
 	"\x12WriteEventResponse\x12O\n" +
 	"\tcommitted\x18\x01 \x01(\v2/.tetral.agent_controller.v1.WriteEventCommittedH\x00R\tcommitted\x12O\n" +
 	"\tduplicate\x18\x02 \x01(\v2/.tetral.agent_controller.v1.WriteEventDuplicateH\x00R\tduplicate\x12C\n" +
-	"\x05stale\x18\x03 \x01(\v2+.tetral.agent_controller.v1.WriteEventStaleH\x00R\x05staleB\t\n" +
-	"\aoutcome\"\xc7\x01\n" +
+	"\x05stale\x18\x03 \x01(\v2+.tetral.agent_controller.v1.WriteEventStaleH\x00R\x05stale\x12g\n" +
+	"\x14refused_by_interrupt\x18\x04 \x01(\v23.tetral.agent_controller.v1.WriteRefusedByInterruptH\x00R\x12refusedByInterruptB\t\n" +
+	"\aoutcome\"\x19\n" +
+	"\x17WriteRefusedByInterrupt\"\xc7\x01\n" +
 	"\x13WriteEventCommitted\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12?\n" +
 	"\x19assigned_message_sequence\x18\x03 \x01(\x03H\x00R\x17assignedMessageSequence\x88\x01\x01B\x1c\n" +
@@ -14508,25 +14619,28 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"stopReason\"\x98\x01\n" +
 	"\x1dRequestEndInterruptSettlement\x12(\n" +
 	"\x10runtime_input_id\x18\x01 \x01(\tR\x0eruntimeInputId\x12M\n" +
-	"\rinterrupt_ref\x18\x02 \x01(\v2(.tetral.agent_controller.v1.InterruptRefR\finterruptRef\"\x9a\x02\n" +
+	"\rinterrupt_ref\x18\x02 \x01(\v2(.tetral.agent_controller.v1.InterruptRefR\finterruptRef\"\x83\x03\n" +
 	"\x17WriteRequestEndResponse\x12T\n" +
 	"\tcommitted\x18\x01 \x01(\v24.tetral.agent_controller.v1.WriteRequestEndCommittedH\x00R\tcommitted\x12T\n" +
 	"\tduplicate\x18\x02 \x01(\v24.tetral.agent_controller.v1.WriteRequestEndDuplicateH\x00R\tduplicate\x12H\n" +
-	"\x05stale\x18\x03 \x01(\v20.tetral.agent_controller.v1.WriteRequestEndStaleH\x00R\x05staleB\t\n" +
-	"\aoutcome\"\xdd\x03\n" +
+	"\x05stale\x18\x03 \x01(\v20.tetral.agent_controller.v1.WriteRequestEndStaleH\x00R\x05stale\x12g\n" +
+	"\x14refused_by_interrupt\x18\x04 \x01(\v23.tetral.agent_controller.v1.WriteRefusedByInterruptH\x00R\x12refusedByInterruptB\t\n" +
+	"\aoutcome\"\xae\x04\n" +
 	"\x18WriteRequestEndCommitted\x12/\n" +
 	"\x14request_end_event_id\x18\x01 \x01(\tR\x11requestEndEventId\x12L\n" +
 	"\bordinary\x18\x02 \x01(\v2..tetral.agent_controller.v1.RequestEndOrdinaryH\x00R\bordinary\x12U\n" +
 	"\vrescheduled\x18\x03 \x01(\v21.tetral.agent_controller.v1.RequestEndRescheduledH\x00R\vrescheduled\x12O\n" +
 	"\tcompacted\x18\x04 \x01(\v2/.tetral.agent_controller.v1.RequestEndCompactedH\x00R\tcompacted\x12l\n" +
-	"\x16interrupt_tool_results\x18\x05 \x03(\v26.tetral.agent_controller.v1.RuntimeInterruptToolResultR\x14interruptToolResultsB\r\n" +
-	"\vdispositionJ\x04\b\x06\x10\aR\x17pending_attachment_json\"\xdd\x03\n" +
+	"\x16interrupt_tool_results\x18\x05 \x03(\v26.tetral.agent_controller.v1.RuntimeInterruptToolResultR\x14interruptToolResults\x12O\n" +
+	"\x0fcut_reply_entry\x18\a \x01(\v2'.tetral.agent_controller.v1.LoadedEntryR\rcutReplyEntryB\r\n" +
+	"\vdispositionJ\x04\b\x06\x10\aR\x17pending_attachment_json\"\xae\x04\n" +
 	"\x18WriteRequestEndDuplicate\x12/\n" +
 	"\x14request_end_event_id\x18\x01 \x01(\tR\x11requestEndEventId\x12L\n" +
 	"\bordinary\x18\x02 \x01(\v2..tetral.agent_controller.v1.RequestEndOrdinaryH\x00R\bordinary\x12U\n" +
 	"\vrescheduled\x18\x03 \x01(\v21.tetral.agent_controller.v1.RequestEndRescheduledH\x00R\vrescheduled\x12O\n" +
 	"\tcompacted\x18\x04 \x01(\v2/.tetral.agent_controller.v1.RequestEndCompactedH\x00R\tcompacted\x12l\n" +
-	"\x16interrupt_tool_results\x18\x05 \x03(\v26.tetral.agent_controller.v1.RuntimeInterruptToolResultR\x14interruptToolResultsB\r\n" +
+	"\x16interrupt_tool_results\x18\x05 \x03(\v26.tetral.agent_controller.v1.RuntimeInterruptToolResultR\x14interruptToolResults\x12O\n" +
+	"\x0fcut_reply_entry\x18\a \x01(\v2'.tetral.agent_controller.v1.LoadedEntryR\rcutReplyEntryB\r\n" +
 	"\vdispositionJ\x04\b\x06\x10\aR\x17pending_attachment_json\"\x16\n" +
 	"\x14WriteRequestEndStale\"m\n" +
 	"\x12RequestEndOrdinary\x12;\n" +
@@ -14548,11 +14662,12 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\x14completion_mail_text\x18\x06 \x01(\tH\x00R\x12completionMailText\x88\x01\x01\x12K\n" +
 	"\vstop_reason\x18\a \x01(\v2*.tetral.agent_controller.v1.IdleStopReasonR\n" +
 	"stopReasonB\x17\n" +
-	"\x15_completion_mail_textJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\x10stop_reason_json\"\x86\x02\n" +
+	"\x15_completion_mail_textJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05R\x10stop_reason_json\"\xef\x02\n" +
 	"\x12FinishIdleResponse\x12O\n" +
 	"\tcommitted\x18\x01 \x01(\v2/.tetral.agent_controller.v1.FinishIdleCommittedH\x00R\tcommitted\x12O\n" +
 	"\tduplicate\x18\x02 \x01(\v2/.tetral.agent_controller.v1.FinishIdleDuplicateH\x00R\tduplicate\x12C\n" +
-	"\x05stale\x18\x03 \x01(\v2+.tetral.agent_controller.v1.FinishIdleStaleH\x00R\x05staleB\t\n" +
+	"\x05stale\x18\x03 \x01(\v2+.tetral.agent_controller.v1.FinishIdleStaleH\x00R\x05stale\x12g\n" +
+	"\x14refused_by_interrupt\x18\x04 \x01(\v23.tetral.agent_controller.v1.WriteRefusedByInterruptH\x00R\x12refusedByInterruptB\t\n" +
 	"\aoutcome\"9\n" +
 	"\x13FinishIdleCommitted\x12\"\n" +
 	"\ridle_event_id\x18\x01 \x01(\tR\vidleEventId\"9\n" +
@@ -15007,7 +15122,7 @@ func file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP() []byte
 }
 
 var file_tetral_agent_controller_v1_agent_controller_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
-var file_tetral_agent_controller_v1_agent_controller_proto_msgTypes = make([]protoimpl.MessageInfo, 214)
+var file_tetral_agent_controller_v1_agent_controller_proto_msgTypes = make([]protoimpl.MessageInfo, 215)
 var file_tetral_agent_controller_v1_agent_controller_proto_goTypes = []any{
 	(ChildLifecycleDisposition)(0),                   // 0: tetral.agent_controller.v1.ChildLifecycleDisposition
 	(ChildControlAction)(0),                          // 1: tetral.agent_controller.v1.ChildControlAction
@@ -15112,127 +15227,128 @@ var file_tetral_agent_controller_v1_agent_controller_proto_goTypes = []any{
 	(*WriteEventRequest)(nil),                        // 100: tetral.agent_controller.v1.WriteEventRequest
 	(*RuntimeToolDeclaration)(nil),                   // 101: tetral.agent_controller.v1.RuntimeToolDeclaration
 	(*WriteEventResponse)(nil),                       // 102: tetral.agent_controller.v1.WriteEventResponse
-	(*WriteEventCommitted)(nil),                      // 103: tetral.agent_controller.v1.WriteEventCommitted
-	(*WriteEventDuplicate)(nil),                      // 104: tetral.agent_controller.v1.WriteEventDuplicate
-	(*WriteEventStale)(nil),                          // 105: tetral.agent_controller.v1.WriteEventStale
-	(*SettleToolResultRequest)(nil),                  // 106: tetral.agent_controller.v1.SettleToolResultRequest
-	(*SettleToolResultResponse)(nil),                 // 107: tetral.agent_controller.v1.SettleToolResultResponse
-	(*ToolResultCommitted)(nil),                      // 108: tetral.agent_controller.v1.ToolResultCommitted
-	(*ToolResultDuplicate)(nil),                      // 109: tetral.agent_controller.v1.ToolResultDuplicate
-	(*ToolResultStale)(nil),                          // 110: tetral.agent_controller.v1.ToolResultStale
-	(*WriteRequestEndRequest)(nil),                   // 111: tetral.agent_controller.v1.WriteRequestEndRequest
-	(*TurnError)(nil),                                // 112: tetral.agent_controller.v1.TurnError
-	(*RequestEndInterruptSettlement)(nil),            // 113: tetral.agent_controller.v1.RequestEndInterruptSettlement
-	(*WriteRequestEndResponse)(nil),                  // 114: tetral.agent_controller.v1.WriteRequestEndResponse
-	(*WriteRequestEndCommitted)(nil),                 // 115: tetral.agent_controller.v1.WriteRequestEndCommitted
-	(*WriteRequestEndDuplicate)(nil),                 // 116: tetral.agent_controller.v1.WriteRequestEndDuplicate
-	(*WriteRequestEndStale)(nil),                     // 117: tetral.agent_controller.v1.WriteRequestEndStale
-	(*RequestEndOrdinary)(nil),                       // 118: tetral.agent_controller.v1.RequestEndOrdinary
-	(*RequestEndRescheduled)(nil),                    // 119: tetral.agent_controller.v1.RequestEndRescheduled
-	(*RequestEndCompacted)(nil),                      // 120: tetral.agent_controller.v1.RequestEndCompacted
-	(*RequestEndReschedule)(nil),                     // 121: tetral.agent_controller.v1.RequestEndReschedule
-	(*FinishIdleRequest)(nil),                        // 122: tetral.agent_controller.v1.FinishIdleRequest
-	(*FinishIdleResponse)(nil),                       // 123: tetral.agent_controller.v1.FinishIdleResponse
-	(*FinishIdleCommitted)(nil),                      // 124: tetral.agent_controller.v1.FinishIdleCommitted
-	(*FinishIdleDuplicate)(nil),                      // 125: tetral.agent_controller.v1.FinishIdleDuplicate
-	(*FinishIdleStale)(nil),                          // 126: tetral.agent_controller.v1.FinishIdleStale
-	(*CreateSubagentThreadRequest)(nil),              // 127: tetral.agent_controller.v1.CreateSubagentThreadRequest
-	(*CreateSubagentThreadResponse)(nil),             // 128: tetral.agent_controller.v1.CreateSubagentThreadResponse
-	(*CreateSubagentThreadCommitted)(nil),            // 129: tetral.agent_controller.v1.CreateSubagentThreadCommitted
-	(*CreateSubagentThreadDuplicate)(nil),            // 130: tetral.agent_controller.v1.CreateSubagentThreadDuplicate
-	(*EnsureApprovalReviewerTrunkRequest)(nil),       // 131: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkRequest
-	(*EnsureApprovalReviewerTrunkResponse)(nil),      // 132: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse
-	(*EnsureApprovalReviewerTrunkCommitted)(nil),     // 133: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkCommitted
-	(*EnsureApprovalReviewerTrunkDuplicate)(nil),     // 134: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkDuplicate
-	(*EnsureApprovalReviewerTrunkStale)(nil),         // 135: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkStale
-	(*EnsureApprovalReviewerSidecarRequest)(nil),     // 136: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarRequest
-	(*EnsureApprovalReviewerSidecarResponse)(nil),    // 137: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse
-	(*EnsureApprovalReviewerSidecarCommitted)(nil),   // 138: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarCommitted
-	(*EnsureApprovalReviewerSidecarDuplicate)(nil),   // 139: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarDuplicate
-	(*EnsureApprovalReviewerSidecarStale)(nil),       // 140: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarStale
-	(*AdmitApprovalReviewInputRequest)(nil),          // 141: tetral.agent_controller.v1.AdmitApprovalReviewInputRequest
-	(*AdmitApprovalReviewInputResponse)(nil),         // 142: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse
-	(*AdmitApprovalReviewInputCommitted)(nil),        // 143: tetral.agent_controller.v1.AdmitApprovalReviewInputCommitted
-	(*AdmitApprovalReviewInputDuplicate)(nil),        // 144: tetral.agent_controller.v1.AdmitApprovalReviewInputDuplicate
-	(*AdmitApprovalReviewInputStale)(nil),            // 145: tetral.agent_controller.v1.AdmitApprovalReviewInputStale
-	(*ResolveChildThreadRequest)(nil),                // 146: tetral.agent_controller.v1.ResolveChildThreadRequest
-	(*ResolveChildThreadResponse)(nil),               // 147: tetral.agent_controller.v1.ResolveChildThreadResponse
-	(*ResolveChildThreadResolved)(nil),               // 148: tetral.agent_controller.v1.ResolveChildThreadResolved
-	(*ListChildThreadsRequest)(nil),                  // 149: tetral.agent_controller.v1.ListChildThreadsRequest
-	(*ListChildThreadsResponse)(nil),                 // 150: tetral.agent_controller.v1.ListChildThreadsResponse
-	(*ListChildThreadsCompleted)(nil),                // 151: tetral.agent_controller.v1.ListChildThreadsCompleted
-	(*ChildThreadFact)(nil),                          // 152: tetral.agent_controller.v1.ChildThreadFact
-	(*DeliverInterAgentMailRequest)(nil),             // 153: tetral.agent_controller.v1.DeliverInterAgentMailRequest
-	(*DeliverInterAgentMailResponse)(nil),            // 154: tetral.agent_controller.v1.DeliverInterAgentMailResponse
-	(*DeliverInterAgentMailCommitted)(nil),           // 155: tetral.agent_controller.v1.DeliverInterAgentMailCommitted
-	(*DeliverInterAgentMailDuplicate)(nil),           // 156: tetral.agent_controller.v1.DeliverInterAgentMailDuplicate
-	(*ReadAgentMailRequest)(nil),                     // 157: tetral.agent_controller.v1.ReadAgentMailRequest
-	(*ReadAgentMailResponse)(nil),                    // 158: tetral.agent_controller.v1.ReadAgentMailResponse
-	(*ReadAgentMailFound)(nil),                       // 159: tetral.agent_controller.v1.ReadAgentMailFound
-	(*ReadAgentMailEmpty)(nil),                       // 160: tetral.agent_controller.v1.ReadAgentMailEmpty
-	(*ChildInterruptTarget)(nil),                     // 161: tetral.agent_controller.v1.ChildInterruptTarget
-	(*AdmitChildInterruptRequest)(nil),               // 162: tetral.agent_controller.v1.AdmitChildInterruptRequest
-	(*AdmitChildInterruptResponse)(nil),              // 163: tetral.agent_controller.v1.AdmitChildInterruptResponse
-	(*AdmitChildInterruptCommitted)(nil),             // 164: tetral.agent_controller.v1.AdmitChildInterruptCommitted
-	(*AdmitChildInterruptDuplicate)(nil),             // 165: tetral.agent_controller.v1.AdmitChildInterruptDuplicate
-	(*AwaitChildInterruptRequest)(nil),               // 166: tetral.agent_controller.v1.AwaitChildInterruptRequest
-	(*ChildInterruptTargetOutcome)(nil),              // 167: tetral.agent_controller.v1.ChildInterruptTargetOutcome
-	(*AwaitChildInterruptResponse)(nil),              // 168: tetral.agent_controller.v1.AwaitChildInterruptResponse
-	(*AwaitChildInterruptCompleted)(nil),             // 169: tetral.agent_controller.v1.AwaitChildInterruptCompleted
-	(*CloseChildControlRequest)(nil),                 // 170: tetral.agent_controller.v1.CloseChildControlRequest
-	(*CloseChildControlResponse)(nil),                // 171: tetral.agent_controller.v1.CloseChildControlResponse
-	(*CloseChildControlCommitted)(nil),               // 172: tetral.agent_controller.v1.CloseChildControlCommitted
-	(*CloseChildControlDuplicate)(nil),               // 173: tetral.agent_controller.v1.CloseChildControlDuplicate
-	(*CloseChildControlStale)(nil),                   // 174: tetral.agent_controller.v1.CloseChildControlStale
-	(*CloseApprovalReviewerRequest)(nil),             // 175: tetral.agent_controller.v1.CloseApprovalReviewerRequest
-	(*CloseApprovalReviewerResponse)(nil),            // 176: tetral.agent_controller.v1.CloseApprovalReviewerResponse
-	(*CloseApprovalReviewerCommitted)(nil),           // 177: tetral.agent_controller.v1.CloseApprovalReviewerCommitted
-	(*CloseApprovalReviewerDuplicate)(nil),           // 178: tetral.agent_controller.v1.CloseApprovalReviewerDuplicate
-	(*CloseApprovalReviewerStale)(nil),               // 179: tetral.agent_controller.v1.CloseApprovalReviewerStale
-	(*ChildLifecycleResult)(nil),                     // 180: tetral.agent_controller.v1.ChildLifecycleResult
-	(*MarkChildThreadActiveRequest)(nil),             // 181: tetral.agent_controller.v1.MarkChildThreadActiveRequest
-	(*MarkChildThreadActiveResponse)(nil),            // 182: tetral.agent_controller.v1.MarkChildThreadActiveResponse
-	(*MarkChildThreadActiveCommitted)(nil),           // 183: tetral.agent_controller.v1.MarkChildThreadActiveCommitted
-	(*MarkChildThreadActiveDuplicate)(nil),           // 184: tetral.agent_controller.v1.MarkChildThreadActiveDuplicate
-	(*MarkChildThreadActiveStale)(nil),               // 185: tetral.agent_controller.v1.MarkChildThreadActiveStale
-	(*ToolVisibleLimits)(nil),                        // 186: tetral.agent_controller.v1.ToolVisibleLimits
-	(*AdmitToolCallRequest)(nil),                     // 187: tetral.agent_controller.v1.AdmitToolCallRequest
-	(*AdmitToolCallResponse)(nil),                    // 188: tetral.agent_controller.v1.AdmitToolCallResponse
-	(*ToolCallAdmitted)(nil),                         // 189: tetral.agent_controller.v1.ToolCallAdmitted
-	(*ToolCallTooLarge)(nil),                         // 190: tetral.agent_controller.v1.ToolCallTooLarge
-	(*ToolCallComputerNotAttached)(nil),              // 191: tetral.agent_controller.v1.ToolCallComputerNotAttached
-	(*ToolCallStale)(nil),                            // 192: tetral.agent_controller.v1.ToolCallStale
-	(*AdmitToolControlRequest)(nil),                  // 193: tetral.agent_controller.v1.AdmitToolControlRequest
-	(*AdmitToolControlResponse)(nil),                 // 194: tetral.agent_controller.v1.AdmitToolControlResponse
-	(*CancelToolCallRequest)(nil),                    // 195: tetral.agent_controller.v1.CancelToolCallRequest
-	(*CancelToolCallResponse)(nil),                   // 196: tetral.agent_controller.v1.CancelToolCallResponse
-	(*ToolCallCancelled)(nil),                        // 197: tetral.agent_controller.v1.ToolCallCancelled
-	(*AwaitToolCallRequest)(nil),                     // 198: tetral.agent_controller.v1.AwaitToolCallRequest
-	(*AwaitToolCallResponse)(nil),                    // 199: tetral.agent_controller.v1.AwaitToolCallResponse
-	(*ToolCallSettled)(nil),                          // 200: tetral.agent_controller.v1.ToolCallSettled
-	(*RegisterRuntimeProcessRequest)(nil),            // 201: tetral.agent_controller.v1.RegisterRuntimeProcessRequest
-	(*RegisterRuntimeProcessResponse)(nil),           // 202: tetral.agent_controller.v1.RegisterRuntimeProcessResponse
-	(*ReportRuntimeProcessRequest)(nil),              // 203: tetral.agent_controller.v1.ReportRuntimeProcessRequest
-	(*ReportRuntimeProcessResponse)(nil),             // 204: tetral.agent_controller.v1.ReportRuntimeProcessResponse
-	(*ReleaseRuntimeBindingRequest)(nil),             // 205: tetral.agent_controller.v1.ReleaseRuntimeBindingRequest
-	(*ReleaseRuntimeBindingResponse)(nil),            // 206: tetral.agent_controller.v1.ReleaseRuntimeBindingResponse
-	(*RuntimeHandoffThread)(nil),                     // 207: tetral.agent_controller.v1.RuntimeHandoffThread
-	(*StoreThreadPromptRequest)(nil),                 // 208: tetral.agent_controller.v1.StoreThreadPromptRequest
-	(*StoreThreadPromptResponse)(nil),                // 209: tetral.agent_controller.v1.StoreThreadPromptResponse
-	(*StoreThreadPromptStored)(nil),                  // 210: tetral.agent_controller.v1.StoreThreadPromptStored
-	(*StoreThreadPromptExists)(nil),                  // 211: tetral.agent_controller.v1.StoreThreadPromptExists
-	(*StoreThreadPromptConflict)(nil),                // 212: tetral.agent_controller.v1.StoreThreadPromptConflict
-	(*StoreThreadPromptStale)(nil),                   // 213: tetral.agent_controller.v1.StoreThreadPromptStale
-	(*AppendRuntimeNotificationRequest)(nil),         // 214: tetral.agent_controller.v1.AppendRuntimeNotificationRequest
-	(*AppendRuntimeNotificationResponse)(nil),        // 215: tetral.agent_controller.v1.AppendRuntimeNotificationResponse
-	(*AppendRuntimeNotificationCommitted)(nil),       // 216: tetral.agent_controller.v1.AppendRuntimeNotificationCommitted
-	(*AppendRuntimeNotificationDuplicate)(nil),       // 217: tetral.agent_controller.v1.AppendRuntimeNotificationDuplicate
-	(*AppendRuntimeNotificationConflict)(nil),        // 218: tetral.agent_controller.v1.AppendRuntimeNotificationConflict
-	(*AppendRuntimeNotificationStale)(nil),           // 219: tetral.agent_controller.v1.AppendRuntimeNotificationStale
-	(*CheckRuntimeBindingsRequest)(nil),              // 220: tetral.agent_controller.v1.CheckRuntimeBindingsRequest
-	(*RuntimeBindingCheck)(nil),                      // 221: tetral.agent_controller.v1.RuntimeBindingCheck
-	(*CheckRuntimeBindingsResponse)(nil),             // 222: tetral.agent_controller.v1.CheckRuntimeBindingsResponse
-	(*RuntimeBindingStanding)(nil),                   // 223: tetral.agent_controller.v1.RuntimeBindingStanding
+	(*WriteRefusedByInterrupt)(nil),                  // 103: tetral.agent_controller.v1.WriteRefusedByInterrupt
+	(*WriteEventCommitted)(nil),                      // 104: tetral.agent_controller.v1.WriteEventCommitted
+	(*WriteEventDuplicate)(nil),                      // 105: tetral.agent_controller.v1.WriteEventDuplicate
+	(*WriteEventStale)(nil),                          // 106: tetral.agent_controller.v1.WriteEventStale
+	(*SettleToolResultRequest)(nil),                  // 107: tetral.agent_controller.v1.SettleToolResultRequest
+	(*SettleToolResultResponse)(nil),                 // 108: tetral.agent_controller.v1.SettleToolResultResponse
+	(*ToolResultCommitted)(nil),                      // 109: tetral.agent_controller.v1.ToolResultCommitted
+	(*ToolResultDuplicate)(nil),                      // 110: tetral.agent_controller.v1.ToolResultDuplicate
+	(*ToolResultStale)(nil),                          // 111: tetral.agent_controller.v1.ToolResultStale
+	(*WriteRequestEndRequest)(nil),                   // 112: tetral.agent_controller.v1.WriteRequestEndRequest
+	(*TurnError)(nil),                                // 113: tetral.agent_controller.v1.TurnError
+	(*RequestEndInterruptSettlement)(nil),            // 114: tetral.agent_controller.v1.RequestEndInterruptSettlement
+	(*WriteRequestEndResponse)(nil),                  // 115: tetral.agent_controller.v1.WriteRequestEndResponse
+	(*WriteRequestEndCommitted)(nil),                 // 116: tetral.agent_controller.v1.WriteRequestEndCommitted
+	(*WriteRequestEndDuplicate)(nil),                 // 117: tetral.agent_controller.v1.WriteRequestEndDuplicate
+	(*WriteRequestEndStale)(nil),                     // 118: tetral.agent_controller.v1.WriteRequestEndStale
+	(*RequestEndOrdinary)(nil),                       // 119: tetral.agent_controller.v1.RequestEndOrdinary
+	(*RequestEndRescheduled)(nil),                    // 120: tetral.agent_controller.v1.RequestEndRescheduled
+	(*RequestEndCompacted)(nil),                      // 121: tetral.agent_controller.v1.RequestEndCompacted
+	(*RequestEndReschedule)(nil),                     // 122: tetral.agent_controller.v1.RequestEndReschedule
+	(*FinishIdleRequest)(nil),                        // 123: tetral.agent_controller.v1.FinishIdleRequest
+	(*FinishIdleResponse)(nil),                       // 124: tetral.agent_controller.v1.FinishIdleResponse
+	(*FinishIdleCommitted)(nil),                      // 125: tetral.agent_controller.v1.FinishIdleCommitted
+	(*FinishIdleDuplicate)(nil),                      // 126: tetral.agent_controller.v1.FinishIdleDuplicate
+	(*FinishIdleStale)(nil),                          // 127: tetral.agent_controller.v1.FinishIdleStale
+	(*CreateSubagentThreadRequest)(nil),              // 128: tetral.agent_controller.v1.CreateSubagentThreadRequest
+	(*CreateSubagentThreadResponse)(nil),             // 129: tetral.agent_controller.v1.CreateSubagentThreadResponse
+	(*CreateSubagentThreadCommitted)(nil),            // 130: tetral.agent_controller.v1.CreateSubagentThreadCommitted
+	(*CreateSubagentThreadDuplicate)(nil),            // 131: tetral.agent_controller.v1.CreateSubagentThreadDuplicate
+	(*EnsureApprovalReviewerTrunkRequest)(nil),       // 132: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkRequest
+	(*EnsureApprovalReviewerTrunkResponse)(nil),      // 133: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse
+	(*EnsureApprovalReviewerTrunkCommitted)(nil),     // 134: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkCommitted
+	(*EnsureApprovalReviewerTrunkDuplicate)(nil),     // 135: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkDuplicate
+	(*EnsureApprovalReviewerTrunkStale)(nil),         // 136: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkStale
+	(*EnsureApprovalReviewerSidecarRequest)(nil),     // 137: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarRequest
+	(*EnsureApprovalReviewerSidecarResponse)(nil),    // 138: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse
+	(*EnsureApprovalReviewerSidecarCommitted)(nil),   // 139: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarCommitted
+	(*EnsureApprovalReviewerSidecarDuplicate)(nil),   // 140: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarDuplicate
+	(*EnsureApprovalReviewerSidecarStale)(nil),       // 141: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarStale
+	(*AdmitApprovalReviewInputRequest)(nil),          // 142: tetral.agent_controller.v1.AdmitApprovalReviewInputRequest
+	(*AdmitApprovalReviewInputResponse)(nil),         // 143: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse
+	(*AdmitApprovalReviewInputCommitted)(nil),        // 144: tetral.agent_controller.v1.AdmitApprovalReviewInputCommitted
+	(*AdmitApprovalReviewInputDuplicate)(nil),        // 145: tetral.agent_controller.v1.AdmitApprovalReviewInputDuplicate
+	(*AdmitApprovalReviewInputStale)(nil),            // 146: tetral.agent_controller.v1.AdmitApprovalReviewInputStale
+	(*ResolveChildThreadRequest)(nil),                // 147: tetral.agent_controller.v1.ResolveChildThreadRequest
+	(*ResolveChildThreadResponse)(nil),               // 148: tetral.agent_controller.v1.ResolveChildThreadResponse
+	(*ResolveChildThreadResolved)(nil),               // 149: tetral.agent_controller.v1.ResolveChildThreadResolved
+	(*ListChildThreadsRequest)(nil),                  // 150: tetral.agent_controller.v1.ListChildThreadsRequest
+	(*ListChildThreadsResponse)(nil),                 // 151: tetral.agent_controller.v1.ListChildThreadsResponse
+	(*ListChildThreadsCompleted)(nil),                // 152: tetral.agent_controller.v1.ListChildThreadsCompleted
+	(*ChildThreadFact)(nil),                          // 153: tetral.agent_controller.v1.ChildThreadFact
+	(*DeliverInterAgentMailRequest)(nil),             // 154: tetral.agent_controller.v1.DeliverInterAgentMailRequest
+	(*DeliverInterAgentMailResponse)(nil),            // 155: tetral.agent_controller.v1.DeliverInterAgentMailResponse
+	(*DeliverInterAgentMailCommitted)(nil),           // 156: tetral.agent_controller.v1.DeliverInterAgentMailCommitted
+	(*DeliverInterAgentMailDuplicate)(nil),           // 157: tetral.agent_controller.v1.DeliverInterAgentMailDuplicate
+	(*ReadAgentMailRequest)(nil),                     // 158: tetral.agent_controller.v1.ReadAgentMailRequest
+	(*ReadAgentMailResponse)(nil),                    // 159: tetral.agent_controller.v1.ReadAgentMailResponse
+	(*ReadAgentMailFound)(nil),                       // 160: tetral.agent_controller.v1.ReadAgentMailFound
+	(*ReadAgentMailEmpty)(nil),                       // 161: tetral.agent_controller.v1.ReadAgentMailEmpty
+	(*ChildInterruptTarget)(nil),                     // 162: tetral.agent_controller.v1.ChildInterruptTarget
+	(*AdmitChildInterruptRequest)(nil),               // 163: tetral.agent_controller.v1.AdmitChildInterruptRequest
+	(*AdmitChildInterruptResponse)(nil),              // 164: tetral.agent_controller.v1.AdmitChildInterruptResponse
+	(*AdmitChildInterruptCommitted)(nil),             // 165: tetral.agent_controller.v1.AdmitChildInterruptCommitted
+	(*AdmitChildInterruptDuplicate)(nil),             // 166: tetral.agent_controller.v1.AdmitChildInterruptDuplicate
+	(*AwaitChildInterruptRequest)(nil),               // 167: tetral.agent_controller.v1.AwaitChildInterruptRequest
+	(*ChildInterruptTargetOutcome)(nil),              // 168: tetral.agent_controller.v1.ChildInterruptTargetOutcome
+	(*AwaitChildInterruptResponse)(nil),              // 169: tetral.agent_controller.v1.AwaitChildInterruptResponse
+	(*AwaitChildInterruptCompleted)(nil),             // 170: tetral.agent_controller.v1.AwaitChildInterruptCompleted
+	(*CloseChildControlRequest)(nil),                 // 171: tetral.agent_controller.v1.CloseChildControlRequest
+	(*CloseChildControlResponse)(nil),                // 172: tetral.agent_controller.v1.CloseChildControlResponse
+	(*CloseChildControlCommitted)(nil),               // 173: tetral.agent_controller.v1.CloseChildControlCommitted
+	(*CloseChildControlDuplicate)(nil),               // 174: tetral.agent_controller.v1.CloseChildControlDuplicate
+	(*CloseChildControlStale)(nil),                   // 175: tetral.agent_controller.v1.CloseChildControlStale
+	(*CloseApprovalReviewerRequest)(nil),             // 176: tetral.agent_controller.v1.CloseApprovalReviewerRequest
+	(*CloseApprovalReviewerResponse)(nil),            // 177: tetral.agent_controller.v1.CloseApprovalReviewerResponse
+	(*CloseApprovalReviewerCommitted)(nil),           // 178: tetral.agent_controller.v1.CloseApprovalReviewerCommitted
+	(*CloseApprovalReviewerDuplicate)(nil),           // 179: tetral.agent_controller.v1.CloseApprovalReviewerDuplicate
+	(*CloseApprovalReviewerStale)(nil),               // 180: tetral.agent_controller.v1.CloseApprovalReviewerStale
+	(*ChildLifecycleResult)(nil),                     // 181: tetral.agent_controller.v1.ChildLifecycleResult
+	(*MarkChildThreadActiveRequest)(nil),             // 182: tetral.agent_controller.v1.MarkChildThreadActiveRequest
+	(*MarkChildThreadActiveResponse)(nil),            // 183: tetral.agent_controller.v1.MarkChildThreadActiveResponse
+	(*MarkChildThreadActiveCommitted)(nil),           // 184: tetral.agent_controller.v1.MarkChildThreadActiveCommitted
+	(*MarkChildThreadActiveDuplicate)(nil),           // 185: tetral.agent_controller.v1.MarkChildThreadActiveDuplicate
+	(*MarkChildThreadActiveStale)(nil),               // 186: tetral.agent_controller.v1.MarkChildThreadActiveStale
+	(*ToolVisibleLimits)(nil),                        // 187: tetral.agent_controller.v1.ToolVisibleLimits
+	(*AdmitToolCallRequest)(nil),                     // 188: tetral.agent_controller.v1.AdmitToolCallRequest
+	(*AdmitToolCallResponse)(nil),                    // 189: tetral.agent_controller.v1.AdmitToolCallResponse
+	(*ToolCallAdmitted)(nil),                         // 190: tetral.agent_controller.v1.ToolCallAdmitted
+	(*ToolCallTooLarge)(nil),                         // 191: tetral.agent_controller.v1.ToolCallTooLarge
+	(*ToolCallComputerNotAttached)(nil),              // 192: tetral.agent_controller.v1.ToolCallComputerNotAttached
+	(*ToolCallStale)(nil),                            // 193: tetral.agent_controller.v1.ToolCallStale
+	(*AdmitToolControlRequest)(nil),                  // 194: tetral.agent_controller.v1.AdmitToolControlRequest
+	(*AdmitToolControlResponse)(nil),                 // 195: tetral.agent_controller.v1.AdmitToolControlResponse
+	(*CancelToolCallRequest)(nil),                    // 196: tetral.agent_controller.v1.CancelToolCallRequest
+	(*CancelToolCallResponse)(nil),                   // 197: tetral.agent_controller.v1.CancelToolCallResponse
+	(*ToolCallCancelled)(nil),                        // 198: tetral.agent_controller.v1.ToolCallCancelled
+	(*AwaitToolCallRequest)(nil),                     // 199: tetral.agent_controller.v1.AwaitToolCallRequest
+	(*AwaitToolCallResponse)(nil),                    // 200: tetral.agent_controller.v1.AwaitToolCallResponse
+	(*ToolCallSettled)(nil),                          // 201: tetral.agent_controller.v1.ToolCallSettled
+	(*RegisterRuntimeProcessRequest)(nil),            // 202: tetral.agent_controller.v1.RegisterRuntimeProcessRequest
+	(*RegisterRuntimeProcessResponse)(nil),           // 203: tetral.agent_controller.v1.RegisterRuntimeProcessResponse
+	(*ReportRuntimeProcessRequest)(nil),              // 204: tetral.agent_controller.v1.ReportRuntimeProcessRequest
+	(*ReportRuntimeProcessResponse)(nil),             // 205: tetral.agent_controller.v1.ReportRuntimeProcessResponse
+	(*ReleaseRuntimeBindingRequest)(nil),             // 206: tetral.agent_controller.v1.ReleaseRuntimeBindingRequest
+	(*ReleaseRuntimeBindingResponse)(nil),            // 207: tetral.agent_controller.v1.ReleaseRuntimeBindingResponse
+	(*RuntimeHandoffThread)(nil),                     // 208: tetral.agent_controller.v1.RuntimeHandoffThread
+	(*StoreThreadPromptRequest)(nil),                 // 209: tetral.agent_controller.v1.StoreThreadPromptRequest
+	(*StoreThreadPromptResponse)(nil),                // 210: tetral.agent_controller.v1.StoreThreadPromptResponse
+	(*StoreThreadPromptStored)(nil),                  // 211: tetral.agent_controller.v1.StoreThreadPromptStored
+	(*StoreThreadPromptExists)(nil),                  // 212: tetral.agent_controller.v1.StoreThreadPromptExists
+	(*StoreThreadPromptConflict)(nil),                // 213: tetral.agent_controller.v1.StoreThreadPromptConflict
+	(*StoreThreadPromptStale)(nil),                   // 214: tetral.agent_controller.v1.StoreThreadPromptStale
+	(*AppendRuntimeNotificationRequest)(nil),         // 215: tetral.agent_controller.v1.AppendRuntimeNotificationRequest
+	(*AppendRuntimeNotificationResponse)(nil),        // 216: tetral.agent_controller.v1.AppendRuntimeNotificationResponse
+	(*AppendRuntimeNotificationCommitted)(nil),       // 217: tetral.agent_controller.v1.AppendRuntimeNotificationCommitted
+	(*AppendRuntimeNotificationDuplicate)(nil),       // 218: tetral.agent_controller.v1.AppendRuntimeNotificationDuplicate
+	(*AppendRuntimeNotificationConflict)(nil),        // 219: tetral.agent_controller.v1.AppendRuntimeNotificationConflict
+	(*AppendRuntimeNotificationStale)(nil),           // 220: tetral.agent_controller.v1.AppendRuntimeNotificationStale
+	(*CheckRuntimeBindingsRequest)(nil),              // 221: tetral.agent_controller.v1.CheckRuntimeBindingsRequest
+	(*RuntimeBindingCheck)(nil),                      // 222: tetral.agent_controller.v1.RuntimeBindingCheck
+	(*CheckRuntimeBindingsResponse)(nil),             // 223: tetral.agent_controller.v1.CheckRuntimeBindingsResponse
+	(*RuntimeBindingStanding)(nil),                   // 224: tetral.agent_controller.v1.RuntimeBindingStanding
 }
 var file_tetral_agent_controller_v1_agent_controller_proto_depIdxs = []int32{
 	11,  // 0: tetral.agent_controller.v1.RuntimeContextDelta.parts:type_name -> tetral.agent_controller.v1.RuntimeContextPart
@@ -15261,7 +15377,7 @@ var file_tetral_agent_controller_v1_agent_controller_proto_depIdxs = []int32{
 	40,  // 23: tetral.agent_controller.v1.LoadContextResponse.inputs:type_name -> tetral.agent_controller.v1.LoadedInput
 	31,  // 24: tetral.agent_controller.v1.LoadContextResponse.retry_budgets:type_name -> tetral.agent_controller.v1.RetryBudgets
 	30,  // 25: tetral.agent_controller.v1.LoadContextResponse.thread_prompt:type_name -> tetral.agent_controller.v1.LoadedThreadPrompt
-	112, // 26: tetral.agent_controller.v1.LoadedThread.turn_error:type_name -> tetral.agent_controller.v1.TurnError
+	113, // 26: tetral.agent_controller.v1.LoadedThread.turn_error:type_name -> tetral.agent_controller.v1.TurnError
 	33,  // 27: tetral.agent_controller.v1.LoadedThread.stop_reason:type_name -> tetral.agent_controller.v1.IdleStopReason
 	34,  // 28: tetral.agent_controller.v1.LoadedModelRequest.usage:type_name -> tetral.agent_controller.v1.RequestUsage
 	38,  // 29: tetral.agent_controller.v1.LoadedForkCopy.entries:type_name -> tetral.agent_controller.v1.LoadedEntry
@@ -15279,253 +15395,259 @@ var file_tetral_agent_controller_v1_agent_controller_proto_depIdxs = []int32{
 	53,  // 41: tetral.agent_controller.v1.CommitInputsResponse.barrier_stale:type_name -> tetral.agent_controller.v1.CommitInputsBarrierStale
 	54,  // 42: tetral.agent_controller.v1.RuntimeInterruptToolResult.error:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolFailed
 	55,  // 43: tetral.agent_controller.v1.RuntimeInterruptToolResult.cancelled:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolCancelled
-	56,  // 44: tetral.agent_controller.v1.CommitInputsInterruptApplication.interrupt_tool_results:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolResult
-	38,  // 45: tetral.agent_controller.v1.CommitInputsInterruptApplication.committed_entries:type_name -> tetral.agent_controller.v1.LoadedEntry
-	57,  // 46: tetral.agent_controller.v1.CommitInputsCommitted.context:type_name -> tetral.agent_controller.v1.CommitInputsContextApplication
-	58,  // 47: tetral.agent_controller.v1.CommitInputsCommitted.interrupt:type_name -> tetral.agent_controller.v1.CommitInputsInterruptApplication
-	26,  // 48: tetral.agent_controller.v1.CommitTaskNotificationResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	63,  // 49: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.committed:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultCommitted
-	64,  // 50: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.stale:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultStale
-	66,  // 51: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.parked:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultParked
-	67,  // 52: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.rejected:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultRejected
-	65,  // 53: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.barrier_stale:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultBarrierStale
-	4,   // 54: tetral.agent_controller.v1.CommitTaskNotificationResultRejected.reason:type_name -> tetral.agent_controller.v1.TaskNotificationRejectionReason
-	26,  // 55: tetral.agent_controller.v1.ClaimMcpToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	70,  // 56: tetral.agent_controller.v1.ClaimMcpToolResultResponse.acquired:type_name -> tetral.agent_controller.v1.McpToolClaimAcquired
-	71,  // 57: tetral.agent_controller.v1.ClaimMcpToolResultResponse.already_completed:type_name -> tetral.agent_controller.v1.McpToolAlreadyCompleted
-	72,  // 58: tetral.agent_controller.v1.ClaimMcpToolResultResponse.in_flight:type_name -> tetral.agent_controller.v1.McpToolClaimInFlight
-	73,  // 59: tetral.agent_controller.v1.ClaimMcpToolResultResponse.stale:type_name -> tetral.agent_controller.v1.McpToolClaimStale
-	26,  // 60: tetral.agent_controller.v1.CommitMcpToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	75,  // 61: tetral.agent_controller.v1.CommitMcpToolResultRequest.inline_media:type_name -> tetral.agent_controller.v1.McpInlineMedia
-	77,  // 62: tetral.agent_controller.v1.CommitMcpToolResultResponse.committed:type_name -> tetral.agent_controller.v1.McpToolCommitCommitted
-	78,  // 63: tetral.agent_controller.v1.CommitMcpToolResultResponse.duplicate:type_name -> tetral.agent_controller.v1.McpToolCommitDuplicate
-	79,  // 64: tetral.agent_controller.v1.CommitMcpToolResultResponse.stale:type_name -> tetral.agent_controller.v1.McpToolCommitStale
-	26,  // 65: tetral.agent_controller.v1.RelinquishMcpToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	82,  // 66: tetral.agent_controller.v1.RelinquishMcpToolResultResponse.relinquished:type_name -> tetral.agent_controller.v1.McpToolRelinquishRelinquished
-	83,  // 67: tetral.agent_controller.v1.RelinquishMcpToolResultResponse.duplicate:type_name -> tetral.agent_controller.v1.McpToolRelinquishDuplicate
-	84,  // 68: tetral.agent_controller.v1.RelinquishMcpToolResultResponse.stale:type_name -> tetral.agent_controller.v1.McpToolRelinquishStale
-	26,  // 69: tetral.agent_controller.v1.CommitRuntimeTerminationRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	87,  // 70: tetral.agent_controller.v1.CommitRuntimeTerminationRequest.failure:type_name -> tetral.agent_controller.v1.RuntimeFailure
-	88,  // 71: tetral.agent_controller.v1.CommitRuntimeTerminationResponse.committed:type_name -> tetral.agent_controller.v1.RuntimeTerminationCommitted
-	89,  // 72: tetral.agent_controller.v1.CommitRuntimeTerminationResponse.duplicate:type_name -> tetral.agent_controller.v1.RuntimeTerminationDuplicate
-	90,  // 73: tetral.agent_controller.v1.CommitRuntimeTerminationResponse.stale:type_name -> tetral.agent_controller.v1.RuntimeTerminationStale
-	26,  // 74: tetral.agent_controller.v1.ResolveTransientAttachmentRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	93,  // 75: tetral.agent_controller.v1.ResolveTransientAttachmentResponse.resolved:type_name -> tetral.agent_controller.v1.ResolvedTransientAttachment
-	94,  // 76: tetral.agent_controller.v1.ResolveTransientAttachmentResponse.unavailable:type_name -> tetral.agent_controller.v1.TransientAttachmentUnavailable
-	26,  // 77: tetral.agent_controller.v1.ResolveAttachmentRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	97,  // 78: tetral.agent_controller.v1.ResolveAttachmentResponse.resolved:type_name -> tetral.agent_controller.v1.ResolvedAttachment
-	98,  // 79: tetral.agent_controller.v1.ResolveAttachmentResponse.unavailable:type_name -> tetral.agent_controller.v1.AttachmentUnavailable
-	26,  // 80: tetral.agent_controller.v1.WriteEventRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	10,  // 81: tetral.agent_controller.v1.WriteEventRequest.assistant_context_delta:type_name -> tetral.agent_controller.v1.RuntimeContextDelta
-	101, // 82: tetral.agent_controller.v1.WriteEventRequest.tool_declaration:type_name -> tetral.agent_controller.v1.RuntimeToolDeclaration
-	5,   // 83: tetral.agent_controller.v1.RuntimeToolDeclaration.event_kind:type_name -> tetral.agent_controller.v1.RuntimeToolEventKind
-	14,  // 84: tetral.agent_controller.v1.RuntimeToolDeclaration.leading_reasoning:type_name -> tetral.agent_controller.v1.RuntimeContextReasoning
-	103, // 85: tetral.agent_controller.v1.WriteEventResponse.committed:type_name -> tetral.agent_controller.v1.WriteEventCommitted
-	104, // 86: tetral.agent_controller.v1.WriteEventResponse.duplicate:type_name -> tetral.agent_controller.v1.WriteEventDuplicate
-	105, // 87: tetral.agent_controller.v1.WriteEventResponse.stale:type_name -> tetral.agent_controller.v1.WriteEventStale
-	26,  // 88: tetral.agent_controller.v1.SettleToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	20,  // 89: tetral.agent_controller.v1.SettleToolResultRequest.settlement:type_name -> tetral.agent_controller.v1.RuntimeToolSettlement
-	108, // 90: tetral.agent_controller.v1.SettleToolResultResponse.committed:type_name -> tetral.agent_controller.v1.ToolResultCommitted
-	109, // 91: tetral.agent_controller.v1.SettleToolResultResponse.duplicate:type_name -> tetral.agent_controller.v1.ToolResultDuplicate
-	110, // 92: tetral.agent_controller.v1.SettleToolResultResponse.stale:type_name -> tetral.agent_controller.v1.ToolResultStale
-	26,  // 93: tetral.agent_controller.v1.WriteRequestEndRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	34,  // 94: tetral.agent_controller.v1.WriteRequestEndRequest.usage:type_name -> tetral.agent_controller.v1.RequestUsage
-	112, // 95: tetral.agent_controller.v1.WriteRequestEndRequest.turn_error:type_name -> tetral.agent_controller.v1.TurnError
-	121, // 96: tetral.agent_controller.v1.WriteRequestEndRequest.reschedule:type_name -> tetral.agent_controller.v1.RequestEndReschedule
-	10,  // 97: tetral.agent_controller.v1.WriteRequestEndRequest.trailing_context_delta:type_name -> tetral.agent_controller.v1.RuntimeContextDelta
-	24,  // 98: tetral.agent_controller.v1.WriteRequestEndRequest.prefix_consumption:type_name -> tetral.agent_controller.v1.PrefixConsumptionDraft
-	113, // 99: tetral.agent_controller.v1.WriteRequestEndRequest.interrupt_settlement:type_name -> tetral.agent_controller.v1.RequestEndInterruptSettlement
-	10,  // 100: tetral.agent_controller.v1.WriteRequestEndRequest.compaction_context:type_name -> tetral.agent_controller.v1.RuntimeContextDelta
-	51,  // 101: tetral.agent_controller.v1.RequestEndInterruptSettlement.interrupt_ref:type_name -> tetral.agent_controller.v1.InterruptRef
-	115, // 102: tetral.agent_controller.v1.WriteRequestEndResponse.committed:type_name -> tetral.agent_controller.v1.WriteRequestEndCommitted
-	116, // 103: tetral.agent_controller.v1.WriteRequestEndResponse.duplicate:type_name -> tetral.agent_controller.v1.WriteRequestEndDuplicate
-	117, // 104: tetral.agent_controller.v1.WriteRequestEndResponse.stale:type_name -> tetral.agent_controller.v1.WriteRequestEndStale
-	118, // 105: tetral.agent_controller.v1.WriteRequestEndCommitted.ordinary:type_name -> tetral.agent_controller.v1.RequestEndOrdinary
-	119, // 106: tetral.agent_controller.v1.WriteRequestEndCommitted.rescheduled:type_name -> tetral.agent_controller.v1.RequestEndRescheduled
-	120, // 107: tetral.agent_controller.v1.WriteRequestEndCommitted.compacted:type_name -> tetral.agent_controller.v1.RequestEndCompacted
-	56,  // 108: tetral.agent_controller.v1.WriteRequestEndCommitted.interrupt_tool_results:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolResult
-	118, // 109: tetral.agent_controller.v1.WriteRequestEndDuplicate.ordinary:type_name -> tetral.agent_controller.v1.RequestEndOrdinary
-	119, // 110: tetral.agent_controller.v1.WriteRequestEndDuplicate.rescheduled:type_name -> tetral.agent_controller.v1.RequestEndRescheduled
-	120, // 111: tetral.agent_controller.v1.WriteRequestEndDuplicate.compacted:type_name -> tetral.agent_controller.v1.RequestEndCompacted
-	56,  // 112: tetral.agent_controller.v1.WriteRequestEndDuplicate.interrupt_tool_results:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolResult
-	26,  // 113: tetral.agent_controller.v1.FinishIdleRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	33,  // 114: tetral.agent_controller.v1.FinishIdleRequest.stop_reason:type_name -> tetral.agent_controller.v1.IdleStopReason
-	124, // 115: tetral.agent_controller.v1.FinishIdleResponse.committed:type_name -> tetral.agent_controller.v1.FinishIdleCommitted
-	125, // 116: tetral.agent_controller.v1.FinishIdleResponse.duplicate:type_name -> tetral.agent_controller.v1.FinishIdleDuplicate
-	126, // 117: tetral.agent_controller.v1.FinishIdleResponse.stale:type_name -> tetral.agent_controller.v1.FinishIdleStale
-	26,  // 118: tetral.agent_controller.v1.CreateSubagentThreadRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	129, // 119: tetral.agent_controller.v1.CreateSubagentThreadResponse.committed:type_name -> tetral.agent_controller.v1.CreateSubagentThreadCommitted
-	130, // 120: tetral.agent_controller.v1.CreateSubagentThreadResponse.duplicate:type_name -> tetral.agent_controller.v1.CreateSubagentThreadDuplicate
-	26,  // 121: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	133, // 122: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse.committed:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkCommitted
-	134, // 123: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse.duplicate:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkDuplicate
-	135, // 124: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse.stale:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkStale
-	26,  // 125: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	138, // 126: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse.committed:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarCommitted
-	139, // 127: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse.duplicate:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarDuplicate
-	140, // 128: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse.stale:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarStale
-	26,  // 129: tetral.agent_controller.v1.AdmitApprovalReviewInputRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	143, // 130: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse.committed:type_name -> tetral.agent_controller.v1.AdmitApprovalReviewInputCommitted
-	144, // 131: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse.duplicate:type_name -> tetral.agent_controller.v1.AdmitApprovalReviewInputDuplicate
-	145, // 132: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse.stale:type_name -> tetral.agent_controller.v1.AdmitApprovalReviewInputStale
-	26,  // 133: tetral.agent_controller.v1.ResolveChildThreadRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	148, // 134: tetral.agent_controller.v1.ResolveChildThreadResponse.resolved:type_name -> tetral.agent_controller.v1.ResolveChildThreadResolved
-	152, // 135: tetral.agent_controller.v1.ResolveChildThreadResolved.child:type_name -> tetral.agent_controller.v1.ChildThreadFact
-	26,  // 136: tetral.agent_controller.v1.ListChildThreadsRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	151, // 137: tetral.agent_controller.v1.ListChildThreadsResponse.completed:type_name -> tetral.agent_controller.v1.ListChildThreadsCompleted
-	152, // 138: tetral.agent_controller.v1.ListChildThreadsCompleted.children:type_name -> tetral.agent_controller.v1.ChildThreadFact
-	26,  // 139: tetral.agent_controller.v1.DeliverInterAgentMailRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	155, // 140: tetral.agent_controller.v1.DeliverInterAgentMailResponse.committed:type_name -> tetral.agent_controller.v1.DeliverInterAgentMailCommitted
-	156, // 141: tetral.agent_controller.v1.DeliverInterAgentMailResponse.duplicate:type_name -> tetral.agent_controller.v1.DeliverInterAgentMailDuplicate
-	26,  // 142: tetral.agent_controller.v1.ReadAgentMailRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	159, // 143: tetral.agent_controller.v1.ReadAgentMailResponse.found:type_name -> tetral.agent_controller.v1.ReadAgentMailFound
-	160, // 144: tetral.agent_controller.v1.ReadAgentMailResponse.empty:type_name -> tetral.agent_controller.v1.ReadAgentMailEmpty
-	2,   // 145: tetral.agent_controller.v1.ChildInterruptTarget.disposition:type_name -> tetral.agent_controller.v1.ChildInterruptDisposition
-	26,  // 146: tetral.agent_controller.v1.AdmitChildInterruptRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	1,   // 147: tetral.agent_controller.v1.AdmitChildInterruptRequest.action:type_name -> tetral.agent_controller.v1.ChildControlAction
-	164, // 148: tetral.agent_controller.v1.AdmitChildInterruptResponse.committed:type_name -> tetral.agent_controller.v1.AdmitChildInterruptCommitted
-	165, // 149: tetral.agent_controller.v1.AdmitChildInterruptResponse.duplicate:type_name -> tetral.agent_controller.v1.AdmitChildInterruptDuplicate
-	26,  // 150: tetral.agent_controller.v1.AwaitChildInterruptRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	3,   // 151: tetral.agent_controller.v1.ChildInterruptTargetOutcome.outcome:type_name -> tetral.agent_controller.v1.ChildInterruptOutcome
-	169, // 152: tetral.agent_controller.v1.AwaitChildInterruptResponse.completed:type_name -> tetral.agent_controller.v1.AwaitChildInterruptCompleted
-	167, // 153: tetral.agent_controller.v1.AwaitChildInterruptCompleted.targets:type_name -> tetral.agent_controller.v1.ChildInterruptTargetOutcome
-	26,  // 154: tetral.agent_controller.v1.CloseChildControlRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	172, // 155: tetral.agent_controller.v1.CloseChildControlResponse.committed:type_name -> tetral.agent_controller.v1.CloseChildControlCommitted
-	173, // 156: tetral.agent_controller.v1.CloseChildControlResponse.duplicate:type_name -> tetral.agent_controller.v1.CloseChildControlDuplicate
-	174, // 157: tetral.agent_controller.v1.CloseChildControlResponse.stale:type_name -> tetral.agent_controller.v1.CloseChildControlStale
-	180, // 158: tetral.agent_controller.v1.CloseChildControlCommitted.children:type_name -> tetral.agent_controller.v1.ChildLifecycleResult
-	180, // 159: tetral.agent_controller.v1.CloseChildControlDuplicate.children:type_name -> tetral.agent_controller.v1.ChildLifecycleResult
-	26,  // 160: tetral.agent_controller.v1.CloseApprovalReviewerRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	6,   // 161: tetral.agent_controller.v1.CloseApprovalReviewerRequest.settlement_kind:type_name -> tetral.agent_controller.v1.ApprovalReviewerCloseSettlementKind
-	177, // 162: tetral.agent_controller.v1.CloseApprovalReviewerResponse.committed:type_name -> tetral.agent_controller.v1.CloseApprovalReviewerCommitted
-	178, // 163: tetral.agent_controller.v1.CloseApprovalReviewerResponse.duplicate:type_name -> tetral.agent_controller.v1.CloseApprovalReviewerDuplicate
-	179, // 164: tetral.agent_controller.v1.CloseApprovalReviewerResponse.stale:type_name -> tetral.agent_controller.v1.CloseApprovalReviewerStale
-	0,   // 165: tetral.agent_controller.v1.ChildLifecycleResult.disposition:type_name -> tetral.agent_controller.v1.ChildLifecycleDisposition
-	26,  // 166: tetral.agent_controller.v1.MarkChildThreadActiveRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	183, // 167: tetral.agent_controller.v1.MarkChildThreadActiveResponse.committed:type_name -> tetral.agent_controller.v1.MarkChildThreadActiveCommitted
-	184, // 168: tetral.agent_controller.v1.MarkChildThreadActiveResponse.duplicate:type_name -> tetral.agent_controller.v1.MarkChildThreadActiveDuplicate
-	185, // 169: tetral.agent_controller.v1.MarkChildThreadActiveResponse.stale:type_name -> tetral.agent_controller.v1.MarkChildThreadActiveStale
-	0,   // 170: tetral.agent_controller.v1.MarkChildThreadActiveCommitted.disposition:type_name -> tetral.agent_controller.v1.ChildLifecycleDisposition
-	0,   // 171: tetral.agent_controller.v1.MarkChildThreadActiveDuplicate.disposition:type_name -> tetral.agent_controller.v1.ChildLifecycleDisposition
-	26,  // 172: tetral.agent_controller.v1.AdmitToolCallRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	186, // 173: tetral.agent_controller.v1.AdmitToolCallRequest.limits:type_name -> tetral.agent_controller.v1.ToolVisibleLimits
-	189, // 174: tetral.agent_controller.v1.AdmitToolCallResponse.admitted:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
-	189, // 175: tetral.agent_controller.v1.AdmitToolCallResponse.duplicate:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
-	190, // 176: tetral.agent_controller.v1.AdmitToolCallResponse.too_large:type_name -> tetral.agent_controller.v1.ToolCallTooLarge
-	191, // 177: tetral.agent_controller.v1.AdmitToolCallResponse.computer_not_attached:type_name -> tetral.agent_controller.v1.ToolCallComputerNotAttached
-	192, // 178: tetral.agent_controller.v1.AdmitToolCallResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
-	26,  // 179: tetral.agent_controller.v1.AdmitToolControlRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	186, // 180: tetral.agent_controller.v1.AdmitToolControlRequest.limits:type_name -> tetral.agent_controller.v1.ToolVisibleLimits
-	189, // 181: tetral.agent_controller.v1.AdmitToolControlResponse.admitted:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
-	189, // 182: tetral.agent_controller.v1.AdmitToolControlResponse.duplicate:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
-	190, // 183: tetral.agent_controller.v1.AdmitToolControlResponse.too_large:type_name -> tetral.agent_controller.v1.ToolCallTooLarge
-	192, // 184: tetral.agent_controller.v1.AdmitToolControlResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
-	26,  // 185: tetral.agent_controller.v1.CancelToolCallRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	197, // 186: tetral.agent_controller.v1.CancelToolCallResponse.cancelled:type_name -> tetral.agent_controller.v1.ToolCallCancelled
-	192, // 187: tetral.agent_controller.v1.CancelToolCallResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
-	26,  // 188: tetral.agent_controller.v1.AwaitToolCallRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	200, // 189: tetral.agent_controller.v1.AwaitToolCallResponse.settled:type_name -> tetral.agent_controller.v1.ToolCallSettled
-	192, // 190: tetral.agent_controller.v1.AwaitToolCallResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
-	7,   // 191: tetral.agent_controller.v1.ReportRuntimeProcessRequest.phase:type_name -> tetral.agent_controller.v1.RuntimeProcessPhase
-	7,   // 192: tetral.agent_controller.v1.ReportRuntimeProcessResponse.phase:type_name -> tetral.agent_controller.v1.RuntimeProcessPhase
-	25,  // 193: tetral.agent_controller.v1.ReleaseRuntimeBindingResponse.released_binding:type_name -> tetral.agent_controller.v1.RuntimeBindingRef
-	207, // 194: tetral.agent_controller.v1.ReleaseRuntimeBindingResponse.threads:type_name -> tetral.agent_controller.v1.RuntimeHandoffThread
-	8,   // 195: tetral.agent_controller.v1.RuntimeHandoffThread.disposition:type_name -> tetral.agent_controller.v1.RuntimeHandoffDisposition
-	26,  // 196: tetral.agent_controller.v1.StoreThreadPromptRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	210, // 197: tetral.agent_controller.v1.StoreThreadPromptResponse.stored:type_name -> tetral.agent_controller.v1.StoreThreadPromptStored
-	211, // 198: tetral.agent_controller.v1.StoreThreadPromptResponse.exists:type_name -> tetral.agent_controller.v1.StoreThreadPromptExists
-	212, // 199: tetral.agent_controller.v1.StoreThreadPromptResponse.conflict:type_name -> tetral.agent_controller.v1.StoreThreadPromptConflict
-	213, // 200: tetral.agent_controller.v1.StoreThreadPromptResponse.stale:type_name -> tetral.agent_controller.v1.StoreThreadPromptStale
-	26,  // 201: tetral.agent_controller.v1.AppendRuntimeNotificationRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	216, // 202: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.committed:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationCommitted
-	217, // 203: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.duplicate:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationDuplicate
-	218, // 204: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.conflict:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationConflict
-	219, // 205: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.stale:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationStale
-	221, // 206: tetral.agent_controller.v1.CheckRuntimeBindingsRequest.bindings:type_name -> tetral.agent_controller.v1.RuntimeBindingCheck
-	223, // 207: tetral.agent_controller.v1.CheckRuntimeBindingsResponse.bindings:type_name -> tetral.agent_controller.v1.RuntimeBindingStanding
-	221, // 208: tetral.agent_controller.v1.RuntimeBindingStanding.binding:type_name -> tetral.agent_controller.v1.RuntimeBindingCheck
-	9,   // 209: tetral.agent_controller.v1.RuntimeBindingStanding.presence:type_name -> tetral.agent_controller.v1.RuntimeBindingPresence
-	201, // 210: tetral.agent_controller.v1.AgentControllerService.RegisterRuntimeProcess:input_type -> tetral.agent_controller.v1.RegisterRuntimeProcessRequest
-	203, // 211: tetral.agent_controller.v1.AgentControllerService.ReportRuntimeProcess:input_type -> tetral.agent_controller.v1.ReportRuntimeProcessRequest
-	205, // 212: tetral.agent_controller.v1.AgentControllerService.ReleaseRuntimeBinding:input_type -> tetral.agent_controller.v1.ReleaseRuntimeBindingRequest
-	27,  // 213: tetral.agent_controller.v1.AgentControllerService.LoadContext:input_type -> tetral.agent_controller.v1.LoadContextRequest
-	41,  // 214: tetral.agent_controller.v1.AgentControllerService.ReadInputContent:input_type -> tetral.agent_controller.v1.ReadInputContentRequest
-	48,  // 215: tetral.agent_controller.v1.AgentControllerService.RefreshRuntimeBindingToken:input_type -> tetral.agent_controller.v1.RefreshRuntimeBindingTokenRequest
-	50,  // 216: tetral.agent_controller.v1.AgentControllerService.CommitInputs:input_type -> tetral.agent_controller.v1.CommitInputsRequest
-	61,  // 217: tetral.agent_controller.v1.AgentControllerService.CommitTaskNotificationResult:input_type -> tetral.agent_controller.v1.CommitTaskNotificationResultRequest
-	100, // 218: tetral.agent_controller.v1.AgentControllerService.WriteEvent:input_type -> tetral.agent_controller.v1.WriteEventRequest
-	106, // 219: tetral.agent_controller.v1.AgentControllerService.SettleToolResult:input_type -> tetral.agent_controller.v1.SettleToolResultRequest
-	111, // 220: tetral.agent_controller.v1.AgentControllerService.WriteRequestEnd:input_type -> tetral.agent_controller.v1.WriteRequestEndRequest
-	122, // 221: tetral.agent_controller.v1.AgentControllerService.FinishIdle:input_type -> tetral.agent_controller.v1.FinishIdleRequest
-	127, // 222: tetral.agent_controller.v1.AgentControllerService.CreateSubagentThread:input_type -> tetral.agent_controller.v1.CreateSubagentThreadRequest
-	131, // 223: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerTrunk:input_type -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkRequest
-	136, // 224: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerSidecar:input_type -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarRequest
-	141, // 225: tetral.agent_controller.v1.AgentControllerService.AdmitApprovalReviewInput:input_type -> tetral.agent_controller.v1.AdmitApprovalReviewInputRequest
-	146, // 226: tetral.agent_controller.v1.AgentControllerService.ResolveChildThread:input_type -> tetral.agent_controller.v1.ResolveChildThreadRequest
-	149, // 227: tetral.agent_controller.v1.AgentControllerService.ListChildThreads:input_type -> tetral.agent_controller.v1.ListChildThreadsRequest
-	153, // 228: tetral.agent_controller.v1.AgentControllerService.DeliverInterAgentMail:input_type -> tetral.agent_controller.v1.DeliverInterAgentMailRequest
-	157, // 229: tetral.agent_controller.v1.AgentControllerService.ReadAgentMail:input_type -> tetral.agent_controller.v1.ReadAgentMailRequest
-	162, // 230: tetral.agent_controller.v1.AgentControllerService.AdmitChildInterrupt:input_type -> tetral.agent_controller.v1.AdmitChildInterruptRequest
-	166, // 231: tetral.agent_controller.v1.AgentControllerService.AwaitChildInterrupt:input_type -> tetral.agent_controller.v1.AwaitChildInterruptRequest
-	170, // 232: tetral.agent_controller.v1.AgentControllerService.CloseChildControl:input_type -> tetral.agent_controller.v1.CloseChildControlRequest
-	175, // 233: tetral.agent_controller.v1.AgentControllerService.CloseApprovalReviewer:input_type -> tetral.agent_controller.v1.CloseApprovalReviewerRequest
-	181, // 234: tetral.agent_controller.v1.AgentControllerService.MarkChildThreadActive:input_type -> tetral.agent_controller.v1.MarkChildThreadActiveRequest
-	187, // 235: tetral.agent_controller.v1.AgentControllerService.AdmitToolCall:input_type -> tetral.agent_controller.v1.AdmitToolCallRequest
-	193, // 236: tetral.agent_controller.v1.AgentControllerService.AdmitToolControl:input_type -> tetral.agent_controller.v1.AdmitToolControlRequest
-	195, // 237: tetral.agent_controller.v1.AgentControllerService.CancelToolCall:input_type -> tetral.agent_controller.v1.CancelToolCallRequest
-	198, // 238: tetral.agent_controller.v1.AgentControllerService.AwaitToolCall:input_type -> tetral.agent_controller.v1.AwaitToolCallRequest
-	92,  // 239: tetral.agent_controller.v1.AgentControllerService.ResolveTransientAttachment:input_type -> tetral.agent_controller.v1.ResolveTransientAttachmentRequest
-	96,  // 240: tetral.agent_controller.v1.AgentControllerService.ResolveAttachment:input_type -> tetral.agent_controller.v1.ResolveAttachmentRequest
-	68,  // 241: tetral.agent_controller.v1.AgentControllerService.ClaimMcpToolResult:input_type -> tetral.agent_controller.v1.ClaimMcpToolResultRequest
-	74,  // 242: tetral.agent_controller.v1.AgentControllerService.CommitMcpToolResult:input_type -> tetral.agent_controller.v1.CommitMcpToolResultRequest
-	80,  // 243: tetral.agent_controller.v1.AgentControllerService.RelinquishMcpToolResult:input_type -> tetral.agent_controller.v1.RelinquishMcpToolResultRequest
-	85,  // 244: tetral.agent_controller.v1.AgentControllerService.CommitRuntimeTermination:input_type -> tetral.agent_controller.v1.CommitRuntimeTerminationRequest
-	208, // 245: tetral.agent_controller.v1.AgentControllerService.StoreThreadPrompt:input_type -> tetral.agent_controller.v1.StoreThreadPromptRequest
-	214, // 246: tetral.agent_controller.v1.AgentControllerService.AppendRuntimeNotification:input_type -> tetral.agent_controller.v1.AppendRuntimeNotificationRequest
-	220, // 247: tetral.agent_controller.v1.AgentControllerService.CheckRuntimeBindings:input_type -> tetral.agent_controller.v1.CheckRuntimeBindingsRequest
-	202, // 248: tetral.agent_controller.v1.AgentControllerService.RegisterRuntimeProcess:output_type -> tetral.agent_controller.v1.RegisterRuntimeProcessResponse
-	204, // 249: tetral.agent_controller.v1.AgentControllerService.ReportRuntimeProcess:output_type -> tetral.agent_controller.v1.ReportRuntimeProcessResponse
-	206, // 250: tetral.agent_controller.v1.AgentControllerService.ReleaseRuntimeBinding:output_type -> tetral.agent_controller.v1.ReleaseRuntimeBindingResponse
-	29,  // 251: tetral.agent_controller.v1.AgentControllerService.LoadContext:output_type -> tetral.agent_controller.v1.LoadContextResponse
-	42,  // 252: tetral.agent_controller.v1.AgentControllerService.ReadInputContent:output_type -> tetral.agent_controller.v1.ReadInputContentResponse
-	49,  // 253: tetral.agent_controller.v1.AgentControllerService.RefreshRuntimeBindingToken:output_type -> tetral.agent_controller.v1.RefreshRuntimeBindingTokenResponse
-	52,  // 254: tetral.agent_controller.v1.AgentControllerService.CommitInputs:output_type -> tetral.agent_controller.v1.CommitInputsResponse
-	62,  // 255: tetral.agent_controller.v1.AgentControllerService.CommitTaskNotificationResult:output_type -> tetral.agent_controller.v1.CommitTaskNotificationResultResponse
-	102, // 256: tetral.agent_controller.v1.AgentControllerService.WriteEvent:output_type -> tetral.agent_controller.v1.WriteEventResponse
-	107, // 257: tetral.agent_controller.v1.AgentControllerService.SettleToolResult:output_type -> tetral.agent_controller.v1.SettleToolResultResponse
-	114, // 258: tetral.agent_controller.v1.AgentControllerService.WriteRequestEnd:output_type -> tetral.agent_controller.v1.WriteRequestEndResponse
-	123, // 259: tetral.agent_controller.v1.AgentControllerService.FinishIdle:output_type -> tetral.agent_controller.v1.FinishIdleResponse
-	128, // 260: tetral.agent_controller.v1.AgentControllerService.CreateSubagentThread:output_type -> tetral.agent_controller.v1.CreateSubagentThreadResponse
-	132, // 261: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerTrunk:output_type -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse
-	137, // 262: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerSidecar:output_type -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse
-	142, // 263: tetral.agent_controller.v1.AgentControllerService.AdmitApprovalReviewInput:output_type -> tetral.agent_controller.v1.AdmitApprovalReviewInputResponse
-	147, // 264: tetral.agent_controller.v1.AgentControllerService.ResolveChildThread:output_type -> tetral.agent_controller.v1.ResolveChildThreadResponse
-	150, // 265: tetral.agent_controller.v1.AgentControllerService.ListChildThreads:output_type -> tetral.agent_controller.v1.ListChildThreadsResponse
-	154, // 266: tetral.agent_controller.v1.AgentControllerService.DeliverInterAgentMail:output_type -> tetral.agent_controller.v1.DeliverInterAgentMailResponse
-	158, // 267: tetral.agent_controller.v1.AgentControllerService.ReadAgentMail:output_type -> tetral.agent_controller.v1.ReadAgentMailResponse
-	163, // 268: tetral.agent_controller.v1.AgentControllerService.AdmitChildInterrupt:output_type -> tetral.agent_controller.v1.AdmitChildInterruptResponse
-	168, // 269: tetral.agent_controller.v1.AgentControllerService.AwaitChildInterrupt:output_type -> tetral.agent_controller.v1.AwaitChildInterruptResponse
-	171, // 270: tetral.agent_controller.v1.AgentControllerService.CloseChildControl:output_type -> tetral.agent_controller.v1.CloseChildControlResponse
-	176, // 271: tetral.agent_controller.v1.AgentControllerService.CloseApprovalReviewer:output_type -> tetral.agent_controller.v1.CloseApprovalReviewerResponse
-	182, // 272: tetral.agent_controller.v1.AgentControllerService.MarkChildThreadActive:output_type -> tetral.agent_controller.v1.MarkChildThreadActiveResponse
-	188, // 273: tetral.agent_controller.v1.AgentControllerService.AdmitToolCall:output_type -> tetral.agent_controller.v1.AdmitToolCallResponse
-	194, // 274: tetral.agent_controller.v1.AgentControllerService.AdmitToolControl:output_type -> tetral.agent_controller.v1.AdmitToolControlResponse
-	196, // 275: tetral.agent_controller.v1.AgentControllerService.CancelToolCall:output_type -> tetral.agent_controller.v1.CancelToolCallResponse
-	199, // 276: tetral.agent_controller.v1.AgentControllerService.AwaitToolCall:output_type -> tetral.agent_controller.v1.AwaitToolCallResponse
-	95,  // 277: tetral.agent_controller.v1.AgentControllerService.ResolveTransientAttachment:output_type -> tetral.agent_controller.v1.ResolveTransientAttachmentResponse
-	99,  // 278: tetral.agent_controller.v1.AgentControllerService.ResolveAttachment:output_type -> tetral.agent_controller.v1.ResolveAttachmentResponse
-	69,  // 279: tetral.agent_controller.v1.AgentControllerService.ClaimMcpToolResult:output_type -> tetral.agent_controller.v1.ClaimMcpToolResultResponse
-	76,  // 280: tetral.agent_controller.v1.AgentControllerService.CommitMcpToolResult:output_type -> tetral.agent_controller.v1.CommitMcpToolResultResponse
-	81,  // 281: tetral.agent_controller.v1.AgentControllerService.RelinquishMcpToolResult:output_type -> tetral.agent_controller.v1.RelinquishMcpToolResultResponse
-	86,  // 282: tetral.agent_controller.v1.AgentControllerService.CommitRuntimeTermination:output_type -> tetral.agent_controller.v1.CommitRuntimeTerminationResponse
-	209, // 283: tetral.agent_controller.v1.AgentControllerService.StoreThreadPrompt:output_type -> tetral.agent_controller.v1.StoreThreadPromptResponse
-	215, // 284: tetral.agent_controller.v1.AgentControllerService.AppendRuntimeNotification:output_type -> tetral.agent_controller.v1.AppendRuntimeNotificationResponse
-	222, // 285: tetral.agent_controller.v1.AgentControllerService.CheckRuntimeBindings:output_type -> tetral.agent_controller.v1.CheckRuntimeBindingsResponse
-	248, // [248:286] is the sub-list for method output_type
-	210, // [210:248] is the sub-list for method input_type
-	210, // [210:210] is the sub-list for extension type_name
-	210, // [210:210] is the sub-list for extension extendee
-	0,   // [0:210] is the sub-list for field type_name
+	38,  // 44: tetral.agent_controller.v1.CommitInputsContextApplication.committed_entries:type_name -> tetral.agent_controller.v1.LoadedEntry
+	56,  // 45: tetral.agent_controller.v1.CommitInputsInterruptApplication.interrupt_tool_results:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolResult
+	38,  // 46: tetral.agent_controller.v1.CommitInputsInterruptApplication.committed_entries:type_name -> tetral.agent_controller.v1.LoadedEntry
+	57,  // 47: tetral.agent_controller.v1.CommitInputsCommitted.context:type_name -> tetral.agent_controller.v1.CommitInputsContextApplication
+	58,  // 48: tetral.agent_controller.v1.CommitInputsCommitted.interrupt:type_name -> tetral.agent_controller.v1.CommitInputsInterruptApplication
+	26,  // 49: tetral.agent_controller.v1.CommitTaskNotificationResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	63,  // 50: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.committed:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultCommitted
+	64,  // 51: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.stale:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultStale
+	66,  // 52: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.parked:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultParked
+	67,  // 53: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.rejected:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultRejected
+	65,  // 54: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.barrier_stale:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultBarrierStale
+	4,   // 55: tetral.agent_controller.v1.CommitTaskNotificationResultRejected.reason:type_name -> tetral.agent_controller.v1.TaskNotificationRejectionReason
+	26,  // 56: tetral.agent_controller.v1.ClaimMcpToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	70,  // 57: tetral.agent_controller.v1.ClaimMcpToolResultResponse.acquired:type_name -> tetral.agent_controller.v1.McpToolClaimAcquired
+	71,  // 58: tetral.agent_controller.v1.ClaimMcpToolResultResponse.already_completed:type_name -> tetral.agent_controller.v1.McpToolAlreadyCompleted
+	72,  // 59: tetral.agent_controller.v1.ClaimMcpToolResultResponse.in_flight:type_name -> tetral.agent_controller.v1.McpToolClaimInFlight
+	73,  // 60: tetral.agent_controller.v1.ClaimMcpToolResultResponse.stale:type_name -> tetral.agent_controller.v1.McpToolClaimStale
+	26,  // 61: tetral.agent_controller.v1.CommitMcpToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	75,  // 62: tetral.agent_controller.v1.CommitMcpToolResultRequest.inline_media:type_name -> tetral.agent_controller.v1.McpInlineMedia
+	77,  // 63: tetral.agent_controller.v1.CommitMcpToolResultResponse.committed:type_name -> tetral.agent_controller.v1.McpToolCommitCommitted
+	78,  // 64: tetral.agent_controller.v1.CommitMcpToolResultResponse.duplicate:type_name -> tetral.agent_controller.v1.McpToolCommitDuplicate
+	79,  // 65: tetral.agent_controller.v1.CommitMcpToolResultResponse.stale:type_name -> tetral.agent_controller.v1.McpToolCommitStale
+	26,  // 66: tetral.agent_controller.v1.RelinquishMcpToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	82,  // 67: tetral.agent_controller.v1.RelinquishMcpToolResultResponse.relinquished:type_name -> tetral.agent_controller.v1.McpToolRelinquishRelinquished
+	83,  // 68: tetral.agent_controller.v1.RelinquishMcpToolResultResponse.duplicate:type_name -> tetral.agent_controller.v1.McpToolRelinquishDuplicate
+	84,  // 69: tetral.agent_controller.v1.RelinquishMcpToolResultResponse.stale:type_name -> tetral.agent_controller.v1.McpToolRelinquishStale
+	26,  // 70: tetral.agent_controller.v1.CommitRuntimeTerminationRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	87,  // 71: tetral.agent_controller.v1.CommitRuntimeTerminationRequest.failure:type_name -> tetral.agent_controller.v1.RuntimeFailure
+	88,  // 72: tetral.agent_controller.v1.CommitRuntimeTerminationResponse.committed:type_name -> tetral.agent_controller.v1.RuntimeTerminationCommitted
+	89,  // 73: tetral.agent_controller.v1.CommitRuntimeTerminationResponse.duplicate:type_name -> tetral.agent_controller.v1.RuntimeTerminationDuplicate
+	90,  // 74: tetral.agent_controller.v1.CommitRuntimeTerminationResponse.stale:type_name -> tetral.agent_controller.v1.RuntimeTerminationStale
+	26,  // 75: tetral.agent_controller.v1.ResolveTransientAttachmentRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	93,  // 76: tetral.agent_controller.v1.ResolveTransientAttachmentResponse.resolved:type_name -> tetral.agent_controller.v1.ResolvedTransientAttachment
+	94,  // 77: tetral.agent_controller.v1.ResolveTransientAttachmentResponse.unavailable:type_name -> tetral.agent_controller.v1.TransientAttachmentUnavailable
+	26,  // 78: tetral.agent_controller.v1.ResolveAttachmentRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	97,  // 79: tetral.agent_controller.v1.ResolveAttachmentResponse.resolved:type_name -> tetral.agent_controller.v1.ResolvedAttachment
+	98,  // 80: tetral.agent_controller.v1.ResolveAttachmentResponse.unavailable:type_name -> tetral.agent_controller.v1.AttachmentUnavailable
+	26,  // 81: tetral.agent_controller.v1.WriteEventRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	10,  // 82: tetral.agent_controller.v1.WriteEventRequest.assistant_context_delta:type_name -> tetral.agent_controller.v1.RuntimeContextDelta
+	101, // 83: tetral.agent_controller.v1.WriteEventRequest.tool_declaration:type_name -> tetral.agent_controller.v1.RuntimeToolDeclaration
+	5,   // 84: tetral.agent_controller.v1.RuntimeToolDeclaration.event_kind:type_name -> tetral.agent_controller.v1.RuntimeToolEventKind
+	14,  // 85: tetral.agent_controller.v1.RuntimeToolDeclaration.leading_reasoning:type_name -> tetral.agent_controller.v1.RuntimeContextReasoning
+	104, // 86: tetral.agent_controller.v1.WriteEventResponse.committed:type_name -> tetral.agent_controller.v1.WriteEventCommitted
+	105, // 87: tetral.agent_controller.v1.WriteEventResponse.duplicate:type_name -> tetral.agent_controller.v1.WriteEventDuplicate
+	106, // 88: tetral.agent_controller.v1.WriteEventResponse.stale:type_name -> tetral.agent_controller.v1.WriteEventStale
+	103, // 89: tetral.agent_controller.v1.WriteEventResponse.refused_by_interrupt:type_name -> tetral.agent_controller.v1.WriteRefusedByInterrupt
+	26,  // 90: tetral.agent_controller.v1.SettleToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	20,  // 91: tetral.agent_controller.v1.SettleToolResultRequest.settlement:type_name -> tetral.agent_controller.v1.RuntimeToolSettlement
+	109, // 92: tetral.agent_controller.v1.SettleToolResultResponse.committed:type_name -> tetral.agent_controller.v1.ToolResultCommitted
+	110, // 93: tetral.agent_controller.v1.SettleToolResultResponse.duplicate:type_name -> tetral.agent_controller.v1.ToolResultDuplicate
+	111, // 94: tetral.agent_controller.v1.SettleToolResultResponse.stale:type_name -> tetral.agent_controller.v1.ToolResultStale
+	26,  // 95: tetral.agent_controller.v1.WriteRequestEndRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	34,  // 96: tetral.agent_controller.v1.WriteRequestEndRequest.usage:type_name -> tetral.agent_controller.v1.RequestUsage
+	113, // 97: tetral.agent_controller.v1.WriteRequestEndRequest.turn_error:type_name -> tetral.agent_controller.v1.TurnError
+	122, // 98: tetral.agent_controller.v1.WriteRequestEndRequest.reschedule:type_name -> tetral.agent_controller.v1.RequestEndReschedule
+	10,  // 99: tetral.agent_controller.v1.WriteRequestEndRequest.trailing_context_delta:type_name -> tetral.agent_controller.v1.RuntimeContextDelta
+	24,  // 100: tetral.agent_controller.v1.WriteRequestEndRequest.prefix_consumption:type_name -> tetral.agent_controller.v1.PrefixConsumptionDraft
+	114, // 101: tetral.agent_controller.v1.WriteRequestEndRequest.interrupt_settlement:type_name -> tetral.agent_controller.v1.RequestEndInterruptSettlement
+	10,  // 102: tetral.agent_controller.v1.WriteRequestEndRequest.compaction_context:type_name -> tetral.agent_controller.v1.RuntimeContextDelta
+	51,  // 103: tetral.agent_controller.v1.RequestEndInterruptSettlement.interrupt_ref:type_name -> tetral.agent_controller.v1.InterruptRef
+	116, // 104: tetral.agent_controller.v1.WriteRequestEndResponse.committed:type_name -> tetral.agent_controller.v1.WriteRequestEndCommitted
+	117, // 105: tetral.agent_controller.v1.WriteRequestEndResponse.duplicate:type_name -> tetral.agent_controller.v1.WriteRequestEndDuplicate
+	118, // 106: tetral.agent_controller.v1.WriteRequestEndResponse.stale:type_name -> tetral.agent_controller.v1.WriteRequestEndStale
+	103, // 107: tetral.agent_controller.v1.WriteRequestEndResponse.refused_by_interrupt:type_name -> tetral.agent_controller.v1.WriteRefusedByInterrupt
+	119, // 108: tetral.agent_controller.v1.WriteRequestEndCommitted.ordinary:type_name -> tetral.agent_controller.v1.RequestEndOrdinary
+	120, // 109: tetral.agent_controller.v1.WriteRequestEndCommitted.rescheduled:type_name -> tetral.agent_controller.v1.RequestEndRescheduled
+	121, // 110: tetral.agent_controller.v1.WriteRequestEndCommitted.compacted:type_name -> tetral.agent_controller.v1.RequestEndCompacted
+	56,  // 111: tetral.agent_controller.v1.WriteRequestEndCommitted.interrupt_tool_results:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolResult
+	38,  // 112: tetral.agent_controller.v1.WriteRequestEndCommitted.cut_reply_entry:type_name -> tetral.agent_controller.v1.LoadedEntry
+	119, // 113: tetral.agent_controller.v1.WriteRequestEndDuplicate.ordinary:type_name -> tetral.agent_controller.v1.RequestEndOrdinary
+	120, // 114: tetral.agent_controller.v1.WriteRequestEndDuplicate.rescheduled:type_name -> tetral.agent_controller.v1.RequestEndRescheduled
+	121, // 115: tetral.agent_controller.v1.WriteRequestEndDuplicate.compacted:type_name -> tetral.agent_controller.v1.RequestEndCompacted
+	56,  // 116: tetral.agent_controller.v1.WriteRequestEndDuplicate.interrupt_tool_results:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolResult
+	38,  // 117: tetral.agent_controller.v1.WriteRequestEndDuplicate.cut_reply_entry:type_name -> tetral.agent_controller.v1.LoadedEntry
+	26,  // 118: tetral.agent_controller.v1.FinishIdleRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	33,  // 119: tetral.agent_controller.v1.FinishIdleRequest.stop_reason:type_name -> tetral.agent_controller.v1.IdleStopReason
+	125, // 120: tetral.agent_controller.v1.FinishIdleResponse.committed:type_name -> tetral.agent_controller.v1.FinishIdleCommitted
+	126, // 121: tetral.agent_controller.v1.FinishIdleResponse.duplicate:type_name -> tetral.agent_controller.v1.FinishIdleDuplicate
+	127, // 122: tetral.agent_controller.v1.FinishIdleResponse.stale:type_name -> tetral.agent_controller.v1.FinishIdleStale
+	103, // 123: tetral.agent_controller.v1.FinishIdleResponse.refused_by_interrupt:type_name -> tetral.agent_controller.v1.WriteRefusedByInterrupt
+	26,  // 124: tetral.agent_controller.v1.CreateSubagentThreadRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	130, // 125: tetral.agent_controller.v1.CreateSubagentThreadResponse.committed:type_name -> tetral.agent_controller.v1.CreateSubagentThreadCommitted
+	131, // 126: tetral.agent_controller.v1.CreateSubagentThreadResponse.duplicate:type_name -> tetral.agent_controller.v1.CreateSubagentThreadDuplicate
+	26,  // 127: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	134, // 128: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse.committed:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkCommitted
+	135, // 129: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse.duplicate:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkDuplicate
+	136, // 130: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse.stale:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkStale
+	26,  // 131: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	139, // 132: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse.committed:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarCommitted
+	140, // 133: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse.duplicate:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarDuplicate
+	141, // 134: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse.stale:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarStale
+	26,  // 135: tetral.agent_controller.v1.AdmitApprovalReviewInputRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	144, // 136: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse.committed:type_name -> tetral.agent_controller.v1.AdmitApprovalReviewInputCommitted
+	145, // 137: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse.duplicate:type_name -> tetral.agent_controller.v1.AdmitApprovalReviewInputDuplicate
+	146, // 138: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse.stale:type_name -> tetral.agent_controller.v1.AdmitApprovalReviewInputStale
+	26,  // 139: tetral.agent_controller.v1.ResolveChildThreadRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	149, // 140: tetral.agent_controller.v1.ResolveChildThreadResponse.resolved:type_name -> tetral.agent_controller.v1.ResolveChildThreadResolved
+	153, // 141: tetral.agent_controller.v1.ResolveChildThreadResolved.child:type_name -> tetral.agent_controller.v1.ChildThreadFact
+	26,  // 142: tetral.agent_controller.v1.ListChildThreadsRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	152, // 143: tetral.agent_controller.v1.ListChildThreadsResponse.completed:type_name -> tetral.agent_controller.v1.ListChildThreadsCompleted
+	153, // 144: tetral.agent_controller.v1.ListChildThreadsCompleted.children:type_name -> tetral.agent_controller.v1.ChildThreadFact
+	26,  // 145: tetral.agent_controller.v1.DeliverInterAgentMailRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	156, // 146: tetral.agent_controller.v1.DeliverInterAgentMailResponse.committed:type_name -> tetral.agent_controller.v1.DeliverInterAgentMailCommitted
+	157, // 147: tetral.agent_controller.v1.DeliverInterAgentMailResponse.duplicate:type_name -> tetral.agent_controller.v1.DeliverInterAgentMailDuplicate
+	26,  // 148: tetral.agent_controller.v1.ReadAgentMailRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	160, // 149: tetral.agent_controller.v1.ReadAgentMailResponse.found:type_name -> tetral.agent_controller.v1.ReadAgentMailFound
+	161, // 150: tetral.agent_controller.v1.ReadAgentMailResponse.empty:type_name -> tetral.agent_controller.v1.ReadAgentMailEmpty
+	2,   // 151: tetral.agent_controller.v1.ChildInterruptTarget.disposition:type_name -> tetral.agent_controller.v1.ChildInterruptDisposition
+	26,  // 152: tetral.agent_controller.v1.AdmitChildInterruptRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	1,   // 153: tetral.agent_controller.v1.AdmitChildInterruptRequest.action:type_name -> tetral.agent_controller.v1.ChildControlAction
+	165, // 154: tetral.agent_controller.v1.AdmitChildInterruptResponse.committed:type_name -> tetral.agent_controller.v1.AdmitChildInterruptCommitted
+	166, // 155: tetral.agent_controller.v1.AdmitChildInterruptResponse.duplicate:type_name -> tetral.agent_controller.v1.AdmitChildInterruptDuplicate
+	26,  // 156: tetral.agent_controller.v1.AwaitChildInterruptRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	3,   // 157: tetral.agent_controller.v1.ChildInterruptTargetOutcome.outcome:type_name -> tetral.agent_controller.v1.ChildInterruptOutcome
+	170, // 158: tetral.agent_controller.v1.AwaitChildInterruptResponse.completed:type_name -> tetral.agent_controller.v1.AwaitChildInterruptCompleted
+	168, // 159: tetral.agent_controller.v1.AwaitChildInterruptCompleted.targets:type_name -> tetral.agent_controller.v1.ChildInterruptTargetOutcome
+	26,  // 160: tetral.agent_controller.v1.CloseChildControlRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	173, // 161: tetral.agent_controller.v1.CloseChildControlResponse.committed:type_name -> tetral.agent_controller.v1.CloseChildControlCommitted
+	174, // 162: tetral.agent_controller.v1.CloseChildControlResponse.duplicate:type_name -> tetral.agent_controller.v1.CloseChildControlDuplicate
+	175, // 163: tetral.agent_controller.v1.CloseChildControlResponse.stale:type_name -> tetral.agent_controller.v1.CloseChildControlStale
+	181, // 164: tetral.agent_controller.v1.CloseChildControlCommitted.children:type_name -> tetral.agent_controller.v1.ChildLifecycleResult
+	181, // 165: tetral.agent_controller.v1.CloseChildControlDuplicate.children:type_name -> tetral.agent_controller.v1.ChildLifecycleResult
+	26,  // 166: tetral.agent_controller.v1.CloseApprovalReviewerRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	6,   // 167: tetral.agent_controller.v1.CloseApprovalReviewerRequest.settlement_kind:type_name -> tetral.agent_controller.v1.ApprovalReviewerCloseSettlementKind
+	178, // 168: tetral.agent_controller.v1.CloseApprovalReviewerResponse.committed:type_name -> tetral.agent_controller.v1.CloseApprovalReviewerCommitted
+	179, // 169: tetral.agent_controller.v1.CloseApprovalReviewerResponse.duplicate:type_name -> tetral.agent_controller.v1.CloseApprovalReviewerDuplicate
+	180, // 170: tetral.agent_controller.v1.CloseApprovalReviewerResponse.stale:type_name -> tetral.agent_controller.v1.CloseApprovalReviewerStale
+	0,   // 171: tetral.agent_controller.v1.ChildLifecycleResult.disposition:type_name -> tetral.agent_controller.v1.ChildLifecycleDisposition
+	26,  // 172: tetral.agent_controller.v1.MarkChildThreadActiveRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	184, // 173: tetral.agent_controller.v1.MarkChildThreadActiveResponse.committed:type_name -> tetral.agent_controller.v1.MarkChildThreadActiveCommitted
+	185, // 174: tetral.agent_controller.v1.MarkChildThreadActiveResponse.duplicate:type_name -> tetral.agent_controller.v1.MarkChildThreadActiveDuplicate
+	186, // 175: tetral.agent_controller.v1.MarkChildThreadActiveResponse.stale:type_name -> tetral.agent_controller.v1.MarkChildThreadActiveStale
+	0,   // 176: tetral.agent_controller.v1.MarkChildThreadActiveCommitted.disposition:type_name -> tetral.agent_controller.v1.ChildLifecycleDisposition
+	0,   // 177: tetral.agent_controller.v1.MarkChildThreadActiveDuplicate.disposition:type_name -> tetral.agent_controller.v1.ChildLifecycleDisposition
+	26,  // 178: tetral.agent_controller.v1.AdmitToolCallRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	187, // 179: tetral.agent_controller.v1.AdmitToolCallRequest.limits:type_name -> tetral.agent_controller.v1.ToolVisibleLimits
+	190, // 180: tetral.agent_controller.v1.AdmitToolCallResponse.admitted:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
+	190, // 181: tetral.agent_controller.v1.AdmitToolCallResponse.duplicate:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
+	191, // 182: tetral.agent_controller.v1.AdmitToolCallResponse.too_large:type_name -> tetral.agent_controller.v1.ToolCallTooLarge
+	192, // 183: tetral.agent_controller.v1.AdmitToolCallResponse.computer_not_attached:type_name -> tetral.agent_controller.v1.ToolCallComputerNotAttached
+	193, // 184: tetral.agent_controller.v1.AdmitToolCallResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
+	26,  // 185: tetral.agent_controller.v1.AdmitToolControlRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	187, // 186: tetral.agent_controller.v1.AdmitToolControlRequest.limits:type_name -> tetral.agent_controller.v1.ToolVisibleLimits
+	190, // 187: tetral.agent_controller.v1.AdmitToolControlResponse.admitted:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
+	190, // 188: tetral.agent_controller.v1.AdmitToolControlResponse.duplicate:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
+	191, // 189: tetral.agent_controller.v1.AdmitToolControlResponse.too_large:type_name -> tetral.agent_controller.v1.ToolCallTooLarge
+	193, // 190: tetral.agent_controller.v1.AdmitToolControlResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
+	26,  // 191: tetral.agent_controller.v1.CancelToolCallRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	198, // 192: tetral.agent_controller.v1.CancelToolCallResponse.cancelled:type_name -> tetral.agent_controller.v1.ToolCallCancelled
+	193, // 193: tetral.agent_controller.v1.CancelToolCallResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
+	26,  // 194: tetral.agent_controller.v1.AwaitToolCallRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	201, // 195: tetral.agent_controller.v1.AwaitToolCallResponse.settled:type_name -> tetral.agent_controller.v1.ToolCallSettled
+	193, // 196: tetral.agent_controller.v1.AwaitToolCallResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
+	7,   // 197: tetral.agent_controller.v1.ReportRuntimeProcessRequest.phase:type_name -> tetral.agent_controller.v1.RuntimeProcessPhase
+	7,   // 198: tetral.agent_controller.v1.ReportRuntimeProcessResponse.phase:type_name -> tetral.agent_controller.v1.RuntimeProcessPhase
+	25,  // 199: tetral.agent_controller.v1.ReleaseRuntimeBindingResponse.released_binding:type_name -> tetral.agent_controller.v1.RuntimeBindingRef
+	208, // 200: tetral.agent_controller.v1.ReleaseRuntimeBindingResponse.threads:type_name -> tetral.agent_controller.v1.RuntimeHandoffThread
+	8,   // 201: tetral.agent_controller.v1.RuntimeHandoffThread.disposition:type_name -> tetral.agent_controller.v1.RuntimeHandoffDisposition
+	26,  // 202: tetral.agent_controller.v1.StoreThreadPromptRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	211, // 203: tetral.agent_controller.v1.StoreThreadPromptResponse.stored:type_name -> tetral.agent_controller.v1.StoreThreadPromptStored
+	212, // 204: tetral.agent_controller.v1.StoreThreadPromptResponse.exists:type_name -> tetral.agent_controller.v1.StoreThreadPromptExists
+	213, // 205: tetral.agent_controller.v1.StoreThreadPromptResponse.conflict:type_name -> tetral.agent_controller.v1.StoreThreadPromptConflict
+	214, // 206: tetral.agent_controller.v1.StoreThreadPromptResponse.stale:type_name -> tetral.agent_controller.v1.StoreThreadPromptStale
+	26,  // 207: tetral.agent_controller.v1.AppendRuntimeNotificationRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	217, // 208: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.committed:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationCommitted
+	218, // 209: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.duplicate:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationDuplicate
+	219, // 210: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.conflict:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationConflict
+	220, // 211: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.stale:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationStale
+	222, // 212: tetral.agent_controller.v1.CheckRuntimeBindingsRequest.bindings:type_name -> tetral.agent_controller.v1.RuntimeBindingCheck
+	224, // 213: tetral.agent_controller.v1.CheckRuntimeBindingsResponse.bindings:type_name -> tetral.agent_controller.v1.RuntimeBindingStanding
+	222, // 214: tetral.agent_controller.v1.RuntimeBindingStanding.binding:type_name -> tetral.agent_controller.v1.RuntimeBindingCheck
+	9,   // 215: tetral.agent_controller.v1.RuntimeBindingStanding.presence:type_name -> tetral.agent_controller.v1.RuntimeBindingPresence
+	202, // 216: tetral.agent_controller.v1.AgentControllerService.RegisterRuntimeProcess:input_type -> tetral.agent_controller.v1.RegisterRuntimeProcessRequest
+	204, // 217: tetral.agent_controller.v1.AgentControllerService.ReportRuntimeProcess:input_type -> tetral.agent_controller.v1.ReportRuntimeProcessRequest
+	206, // 218: tetral.agent_controller.v1.AgentControllerService.ReleaseRuntimeBinding:input_type -> tetral.agent_controller.v1.ReleaseRuntimeBindingRequest
+	27,  // 219: tetral.agent_controller.v1.AgentControllerService.LoadContext:input_type -> tetral.agent_controller.v1.LoadContextRequest
+	41,  // 220: tetral.agent_controller.v1.AgentControllerService.ReadInputContent:input_type -> tetral.agent_controller.v1.ReadInputContentRequest
+	48,  // 221: tetral.agent_controller.v1.AgentControllerService.RefreshRuntimeBindingToken:input_type -> tetral.agent_controller.v1.RefreshRuntimeBindingTokenRequest
+	50,  // 222: tetral.agent_controller.v1.AgentControllerService.CommitInputs:input_type -> tetral.agent_controller.v1.CommitInputsRequest
+	61,  // 223: tetral.agent_controller.v1.AgentControllerService.CommitTaskNotificationResult:input_type -> tetral.agent_controller.v1.CommitTaskNotificationResultRequest
+	100, // 224: tetral.agent_controller.v1.AgentControllerService.WriteEvent:input_type -> tetral.agent_controller.v1.WriteEventRequest
+	107, // 225: tetral.agent_controller.v1.AgentControllerService.SettleToolResult:input_type -> tetral.agent_controller.v1.SettleToolResultRequest
+	112, // 226: tetral.agent_controller.v1.AgentControllerService.WriteRequestEnd:input_type -> tetral.agent_controller.v1.WriteRequestEndRequest
+	123, // 227: tetral.agent_controller.v1.AgentControllerService.FinishIdle:input_type -> tetral.agent_controller.v1.FinishIdleRequest
+	128, // 228: tetral.agent_controller.v1.AgentControllerService.CreateSubagentThread:input_type -> tetral.agent_controller.v1.CreateSubagentThreadRequest
+	132, // 229: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerTrunk:input_type -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkRequest
+	137, // 230: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerSidecar:input_type -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarRequest
+	142, // 231: tetral.agent_controller.v1.AgentControllerService.AdmitApprovalReviewInput:input_type -> tetral.agent_controller.v1.AdmitApprovalReviewInputRequest
+	147, // 232: tetral.agent_controller.v1.AgentControllerService.ResolveChildThread:input_type -> tetral.agent_controller.v1.ResolveChildThreadRequest
+	150, // 233: tetral.agent_controller.v1.AgentControllerService.ListChildThreads:input_type -> tetral.agent_controller.v1.ListChildThreadsRequest
+	154, // 234: tetral.agent_controller.v1.AgentControllerService.DeliverInterAgentMail:input_type -> tetral.agent_controller.v1.DeliverInterAgentMailRequest
+	158, // 235: tetral.agent_controller.v1.AgentControllerService.ReadAgentMail:input_type -> tetral.agent_controller.v1.ReadAgentMailRequest
+	163, // 236: tetral.agent_controller.v1.AgentControllerService.AdmitChildInterrupt:input_type -> tetral.agent_controller.v1.AdmitChildInterruptRequest
+	167, // 237: tetral.agent_controller.v1.AgentControllerService.AwaitChildInterrupt:input_type -> tetral.agent_controller.v1.AwaitChildInterruptRequest
+	171, // 238: tetral.agent_controller.v1.AgentControllerService.CloseChildControl:input_type -> tetral.agent_controller.v1.CloseChildControlRequest
+	176, // 239: tetral.agent_controller.v1.AgentControllerService.CloseApprovalReviewer:input_type -> tetral.agent_controller.v1.CloseApprovalReviewerRequest
+	182, // 240: tetral.agent_controller.v1.AgentControllerService.MarkChildThreadActive:input_type -> tetral.agent_controller.v1.MarkChildThreadActiveRequest
+	188, // 241: tetral.agent_controller.v1.AgentControllerService.AdmitToolCall:input_type -> tetral.agent_controller.v1.AdmitToolCallRequest
+	194, // 242: tetral.agent_controller.v1.AgentControllerService.AdmitToolControl:input_type -> tetral.agent_controller.v1.AdmitToolControlRequest
+	196, // 243: tetral.agent_controller.v1.AgentControllerService.CancelToolCall:input_type -> tetral.agent_controller.v1.CancelToolCallRequest
+	199, // 244: tetral.agent_controller.v1.AgentControllerService.AwaitToolCall:input_type -> tetral.agent_controller.v1.AwaitToolCallRequest
+	92,  // 245: tetral.agent_controller.v1.AgentControllerService.ResolveTransientAttachment:input_type -> tetral.agent_controller.v1.ResolveTransientAttachmentRequest
+	96,  // 246: tetral.agent_controller.v1.AgentControllerService.ResolveAttachment:input_type -> tetral.agent_controller.v1.ResolveAttachmentRequest
+	68,  // 247: tetral.agent_controller.v1.AgentControllerService.ClaimMcpToolResult:input_type -> tetral.agent_controller.v1.ClaimMcpToolResultRequest
+	74,  // 248: tetral.agent_controller.v1.AgentControllerService.CommitMcpToolResult:input_type -> tetral.agent_controller.v1.CommitMcpToolResultRequest
+	80,  // 249: tetral.agent_controller.v1.AgentControllerService.RelinquishMcpToolResult:input_type -> tetral.agent_controller.v1.RelinquishMcpToolResultRequest
+	85,  // 250: tetral.agent_controller.v1.AgentControllerService.CommitRuntimeTermination:input_type -> tetral.agent_controller.v1.CommitRuntimeTerminationRequest
+	209, // 251: tetral.agent_controller.v1.AgentControllerService.StoreThreadPrompt:input_type -> tetral.agent_controller.v1.StoreThreadPromptRequest
+	215, // 252: tetral.agent_controller.v1.AgentControllerService.AppendRuntimeNotification:input_type -> tetral.agent_controller.v1.AppendRuntimeNotificationRequest
+	221, // 253: tetral.agent_controller.v1.AgentControllerService.CheckRuntimeBindings:input_type -> tetral.agent_controller.v1.CheckRuntimeBindingsRequest
+	203, // 254: tetral.agent_controller.v1.AgentControllerService.RegisterRuntimeProcess:output_type -> tetral.agent_controller.v1.RegisterRuntimeProcessResponse
+	205, // 255: tetral.agent_controller.v1.AgentControllerService.ReportRuntimeProcess:output_type -> tetral.agent_controller.v1.ReportRuntimeProcessResponse
+	207, // 256: tetral.agent_controller.v1.AgentControllerService.ReleaseRuntimeBinding:output_type -> tetral.agent_controller.v1.ReleaseRuntimeBindingResponse
+	29,  // 257: tetral.agent_controller.v1.AgentControllerService.LoadContext:output_type -> tetral.agent_controller.v1.LoadContextResponse
+	42,  // 258: tetral.agent_controller.v1.AgentControllerService.ReadInputContent:output_type -> tetral.agent_controller.v1.ReadInputContentResponse
+	49,  // 259: tetral.agent_controller.v1.AgentControllerService.RefreshRuntimeBindingToken:output_type -> tetral.agent_controller.v1.RefreshRuntimeBindingTokenResponse
+	52,  // 260: tetral.agent_controller.v1.AgentControllerService.CommitInputs:output_type -> tetral.agent_controller.v1.CommitInputsResponse
+	62,  // 261: tetral.agent_controller.v1.AgentControllerService.CommitTaskNotificationResult:output_type -> tetral.agent_controller.v1.CommitTaskNotificationResultResponse
+	102, // 262: tetral.agent_controller.v1.AgentControllerService.WriteEvent:output_type -> tetral.agent_controller.v1.WriteEventResponse
+	108, // 263: tetral.agent_controller.v1.AgentControllerService.SettleToolResult:output_type -> tetral.agent_controller.v1.SettleToolResultResponse
+	115, // 264: tetral.agent_controller.v1.AgentControllerService.WriteRequestEnd:output_type -> tetral.agent_controller.v1.WriteRequestEndResponse
+	124, // 265: tetral.agent_controller.v1.AgentControllerService.FinishIdle:output_type -> tetral.agent_controller.v1.FinishIdleResponse
+	129, // 266: tetral.agent_controller.v1.AgentControllerService.CreateSubagentThread:output_type -> tetral.agent_controller.v1.CreateSubagentThreadResponse
+	133, // 267: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerTrunk:output_type -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse
+	138, // 268: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerSidecar:output_type -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse
+	143, // 269: tetral.agent_controller.v1.AgentControllerService.AdmitApprovalReviewInput:output_type -> tetral.agent_controller.v1.AdmitApprovalReviewInputResponse
+	148, // 270: tetral.agent_controller.v1.AgentControllerService.ResolveChildThread:output_type -> tetral.agent_controller.v1.ResolveChildThreadResponse
+	151, // 271: tetral.agent_controller.v1.AgentControllerService.ListChildThreads:output_type -> tetral.agent_controller.v1.ListChildThreadsResponse
+	155, // 272: tetral.agent_controller.v1.AgentControllerService.DeliverInterAgentMail:output_type -> tetral.agent_controller.v1.DeliverInterAgentMailResponse
+	159, // 273: tetral.agent_controller.v1.AgentControllerService.ReadAgentMail:output_type -> tetral.agent_controller.v1.ReadAgentMailResponse
+	164, // 274: tetral.agent_controller.v1.AgentControllerService.AdmitChildInterrupt:output_type -> tetral.agent_controller.v1.AdmitChildInterruptResponse
+	169, // 275: tetral.agent_controller.v1.AgentControllerService.AwaitChildInterrupt:output_type -> tetral.agent_controller.v1.AwaitChildInterruptResponse
+	172, // 276: tetral.agent_controller.v1.AgentControllerService.CloseChildControl:output_type -> tetral.agent_controller.v1.CloseChildControlResponse
+	177, // 277: tetral.agent_controller.v1.AgentControllerService.CloseApprovalReviewer:output_type -> tetral.agent_controller.v1.CloseApprovalReviewerResponse
+	183, // 278: tetral.agent_controller.v1.AgentControllerService.MarkChildThreadActive:output_type -> tetral.agent_controller.v1.MarkChildThreadActiveResponse
+	189, // 279: tetral.agent_controller.v1.AgentControllerService.AdmitToolCall:output_type -> tetral.agent_controller.v1.AdmitToolCallResponse
+	195, // 280: tetral.agent_controller.v1.AgentControllerService.AdmitToolControl:output_type -> tetral.agent_controller.v1.AdmitToolControlResponse
+	197, // 281: tetral.agent_controller.v1.AgentControllerService.CancelToolCall:output_type -> tetral.agent_controller.v1.CancelToolCallResponse
+	200, // 282: tetral.agent_controller.v1.AgentControllerService.AwaitToolCall:output_type -> tetral.agent_controller.v1.AwaitToolCallResponse
+	95,  // 283: tetral.agent_controller.v1.AgentControllerService.ResolveTransientAttachment:output_type -> tetral.agent_controller.v1.ResolveTransientAttachmentResponse
+	99,  // 284: tetral.agent_controller.v1.AgentControllerService.ResolveAttachment:output_type -> tetral.agent_controller.v1.ResolveAttachmentResponse
+	69,  // 285: tetral.agent_controller.v1.AgentControllerService.ClaimMcpToolResult:output_type -> tetral.agent_controller.v1.ClaimMcpToolResultResponse
+	76,  // 286: tetral.agent_controller.v1.AgentControllerService.CommitMcpToolResult:output_type -> tetral.agent_controller.v1.CommitMcpToolResultResponse
+	81,  // 287: tetral.agent_controller.v1.AgentControllerService.RelinquishMcpToolResult:output_type -> tetral.agent_controller.v1.RelinquishMcpToolResultResponse
+	86,  // 288: tetral.agent_controller.v1.AgentControllerService.CommitRuntimeTermination:output_type -> tetral.agent_controller.v1.CommitRuntimeTerminationResponse
+	210, // 289: tetral.agent_controller.v1.AgentControllerService.StoreThreadPrompt:output_type -> tetral.agent_controller.v1.StoreThreadPromptResponse
+	216, // 290: tetral.agent_controller.v1.AgentControllerService.AppendRuntimeNotification:output_type -> tetral.agent_controller.v1.AppendRuntimeNotificationResponse
+	223, // 291: tetral.agent_controller.v1.AgentControllerService.CheckRuntimeBindings:output_type -> tetral.agent_controller.v1.CheckRuntimeBindingsResponse
+	254, // [254:292] is the sub-list for method output_type
+	216, // [216:254] is the sub-list for method input_type
+	216, // [216:216] is the sub-list for extension type_name
+	216, // [216:216] is the sub-list for extension extendee
+	0,   // [0:216] is the sub-list for field type_name
 }
 
 func init() { file_tetral_agent_controller_v1_agent_controller_proto_init() }
@@ -15621,138 +15743,141 @@ func file_tetral_agent_controller_v1_agent_controller_proto_init() {
 		(*WriteEventResponse_Committed)(nil),
 		(*WriteEventResponse_Duplicate)(nil),
 		(*WriteEventResponse_Stale)(nil),
+		(*WriteEventResponse_RefusedByInterrupt)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[93].OneofWrappers = []any{}
 	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[94].OneofWrappers = []any{}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[97].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[95].OneofWrappers = []any{}
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[98].OneofWrappers = []any{
 		(*SettleToolResultResponse_Committed)(nil),
 		(*SettleToolResultResponse_Duplicate)(nil),
 		(*SettleToolResultResponse_Stale)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[101].OneofWrappers = []any{}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[104].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[102].OneofWrappers = []any{}
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[105].OneofWrappers = []any{
 		(*WriteRequestEndResponse_Committed)(nil),
 		(*WriteRequestEndResponse_Duplicate)(nil),
 		(*WriteRequestEndResponse_Stale)(nil),
+		(*WriteRequestEndResponse_RefusedByInterrupt)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[105].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[106].OneofWrappers = []any{
 		(*WriteRequestEndCommitted_Ordinary)(nil),
 		(*WriteRequestEndCommitted_Rescheduled)(nil),
 		(*WriteRequestEndCommitted_Compacted)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[106].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[107].OneofWrappers = []any{
 		(*WriteRequestEndDuplicate_Ordinary)(nil),
 		(*WriteRequestEndDuplicate_Rescheduled)(nil),
 		(*WriteRequestEndDuplicate_Compacted)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[108].OneofWrappers = []any{}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[112].OneofWrappers = []any{}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[113].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[109].OneofWrappers = []any{}
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[113].OneofWrappers = []any{}
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[114].OneofWrappers = []any{
 		(*FinishIdleResponse_Committed)(nil),
 		(*FinishIdleResponse_Duplicate)(nil),
 		(*FinishIdleResponse_Stale)(nil),
+		(*FinishIdleResponse_RefusedByInterrupt)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[118].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[119].OneofWrappers = []any{
 		(*CreateSubagentThreadResponse_Committed)(nil),
 		(*CreateSubagentThreadResponse_Duplicate)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[122].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[123].OneofWrappers = []any{
 		(*EnsureApprovalReviewerTrunkResponse_Committed)(nil),
 		(*EnsureApprovalReviewerTrunkResponse_Duplicate)(nil),
 		(*EnsureApprovalReviewerTrunkResponse_Stale)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[127].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[128].OneofWrappers = []any{
 		(*EnsureApprovalReviewerSidecarResponse_Committed)(nil),
 		(*EnsureApprovalReviewerSidecarResponse_Duplicate)(nil),
 		(*EnsureApprovalReviewerSidecarResponse_Stale)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[132].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[133].OneofWrappers = []any{
 		(*AdmitApprovalReviewInputResponse_Committed)(nil),
 		(*AdmitApprovalReviewInputResponse_Duplicate)(nil),
 		(*AdmitApprovalReviewInputResponse_Stale)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[137].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[138].OneofWrappers = []any{
 		(*ResolveChildThreadResponse_Resolved)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[140].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[141].OneofWrappers = []any{
 		(*ListChildThreadsResponse_Completed)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[144].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[145].OneofWrappers = []any{
 		(*DeliverInterAgentMailResponse_Committed)(nil),
 		(*DeliverInterAgentMailResponse_Duplicate)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[148].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[149].OneofWrappers = []any{
 		(*ReadAgentMailResponse_Found)(nil),
 		(*ReadAgentMailResponse_Empty)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[151].OneofWrappers = []any{}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[153].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[152].OneofWrappers = []any{}
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[154].OneofWrappers = []any{
 		(*AdmitChildInterruptResponse_Committed)(nil),
 		(*AdmitChildInterruptResponse_Duplicate)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[157].OneofWrappers = []any{}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[158].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[158].OneofWrappers = []any{}
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[159].OneofWrappers = []any{
 		(*AwaitChildInterruptResponse_Completed)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[161].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[162].OneofWrappers = []any{
 		(*CloseChildControlResponse_Committed)(nil),
 		(*CloseChildControlResponse_Duplicate)(nil),
 		(*CloseChildControlResponse_Stale)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[166].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[167].OneofWrappers = []any{
 		(*CloseApprovalReviewerResponse_Committed)(nil),
 		(*CloseApprovalReviewerResponse_Duplicate)(nil),
 		(*CloseApprovalReviewerResponse_Stale)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[172].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[173].OneofWrappers = []any{
 		(*MarkChildThreadActiveResponse_Committed)(nil),
 		(*MarkChildThreadActiveResponse_Duplicate)(nil),
 		(*MarkChildThreadActiveResponse_Stale)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[176].OneofWrappers = []any{}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[178].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[177].OneofWrappers = []any{}
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[179].OneofWrappers = []any{
 		(*AdmitToolCallResponse_Admitted)(nil),
 		(*AdmitToolCallResponse_Duplicate)(nil),
 		(*AdmitToolCallResponse_TooLarge)(nil),
 		(*AdmitToolCallResponse_ComputerNotAttached)(nil),
 		(*AdmitToolCallResponse_Stale)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[183].OneofWrappers = []any{}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[184].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[184].OneofWrappers = []any{}
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[185].OneofWrappers = []any{
 		(*AdmitToolControlResponse_Admitted)(nil),
 		(*AdmitToolControlResponse_Duplicate)(nil),
 		(*AdmitToolControlResponse_TooLarge)(nil),
 		(*AdmitToolControlResponse_Stale)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[186].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[187].OneofWrappers = []any{
 		(*CancelToolCallResponse_Cancelled)(nil),
 		(*CancelToolCallResponse_Stale)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[189].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[190].OneofWrappers = []any{
 		(*AwaitToolCallResponse_Settled)(nil),
 		(*AwaitToolCallResponse_Stale)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[198].OneofWrappers = []any{}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[199].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[199].OneofWrappers = []any{}
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[200].OneofWrappers = []any{
 		(*StoreThreadPromptResponse_Stored)(nil),
 		(*StoreThreadPromptResponse_Exists)(nil),
 		(*StoreThreadPromptResponse_Conflict)(nil),
 		(*StoreThreadPromptResponse_Stale)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[205].OneofWrappers = []any{
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[206].OneofWrappers = []any{
 		(*AppendRuntimeNotificationResponse_Committed)(nil),
 		(*AppendRuntimeNotificationResponse_Duplicate)(nil),
 		(*AppendRuntimeNotificationResponse_Conflict)(nil),
 		(*AppendRuntimeNotificationResponse_Stale)(nil),
 	}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[206].OneofWrappers = []any{}
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[207].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tetral_agent_controller_v1_agent_controller_proto_rawDesc), len(file_tetral_agent_controller_v1_agent_controller_proto_rawDesc)),
 			NumEnums:      10,
-			NumMessages:   214,
+			NumMessages:   215,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

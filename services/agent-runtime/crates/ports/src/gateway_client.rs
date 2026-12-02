@@ -1,13 +1,17 @@
+use std::future::Future;
+
 use http::uri::PathAndQuery;
 use prost::Message;
+use prost::bytes::BufMut;
 use tetral_observability::current_traceparent;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ports::TokenPort;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
-use tonic::Streaming;
 use tonic::client::Grpc;
+use tonic::codec::{BufferSettings, Codec, EncodeBuf, Encoder};
 use tonic::transport::Channel;
-use tonic_prost::ProstCodec;
+use tonic::{Status, Streaming};
+use tonic_prost::{ProstCodec, ProstDecoder};
 
 use crate::agent_controller_calls::caller;
 use crate::transport::gateway_message_bounds;
@@ -89,16 +93,76 @@ impl<T: TokenPort> GrpcGatewayClient<T> {
 
 const DECODED_SIZE_FAILURE: &str = "decoded message length too large";
 
+pub struct EncodedProviderRequest(Vec<u8>);
+
+impl EncodedProviderRequest {
+    pub fn of<M: Message>(request: &M) -> Result<EncodedProviderRequest, GatewayClientError> {
+        let bytes = request.encode_to_vec();
+        if bytes.len() > gateway_message_bounds().send {
+            return Err(GatewayClientError::Protocol(GrpcCode::ResourceExhausted));
+        }
+        Ok(EncodedProviderRequest(bytes))
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+pub trait ProviderEvents: Send + 'static {
+    fn next(
+        &mut self,
+    ) -> impl Future<Output = Option<Result<gateway::ProviderStreamEvent, GatewayClientError>>> + Send;
+}
+
+pub trait ProviderStreams: Clone + Send + Sync + 'static {
+    type Events: ProviderEvents;
+
+    fn stream_provider_request(
+        &self,
+        request: EncodedProviderRequest,
+    ) -> impl Future<Output = Result<Self::Events, GatewayClientError>> + Send;
+}
+
+struct EncodedRequestCodec;
+
+struct EncodedRequestEncoder;
+
+impl Encoder for EncodedRequestEncoder {
+    type Item = EncodedProviderRequest;
+    type Error = Status;
+
+    fn encode(&mut self, item: Self::Item, buffer: &mut EncodeBuf<'_>) -> Result<(), Status> {
+        buffer.put_slice(&item.0);
+        Ok(())
+    }
+}
+
+impl Codec for EncodedRequestCodec {
+    type Encode = EncodedProviderRequest;
+    type Decode = gateway::ProviderStreamEvent;
+    type Encoder = EncodedRequestEncoder;
+    type Decoder = ProstDecoder<gateway::ProviderStreamEvent>;
+
+    fn encoder(&mut self) -> EncodedRequestEncoder {
+        EncodedRequestEncoder
+    }
+
+    fn decoder(&mut self) -> ProstDecoder<gateway::ProviderStreamEvent> {
+        ProstCodec::<gateway::ProviderRequest, gateway::ProviderStreamEvent>::raw_decoder(
+            BufferSettings::default(),
+        )
+    }
+}
+
 fn transport(status: &tonic::Status) -> GatewayClientError {
     let size_failure =
         status.code() == tonic::Code::OutOfRange && status.message().contains(DECODED_SIZE_FAILURE);
     GatewayClientError::of_status(GrpcCode::from_number(status.code() as i32), size_failure)
 }
 
-impl GrpcProviderEvents {
-    pub async fn next(
-        &mut self,
-    ) -> Option<Result<gateway::ProviderStreamEvent, GatewayClientError>> {
+impl ProviderEvents for GrpcProviderEvents {
+    async fn next(&mut self) -> Option<Result<gateway::ProviderStreamEvent, GatewayClientError>> {
         match self.stream.message().await {
             Ok(Some(event)) => Some(Ok(event)),
             Ok(None) => None,
@@ -107,15 +171,14 @@ impl GrpcProviderEvents {
     }
 }
 
-impl<T: TokenPort> GrpcGatewayClient<T> {
-    pub async fn stream_provider_request(
+impl<T: TokenPort> ProviderStreams for GrpcGatewayClient<T> {
+    type Events = GrpcProviderEvents;
+
+    async fn stream_provider_request(
         &self,
-        request: gateway::ProviderRequest,
+        request: EncodedProviderRequest,
     ) -> Result<GrpcProviderEvents, GatewayClientError> {
         let bounds = gateway_message_bounds();
-        if request.encoded_len() > bounds.send {
-            return Err(GatewayClientError::Protocol(GrpcCode::ResourceExhausted));
-        }
         let traceparent = current_traceparent().map(|traceparent| traceparent.to_string());
         let mut outgoing = tonic::Request::new(request);
         caller(&self.tokens, &mut outgoing)
@@ -134,7 +197,7 @@ impl<T: TokenPort> GrpcGatewayClient<T> {
             .server_streaming(
                 outgoing,
                 PathAndQuery::from_static(STREAM_PROVIDER_REQUEST),
-                ProstCodec::<gateway::ProviderRequest, gateway::ProviderStreamEvent>::default(),
+                EncodedRequestCodec,
             )
             .await
             .map_err(|status| transport(&status))?

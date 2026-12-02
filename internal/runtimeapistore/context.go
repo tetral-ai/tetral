@@ -1349,6 +1349,11 @@ func (s *PostgreSQLStore) receiptPageTx(ctx context.Context, tx *dbconnect.Tx, s
 	if stored.ReceiptJSON == "" || protojson.Unmarshal([]byte(stored.ReceiptJSON), committed) != nil {
 		return nil, status.Error(codes.FailedPrecondition, "commit inputs replay facts are invalid")
 	}
+	if applied := committed.GetContext(); applied != nil {
+		if applied.CommittedEntries, err = committedContextEntriesTx(ctx, tx, scope, applied.GetAssignedContextSequences()); err != nil {
+			return nil, err
+		}
+	}
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(committed)
 	if err != nil {
 		return nil, err

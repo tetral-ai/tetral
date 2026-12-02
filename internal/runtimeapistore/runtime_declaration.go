@@ -468,6 +468,7 @@ type requestEndDurableFacts struct {
 	CompactionEventID         string
 	CheckpointMessageSequence int64
 	InterruptToolResults      []*agentcontrollerv1.RuntimeInterruptToolResult
+	CutReplyEntry             *agentcontrollerv1.LoadedEntry
 }
 
 func commitWriteRequestEndContextTx(

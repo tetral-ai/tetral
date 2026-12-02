@@ -134,6 +134,8 @@ export function validateProviderRequest(
 				SystemSegmentKind.SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE,
 				SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT,
 				SystemSegmentKind.SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY,
+				SystemSegmentKind.SYSTEM_SEGMENT_KIND_DRIVES,
+				SystemSegmentKind.SYSTEM_SEGMENT_KIND_COMPUTERS,
 			) ||
 			!validEnumValue(
 				segment.cacheHint,

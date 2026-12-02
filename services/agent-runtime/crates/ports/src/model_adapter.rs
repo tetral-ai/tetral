@@ -1,0 +1,372 @@
+use std::sync::Arc;
+
+use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind};
+use tetral_runtime_core::failures::RuntimeFailure;
+use tetral_runtime_core::grpc_code::GrpcCode;
+use tetral_runtime_core::ids::{EventId, Milliseconds, TokenCount};
+use tetral_runtime_core::ports::ModelPort;
+use tetral_runtime_core::ports::model_port::{
+    ModelEvent, ModelFailure, ModelRequest, ModelStream, ProviderFailure, Retryability,
+};
+use tetral_runtime_core::ports::turn_port::{ReasoningBlock, RequestErrorKind, Usage};
+use tetral_runtime_core::prompt::{CacheHint, SegmentKind};
+use tetral_runtime_core::thread::snapshot::ThreadRole;
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
+use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
+use tetral_runtime_protocol::tetral::provider_gateway::v1::{
+    provider_context_item, provider_stream_event,
+};
+
+use crate::agent_controller_calls::AgentControllerCalls;
+use crate::agent_controller_methods::RefreshRuntimeBindingToken;
+use crate::gateway_client::{
+    EncodedProviderRequest, GatewayClientError, ProviderEvents, ProviderStreams,
+};
+use crate::scope_wire::wire_scope;
+
+const OUTPUT_CONTRACT_VERSION: u32 = 2;
+const MODEL_SEPARATOR: char = '/';
+const BINDING_TOKEN_UNAVAILABLE: &str = "binding_token_unavailable";
+const GATEWAY_PROTOCOL_ERROR: &str = "gateway_protocol_error";
+
+#[derive(Clone)]
+pub struct GatewayModel<B: AgentControllerCalls, G: ProviderStreams> {
+    calls: B,
+    gateway: G,
+}
+
+pub struct GatewayModelStream<E: ProviderEvents> {
+    events: E,
+    frames: u32,
+    ended: bool,
+}
+
+impl<B: AgentControllerCalls, G: ProviderStreams> GatewayModel<B, G> {
+    pub fn new(calls: B, gateway: G) -> GatewayModel<B, G> {
+        GatewayModel { calls, gateway }
+    }
+}
+
+fn protocol_failure() -> ModelFailure {
+    ModelFailure::of_transport(
+        GATEWAY_PROTOCOL_ERROR,
+        RequestErrorKind::GatewayProtocol,
+        Retryability::Final,
+    )
+}
+
+fn transport_failure(error: GatewayClientError) -> ModelFailure {
+    match error {
+        GatewayClientError::Cancelled => ModelFailure::cancelled(),
+        GatewayClientError::Protocol(_) => protocol_failure(),
+        GatewayClientError::Unavailable(_) => ModelFailure::of_transport(
+            error.code(),
+            RequestErrorKind::GatewayStream,
+            Retryability::Retryable,
+        ),
+        GatewayClientError::Stream(_) => ModelFailure::of_transport(
+            error.code(),
+            RequestErrorKind::GatewayStream,
+            Retryability::Final,
+        ),
+    }
+}
+
+fn token_failure(failure: &RuntimeFailure) -> ModelFailure {
+    let retryability = match failure {
+        RuntimeFailure::AgentControllerCall(GrpcCode::Unavailable | GrpcCode::DeadlineExceeded) => {
+            Retryability::Retryable
+        }
+        _ => Retryability::Final,
+    };
+    ModelFailure::of_transport(
+        BINDING_TOKEN_UNAVAILABLE,
+        RequestErrorKind::RuntimePersistence,
+        retryability,
+    )
+}
+
+fn segment_kind(kind: SegmentKind) -> gateway::SystemSegmentKind {
+    match kind {
+        SegmentKind::Base => gateway::SystemSegmentKind::Base,
+        SegmentKind::Agent => gateway::SystemSegmentKind::Agent,
+        SegmentKind::Drives => gateway::SystemSegmentKind::Drives,
+        SegmentKind::Computers => gateway::SystemSegmentKind::Computers,
+    }
+}
+
+fn cache_hint(hint: CacheHint) -> gateway::SystemCacheHint {
+    match hint {
+        CacheHint::Stable => gateway::SystemCacheHint::Stable,
+        CacheHint::Session => gateway::SystemCacheHint::Session,
+    }
+}
+
+fn context_item(part: &ContextPart) -> Result<gateway::ProviderContextItem, ModelFailure> {
+    let value = match part {
+        ContextPart::Text(text) => {
+            provider_context_item::Value::Text(gateway::ProviderContextText {
+                text: text.to_string(),
+            })
+        }
+        ContextPart::Reasoning {
+            text,
+            provider_metadata,
+        } => provider_context_item::Value::Reasoning(gateway::ProviderContextReasoning {
+            text: text.to_string(),
+            metadata_json: provider_metadata
+                .as_ref()
+                .map(|metadata| metadata.to_string())
+                .unwrap_or_default(),
+        }),
+        ContextPart::Media { .. }
+        | ContextPart::ToolCall { .. }
+        | ContextPart::ToolResult { .. } => {
+            return Err(protocol_failure());
+        }
+    };
+    Ok(gateway::ProviderContextItem { value: Some(value) })
+}
+
+fn context_entry(entry: &ContextEntry) -> Result<gateway::ProviderContextEntry, ModelFailure> {
+    let role = match entry.kind {
+        EntryKind::Assistant => gateway::ProviderContextRole::Assistant,
+        EntryKind::User | EntryKind::Notification | EntryKind::Compaction => {
+            gateway::ProviderContextRole::User
+        }
+    };
+    Ok(gateway::ProviderContextEntry {
+        role: role.into(),
+        content: entry
+            .parts
+            .iter()
+            .map(context_item)
+            .collect::<Result<Vec<_>, ModelFailure>>()?,
+    })
+}
+
+fn thread_role(
+    role: ThreadRole,
+) -> (
+    gateway::ProviderThreadRole,
+    gateway::ProviderThreadVisibility,
+) {
+    match role {
+        ThreadRole::Main => (
+            gateway::ProviderThreadRole::Main,
+            gateway::ProviderThreadVisibility::Public,
+        ),
+        ThreadRole::SubAgent => (
+            gateway::ProviderThreadRole::Subagent,
+            gateway::ProviderThreadVisibility::Public,
+        ),
+        ThreadRole::Reviewer => (
+            gateway::ProviderThreadRole::ApprovalReviewer,
+            gateway::ProviderThreadVisibility::Internal,
+        ),
+    }
+}
+
+fn encoded(
+    request: &ModelRequest<'_>,
+    binding_token: String,
+) -> Result<EncodedProviderRequest, ModelFailure> {
+    let Some((provider, model)) = request.model.split_once(MODEL_SEPARATOR) else {
+        return Err(protocol_failure());
+    };
+    let (role, visibility) = thread_role(request.role);
+    let scope = request.scope;
+    let wire = gateway::ProviderRequest {
+        request_id: request.request.0.clone(),
+        model_request_id: request.request.0.clone(),
+        request_kind: gateway::ProviderRequestKind::AgentProviderRequest.into(),
+        workspace_id: scope.workspace.0.clone(),
+        session_id: scope.session.0.clone(),
+        session_thread_id: scope.thread.0.clone(),
+        binding_id: scope.binding.id.0.clone(),
+        binding_generation: scope.binding.generation.0,
+        runtime_binding_token: binding_token,
+        model: Some(gateway::ModelRef {
+            provider_id: provider.to_owned(),
+            model_id: model.to_owned(),
+            variant: String::new(),
+        }),
+        system: request
+            .prompt
+            .segments
+            .iter()
+            .map(|segment| gateway::SystemSegment {
+                kind: segment_kind(segment.kind).into(),
+                text: segment.text.to_string(),
+                cache_hint: cache_hint(segment.cache).into(),
+            })
+            .collect(),
+        context: request
+            .history
+            .iter()
+            .map(|entry| context_entry(entry))
+            .collect::<Result<Vec<_>, ModelFailure>>()?,
+        tools: Vec::new(),
+        attachments: Vec::new(),
+        limits: Some(gateway::ProviderRequestLimits {
+            max_output_tokens: request
+                .limits
+                .max_output
+                .map_or(0, |limit| i32::try_from(limit.0).unwrap_or(i32::MAX)),
+            timeout_ms: request
+                .limits
+                .timeout
+                .map_or(i32::MAX, |limit| i32::try_from(limit.0).unwrap_or(i32::MAX)),
+        }),
+        output_schema_json: None,
+        runtime_process_id: scope.binding.process.0.clone(),
+        output_contract_version: OUTPUT_CONTRACT_VERSION,
+        model_request_start_event_id: request.start_event.0.clone(),
+        thread_role: role.into(),
+        thread_visibility: visibility.into(),
+    };
+    EncodedProviderRequest::of(&wire).map_err(transport_failure)
+}
+
+fn finish_reason(reason: i32) -> &'static str {
+    match gateway::ProviderFinishReason::try_from(reason) {
+        Ok(gateway::ProviderFinishReason::Stop) => "stop",
+        Ok(gateway::ProviderFinishReason::Length) => "length",
+        Ok(gateway::ProviderFinishReason::ToolCalls) => "tool_calls",
+        Ok(gateway::ProviderFinishReason::ContentFilter) => "content_filter",
+        Ok(gateway::ProviderFinishReason::Error) => "error",
+        Ok(gateway::ProviderFinishReason::Other) => "other",
+        Ok(gateway::ProviderFinishReason::Unknown | gateway::ProviderFinishReason::Unspecified)
+        | Err(_) => "unknown",
+    }
+}
+
+fn usage(usage: Option<gateway::RequestUsage>) -> Usage {
+    let Some(usage) = usage else {
+        return Usage::default();
+    };
+    Usage {
+        input: TokenCount(usage.input_total_tokens),
+        input_uncached: Some(TokenCount(usage.input_uncached_tokens)),
+        cache_read: usage.input_cache_read_tokens.map(TokenCount),
+        cache_creation: usage.input_cache_write_tokens.map(TokenCount),
+        output: TokenCount(usage.output_total_tokens),
+        reasoning_output: usage.output_reasoning_tokens.map(TokenCount),
+        total: usage.total_tokens.map(TokenCount),
+        provider_usage: (!usage.provider_usage_json.is_empty())
+            .then(|| Arc::from(usage.provider_usage_json)),
+    }
+}
+
+fn provider_failure(error: Option<gateway::ProviderError>) -> ModelFailure {
+    let Some(error) = error else {
+        return protocol_failure();
+    };
+    ModelFailure::of_provider(ProviderFailure {
+        code: &error.code,
+        message: &error.message,
+        retryability: if error.retryable && !error.fatal {
+            Retryability::Retryable
+        } else {
+            Retryability::Final
+        },
+        retry_after: u64::try_from(error.retry_after_ms)
+            .ok()
+            .filter(|after| *after > 0)
+            .map(Milliseconds),
+    })
+}
+
+fn model_event(event: gateway::ProviderStreamEvent) -> Result<ModelEvent, ModelFailure> {
+    match event.payload {
+        Some(provider_stream_event::Payload::ThinkingStarted(started)) => {
+            Ok(ModelEvent::ThinkingStarted {
+                event: EventId(started.event_id),
+            })
+        }
+        Some(provider_stream_event::Payload::ReasoningComplete(reasoning)) => {
+            Ok(ModelEvent::Reasoning {
+                thinking: EventId(reasoning.thinking_event_id),
+                block: ReasoningBlock {
+                    text: reasoning.text.into(),
+                    provider_metadata: (!reasoning.provider_metadata_json.is_empty())
+                        .then(|| Arc::from(reasoning.provider_metadata_json)),
+                },
+            })
+        }
+        Some(provider_stream_event::Payload::TextComplete(text)) => Ok(ModelEvent::Text {
+            event: EventId(text.event_id),
+            text: text.text.into(),
+        }),
+        Some(provider_stream_event::Payload::Finish(finish)) => Ok(ModelEvent::Finished {
+            reason: finish_reason(finish.reason).into(),
+            usage: usage(finish.usage),
+        }),
+        Some(provider_stream_event::Payload::ProviderError(failed)) => {
+            Err(provider_failure(failed.error))
+        }
+        Some(
+            provider_stream_event::Payload::ToolCallComplete(_)
+            | provider_stream_event::Payload::AttachmentRejections(_),
+        )
+        | None => Err(protocol_failure()),
+    }
+}
+
+impl<E: ProviderEvents> ModelStream for GatewayModelStream<E> {
+    async fn next(&mut self) -> Option<Result<ModelEvent, ModelFailure>> {
+        if self.ended {
+            return None;
+        }
+        let event = match self.events.next().await? {
+            Ok(event) => event,
+            Err(error) => {
+                self.ended = true;
+                return Some(Err(transport_failure(error)));
+            }
+        };
+        self.frames += 1;
+        let translated = if event.frame_sequence == self.frames {
+            model_event(event)
+        } else {
+            Err(protocol_failure())
+        };
+        self.ended = !matches!(
+            translated,
+            Ok(ModelEvent::ThinkingStarted { .. }
+                | ModelEvent::Reasoning { .. }
+                | ModelEvent::Text { .. })
+        );
+        Some(translated)
+    }
+}
+
+impl<B: AgentControllerCalls, G: ProviderStreams> ModelPort for GatewayModel<B, G> {
+    type Stream = GatewayModelStream<G::Events>;
+
+    async fn request(
+        &self,
+        request: ModelRequest<'_>,
+    ) -> Result<GatewayModelStream<G::Events>, ModelFailure> {
+        let refresh = agent_controller::RefreshRuntimeBindingTokenRequest {
+            scope: Some(wire_scope(request.scope)),
+        };
+        let token = self
+            .calls
+            .call::<RefreshRuntimeBindingToken>(refresh, None)
+            .await
+            .map_err(|failure| token_failure(&failure))?
+            .runtime_binding_token;
+        let encoded = encoded(&request, token)?;
+        let events = self
+            .gateway
+            .stream_provider_request(encoded)
+            .await
+            .map_err(transport_failure)?;
+        Ok(GatewayModelStream {
+            events,
+            frames: 0,
+            ended: false,
+        })
+    }
+}

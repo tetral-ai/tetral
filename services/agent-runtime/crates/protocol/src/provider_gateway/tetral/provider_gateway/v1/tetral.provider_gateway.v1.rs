@@ -471,6 +471,8 @@ pub enum SystemSegmentKind {
     ToolGuidance = 2,
     Agent = 3,
     ApprovalReviewerPolicy = 5,
+    Drives = 7,
+    Computers = 8,
 }
 impl SystemSegmentKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -484,6 +486,8 @@ impl SystemSegmentKind {
             Self::ToolGuidance => "SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE",
             Self::Agent => "SYSTEM_SEGMENT_KIND_AGENT",
             Self::ApprovalReviewerPolicy => "SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY",
+            Self::Drives => "SYSTEM_SEGMENT_KIND_DRIVES",
+            Self::Computers => "SYSTEM_SEGMENT_KIND_COMPUTERS",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -494,6 +498,8 @@ impl SystemSegmentKind {
             "SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE" => Some(Self::ToolGuidance),
             "SYSTEM_SEGMENT_KIND_AGENT" => Some(Self::Agent),
             "SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY" => Some(Self::ApprovalReviewerPolicy),
+            "SYSTEM_SEGMENT_KIND_DRIVES" => Some(Self::Drives),
+            "SYSTEM_SEGMENT_KIND_COMPUTERS" => Some(Self::Computers),
             _ => None,
         }
     }

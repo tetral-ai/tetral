@@ -13,19 +13,22 @@ use crate::failures::RuntimeFailure;
 use crate::grpc_code::GrpcCode;
 use crate::ids::{
     BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest,
-    RegistrationReceipt, RequestIdentity, RescheduleBudget, RuntimeBindingToken, RuntimeInputId,
-    RuntimeProcessId, SessionId, SessionThreadId, WorkspaceId,
+    RegistrationReceipt, RequestIdentity, RescheduleBudget, RuntimeInputId, RuntimeProcessId,
+    SessionId, SessionThreadId, WorkspaceId,
 };
 use crate::machine_table::{
     MachineMessage, MachineRow, apply_machine_message, parse_machine_table,
 };
-use crate::ports::context_port::{SessionFacts, SessionLoad, ThreadLoad};
+use crate::ports::context_port::{LoadCause, SessionFacts, SessionLoad, ThreadLoad};
 use crate::ports::process_port::{BindingAddress, BindingPresence};
-use crate::ports::{ContextPort, ProcessPort};
+use crate::ports::{ContextPort, ModelPort, ProcessPort, TurnPort};
+use crate::scope::ThreadScope;
 use crate::session_config::{ConfigParseFailure, SessionConfig, parse_session_config};
 use crate::thread::inputs::{Acceptance, NoticeBody, QueuedNotice};
 use crate::thread::snapshot::ThreadRole;
-use crate::thread::task::{Departure, NoticeReach, ThreadHandle, notice_reach, start_thread};
+use crate::thread::task::{
+    Departure, NoticeReach, ThreadExit, ThreadHandle, ThreadSetup, notice_reach, start_thread,
+};
 
 const COMPONENT: &str = "agent-runtime";
 const TASK_DEFECT: &str = "task.defect";
@@ -57,7 +60,6 @@ pub struct ThreadContext {
     pub config: Arc<SessionConfig>,
     pub machine_table: Arc<[MachineRow]>,
     pub retry_budgets: RetryBudgets,
-    pub binding_token: RuntimeBindingToken,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -109,6 +111,7 @@ pub struct RegistrySettings {
     pub bindings_per_check: BindingsPerCheck,
     pub thread_sweep_interval: Duration,
     pub thread_idle: Duration,
+    pub provider_stream_limit: Duration,
 }
 
 #[derive(Clone)]
@@ -224,8 +227,9 @@ enum SessionCommand {
         published: Option<QueueSender<()>>,
     },
     ThreadEnded {
-        thread: SessionThreadId,
+        scope: ThreadScope,
         attempt: u64,
+        exit: Option<ThreadExit>,
     },
     NonStarting {
         input: NonStartingInput,
@@ -501,14 +505,14 @@ impl SessionHandle {
 }
 
 impl SessionRegistry {
-    pub fn start<B: ContextPort + ProcessPort>(
+    pub fn start<B: ContextPort + ProcessPort + TurnPort, M: ModelPort>(
         root: &Spawner,
-        calls: B,
+        ports: (B, M),
         metrics: &tetral_observability::Metrics,
         settings: RegistrySettings,
     ) -> SessionRegistry {
         let (messages, receiver) = bounded_queue(DEFAULT_QUEUE_BOUND);
-        let registry = Registry::new(root, calls, metrics, messages.clone(), settings);
+        let registry = Registry::new(root, ports, metrics, messages.clone(), settings);
         drop(root.spawn(registry.run(receiver)));
         drop(root.spawn(sweep_threads(
             messages.clone(),
@@ -617,8 +621,9 @@ impl SessionRegistry {
     }
 }
 
-struct Registry<B> {
+struct Registry<B, M> {
     calls: B,
+    model: M,
     root: Spawner,
     messages: QueueSender<RegistryMessage>,
     settings: RegistrySettings,
@@ -634,16 +639,17 @@ struct Registry<B> {
     per_check: BindingsPerCheck,
 }
 
-impl<B: ContextPort + ProcessPort> Registry<B> {
+impl<B: ContextPort + ProcessPort + TurnPort, M: ModelPort> Registry<B, M> {
     fn new(
         root: &Spawner,
-        calls: B,
+        ports: (B, M),
         metrics: &tetral_observability::Metrics,
         messages: QueueSender<RegistryMessage>,
         settings: RegistrySettings,
-    ) -> Registry<B> {
+    ) -> Registry<B, M> {
         Registry {
-            calls,
+            calls: ports.0,
+            model: ports.1,
             root: root.clone(),
             messages,
             per_check: settings.bindings_per_check,
@@ -996,7 +1002,7 @@ impl<B: ContextPort + ProcessPort> Registry<B> {
         let residency = Residency(self.next_residency);
         let scope = self.root.child();
         let task = scope.spawn(load_session(
-            self.calls.clone(),
+            (self.calls.clone(), self.model.clone()),
             key.clone(),
             load,
             scope.spawner(),
@@ -1360,25 +1366,25 @@ async fn watch_session(
     }
 }
 
-async fn load_session<B: ContextPort>(
-    calls: B,
+async fn load_session<B: ContextPort + TurnPort, M: ModelPort>(
+    ports: (B, M),
     key: SessionKey,
     load: ThreadLoad,
     session: Spawner,
     settings: RegistrySettings,
 ) -> Result<LoadedSession, ReadinessFailure> {
     let signal = session.signal();
-    match race(&signal, calls.load_session(load.clone())).await {
+    match race(&signal, ports.0.load_session(load.clone())).await {
         Ok(Ok(loaded)) => {
-            install(calls, &session, &key, load, loaded, settings).map_err(ReadinessFailure::Failed)
+            install(ports, &session, &key, load, loaded, settings).map_err(ReadinessFailure::Failed)
         }
         Ok(Err(failure)) => Err(ReadinessFailure::Failed(failure)),
         Err(Stopped) => Err(ReadinessFailure::Aborted),
     }
 }
 
-fn install<B: ContextPort>(
-    calls: B,
+fn install<B: ContextPort + TurnPort, M: ModelPort>(
+    ports: (B, M),
     session: &Spawner,
     key: &SessionKey,
     load: ThreadLoad,
@@ -1387,7 +1393,6 @@ fn install<B: ContextPort>(
 ) -> Result<LoadedSession, RuntimeFailure> {
     let SessionLoad { facts, first } = loaded;
     let SessionFacts {
-        binding_token,
         config_json,
         machine_table_json,
         provider_reschedule,
@@ -1409,10 +1414,10 @@ fn install<B: ContextPort>(
         config: Arc::new(config),
         machine_table: machine_table.into(),
         retry_budgets,
-        binding_token,
     };
     let state = Session {
-        calls,
+        calls: ports.0,
+        model: ports.1,
         spawner: session.clone(),
         commands: commands.clone(),
         settings,
@@ -1433,7 +1438,6 @@ struct Held {
     config: Arc<SessionConfig>,
     machine_table: Arc<[MachineRow]>,
     retry_budgets: RetryBudgets,
-    binding_token: RuntimeBindingToken,
 }
 
 struct ThreadSlot {
@@ -1447,8 +1451,9 @@ enum ThreadSlotState {
     Resident(ThreadHandle),
 }
 
-struct Session<B: ContextPort> {
+struct Session<B: ContextPort, M> {
     calls: B,
+    model: M,
     spawner: Spawner,
     commands: QueueSender<SessionCommand>,
     settings: RegistrySettings,
@@ -1459,7 +1464,7 @@ struct Session<B: ContextPort> {
     machine_messages: BTreeMap<RuntimeInputId, ContentDigest>,
 }
 
-impl<B: ContextPort> Session<B> {
+impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
     async fn run(mut self, mut commands: QueueReceiver<SessionCommand>) {
         let signal = self.spawner.signal();
         while let Ok(Some(command)) = commands.receive(&signal).await {
@@ -1468,11 +1473,7 @@ impl<B: ContextPort> Session<B> {
                     let installed = match config.generation.cmp(&self.held.config.generation) {
                         std::cmp::Ordering::Greater => {
                             self.held.config = config;
-                            for (_, handle) in self.resident() {
-                                let _ = handle
-                                    .configure(Arc::clone(&self.held.config), &signal)
-                                    .await;
-                            }
+                            self.configure_residents(&signal).await;
                             Installed::Replaced
                         }
                         std::cmp::Ordering::Equal => Installed::Current,
@@ -1485,7 +1486,6 @@ impl<B: ContextPort> Session<B> {
                         config: Arc::clone(&self.held.config),
                         machine_table: Arc::clone(&self.held.machine_table),
                         retry_budgets: self.held.retry_budgets,
-                        binding_token: self.held.binding_token.clone(),
                     };
                     answer(&reply, context, &signal).await;
                 }
@@ -1501,20 +1501,34 @@ impl<B: ContextPort> Session<B> {
                 } => {
                     if let Some(handle) = self.thread_loaded(thread, attempt, outcome) {
                         let _ = handle
-                            .configure(Arc::clone(&self.held.config), &signal)
+                            .configure(
+                                Arc::clone(&self.held.config),
+                                Arc::clone(&self.held.machine_table),
+                                &signal,
+                            )
                             .await;
                     }
                     if let Some(reply) = published {
                         answer(&reply, (), &signal).await;
                     }
                 }
-                SessionCommand::ThreadEnded { thread, attempt } => {
+                SessionCommand::ThreadEnded {
+                    scope,
+                    attempt,
+                    exit,
+                } => {
                     if self
                         .threads
-                        .get(&thread)
+                        .get(&scope.thread)
                         .is_some_and(|slot| slot.attempt == attempt)
                     {
-                        self.drop_thread(&thread);
+                        self.drop_thread(&scope.thread);
+                        if exit == Some(ThreadExit::Reload) {
+                            drop(self.thread_slot(ThreadLoad {
+                                scope,
+                                cause: LoadCause::Delivery,
+                            }));
+                        }
                     }
                 }
                 SessionCommand::NonStarting { input, reply } => {
@@ -1546,11 +1560,14 @@ impl<B: ContextPort> Session<B> {
         let load = SharedWork::start(
             &thread_scope,
             load_thread(
-                self.calls.clone(),
+                (self.calls.clone(), self.model.clone()),
                 ThreadStart {
                     load,
                     first,
                     config: Arc::clone(&self.held.config),
+                    machine_table: Arc::clone(&self.held.machine_table),
+                    provider_retries: self.held.retry_budgets.provider_reschedule,
+                    stream_limit: self.settings.provider_stream_limit,
                 },
                 thread_scope.spawner(),
                 self.commands.clone(),
@@ -1603,6 +1620,23 @@ impl<B: ContextPort> Session<B> {
         }
     }
 
+    fn configure_residents(
+        &self,
+        signal: &StopSignal,
+    ) -> impl Future<Output = ()> + Send + use<B, M> {
+        let residents = self.resident();
+        let config = Arc::clone(&self.held.config);
+        let machine_table = Arc::clone(&self.held.machine_table);
+        let signal = signal.clone();
+        async move {
+            for (_, handle) in residents {
+                let _ = handle
+                    .configure(Arc::clone(&config), Arc::clone(&machine_table), &signal)
+                    .await;
+            }
+        }
+    }
+
     fn resident(&self) -> Vec<(SessionThreadId, ThreadHandle)> {
         self.threads
             .iter()
@@ -1627,6 +1661,7 @@ impl<B: ContextPort> Session<B> {
                         self.held.machine_table =
                             apply_machine_message(&self.held.machine_table, &message).into();
                         self.machine_messages.insert(id.clone(), digest);
+                        self.configure_residents(signal).await;
                     }
                 }
                 let notice = QueuedNotice {
@@ -1684,10 +1719,13 @@ struct ThreadStart<First> {
     load: ThreadLoad,
     first: Option<First>,
     config: Arc<SessionConfig>,
+    machine_table: Arc<[MachineRow]>,
+    provider_retries: RescheduleBudget,
+    stream_limit: Duration,
 }
 
-async fn load_thread<B: ContextPort>(
-    calls: B,
+async fn load_thread<B: ContextPort + TurnPort, M: ModelPort>(
+    ports: (B, M),
     start: ThreadStart<B::First>,
     thread: Spawner,
     session: QueueSender<SessionCommand>,
@@ -1697,15 +1735,29 @@ async fn load_thread<B: ContextPort>(
         load,
         first,
         config,
+        machine_table,
+        provider_retries,
+        stream_limit,
     } = start;
+    let (calls, model) = ports;
     let signal = thread.signal();
     let scope = load.scope.clone();
-    let snapshot = race(&signal, calls.load_thread(load, first))
+    let stored = race(&signal, calls.load_thread(load, first))
         .await
         .unwrap_or(Err(RuntimeFailure::AgentControllerCall(
             GrpcCode::Cancelled,
         )))?;
-    let (handle, run) = start_thread(snapshot, &config, signal.clone());
+    let (handle, run) = start_thread(ThreadSetup {
+        scope: scope.clone(),
+        stored,
+        config,
+        machine_table,
+        provider_retries,
+        stream_limit,
+        calls,
+        model,
+        owner: thread.clone(),
+    });
     let task = thread.spawn(run);
     let thread_id = scope.thread.clone();
     let _ = session
@@ -1725,14 +1777,20 @@ async fn load_thread<B: ContextPort>(
         session: scope.session.clone(),
     };
     drop(thread.spawn(async move {
-        if let Ok(Err(TaskFailure::Defect(defect))) = race(&signal, task.join()).await {
-            record_session_defect(&key, &defect);
-            let ended = SessionCommand::ThreadEnded {
-                thread: thread_id,
-                attempt,
-            };
-            drop(session.send(ended, &signal, None).await);
-        }
+        let exit = match race(&signal, task.join()).await {
+            Ok(Ok(exit)) => Some(exit),
+            Ok(Err(TaskFailure::Defect(defect))) => {
+                record_session_defect(&key, &defect);
+                None
+            }
+            Ok(Err(TaskFailure::Aborted)) | Err(Stopped) => return,
+        };
+        let ended = SessionCommand::ThreadEnded {
+            scope,
+            attempt,
+            exit,
+        };
+        drop(session.send(ended, &signal, None).await);
     }));
     Ok(handle)
 }
