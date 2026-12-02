@@ -97,6 +97,10 @@ yourself.
 | `TestAModelThatTakesNoImageIsToldSoWhereTheImageStoodAndReadsThePlainTextDocumentsWords` | `engine_chain_media_test.go` | a model that takes no image, reached with the developer's own key, gets a line that says so where the image stood and the words of a plain text document where the document stood |
 | `TestAModelRequestThatFailsIsAskedAgainAfterItsDelayUntilItIsAnswered` | `engine_chain_provider_fault_test.go` | a model request refused with 429, one failed with 500 and one cut in the middle of its reply are each asked again with the same request, after the provider's own delay and then a delay doubled with each failure, until one is answered; no word of a cut reply is shown |
 | `TestAModelRequestThatFailsPastItsRetriesEndsTheTurnWithAnErrorAndTheNextMessageIsAnswered` | `engine_chain_provider_fault_test.go` | a model request that fails once more than its retries ends the turn with the Session's error and `idle` for exhausted retries; the next message is answered with the unanswered one in its history |
+| `TestAnInputDeliveredLateToARuntimeThatAcceptedAnInterruptIsRefusedWhenItCameBeforeTheInterruptAndTakenWhenItCameAfter` | `engine_chain_interrupt_test.go` | with the interrupt's commit held on its way to Agent Controller, the interrupt's delivery stays open and a later message is kept back; the test, in Agent Controller's place, delivers the Runtime an input from before the interrupt, refused for good as behind the interrupt, and the later message, taken; after the commit the interrupted request ends once and the later message is answered with nothing of the refused input |
+| `TestAnInterruptBeforeARunCommittedItsMessageCommitsThatMessageOnceAndCancelsTheMessageThatWaited` | `engine_chain_interrupt_test.go` | a run that took a message and has its own commit held is interrupted while a second message waits: the interrupt's commit, its first answer lost and asked again the same, stores the taken message and cancels the one that waited, the run's own commit stores nothing, and the next turns of the Runtime that kept the thread and of one that read it hold the taken message once and never the cancelled one |
+| `TestAnInterruptInTheMiddleOfAReplyKeepsItsFinishedPartEndsTheRequestOnceAndTheNextMessageGoesOn` | `engine_chain_interrupt_test.go` | a reply with a thought and one finished part, stalled inside its second part, is interrupted twice at once: the provider's request is ended, the model request ends once, the message that waited is cancelled once, and the next turn holds the thought, the finished part and one line that says the reply was interrupted |
+| `TestAnInterruptAfterAFinishedThoughtAndBeforeItsWordsLeavesNoThoughtInTheHistory` | `engine_chain_interrupt_test.go` | an interrupt after Gateway handed the Runtime a finished thought, with the words after it held, leaves no thought and no line about a cut reply in the next turn, by the Runtime that kept the thread and by one that read it |
 | `TestEngineChainOneGatewayProcessServesItsTwoPartsAndStopsClean` | `engine_chain_gateway_test.go` | one gateway process serves each part at its own address to a Runtime's token only, gives one metrics text, and stops at once while a caller still holds its channels |
 
 ## A test that talks to a model
@@ -135,7 +139,10 @@ loses it, and `relay.callsOf(method)` returns each call's request, answers and
 status, decoded with `decoded(t, bytes, &message)`.
 
 `v.runtime.signal(…)` and `v.runtime.awaitExit(limit)` end that Runtime and
-`v.startRuntime()` starts it again behind the same relays.
+`v.startRuntime()` starts it again behind the same relays; `v.restartRuntime()`
+does both. `c.deliveryTo(address)` is a client of the Runtime's own service
+under Agent Controller's role, for a test that delivers a command late or
+twice in Agent Controller's place.
 
 A test that needs a user's machine calls `c.connectMachine(key, name)`: it
 registers an instance and connects it with the protocol client of

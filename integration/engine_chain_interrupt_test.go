@@ -1,0 +1,361 @@
+package integration
+
+import (
+	"context"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/tetral-ai/tetral/internal/launcher"
+	"github.com/tetral-ai/tetral/internal/roletoken"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
+	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
+	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
+)
+
+const toldOfTheInterrupt = "user: The previous response was interrupted by the user before it was complete."
+
+func (c *engineChain) interrupt(key, session string) {
+	c.t.Helper()
+	sent := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(key), map[string]any{"events": []any{map[string]any{"type": "user.interrupt"}}})
+	if sent.status != http.StatusOK {
+		c.t.Errorf("send the interrupt: %d %s", sent.status, sent.body)
+	}
+}
+
+func (c *engineChain) deliveryTo(address string) (agentruntimev1.AgentRuntimeServiceClient, context.Context) {
+	c.t.Helper()
+	secrets, err := launcher.Home{Dir: c.home}.ReadSecrets()
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	token, err := roletoken.Sign(secrets.RolePrivateKey, roletoken.RoleAgentController)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	c.t.Cleanup(func() { _ = conn.Close() })
+	return agentruntimev1.NewAgentRuntimeServiceClient(conn), metadata.AppendToOutgoingContext(context.Background(), "authorization", "bearer "+token)
+}
+
+func (c *engineChain) storedContent(input string) string {
+	c.t.Helper()
+	var content string
+	if err := c.admin.QueryRow(`SELECT content_json FROM session_runtime_inbox WHERE runtime_input_id=$1`, input).Scan(&content); err != nil {
+		c.t.Fatal(err)
+	}
+	return content
+}
+
+func messageCommand(t *testing.T, content string) string {
+	t.Helper()
+	items, err := runtimecontrol.InputContentItems(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command, err := runtimecontrol.MessagesCommandJSON(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return command
+}
+
+func commitsAnInterrupt(request []byte) bool {
+	var commit agentcontrollerv1.CommitInputsRequest
+	return proto.Unmarshal(request, &commit) == nil && commit.GetInterruptRef() != nil
+}
+
+func commitsNoInterrupt(request []byte) bool { return !commitsAnInterrupt(request) }
+
+func settlesAnInterrupt(request []byte) bool {
+	var end agentcontrollerv1.WriteRequestEndRequest
+	return proto.Unmarshal(request, &end) == nil && end.GetInterruptSettlement() != nil
+}
+
+func (v *conversation) interruptCommits(session string) []relayedCall {
+	var commits []relayedCall
+	for _, call := range v.controller.callsOf("CommitInputs") {
+		var commit agentcontrollerv1.CommitInputsRequest
+		if proto.Unmarshal(call.request, &commit) == nil && commit.GetInterruptRef() != nil && commit.GetScope().GetSessionId() == session {
+			commits = append(commits, call)
+		}
+	}
+	return commits
+}
+
+func (v *conversation) restartRuntime() {
+	v.c.t.Helper()
+	v.runtime.signal(syscall.SIGTERM)
+	v.runtime.awaitExit(30 * time.Second)
+	v.startRuntime()
+}
+
+func statuses(inbox []inboxRow) []string {
+	rows := make([]string, 0, len(inbox))
+	for _, row := range inbox {
+		rows = append(rows, row.kind+" "+row.status)
+	}
+	return rows
+}
+
+func TestAnInputDeliveredLateToARuntimeThatAcceptedAnInterruptIsRefusedWhenItCameBeforeTheInterruptAndTakenWhenItCameAfter(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	session := c.createSession(v.key, v.agent)
+	v.provider.holds("interrupted", "the interrupted message", "a reply nobody reads")
+	c.sendMessage(v.key, session, "the interrupted message")
+	v.provider.reached("interrupted", "arrived", 30*time.Second)
+	settlement := v.controller.hold("WriteRequestEnd", beforeTheCall, settlesAnInterrupt)
+	c.interrupt(v.key, session)
+	settlement.await(30 * time.Second)
+	v.provider.answers("after", "the message after the interrupt", "the reply after")
+	c.sendMessage(v.key, session, "the message after the interrupt")
+
+	inbox := c.inbox(session)
+	if got, want := statuses(inbox), []string{"messages committed", "interrupt_control delivering", "messages queued"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("while the interrupt's commit is held the stored inputs are %q; want %q: the interrupt's delivery open and the later message kept back", got, want)
+	}
+	bound, _ := c.binding(session)
+	runtime, ctx := c.deliveryTo(v.runtime.grpc)
+	deliver := func(input string, order int64, content string) *agentruntimev1.AcceptInputResponse {
+		t.Helper()
+		answer, err := runtime.AcceptInput(ctx, &agentruntimev1.AcceptInputRequest{
+			WorkspaceId: c.workspaceOf(session), SessionId: session, SessionThreadId: c.mainThread(session),
+			BindingId: bound.bindingID, BindingGeneration: bound.generation, TargetRuntimeId: bound.runtimeID, RuntimeProcessId: bound.processID,
+			RuntimeInputId: input, InputOrder: order, Content: &agentruntimev1.AcceptInputRequest_MessagesJson{MessagesJson: messageCommand(t, content)},
+		})
+		if err != nil {
+			t.Fatalf("the delivery of %s: %v", input, err)
+		}
+		return answer
+	}
+	before := strings.Replace(c.storedContent(inbox[0].id), "the interrupted message", "a message from before the interrupt", 1)
+	refused := &agentruntimev1.AcceptInputResponse{Outcome: &agentruntimev1.AcceptInputResponse_Rejected{Rejected: &agentruntimev1.AcceptInputRejected{
+		Reason: agentruntimev1.AcceptInputFailure_ACCEPT_INPUT_FAILURE_SESSION_INTERRUPT_BARRIER_STALE}}}
+	if answer := deliver("rin_delivered_late", inbox[1].acceptOrder-1, before); !proto.Equal(answer, refused) {
+		t.Fatalf("an input from before the interrupt, delivered late, was answered %v; want it refused for good as behind the interrupt, %v", answer, refused)
+	}
+	taken := &agentruntimev1.AcceptInputResponse{Outcome: &agentruntimev1.AcceptInputResponse_Accepted{Accepted: &agentruntimev1.AcceptInputAccepted{}}}
+	if answer := deliver(inbox[2].id, inbox[2].acceptOrder, c.storedContent(inbox[2].id)); !proto.Equal(answer, taken) {
+		t.Fatalf("the message from after the interrupt was answered %v; want it taken, %v", answer, taken)
+	}
+
+	settlement.release()
+	v.provider.reached("interrupted", "disconnected", 30*time.Second)
+	after := v.provider.reached("after", "finished", 30*time.Second).asked(t)
+	if history := []string{"user: the interrupted message", "user: the message after the interrupt"}; !reflect.DeepEqual(after.history, history) {
+		t.Fatalf("the turn after the interrupt asked the model %q; want %q", after.history, history)
+	}
+	c.awaitTranscript(v.key, session, 30*time.Second,
+		"session.thread_created", "user.message the interrupted message", "session.status_running", "span.model_request_start",
+		"user.interrupt", "user.message the message after the interrupt", "span.model_request_end is_error=true", "session.status_idle end_turn",
+		"session.status_running", "span.model_request_start", "agent.message the reply after", "span.model_request_end is_error=false", "session.status_idle end_turn")
+	if got, want := statuses(c.inbox(session)), []string{"messages committed", "interrupt_control committed", "messages committed"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("at the end the stored inputs are %q; want %q", got, want)
+	}
+	if arrivals := v.provider.arrivals(); len(arrivals) != 2 {
+		t.Fatalf("the model was asked %d times; want the interrupted request and the one after it", len(arrivals))
+	}
+}
+
+func TestAnInterruptBeforeARunCommittedItsMessageCommitsThatMessageOnceAndCancelsTheMessageThatWaited(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	session := c.createSession(v.key, v.agent)
+	ownCommit := v.controller.hold("CommitInputs", beforeTheCall, commitsNoInterrupt)
+	c.sendMessage(v.key, session, "the taken message")
+	ownCommit.await(30 * time.Second)
+	c.sendMessage(v.key, session, "the waiting message")
+	c.awaitDelivered(session, 2, "runtime-1")
+	if got, want := statuses(c.inbox(session)), []string{"messages accepted", "messages accepted"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("with the run's own commit held the stored inputs are %q; want %q", got, want)
+	}
+	inbox := c.inbox(session)
+	answerLost := v.controller.hold("CommitInputs", beforeItsAnswer, commitsAnInterrupt)
+	c.interrupt(v.key, session)
+	answerLost.await(30 * time.Second)
+	answerLost.lose()
+
+	c.awaitTranscript(v.key, session, 30*time.Second,
+		"session.thread_created", "user.message the taken message", "session.status_running", "user.message the waiting message", "user.interrupt", "session.status_idle end_turn")
+	commits := v.interruptCommits(session)
+	if len(commits) != 2 || commits[0].code != codes.Unavailable || commits[1].code != codes.OK || !slices.Equal(commits[0].request, commits[1].request) {
+		t.Fatalf("the interrupt was committed by %d calls; want the one whose answer was lost and the same one asked again and answered", len(commits))
+	}
+	receipt := &agentcontrollerv1.CommitInputsResponse{Outcome: &agentcontrollerv1.CommitInputsResponse_Committed{Committed: &agentcontrollerv1.CommitInputsCommitted{
+		Application: &agentcontrollerv1.CommitInputsCommitted_Interrupt{Interrupt: &agentcontrollerv1.CommitInputsInterruptApplication{
+			CancelledRuntimeInputIds: []string{inbox[1].id},
+			CommittedEntries: []*agentcontrollerv1.LoadedEntry{{Sequence: 1, Kind: "user", Source: proto.String("user"), InputKey: proto.String(inbox[0].id + ":0"),
+				PartsJson: []string{`{"text":"the taken message","type":"text"}`}, ContentBytes: 42}},
+		}}}}}
+	for _, commit := range commits {
+		if len(commit.answers) != 1 || !proto.Equal(decoded(t, commit.answers[0], &agentcontrollerv1.CommitInputsResponse{}), receipt) {
+			t.Fatalf("a commit of the interrupt was answered %v; want each answered with the message the run took and the cancelled message that waited, %v", commit.answers, receipt)
+		}
+	}
+	for _, call := range v.controller.callsOf("CommitInputs") {
+		if commitsAnInterrupt(call.request) {
+			continue
+		}
+		for _, answer := range call.answers {
+			if decoded(t, answer, &agentcontrollerv1.CommitInputsResponse{}).GetCommitted() != nil {
+				t.Fatal("the run's own commit of its message was stored; want that message stored by the interrupt's commit alone")
+			}
+		}
+	}
+	if got, want := statuses(c.inbox(session)), []string{"messages committed", "messages cancelled", "interrupt_control committed"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the interrupt the stored inputs are %q; want %q", got, want)
+	}
+
+	history := []string{"user: the taken message", "user: the next message"}
+	v.provider.answers("kept", "the next message", "the next reply")
+	c.sendMessage(v.key, session, "the next message")
+	if kept := v.provider.reached("kept", "finished", 30*time.Second).asked(t); !reflect.DeepEqual(kept.history, history) {
+		t.Fatalf("the Runtime that kept the thread asked the model %q; want %q", kept.history, history)
+	}
+	c.awaitTranscript(v.key, session, 30*time.Second, append([]string{
+		"session.thread_created", "user.message the taken message", "session.status_running", "user.message the waiting message", "user.interrupt", "session.status_idle end_turn",
+	}, answered("the next message", "the next reply")...)...)
+	v.restartRuntime()
+	history = append(history, "assistant: the next reply", "user: the last message")
+	v.provider.answers("read", "the last message", "the last reply")
+	c.sendMessage(v.key, session, "the last message")
+	if read := v.provider.reached("read", "finished", 30*time.Second).asked(t); !reflect.DeepEqual(read.history, history) {
+		t.Fatalf("the Runtime that read the thread from what is stored asked the model %q; want %q", read.history, history)
+	}
+	if arrivals := v.provider.arrivals(); len(arrivals) != 2 {
+		t.Fatalf("the model was asked %d times; want never for the interrupted run and once for each later message", len(arrivals))
+	}
+}
+
+func TestAnInterruptInTheMiddleOfAReplyKeepsItsFinishedPartEndsTheRequestOnceAndTheNextMessageGoesOn(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	session := c.createSession(v.key, v.agent)
+	v.provider.expect(providerExpectation{ID: "cut", Contains: "the cut message", Answer: providerAnswer{Kind: "reply",
+		Events: []providerReplyEvent{{Type: "reasoning", Text: "a thought"}, {Type: "text", Text: "the first part"}, {Type: "text", Text: "the second part"}},
+		Cut:    &providerCut{Kind: "stall", AfterChunks: 4}}})
+	c.sendMessage(v.key, session, "the cut message")
+	shown := []string{"session.thread_created", "user.message the cut message", "session.status_running", "span.model_request_start", "agent.thinking", "agent.message the first part"}
+	c.awaitTranscript(v.key, session, 30*time.Second, shown...)
+	c.sendMessage(v.key, session, "the message that waited")
+	c.awaitDelivered(session, 2, "runtime-1")
+	waited := c.inbox(session)[1].id
+
+	var both sync.WaitGroup
+	for range 2 {
+		both.Go(func() { c.interrupt(v.key, session) })
+	}
+	both.Wait()
+	v.provider.reached("cut", "disconnected", 30*time.Second)
+	withoutInterrupts := func() ([]string, int) {
+		var lines []string
+		interrupts := 0
+		for _, line := range transcript(c.sessionEvents(v.key, session)) {
+			if line == "user.interrupt" {
+				interrupts++
+				continue
+			}
+			lines = append(lines, line)
+		}
+		return lines, interrupts
+	}
+	shown = append(shown, "user.message the message that waited", "span.model_request_end is_error=true", "session.status_idle end_turn")
+	c.eventually("the interrupted turn at rest", 30*time.Second, func() (bool, string) {
+		lines, interrupts := withoutInterrupts()
+		return len(lines) >= len(shown) && interrupts == 2, strings.Join(lines, "\n")
+	})
+	stored := []string{"messages committed", "messages cancelled", "interrupt_control committed", "interrupt_control committed"}
+	c.eventually("both interrupts committed", 30*time.Second, func() (bool, string) {
+		got := statuses(c.inbox(session))
+		return reflect.DeepEqual(got, stored), strings.Join(got, ", ")
+	})
+	if lines, interrupts := withoutInterrupts(); !reflect.DeepEqual(lines, shown) || interrupts != 2 {
+		t.Fatalf("the interrupted turn shows, beside %d interrupts,\n%s\nwant two interrupts and\n%s", interrupts, strings.Join(lines, "\n"), strings.Join(shown, "\n"))
+	}
+	settled := 0
+	for _, call := range v.controller.callsOf("WriteRequestEnd") {
+		if settlesAnInterrupt(call.request) {
+			settled++
+		}
+	}
+	var cancelled []string
+	commits := v.interruptCommits(session)
+	for _, commit := range commits {
+		cancelled = append(cancelled, decoded(t, commit.answers[0], &agentcontrollerv1.CommitInputsResponse{}).GetCommitted().GetInterrupt().GetCancelledRuntimeInputIds()...)
+	}
+	if settled != 1 || len(commits) != 2 || !reflect.DeepEqual(cancelled, []string{waited}) {
+		t.Fatalf("the request was ended for an interrupt %d times, the interrupts were committed by %d calls and cancelled %q; want one end, a commit for each interrupt and the one message that waited, %s, cancelled once", settled, len(commits), cancelled, waited)
+	}
+
+	v.provider.answers("next", "the next message", "the next reply")
+	c.sendMessage(v.key, session, "the next message")
+	next := v.provider.reached("next", "finished", 30*time.Second).asked(t)
+	history := []string{"user: the cut message", "assistant: thought a thought", "assistant: the first part", toldOfTheInterrupt, "user: the next message"}
+	if !reflect.DeepEqual(next.history, history) {
+		t.Fatalf("the turn after the interrupts asked the model %q; want %q", next.history, history)
+	}
+	c.eventually("the next turn at rest", 30*time.Second, func() (bool, string) {
+		lines, _ := withoutInterrupts()
+		return len(lines) >= len(shown)+6, strings.Join(lines, "\n")
+	})
+	if lines, _ := withoutInterrupts(); !reflect.DeepEqual(lines, append(shown, answered("the next message", "the next reply")...)) {
+		t.Fatalf("after the next turn the Session shows\n%s", strings.Join(lines, "\n"))
+	}
+}
+
+func TestAnInterruptAfterAFinishedThoughtAndBeforeItsWordsLeavesNoThoughtInTheHistory(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	session := c.createSession(v.key, v.agent)
+	v.provider.expect(providerExpectation{ID: "thought", Contains: "the first message", Answer: providerAnswer{Kind: "reply",
+		Events: []providerReplyEvent{{Type: "reasoning", Text: "a thought"}, {Type: "text", Text: "words that never come"}},
+		Cut:    &providerCut{Kind: "stall", AfterChunks: 2}}})
+	c.sendMessage(v.key, session, "the first message")
+	shown := []string{"session.thread_created", "user.message the first message", "session.status_running", "span.model_request_start", "agent.thinking"}
+	c.awaitTranscript(v.key, session, 30*time.Second, shown...)
+	c.eventually("the finished thought handed to the Runtime", 30*time.Second, func() (bool, string) {
+		var frames []string
+		for _, call := range v.gateway.callsOf("StreamProviderRequest") {
+			for _, answer := range call.answers {
+				frames = append(frames, decoded(t, answer, &providergatewayv1.ProviderStreamEvent{}).GetType().String())
+			}
+		}
+		return slices.Contains(frames, providergatewayv1.ProviderStreamEventType_PROVIDER_STREAM_EVENT_TYPE_REASONING_COMPLETE.String()), strings.Join(frames, ",")
+	})
+
+	c.interrupt(v.key, session)
+	v.provider.reached("thought", "disconnected", 30*time.Second)
+	shown = append(shown, "user.interrupt", "span.model_request_end is_error=true", "session.status_idle end_turn")
+	c.awaitTranscript(v.key, session, 30*time.Second, shown...)
+
+	history := []string{"user: the first message", "user: the next message"}
+	v.provider.answers("kept", "the next message", "the next reply")
+	c.sendMessage(v.key, session, "the next message")
+	if kept := v.provider.reached("kept", "finished", 30*time.Second).asked(t); !reflect.DeepEqual(kept.history, history) {
+		t.Fatalf("the Runtime that kept the thread asked the model %q; want %q, with no thought and no word of a cut reply", kept.history, history)
+	}
+	c.awaitTranscript(v.key, session, 30*time.Second, append(shown, answered("the next message", "the next reply")...)...)
+	v.restartRuntime()
+	history = append(history, "assistant: the next reply", "user: the last message")
+	v.provider.answers("read", "the last message", "the last reply")
+	c.sendMessage(v.key, session, "the last message")
+	if read := v.provider.reached("read", "finished", 30*time.Second).asked(t); !reflect.DeepEqual(read.history, history) {
+		t.Fatalf("the Runtime that read the thread from what is stored asked the model %q; want %q", read.history, history)
+	}
+}

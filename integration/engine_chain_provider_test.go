@@ -82,9 +82,10 @@ func (a providerArrival) asked(t *testing.T) askedModel {
 		Messages []struct {
 			Role    string `json:"role"`
 			Content []struct {
-				Type   string `json:"type"`
-				Text   string `json:"text"`
-				Source struct {
+				Type     string `json:"type"`
+				Text     string `json:"text"`
+				Thinking string `json:"thinking"`
+				Source   struct {
 					MediaType string `json:"media_type"`
 					Data      string `json:"data"`
 				} `json:"source"`
@@ -102,6 +103,10 @@ func (a providerArrival) asked(t *testing.T) askedModel {
 		for _, block := range message.Content {
 			if block.Type == "text" {
 				asked.history = append(asked.history, message.Role+": "+block.Text)
+				continue
+			}
+			if block.Type == "thinking" {
+				asked.history = append(asked.history, message.Role+": thought "+block.Thinking)
 				continue
 			}
 			data, err := base64.StdEncoding.DecodeString(block.Source.Data)
