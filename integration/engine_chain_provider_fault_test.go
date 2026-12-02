@@ -1,9 +1,13 @@
 package integration
 
 import (
+	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/tetral-ai/tetral/integration/enginetest"
 )
 
 func failedRequest() []string {
@@ -107,5 +111,59 @@ func TestAModelRequestThatFailsPastItsRetriesEndsTheTurnWithAnErrorAndTheNextMes
 	c.awaitTranscript(v.key, session, 30*time.Second, append(want, answered("the next message", "the next reply")...)...)
 	if arrivals := v.provider.arrivals(); len(arrivals) != 6 {
 		t.Fatalf("the model was asked %d times; want one answered request, four failed ones and one more answered", len(arrivals))
+	}
+}
+
+func TestAModelRequestThatTheProviderRefusesForTheSessionsOwnKeyEndsTheTurnAfterOneAttemptAndTheNextMessageIsAnswered(t *testing.T) {
+	c := newEngineChain(t)
+	c.developer = enginetest.NewDeveloper(t)
+	c.init()
+	provider := c.withModel()
+	key := c.createWorkspace("first")
+	c.start()
+	done := func(what string, answer publicAnswer) string {
+		t.Helper()
+		if answer.status != http.StatusOK {
+			t.Fatalf("%s = %d %s", what, answer.status, answer.body)
+		}
+		id, _ := answer.json(t)["id"].(string)
+		return id
+	}
+	vault := done("create the vault", c.call(http.MethodPost, "/v1/vaults", apiKey(key), map[string]any{"display_name": "the developer's own keys"}))
+	credential := done("store the developer's own key", c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(key), map[string]any{
+		"auth": map[string]any{"type": "provider_api_key", "provider_id": "zai", "access_mode": "user_api_key", "token": ownZaiKey},
+	}))
+	session := done("create the Session", c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{
+		"agent": c.createAgentOf(key, "agent", modelWithoutImages), "vault_ids": []any{vault},
+		"providers": map[string]any{"zai": map[string]any{"credential_id": credential}},
+	}))
+	want := []string{"session.thread_created"}
+	for _, refusal := range []struct {
+		id, message string
+		status      int
+	}{{"unauthorized", "a message refused as unauthorized", 401}, {"forbidden", "a message refused as forbidden", 403}} {
+		provider.expect(providerExpectation{ID: refusal.id, Route: "openai-chat", Credential: ownZaiKey, Contains: refusal.message,
+			Answer: providerAnswer{Kind: "error", Status: refusal.status, Message: "the key is not accepted"}})
+		c.sendMessage(key, session, refusal.message)
+		provider.reached(refusal.id, "finished", 30*time.Second)
+		want = append(append(want, "user.message "+refusal.message, "session.status_running"), failedRequest()...)
+		want = append(want, "session.error model_request_failed_error: The provider rejected the Session's credential.", "session.status_idle end_turn")
+		c.awaitTranscript(key, session, 30*time.Second, want...)
+	}
+	if got := c.inputs(session); got != "inbox=committed,committed owed=0 errors=2 messages=2" {
+		t.Fatalf("after the two refused turns: %s", got)
+	}
+
+	provider.expect(providerExpectation{ID: "next", Route: "openai-chat", Credential: ownZaiKey, Contains: "the next message", Answer: textReply("the next reply")})
+	c.sendMessage(key, session, "the next message")
+	next := provider.reached("next", "finished", 30*time.Second)
+	for _, earlier := range []string{"a message refused as unauthorized", "a message refused as forbidden"} {
+		if strings.Count(next.Body, earlier) != 1 {
+			t.Fatalf("the next turn asked the model\n%s\nwant the refused message %q once", next.Body, earlier)
+		}
+	}
+	c.awaitTranscript(key, session, 30*time.Second, append(want, answered("the next message", "the next reply")...)...)
+	if arrivals := provider.arrivals(); len(arrivals) != 3 {
+		t.Fatalf("the model was asked %d times; want each refused request once and the answered one", len(arrivals))
 	}
 }
