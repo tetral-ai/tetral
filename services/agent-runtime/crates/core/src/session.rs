@@ -95,6 +95,12 @@ pub const BINDINGS_PER_CHECK: BindingsPerCheck = BindingsPerCheck(match NonZeroU
     None => panic!("one binding check asks about at least one binding"),
 });
 
+impl BindingsPerCheck {
+    fn halved(self) -> BindingsPerCheck {
+        BindingsPerCheck(NonZeroUsize::new(self.0.get() / 2).unwrap_or(NonZeroUsize::MIN))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Registration {
     pub process: RuntimeProcessId,
@@ -306,6 +312,12 @@ enum BindingCheck {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum CheckRound {
+    Whole,
+    CutShort,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Standing {
     Free,
     Held,
@@ -405,6 +417,7 @@ enum RegistryMessage {
     Registered(Registration),
     BindingsChecked {
         absent: Vec<CheckedBinding>,
+        round: CheckRound,
     },
     Sweep,
 }
@@ -623,6 +636,7 @@ struct Registry<B> {
     completions: BTreeMap<FlightKey, BTreeSet<Residency>>,
     registration: Option<Registration>,
     check: BindingCheck,
+    per_check: BindingsPerCheck,
 }
 
 impl<B: AgentControllerCalls> Registry<B> {
@@ -637,6 +651,7 @@ impl<B: AgentControllerCalls> Registry<B> {
             calls,
             root: root.clone(),
             messages,
+            per_check: settings.bindings_per_check,
             settings,
             active: metrics
                 .registry()
@@ -776,8 +791,12 @@ impl<B: AgentControllerCalls> Registry<B> {
                     .await;
             }
             RegistryMessage::Registered(registration) => self.registration = Some(registration),
-            RegistryMessage::BindingsChecked { absent } => {
+            RegistryMessage::BindingsChecked { absent, round } => {
                 self.check = BindingCheck::Idle;
+                self.per_check = match round {
+                    CheckRound::Whole => self.settings.bindings_per_check,
+                    CheckRound::CutShort => self.per_check.halved(),
+                };
                 for checked in absent {
                     if self.entry_of(&checked.key, checked.residency).is_some() {
                         self.retire(&checked.key, SessionEnd::Released, Place::Kept, signal)
@@ -933,12 +952,13 @@ impl<B: AgentControllerCalls> Registry<B> {
             .collect();
         self.check = BindingCheck::InFlight;
         let calls = self.calls.clone();
-        let per_check = self.settings.bindings_per_check;
+        let per_check = self.per_check;
         let registry = self.messages.clone();
         let root_signal = self.root.signal();
         drop(self.root.spawn(async move {
-            let absent = absent_bindings(calls, registration, asked, per_check, &root_signal).await;
-            let checked = RegistryMessage::BindingsChecked { absent };
+            let (absent, round) =
+                absent_bindings(calls, registration, asked, per_check, &root_signal).await;
+            let checked = RegistryMessage::BindingsChecked { absent, round };
             drop(registry.send(checked, &root_signal, None).await);
         }));
     }
@@ -1226,7 +1246,7 @@ async fn absent_bindings<B: AgentControllerCalls>(
     asked: Vec<CheckedBinding>,
     per_check: BindingsPerCheck,
     signal: &StopSignal,
-) -> Vec<CheckedBinding> {
+) -> (Vec<CheckedBinding>, CheckRound) {
     let mut absent = Vec::new();
     for batch in asked.chunks(per_check.0.get()) {
         let request = agent_controller::CheckRuntimeBindingsRequest {
@@ -1236,14 +1256,14 @@ async fn absent_bindings<B: AgentControllerCalls>(
         };
         let call = calls.call::<CheckRuntimeBindings>(request, None);
         let Ok(Ok(response)) = race(signal, call).await else {
-            break;
+            return (absent, CheckRound::CutShort);
         };
         let Some(gone) = absent_of(batch, &response) else {
-            break;
+            return (absent, CheckRound::CutShort);
         };
         absent.extend(gone);
     }
-    absent
+    (absent, CheckRound::Whole)
 }
 
 fn absent_of(

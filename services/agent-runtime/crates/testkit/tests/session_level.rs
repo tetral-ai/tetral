@@ -747,7 +747,7 @@ fn a_binding_check_asks_about_every_residency_in_batches_and_trusts_only_a_batch
                 (check_of(vec![c.clone()]), ran, None),
                 vec![false, true, true],
                 placed,
-                check_of(vec![b.clone(), c.clone()]),
+                check_of(vec![b.clone()]),
             ),
             (
                 Round::TheFirstBatchFails,
@@ -755,7 +755,7 @@ fn a_binding_check_asks_about_every_residency_in_batches_and_trusts_only_a_batch
                 nothing_more.clone(),
                 vec![true, true, true],
                 full.clone(),
-                check_of(vec![a.clone(), b.clone()]),
+                check_of(vec![a.clone()]),
             ),
             (
                 Round::AnEntryMissing,
@@ -763,7 +763,7 @@ fn a_binding_check_asks_about_every_residency_in_batches_and_trusts_only_a_batch
                 nothing_more.clone(),
                 vec![true, true, true],
                 full.clone(),
-                check_of(vec![a.clone(), b.clone()]),
+                check_of(vec![a.clone()]),
             ),
             (
                 Round::AnEntryUnspecified,
@@ -771,7 +771,7 @@ fn a_binding_check_asks_about_every_residency_in_batches_and_trusts_only_a_batch
                 nothing_more.clone(),
                 vec![true, true, true],
                 full.clone(),
-                check_of(vec![a.clone(), b.clone()]),
+                check_of(vec![a.clone()]),
             ),
             (
                 Round::EntriesInAnotherOrder,
@@ -779,9 +779,125 @@ fn a_binding_check_asks_about_every_residency_in_batches_and_trusts_only_a_batch
                 nothing_more,
                 vec![true, true, true],
                 full,
-                check_of(vec![a, b]),
+                check_of(vec![a]),
             ),
         ]
+    );
+}
+
+#[derive(Clone, Copy)]
+enum Batch {
+    Fails,
+    Answered,
+}
+
+#[test]
+fn a_round_cut_short_halves_the_next_rounds_batches_until_a_round_reaches_the_last_residency() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    let names = ["sesn_a", "sesn_b", "sesn_c", "sesn_d", "sesn_e"];
+    let asked_of = |sessions: &[&str]| {
+        check_of(
+            sessions
+                .iter()
+                .map(|session| binding_check(session, 1))
+                .collect(),
+        )
+    };
+    let rounds = [
+        vec![Batch::Fails],
+        vec![Batch::Fails],
+        vec![Batch::Fails],
+        vec![Batch::Answered; 5],
+    ];
+    let observed = run(TestClock::Paused, async {
+        let four = NonZeroUsize::new(4).expect("four is not zero");
+        let mut harness = start_with(
+            &recorded,
+            RegistrySettings {
+                capacity: SessionCapacity(5),
+                bindings_per_check: BindingsPerCheck(four),
+                thread_sweep_interval: SWEEP,
+                ..registry_settings()
+            },
+        );
+        let installed = config(1, "Operate.", true);
+        let table = machines("comp_cloud");
+        let mut sessions = Vec::new();
+        for session in names {
+            sessions.push(
+                harness
+                    .resident(session, &installed, &table, budgets(3, 2))
+                    .await,
+            );
+        }
+        register(&harness).await;
+        let mut asked = Vec::new();
+        for round in &rounds {
+            let mut in_round = Vec::new();
+            tokio::time::sleep(SWEEP).await;
+            for batch in round {
+                let Some(held) = call_held_once_settled(&mut harness).await else {
+                    break;
+                };
+                let request: agent_controller::CheckRuntimeBindingsRequest = held.request();
+                let end = match batch {
+                    Batch::Fails => held.fail(GrpcCode::DeadlineExceeded),
+                    Batch::Answered => held.answer(&standings(
+                        request
+                            .bindings
+                            .iter()
+                            .map(|binding| {
+                                let presence = match binding.session_id.as_str() {
+                                    "sesn_e" => agent_controller::RuntimeBindingPresence::Absent,
+                                    _ => agent_controller::RuntimeBindingPresence::Present,
+                                };
+                                (binding.clone(), presence)
+                            })
+                            .collect(),
+                    )),
+                };
+                in_round.push((Some(("CheckRuntimeBindings", request)), end));
+            }
+            let beyond = call_held_once_settled(&mut harness)
+                .await
+                .map(|call| call.method);
+            let refused_at_once = placed_at_once(&harness, "sesn_f").await;
+            let load_started = harness.agent_controller.try_next().map(|call| call.method);
+            asked.push((in_round, beyond, refused_at_once, load_started));
+        }
+        let mut in_memory = Vec::new();
+        for session in &sessions {
+            in_memory.push(read(session, &harness).await.is_ok());
+        }
+        let (again, asked_again) = check_held_after_a_sweep(&mut harness).await;
+        drop(again);
+        harness.root.close().await;
+        (asked, in_memory, asked_again)
+    });
+    let ran = CallEnd::RanToItsAnswer;
+    let full = Some(Err(ReadinessFailure::CapacityExceeded));
+    let cut_short = |sessions: &[&str]| (vec![(asked_of(sessions), ran)], None, full.clone(), None);
+    assert_eq!(
+        observed,
+        (
+            vec![
+                cut_short(&["sesn_a", "sesn_b", "sesn_c", "sesn_d"]),
+                cut_short(&["sesn_a", "sesn_b"]),
+                cut_short(&["sesn_a"]),
+                (
+                    names
+                        .iter()
+                        .map(|session| (asked_of(&[session]), ran))
+                        .collect(),
+                    None,
+                    None,
+                    Some("LoadContext"),
+                ),
+            ],
+            vec![true, true, true, true, false],
+            asked_of(&["sesn_a", "sesn_b", "sesn_c", "sesn_d"]),
+        )
     );
 }
 

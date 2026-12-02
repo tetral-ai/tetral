@@ -635,7 +635,9 @@ fn only_a_later_generation_of_its_session_takes_the_place_of_a_residency_whose_s
                 }
                 Departure::AnsweredAbsent => {
                     let absent = vec![h.checked(1)];
-                    h.hand(RegistryMessage::BindingsChecked { absent }).await;
+                    let round = CheckRound::Whole;
+                    h.hand(RegistryMessage::BindingsChecked { absent, round })
+                        .await;
                 }
             }
             let mut other = h.ready_of(session_named("sesn_other"), 1, None).await;

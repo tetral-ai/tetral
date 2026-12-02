@@ -451,7 +451,11 @@ the other; no round starts while one is out. A full call and its answer are
 about 85 KB of the 4 MiB a message may be. An answer counts only whole: it
 names each binding of its call, in the call's order, as `present` or
 `absent`. A call that fails, times out or is answered otherwise ends the
-round, and what the calls before it answered stands. A residency ends, as by
+round, and what the calls before it answered stands. After a round that ended
+so, the next round's calls name half as many bindings, down to one, so that a
+call too large to be answered in time does not keep the residencies behind it
+from being asked about; a round that reaches the last residency sets the
+number back to 1,000. A residency ends, as by
 a cleanup, only when a whole answer says `absent` for its binding and the
 residency is still the one the question was about.
 

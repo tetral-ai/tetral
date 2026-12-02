@@ -99,25 +99,25 @@ func (s *PostgreSQLStore) CheckRuntimeBindings(ctx context.Context, request *age
 	}
 	standings := make([]*agentcontrollerv1.RuntimeBindingStanding, len(request.GetBindings()))
 	for _, workspaceID := range workspaces {
-		err := s.Client.WithWorkspaceReadOnlyTx(ctx, workspaceID, "runtimeapi.check_runtime_bindings", func(tx *dbconnect.Tx) error {
-			for _, index := range asked[workspaceID] {
-				binding := request.GetBindings()[index]
-				held, err := runtimecontrol.ReadBindingHeldByProcessTx(ctx, tx, runtimecontrol.BindingAddress{
-					WorkspaceID: workspaceID, SessionID: binding.GetSessionId(), BindingID: binding.GetBindingId(), BindingGeneration: binding.GetBindingGeneration(),
-				}, identity)
-				if err != nil {
-					return err
-				}
-				presence := agentcontrollerv1.RuntimeBindingPresence_RUNTIME_BINDING_PRESENCE_ABSENT
-				if held {
-					presence = agentcontrollerv1.RuntimeBindingPresence_RUNTIME_BINDING_PRESENCE_PRESENT
-				}
-				standings[index] = &agentcontrollerv1.RuntimeBindingStanding{Binding: binding, Presence: presence}
-			}
-			return nil
+		addresses := make([]runtimecontrol.BindingAddress, len(asked[workspaceID]))
+		for position, index := range asked[workspaceID] {
+			binding := request.GetBindings()[index]
+			addresses[position] = runtimecontrol.BindingAddress{SessionID: binding.GetSessionId(), BindingID: binding.GetBindingId(), BindingGeneration: binding.GetBindingGeneration()}
+		}
+		var held []bool
+		err := s.Client.WithWorkspaceReadOnlyTx(ctx, workspaceID, "runtimeapi.check_runtime_bindings", func(tx *dbconnect.Tx) (err error) {
+			held, err = runtimecontrol.ReadBindingsHeldByProcessTx(ctx, tx, workspaceID, addresses, identity)
+			return err
 		})
 		if err != nil {
 			return nil, runtimeAPIContextError(ctx, err)
+		}
+		for position, index := range asked[workspaceID] {
+			presence := agentcontrollerv1.RuntimeBindingPresence_RUNTIME_BINDING_PRESENCE_ABSENT
+			if held[position] {
+				presence = agentcontrollerv1.RuntimeBindingPresence_RUNTIME_BINDING_PRESENCE_PRESENT
+			}
+			standings[index] = &agentcontrollerv1.RuntimeBindingStanding{Binding: request.GetBindings()[index], Presence: presence}
 		}
 	}
 	return &agentcontrollerv1.CheckRuntimeBindingsResponse{Bindings: standings}, nil

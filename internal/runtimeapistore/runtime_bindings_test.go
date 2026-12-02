@@ -89,9 +89,12 @@ func TestCheckRuntimeBindingsAnswersEachBindingInItsWorkspaceAndWritesNothing(t 
 		bindingCheck(otherWorkspace, otherSession, elsewhere),
 		bindingCheck("default", releasedSession, released),
 		laterGeneration,
+		bindingCheck("default", keptSession, kept),
+		bindingCheck(otherWorkspace, otherSession, elsewhere),
 		otherBinding,
 		bindingCheck(otherWorkspace, keptSession, kept),
 		bindingCheck("default", otherSession, elsewhere),
+		bindingCheck("ws_bindings_never_stored", keptSession, kept),
 	}
 	request := &agentcontrollerv1.CheckRuntimeBindingsRequest{
 		RuntimeProcessId: process.ID, RegistrationReceipt: process.RegistrationReceipt, Bindings: asked,
@@ -99,7 +102,7 @@ func TestCheckRuntimeBindingsAnswersEachBindingInItsWorkspaceAndWritesNothing(t 
 	present := agentcontrollerv1.RuntimeBindingPresence_RUNTIME_BINDING_PRESENCE_PRESENT
 	absent := agentcontrollerv1.RuntimeBindingPresence_RUNTIME_BINDING_PRESENCE_ABSENT
 	want := &agentcontrollerv1.CheckRuntimeBindingsResponse{}
-	for index, presence := range []agentcontrollerv1.RuntimeBindingPresence{present, present, absent, absent, absent, absent, absent} {
+	for index, presence := range []agentcontrollerv1.RuntimeBindingPresence{present, present, absent, absent, present, present, absent, absent, absent, absent} {
 		want.Bindings = append(want.Bindings, &agentcontrollerv1.RuntimeBindingStanding{Binding: asked[index], Presence: presence})
 	}
 

@@ -13,7 +13,6 @@ import (
 )
 
 type BindingAddress struct {
-	WorkspaceID       string
 	SessionID         string
 	BindingID         string
 	BindingGeneration int64
@@ -44,11 +43,31 @@ func ReadProcessInTimeTx(ctx context.Context, tx *dbconnect.Tx, identity Process
 	return nil
 }
 
-func ReadBindingHeldByProcessTx(ctx context.Context, tx *dbconnect.Tx, binding BindingAddress, identity ProcessIdentity) (bool, error) {
-	var held bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_runtime_bindings
-	  WHERE workspace_id=$1 AND session_id=$2 AND binding_id=$3 AND binding_generation=$4
-	    AND runtime_id=$5 AND runtime_process_id=$6)`,
-		binding.WorkspaceID, binding.SessionID, binding.BindingID, binding.BindingGeneration, identity.RuntimeID, identity.ID).Scan(&held)
-	return held, err
+func ReadBindingsHeldByProcessTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, bindings []BindingAddress, identity ProcessIdentity) ([]bool, error) {
+	sessions := make([]string, len(bindings))
+	ids := make([]string, len(bindings))
+	generations := make([]int64, len(bindings))
+	for index, binding := range bindings {
+		sessions[index], ids[index], generations[index] = binding.SessionID, binding.BindingID, binding.BindingGeneration
+	}
+	rows, err := tx.Query(ctx, `SELECT asked.position
+	   FROM unnest($2::text[], $3::text[], $4::bigint[]) WITH ORDINALITY AS asked(session_id, binding_id, binding_generation, position)
+	   JOIN session_runtime_bindings binding
+	     ON binding.workspace_id=$1 AND binding.session_id=asked.session_id
+	    AND binding.binding_id=asked.binding_id AND binding.binding_generation=asked.binding_generation
+	  WHERE binding.runtime_id=$5 AND binding.runtime_process_id=$6`,
+		workspaceID, sessions, ids, generations, identity.RuntimeID, identity.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	held := make([]bool, len(bindings))
+	for rows.Next() {
+		var position int
+		if err := rows.Scan(&position); err != nil {
+			return nil, err
+		}
+		held[position-1] = true
+	}
+	return held, rows.Err()
 }

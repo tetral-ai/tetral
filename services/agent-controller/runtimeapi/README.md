@@ -111,7 +111,7 @@ that row for the asking process and `absent` otherwise, in the request's
 order. The call only reads: the process is checked in a read-only transaction
 (`runtimecontrol.ReadProcessInTimeTx`: the receipt, current, not retired, not
 starting, reported within the freshness time), and each workspace's bindings
-are read in a read-only transaction of that workspace. It records no report
+are read by one statement in a read-only transaction of that workspace. It records no report
 time, takes no lock on a Session, and retires no process: an overdue one is
 refused as stale and left for its next report or write to retire. A Runtime
 asks about 1,000 bindings in a call and ends a residency only on `absent`
