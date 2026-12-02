@@ -73,6 +73,17 @@ so a thread loaded between an interrupt's acceptance and its closing refuses
 the same late inputs. A machine message and a drive report are left where
 they are by an interrupt and are never refused for one.
 
+A recovery is delivered like an input and carries its identity into the load
+of a thread that is not in memory. The thread answers a recovery ID it has
+not seen `Accepted` and the same one again `Duplicate`. Nothing else is
+needed to recover: a turn always goes on from what is stored. A model
+request left open is ended as failed by a lost Runtime, which counts one try
+and is asked again while the budget lasts; a stored wait before a retry is
+waited; an owed error or an interrupted run is only closed; and a run whose
+latest ended request completed in that same run is only closed with `idle`,
+while a reply of an earlier run does not keep the new run from asking the
+model.
+
 A held interrupt closes the turn: an open model request is ended as
 interrupted with the interrupt's identity, otherwise the interrupt is
 committed alone. Its receipt is applied once: the inputs it names as

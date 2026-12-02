@@ -8,11 +8,13 @@ use ring::digest::{SHA256, digest};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
     BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest,
-    DeliveryCallId, InputOrder, RequestIdentity, RuntimeInputId, RuntimeProcessId, SessionId,
-    SessionThreadId, TargetRuntimeId, WorkspaceId,
+    DeliveryCallId, EventId, HandoffId, InputOrder, RecoveryId, RequestIdentity, RuntimeInputId,
+    RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId, WorkspaceId,
 };
 use tetral_runtime_core::machine_table::parse_machine_message;
-use tetral_runtime_core::ports::context_port::{InterruptIdentity, LoadCause, ThreadLoad};
+use tetral_runtime_core::ports::context_port::{
+    InterruptIdentity, LoadCause, RecoverySource, ThreadLoad,
+};
 use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::session::{
     Admission, BindingFence, CleanupAnswer, CleanupReason, CleanupRequest, ConfigAnswer,
@@ -23,7 +25,7 @@ use tetral_runtime_core::thread::inputs::{
     Acceptance, AcceptedInput, InputContent, delivered_messages,
 };
 use tetral_runtime_core::thread::task::{
-    DeliveredInterrupt, InterruptAcceptance, ThreadGone, ThreadHandle,
+    DeliveredInterrupt, InterruptAcceptance, RecoveryAcceptance, ThreadGone, ThreadHandle,
 };
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Instant, StopSignal, Stopped, now, within};
@@ -199,6 +201,7 @@ impl RuntimeCommands {
         &self,
         request: &Request<R>,
         valid: fn(&R) -> bool,
+        cause: fn(&R) -> LoadCause,
         command: C,
     ) -> Result<Result<A, ThreadRefusal>, Status>
     where
@@ -220,7 +223,7 @@ impl RuntimeCommands {
         };
         let load = ThreadLoad {
             scope: thread_scope(&message.scope()),
-            cause: LoadCause::Delivery,
+            cause: cause(message),
         };
         loop {
             let ready = self
@@ -476,6 +479,56 @@ fn interrupt_answer(acceptance: InterruptAcceptance) -> agent_runtime::Interrupt
     }
 }
 
+fn recovery_id(request: &agent_runtime::RecoverThreadRequest) -> RecoveryId {
+    match &request.recovery_ref {
+        Some(recovery) => RecoveryId(recovery.recovery_id.clone()),
+        None => panic!("a checked recovery names the call that delivers it"),
+    }
+}
+
+fn recovery_cause(request: &agent_runtime::RecoverThreadRequest) -> LoadCause {
+    let Some(recovery) = &request.recovery_ref else {
+        panic!("a checked recovery names the call that delivers it");
+    };
+    LoadCause::Recovery {
+        recovery: RecoveryId(recovery.recovery_id.clone()),
+        call: DeliveryCallId(recovery.call_id.clone()),
+        source: if request.handoff_id.is_empty() {
+            RecoverySource::Loss(EventId(request.source_event_id.clone()))
+        } else {
+            RecoverySource::Handoff(HandoffId(request.handoff_id.clone()))
+        },
+    }
+}
+
+fn recovery_answer(acceptance: RecoveryAcceptance) -> agent_runtime::RecoverThreadResponse {
+    use agent_runtime::recover_thread_response::Outcome;
+    agent_runtime::RecoverThreadResponse {
+        outcome: Some(match acceptance {
+            RecoveryAcceptance::Accepted => {
+                Outcome::Accepted(agent_runtime::RecoverThreadAccepted {})
+            }
+            RecoveryAcceptance::Duplicate => {
+                Outcome::Duplicate(agent_runtime::RecoverThreadDuplicate {})
+            }
+        }),
+    }
+}
+
+fn recovery_rejected(
+    reason: agent_runtime::RecoverThreadFailure,
+    retryable: bool,
+) -> agent_runtime::RecoverThreadResponse {
+    agent_runtime::RecoverThreadResponse {
+        outcome: Some(agent_runtime::recover_thread_response::Outcome::Rejected(
+            agent_runtime::RecoverThreadRejected {
+                reason: reason as i32,
+                retryable,
+            },
+        )),
+    }
+}
+
 fn interrupt_rejected(
     reason: agent_runtime::InterruptFailure,
     retryable: bool,
@@ -683,16 +736,30 @@ impl AgentRuntimeService for RuntimeCommands {
         &self,
         request: Request<agent_runtime::RecoverThreadRequest>,
     ) -> Result<Response<agent_runtime::RecoverThreadResponse>, Status> {
-        self.unserved(
-            request,
-            valid_recover_thread,
-            rejected_with!(
-                RecoverThreadResponse,
-                recover_thread_response,
-                RecoverThreadRejected
-            ),
-        )
-        .await
+        use agent_runtime::RecoverThreadFailure as Failure;
+        let answered = self
+            .delivered_to_its_thread(
+                &request,
+                valid_recover_thread,
+                recovery_cause,
+                |message, thread, signal, deadline| {
+                    let recovery = recovery_id(message);
+                    async move { thread.recover(recovery, &signal, deadline).await }
+                },
+            )
+            .await?;
+        Ok(Response::new(match answered {
+            Ok(acceptance) => recovery_answer(acceptance),
+            Err(ThreadRefusal::SelectedRuntimeMismatch) => {
+                recovery_rejected(Failure::SelectedRuntimeMismatch, true)
+            }
+            Err(ThreadRefusal::BindingMismatch) => {
+                recovery_rejected(Failure::BindingMismatch, true)
+            }
+            Err(ThreadRefusal::ContextLoadFailed { retryable }) => {
+                recovery_rejected(Failure::ContextLoadFailed, retryable)
+            }
+        }))
     }
 
     async fn accept_input(
@@ -704,6 +771,7 @@ impl AgentRuntimeService for RuntimeCommands {
             .delivered_to_its_thread(
                 &request,
                 valid_accept_input,
+                |_| LoadCause::Delivery,
                 |message, thread, signal, deadline| {
                     let input = accepted_input(message);
                     async move { thread.accept(input, &signal, deadline).await }
@@ -819,6 +887,7 @@ impl AgentRuntimeService for RuntimeCommands {
             .delivered_to_its_thread(
                 &request,
                 valid_interrupt,
+                |_| LoadCause::Delivery,
                 |message, thread, signal, deadline| {
                     let interrupt = delivered_interrupt(message);
                     async move { thread.interrupt(interrupt, &signal, deadline).await }

@@ -159,6 +159,15 @@ impl Harness {
         })
     }
 
+    pub fn recover_thread(
+        &self,
+        message: agent_runtime::RecoverThreadRequest,
+    ) -> Call<agent_runtime::RecoverThreadResponse> {
+        self.served(message, |commands, request| async move {
+            commands.recover_thread(request).await
+        })
+    }
+
     pub fn accept_non_starting(
         &self,
         message: agent_runtime::AcceptNonStartingInputRequest,

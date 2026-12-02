@@ -1437,13 +1437,6 @@ fn status_of<T>(answer: Answer<T>) -> Option<(tonic::Code, String)> {
     answer.err()
 }
 
-fn recovery_lease() -> Option<agent_runtime::RecoveryRef> {
-    Some(agent_runtime::RecoveryRef {
-        recovery_id: "recovery_1".to_owned(),
-        call_id: "call_1".to_owned(),
-    })
-}
-
 #[test]
 fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answers_unimplemented()
 {
@@ -1451,16 +1444,6 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
         let harness = start(&recorded);
-        let recover = |source: &str, handoff: &str, lease| {
-            harness.served(
-                thread_scoped!(RecoverThreadRequest {
-                    source_event_id: source.to_owned(),
-                    handoff_id: handoff.to_owned(),
-                    recovery_ref: lease,
-                }),
-                |commands, request| async move { commands.recover_thread(request).await },
-            )
-        };
         let mail = |delivery: &str| {
             harness.served(
                 thread_scoped!(AcceptAgentMailRequest {
@@ -1492,13 +1475,6 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
             )
         };
         let answers = vec![
-            status_of(recover("evt_1", "", recovery_lease()).answer().await),
-            status_of(recover("evt_1", "", None).answer().await),
-            status_of(
-                recover("evt_1", "handoff_1", recovery_lease())
-                    .answer()
-                    .await,
-            ),
             status_of(mail("delivery_1").answer().await),
             status_of(mail("").answer().await),
             status_of(notification("{}").answer().await),
@@ -1514,9 +1490,6 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
         assert_eq!(
             answers,
             vec![
-                unimplemented.clone(),
-                invalid.clone(),
-                invalid.clone(),
                 unimplemented.clone(),
                 invalid.clone(),
                 unimplemented.clone(),

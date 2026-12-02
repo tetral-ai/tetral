@@ -2379,3 +2379,236 @@ fn an_interrupt_without_its_place_in_the_mailbox_its_origin_or_the_call_that_del
         harness.root.close().await;
     });
 }
+
+fn recovery_request(
+    recovery: &str,
+    call: &str,
+    source: &str,
+    handoff: &str,
+) -> agent_runtime::RecoverThreadRequest {
+    let scope = input_request(SESSION, THREAD, "", "");
+    agent_runtime::RecoverThreadRequest {
+        workspace_id: scope.workspace_id,
+        session_id: scope.session_id,
+        session_thread_id: scope.session_thread_id,
+        binding_id: scope.binding_id,
+        binding_generation: scope.binding_generation,
+        target_runtime_id: scope.target_runtime_id,
+        source_event_id: source.to_owned(),
+        recovery_ref: Some(agent_runtime::RecoveryRef {
+            recovery_id: recovery.to_owned(),
+            call_id: call.to_owned(),
+        }),
+        runtime_process_id: scope.runtime_process_id,
+        handoff_id: handoff.to_owned(),
+    }
+}
+
+fn recovery_answer(
+    outcome: agent_runtime::recover_thread_response::Outcome,
+) -> Answer<agent_runtime::RecoverThreadResponse> {
+    Ok(agent_runtime::RecoverThreadResponse {
+        outcome: Some(outcome),
+    })
+}
+
+fn recovery_accepted() -> Answer<agent_runtime::RecoverThreadResponse> {
+    recovery_answer(agent_runtime::recover_thread_response::Outcome::Accepted(
+        agent_runtime::RecoverThreadAccepted {},
+    ))
+}
+
+fn recovery_duplicate() -> Answer<agent_runtime::RecoverThreadResponse> {
+    recovery_answer(agent_runtime::recover_thread_response::Outcome::Duplicate(
+        agent_runtime::RecoverThreadDuplicate {},
+    ))
+}
+
+fn ended_request(id: &str, state: &str, run: &str) -> agent_controller::LoadedModelRequest {
+    agent_controller::LoadedModelRequest {
+        model_request_id: id.to_owned(),
+        request_kind: "agent_provider_request".to_owned(),
+        context_through_message_sequence: 1,
+        start_event_id: "evt_start".to_owned(),
+        state: state.to_owned(),
+        run_id: Some(run.to_owned()),
+        ..Default::default()
+    }
+}
+
+fn load_in_a_run(run: &str, status: &str, attempts: i32) -> agent_controller::LoadContextResponse {
+    let mut load = thread_load(THREAD, "main");
+    let thread = load.thread.as_mut().expect("a load names its thread");
+    thread.status = status.to_owned();
+    thread.run_id = Some(run.to_owned());
+    thread.provider_attempts = attempts;
+    load.entries = vec![loaded_entry(
+        1,
+        "user",
+        &[json!({"type": "text", "text": "hello"})],
+    )];
+    load.thread_prompt = Some(stored_prompt(1, announced(1, json!([]), &["comp_laptop"])));
+    load
+}
+
+#[test]
+fn a_recovery_loads_its_thread_under_its_call_and_its_source_and_the_run_goes_on_from_what_is_stored_while_its_redelivery_asks_nothing()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut seen = Vec::new();
+        for (source, handoff) in [("evt_lost", ""), ("", "handoff_1")] {
+            let harness = start_with_every_call(&recorded, registry_settings());
+            let mut turn = Turn::start(harness, StoredThread::after(1).with_prompt_version(1));
+            let recovery = turn
+                .harness
+                .recover_thread(recovery_request("rcv_1", "call_1", source, handoff));
+            let held = turn.harness.agent_controller.next().await;
+            let asked_load = held.request::<agent_controller::LoadContextRequest>();
+            let mut load = load_in_a_run("evt_run", "rescheduling", 1);
+            load.latest_ended_request = Some(ended_request("mreq_run_1_0", "failed", "evt_run"));
+            held.answer(&load);
+            let answered = recovery.answer().await;
+            let mut stream = turn.until_the_model_is_asked().await.open();
+            stream.send(text("evt_text", "hi"));
+            stream.send(finish(11, 7));
+            turn.through("FinishIdle").await;
+            let sent = turn.taken();
+            let again = turn
+                .harness
+                .recover_thread(recovery_request("rcv_1", "call_2", source, handoff))
+                .answer()
+                .await;
+            seen.push((
+                (
+                    asked_load
+                        .recovery_ref
+                        .map(|by| (by.recovery_id, by.call_id)),
+                    asked_load.source_event_id,
+                    asked_load.handoff_id,
+                ),
+                answered,
+                sent,
+                again,
+                turn.settled_calls().await,
+                held_history(&turn).await,
+            ));
+            turn.harness.root.close().await;
+        }
+        let went_on = |source: &str, handoff: &str| {
+            (
+                (
+                    Some(("rcv_1".to_owned(), "call_1".to_owned())),
+                    source.to_owned(),
+                    handoff.to_owned(),
+                ),
+                recovery_accepted(),
+                vec![
+                    request_start("mreq_run_1_1", 1),
+                    json!("token"),
+                    asked("mreq_run_1_1", 0),
+                    json!({"message": {
+                        "write": "mreq_run_1_1:block:evt_text",
+                        "request": "mreq_run_1_1",
+                        "event": "evt_text",
+                        "payload": {
+                            "type": "agent.message",
+                            "content": [{"type": "text", "text": "hi"}],
+                        },
+                        "context": [{"text": "hi"}],
+                    }}),
+                    end("mreq_run_1_1", json!({"finish": "stop", "usage": [11, 7]})),
+                    idle("evt_run", "end_turn"),
+                ],
+                recovery_duplicate(),
+                vec![],
+                Some((vec![], vec![1, 2])),
+            )
+        };
+        assert_eq!(
+            seen,
+            vec![went_on("evt_lost", ""), went_on("", "handoff_1")]
+        );
+    });
+}
+
+#[test]
+fn a_recovered_run_that_holds_its_reply_is_only_closed_and_one_whose_last_reply_is_of_an_earlier_run_asks_the_model()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut seen = Vec::new();
+        for replied_in in ["evt_run", "evt_earlier"] {
+            let harness = start_with_every_call(&recorded, registry_settings());
+            let mut turn = Turn::start(harness, StoredThread::after(1).with_prompt_version(1));
+            let recovery = turn
+                .harness
+                .recover_thread(recovery_request("rcv_1", "call_1", "evt_lost", ""));
+            let held = turn.harness.agent_controller.next().await;
+            let mut load = load_in_a_run("evt_run", "running", 0);
+            load.latest_ended_request =
+                Some(ended_request("mreq_earlier_1_0", "completed", replied_in));
+            held.answer(&load);
+            let answered = recovery.answer().await;
+            let asked_model = loop {
+                let next = either(
+                    turn.harness.gateway.next(),
+                    turn.harness.agent_controller.next(),
+                )
+                .await;
+                match next {
+                    Either::First(request) => break Some(request.request().model_request_id),
+                    Either::Second(held) => {
+                        let method = held.method;
+                        turn.stored.answer(held);
+                        if method == "FinishIdle" {
+                            break None;
+                        }
+                    }
+                }
+            };
+            seen.push((answered, asked_model));
+            turn.harness.root.close().await;
+        }
+        assert_eq!(
+            seen,
+            vec![
+                (recovery_accepted(), None),
+                (recovery_accepted(), Some("mreq_run_1_0".to_owned())),
+            ]
+        );
+    });
+}
+
+#[test]
+fn a_recovery_without_exactly_one_source_or_without_the_call_that_delivers_it_reaches_no_thread() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut harness = start_with_every_call(&recorded, registry_settings());
+        let mut answers = Vec::new();
+        for request in [
+            recovery_request("rcv_1", "call_1", "", ""),
+            recovery_request("rcv_1", "call_1", "evt_lost", "handoff_1"),
+            recovery_request("", "call_1", "evt_lost", ""),
+            recovery_request("rcv_1", "", "evt_lost", ""),
+            agent_runtime::RecoverThreadRequest {
+                recovery_ref: None,
+                ..recovery_request("rcv_1", "call_1", "evt_lost", "")
+            },
+        ] {
+            answers.push(harness.recover_thread(request).answer().await);
+        }
+        let invalid = Err((
+            tonic::Code::InvalidArgument,
+            "invalid internal request".to_owned(),
+        ));
+        assert_eq!(
+            (answers, harness.agent_controller.try_next().is_none()),
+            (vec![invalid; 5], true)
+        );
+        harness.root.close().await;
+    });
+}

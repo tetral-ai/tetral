@@ -19,8 +19,8 @@ The binary `tetral-agent-runtime` of the Rust workspace (`Cargo.toml`,
 servers, registers its incarnation with Agent Controller and reports it; each command
 method answers `FAILED_PRECONDITION` while the Runtime is not ready.
 `ApplyRuntimeConfig`, `CleanupSession`, `AcceptInput`,
-`AcceptNonStartingInput` and `Interrupt` are served; every other command
-method passes the checks of its request and then answers `UNIMPLEMENTED`,
+`AcceptNonStartingInput`, `Interrupt` and `RecoverThread` are served; every
+other command method passes the checks of its request and then answers `UNIMPLEMENTED`,
 until the unit that builds its handler. The files other services read stand beside the workspace: the
 observability table `observability.json`, the Agent Controller method policy
 `agent-controller-method-policy.json`, the shared test vectors under `testdata/` and the

@@ -8,7 +8,7 @@ use tetral_runtime_kernel::{
     Spawner, StopSignal, bounded_queue, either, now, slots,
 };
 
-use crate::ids::{ContextSequence, InputOrder, RescheduleBudget, RuntimeInputId};
+use crate::ids::{ContextSequence, InputOrder, RecoveryId, RescheduleBudget, RuntimeInputId};
 use crate::machine_table::MachineRow;
 use crate::ports::context_port::InterruptIdentity;
 use crate::ports::{ContextPort, ModelPort, TurnPort};
@@ -91,6 +91,12 @@ pub enum InterruptAcceptance {
     Duplicate,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryAcceptance {
+    Accepted,
+    Duplicate,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeliveredInterrupt {
     pub identity: InterruptIdentity,
@@ -111,6 +117,10 @@ pub(super) enum ThreadCommand {
     Interrupt {
         interrupt: DeliveredInterrupt,
         reply: QueueSender<InterruptAcceptance>,
+    },
+    Recover {
+        recovery: RecoveryId,
+        reply: QueueSender<RecoveryAcceptance>,
     },
     LeaveIfIdle {
         idle: Duration,
@@ -170,6 +180,20 @@ impl ThreadHandle {
     ) -> Result<InterruptAcceptance, ThreadGone> {
         self.ask(
             |reply| ThreadCommand::Interrupt { interrupt, reply },
+            signal,
+            deadline,
+        )
+        .await
+    }
+
+    pub async fn recover(
+        &self,
+        recovery: RecoveryId,
+        signal: &StopSignal,
+        deadline: Option<Instant>,
+    ) -> Result<RecoveryAcceptance, ThreadGone> {
+        self.ask(
+            |reply| ThreadCommand::Recover { recovery, reply },
             signal,
             deadline,
         )
@@ -303,6 +327,7 @@ where
         catch_up,
         last_activity: now(),
         interrupt: None,
+        recovered: None,
         activity: Activity::Resting,
     };
     (
@@ -335,6 +360,7 @@ pub(super) struct Resident {
     pub(super) catch_up: Option<CatchUp>,
     last_activity: Instant,
     pub(super) interrupt: Option<DeliveredInterrupt>,
+    recovered: Option<RecoveryId>,
     pub(super) activity: Activity,
 }
 
@@ -461,6 +487,16 @@ impl Resident {
                             InterruptAcceptance::Accepted
                         }
                     }
+                };
+                self.last_activity = now();
+                answer(&reply, acceptance, signal).await;
+            }
+            ThreadCommand::Recover { recovery, reply } => {
+                let acceptance = if self.recovered.as_ref() == Some(&recovery) {
+                    RecoveryAcceptance::Duplicate
+                } else {
+                    self.recovered = Some(recovery);
+                    RecoveryAcceptance::Accepted
                 };
                 self.last_activity = now();
                 answer(&reply, acceptance, signal).await;
