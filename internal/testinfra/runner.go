@@ -403,10 +403,11 @@ func commandsForSelection(plan Plan, selection Selection, root, outputDir string
 	case "security":
 		commands := []commandSpec{
 			{Arguments: []string{"bun", "install", "--frozen-lockfile"}, WorkingDir: "services/gateway"},
+			{Arguments: []string{"bun", "install", "--frozen-lockfile"}, WorkingDir: "integration/fakeprovider"},
 		}
 		if runDependencyAudit(plan, dependencyAuditMode) {
 			commands = append(commands,
-				commandSpec{Arguments: []string{"./scripts/run-bun-audit.sh", "services/gateway"}},
+				commandSpec{Arguments: []string{"./scripts/run-bun-audit.sh", "services/gateway", "integration/fakeprovider"}},
 				commandSpec{Arguments: []string{"cargo", "deny", "--locked", "check"}, WorkingDir: runtimeWorkspace},
 			)
 		}

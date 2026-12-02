@@ -297,7 +297,7 @@ func (m *dependencyManager) recordDependencySetup(name string, elapsed time.Dura
 
 func installBunWorkspaces(ctx context.Context, root string) (string, error) {
 	hash := sha256.New()
-	for _, directory := range []string{"services/gateway"} {
+	for _, directory := range []string{"services/gateway", "integration/fakeprovider"} {
 		//nolint:gosec
 		lockfile, err := os.ReadFile(filepath.Join(root, directory, "bun.lock"))
 		if err != nil {

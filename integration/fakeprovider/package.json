@@ -1,0 +1,19 @@
+{
+  "name": "@tetral/fake-provider",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.3.14",
+  "scripts": {
+    "test": "bun test test/",
+    "typecheck": "tsc --noEmit",
+    "audit": "bun audit"
+  },
+  "dependencies": {
+    "emulate": "0.15.0"
+  },
+  "devDependencies": {
+    "bun-types": "1.3.14",
+    "typescript": "5.9.3"
+  }
+}

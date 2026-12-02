@@ -1,0 +1,263 @@
+import { createEmulator } from "emulate";
+
+import { AskedURLHeader } from "./asked-url.ts";
+
+export type Route = "anthropic-messages" | "openai-responses" | "openai-chat";
+
+export type ReplyEvent =
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "reasoning"; readonly text: string };
+
+export type Answer =
+  | { readonly kind: "reply"; readonly events: readonly ReplyEvent[]; readonly cut?: { readonly kind: "disconnect" | "stall"; readonly after_chunks: number } }
+  | { readonly kind: "error"; readonly status: number; readonly message: string; readonly headers?: Readonly<Record<string, string>> }
+  | { readonly kind: "redirect"; readonly status: number; readonly location: string };
+
+export interface Expectation {
+  readonly id: string;
+  readonly route?: Route;
+  readonly credential?: string;
+  readonly contains?: string;
+  readonly held?: boolean;
+  readonly answer: Answer;
+}
+
+export type Reached = "arrived" | "disconnected" | "finished";
+
+export interface Arrival {
+  readonly expectation: string;
+  readonly sequence: number;
+  readonly url: string;
+  readonly method: string;
+  readonly route: Route | "";
+  readonly credential: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: string;
+  disconnected: boolean;
+  finished: boolean;
+}
+
+export interface State {
+  readonly arrivals: readonly Arrival[];
+  readonly unmet: readonly string[];
+  readonly violations: readonly string[];
+}
+
+export interface FakeProvider {
+  readonly url: string;
+  readonly close: () => Promise<void>;
+}
+
+const StallMs = 3_600_000;
+
+interface Scripted {
+  readonly expectation: Expectation;
+  arrival: Arrival | undefined;
+  release: (() => void) | undefined;
+  released: boolean;
+}
+
+export async function startFakeProvider(options: { readonly port: number; readonly replyPort: number }): Promise<FakeProvider> {
+  const replies = await createEmulator({ service: "ai", port: options.replyPort, seed: { ai: { strict: true, rules: [] } } } as never);
+  const scripted: Scripted[] = [];
+  const arrivals: Arrival[] = [];
+  const violations: string[] = [];
+  let changed: (() => void)[] = [];
+  let replyTurn: Promise<unknown> = Promise.resolve();
+
+  const notify = (): void => {
+    const waiting = changed;
+    changed = [];
+    for (const wake of waiting) wake();
+  };
+  const state = (): State => ({
+    arrivals,
+    unmet: scripted.filter((entry) => entry.arrival === undefined).map((entry) => entry.expectation.id),
+    violations,
+  });
+
+  const reply = (request: Request, body: string, answer: Extract<Answer, { kind: "reply" | "error" }>, signal: AbortSignal): Promise<Response> => {
+    const rule = answer.kind === "error"
+      ? { id: "scripted", error: { status: answer.status, message: answer.message, ...(answer.headers === undefined ? {} : { headers: answer.headers }) } }
+      : {
+        id: "scripted",
+        ...(answer.cut === undefined ? {} : { match: { stream: true }, fault: answer.cut.kind === "stall" ? { kind: "stall", afterChunks: answer.cut.after_chunks, stallMs: StallMs } : { kind: "disconnect", afterChunks: answer.cut.after_chunks } }),
+        reply: answer.events,
+      };
+    const turn = replyTurn.then(async () => {
+      const set = await fetch(replies.url + "/_ai/rules", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ strict: true, rules: [rule] }) });
+      if (!set.ok) throw new Error(`the reply rule was refused: ${set.status} ${await set.text()}`);
+      const asked = new URL(request.url);
+      const headers = new Headers(request.headers);
+      for (const name of [AskedURLHeader, "host", "connection", "content-length", "transfer-encoding", "accept-encoding"]) headers.delete(name);
+      return fetch(replies.url + asked.pathname + asked.search, { method: request.method, headers, body, signal });
+    });
+    replyTurn = turn.catch(() => undefined);
+    return turn;
+  };
+
+  const provider = async (request: Request): Promise<Response> => {
+    const body = await request.text();
+    const asked = new URL(request.url);
+    const route = routeOf(asked.pathname);
+    const credential = credentialOf(request.headers);
+    const entry = scripted.find((candidate) => candidate.arrival === undefined && matches(candidate.expectation, route, credential, body));
+    const arrival: Arrival = {
+      expectation: entry?.expectation.id ?? "",
+      sequence: arrivals.length + 1,
+      url: request.headers.get(AskedURLHeader) ?? "",
+      method: request.method,
+      route,
+      credential,
+      headers: Object.fromEntries(request.headers),
+      body,
+      disconnected: false,
+      finished: false,
+    };
+    arrivals.push(arrival);
+    if (entry === undefined) {
+      violations.push(`request ${arrival.sequence} (${request.method} ${arrival.url}) arrived with no expectation left that it matches`);
+      arrival.finished = true;
+      notify();
+      return Response.json({ error: "the fake provider holds no expectation for this request" }, { status: 599 });
+    }
+    entry.arrival = arrival;
+    const upstream = new AbortController();
+    request.signal.addEventListener("abort", () => {
+      if (arrival.finished) return;
+      arrival.disconnected = true;
+      upstream.abort();
+      entry.release?.();
+      notify();
+    }, { once: true });
+    notify();
+    if (entry.expectation.held === true && !entry.released) {
+      await new Promise<void>((resolve) => { entry.release = resolve; });
+    }
+    const finish = (): void => { arrival.finished = true; notify(); };
+    if (arrival.disconnected) return new Response(null, { status: 499 });
+    const answer = entry.expectation.answer;
+    if (answer.kind === "redirect") {
+      finish();
+      return new Response(null, { status: answer.status, headers: { location: answer.location } });
+    }
+    let answered: Response;
+    try {
+      answered = await reply(request, body, answer, upstream.signal);
+    } catch (error) {
+      if (arrival.disconnected) return new Response(null, { status: 499 });
+      violations.push(`the reply to request ${arrival.sequence} could not be made: ${String(error)}`);
+      finish();
+      return Response.json({ error: "the fake provider could not make this reply" }, { status: 599 });
+    }
+    if (answer.kind === "reply" && !answered.ok) {
+      violations.push(`the scripted reply to request ${arrival.sequence} was refused with ${answered.status}: ${await answered.text()}`);
+      finish();
+      return Response.json({ error: "the fake provider could not make this reply" }, { status: 599 });
+    }
+    if (answered.body === null) {
+      finish();
+      return new Response(null, { status: answered.status, headers: answered.headers });
+    }
+    const reader = answered.body.getReader();
+    return new Response(new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        try {
+          const part = await reader.read();
+          if (part.done) {
+            finish();
+            controller.close();
+          } else controller.enqueue(part.value);
+        } catch (error) {
+          if (!arrival.disconnected) finish();
+          controller.error(error);
+        }
+      },
+      cancel(reason) {
+        if (!arrival.finished && !arrival.disconnected) { arrival.disconnected = true; notify(); }
+        upstream.abort();
+        return reader.cancel(reason);
+      },
+    }), { status: answered.status, headers: answered.headers });
+  };
+
+  const control = async (request: Request, path: string[]): Promise<Response> => {
+    if (request.method === "GET" && path.length === 1 && path[0] === "state") return Response.json(state());
+    if (request.method === "POST" && path.length === 1 && path[0] === "expectations") {
+      const expectation = await request.json() as Expectation;
+      if (typeof expectation.id !== "string" || expectation.id === "" || scripted.some((entry) => entry.expectation.id === expectation.id)) {
+        return Response.json({ error: "an expectation needs an ID no other expectation has" }, { status: 400 });
+      }
+      scripted.push({ expectation, arrival: undefined, release: undefined, released: false });
+      return Response.json({});
+    }
+    const entry = scripted.find((candidate) => candidate.expectation.id === path[1]);
+    if (path[0] !== "expectations" || path.length !== 3 || entry === undefined) return Response.json({ error: "no such control route" }, { status: 404 });
+    if (request.method === "POST" && path[2] === "release") {
+      entry.released = true;
+      entry.release?.();
+      return Response.json({});
+    }
+    if (request.method === "GET" && path[2] === "arrival") {
+      const query = new URL(request.url).searchParams;
+      const reached = query.get("reached") as Reached;
+      const deadline = Date.now() + Number(query.get("within_ms") ?? "0");
+      for (;;) {
+        if (violations.length > 0) return Response.json({ error: violations[0] }, { status: 409 });
+        const arrival = entry.arrival;
+        if (arrival !== undefined && (reached === "arrived" || (reached === "disconnected" && arrival.disconnected) || (reached === "finished" && arrival.finished))) {
+          return Response.json(arrival);
+        }
+        const left = deadline - Date.now();
+        if (left <= 0) return Response.json({ error: `the request of expectation ${entry.expectation.id} has not ${reached}`, arrival: arrival ?? null }, { status: 408 });
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, left);
+          changed.push(() => { clearTimeout(timer); resolve(); });
+        });
+      }
+    }
+    return Response.json({ error: "no such control route" }, { status: 404 });
+  };
+
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: options.port,
+    idleTimeout: 0,
+    async fetch(request) {
+      const path = new URL(request.url).pathname.split("/").filter((part) => part !== "");
+      if (path[0] === "_control") return control(request, path.slice(1));
+      return provider(request);
+    },
+    error(error) {
+      violations.push(`the fake provider failed: ${String(error)}`);
+      return Response.json({ error: "the fake provider failed" }, { status: 599 });
+    },
+  });
+  return {
+    url: `http://127.0.0.1:${server.port}`,
+    close: async () => {
+      await server.stop(true);
+      await replies.close();
+    },
+  };
+}
+
+function routeOf(pathname: string): Route | "" {
+  if (pathname.endsWith("/chat/completions")) return "openai-chat";
+  if (pathname.endsWith("/responses")) return "openai-responses";
+  if (pathname.endsWith("/messages")) return "anthropic-messages";
+  return "";
+}
+
+function credentialOf(headers: Headers): string {
+  const key = headers.get("x-api-key");
+  if (key !== null) return key;
+  const authorization = headers.get("authorization") ?? "";
+  return authorization.toLowerCase().startsWith("bearer ") ? authorization.slice(7) : authorization;
+}
+
+function matches(expectation: Expectation, route: Route | "", credential: string, body: string): boolean {
+  return (expectation.route === undefined || expectation.route === route) &&
+    (expectation.credential === undefined || expectation.credential === credential) &&
+    (expectation.contains === undefined || body.includes(expectation.contains));
+}

@@ -1,0 +1,116 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+
+import { scriptedProvider } from "./support.ts";
+import type { Scripted } from "./support.ts";
+
+let fake: Scripted;
+beforeEach(async () => { fake = await scriptedProvider(); });
+afterEach(async () => { await fake.close(); });
+
+const messages = (text: string): RequestInit => ({
+  method: "POST",
+  headers: { "content-type": "application/json", "x-api-key": "key-of-the-messages-route" },
+  body: JSON.stringify({ model: "claude-opus-5-5", max_tokens: 64, stream: true, messages: [{ role: "user", content: [{ type: "text", text }] }] }),
+});
+
+test("a request that no expectation matches is answered as a failure, recorded, and fails every later wait at once", async () => {
+  await fake.expect({ id: "other", contains: "something else", answer: { kind: "reply", events: [{ type: "text", text: "never sent" }] } });
+  const answer = await fetch(`${fake.url}/v1/messages`, messages("nobody scripted this"));
+  expect(answer.status).toBe(599);
+  await answer.text();
+  const started = Date.now();
+  expect((await fake.reached("other", "arrived", 5_000)).status).toBe(409);
+  expect(Date.now() - started).toBeLessThan(1_000);
+  const state = await fake.state();
+  expect(state.violations).toEqual(["request 1 (POST ) arrived with no expectation left that it matches"]);
+  expect(state.unmet).toEqual(["other"]);
+});
+
+test("an expectation is met only by a request on its route and under its credential", async () => {
+  await fake.expect({ id: "another route", route: "openai-chat", answer: { kind: "reply", events: [{ type: "text", text: "for the chat route" }] } });
+  await fake.expect({ id: "another credential", route: "anthropic-messages", credential: "another key", answer: { kind: "reply", events: [{ type: "text", text: "for another key" }] } });
+  await fake.expect({ id: "this request", route: "anthropic-messages", credential: "key-of-the-messages-route", answer: { kind: "reply", events: [{ type: "text", text: "matched" }] } });
+  expect(await (await fetch(`${fake.url}/v1/messages`, messages("which expectation"))).text()).toContain("matched");
+  const state = await fake.state();
+  expect([state.arrivals.map((arrival) => [arrival.expectation, arrival.route, arrival.credential]), state.unmet, state.violations]).toEqual([
+    [["this request", "anthropic-messages", "key-of-the-messages-route"]], ["another route", "another credential"], [],
+  ]);
+});
+
+test("a wait for a request that never arrives ends at its limit as a failure", async () => {
+  await fake.expect({ id: "awaited", answer: { kind: "reply", events: [{ type: "text", text: "never sent" }] } });
+  const started = Date.now();
+  expect((await fake.reached("awaited", "arrived", 200)).status).toBe(408);
+  expect(Date.now() - started).toBeGreaterThanOrEqual(190);
+});
+
+test("two held requests are answered apart, each when the test releases it, and an expectation is met once", async () => {
+  await fake.expect({ id: "first", contains: "question one", held: true, answer: { kind: "reply", events: [{ type: "text", text: "answer one" }] } });
+  await fake.expect({ id: "second", contains: "question two", held: true, answer: { kind: "reply", events: [{ type: "text", text: "answer two" }] } });
+  const one = fetch(`${fake.url}/v1/messages`, messages("question one")).then((answer) => answer.text());
+  const two = fetch(`${fake.url}/v1/messages`, messages("question two")).then((answer) => answer.text());
+  expect((await fake.reached("first", "arrived", 5_000)).arrival?.credential).toBe("key-of-the-messages-route");
+  expect((await fake.reached("second", "arrived", 5_000)).status).toBe(200);
+  await fake.release("second");
+  expect(await two).toContain("answer ");
+  expect((await fake.reached("second", "finished", 5_000)).status).toBe(200);
+  expect((await fake.reached("first", "finished", 200)).status).toBe(408);
+  await fake.release("first");
+  const first = await one;
+  expect(first).toContain("one");
+  expect(first).not.toContain("two");
+  const again = await fetch(`${fake.url}/v1/messages`, messages("question one"));
+  expect(again.status).toBe(599);
+  await again.text();
+});
+
+test("a caller that goes away while its request is held is seen as gone and is never answered", async () => {
+  await fake.expect({ id: "held", held: true, answer: { kind: "reply", events: [{ type: "text", text: "never sent" }] } });
+  const caller = new AbortController();
+  const asked = fetch(`${fake.url}/v1/messages`, { ...messages("hold this"), signal: caller.signal }).catch((error: unknown) => String(error));
+  expect((await fake.reached("held", "arrived", 5_000)).arrival?.disconnected).toBe(false);
+  caller.abort();
+  expect(await asked).toContain("abort");
+  const gone = await fake.reached("held", "disconnected", 5_000);
+  expect([gone.status, gone.arrival?.finished]).toEqual([200, false]);
+});
+
+test("a reply stalled after its first part keeps its caller waiting, lets another request be answered, and sees the caller go away", async () => {
+  await fake.expect({ id: "stalled", contains: "stall this", answer: { kind: "reply", events: [{ type: "text", text: "one two three four" }], cut: { kind: "stall", after_chunks: 1 } } });
+  await fake.expect({ id: "whole", contains: "answer this", answer: { kind: "reply", events: [{ type: "text", text: "a whole answer" }] } });
+  const caller = new AbortController();
+  const stalled = await fetch(`${fake.url}/v1/messages`, { ...messages("stall this"), signal: caller.signal });
+  const reader = stalled.body!.getReader();
+  let received = "";
+  while (!received.includes("text_delta")) received += new TextDecoder().decode((await reader.read()).value);
+  expect(received).not.toContain("message_stop");
+  const whole = await (await fetch(`${fake.url}/v1/messages`, messages("answer this"))).text();
+  expect(whole).toContain("message_stop");
+  expect((await fake.reached("stalled", "finished", 200)).status).toBe(408);
+  caller.abort();
+  expect((await fake.reached("stalled", "disconnected", 5_000)).status).toBe(200);
+});
+
+test("a reply cut by a disconnect ends without the frame that closes the message", async () => {
+  await fake.expect({ id: "cut", answer: { kind: "reply", events: [{ type: "text", text: "one two three four" }], cut: { kind: "disconnect", after_chunks: 1 } } });
+  const answer = await fetch(`${fake.url}/v1/messages`, messages("cut this"));
+  const text = await answer.text().catch((error: unknown) => `failed: ${String(error)}`);
+  expect(text).not.toContain("message_stop");
+  const cut = await fake.reached("cut", "finished", 5_000);
+  expect([cut.status, cut.arrival?.disconnected]).toEqual([200, false]);
+});
+
+test("a scripted failure is answered with its status and headers in the envelope of the route it arrived on", async () => {
+  const routes = [
+    ["anthropic-messages", "/v1/messages", { type: "error", error: { type: "rate_limit_error", message: "slow down" }, request_id: "req_1" }],
+    ["openai-responses", "/v1/responses", { error: { message: "slow down", type: "rate_limit_error", param: null, code: null } }],
+    ["openai-chat", "/chat/completions", { error: { message: "slow down", type: "rate_limit_error", param: null, code: null } }],
+  ] as const;
+  const seen: unknown[] = [];
+  for (const [route, path] of routes) {
+    await fake.expect({ id: route, route, answer: { kind: "error", status: 429, message: "slow down", headers: { "retry-after": "7" } } });
+    const answer = await fetch(`${fake.url}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer key" }, body: JSON.stringify({ model: "m", stream: true, max_tokens: 8, messages: [{ role: "user", content: "hi" }], input: "hi" }) });
+    seen.push([route, answer.status, answer.headers.get("retry-after"), await answer.json()]);
+  }
+  expect(seen).toEqual(routes.map(([route, , envelope]) => [route, 429, "7", envelope]));
+});

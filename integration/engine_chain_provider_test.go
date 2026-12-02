@@ -1,0 +1,248 @@
+package integration
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	providerPortOffset      = 46
+	providerReplyPortOffset = 47
+)
+
+type providerReplyEvent struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type providerCut struct {
+	Kind        string `json:"kind"`
+	AfterChunks int    `json:"after_chunks"`
+}
+
+type providerAnswer struct {
+	Kind     string               `json:"kind"`
+	Events   []providerReplyEvent `json:"events,omitempty"`
+	Cut      *providerCut         `json:"cut,omitempty"`
+	Status   int                  `json:"status,omitempty"`
+	Message  string               `json:"message,omitempty"`
+	Headers  map[string]string    `json:"headers,omitempty"`
+	Location string               `json:"location,omitempty"`
+}
+
+type providerExpectation struct {
+	ID         string         `json:"id"`
+	Route      string         `json:"route,omitempty"`
+	Credential string         `json:"credential,omitempty"`
+	Contains   string         `json:"contains,omitempty"`
+	Held       bool           `json:"held,omitempty"`
+	Answer     providerAnswer `json:"answer"`
+}
+
+type providerArrival struct {
+	Expectation  string            `json:"expectation"`
+	Sequence     int               `json:"sequence"`
+	URL          string            `json:"url"`
+	Method       string            `json:"method"`
+	Route        string            `json:"route"`
+	Credential   string            `json:"credential"`
+	Headers      map[string]string `json:"headers"`
+	Body         string            `json:"body"`
+	Disconnected bool              `json:"disconnected"`
+	Finished     bool              `json:"finished"`
+}
+
+type providerState struct {
+	Arrivals   []providerArrival `json:"arrivals"`
+	Unmet      []string          `json:"unmet"`
+	Violations []string          `json:"violations"`
+}
+
+type fakeProvider struct {
+	c   *engineChain
+	url string
+}
+
+func textReply(text string) providerAnswer {
+	return providerAnswer{Kind: "reply", Events: []providerReplyEvent{{Type: "text", Text: text}}}
+}
+
+func (c *engineChain) withFakeProvider() *fakeProvider {
+	c.t.Helper()
+	bun, err := exec.LookPath("bun")
+	if err != nil {
+		c.t.Fatalf("the fake provider needs bun: %v", err)
+	}
+	source, err := filepath.Abs("fakeprovider")
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(source, "node_modules", "emulate")); err != nil {
+		c.t.Fatalf("the fake provider's packages are not installed (bun install --frozen-lockfile in integration/fakeprovider): %v", err)
+	}
+	private := filepath.Join(c.t.TempDir(), "bin")
+	if err := os.Mkdir(private, 0o700); err != nil {
+		c.t.Fatal(err)
+	}
+	for _, program := range []string{"tetral-server", "tetral-entry", "tetral-agent-controller", "tetral-agent-runtime"} {
+		if err := os.Link(filepath.Join(c.bin, program), filepath.Join(private, program)); err != nil {
+			data, readErr := os.ReadFile(filepath.Join(c.bin, program)) //nolint:gosec
+			if readErr != nil {
+				c.t.Fatal(readErr)
+			}
+			if err := os.WriteFile(filepath.Join(private, program), data, 0o700); err != nil { //nolint:gosec
+				c.t.Fatal(err)
+			}
+		}
+	}
+	build := exec.Command(bun, filepath.Join(source, "gateway", "build.ts"), filepath.Join(private, "gateway.js")) //nolint:gosec
+	if output, err := build.CombinedOutput(); err != nil {
+		c.t.Fatalf("the Gateway test bundle: %v\n%s", err, output)
+	}
+	address := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+providerPortOffset))
+	if err := os.WriteFile(filepath.Join(private, "provider-address"), []byte(address+"\n"), 0o600); err != nil {
+		c.t.Fatal(err)
+	}
+	cmd := exec.Command(bun, filepath.Join(source, "src", "command.ts"), strconv.Itoa(c.portBase+providerPortOffset), strconv.Itoa(c.portBase+providerReplyPortOffset)) //nolint:gosec
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		c.t.Fatal(err)
+	}
+	ready := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(stdout).ReadString('\n')
+		ready <- strings.TrimSpace(line)
+		_, _ = io.Copy(io.Discard, stdout)
+	}()
+	p := &fakeProvider{c: c, url: address}
+	c.t.Cleanup(func() {
+		state, stateErr := p.state()
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		done := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			_ = cmd.Process.Kill()
+			<-done
+		}
+		if stateErr != nil {
+			c.t.Errorf("the fake provider's state: %v\n%s", stateErr, stderr.String())
+			return
+		}
+		if len(state.Violations) != 0 || len(state.Unmet) != 0 {
+			c.t.Errorf("the fake provider ended with violations %v and expectations no request met %v", state.Violations, state.Unmet)
+		}
+	})
+	select {
+	case line := <-ready:
+		if line != "ready "+address {
+			c.t.Fatalf("the fake provider printed %q; want its ready line for %s\n%s", line, address, stderr.String())
+		}
+	case <-time.After(30 * time.Second):
+		c.t.Fatalf("the fake provider is not ready within 30s\n%s", stderr.String())
+	}
+	c.bin = private
+	return p
+}
+
+func (p *fakeProvider) control(method, path string, body, into any) (int, string) {
+	p.c.t.Helper()
+	var reader io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			p.c.t.Fatal(err)
+		}
+		reader = bytes.NewReader(data)
+	}
+	request, err := http.NewRequest(method, p.url+"/_control"+path, reader)
+	if err != nil {
+		p.c.t.Fatal(err)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		p.c.t.Fatalf("the fake provider's control route %s: %v", path, err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	data, err := io.ReadAll(response.Body)
+	if err != nil {
+		p.c.t.Fatal(err)
+	}
+	if response.StatusCode == http.StatusOK && into != nil {
+		if err := json.Unmarshal(data, into); err != nil {
+			p.c.t.Fatalf("the fake provider's answer on %s: %v: %s", path, err, data)
+		}
+	}
+	return response.StatusCode, string(data)
+}
+
+func (p *fakeProvider) state() (providerState, error) {
+	response, err := http.Get(p.url + "/_control/state")
+	if err != nil {
+		return providerState{}, err
+	}
+	defer func() { _ = response.Body.Close() }()
+	var state providerState
+	return state, json.NewDecoder(response.Body).Decode(&state)
+}
+
+func (p *fakeProvider) expect(expectation providerExpectation) {
+	p.c.t.Helper()
+	if status, body := p.control(http.MethodPost, "/expectations", expectation, nil); status != http.StatusOK {
+		p.c.t.Fatalf("the fake provider refused expectation %s: %d %s", expectation.ID, status, body)
+	}
+}
+
+func (p *fakeProvider) release(id string) {
+	p.c.t.Helper()
+	if status, body := p.control(http.MethodPost, "/expectations/"+id+"/release", nil, nil); status != http.StatusOK {
+		p.c.t.Fatalf("the fake provider refused the release of %s: %d %s", id, status, body)
+	}
+}
+
+func (p *fakeProvider) reached(id, reached string, within time.Duration) providerArrival {
+	p.c.t.Helper()
+	var arrival providerArrival
+	query := url.Values{"reached": {reached}, "within_ms": {strconv.FormatInt(within.Milliseconds(), 10)}}
+	if status, body := p.control(http.MethodGet, "/expectations/"+id+"/arrival?"+query.Encode(), nil, &arrival); status != http.StatusOK {
+		p.c.t.Fatalf("the request of expectation %s has not %s within %s: %d %s", id, reached, within, status, body)
+	}
+	return arrival
+}
+
+func (p *fakeProvider) arrivals() []providerArrival {
+	p.c.t.Helper()
+	state, err := p.state()
+	if err != nil {
+		p.c.t.Fatal(err)
+	}
+	return state.Arrivals
+}
+
+func (c *engineChain) addProviderKey(provider, keyID, secret string) {
+	c.t.Helper()
+	output := c.runWith(strings.NewReader(secret+"\n"), "provider-key", "add", provider, "--key-id", keyID)
+	if strings.TrimSpace(output) != fmt.Sprintf("provider key %s stored", keyID) {
+		c.t.Fatalf("provider-key add printed %q", strings.ReplaceAll(output, secret, "<secret>"))
+	}
+}

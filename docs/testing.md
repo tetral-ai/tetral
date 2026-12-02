@@ -334,7 +334,8 @@ its standard output.
 A Go test that starts `tetral-server` or one of its programs declares
 `engine-programs`. After the Runtime's build above, the runner runs
 `make engine-programs BIN=<a directory of its own>`, which builds every Go
-program of `make build` and the two Bun bundles. It then copies the Runtime's
+program of `make build` and the Gateway's bundle, and installs the fake
+provider's packages. It then copies the Runtime's
 program into that directory beside them, gives the tests the directory in
 `TETRAL_TEST_ENGINE_BIN`, and removes the directory when the run ends. Run by
 hand, the same tests take the `bin` directory that `make build` fills. With
@@ -732,7 +733,8 @@ run them when a `package.json`, a `bun.lock`, the Runtime's `Cargo.lock`, a
 changes. The main-branch workflow does not repeat
 the same remote query after merge; Scheduled Verification's daily Dependency
 Advisories job catches advisories published after the dependency graph was
-accepted. The Bun audit covers the Gateway workspace; the script prints every
+accepted. The Bun audit covers the Gateway workspace and the fake provider's
+package (`integration/fakeprovider`); the script prints every
 named package's findings before it fails, so one package's advisories cannot
 hide another's. Secret, redaction, import, and boundary checks remain part of normal
 repository evidence at every layer, including the dependency setup they

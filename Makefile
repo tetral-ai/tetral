@@ -17,6 +17,7 @@ engine-programs:
 	@for program in $(GO_PROGRAMS); do go build -o $(BIN)/$${program%%:*} $${program#*:} || exit 1; done
 	cd services/gateway && bun install --frozen-lockfile && \
 		bun build packages/gateway/src/command.ts --target bun --outfile $(abspath $(BIN))/gateway.js
+	cd integration/fakeprovider && bun install --frozen-lockfile
 
 TEST_RUNNER := .test-results/bin/tetral-test
 

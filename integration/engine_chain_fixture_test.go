@@ -108,9 +108,14 @@ func (c *engineChain) command(ctx context.Context, stdin io.Reader, env []string
 
 func (c *engineChain) run(args ...string) string {
 	c.t.Helper()
+	return c.runWith(nil, args...)
+}
+
+func (c *engineChain) runWith(stdin io.Reader, args ...string) string {
+	c.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	output, err := c.command(ctx, nil, []string{"TETRAL_DATABASE_URL=" + c.databaseURL}, args...)
+	output, err := c.command(ctx, stdin, []string{"TETRAL_DATABASE_URL=" + c.databaseURL}, args...)
 	if err != nil {
 		c.t.Fatalf("tetral-server %s: %v\n%s%s", strings.Join(args, " "), err, output, c.namedLogTails(output))
 	}

@@ -181,6 +181,7 @@ func TestSecuritySelectionAppliesDependencyAuditPolicy(t *testing.T) {
 		{name: "changed unrelated", mode: DependencyAuditChanged, paths: []string{"services/bridge/runtime_delivery.go"}},
 		{name: "changed package manifest", mode: DependencyAuditChanged, paths: []string{"services/gateway/package.json"}, wantAudit: true},
 		{name: "changed lockfile", mode: DependencyAuditChanged, paths: []string{"services/gateway/bun.lock"}, wantAudit: true},
+		{name: "changed fake provider lockfile", mode: DependencyAuditChanged, paths: []string{"integration/fakeprovider/bun.lock"}, wantAudit: true},
 		{name: "changed audit runner", mode: DependencyAuditChanged, paths: []string{"scripts/run-bun-audit.sh"}, wantAudit: true},
 		{name: "changed audit plumbing", mode: DependencyAuditChanged, paths: []string{"internal/testinfra/runner.go"}, wantAudit: true},
 		{name: "always", mode: DependencyAuditAlways, wantAudit: true},
@@ -196,6 +197,7 @@ func TestSecuritySelectionAppliesDependencyAuditPolicy(t *testing.T) {
 			var audits [][]string
 			staticChecks := 0
 			gatewayInstalls := 0
+			fakeProviderInstalls := 0
 			for _, command := range commands {
 				if len(command.Arguments) > 0 && command.Arguments[0] == "./scripts/run-bun-audit.sh" {
 					audits = append(audits, command.Arguments[1:])
@@ -203,19 +205,25 @@ func TestSecuritySelectionAppliesDependencyAuditPolicy(t *testing.T) {
 				if slices.Equal(command.Arguments, []string{"bun", "install", "--frozen-lockfile"}) && command.WorkingDir == "services/gateway" {
 					gatewayInstalls++
 				}
+				if slices.Equal(command.Arguments, []string{"bun", "install", "--frozen-lockfile"}) && command.WorkingDir == "integration/fakeprovider" {
+					fakeProviderInstalls++
+				}
 				if slices.Equal(command.Arguments[:min(3, len(command.Arguments))], []string{"go", "test", "./integration/static"}) {
 					staticChecks++
 				}
 			}
 			var wantAudits [][]string
 			if test.wantAudit {
-				wantAudits = [][]string{{"services/gateway"}}
+				wantAudits = [][]string{{"services/gateway", "integration/fakeprovider"}}
 			}
 			if !slices.EqualFunc(audits, wantAudits, slices.Equal[[]string]) {
 				t.Fatalf("online audits = %v; want %v", audits, wantAudits)
 			}
 			if gatewayInstalls != 1 {
 				t.Fatalf("Gateway installs = %d; want 1 for deterministic boundary checks", gatewayInstalls)
+			}
+			if fakeProviderInstalls != 1 {
+				t.Fatalf("fake provider installs = %d; want 1 before its audit", fakeProviderInstalls)
 			}
 			if staticChecks != 1 {
 				t.Fatalf("static security checks = %d; want 1", staticChecks)

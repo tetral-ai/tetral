@@ -9,6 +9,7 @@ rows. A path of the product is proven by one such test.
 | --- | --- |
 | `engine_chain_*_test.go` | the whole-system fixture and its tests (this README) |
 | `static/` | rules of the repository checked without running it: which package may hold what, the census of `runtimeapi`'s calls, the table of unproven delivery paths against the Runtime's handlers |
+| `fakeprovider/` | the model provider of these tests and the Gateway's test bundle that reaches it ([its README](fakeprovider/README.md)) |
 | `enginetest/` | test clients of the public API and of the machine protocol, which check every answer against the API file ([its README](enginetest/README.md)) |
 | `transporttest/`, `transport_probe_*`, `protected_*` | connections under faults and with TLS to PostgreSQL and the object store ([its README](transporttest/README.md)) |
 | `public_process_fixture_test.go` | the public entry started alone |
@@ -36,7 +37,8 @@ export TETRAL_TEST_ENGINE_BIN="$PWD/bin"
 ```
 
 `make build` puts `tetral-server`, `tetral-entry`, `tetral-agent-controller`,
-`tetral-auth-policy`, `tetral-agent-runtime` and `gateway.js` there. After a change, build again: a test runs what is in
+`tetral-auth-policy`, `tetral-agent-runtime` and `gateway.js` there, and installs
+the fake provider's packages. After a change, build again: a test runs what is in
 that folder, not the source.
 
 **3. The tests.**
@@ -90,7 +92,21 @@ yourself.
 | `TestEngineChainAQuietRoutesInternalFailureIsRecordedAndCountedAndItsSuccessLeavesNoRecord` | `engine_chain_operator_signal_test.go` | a machine's heartbeat that fails inside answers 500 and leaves one operator's record and one count; one that succeeds leaves no record |
 | `TestEachSessionsMachineTableCarriesItsOwnComputersFacts` | `engine_chain_vectors_test.go` | each Session's machine table and machine messages hold its own computers' facts; pins `machine-table/two-sessions-one-device.json` for the Runtime's tests |
 | `TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAroundItArriveInOrder` | `engine_chain_queued_input_vectors_test.go` | *(Runtime played)* a message whose command is exactly one delivery is sent, one byte more ends undelivered with no error, its row read as ended at the moment the next message's command arrives, and the messages around it arrive in order; pins the three `queued-input` vectors for the Runtime's tests |
+| `TestAMessageIsAnsweredByTheModelThroughTheFourProcessesAndTheSessionRestsIdle` | `engine_chain_conversation_test.go` | a message is answered by one model request under the platform key, its reply is the agent's message, and the Session ends idle |
 | `TestEngineChainOneGatewayProcessServesItsTwoPartsAndStopsClean` | `engine_chain_gateway_test.go` | one gateway process serves each part at its own address to a Runtime's token only, gives one metrics text, and stops at once while a caller still holds its channels |
+
+## A test that talks to a model
+
+A test that needs a model's reply calls `newConversation(t)`. It starts the
+[fake provider](fakeprovider/README.md) on two ports of the test's block and
+gives the launcher a bin directory of the test's own: the real
+`tetral-server`, `tetral-entry`, `tetral-agent-controller` and
+`tetral-agent-runtime`, and a `gateway.js` built for the test from the
+production entry, whose provider requests go to the fake provider. The test
+says what each request is answered (`provider.expect(…)`), waits for a
+request (`provider.reached(id, "arrived" | "finished" | "disconnected", limit)`)
+and lets a held one go on (`provider.release(id)`). A request no expectation
+matches, or an expectation no request met, fails the test.
 
 The paths no test drives yet, and the check that would prove each, are listed
 in [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).
