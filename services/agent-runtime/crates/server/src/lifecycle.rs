@@ -73,15 +73,19 @@ impl<P: ProcessPort> Lifecycle<P> {
         })
     }
 
-    pub async fn report(&self, registration: &Registration) -> Result<(), LifecycleFailure> {
+    pub async fn report(
+        &self,
+        registration: &Registration,
+        phase: ProcessPhase,
+    ) -> Result<(), LifecycleFailure> {
         let report = ProcessReport {
             process: registration.process.clone(),
             receipt: registration.receipt.clone(),
-            phase: ProcessPhase::Accepting,
+            phase,
         };
         match self.process_port.report(&self.root, report).await {
-            Ok(ProcessPhase::Accepting) => Ok(()),
-            Ok(ProcessPhase::Draining) => Err(LifecycleFailure::Report(
+            Ok(reported) if reported == phase => Ok(()),
+            Ok(ProcessPhase::Accepting | ProcessPhase::Draining) => Err(LifecycleFailure::Report(
                 RuntimeFailure::MalformedAgentControllerAnswer,
             )),
             Err(RuntimeFailure::AgentControllerCall(GrpcCode::FailedPrecondition)) => {
@@ -89,6 +93,20 @@ impl<P: ProcessPort> Lifecycle<P> {
             }
             Err(failure) => Err(LifecycleFailure::Report(failure)),
         }
+    }
+
+    pub async fn report_draining(
+        &self,
+        registration: &Registration,
+    ) -> Result<(), LifecycleFailure> {
+        self.report(registration, ProcessPhase::Draining).await?;
+        tracing::info!(
+            component = LIFECYCLE_COMPONENT,
+            runtime.process.id = self.process.0.as_str(),
+            runtime.process.phase = "draining",
+            "runtime_process_draining"
+        );
+        Ok(())
     }
 
     pub fn record_accepting(&self) {
@@ -104,6 +122,7 @@ impl<P: ProcessPort> Lifecycle<P> {
         &self,
         registration: &Registration,
         state: &RuntimeStateOwner,
+        phase: ProcessPhase,
     ) -> Result<(), LifecycleFailure> {
         let signal = self.root.signal();
         let mut fresh_until = now() + self.freshness;
@@ -118,12 +137,14 @@ impl<P: ProcessPort> Lifecycle<P> {
             }
             next += self.report_interval;
             let reported = self
-                .while_fresh(state, fresh_until, self.report(registration))
+                .while_fresh(state, fresh_until, self.report(registration, phase))
                 .await;
             match reported {
                 Ok(()) => {
                     fresh_until = now() + self.freshness;
-                    state.set(Readiness::Ready);
+                    if phase == ProcessPhase::Accepting {
+                        state.set(Readiness::Ready);
+                    }
                     if failed > 0 {
                         self.record_recovered(failed);
                         failed = 0;

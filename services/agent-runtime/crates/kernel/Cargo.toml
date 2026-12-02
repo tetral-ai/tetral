@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 tetral-observability = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["rt", "rt-multi-thread", "time", "sync", "macros"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "time", "sync", "macros", "signal"] }
 tokio-util = { workspace = true }
 
 [dev-dependencies]

@@ -122,6 +122,7 @@ pub(super) enum ThreadCommand {
         recovery: RecoveryId,
         reply: QueueSender<RecoveryAcceptance>,
     },
+    Yield(QueueSender<()>),
     LeaveIfIdle {
         idle: Duration,
         reply: QueueSender<Departure>,
@@ -198,6 +199,10 @@ impl ThreadHandle {
             deadline,
         )
         .await
+    }
+
+    pub async fn yielded(&self, signal: &StopSignal) -> Result<(), ThreadGone> {
+        self.ask(ThreadCommand::Yield, signal, None).await
     }
 
     pub async fn leave_if_idle(
@@ -328,6 +333,7 @@ where
         last_activity: now(),
         interrupt: None,
         recovered: None,
+        yielding: None,
         activity: Activity::Resting,
     };
     (
@@ -361,6 +367,7 @@ pub(super) struct Resident {
     last_activity: Instant,
     pub(super) interrupt: Option<DeliveredInterrupt>,
     recovered: Option<RecoveryId>,
+    yielding: Option<Vec<QueueSender<()>>>,
     pub(super) activity: Activity,
 }
 
@@ -368,6 +375,18 @@ pub(super) struct Resident {
 pub(super) enum Cut {
     Interrupted,
     Stopped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pause {
+    Cut(Cut),
+    Yielded,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Yielding {
+    EndsTheWait,
+    WaitsItOut,
 }
 
 async fn run_thread<B, M>(
@@ -380,7 +399,9 @@ where
     M: ModelPort,
 {
     let exit = loop {
-        if thread.has_a_turn_to_take() {
+        if thread.yields() {
+            thread.rested(&desk.signal).await;
+        } else if thread.has_a_turn_to_take() {
             thread.activity = Activity::InATurn;
             let end = run_turn(&desk, &mut thread, &mut commands).await;
             thread.activity = Activity::Resting;
@@ -427,22 +448,62 @@ pub(super) async fn until_cut<W: Future>(
     signal: &StopSignal,
     wait: W,
 ) -> Result<W::Output, Cut> {
+    match paused(thread, commands, signal, wait, Yielding::WaitsItOut).await {
+        Ok(output) => Ok(output),
+        Err(Pause::Cut(cut)) => Err(cut),
+        Err(Pause::Yielded) => panic!("a wait that a yield leaves alone ends for no yield"),
+    }
+}
+
+pub(super) async fn until_cut_or_yielded<W: Future>(
+    thread: &mut Resident,
+    commands: &mut QueueReceiver<ThreadCommand>,
+    signal: &StopSignal,
+    wait: W,
+) -> Result<W::Output, Pause> {
+    paused(thread, commands, signal, wait, Yielding::EndsTheWait).await
+}
+
+async fn paused<W: Future>(
+    thread: &mut Resident,
+    commands: &mut QueueReceiver<ThreadCommand>,
+    signal: &StopSignal,
+    wait: W,
+    yielding: Yielding,
+) -> Result<W::Output, Pause> {
     let mut wait = pin!(wait);
     loop {
         if thread.interrupt.is_some() {
-            return Err(Cut::Interrupted);
+            return Err(Pause::Cut(Cut::Interrupted));
+        }
+        if yielding == Yielding::EndsTheWait && thread.yields() {
+            return Err(Pause::Yielded);
         }
         match either(wait.as_mut(), commands.receive(signal)).await {
             Either::First(output) => return Ok(output),
             Either::Second(Ok(Some(command))) => {
                 thread.handle(command, signal).await;
             }
-            Either::Second(Ok(None) | Err(_)) => return Err(Cut::Stopped),
+            Either::Second(Ok(None) | Err(_)) => return Err(Pause::Cut(Cut::Stopped)),
         }
     }
 }
 
 impl Resident {
+    pub(super) fn yields(&self) -> bool {
+        self.yielding.is_some()
+    }
+
+    async fn rested(&mut self, signal: &StopSignal) {
+        for reply in self
+            .yielding
+            .iter_mut()
+            .flat_map(|waiting| waiting.drain(..))
+        {
+            answer(&reply, (), signal).await;
+        }
+    }
+
     fn has_a_turn_to_take(&self) -> bool {
         match self.stored.facts.status {
             ThreadStatus::Closed | ThreadStatus::Ended => false,
@@ -501,6 +562,7 @@ impl Resident {
                 self.last_activity = now();
                 answer(&reply, acceptance, signal).await;
             }
+            ThreadCommand::Yield(reply) => self.yielding.get_or_insert_default().push(reply),
             ThreadCommand::LeaveIfIdle { idle, reply } => {
                 let departure = match self.occupancy() {
                     Occupancy::Free

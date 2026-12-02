@@ -88,6 +88,19 @@ latest ended request completed in that same run is only closed with `idle`,
 while a reply of an earlier run does not keep the new run from asking the
 model.
 
+A thread asked to yield rests at the end of its step. A wait before a retry
+and the wait for the delivery of an interrupt that refused a write end at
+once; a model reply in flight, a write that is out and the closing of a run
+are finished first. A yielded thread takes no turn again: it starts no run,
+no model request and no retry, and what was queued behind the step stays
+queued. The registry hands its Sessions over with it (`hand_over`): from
+then on no Session is loaded, each Session is asked to yield its threads
+(a thread still loading is dropped and none is loaded after), then its
+binding is released under an operation ID made of the binding and its
+generation, and a released Session leaves the registry. A release that fails
+leaves its Session and is recorded as `runtime_binding_handoff_incomplete`;
+the answer names the handoffs that committed.
+
 A held interrupt closes the turn: an open model request is ended as
 interrupted with the interrupt's identity, otherwise the interrupt is
 committed alone. Its receipt is applied once: the inputs it names as

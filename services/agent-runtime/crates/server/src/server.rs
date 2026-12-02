@@ -3,12 +3,14 @@ use std::net::SocketAddr;
 
 use tetral_observability::{Cause, FieldValue, Metrics, write_failure};
 use tetral_runtime_core::ids::RuntimeProcessId;
-use tetral_runtime_core::ports::TokenPort;
+use tetral_runtime_core::ports::process_port::ProcessPhase as ReportedPhase;
+use tetral_runtime_core::ports::{ProcessPort, TokenPort};
 use tetral_runtime_core::session::{
-    BINDINGS_PER_CHECK, RegistrySettings, SessionCapacity, SessionRegistry,
+    BINDINGS_PER_CHECK, Handoff, Registration, RegistrySettings, SessionCapacity, SessionRegistry,
 };
 use tetral_runtime_kernel::{
-    ColdStartFailure, ColdStartPhase, CommandFailure, ProcessPhase, ProcessStart, Scope, race,
+    ColdStartFailure, ColdStartPhase, CommandFailure, Either, ProcessPhase, ProcessStart, Scope,
+    either, now, race, within,
 };
 use tetral_runtime_ports::agent_controller_adapter::AgentControllerAdapter;
 use tetral_runtime_ports::agent_controller_calls::AgentControllerCalls;
@@ -210,7 +212,9 @@ where
     let accepted = async {
         start.cold_start.end_phase(ColdStartPhase::Dependencies);
         let registration = lifecycle.register().await?;
-        lifecycle.report(&registration).await?;
+        lifecycle
+            .report(&registration, ReportedPhase::Accepting)
+            .await?;
         Ok::<_, LifecycleFailure>(registration)
     }
     .await;
@@ -236,13 +240,89 @@ where
     lifecycle.record_accepting();
     owner.set(Readiness::Ready);
     start.cold_start.end_phase(ColdStartPhase::Ready);
-    lifecycle
-        .keep_reporting(&registration, &owner)
-        .await
-        .map_err(|failure| CommandFailure {
-            phase: ProcessPhase::Wait,
-            cause: failure.cause(),
-        })
+    let accepting = lifecycle.keep_reporting(&registration, &owner, ReportedPhase::Accepting);
+    let ended = match either(accepting, start.termination.wait()).await {
+        Either::First(ended) => ended,
+        Either::Second(()) => {
+            owner.set(Readiness::NotReady);
+            let deadline = now() + config.drain_timeout;
+            let handed = hand_over(&lifecycle, &registration, &registry, &owner);
+            match within(deadline, handed).await {
+                Ok(handed) => handed,
+                Err(_) => {
+                    return Err(drain_timed_out());
+                }
+            }
+        }
+    };
+    ended.map_err(|failure| CommandFailure {
+        phase: ProcessPhase::Wait,
+        cause: failure.cause(),
+    })
+}
+
+async fn hand_over<P: ProcessPort>(
+    lifecycle: &Lifecycle<P>,
+    registration: &Registration,
+    registry: &SessionRegistry,
+    owner: &RuntimeStateOwner,
+) -> Result<(), LifecycleFailure> {
+    lifecycle.report_draining(registration).await?;
+    let signal = lifecycle.root.signal();
+    let draining = lifecycle.keep_reporting(registration, owner, ReportedPhase::Draining);
+    match either(registry.hand_over(&signal), draining).await {
+        Either::First(Ok(handoffs)) => {
+            for handoff in &handoffs {
+                record_handoff(&lifecycle.process, handoff);
+            }
+            Ok(())
+        }
+        Either::First(Err(_)) => Ok(()),
+        Either::Second(ended) => ended,
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("the sessions of the Runtime were not all handed over within the drain time")]
+struct DrainTimedOut;
+
+fn drain_timed_out() -> CommandFailure {
+    let cause = Cause::of(&DrainTimedOut);
+    write_failure(
+        "shutdown_drain_timeout",
+        "shutdown_drain_timeout",
+        cause.clone(),
+        &[
+            ("component", FieldValue::Text(COMPONENT.to_owned())),
+            (
+                "event.kind",
+                FieldValue::Text("shutdown_drain_timeout".to_owned()),
+            ),
+            (
+                "message",
+                FieldValue::Text("runtime shutdown drain timed out".to_owned()),
+            ),
+            ("operation", FieldValue::Text("shutdown".to_owned())),
+        ],
+    );
+    CommandFailure {
+        phase: ProcessPhase::Wait,
+        cause,
+    }
+}
+
+fn record_handoff(process: &RuntimeProcessId, handoff: &Handoff) {
+    tracing::info!(
+        component = COMPONENT,
+        binding.id = handoff.fence.binding.0.as_str(),
+        binding.generation = handoff.fence.generation.0,
+        handoff.id = handoff.handoff.0.as_str(),
+        operation.id = handoff.operation.0.as_str(),
+        runtime.process.id = process.0.as_str(),
+        session.id = handoff.key.session.0.as_str(),
+        workspace.id = handoff.key.workspace.0.as_str(),
+        "runtime_binding_handoff_committed"
+    );
 }
 
 async fn bind(grpc: SocketAddr, http: SocketAddr) -> Result<(TcpListener, TcpListener), Cause> {

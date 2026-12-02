@@ -75,6 +75,7 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 	for _, runtime := range runtimes {
 		programs = append(programs, program{name: runtime.ID, role: roletoken.RoleRuntime, command: p.binary("tetral-agent-runtime"), ready: "http://" + runtime.HTTPAddress + "/ready", inherit: []string{
 			"TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS",
+			"TETRAL_RUNTIME_DRAIN_TIMEOUT_MS",
 		}, env: map[string]string{
 			"TETRAL_RUNTIME_ID":                 runtime.ID,
 			"TETRAL_RUNTIME_GRPC_ADDR":          runtime.GRPCAddress,

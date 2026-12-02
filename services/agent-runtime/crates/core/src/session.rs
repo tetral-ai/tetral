@@ -12,15 +12,15 @@ use tetral_runtime_kernel::{
 use crate::failures::RuntimeFailure;
 use crate::grpc_code::GrpcCode;
 use crate::ids::{
-    BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest,
-    RegistrationReceipt, RequestIdentity, RescheduleBudget, RuntimeInputId, RuntimeProcessId,
-    SessionId, SessionThreadId, WorkspaceId,
+    BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest, HandoffId,
+    RegistrationReceipt, ReleaseOperationId, RequestIdentity, RescheduleBudget, RuntimeInputId,
+    RuntimeProcessId, SessionId, SessionThreadId, WorkspaceId,
 };
 use crate::machine_table::{
     MachineMessage, MachineRow, apply_machine_message, parse_machine_table,
 };
 use crate::ports::context_port::{LoadCause, SessionFacts, SessionLoad, ThreadLoad};
-use crate::ports::process_port::{BindingAddress, BindingPresence};
+use crate::ports::process_port::{BindingAddress, BindingPresence, BindingRelease};
 use crate::ports::{ContextPort, ModelPort, ProcessPort, TurnPort};
 use crate::scope::ThreadScope;
 use crate::session_config::{ConfigParseFailure, SessionConfig, parse_session_config};
@@ -32,6 +32,7 @@ use crate::thread::task::{
 
 const COMPONENT: &str = "agent-runtime";
 const TASK_DEFECT: &str = "task.defect";
+const HANDOFF_INCOMPLETE: &str = "runtime_binding_handoff_incomplete";
 const ACTIVE_SESSIONS: (&str, &str) = (
     "runtime_active_sessions",
     "Runtime hot-state sessions currently resident.",
@@ -97,6 +98,14 @@ impl BindingsPerCheck {
     fn halved(self) -> BindingsPerCheck {
         BindingsPerCheck(NonZeroUsize::new(self.0.get() / 2).unwrap_or(NonZeroUsize::MIN))
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Handoff {
+    pub key: SessionKey,
+    pub fence: BindingFence,
+    pub operation: ReleaseOperationId,
+    pub handoff: HandoffId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -235,12 +244,26 @@ enum SessionCommand {
         input: NonStartingInput,
         reply: QueueSender<Acceptance>,
     },
+    Yield(QueueSender<()>),
     Sweep,
 }
 
 enum ThreadSlotAnswer {
     Resident(ThreadHandle),
     Loading(SharedWork<Result<ThreadHandle, RuntimeFailure>>),
+    Yielding,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SessionStanding {
+    Serving,
+    Yielding,
+}
+
+struct HandOver {
+    reply: QueueSender<Vec<Handoff>>,
+    pending: usize,
+    committed: Vec<Handoff>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,6 +437,12 @@ enum RegistryMessage {
         outcome: ConfigOutcome,
     },
     Registered(Registration),
+    HandOver(QueueSender<Vec<Handoff>>),
+    HandedOver {
+        residency: Residency,
+        release: BindingRelease,
+        handoff: Result<HandoffId, RuntimeFailure>,
+    },
     BindingsChecked {
         absent: Vec<CheckedBinding>,
         round: CheckRound,
@@ -453,6 +482,7 @@ impl SessionHandle {
             .await?
         {
             ThreadSlotAnswer::Resident(handle) => Ok(ThreadReadiness::Ready(handle)),
+            ThreadSlotAnswer::Yielding => Err(SessionGone),
             ThreadSlotAnswer::Loading(load) => match load.wait(signal).await {
                 Ok(Ok(Ok(handle))) => Ok(ThreadReadiness::Ready(handle)),
                 Ok(Ok(Err(failure))) => Ok(ThreadReadiness::Failed(failure)),
@@ -490,6 +520,10 @@ impl SessionHandle {
                 .send(SessionCommand::Sweep, signal, None)
                 .await,
         );
+    }
+
+    async fn yielded(&self, signal: &StopSignal) -> Result<(), SessionGone> {
+        self.ask(SessionCommand::Yield, signal).await
     }
 
     async fn ask<T>(
@@ -557,6 +591,10 @@ impl SessionRegistry {
             .send(RegistryMessage::Registered(registration), signal, None)
             .await
             .map_err(|_| Stopped)
+    }
+
+    pub async fn hand_over(&self, signal: &StopSignal) -> Result<Vec<Handoff>, Stopped> {
+        self.ask(RegistryMessage::HandOver, signal).await
     }
 
     pub async fn check_fence(
@@ -637,6 +675,7 @@ struct Registry<B, M> {
     registration: Option<Registration>,
     check: BindingCheck,
     per_check: BindingsPerCheck,
+    handing_over: Option<HandOver>,
 }
 
 impl<B: ContextPort + ProcessPort + TurnPort, M: ModelPort> Registry<B, M> {
@@ -665,6 +704,7 @@ impl<B: ContextPort + ProcessPort + TurnPort, M: ModelPort> Registry<B, M> {
             completions: BTreeMap::new(),
             registration: None,
             check: BindingCheck::Idle,
+            handing_over: None,
         }
     }
 
@@ -697,6 +737,9 @@ impl<B: ContextPort + ProcessPort + TurnPort, M: ModelPort> Registry<B, M> {
             } => {
                 if deadline.is_some_and(|deadline| deadline <= now()) {
                     return answer(&reply, Err(ReadinessFailure::DeadlinePassed), signal).await;
+                }
+                if self.handing_over.is_some() {
+                    return answer(&reply, Err(ReadinessFailure::Aborted), signal).await;
                 }
                 match self.standing(&key, &fence) {
                     Standing::Mismatch => {
@@ -792,6 +835,12 @@ impl<B: ContextPort + ProcessPort + TurnPort, M: ModelPort> Registry<B, M> {
                     .await;
             }
             RegistryMessage::Registered(registration) => self.registration = Some(registration),
+            RegistryMessage::HandOver(reply) => self.hand_over(reply, signal).await,
+            RegistryMessage::HandedOver {
+                residency,
+                release,
+                handoff,
+            } => self.handed_over(residency, release, handoff, signal).await,
             RegistryMessage::BindingsChecked { absent, round } => {
                 self.check = BindingCheck::Idle;
                 self.per_check = match round {
@@ -932,6 +981,111 @@ impl<B: ContextPort + ProcessPort + TurnPort, M: ModelPort> Registry<B, M> {
             self.completions.remove(&flight);
             self.settle(&flight, Settled::Cleanup(CleanupAnswer::Completed), signal)
                 .await;
+        }
+    }
+
+    async fn hand_over(&mut self, reply: QueueSender<Vec<Handoff>>, signal: &StopSignal) {
+        let registration = match (&self.registration, &self.handing_over) {
+            (Some(registration), None) => registration.clone(),
+            (None, _) | (_, Some(_)) => return answer(&reply, Vec::new(), signal).await,
+        };
+        let held: Vec<SessionKey> = self.sessions.keys().cloned().collect();
+        self.handing_over = Some(HandOver {
+            reply,
+            pending: held.len(),
+            committed: Vec::new(),
+        });
+        for key in held {
+            let Some(entry) = self.sessions.get(&key) else {
+                continue;
+            };
+            let residency = entry.residency;
+            let release = BindingRelease {
+                address: BindingAddress {
+                    workspace: key.workspace.clone(),
+                    session: key.session.clone(),
+                    binding: entry.fence.binding.clone(),
+                    generation: entry.fence.generation.clone(),
+                },
+                process: registration.process.clone(),
+                operation: ReleaseOperationId(format!(
+                    "release_{}_{}",
+                    entry.fence.binding.0, entry.fence.generation.0
+                )),
+            };
+            let resident = match &entry.state {
+                EntryState::Resident(handle) => Some(handle.clone()),
+                EntryState::Loading { .. } => None,
+            };
+            if resident.is_none() {
+                self.retire(&key, SessionEnd::Released, Place::Kept, signal)
+                    .await;
+            }
+            let calls = self.calls.clone();
+            let registry = self.messages.clone();
+            let root_signal = self.root.signal();
+            drop(self.root.spawn(async move {
+                if let Some(session) = resident {
+                    let _ = session.yielded(&root_signal).await;
+                }
+                let Ok(handoff) = race(&root_signal, calls.release_binding(release.clone())).await
+                else {
+                    return;
+                };
+                let handed = RegistryMessage::HandedOver {
+                    residency,
+                    release,
+                    handoff,
+                };
+                drop(registry.send(handed, &root_signal, None).await);
+            }));
+        }
+        self.end_the_hand_over(signal).await;
+    }
+
+    async fn handed_over(
+        &mut self,
+        residency: Residency,
+        release: BindingRelease,
+        handoff: Result<HandoffId, RuntimeFailure>,
+        signal: &StopSignal,
+    ) {
+        let key = SessionKey {
+            workspace: release.address.workspace,
+            session: release.address.session,
+        };
+        let fence = BindingFence {
+            binding: release.address.binding,
+            generation: release.address.generation,
+        };
+        let Some(handing_over) = self.handing_over.as_mut() else {
+            panic!("a binding is released only while the registry hands its sessions over");
+        };
+        handing_over.pending -= 1;
+        match handoff {
+            Ok(handoff) => {
+                handing_over.committed.push(Handoff {
+                    key: key.clone(),
+                    fence,
+                    operation: release.operation,
+                    handoff,
+                });
+                if self.entry_of(&key, residency).is_some() {
+                    self.retire(&key, SessionEnd::Released, Place::Kept, signal)
+                        .await;
+                }
+            }
+            Err(failure) => record_handoff_incomplete(&key, &fence, &release.operation, &failure),
+        }
+        self.end_the_hand_over(signal).await;
+    }
+
+    async fn end_the_hand_over(&mut self, signal: &StopSignal) {
+        if let Some(handing_over) = self.handing_over.as_mut()
+            && handing_over.pending == 0
+        {
+            let committed = std::mem::take(&mut handing_over.committed);
+            answer(&handing_over.reply, committed, signal).await;
         }
     }
 
@@ -1422,6 +1576,7 @@ fn install<B: ContextPort + TurnPort, M: ModelPort>(
         commands: commands.clone(),
         settings,
         held,
+        standing: SessionStanding::Serving,
         threads: BTreeMap::new(),
         next_attempt: 0,
         machine_messages: BTreeMap::new(),
@@ -1458,6 +1613,7 @@ struct Session<B: ContextPort, M> {
     commands: QueueSender<SessionCommand>,
     settings: RegistrySettings,
     held: Held,
+    standing: SessionStanding,
     threads: BTreeMap<SessionThreadId, ThreadSlot>,
     next_attempt: u64,
     machine_messages: BTreeMap<RuntimeInputId, ContentDigest>,
@@ -1534,9 +1690,31 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
                     let acceptance = self.non_starting(input, &signal).await;
                     answer(&reply, acceptance, &signal).await;
                 }
+                SessionCommand::Yield(reply) => self.yield_its_threads(reply, &signal),
                 SessionCommand::Sweep => self.sweep(&signal).await,
             }
         }
+    }
+
+    fn yield_its_threads(&mut self, reply: QueueSender<()>, signal: &StopSignal) {
+        self.standing = SessionStanding::Yielding;
+        let loading: Vec<SessionThreadId> = self
+            .threads
+            .iter()
+            .filter(|(_, slot)| matches!(slot.state, ThreadSlotState::Loading(_)))
+            .map(|(thread, _)| thread.clone())
+            .collect();
+        for thread in loading {
+            self.drop_thread(&thread);
+        }
+        let residents = self.resident();
+        let signal = signal.clone();
+        drop(self.spawner.spawn(async move {
+            for (_, handle) in residents {
+                let _ = handle.yielded(&signal).await;
+            }
+            answer(&reply, (), &signal).await;
+        }));
     }
 
     fn thread_slot(&mut self, load: ThreadLoad) -> ThreadSlotAnswer {
@@ -1547,6 +1725,9 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
             }
             Some(ThreadSlotState::Loading(load)) => return ThreadSlotAnswer::Loading(load.clone()),
             None => {}
+        }
+        if self.standing == SessionStanding::Yielding {
+            return ThreadSlotAnswer::Yielding;
         }
         ThreadSlotAnswer::Loading(self.load_of_a_thread(load, None))
     }
@@ -1864,6 +2045,32 @@ async fn sweep_threads(
             return;
         }
     }
+}
+
+fn record_handoff_incomplete(
+    key: &SessionKey,
+    fence: &BindingFence,
+    operation: &ReleaseOperationId,
+    failure: &RuntimeFailure,
+) {
+    let mut fields = session_fields(key);
+    fields.push(("binding.id", FieldValue::Text(fence.binding.0.clone())));
+    fields.push((
+        "binding.generation",
+        FieldValue::Integer(fence.generation.0),
+    ));
+    fields.push(("event.kind", FieldValue::from(HANDOFF_INCOMPLETE)));
+    fields.push((
+        "message",
+        FieldValue::Text("runtime binding release did not commit".to_owned()),
+    ));
+    fields.push(("operation.id", FieldValue::Text(operation.0.clone())));
+    write_failure(
+        HANDOFF_INCOMPLETE,
+        HANDOFF_INCOMPLETE,
+        Cause::of(failure),
+        &fields,
+    );
 }
 
 fn record_session_defect(key: &SessionKey, defect: &Defect) {

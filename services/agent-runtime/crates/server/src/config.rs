@@ -30,6 +30,7 @@ const PROCESS_FRESHNESS: &str = "TETRAL_RUNTIME_PROCESS_FRESHNESS_MS";
 const THREAD_SWEEP_INTERVAL: &str = "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS";
 const THREAD_IDLE: &str = "TETRAL_RUNTIME_THREAD_IDLE_MS";
 const PROVIDER_STREAM_TIMEOUT: &str = "TETRAL_RUNTIME_PROVIDER_STREAM_TIMEOUT_MS";
+const DRAIN_TIMEOUT: &str = "TETRAL_RUNTIME_DRAIN_TIMEOUT_MS";
 const REPORT_METHOD: &str = "ReportRuntimeProcess";
 
 const SETTINGS: &[(&str, Option<&str>)] = &[
@@ -48,6 +49,7 @@ const SETTINGS: &[(&str, Option<&str>)] = &[
     (THREAD_SWEEP_INTERVAL, Some("60000")),
     (THREAD_IDLE, Some("1800000")),
     (PROVIDER_STREAM_TIMEOUT, Some("1800000")),
+    (DRAIN_TIMEOUT, Some("45000")),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,6 +89,7 @@ pub struct RuntimeConfig {
     pub thread_sweep_interval: Duration,
     pub thread_idle: Duration,
     pub provider_stream_timeout: Duration,
+    pub drain_timeout: Duration,
     pub agent_controller_policies: AgentControllerMethodPolicies,
     pub diagnostics: DiagnosticConfig,
 }
@@ -303,6 +306,7 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
     let thread_idle = Duration::from_millis(environment.positive(THREAD_IDLE)?);
     let provider_stream_timeout =
         Duration::from_millis(environment.positive(PROVIDER_STREAM_TIMEOUT)?);
+    let drain_timeout = Duration::from_millis(environment.positive(DRAIN_TIMEOUT)?);
     let agent_controller_policies = with_agent_controller_overrides(values)?;
     let report_key = agent_controller_method_timeout_key(REPORT_METHOD);
     let Some(MethodDeadline::Fixed(report_timeout)) =
@@ -339,6 +343,7 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
         thread_sweep_interval,
         thread_idle,
         provider_stream_timeout,
+        drain_timeout,
         agent_controller_policies,
         diagnostics,
     })

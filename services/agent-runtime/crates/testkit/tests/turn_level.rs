@@ -5,7 +5,11 @@ use std::time::Duration;
 use runtime_commands::*;
 use serde_json::{Value, json};
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_kernel::{Either, Instant, either, now};
+use tetral_runtime_core::ids::{
+    HandoffId, RegistrationReceipt, ReleaseOperationId, RuntimeProcessId,
+};
+use tetral_runtime_core::session::{Handoff, Registration, RegistrySettings};
+use tetral_runtime_kernel::{Either, Instant, Task, either, now};
 use tetral_runtime_ports::gateway_client::GatewayClientError;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::runtime_context_part;
@@ -14,7 +18,7 @@ use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_protocol::tetral::provider_gateway::v1::provider_stream_event::Payload;
 use tetral_runtime_testkit::fake_agent_controller::HeldCall;
 use tetral_runtime_testkit::fake_gateway::{HeldRequest, OpenStream};
-use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
+use tetral_runtime_testkit::runtime_harness::{FLUSH_BUDGET, recorded_telemetry};
 use tetral_runtime_testkit::stored_thread::{
     BINDING_TOKEN, REPLY_CUT_TEXT, StoredThread, answer_stale,
 };
@@ -143,6 +147,16 @@ fn sent(held: &HeldCall) -> Value {
                 "run": asked.run_id,
                 "stop": asked.stop_reason.map(|stop| stop.r#type),
             }})
+        }
+        "ReleaseRuntimeBinding" => {
+            let asked = held.request::<agent_controller::ReleaseRuntimeBindingRequest>();
+            json!({"release": [
+                asked.session_id,
+                asked.binding_id,
+                asked.binding_generation,
+                asked.runtime_process_id,
+                asked.operation_id,
+            ]})
         }
         "CommitRuntimeTermination" => {
             let asked = held.request::<agent_controller::CommitRuntimeTerminationRequest>();
@@ -2610,5 +2624,270 @@ fn a_recovery_without_exactly_one_source_or_without_the_call_that_delivers_it_re
             (vec![invalid; 5], true)
         );
         harness.root.close().await;
+    });
+}
+
+async fn registered(harness: &Harness) {
+    harness
+        .registry
+        .registered(
+            Registration {
+                process: RuntimeProcessId(PROCESS.to_owned()),
+                receipt: RegistrationReceipt("receipt".to_owned()),
+            },
+            &harness.root.signal(),
+        )
+        .await
+        .expect("the registry takes the registration");
+}
+
+fn without_a_sweep() -> RegistrySettings {
+    RegistrySettings {
+        thread_sweep_interval: Duration::from_secs(86_400),
+        ..registry_settings()
+    }
+}
+
+fn hand_over(harness: &Harness) -> Task<Vec<Handoff>> {
+    let registry = harness.registry.clone();
+    let signal = harness.root.signal();
+    harness.root.spawn(async move {
+        registry
+            .hand_over(&signal)
+            .await
+            .expect("the registry ends its hand-over")
+    })
+}
+
+fn release() -> Value {
+    json!({"release": [SESSION, binding(SESSION), BINDING_GENERATION, PROCESS, "release_bind_sesn_t_1"]})
+}
+
+fn released(held: HeldCall, handoff: &str) {
+    let asked = held.request::<agent_controller::ReleaseRuntimeBindingRequest>();
+    let _ = held.answer(&agent_controller::ReleaseRuntimeBindingResponse {
+        operation_id: asked.operation_id,
+        handoff_id: handoff.to_owned(),
+        ..Default::default()
+    });
+}
+
+async fn in_memory(harness: &Harness) -> bool {
+    harness
+        .registry
+        .resident(key(SESSION), &harness.root.signal())
+        .await
+        .expect("the registry answers")
+        .is_some()
+}
+
+#[test]
+fn a_hand_over_lets_the_reply_in_flight_end_its_turn_leaves_the_queued_input_untaken_and_releases_the_binding_once()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, without_a_sweep());
+        registered(&harness).await;
+        let mut turn = Turn::start(harness, StoredThread::default().holding("rin_1", "hello"));
+        turn.deliver_loaded("rin_1", thread_load(THREAD, "main"))
+            .await
+            .expect("the delivery is answered");
+        let mut stream = turn.until_the_model_is_asked().await.open();
+        let queued = turn.deliver("rin_2").answer().await;
+        turn.taken();
+        let handing = hand_over(&turn.harness);
+        let while_the_reply_runs = turn.settled_calls().await;
+        let another_thread = thread_handle(&turn.harness, SESSION, "sthr_other")
+            .await
+            .is_some();
+        let refused = turn.deliver("rin_3").answer().await;
+        stream.send(text("evt_text", "hi"));
+        stream.send(finish(11, 7));
+        let held = turn.until("ReleaseRuntimeBinding").await;
+        let closing = turn.taken();
+        released(held, "handoff_1");
+        let handed = handing.join().await.expect("the hand-over ends");
+        let after = (
+            turn.settled_calls().await,
+            turn.harness.gateway.try_next().is_some(),
+            in_memory(&turn.harness).await,
+        );
+
+        let request = "mreq_1_1_0";
+        assert_eq!(
+            (
+                queued,
+                while_the_reply_runs,
+                another_thread,
+                refused,
+                closing
+            ),
+            (
+                accepted(),
+                vec![],
+                false,
+                Err((tonic::Code::Cancelled, "cancelled".to_owned())),
+                vec![
+                    json!({"message": {
+                        "write": "mreq_1_1_0:block:evt_text",
+                        "request": request,
+                        "event": "evt_text",
+                        "payload": {
+                            "type": "agent.message",
+                            "content": [{"type": "text", "text": "hi"}],
+                        },
+                        "context": [{"text": "hi"}],
+                    }}),
+                    end(request, json!({"finish": "stop", "usage": [11, 7]})),
+                    idle("evt_1", "end_turn"),
+                    release(),
+                ],
+            )
+        );
+        assert_eq!(
+            (handed, after),
+            (
+                vec![Handoff {
+                    key: key(SESSION),
+                    fence: fence(SESSION),
+                    operation: ReleaseOperationId("release_bind_sesn_t_1".to_owned()),
+                    handoff: HandoffId("handoff_1".to_owned()),
+                }],
+                (vec![], false, false),
+            )
+        );
+        turn.harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_hand_over_during_the_wait_before_a_retry_asks_no_model_again_and_releases_the_binding_at_once()
+{
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, without_a_sweep());
+        registered(&harness).await;
+        let mut turn = Turn::start(harness, StoredThread::default());
+        turn.deliver_loaded("rin_1", thread_load(THREAD, "main"))
+            .await
+            .expect("the delivery is answered");
+        let mut stream = turn.until_the_model_is_asked().await.open();
+        stream.send(provider_error("provider_rate_limited", true, false, 5_000));
+        turn.through("WriteRequestEnd").await;
+        turn.taken();
+        let handing = hand_over(&turn.harness);
+        let held = turn.until("ReleaseRuntimeBinding").await;
+        let at = turn.offset_ms();
+        released(held, "handoff_1");
+        let handed = handing.join().await.expect("the hand-over ends").len();
+        let after = (
+            turn.settled_calls().await,
+            turn.harness.gateway.try_next().is_some(),
+            in_memory(&turn.harness).await,
+        );
+        assert_eq!(
+            (turn.taken(), at, handed, after),
+            (vec![release()], 0, 1, (vec![], false, false))
+        );
+        turn.harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_hand_over_ends_the_load_of_a_session_that_is_not_yet_in_memory_and_releases_its_binding_without_the_load()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, without_a_sweep());
+        registered(&harness).await;
+        let mut turn = Turn::start(harness, StoredThread::default());
+        let delivery = turn.deliver("rin_1");
+        let load = turn.harness.agent_controller.next().await;
+        let handing = hand_over(&turn.harness);
+        let held = turn.until("ReleaseRuntimeBinding").await;
+        let delivered = delivery.answer().await;
+        released(held, "handoff_1");
+        let handed = handing.join().await.expect("the hand-over ends").len();
+        let after = (
+            load.method,
+            turn.settled_calls().await,
+            in_memory(&turn.harness).await,
+        );
+        assert_eq!(
+            (delivered, turn.taken(), handed, after),
+            (
+                Ok(agent_runtime::AcceptInputResponse {
+                    outcome: Some(agent_runtime::accept_input_response::Outcome::Rejected(
+                        agent_runtime::AcceptInputRejected {
+                            reason: agent_runtime::AcceptInputFailure::ContextLoadFailed as i32,
+                            retryable: true,
+                        },
+                    )),
+                }),
+                vec![release()],
+                1,
+                ("LoadContext", vec![], false),
+            )
+        );
+        turn.harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_release_that_agent_controller_refuses_leaves_its_session_in_memory_and_is_recorded_as_an_incomplete_handoff()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, registry_settings());
+        registered(&harness).await;
+        let mut turn = Turn::start(harness, StoredThread::default().holding("rin_1", "hello"));
+        turn.deliver_loaded("rin_1", thread_load(THREAD, "main"))
+            .await
+            .expect("the delivery is answered");
+        let mut stream = turn.until_the_model_is_asked().await.open();
+        stream.send(text("evt_text", "hi"));
+        stream.send(finish(11, 7));
+        turn.through("FinishIdle").await;
+        let handing = hand_over(&turn.harness);
+        let held = turn.until("ReleaseRuntimeBinding").await;
+        let _ = held.fail(GrpcCode::FailedPrecondition);
+        let handed = handing.join().await.expect("the hand-over ends");
+        recorded.telemetry.flush_records(FLUSH_BUDGET);
+        let incomplete: Vec<Value> = recorded
+            .lines
+            .records()
+            .into_iter()
+            .filter(|record| record["msg"] == "runtime_binding_handoff_incomplete")
+            .map(|record| {
+                json!([
+                    record["session.id"],
+                    record["binding.id"],
+                    record["binding.generation"],
+                    record["operation.id"],
+                    record["error.class"],
+                    record["error.message"],
+                ])
+            })
+            .collect();
+        assert_eq!(
+            (handed, in_memory(&turn.harness).await, incomplete),
+            (
+                vec![],
+                true,
+                vec![json!([
+                    SESSION,
+                    binding(SESSION),
+                    BINDING_GENERATION,
+                    "release_bind_sesn_t_1",
+                    "shutdown_error",
+                    "an Agent Controller call ended with the gRPC status FailedPrecondition",
+                ])],
+            )
+        );
+        turn.harness.root.close().await;
     });
 }

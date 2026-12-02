@@ -33,7 +33,8 @@ use crate::thread::snapshot::{
     ThreadRole, ThreadStatus,
 };
 use crate::thread::task::{
-    Cut, DeliveredInterrupt, Resident, ThreadCommand, ThreadExit, through, until_cut,
+    Cut, DeliveredInterrupt, Pause, Resident, ThreadCommand, ThreadExit, through, until_cut,
+    until_cut_or_yielded,
 };
 
 const INTERNAL_ERROR: &str = "internal error";
@@ -61,6 +62,7 @@ enum Halt {
     Leaves(ThreadExit),
     Barrier,
     Terminates(TerminationCause),
+    Yields,
 }
 
 type Commands = QueueReceiver<ThreadCommand>;
@@ -111,6 +113,7 @@ where
     };
     loop {
         halt = match halt {
+            Halt::Yields => return RunEnd::Settled,
             Halt::Leaves(exit) => return RunEnd::Leaves(exit),
             Halt::Terminates(cause) => {
                 return RunEnd::Leaves(terminate(desk, thread, commands, cause).await);
@@ -168,12 +171,20 @@ where
                 )
                 .await?
             }
+            None if thread.yields() => return Err(Halt::Yields),
             None => match thread.stored.facts.retry_in.take() {
-                Some(wait) => match until_cut(thread, commands, &desk.signal, sleep(wait)).await {
-                    Ok(()) => continue,
-                    Err(Cut::Interrupted) => Reply::Interrupted,
-                    Err(Cut::Stopped) => return Err(Halt::Leaves(ThreadExit::Stopped)),
-                },
+                Some(wait) => {
+                    let waited =
+                        until_cut_or_yielded(thread, commands, &desk.signal, sleep(wait)).await;
+                    match waited {
+                        Ok(()) => continue,
+                        Err(Pause::Cut(Cut::Interrupted)) => Reply::Interrupted,
+                        Err(Pause::Cut(Cut::Stopped)) => {
+                            return Err(Halt::Leaves(ThreadExit::Stopped));
+                        }
+                        Err(Pause::Yielded) => return Err(Halt::Yields),
+                    }
+                }
                 None => {
                     let readiness = prepare(desk, thread, commands).await?;
                     request(desk, thread, commands, &run, readiness).await?
@@ -946,13 +957,14 @@ async fn the_interrupt(
     commands: &mut Commands,
     signal: &StopSignal,
 ) -> Result<DeliveredInterrupt, Halt> {
-    match until_cut(thread, commands, signal, pending::<()>()).await {
-        Ok(()) | Err(Cut::Stopped) => {}
-        Err(Cut::Interrupted) => {
+    match until_cut_or_yielded(thread, commands, signal, pending::<()>()).await {
+        Ok(()) | Err(Pause::Cut(Cut::Stopped)) => {}
+        Err(Pause::Cut(Cut::Interrupted)) => {
             if let Some(interrupt) = thread.interrupt.clone() {
                 return Ok(interrupt);
             }
         }
+        Err(Pause::Yielded) => return Err(Halt::Yields),
     }
     Err(Halt::Leaves(ThreadExit::Stopped))
 }

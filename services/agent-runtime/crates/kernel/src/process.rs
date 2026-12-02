@@ -8,8 +8,12 @@ use tetral_observability::{
     write_command_defect, write_command_failure,
 };
 
+use tokio::signal::unix::{SignalKind, signal};
+
 use crate::defect::{Defect, install_panic_hook};
+use crate::mark::Mark;
 use crate::scope::{Scope, TaskFailure};
+use crate::stop::race;
 
 const EXIT_FLUSH_BUDGET: Duration = Duration::from_secs(1);
 
@@ -23,6 +27,7 @@ pub struct ProcessIdentity {
 pub struct ProcessStart {
     pub cold_start: ServiceColdStart,
     pub metrics: Metrics,
+    pub termination: Mark,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -113,6 +118,7 @@ where
     let start = ProcessStart {
         cold_start: ServiceColdStart::begin(&telemetry, started),
         metrics: telemetry.metrics(),
+        termination: Mark::default(),
     };
     let code = match run_main(main, start) {
         ProcessEnd::Completed => ExitCode::SUCCESS,
@@ -130,6 +136,19 @@ where
     };
     telemetry.shutdown(EXIT_FLUSH_BUDGET);
     code
+}
+
+async fn asked_to_end() {
+    let (Ok(mut terminate), Ok(mut interrupt)) = (
+        signal(SignalKind::terminate()),
+        signal(SignalKind::interrupt()),
+    ) else {
+        return std::future::pending().await;
+    };
+    tokio::select! {
+        _ = terminate.recv() => {}
+        _ = interrupt.recv() => {}
+    }
 }
 
 fn run_main<F, Fut>(main: F, start: ProcessStart) -> ProcessEnd
@@ -151,6 +170,13 @@ where
     };
     let end = runtime.block_on(async move {
         let root = Scope::root();
+        let termination = start.termination.clone();
+        let stopped = root.signal();
+        drop(root.spawn(async move {
+            if race(&stopped, asked_to_end()).await.is_ok() {
+                termination.set();
+            }
+        }));
         let main_task = root.spawn(main(root.child(), start));
         let joined = main_task.join().await;
         root.close().await;

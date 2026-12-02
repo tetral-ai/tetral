@@ -55,7 +55,8 @@ secrets stay valid.
   `PATH`, `HOME`, `TMPDIR`, `LANG` and `TETRAL_LOG_LEVEL`; Agent Controller
   also `TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL` and
   `TETRAL_AGENT_CONTROLLER_SESSION_IDLE_CLEANUP_MS`, and each Runtime
-  `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS`. It starts every program
+  `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS` and
+  `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS`. It starts every program
   detached, in its own session, with its log and PID file, and waits up to
   120 s for each readiness address (the entry: its port accepting); if one
   fails it stops the ones it started and fails. Ports are the settings' base
@@ -64,7 +65,8 @@ secrets stay valid.
 - `stop` sends SIGTERM together to each process named by a PID file whose
   program name still matches, and nothing else, and sends SIGKILL to any
   still running after 60 s, the Gateway's shutdown allocation and the longest
-  of the programs it starts (Agent Controller's is 45 s). A start that fails stops the
+  of the programs it starts (Agent Controller's is 45 s, and so is a Runtime's
+  drain time unless `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS` sets another). A start that fails stops the
   ones it started the same way. The database is left as it is.
 - `workspace create NAME` makes the workspace and its first API key in one
   transaction (`auth.CreateWorkspaceWithKey`) and prints the key once. An

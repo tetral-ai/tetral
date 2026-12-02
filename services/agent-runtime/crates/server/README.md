@@ -23,6 +23,7 @@ missing, out of its bounds or of another form fails the parse with a
 | `TETRAL_RUNTIME_PROCESS_FRESHNESS_MS` | 10000 | a positive integer of at most 2147483647 |
 | `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS` | 60000 | a positive integer of at most 2147483647 |
 | `TETRAL_RUNTIME_THREAD_IDLE_MS` | 1800000 | a positive integer of at most 2147483647 |
+| `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS` | 45000 | a positive integer of at most 2147483647: how long after a termination signal the Sessions may take to reach the end of their steps and be released |
 | `TETRAL_RUNTIME_PROVIDER_STREAM_TIMEOUT_MS` | 1800000 | a positive integer of at most 2147483647: the longest a model request's stream may run, and the timeout that the request names to the Gateway |
 | `TETRAL_AGENT_CONTROLLER_<METHOD>_TIMEOUT_MS`, `TETRAL_RUNTIME_REGISTER_TIMEOUT_MS`, `TETRAL_RUNTIME_REPORT_TIMEOUT_MS` | the row's `timeoutMs` in `agent-controller-method-policy.json` | a positive integer of at most 2147483647, for a `fixed` or a `size_scaled` row only |
 
@@ -65,7 +66,7 @@ process ID. Each request passes these checks in order:
 | Selected Runtime | Another `target_runtime_id` answers `rejected` with the method's `SELECTED_RUNTIME_MISMATCH`, retryable. |
 | Process | Another `runtime_process_id` answers `FAILED_PRECONDITION` with `runtime process is stale`. |
 | Binding fence | A scope that names neither the binding the registry holds for the Session nor one of a later generation answers `rejected` with the method's `BINDING_MISMATCH`, retryable. What a later binding does is the registry's to decide ([core](../core/README.md#session-level)). `CleanupSession` is not checked here: it is addressed by its binding. |
-| Handler | `RecoverThread`, `AcceptAgentMail`, `AcceptTaskNotification` and `ResolveToolConfirmation`, whose handlers a later unit builds, answer `UNIMPLEMENTED` with `unimplemented`. `ApplyRuntimeConfig` and `CleanupSession` go to the registry. `AcceptInput` and `Interrupt` go to their thread, which a delivery loads when it is not in memory; `AcceptNonStartingInput` goes to the Session in memory. |
+| Handler | `AcceptAgentMail`, `AcceptTaskNotification` and `ResolveToolConfirmation`, whose handlers a later unit builds, answer `UNIMPLEMENTED` with `unimplemented`. `ApplyRuntimeConfig` and `CleanupSession` go to the registry. `AcceptInput`, `Interrupt` and `RecoverThread` go to their thread, which a delivery loads when it is not in memory; `AcceptNonStartingInput` goes to the Session in memory. A recovery loads its thread under its own identity: `LoadContext` carries the recovery ID, the call that delivers it and its source (the event of a lost process, or a handoff), and Agent Controller refuses a load whose recovery is no longer the one the thread owes, which the Runtime answers `CONTEXT_LOAD_FAILED`. The thread answers `accepted` the first time it sees a recovery ID and `duplicate` each time after, and the run goes on from what is stored. |
 
 The identity of a request is the SHA-256 digest of its encoding. The digest of
 a config is that of its `content_json`.

@@ -13,4 +13,8 @@ impl Mark {
     pub fn is_set(&self) -> bool {
         self.token.is_cancelled()
     }
+
+    pub async fn wait(&self) {
+        self.token.cancelled().await;
+    }
 }

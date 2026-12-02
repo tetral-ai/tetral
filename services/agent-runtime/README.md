@@ -487,32 +487,48 @@ Agent Controller is at `TETRAL_AGENT_CONTROLLER_GRPC_ADDR` and Provider Gateway 
 `TETRAL_PROVIDER_GATEWAY_GRPC_ADDR`. A failed cross-field check reports the keys
 involved, never their values.
 
-Shutdown withdraws admission immediately and joins command ingress while each
-Session independently reaches its next current-step checkpoint. A committed
-DRAINING report gates binding release. A rejected release leaves only that
-Session's binding in place for Agent Controller's fenced loss repair and is recorded as
-an incomplete handoff; it never stops another Session's release. Owned clients
-close only after every Session has released, failed, or reached the settlement
-deadline. Defaults allocate 60 seconds for current
-steps, 15 seconds for settlement and release, five seconds for local joins. An idle
-Session releases immediately; one slow Session does not delay another Session's
-handoff. No successor provider request starts in the draining process. Owned
-unary calls cancel real handles and join callbacks before channels close.
-Reusable lifecycle owners retain unjoined producers and their dependencies. The
-executable command arms one absolute application deadline from the configured
-current-step, settlement, and local-join phases (80 seconds by default). If a
-producer or cleanup still cannot join, the executable reports incomplete shutdown
-and exits nonzero at that deadline, without claiming a handoff or closing required
-dependencies early. Diagnostic sink failures cannot defer this exit.
+A termination signal (`SIGTERM` or `SIGINT`) starts the drain. The Runtime
+stops being ready at once, so every later command is refused
+(`FAILED_PRECONDITION`) and Agent Controller delivers it again under the next
+binding. It then sends one `DRAINING` report. Agent Controller releases a
+binding only for a process whose report of that phase has committed, so no
+release is sent before the report commits; a report that does not commit ends
+the command nonzero with every Session still bound, and Agent Controller's
+loss repair takes them. While it drains, the Runtime keeps reporting
+`DRAINING` at the report interval.
+
+After the report each Session is handed over on its own. Its threads are
+asked to yield: a thread that waits for input, or for the time before a
+retry, rests at once; a thread inside a step ends that step first, which
+means the model reply it is receiving is stored to its end with its run's
+`idle`, a failed request is stored with its end, and a write that is out is
+waited for. A yielded thread starts no run, no model request and no retry,
+and takes no input that was queued behind the step. A thread still loading
+is dropped and no thread is loaded. Once its threads rest, the Session's
+binding is released (`ReleaseRuntimeBinding`, one operation ID per binding
+generation, so a repeated release is the same operation) and the Session
+leaves memory; Agent Controller answers with the handoff and, where the
+thread owes work, owes a recovery under that handoff to the next binding
+(`RecoverThread`). A release that Agent Controller refuses or that fails
+leaves only that Session in memory, is recorded as
+`runtime_binding_handoff_incomplete`, and never stops another Session's
+release; a released one is recorded as `runtime_binding_handoff_committed`.
+A Session that was still loading is released without waiting for its load.
+
+The command ends zero when every Session was released or refused. The
+drain has one deadline, `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS` (default 45,000)
+from the signal: a Session whose step has not ended by then is not
+released, `shutdown_drain_timeout` is recorded, and the command ends
+nonzero without claiming a handoff. Agent Controller then finds the process
+lost and repairs its Sessions. A process that is killed takes the same
+path.
 
 Lifecycle controls are `TETRAL_RUNTIME_REPORT_INTERVAL_MS`,
-`TETRAL_RUNTIME_PROCESS_FRESHNESS_MS`, `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS`,
-`TETRAL_RUNTIME_SETTLEMENT_TIMEOUT_MS`,
-`TETRAL_RUNTIME_SETTLEMENT_ATTEMPT_TIMEOUT_MS` and
-`TETRAL_RUNTIME_LOCAL_JOIN_TIMEOUT_MS`. The register/report RPC controls are
+`TETRAL_RUNTIME_PROCESS_FRESHNESS_MS` and `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS`.
+The register/report RPC controls are
 `TETRAL_RUNTIME_REGISTER_TIMEOUT_MS` and `TETRAL_RUNTIME_REPORT_TIMEOUT_MS`;
 report timeout must be shorter than interval, which must be shorter than
-freshness. Session capacity defaults to 256 and concurrent tools to eight.
+freshness. Session capacity defaults to 256.
 `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS` (default 60,000) is how often the
 Runtime sweeps its threads from memory and checks its bindings with Agent
 Controller, and `TETRAL_RUNTIME_THREAD_IDLE_MS`

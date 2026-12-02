@@ -8,7 +8,7 @@ use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ports::TokenPort;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_client::AgentRuntimeServiceClient;
 use tetral_runtime_kernel::{
-    CommandFailure, Instant, ProcessPhase, Scope, TaskFailure, now, sleep,
+    CommandFailure, Instant, Mark, ProcessPhase, Scope, TaskFailure, now, sleep,
 };
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
@@ -25,7 +25,7 @@ use tetral_runtime_testkit::fake_agent_controller::{
 use tetral_runtime_testkit::fake_gateway::{FakeGatewayStreams, fake_gateway};
 use tetral_runtime_testkit::role_keys::shared_keys;
 use tetral_runtime_testkit::runtime_harness::{
-    Recorded, process_start, recorded_telemetry, runtime_harness_config, shaped,
+    FLUSH_BUDGET, Recorded, process_start, recorded_telemetry, runtime_harness_config, shaped,
 };
 use tetral_runtime_testkit::stored_thread::{TurnWrites, apart_from_turn_writes};
 use tetral_runtime_testkit::{TestClock, run};
@@ -48,6 +48,7 @@ struct Running {
     started: Started,
     agent_controller: FakeAgentController,
     state: oneshot::Receiver<(RuntimeState, Metrics)>,
+    termination: Mark,
 }
 
 fn start(recorded: &Recorded, config: Result<RuntimeConfig, ConfigError>) -> Running {
@@ -94,17 +95,15 @@ fn start_with<T: TokenPort>(
             let _ = state_sender.send((level.state(), metrics.clone()));
             Ok(level)
         };
-    let started = root.spawn(start_server(
-        root.child(),
-        process_start(&recorded.telemetry),
-        config,
-        level,
-    ));
+    let start = process_start(&recorded.telemetry);
+    let termination = start.termination.clone();
+    let started = root.spawn(start_server(root.child(), start, config, level));
     Running {
         root,
         started,
         agent_controller,
         state,
+        termination,
     }
 }
 
@@ -971,5 +970,240 @@ fn a_runtime_set_to_two_sessions_reads_its_capacity_as_two_and_refuses_a_deliver
             )
         );
         runtime.root.close().await;
+    });
+}
+
+fn settled_load(input: &str) -> agent_controller::LoadContextResponse {
+    let part = r#"{"text":"hello","type":"text"}"#;
+    let mut load = runtime_commands::thread_load("sthr_1", "main");
+    load.entries = vec![agent_controller::LoadedEntry {
+        sequence: 1,
+        kind: "user".to_owned(),
+        input_key: Some(format!("{input}:0")),
+        parts_json: vec![part.to_owned()],
+        content_bytes: part.len() as i64,
+        ..agent_controller::LoadedEntry::default()
+    }];
+    load
+}
+
+fn reported_phase(call: &HeldCall) -> (&'static str, &'static str) {
+    let request: agent_controller::ReportRuntimeProcessRequest = call.request();
+    let phase = match agent_controller::RuntimeProcessPhase::try_from(request.phase) {
+        Ok(agent_controller::RuntimeProcessPhase::Accepting) => "accepting",
+        Ok(agent_controller::RuntimeProcessPhase::Draining) => "draining",
+        _ => "another phase",
+    };
+    (call.method, phase)
+}
+
+fn shutdown_records(recorded: &Recorded) -> Vec<Value> {
+    recorded.telemetry.flush_records(FLUSH_BUDGET);
+    recorded
+        .lines
+        .records()
+        .into_iter()
+        .filter(|record| {
+            [
+                "runtime_process_draining",
+                "runtime_binding_handoff_committed",
+                "runtime_binding_handoff_incomplete",
+                "shutdown_drain_timeout",
+            ]
+            .iter()
+            .any(|event| record["msg"] == *event)
+        })
+        .map(|record| {
+            json!([
+                record["msg"],
+                record["runtime.process.phase"],
+                record["session.id"],
+                record["binding.id"],
+                record["binding.generation"],
+                record["operation.id"],
+                record["handoff.id"],
+                record["error.class"],
+            ])
+        })
+        .collect()
+}
+
+async fn in_service(
+    recorded: &Recorded,
+    address: SocketAddr,
+    drain_timeout_ms: &str,
+) -> (Running, RuntimeConfig, String) {
+    let config = runtime_harness_config(&[
+        ("TETRAL_RUNTIME_REPORT_INTERVAL_MS", "1100"),
+        ("TETRAL_RUNTIME_PROCESS_FRESHNESS_MS", "2000"),
+        ("TETRAL_RUNTIME_DRAIN_TIMEOUT_MS", drain_timeout_ms),
+    ]);
+    let mut runtime = start_with(
+        recorded,
+        Ok(config.clone()),
+        address,
+        shared_keys().runtime_tokens(),
+    );
+    let (state, _metrics) = (&mut runtime.state)
+        .await
+        .expect("the level hands out the runtime's state");
+    let registration = next_call(&mut runtime.agent_controller).await;
+    let process = registration
+        .request::<agent_controller::RegisterRuntimeProcessRequest>()
+        .runtime_process_id;
+    committed_registration(registration);
+    report_answer(next_call(&mut runtime.agent_controller).await);
+    readiness_becomes(&state, Readiness::Ready).await;
+    (runtime, config, process)
+}
+
+#[test]
+fn a_termination_takes_the_runtime_out_of_service_reports_it_draining_before_it_releases_a_binding_and_ends_the_command_once_its_session_is_handed_over()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let address = free_address();
+        let (mut runtime, config, process) = in_service(&recorded, address, "5000").await;
+        let call = runtime
+            .root
+            .spawn(accept_call(address, delivery(&config, &process, "sesn_1")));
+        let load = next_command_call(&mut runtime.agent_controller).await;
+        let _ = load.answer(&settled_load("rin_1"));
+        let delivered = call.join().await.expect("the delivery's task ends");
+        let before = calls_beside_reports(&mut runtime.agent_controller);
+
+        runtime.termination.set();
+        let report = next_call(&mut runtime.agent_controller).await;
+        let first_after = reported_phase(&report);
+        let while_draining = accept_call(address, delivery(&config, &process, "sesn_2")).await;
+        let unreleased = runtime.agent_controller.try_next().map(|call| call.method);
+        report_answer(report);
+        let release = next_command_call(&mut runtime.agent_controller).await;
+        let asked: agent_controller::ReleaseRuntimeBindingRequest = release.request();
+        let released = (
+            release.method,
+            asked.session_id.clone(),
+            asked.binding_id.clone(),
+            asked.binding_generation,
+            asked.runtime_process_id == process,
+        );
+        let _ = release.answer(&agent_controller::ReleaseRuntimeBindingResponse {
+            operation_id: asked.operation_id,
+            handoff_id: "handoff_1".to_owned(),
+            ..Default::default()
+        });
+        let ended = tokio::time::timeout(Duration::from_secs(5), runtime.started.join()).await;
+        let after = calls_beside_reports(&mut runtime.agent_controller);
+        runtime.root.close().await;
+        assert_eq!(
+            (delivered, before, first_after, while_draining, unreleased),
+            (
+                Ok("duplicate"),
+                vec![],
+                (REPORT, "draining"),
+                Err((Code::FailedPrecondition, "runtime not ready".to_owned())),
+                None,
+            )
+        );
+        assert_eq!(
+            (released, ended, after, shutdown_records(&recorded)),
+            (
+                (
+                    "ReleaseRuntimeBinding",
+                    "sesn_1".to_owned(),
+                    "bind_sesn_1".to_owned(),
+                    1,
+                    true
+                ),
+                Ok(Ok(Ok(()))),
+                vec![],
+                vec![
+                    json!([
+                        "runtime_process_draining",
+                        "draining",
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null
+                    ]),
+                    json!([
+                        "runtime_binding_handoff_committed",
+                        null,
+                        "sesn_1",
+                        "bind_sesn_1",
+                        1,
+                        "release_bind_sesn_1_1",
+                        "handoff_1",
+                        null,
+                    ]),
+                ],
+            )
+        );
+    });
+}
+
+#[test]
+fn a_session_whose_step_does_not_end_within_the_drain_time_is_not_released_and_the_command_fails_with_the_drain_recorded_as_timed_out()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let address = free_address();
+        let (mut runtime, config, process) = in_service(&recorded, address, "400").await;
+        let delivered =
+            delivered_with_its_load(&mut runtime, address, delivery(&config, &process, "sesn_1"))
+                .await;
+
+        runtime.termination.set();
+        let report = next_call(&mut runtime.agent_controller).await;
+        let first_after = reported_phase(&report);
+        report_answer(report);
+        let ended = tokio::time::timeout(Duration::from_secs(5), runtime.started.join()).await;
+        let phase = match ended {
+            Ok(Ok(Err(failure))) => Some(failure.phase),
+            _ => None,
+        };
+        let after = calls_beside_reports(&mut runtime.agent_controller);
+        runtime.root.close().await;
+        assert_eq!(
+            (
+                delivered,
+                first_after,
+                phase,
+                after,
+                shutdown_records(&recorded)
+            ),
+            (
+                ("LoadContext", Ok("accepted")),
+                (REPORT, "draining"),
+                Some(ProcessPhase::Wait),
+                vec![],
+                vec![
+                    json!([
+                        "runtime_process_draining",
+                        "draining",
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null
+                    ]),
+                    json!([
+                        "shutdown_drain_timeout",
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        "shutdown_error",
+                    ]),
+                ],
+            )
+        );
     });
 }

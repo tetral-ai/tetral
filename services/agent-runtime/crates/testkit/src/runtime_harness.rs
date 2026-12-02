@@ -9,7 +9,7 @@ use tetral_observability::{
     Declarations, DiagnosticConfig, Level, Metrics, RecordSink, RecordedLines, ServiceColdStart,
     SpanExport, Telemetry, TelemetryOptions, UndeclaredPolicy,
 };
-use tetral_runtime_kernel::ProcessStart;
+use tetral_runtime_kernel::{Mark, ProcessStart};
 use tetral_runtime_server::SERVICE;
 use tetral_runtime_server::config::{RuntimeConfig, SessionCount, parse_config};
 use tetral_runtime_server::state::{Readiness, RuntimeState, runtime_state};
@@ -93,6 +93,7 @@ pub fn process_start(telemetry: &Telemetry) -> ProcessStart {
     ProcessStart {
         cold_start: ServiceColdStart::begin(telemetry, std::time::Instant::now()),
         metrics: telemetry.metrics(),
+        termination: Mark::default(),
     }
 }
 

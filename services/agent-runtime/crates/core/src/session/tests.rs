@@ -240,6 +240,8 @@ fn kind(message: &RegistryMessage) -> Kind {
         RegistryMessage::Ready { .. }
         | RegistryMessage::Sweep
         | RegistryMessage::Registered(_)
+        | RegistryMessage::HandOver(_)
+        | RegistryMessage::HandedOver { .. }
         | RegistryMessage::BindingsChecked { .. }
         | RegistryMessage::Resident { .. }
         | RegistryMessage::Admit { .. }
