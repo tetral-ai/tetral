@@ -1,0 +1,220 @@
+package integration
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"net/http"
+	"reflect"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/tetral-ai/tetral/integration/enginetest"
+	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
+)
+
+const (
+	modelWithoutImages = "zai/glm-5.3"
+	ownZaiKey          = "test-zai-key-of-the-developer"
+)
+
+func textBlock(text string) map[string]any { return map[string]any{"type": "text", "text": text} }
+
+func pictureBlock(t *testing.T, width, height int) (map[string]any, string) {
+	t.Helper()
+	picture := image.NewRGBA(image.Rect(0, 0, width, height))
+	for x := range width {
+		picture.Set(x, x%height, color.RGBA{R: uint8(x * 255 / width), G: 40, B: 200, A: 255})
+	}
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, picture); err != nil {
+		t.Fatal(err)
+	}
+	return map[string]any{"type": "image", "source": map[string]any{
+		"type": "base64", "media_type": "image/png", "data": base64.StdEncoding.EncodeToString(encoded.Bytes()),
+	}}, fmt.Sprintf("image image/png sha256:%x", sha256.Sum256(encoded.Bytes()))
+}
+
+func paperBlock(pages int) (map[string]any, string) {
+	var body strings.Builder
+	body.WriteString("%PDF-1.4\n")
+	offsets := make([]int, 3+pages)
+	object := func(number int, value string) {
+		offsets[number] = body.Len()
+		fmt.Fprintf(&body, "%d 0 obj\n%s\nendobj\n", number, value)
+	}
+	object(1, "<< /Type /Catalog /Pages 2 0 R >>")
+	kids := make([]string, 0, pages)
+	for page := range pages {
+		kids = append(kids, fmt.Sprintf("%d 0 R", 3+page))
+	}
+	object(2, fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), pages))
+	for page := range pages {
+		object(3+page, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")
+	}
+	table := body.Len()
+	fmt.Fprintf(&body, "xref\n0 %d\n0000000000 65535 f \n", len(offsets))
+	for number := 1; number < len(offsets); number++ {
+		fmt.Fprintf(&body, "%010d 00000 n \n", offsets[number])
+	}
+	fmt.Fprintf(&body, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets), table)
+	data := []byte(body.String())
+	return map[string]any{"type": "document", "source": map[string]any{
+		"type": "base64", "media_type": "application/pdf", "data": base64.StdEncoding.EncodeToString(data),
+	}}, fmt.Sprintf("document application/pdf sha256:%x", sha256.Sum256(data))
+}
+
+func (c *engineChain) sendContent(key, session string, content ...map[string]any) {
+	c.t.Helper()
+	blocks := make([]any, 0, len(content))
+	for _, block := range content {
+		blocks = append(blocks, block)
+	}
+	sent := c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(key), map[string]any{"events": []any{map[string]any{"type": "user.message", "content": blocks}}})
+	if sent.status != http.StatusOK {
+		c.t.Fatalf("send the message: %d %s", sent.status, sent.body)
+	}
+}
+
+func (v *conversation) handedToGateway(request int) []string {
+	v.c.t.Helper()
+	calls := v.gateway.callsOf("StreamProviderRequest")
+	if request >= len(calls) {
+		v.c.t.Fatalf("the Runtime made %d model requests; want at least %d", len(calls), request+1)
+	}
+	var lines []string
+	for _, entry := range decoded(v.c.t, calls[request].request, &providergatewayv1.ProviderRequest{}).GetContext() {
+		role := strings.ToLower(strings.TrimPrefix(entry.GetRole().String(), "PROVIDER_CONTEXT_ROLE_"))
+		for _, item := range entry.GetContent() {
+			switch {
+			case item.GetMedia() != nil:
+				lines = append(lines, fmt.Sprintf("%s: reference %s %s", role, item.GetMedia().GetMime(), item.GetMedia().GetAttachmentRef()))
+			case item.GetText() != nil:
+				lines = append(lines, role+": "+item.GetText().GetText())
+			default:
+				lines = append(lines, role+": another item")
+			}
+		}
+	}
+	return lines
+}
+
+func TestAnImageAndADocumentReachTheModelWhereTheirMessageHoldsThemInEveryLaterTurn(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	session := c.createSession(v.key, v.agent)
+	picture, pictureAsked := pictureBlock(t, 16, 9)
+	paper, paperAsked := paperBlock(2)
+	turn := func(id, marker, reply string, content ...map[string]any) askedModel {
+		t.Helper()
+		v.provider.answers(id, marker, reply)
+		c.sendContent(v.key, session, content...)
+		return v.provider.reached(id, "finished", 30*time.Second).asked(t)
+	}
+
+	history := []string{"user: before the picture", "user: " + pictureAsked, "user: after the picture"}
+	if first := turn("picture", "after the picture", "the picture's reply", textBlock("before the picture"), picture, textBlock("after the picture")); !reflect.DeepEqual(first.history, history) {
+		t.Fatalf("the picture's turn asked the model %q; want %q", first.history, history)
+	}
+	events := append([]string{"session.thread_created"}, answered("before the picture|<image>|after the picture", "the picture's reply")...)
+	c.awaitTranscript(v.key, session, 30*time.Second, events...)
+
+	history = append(history, "assistant: the picture's reply", "user: before the paper", "user: "+paperAsked, "user: after the paper")
+	if second := turn("paper", "after the paper", "the paper's reply", textBlock("before the paper"), paper, textBlock("after the paper")); !reflect.DeepEqual(second.history, history) {
+		t.Fatalf("the paper's turn asked the model %q; want %q", second.history, history)
+	}
+	events = append(events, answered("before the paper|<document>|after the paper", "the paper's reply")...)
+	c.awaitTranscript(v.key, session, 30*time.Second, events...)
+	kept := v.handedToGateway(1)
+	if len(kept) != 7 || !strings.HasPrefix(kept[1], "user: reference image/png ") || !strings.HasPrefix(kept[5], "user: reference application/pdf ") {
+		t.Fatalf("the Runtime that kept the thread handed Gateway %q; want the picture and the paper as references where their messages hold them", kept)
+	}
+
+	v.runtime.signal(syscall.SIGTERM)
+	v.runtime.awaitExit(30 * time.Second)
+	v.startRuntime()
+	history = append(history, "assistant: the paper's reply", "user: a message with words only")
+	if third := turn("words", "a message with words only", "the last reply", textBlock("a message with words only")); !reflect.DeepEqual(third.history, history) {
+		t.Fatalf("the turn of a Runtime that read the thread from what is stored asked the model %q; want %q", third.history, history)
+	}
+	c.awaitTranscript(v.key, session, 30*time.Second, append(events, answered("a message with words only", "the last reply")...)...)
+	if loads := len(v.controller.callsOf("LoadContext")); loads != 2 {
+		t.Fatalf("the thread was read %d times; want once by each Runtime", loads)
+	}
+	if read := v.handedToGateway(2); !reflect.DeepEqual(read, append(kept, "assistant: the paper's reply", "user: a message with words only")) {
+		t.Fatalf("the Runtime that read the thread from what is stored handed Gateway %q; want what the first Runtime handed, %q, and the new turn", read, kept)
+	}
+}
+
+func TestAModelThatTakesNoImageIsToldSoWhereTheImageStoodAndReadsThePlainTextDocumentsWords(t *testing.T) {
+	c := newEngineChain(t)
+	c.developer = enginetest.NewDeveloper(t)
+	c.init()
+	provider := c.withModel()
+	key := c.createWorkspace("first")
+	c.start()
+	done := func(what string, answer publicAnswer) string {
+		t.Helper()
+		if answer.status != http.StatusOK {
+			t.Fatalf("%s = %d %s", what, answer.status, answer.body)
+		}
+		id, _ := answer.json(t)["id"].(string)
+		return id
+	}
+	vault := done("create the vault", c.call(http.MethodPost, "/v1/vaults", apiKey(key), map[string]any{"display_name": "the developer's own keys"}))
+	credential := done("store the developer's own key", c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(key), map[string]any{
+		"auth": map[string]any{"type": "provider_api_key", "provider_id": "zai", "access_mode": "user_api_key", "token": ownZaiKey},
+	}))
+	session := done("create the Session", c.call(http.MethodPost, "/v1/sessions", apiKey(key), map[string]any{
+		"agent": c.createAgentOf(key, "agent", modelWithoutImages), "vault_ids": []any{vault},
+		"providers": map[string]any{"zai": map[string]any{"credential_id": credential}},
+	}))
+	picture, _ := pictureBlock(t, 16, 9)
+	words := "The plain words of the document,\nin two lines."
+	provider.expect(providerExpectation{ID: "words", Route: "openai-chat", Credential: ownZaiKey, Contains: "after both", Answer: textReply("the reply")})
+	c.sendContent(key, session, textBlock("before both"), picture,
+		map[string]any{"type": "document", "source": map[string]any{"type": "text", "media_type": "text/plain", "data": words}}, textBlock("after both"))
+	var body struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	arrival := provider.reached("words", "finished", 30*time.Second)
+	if err := json.Unmarshal([]byte(arrival.Body), &body); err != nil {
+		t.Fatalf("the request is no JSON the chat route takes: %v", err)
+	}
+	var asked []string
+	for _, message := range body.Messages {
+		if message.Role != "user" {
+			continue
+		}
+		var parts []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		var whole string
+		switch {
+		case json.Unmarshal(message.Content, &whole) == nil:
+			asked = append(asked, whole)
+		case json.Unmarshal(message.Content, &parts) == nil:
+			for _, part := range parts {
+				asked = append(asked, part.Type+": "+part.Text)
+			}
+		default:
+			t.Fatalf("the user message's content is %s", message.Content)
+		}
+	}
+	want := []string{"text: before both", "text: ERROR: media image/png is not supported by " + modelWithoutImages + ".", "text: " + words, "text: after both"}
+	if !reflect.DeepEqual(asked, want) {
+		t.Fatalf("the model that takes no image was asked %q; want %q", asked, want)
+	}
+	c.awaitAnswered(key, session, "before both|<image>|<document>|after both", "the reply")
+}
