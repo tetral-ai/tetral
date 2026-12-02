@@ -545,17 +545,7 @@ func loadThreadInputsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 		        i.content_json, i.rejection_reason_code, i.accept_order
 		   FROM session_runtime_inbox i
 		  WHERE i.workspace_id = $1 AND i.session_id = $2
-		    AND ((i.session_thread_id = $3
-		    AND (i.status IN ('queued', 'delivering', 'accepted')
-		         OR (i.status = 'committed' AND EXISTS (
-		             SELECT 1 FROM session_messages m
-		              WHERE m.workspace_id = i.workspace_id AND m.session_id = i.session_id
-		                AND m.session_thread_id = i.session_thread_id
-		                AND (m.input_key = i.runtime_input_id OR left(m.input_key, length(i.runtime_input_id) + 1) = i.runtime_input_id || ':')
-		                AND m.sequence >= COALESCE((
-		                    SELECT MAX(c.sequence) FROM session_messages c
-		                     WHERE c.workspace_id = m.workspace_id AND c.session_id = m.session_id
-		                       AND c.session_thread_id = m.session_thread_id AND c.kind = 'compaction'), 0)))))
+		    AND ((i.session_thread_id = $3 AND i.status IN ('queued', 'delivering', 'accepted'))
 		     OR (i.input_kind = 'machine_message'
 		         AND EXISTS (SELECT 1 FROM session_threads t
 		              WHERE t.workspace_id = i.workspace_id AND t.session_id = i.session_id AND t.id = $3
@@ -942,7 +932,8 @@ func listedInputBytesTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 	rows, err := tx.Query(ctx,
 		`SELECT runtime_input_id, octet_length(content_json) FROM session_runtime_inbox
 		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		    AND runtime_input_id = ANY($4::text[]) AND content_json IS NOT NULL`,
+		    AND runtime_input_id = ANY($4::text[]) AND content_json IS NOT NULL
+		    AND status IN ('queued', 'delivering', 'accepted')`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimeInputIDs,
 	)
 	if err != nil {
@@ -984,7 +975,8 @@ func listedInputContentsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentco
 	rows, err := tx.Query(ctx,
 		`SELECT runtime_input_id, content_json FROM session_runtime_inbox
 		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		    AND runtime_input_id = ANY($4::text[]) AND content_json IS NOT NULL`,
+		    AND runtime_input_id = ANY($4::text[]) AND content_json IS NOT NULL
+		    AND status IN ('queued', 'delivering', 'accepted')`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimeInputIDs,
 	)
 	if err != nil {

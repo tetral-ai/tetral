@@ -806,7 +806,6 @@ fn paged_load(last_range: fn(&str, usize) -> Answered) -> PagedLoad {
         r#"{"text":"part a","type":"text"}"#,
         r#"{"text":"part b","type":"text"}"#,
     );
-    let committed = stored_message("the first message");
     let (row_1, row_2) = (stored_message("row one"), stored_message("row two"));
     let big = stored_message(&"x".repeat(4_300_000));
     let half = big.len() / 2;
@@ -817,14 +816,6 @@ fn paged_load(last_range: fn(&str, usize) -> Answered) -> PagedLoad {
         loaded_entry(2, "assistant", None, &[second_a, second_b], false),
     ];
     load.inputs = vec![
-        loaded_row(
-            "rin_c",
-            "committed",
-            Some("evt_run_1"),
-            &committed,
-            false,
-            1,
-        ),
         loaded_row("rin_1", "delivering", None, &row_1, false, 2),
         loaded_row("rin_2", "queued", None, &row_2, false, 3),
         loaded_row("rin_3", "queued", None, &big, false, 4),
@@ -833,13 +824,12 @@ fn paged_load(last_range: fn(&str, usize) -> Answered) -> PagedLoad {
     let pages = vec![
         page(vec![entry_part(2, 0, second_a)], vec![], "c2"),
         page(vec![entry_part(2, 1, second_b)], vec![], "c3"),
-        page(vec![], vec![row_content("rin_c", None, &committed)], "c4"),
-        page(vec![], vec![row_content("rin_1", None, &row_1)], "c5"),
-        page(vec![], vec![row_content("rin_2", None, &row_2)], "c6"),
+        page(vec![], vec![row_content("rin_1", None, &row_1)], "c4"),
+        page(vec![], vec![row_content("rin_2", None, &row_2)], "c5"),
         page(
             vec![],
             vec![row_content("rin_3", Some(0), &big[..half])],
-            "c7",
+            "c6",
         ),
         last_range(&big, half),
     ];
@@ -905,7 +895,7 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
     run(TestClock::RealOnOneThread, async {
         let delivery =
             || input_request("sesn_k", "sthr_k", "rin_1", &messages_command(&["row one"]));
-        let all = ["c1", "c2", "c3", "c4", "c5", "c6", "c7"];
+        let all = ["c1", "c2", "c3", "c4", "c5", "c6"];
 
         let mut harness = start(&recorded);
         let whole = paged_load(whole_tail);
@@ -945,10 +935,9 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
             deliver_through(&mut harness, delivery(), Some(cut.load), cut_pages).await;
         let again = paged_load(whole_tail);
         let mut reload = again.load;
-        reload.inputs.truncate(3);
+        reload.inputs.truncate(2);
         reload.inputs.iter_mut().for_each(|row| {
             row.content_json = Some(stored_message(match row.runtime_input_id.as_str() {
-                "rin_c" => "the first message",
                 "rin_1" => "row one",
                 _ => "row two",
             }));
@@ -979,24 +968,14 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
             &[r#"{"text":"the first message","type":"text"}"#],
             true,
         )];
-        single.inputs = vec![
-            loaded_row(
-                "rin_c",
-                "committed",
-                Some("evt_run_1"),
-                &stored_message("the first message"),
-                true,
-                1,
-            ),
-            loaded_row(
-                "rin_1",
-                "delivering",
-                None,
-                &stored_message("row one"),
-                true,
-                2,
-            ),
-        ];
+        single.inputs = vec![loaded_row(
+            "rin_1",
+            "delivering",
+            None,
+            &stored_message("row one"),
+            true,
+            2,
+        )];
         let (single_answer, single_calls) =
             deliver_through(&mut harness, delivery(), Some(single), vec![]).await;
         let single_state = thread_state(&harness, "sesn_k", "sthr_k").await;
@@ -1027,11 +1006,11 @@ fn a_thread_takes_its_inputs_only_from_a_whole_load_and_never_the_row_that_canno
                 vec![
                     (
                         input_rejected(agent_runtime::AcceptInputFailure::ContextLoadFailed, false),
-                        8
+                        7
                     ),
                     (
                         input_rejected(agent_runtime::AcceptInputFailure::ContextLoadFailed, false),
-                        8
+                        7
                     ),
                 ],
                 (
@@ -1066,13 +1045,12 @@ fn committed_load(
     committed: &str,
 ) -> agent_controller::LoadContextResponse {
     let mut load = thread_load(thread, role);
-    load.inputs = vec![loaded_row(
-        committed,
-        "committed",
-        Some("evt_run_0"),
-        &stored_message("done"),
-        true,
+    load.entries = vec![loaded_entry(
         1,
+        "user",
+        Some(&format!("{committed}:0")),
+        &[r#"{"text":"done","type":"text"}"#],
+        true,
     )];
     load
 }
@@ -1720,6 +1698,101 @@ fn a_thread_load_that_two_deliveries_wait_for_runs_once_and_outlives_the_first_o
             )
         );
         harness.root.close().await;
+    });
+}
+
+fn loaded_thread(held: &HeldCall) -> (&'static str, String) {
+    let thread = match held.method {
+        "LoadContext" => held
+            .request::<agent_controller::LoadContextRequest>()
+            .scope
+            .map(|scope| scope.session_thread_id)
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    (held.method, thread)
+}
+
+#[test]
+fn the_load_that_brings_a_session_into_memory_is_the_only_load_of_its_thread_and_serves_no_other_thread_and_no_later_assembly()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut harness = start(&recorded);
+        let deliver = |harness: &Harness, thread: &str, input: &str| {
+            harness.accept_input(input_request(
+                "sesn_s",
+                thread,
+                input,
+                &messages_command(&[input]),
+            ))
+        };
+
+        let first = deliver(&harness, "sthr_a", "rin_1");
+        let held = harness.agent_controller.next().await;
+        let mut asked = vec![loaded_thread(&held)];
+        held.answer(&thread_load("sthr_a", "main"));
+        let first = first.answer().await;
+        let again = deliver(&harness, "sthr_a", "rin_2").answer().await;
+        asked.extend(pending_calls(&mut harness).iter().map(loaded_thread));
+        let its_own = (first, again, asked);
+        harness.root.close().await;
+
+        let mut harness = start(&recorded);
+        let first = deliver(&harness, "sthr_a", "rin_1");
+        let held = harness.agent_controller.next().await;
+        let mut asked = vec![loaded_thread(&held)];
+        let other = deliver(&harness, "sthr_b", "rin_2");
+        tokio::task::yield_now().await;
+        first.scope.close().await;
+        held.answer(&thread_load("sthr_a", "main"));
+        let held = harness.agent_controller.next().await;
+        asked.push(loaded_thread(&held));
+        held.answer(&thread_load("sthr_b", "subagent"));
+        let other = other.answer().await;
+        let late = deliver(&harness, "sthr_a", "rin_3").answer().await;
+        asked.extend(pending_calls(&mut harness).iter().map(loaded_thread));
+        let another_first = (other, late, asked);
+        harness.root.close().await;
+
+        let mut harness = start(&recorded);
+        let first = deliver(&harness, "sthr_a", "rin_1");
+        let held = harness.agent_controller.next().await;
+        let mut asked = vec![loaded_thread(&held)];
+        let mut paged = thread_load("sthr_a", "main");
+        paged.continuation = "c1".to_owned();
+        held.answer(&paged);
+        let held = harness.agent_controller.next().await;
+        asked.push(loaded_thread(&held));
+        let _ = held.fail(GrpcCode::Unavailable);
+        let first = first.answer().await;
+        let next = deliver(&harness, "sthr_a", "rin_2");
+        let held = harness.agent_controller.next().await;
+        asked.push(loaded_thread(&held));
+        held.answer(&thread_load("sthr_a", "main"));
+        let next = next.answer().await;
+        asked.extend(pending_calls(&mut harness).iter().map(loaded_thread));
+        let assembly_ended = (first, next, asked);
+        harness.root.close().await;
+
+        let load = |thread: &str| ("LoadContext", thread.to_owned());
+        assert_eq!(
+            (its_own, another_first, assembly_ended),
+            (
+                (accepted(), accepted(), vec![load("sthr_a")]),
+                (accepted(), accepted(), vec![load("sthr_a"), load("sthr_b")]),
+                (
+                    input_rejected(agent_runtime::AcceptInputFailure::ContextLoadFailed, true),
+                    accepted(),
+                    vec![
+                        load("sthr_a"),
+                        ("ReadInputContent", String::new()),
+                        load("sthr_a"),
+                    ]
+                ),
+            )
+        );
     });
 }
 

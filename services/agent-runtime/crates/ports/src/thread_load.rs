@@ -453,8 +453,7 @@ fn thread_inputs(
         let id = RuntimeInputId(row.runtime_input_id.clone());
         let notice = notice_kind(&row.input_kind);
         if row.status == "committed" && notice.is_none() {
-            inputs.hold_committed(id);
-            continue;
+            return Err(MALFORMED);
         }
         if inputs.has_committed(&id) {
             continue;

@@ -381,7 +381,6 @@ fn a_load_takes_the_rows_that_fit_and_holds_back_every_row_after_one_that_would_
         entries: vec![committed_by_history],
         inputs: vec![
             input("rin_00", "accepted", &text_message("in the history")),
-            input("rin_0c", "committed", &text_message("committed")),
             input("rin_01", "delivering", &text_message("A")),
             input("rin_02", "queued", &big),
             input("rin_03", "queued", &text_message("C")),
@@ -421,7 +420,7 @@ fn a_load_takes_the_rows_that_fit_and_holds_back_every_row_after_one_that_would_
             vec![],
         )
     );
-    response.inputs.remove(3);
+    response.inputs.remove(2);
     let after_the_end = inputs_of(&response);
     assert_eq!(
         (
@@ -440,15 +439,37 @@ fn a_load_takes_the_rows_that_fit_and_holds_back_every_row_after_one_that_would_
 }
 
 #[test]
+fn a_load_that_holds_a_committed_row_of_an_ordinary_input_is_malformed() {
+    let loaded = thread_snapshot(
+        agent_controller::LoadContextResponse {
+            thread: thread_of("main"),
+            inputs: vec![input("rin_c", "committed", &text_message("C"))],
+            ..agent_controller::LoadContextResponse::default()
+        },
+        &scope(),
+        EncodedBytes(4096),
+    );
+    assert_eq!(
+        loaded.err(),
+        Some(RuntimeFailure::MalformedAgentControllerAnswer)
+    );
+}
+
+#[test]
 fn a_held_or_committed_input_is_a_duplicate_but_at_the_first_delivery_of_a_row_a_load_took() {
     let response = agent_controller::LoadContextResponse {
-        entries: vec![agent_controller::LoadedEntry {
-            notice_key: Some("input:rin_n0".to_owned()),
-            ..entry(1, &[TEXT_PART], "runtime_notification")
-        }],
+        entries: vec![
+            agent_controller::LoadedEntry {
+                notice_key: Some("input:rin_n0".to_owned()),
+                ..entry(1, &[TEXT_PART], "runtime_notification")
+            },
+            agent_controller::LoadedEntry {
+                input_key: Some("rin_0c:0".to_owned()),
+                ..entry(2, &[TEXT_PART], "user")
+            },
+        ],
         inputs: vec![
             input("rin_01", "accepted", &text_message("A")),
-            input("rin_0c", "committed", &text_message("C")),
             input("rin_0q", "queued", &text_message("Q")),
         ],
         ..agent_controller::LoadContextResponse::default()
@@ -606,9 +627,12 @@ fn a_committed_notice_the_history_does_not_announce_is_queued_and_neither_an_ann
                     notice_key: Some("input:mm_ended_announced".to_owned()),
                     ..entry(2, &[TEXT_PART], "runtime_notification")
                 },
+                agent_controller::LoadedEntry {
+                    input_key: Some("rin_c:0".to_owned()),
+                    ..entry(3, &[TEXT_PART], "user")
+                },
             ],
             inputs: vec![
-                input("rin_c", "committed", &text_message("C")),
                 input("rin_ended", "dead_lettered", &text_message("E")),
                 notice_row("mm_announced", "committed", REPLACED),
                 notice_row("mm_new", "committed", REPLACED),

@@ -149,24 +149,6 @@
             ],
             "inputs": [
               {
-                "accept_order": "1",
-                "content_bytes": "50",
-                "content_json": "[{\"content\":[{\"type\":\"text\",\"text\":\"message A\"}]}]",
-                "input_kind": "messages",
-                "run_id": "evt_000000000000000e",
-                "runtime_input_id": "rin_0000000000000001",
-                "status": "committed"
-              },
-              {
-                "accept_order": "3",
-                "content_bytes": "50",
-                "content_json": "[{\"content\":[{\"type\":\"text\",\"text\":\"message C\"}]}]",
-                "input_kind": "messages",
-                "run_id": "evt_000000000000000e",
-                "runtime_input_id": "rin_0000000000000003",
-                "status": "committed"
-              },
-              {
                 "accept_order": "4",
                 "content_bytes": "70",
                 "content_json": "[{\"content\":[{\"type\":\"text\",\"text\":\"message after the new binding\"}]}]",

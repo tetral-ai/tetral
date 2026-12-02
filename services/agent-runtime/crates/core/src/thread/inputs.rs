@@ -101,10 +101,6 @@ impl ThreadInputs {
         }
     }
 
-    pub fn hold_committed(&mut self, id: RuntimeInputId) {
-        self.committed.insert(id);
-    }
-
     pub fn has_committed(&self, id: &RuntimeInputId) -> bool {
         self.committed.contains(id)
     }

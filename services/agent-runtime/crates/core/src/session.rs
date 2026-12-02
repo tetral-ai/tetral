@@ -1415,18 +1415,18 @@ fn install<B: ContextPort + TurnPort, M: ModelPort>(
         machine_table: machine_table.into(),
         retry_budgets,
     };
-    let state = Session {
+    let mut state = Session {
         calls: ports.0,
         model: ports.1,
         spawner: session.clone(),
         commands: commands.clone(),
         settings,
         held,
-        first_load: Some((load, first)),
         threads: BTreeMap::new(),
         next_attempt: 0,
         machine_messages: BTreeMap::new(),
     };
+    drop(state.load_of_a_thread(load, Some(first)));
     let task = session.spawn(state.run(receiver));
     Ok(LoadedSession {
         handle: SessionHandle { commands, deleted },
@@ -1458,7 +1458,6 @@ struct Session<B: ContextPort, M> {
     commands: QueueSender<SessionCommand>,
     settings: RegistrySettings,
     held: Held,
-    first_load: Option<(ThreadLoad, B::First)>,
     threads: BTreeMap<SessionThreadId, ThreadSlot>,
     next_attempt: u64,
     machine_messages: BTreeMap<RuntimeInputId, ContentDigest>,
@@ -1549,13 +1548,17 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
             Some(ThreadSlotState::Loading(load)) => return ThreadSlotAnswer::Loading(load.clone()),
             None => {}
         }
+        ThreadSlotAnswer::Loading(self.load_of_a_thread(load, None))
+    }
+
+    fn load_of_a_thread(
+        &mut self,
+        load: ThreadLoad,
+        first: Option<B::First>,
+    ) -> SharedWork<Result<ThreadHandle, RuntimeFailure>> {
+        let thread = load.scope.thread.clone();
         self.next_attempt += 1;
         let attempt = self.next_attempt;
-        let first = self
-            .first_load
-            .take()
-            .filter(|(first, _)| *first == load)
-            .map(|(_, first)| first);
         let thread_scope = self.spawner.child();
         let load = SharedWork::start(
             &thread_scope,
@@ -1589,7 +1592,7 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
                 state: ThreadSlotState::Loading(load.clone()),
             },
         );
-        ThreadSlotAnswer::Loading(load)
+        load
     }
 
     fn thread_loaded(
@@ -1703,7 +1706,6 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
     }
 
     async fn sweep(&mut self, signal: &StopSignal) {
-        self.first_load = None;
         for (thread, handle) in self.resident() {
             if let Ok(Departure::Left) = handle
                 .leave_if_idle(self.settings.thread_idle, signal)

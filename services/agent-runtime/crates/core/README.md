@@ -20,10 +20,14 @@ names a gRPC method, a proto message or a field of one.
 | `ProcessPort` | `register`, `report`, `check_bindings`, `release_binding` | `RuntimeFailure` |
 | `TokenPort` | `outbound_token`, `runtime_id`, `role_of` | none: `role_of` answers the role a token verifies with, or none |
 
-`load_session` reads a Session's facts and keeps the rest of the same answer
-as the load of the thread that asked: `load_thread` takes it as `first` and
-asks Agent Controller nothing, so the first delivery to a Session costs one
-load. A thread is loaded as a `ThreadSnapshot`: its facts, its requests, its
+`load_session` reads a Session's facts and hands the rest of the same answer
+on as the load of the thread that asked: when the Session is installed the
+assembly of that thread starts at once with it as `first` and asks Agent
+Controller nothing, so the first delivery to a Session costs one load. The
+answer lives only inside that one assembly, which drops it when it ends or is
+cancelled; the Session keeps none of it, and every other thread, and a later
+assembly of the same thread, asks for its own load. A thread is loaded as a
+`ThreadSnapshot`: its facts, its requests, its
 history as shared `ContextEntry` values, its stored prompt and its inputs.
 
 A write of `TurnPort` runs as an attempt of a durable write on the Spawner it
