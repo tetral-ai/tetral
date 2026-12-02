@@ -236,6 +236,9 @@ func commitInputDeclarationTx(
 		}
 		heldByRun = runID != "" && runID == mailbox.RunID.String
 	}
+	if ok && mailbox.Status == "cancelled" {
+		return nil, runtimecontrol.ErrRuntimeInputVoided
+	}
 	if !boundHere && !heldByRun {
 		return nil, status.Error(codes.FailedPrecondition, "runtime input is not deliverable")
 	}

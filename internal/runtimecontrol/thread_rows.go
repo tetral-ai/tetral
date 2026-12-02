@@ -95,22 +95,26 @@ func ThreadRunIDTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontroller
 
 var errRuntimeInputNotDeliverable = status.Error(codes.FailedPrecondition, "runtime input is not deliverable")
 
+var ErrRuntimeInputVoided = ScopeSupersededError(status.Error(codes.FailedPrecondition, "runtime input was voided"))
+
 func OpenThreadRunTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, runID string, runtimeInputIDs []string, now time.Time) error {
 	if runID == "" {
 		return status.Error(codes.InvalidArgument, "run id is required")
 	}
 	if len(runtimeInputIDs) > 0 {
-		var takeable int
+		var takeable, voided int
 		if err := tx.QueryRow(ctx,
-			`SELECT count(*)
+			`SELECT count(*) FILTER (WHERE status IN ('queued', 'delivering', 'accepted') AND run_id IS NULL),
+			        count(*) FILTER (WHERE status = 'cancelled')
 			   FROM session_runtime_inbox
 			  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-			    AND runtime_input_id = ANY($4::text[])
-			    AND status IN ('queued', 'delivering', 'accepted')
-			    AND run_id IS NULL`,
+			    AND runtime_input_id = ANY($4::text[])`,
 			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimeInputIDs,
-		).Scan(&takeable); err != nil {
+		).Scan(&takeable, &voided); err != nil {
 			return err
+		}
+		if voided > 0 {
+			return ErrRuntimeInputVoided
 		}
 		if takeable != len(uniqueStrings(runtimeInputIDs)) {
 			return errRuntimeInputNotDeliverable

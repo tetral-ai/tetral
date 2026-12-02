@@ -155,7 +155,7 @@ failure and `internal error` for every other.
 | A write is answered | The thread |
 | --- | --- |
 | committed or duplicate | applies the fact and goes on |
-| as of a stale binding | makes no further call and leaves memory |
+| as of a stale binding, or of an input the database voided | makes no further call and leaves memory |
 | refused by the thread's interrupt | writes nothing more, waits for that interrupt's delivery and closes the run with it |
 | with an outcome that stays unknown | leaves memory and is loaded again from what is stored |
 | with a refusal | commits one termination that names an input commit that was exhausted, or an invalid sequence for every other write, and leaves memory; a termination that cannot be stored is not tried again |
