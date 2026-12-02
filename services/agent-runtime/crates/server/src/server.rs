@@ -5,7 +5,9 @@ use tetral_observability::{Cause, FieldValue, Metrics, write_failure};
 use tetral_runtime_core::agent_controller_policy::EncodedBytes;
 use tetral_runtime_core::ids::RuntimeProcessId;
 use tetral_runtime_core::ports::{AgentControllerCalls, TokenPort};
-use tetral_runtime_core::session::{RegistrySettings, SessionCapacity, SessionRegistry};
+use tetral_runtime_core::session::{
+    BINDINGS_PER_CHECK, RegistrySettings, SessionCapacity, SessionRegistry,
+};
 use tetral_runtime_kernel::{
     ColdStartFailure, ColdStartPhase, CommandFailure, ProcessPhase, ProcessStart, Scope, race,
 };
@@ -153,6 +155,7 @@ where
     let root = scope.spawner();
     let settings = RegistrySettings {
         capacity: SessionCapacity(config.capacity.0),
+        bindings_per_check: BINDINGS_PER_CHECK,
         delivery: EncodedBytes(runtime_command_message_bytes() as u64),
         thread_sweep_interval: config.thread_sweep_interval,
         thread_idle: config.thread_idle,

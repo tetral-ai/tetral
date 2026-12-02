@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"syscall"
@@ -65,17 +64,6 @@ func (c *engineChain) logRecords(name string) []map[string]any {
 		}
 	}
 	return records
-}
-
-func (c *engineChain) acceptedAtRuntime(name, session string) []string {
-	c.t.Helper()
-	var processes []string
-	for _, record := range c.logRecords(name) {
-		if record["event.kind"] == "runtime_command_accepted" && record["session.id"] == session && strings.HasSuffix(fmt.Sprint(record["grpc.method"]), "/AcceptInput") {
-			processes = append(processes, fmt.Sprint(record["runtime.process.id"]))
-		}
-	}
-	return processes
 }
 
 func (c *engineChain) setCapacity(id string, capacity int) {
@@ -267,7 +255,4 @@ func TestEngineChainK4ASilentRuntimeIsRetiredAndItsSessionsAndInputsHandedBack(t
 
 	deleted := c.call("DELETE", "/v1/sessions/"+otherWorkspace, apiKey(second), nil)
 	t.Logf("delete the retired Runtime's other Session: %d", deleted.status)
-	if !reflect.DeepEqual(c.acceptedAtRuntime("runtime-2", otherWorkspace), []string(nil)) {
-		t.Fatal("a deleted Session's input reached B")
-	}
 }

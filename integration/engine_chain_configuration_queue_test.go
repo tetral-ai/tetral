@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tetral-ai/tetral/integration/enginetest"
 )
 
 const runtimeServicePath = "/tetral.agent_runtime.v1.AgentRuntimeService/"
@@ -26,14 +28,25 @@ func (c *engineChain) runtimeCalls(name string) []string {
 	return calls
 }
 
-func (c *engineChain) deliverySteps(name, session string) []string {
+func (c *engineChain) awaitServed(name string, want []string) {
+	c.t.Helper()
+	c.eventually("the calls "+name+" served are in its log", 30*time.Second, func() (bool, string) {
+		calls := c.runtimeCalls(name)
+		return len(calls) >= len(want), strings.Join(calls, ",")
+	})
+	if calls := c.runtimeCalls(name); !reflect.DeepEqual(calls, want) {
+		c.t.Fatalf("%s served %v; want %v", name, calls, want)
+	}
+}
+
+func (c *engineChain) configSteps(name, session string) []string {
 	c.t.Helper()
 	var steps []string
 	if _, err := os.Stat(filepath.Join(c.home, "logs", name+".log")); err != nil {
 		return steps
 	}
 	for _, record := range c.logRecords(name) {
-		if record["event.kind"] == "delivery_step" && record["session.id"] == session {
+		if record["event.kind"] == "delivery_step" && record["session.id"] == session && record["delivery.kind"] == "runtime_config_update" {
 			steps = append(steps, fmt.Sprint(record["runtime.input.id"], " ", record["finalization.disposition"]))
 		}
 	}
@@ -85,6 +98,7 @@ func (c *engineChain) inbox(session string) []inboxRow {
 
 func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 	c := newEngineChain(t)
+	c.developer = enginetest.NewDeveloper(t)
 	c.init()
 	c.env = append(c.env, "TETRAL_LOG_LEVEL=debug")
 	key := c.createWorkspace("first")
@@ -150,22 +164,21 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 	if got, want := c.configStanding(session), (configStanding{sessionGeneration: 3, bindingGeneration: 3}); got != want {
 		t.Fatalf("after the first load: %+v; want %+v", got, want)
 	}
-	if calls := c.runtimeCalls("runtime-1"); !reflect.DeepEqual(calls, []string{"AcceptInput OK"}) {
-		t.Fatalf("the Runtime served %v; want the one AcceptInput", calls)
-	}
+	served := []string{"AcceptInput OK"}
+	var stepped []string
+	c.awaitServed("runtime-1", served)
 
-	queue := func(controller int, operations []func(), wantQueued []string) (calls, steps int, inbox []inboxRow) {
+	queue := func(controller int, operations []func(), wantQueued []string) []inboxRow {
 		t.Helper()
 		if err := syscall.Kill(controller, syscall.SIGKILL); err != nil {
 			t.Fatal(err)
 		}
 		c.eventually("Agent Controller ended", 10*time.Second, func() (bool, string) { return !processAlive(controller), "" })
-		calls = len(c.runtimeCalls("runtime-1"))
 		before := c.inbox(session)
 		for _, operation := range operations {
 			operation()
 		}
-		inbox = c.inbox(session)[len(before):]
+		inbox := c.inbox(session)[len(before):]
 		var queued []string
 		for _, row := range inbox {
 			queued = append(queued, row.kind+" "+row.status)
@@ -173,27 +186,37 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		if !reflect.DeepEqual(queued, wantQueued) {
 			t.Fatalf("with no Agent Controller the stored inputs are %v; want %v", queued, wantQueued)
 		}
-		if served := c.runtimeCalls("runtime-1"); len(served) != calls {
-			t.Fatalf("with no Agent Controller the Runtime served %v", served[calls:])
+		if calls := c.runtimeCalls("runtime-1"); !reflect.DeepEqual(calls, served) {
+			t.Fatalf("with no Agent Controller the Runtime served %v; want no more than %v", calls, served)
 		}
-		return calls, len(c.deliverySteps("agent-controller-10", session)), inbox
+		return inbox
 	}
-	released := func(calls, steps int, queued []inboxRow, wantCalls []string, want configStanding) {
+	released := func(queued []inboxRow, wantCalls []string, want configStanding) {
 		t.Helper()
-		c.eventually("the queued work delivered", time.Minute, func() (bool, string) {
-			served := c.runtimeCalls("runtime-1")[calls:]
-			return len(served) >= len(wantCalls) && c.configStanding(session) == want, fmt.Sprint(served, c.configStanding(session), c.inbox(session))
+		served = append(served, wantCalls...)
+		stepped = append(stepped, fmt.Sprintf("runtime_config_update:%s:%d accepted", session, want.sessionGeneration))
+		delivered := func() []inboxRow {
+			inbox := c.inbox(session)
+			return inbox[len(inbox)-len(queued):]
+		}
+		c.eventually("the queued work delivered and its records written", time.Minute, func() (bool, string) {
+			accepted := 0
+			for _, row := range delivered() {
+				if row.status == "accepted" {
+					accepted++
+				}
+			}
+			calls, steps, standing := c.runtimeCalls("runtime-1"), c.configSteps("agent-controller-10", session), c.configStanding(session)
+			return accepted == len(queued) && standing == want && len(calls) >= len(served) && len(steps) >= len(stepped),
+				fmt.Sprint(calls, steps, standing, delivered())
 		})
-		time.Sleep(time.Second)
-		if served := c.runtimeCalls("runtime-1")[calls:]; !reflect.DeepEqual(served, wantCalls) {
-			t.Fatalf("the Runtime served %v; want %v", served, wantCalls)
+		if calls := c.runtimeCalls("runtime-1"); !reflect.DeepEqual(calls, served) {
+			t.Fatalf("the Runtime served %v; want %v", calls, served)
 		}
-		wantSteps := []string{fmt.Sprintf("runtime_config_update:%s:%d accepted", session, want.sessionGeneration)}
-		if stepped := c.deliverySteps("agent-controller-10", session)[steps:]; !reflect.DeepEqual(stepped, wantSteps) {
-			t.Fatalf("Agent Controller's configuration steps were %v; want %v", stepped, wantSteps)
+		if steps := c.configSteps("agent-controller-10", session); !reflect.DeepEqual(steps, stepped) {
+			t.Fatalf("Agent Controller's configuration steps were %v; want %v", steps, stepped)
 		}
-		inbox := c.inbox(session)
-		accepted := inbox[len(inbox)-len(queued):]
+		accepted := delivered()
 		for index, row := range accepted {
 			if row.id != queued[index].id || row.status != "accepted" || (index > 0 && !row.updatedAt.After(accepted[index-1].updatedAt)) {
 				t.Fatalf("the queued inputs ended as %+v; want each accepted after the one stored before it", accepted)
@@ -204,18 +227,18 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		}
 	}
 
-	calls, steps, inbox := queue(c.pid("agent-controller"), []func(){
+	inbox := queue(c.pid("agent-controller"), []func(){
 		notify, writeDrive, notify, func() { setTools("exec_command") },
 	}, []string{"machine_message queued", "machine_message queued"})
 	if got, want := c.configStanding(session), (configStanding{sessionGeneration: 5, bindingGeneration: 3, afterAcceptOrder: inbox[0].acceptOrder}); got != want {
 		t.Fatalf("with two changes stored and none sent: %+v; want %+v", got, want)
 	}
 	controller := c.startController(10, 11)
-	released(calls, steps, inbox,
+	released(inbox,
 		[]string{"AcceptNonStartingInput OK", "ApplyRuntimeConfig OK", "AcceptNonStartingInput OK"},
 		configStanding{sessionGeneration: 5, bindingGeneration: 5})
 
-	calls, steps, inbox = queue(controller, []func(){
+	inbox = queue(controller, []func(){
 		func() { c.sendMessage(key, session, "a message before the change") }, notify,
 		func() { setTools("view_image") },
 		func() { c.sendMessage(key, session, "a message after the change") },
@@ -224,7 +247,7 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		t.Fatalf("with one change stored between two messages: %+v; want %+v", got, want)
 	}
 	c.startController(10, 11)
-	released(calls, steps, inbox,
+	released(inbox,
 		[]string{"AcceptInput OK", "AcceptNonStartingInput OK", "ApplyRuntimeConfig OK", "AcceptInput OK"},
 		configStanding{sessionGeneration: 6, bindingGeneration: 6})
 	if state := c.inputs(session); state != "inbox=accepted,accepted,accepted owed=0 errors=0 messages=3" {

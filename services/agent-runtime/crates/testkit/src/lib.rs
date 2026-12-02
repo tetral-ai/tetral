@@ -9,7 +9,7 @@ use std::sync::Once;
 use std::time::Duration;
 
 use tetral_runtime_core::agent_controller_policy::EncodedBytes;
-use tetral_runtime_core::session::{RegistrySettings, SessionCapacity};
+use tetral_runtime_core::session::{BINDINGS_PER_CHECK, RegistrySettings, SessionCapacity};
 use tetral_runtime_ports::transport::runtime_command_message_bytes;
 
 use tetral_observability as _;
@@ -56,6 +56,7 @@ pub fn run<F: Future>(clock: TestClock, future: F) -> F::Output {
 pub fn registry_settings() -> RegistrySettings {
     RegistrySettings {
         capacity: SessionCapacity(256),
+        bindings_per_check: BINDINGS_PER_CHECK,
         delivery: EncodedBytes(runtime_command_message_bytes() as u64),
         thread_sweep_interval: Duration::from_millis(60_000),
         thread_idle: Duration::from_millis(1_800_000),

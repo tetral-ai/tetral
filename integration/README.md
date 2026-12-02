@@ -132,7 +132,7 @@ cargo test --locked -p tetral-runtime-testkit --test thread_level --test session
 | a system of its own: home, database, ports | `c := newEngineChain(t)`; it is stopped when the test ends |
 | the launcher's commands | `c.init()`, `c.start()`, `c.stop()`, `c.run("provider-key", "add", …)` |
 | a workspace and its API key | `key := c.createWorkspace("name")` |
-| a call on the public address | `c.call(method, path, apiKey(key), body)` returns the status, the headers and the body; `c.createAgent`, `c.createSession`, `c.sendMessage` are the common ones |
+| a call on the public address | `c.call(method, path, apiKey(key), body)` returns the status, the headers and the body; `c.createAgent`, `c.createSession`, `c.sendMessage` are the common ones. With `c.developer = enginetest.NewDeveloper(t)` set after `newEngineChain`, each request and answer is held to the OpenAPI file |
 | wait for a state | `c.eventually("what is awaited", limit, func() (bool, string) {…})`; the string is what the failure prints |
 | read the rows | `c.admin`, a connection that sees every workspace (`c.admin.QueryRow(…)`); `c.inputs(session)`, `c.binding(session)`, `c.rowsOf(session)` |
 | read a process's records | `c.logRecords("agent-controller")`, one map for each JSON line of `logs/<name>.log` |
@@ -141,7 +141,7 @@ cargo test --locked -p tetral-runtime-testkit --test thread_level --test session
 | call `runtimeapi` as a Runtime would | `c.runtimeAPIAs("runtime-1")` with `c.scopeOf(session, binding)` |
 | a setting of a process | `c.env = append(c.env, "NAME=value")` before `c.start()`, for the settings the launcher passes on ([its README](../internal/launcher/README.md#commands)) |
 | an Agent Controller of the test's own, beside the first or after it ended | `c.startController(grpcOffset, httpOffset, settings…)` returns its PID |
-| the commands a Runtime served, in order | `c.runtimeCalls("runtime-1")`, with `TETRAL_LOG_LEVEL=debug` |
+| the commands a Runtime served, in order | `c.awaitServed("runtime-1", want)` waits until the log holds as many and compares them all; `c.runtimeCalls("runtime-1")` reads them once. Both need `TETRAL_LOG_LEVEL=debug` |
 
 When a launcher command fails, the failure prints the command's output and the
 last lines of each process's log.
@@ -190,7 +190,9 @@ Rules that keep these tests worth having:
    Agent Controller, stores the work through the public address and starts
    one again (`c.startController`).
 4. **Wait for a state, never for a time.** `c.eventually` with a limit; no
-   sleep.
+   sleep. An answer on the wire, the row's commit and a process's log record
+   are three moments: wait until every row and every record the path must
+   leave is there, then compare the whole sequence.
 5. **When the path was in the table of unproven paths**, remove its line from
    `services/agent-controller/delivery/paths-not-yet-proven.json` in the same
    change; `static/delivery_paths_not_yet_proven_test.go` fails until the

@@ -11,11 +11,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tetral-ai/tetral/integration/enginetest"
 )
 
 func newOneSlotChain(t *testing.T, settings ...string) (c *engineChain, key, agent string) {
 	t.Helper()
 	c = newEngineChain(t)
+	c.developer = enginetest.NewDeveloper(t)
 	c.init()
 	c.setCapacity("runtime-1", 1)
 	c.env = append(append(c.env, "TETRAL_LOG_LEVEL=debug", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=3600000"), settings...)
@@ -26,20 +29,22 @@ func newOneSlotChain(t *testing.T, settings ...string) (c *engineChain, key, age
 
 func (c *engineChain) releasedAndTakenByTheNextSession(key, agent, released string, held sessionBinding) {
 	c.t.Helper()
+	served := []string{"AcceptInput OK", "CleanupSession OK", "AcceptInput OK"}
 	c.eventually("the Session released and its Runtime told", 20*time.Second, func() (bool, string) {
 		b, bound := c.binding(released)
 		calls := c.runtimeCalls("runtime-1")
-		return !bound && len(calls) == 2, strings.Join(append(calls, b.bindingID), ",")
+		return !bound && len(calls) >= 2, strings.Join(append(calls, b.bindingID), ",")
 	})
+	if calls := c.runtimeCalls("runtime-1"); !reflect.DeepEqual(calls, served[:2]) {
+		c.t.Fatalf("before the next Session the Runtime served %v; want %v", calls, served[:2])
+	}
 	next := c.createSession(key, agent)
 	c.sendMessage(key, next, "a message for the freed place")
 	taken := c.awaitAccepted(next, 1, "runtime-1")
 	if taken.processID != held.processID || taken.generation <= held.generation {
 		c.t.Fatalf("the next Session is bound as %+v; want the process of %+v under a later generation", taken, held)
 	}
-	if calls, want := c.runtimeCalls("runtime-1"), []string{"AcceptInput OK", "CleanupSession OK", "AcceptInput OK"}; !reflect.DeepEqual(calls, want) {
-		c.t.Fatalf("the Runtime served %v; want %v", calls, want)
-	}
+	c.awaitServed("runtime-1", served)
 	if state := c.inputs(next); state != "inbox=accepted owed=0 errors=0 messages=1" {
 		c.t.Fatalf("the next Session: %s", state)
 	}

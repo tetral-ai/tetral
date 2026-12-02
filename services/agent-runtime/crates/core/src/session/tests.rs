@@ -175,6 +175,7 @@ impl Harness {
         };
         let settings = RegistrySettings {
             capacity,
+            bindings_per_check: BINDINGS_PER_CHECK,
             delivery: EncodedBytes(4_194_304),
             thread_sweep_interval: Duration::from_millis(60_000),
             thread_idle: Duration::from_millis(1_800_000),
@@ -403,6 +404,17 @@ impl Harness {
         answer
     }
 
+    fn checked(&self, binding_generation: i64) -> CheckedBinding {
+        let Some(entry) = self.registry.sessions.get(&session()) else {
+            panic!("the harness names the residency of a session in memory");
+        };
+        CheckedBinding {
+            key: session(),
+            fence: fence(binding_generation),
+            residency: entry.residency,
+        }
+    }
+
     fn hold_the_drain(&self) -> QueueSender<()> {
         let (finish, mut finished) = bounded_queue(1);
         let signal = self.signal.clone();
@@ -582,18 +594,24 @@ fn a_cleanup_is_answered_completed_only_after_the_scope_of_the_binding_it_names_
 enum Departure {
     TakenOverByALaterGeneration,
     CleanedUp,
+    AnsweredAbsent,
 }
 
 #[test]
-fn a_later_generation_is_loaded_before_the_scope_of_the_residency_it_replaces_has_drained() {
+fn only_a_later_generation_of_its_session_takes_the_place_of_a_residency_whose_scope_has_not_drained()
+ {
     let mut cells = Vec::new();
-    for departure in [Departure::TakenOverByALaterGeneration, Departure::CleanedUp] {
+    for departure in [
+        Departure::TakenOverByALaterGeneration,
+        Departure::CleanedUp,
+        Departure::AnsweredAbsent,
+    ] {
         cells.push(run(async {
             let mut h = Harness::of_capacity(SessionCapacity(1));
             h.resident().await;
             let finish = h.hold_the_drain();
             let mut while_the_old_scope_is_held = Vec::new();
-            let mut after_the_drain = Vec::new();
+            let mut cleanup = None;
             match departure {
                 Departure::TakenOverByALaterGeneration => {
                     let mut later = h.ready(2).await;
@@ -603,34 +621,47 @@ fn a_later_generation_is_loaded_before_the_scope_of_the_residency_it_replaces_ha
                     let mut replayed = h.ready(1).await;
                     while_the_old_scope_is_held
                         .push(("the old generation", h.readiness(&mut replayed).await));
-                    let mut other = h.ready_of(session_named("sesn_other"), 1, None).await;
-                    while_the_old_scope_is_held
-                        .push(("another session", h.readiness(&mut other).await));
                 }
                 Departure::CleanedUp => {
-                    let mut cleanup = h.cleanup(1, "cleanup_1").await;
-                    let answered = h.answered_without_a_drain(&mut cleanup).await;
+                    let mut asked = h.cleanup(1, "cleanup_1").await;
+                    let answered = h.answered_without_a_drain(&mut asked).await;
                     assert_eq!(answered, None, "the cleanup waits for its scope");
-                    drop(cleanup);
+                    cleanup = Some(asked);
+                    let mut bound_again = h.ready(2).await;
+                    while_the_old_scope_is_held.push((
+                        "the session under its next binding",
+                        h.readiness(&mut bound_again).await,
+                    ));
+                }
+                Departure::AnsweredAbsent => {
+                    let absent = vec![h.checked(1)];
+                    h.hand(RegistryMessage::BindingsChecked { absent }).await;
                 }
             }
+            let mut other = h.ready_of(session_named("sesn_other"), 1, None).await;
+            while_the_old_scope_is_held.push(("another session", h.readiness(&mut other).await));
             let held = h.held();
             drop(finish);
             h.settle_all(Kind::Drained, 1).await;
             let drained = h.held();
+            let cleanup = match cleanup.as_mut() {
+                Some(cleanup) => h.answered_without_a_drain(cleanup).await,
+                None => None,
+            };
             if departure == Departure::TakenOverByALaterGeneration {
-                let mut cleanup = h.cleanup(2, "cleanup_2").await;
-                assert_eq!(h.answer(&mut cleanup).await, CleanupAnswer::Completed);
+                let mut later = h.cleanup(2, "cleanup_2").await;
+                assert_eq!(h.answer(&mut later).await, CleanupAnswer::Completed);
             }
             let mut other = h.ready_of(session_named("sesn_other"), 1, None).await;
             h.settle_all(Kind::Loaded, 1).await;
-            after_the_drain.push(("another session", h.readiness(&mut other).await));
+            let after_the_drain = h.readiness(&mut other).await;
             let left = h.held();
             h.close().await;
             (
                 departure,
                 while_the_old_scope_is_held,
                 (held, drained),
+                cleanup,
                 after_the_drain,
                 left,
             )
@@ -638,6 +669,14 @@ fn a_later_generation_is_loaded_before_the_scope_of_the_residency_it_replaces_ha
     }
     let one = Held {
         sessions: 1,
+        draining: 0,
+    };
+    let leaving = Held {
+        sessions: 0,
+        draining: 1,
+    };
+    let none = Held {
+        sessions: 0,
         draining: 0,
     };
     assert_eq!(
@@ -657,23 +696,30 @@ fn a_later_generation_is_loaded_before_the_scope_of_the_residency_it_replaces_ha
                     },
                     one,
                 ),
-                vec![("another session", Readiness::Resident)],
+                None,
+                Readiness::Resident,
                 one,
             ),
             (
                 Departure::CleanedUp,
-                vec![],
-                (
-                    Held {
-                        sessions: 0,
-                        draining: 1,
-                    },
-                    Held {
-                        sessions: 0,
-                        draining: 0,
-                    },
-                ),
-                vec![("another session", Readiness::Resident)],
+                vec![
+                    (
+                        "the session under its next binding",
+                        Readiness::CapacityExceeded
+                    ),
+                    ("another session", Readiness::CapacityExceeded),
+                ],
+                (leaving, none),
+                Some(CleanupAnswer::Completed),
+                Readiness::Resident,
+                one,
+            ),
+            (
+                Departure::AnsweredAbsent,
+                vec![("another session", Readiness::CapacityExceeded)],
+                (leaving, none),
+                None,
+                Readiness::Resident,
                 one,
             ),
         ]
@@ -832,16 +878,16 @@ fn a_loading_residency_that_is_retired_fails_its_waiters_and_gives_its_slot_back
             }
             let waiter = h.readiness(&mut waiter).await;
             h.hand(late_load).await;
+            let cleanup = match cleanup.as_mut() {
+                Some(cleanup) => Some(h.answer(cleanup).await),
+                None => None,
+            };
             let mut next = match later {
                 Some(later) => later,
                 None => h.ready_of(session_named("sesn_other"), 1, None).await,
             };
             h.settle_all(Kind::Loaded, 1).await;
             let next = h.readiness(&mut next).await;
-            let cleanup = match cleanup.as_mut() {
-                Some(cleanup) => Some(h.answer(cleanup).await),
-                None => None,
-            };
             h.settle_all(Kind::Drained, usize::from(cleanup.is_none()))
                 .await;
             let mut full = h.ready_of(session_named("sesn_third"), 1, None).await;

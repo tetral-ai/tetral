@@ -1,5 +1,7 @@
+use prost::Message;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 use std::time::Duration;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{
@@ -11,13 +13,14 @@ use tetral_runtime_core::machine_table::{
     parse_machine_message, parse_machine_table,
 };
 use tetral_runtime_core::session::{
-    BindingFence, ReadinessFailure, Registration, RegistrySettings, RetryBudgets, SessionCapacity,
-    SessionGone, SessionHandle,
+    BINDINGS_PER_CHECK, BindingFence, BindingsPerCheck, ReadinessFailure, Registration,
+    RegistrySettings, RetryBudgets, SessionCapacity, SessionGone, SessionHandle,
 };
 use tetral_runtime_core::session_config::{
     DriveAccess, SessionConfig, ToolConfig, ToolPolicy, ToolsetPolicy, parse_session_config,
 };
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
+use tetral_runtime_ports::transport::agent_controller_message_bounds;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_testkit::fake_agent_controller::{CallEnd, HeldCall, panic_site};
@@ -617,6 +620,204 @@ fn an_absent_answer_that_arrives_after_its_residency_was_replaced_ends_no_reside
             harness.root.close().await;
         });
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Round {
+    AbsentInTheLastBatch,
+    ALaterBatchFails,
+    TheFirstBatchFails,
+    AnEntryMissing,
+    AnEntryUnspecified,
+    EntriesInAnotherOrder,
+}
+
+#[test]
+fn a_binding_check_asks_about_every_residency_in_batches_and_trusts_only_a_batch_answered_whole() {
+    let present = agent_controller::RuntimeBindingPresence::Present;
+    let absent = agent_controller::RuntimeBindingPresence::Absent;
+    let unspecified = agent_controller::RuntimeBindingPresence::Unspecified;
+    let (a, b, c) = (
+        binding_check("sesn_a", 1),
+        binding_check("sesn_b", 1),
+        binding_check("sesn_c", 1),
+    );
+    let mut cells = Vec::new();
+    for round in [
+        Round::AbsentInTheLastBatch,
+        Round::ALaterBatchFails,
+        Round::TheFirstBatchFails,
+        Round::AnEntryMissing,
+        Round::AnEntryUnspecified,
+        Round::EntriesInAnotherOrder,
+    ] {
+        let recorded = recorded_telemetry();
+        let _installed = recorded.telemetry.install_scoped();
+        cells.push(run(TestClock::Paused, async {
+            let two = NonZeroUsize::new(2).expect("two is not zero");
+            let mut harness = start_with(
+                &recorded,
+                RegistrySettings {
+                    capacity: SessionCapacity(3),
+                    bindings_per_check: BindingsPerCheck(two),
+                    thread_sweep_interval: SWEEP,
+                    ..registry_settings()
+                },
+            );
+            let installed = config(1, "Operate.", true);
+            let table = machines("comp_cloud");
+            let mut sessions = Vec::new();
+            for session in ["sesn_a", "sesn_b", "sesn_c"] {
+                sessions.push(
+                    harness
+                        .resident(session, &installed, &table, budgets(3, 2))
+                        .await,
+                );
+            }
+            register(&harness).await;
+            let (first, asked_first) = check_held_after_a_sweep(&mut harness).await;
+            let first_answer = match round {
+                Round::AbsentInTheLastBatch => {
+                    standings(vec![(a.clone(), present), (b.clone(), present)])
+                }
+                Round::ALaterBatchFails => {
+                    standings(vec![(a.clone(), absent), (b.clone(), present)])
+                }
+                Round::TheFirstBatchFails | Round::AnEntryMissing => {
+                    standings(vec![(a.clone(), absent)])
+                }
+                Round::AnEntryUnspecified => {
+                    standings(vec![(a.clone(), absent), (b.clone(), unspecified)])
+                }
+                Round::EntriesInAnotherOrder => {
+                    standings(vec![(b.clone(), absent), (a.clone(), absent)])
+                }
+            };
+            let answered_first = ended(first, |check| match round {
+                Round::TheFirstBatchFails => check.fail(GrpcCode::Unavailable),
+                _ => check.answer(&first_answer),
+            });
+            let second = call_held_once_settled(&mut harness).await;
+            let asked_second: Asked = second.as_ref().map(|held| (held.method, held.request()));
+            let answered_second = ended(second, |check| match round {
+                Round::AbsentInTheLastBatch => check.answer(&standings(vec![(c.clone(), absent)])),
+                _ => check.fail(GrpcCode::Unavailable),
+            });
+            let third = call_held_once_settled(&mut harness)
+                .await
+                .map(|call| call.method);
+            let mut in_memory = Vec::new();
+            for session in &sessions {
+                in_memory.push(read(session, &harness).await.is_ok());
+            }
+            let refused_at_once = placed_at_once(&harness, "sesn_d").await;
+            let load_started = harness.agent_controller.try_next().map(|call| call.method);
+            let (again, asked_again) = check_held_after_a_sweep(&mut harness).await;
+            drop(again);
+            harness.root.close().await;
+            (
+                round,
+                (asked_first, answered_first),
+                (asked_second, answered_second, third),
+                in_memory,
+                (refused_at_once, load_started),
+                asked_again,
+            )
+        }));
+    }
+    let ran = Some(CallEnd::RanToItsAnswer);
+    let first = (check_of(vec![a.clone(), b.clone()]), ran);
+    let full = (Some(Err(ReadinessFailure::CapacityExceeded)), None);
+    let placed = (None, Some("LoadContext"));
+    let nothing_more = (None, None, None);
+    assert_eq!(
+        cells,
+        vec![
+            (
+                Round::AbsentInTheLastBatch,
+                first.clone(),
+                (check_of(vec![c.clone()]), ran, None),
+                vec![true, true, false],
+                placed.clone(),
+                check_of(vec![a.clone(), b.clone()]),
+            ),
+            (
+                Round::ALaterBatchFails,
+                first.clone(),
+                (check_of(vec![c.clone()]), ran, None),
+                vec![false, true, true],
+                placed,
+                check_of(vec![b.clone(), c.clone()]),
+            ),
+            (
+                Round::TheFirstBatchFails,
+                first.clone(),
+                nothing_more.clone(),
+                vec![true, true, true],
+                full.clone(),
+                check_of(vec![a.clone(), b.clone()]),
+            ),
+            (
+                Round::AnEntryMissing,
+                first.clone(),
+                nothing_more.clone(),
+                vec![true, true, true],
+                full.clone(),
+                check_of(vec![a.clone(), b.clone()]),
+            ),
+            (
+                Round::AnEntryUnspecified,
+                first.clone(),
+                nothing_more.clone(),
+                vec![true, true, true],
+                full.clone(),
+                check_of(vec![a.clone(), b.clone()]),
+            ),
+            (
+                Round::EntriesInAnotherOrder,
+                first,
+                nothing_more,
+                vec![true, true, true],
+                full,
+                check_of(vec![a, b]),
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_binding_check_of_the_most_bindings_and_its_answer_are_a_small_part_of_the_largest_message() {
+    let bounds = agent_controller_message_bounds("CheckRuntimeBindings");
+    let bindings: Vec<agent_controller::RuntimeBindingCheck> = (0..BINDINGS_PER_CHECK.0.get())
+        .map(|index| agent_controller::RuntimeBindingCheck {
+            workspace_id: format!("wksp_{index:016x}"),
+            session_id: format!("sesn_{index:016x}"),
+            binding_id: format!("bind_{index:016x}"),
+            binding_generation: i64::MAX,
+        })
+        .collect();
+    let absent = agent_controller::RuntimeBindingPresence::Absent;
+    let response = standings(
+        bindings
+            .iter()
+            .map(|binding| (binding.clone(), absent))
+            .collect(),
+    );
+    let request = agent_controller::CheckRuntimeBindingsRequest {
+        runtime_process_id: "7f1c2a9e-5b3d-4c8a-9e21-0d6f4b7a1c35".to_owned(),
+        registration_receipt: "Zm9yLXRoZS1zaXplLW9mLWEtcmVhbC1yZWNlaXB0LTQz".to_owned(),
+        bindings,
+    };
+    let sizes = (request.encoded_len(), response.encoded_len());
+    assert_eq!(
+        (
+            sizes,
+            bounds.send,
+            bounds.receive,
+            32 * sizes.0.max(sizes.1) <= bounds.send.min(bounds.receive)
+        ),
+        ((81_084, 85_000), 4_194_304, 4_194_304, true)
+    );
 }
 
 #[test]

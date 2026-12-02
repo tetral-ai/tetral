@@ -2466,17 +2466,25 @@ fn a_request_of_a_later_binding_that_starts_no_load_leaves_the_held_residency_an
         let mut delivery =
             input_request("sesn_f", "sthr_f", "rin_2", &messages_command(&["hello"]));
         delivery.binding_generation = later;
-        let taken_over =
-            deliver_loaded(&mut harness, delivery, thread_load("sthr_f", "main")).await;
-        let replayed = harness
-            .accept_input(input_request(
-                "sesn_f",
-                "sthr_f",
-                "rin_1",
-                &messages_command(&["hello"]),
-            ))
-            .answer()
-            .await;
+        let taken_over = tokio::time::timeout(
+            Duration::from_secs(5),
+            deliver_loaded(&mut harness, delivery, thread_load("sthr_f", "main")),
+        )
+        .await
+        .ok();
+        let replayed = tokio::time::timeout(
+            Duration::from_secs(5),
+            harness
+                .accept_input(input_request(
+                    "sesn_f",
+                    "sthr_f",
+                    "rin_1",
+                    &messages_command(&["hello"]),
+                ))
+                .answer(),
+        )
+        .await
+        .ok();
         let after = (
             old.thread_context(&signal).await.is_ok(),
             harness.active_sessions().await,
@@ -2485,8 +2493,11 @@ fn a_request_of_a_later_binding_that_starts_no_load_leaves_the_held_residency_an
         assert_eq!(
             (taken_over, replayed, after),
             (
-                accepted(),
-                input_rejected(agent_runtime::AcceptInputFailure::BindingMismatch, true),
+                Some(accepted()),
+                Some(input_rejected(
+                    agent_runtime::AcceptInputFailure::BindingMismatch,
+                    true
+                )),
                 (false, "runtime_active_sessions 1".to_owned(), vec![]),
             )
         );

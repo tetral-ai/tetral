@@ -58,8 +58,10 @@ registry task
 ```
 
 A residency takes one of the process's places (`TETRAL_RUNTIME_CAPACITY`)
-from the start of its load until its entry leaves the registry; its Scope
-drains after that, in the background, and holds no place. A residency ends
+from the start of its load until its Scope has drained: one that has left the
+registry and still drains keeps its place, so no other Session loads beside
+work that has not stopped. The one exception is a later binding of the same
+Session, which takes the place over at once. A residency ends
 by a `CleanupSession` for its binding, by a delivery under a later binding of
 its Session, by an `absent` answer of the binding check, or by a failed load
 or a defect of its task. `ApplyRuntimeConfig` is taken by the Session task in
@@ -418,9 +420,9 @@ load outlasted the request deadline`), with the same effect.
 
 `CleanupSession` is addressed by its binding and asks Agent Controller for
 nothing. One that names the binding the Runtime holds for the Session ends
-that residency whatever its threads hold: the entry leaves the registry, its
-place is free for another Session at once, and the answer is `completed` when
-the residency's Scope has drained. A first load still in flight is ended the
+that residency whatever its threads hold: the entry leaves the registry, and
+when the residency's Scope has drained its place is free for another Session
+and the answer is `completed`. A first load still in flight is ended the
 same way: each delivery that waits for it answers `CONTEXT_LOAD_FAILED`,
 retryable, and the load's result can no longer bring the Session into memory.
 One that names any other binding, or a Session with nothing in memory, ends
@@ -435,20 +437,23 @@ A delivery under a later binding takes the Session over. `AcceptInput` whose
 binding has a higher generation than the residency in memory first checks the
 request's deadline, and one that has passed changes nothing. Otherwise it
 ends the earlier residency as a release does and loads the Session under the
-new binding without waiting for the earlier Scope to drain; the place is
-counted once. `AcceptNonStartingInput` and `ApplyRuntimeConfig` under a later
+new binding without waiting for the earlier Scope to drain: the place passes
+to the new residency and is counted once. `AcceptNonStartingInput` and `ApplyRuntimeConfig` under a later
 binding load nothing and leave the earlier residency as it is: they answer
 `accepted` and `no_residency`. A request under any other binding than the
 held one or a later one answers `BINDING_MISMATCH`.
 
 The binding check repairs a release the Runtime was never told of. At each
 sweep (`TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS`) after its registration, a
-Runtime that holds at least one residency, a loading one included, sends one
-`CheckRuntimeBindings` that names every binding it holds; none is sent while
-one is out. A residency ends, as by a release, only when the answer says
-`absent` for its binding and the residency is still the one the question was
-about. `present`, an answer that does not name the binding, a failure and a
-timeout leave it.
+Runtime that holds at least one residency, a loading one included, asks about
+every binding it holds, 1,000 to a `CheckRuntimeBindings` call, one call after
+the other; no round starts while one is out. A full call and its answer are
+about 85 KB of the 4 MiB a message may be. An answer counts only whole: it
+names each binding of its call, in the call's order, as `present` or
+`absent`. A call that fails, times out or is answered otherwise ends the
+round, and what the calls before it answered stands. A residency ends, as by
+a cleanup, only when a whole answer says `absent` for its binding and the
+residency is still the one the question was about.
 
 ### Process registration and shutdown
 

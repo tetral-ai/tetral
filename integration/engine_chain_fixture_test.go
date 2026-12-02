@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tetral-ai/tetral/integration/enginetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 )
 
@@ -38,6 +39,7 @@ type engineChain struct {
 	outputs     []string
 	initArgs    []string
 	env         []string
+	developer   *enginetest.Developer
 }
 
 func engineBin(t *testing.T) string {
@@ -275,7 +277,11 @@ func (c *engineChain) call(method, path string, header http.Header, body any) pu
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	response, err := (&http.Client{Timeout: 30 * time.Second}).Do(request)
+	transport := http.DefaultTransport
+	if c.developer != nil {
+		transport = c.developer.Transport(transport)
+	}
+	response, err := (&http.Client{Timeout: 30 * time.Second, Transport: transport}).Do(request)
 	if err != nil {
 		c.t.Fatalf("%s %s: %v", method, path, err)
 	}

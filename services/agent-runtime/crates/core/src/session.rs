@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -86,6 +87,14 @@ pub enum Admission {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionCapacity(pub u32);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BindingsPerCheck(pub NonZeroUsize);
+
+pub const BINDINGS_PER_CHECK: BindingsPerCheck = BindingsPerCheck(match NonZeroUsize::new(1_000) {
+    Some(bindings) => bindings,
+    None => panic!("one binding check asks about at least one binding"),
+});
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Registration {
     pub process: RuntimeProcessId,
@@ -95,6 +104,7 @@ pub struct Registration {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RegistrySettings {
     pub capacity: SessionCapacity,
+    pub bindings_per_check: BindingsPerCheck,
     pub delivery: EncodedBytes,
     pub thread_sweep_interval: Duration,
     pub thread_idle: Duration,
@@ -273,8 +283,16 @@ struct Flight {
 struct Draining {
     key: SessionKey,
     fence: BindingFence,
+    place: Place,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Kept,
+    PassedOn,
+}
+
+#[derive(Clone)]
 struct CheckedBinding {
     key: SessionKey,
     fence: BindingFence,
@@ -386,8 +404,7 @@ enum RegistryMessage {
     },
     Registered(Registration),
     BindingsChecked {
-        asked: Vec<CheckedBinding>,
-        answer: Option<agent_controller::CheckRuntimeBindingsResponse>,
+        absent: Vec<CheckedBinding>,
     },
     Sweep,
 }
@@ -670,7 +687,8 @@ impl<B: AgentControllerCalls> Registry<B> {
                         answer(&reply, Err(ReadinessFailure::BindingMismatch), signal).await;
                     }
                     Standing::Later => {
-                        self.retire(&key, SessionEnd::Released, signal).await;
+                        self.retire(&key, SessionEnd::Released, Place::PassedOn, signal)
+                            .await;
                         self.ready(key, fence, load, reply, signal).await;
                     }
                     Standing::Free | Standing::Held => {
@@ -727,7 +745,8 @@ impl<B: AgentControllerCalls> Registry<B> {
             } => {
                 record_session_defect(&key, &defect);
                 if self.entry_of(&key, residency).is_some() {
-                    self.retire(&key, SessionEnd::Released, signal).await;
+                    self.retire(&key, SessionEnd::Released, Place::Kept, signal)
+                        .await;
                 }
             }
             RegistryMessage::Drained { residency } => self.drained(residency, signal).await,
@@ -757,8 +776,14 @@ impl<B: AgentControllerCalls> Registry<B> {
                     .await;
             }
             RegistryMessage::Registered(registration) => self.registration = Some(registration),
-            RegistryMessage::BindingsChecked { asked, answer } => {
-                self.bindings_checked(asked, answer, signal).await;
+            RegistryMessage::BindingsChecked { absent } => {
+                self.check = BindingCheck::Idle;
+                for checked in absent {
+                    if self.entry_of(&checked.key, checked.residency).is_some() {
+                        self.retire(&checked.key, SessionEnd::Released, Place::Kept, signal)
+                            .await;
+                    }
+                }
             }
             RegistryMessage::Sweep => {
                 for entry in self.sessions.values() {
@@ -795,7 +820,13 @@ impl<B: AgentControllerCalls> Registry<B> {
         }
     }
 
-    async fn retire(&mut self, key: &SessionKey, end: SessionEnd, signal: &StopSignal) {
+    async fn retire(
+        &mut self,
+        key: &SessionKey,
+        end: SessionEnd,
+        place: Place,
+        signal: &StopSignal,
+    ) {
         let Some(entry) = self.sessions.remove(key) else {
             panic!("a residency retires only while the registry holds its entry");
         };
@@ -818,7 +849,13 @@ impl<B: AgentControllerCalls> Registry<B> {
                 }
             }
         }
-        self.drain(key.clone(), entry.fence, entry.residency, entry.scope);
+        self.drain(
+            key.clone(),
+            entry.fence,
+            entry.residency,
+            entry.scope,
+            place,
+        );
     }
 
     async fn end_load(
@@ -841,8 +878,16 @@ impl<B: AgentControllerCalls> Registry<B> {
         }
     }
 
-    fn drain(&mut self, key: SessionKey, fence: BindingFence, residency: Residency, scope: Scope) {
-        self.draining.insert(residency, Draining { key, fence });
+    fn drain(
+        &mut self,
+        key: SessionKey,
+        fence: BindingFence,
+        residency: Residency,
+        scope: Scope,
+        place: Place,
+    ) {
+        self.draining
+            .insert(residency, Draining { key, fence, place });
         let registry = self.messages.clone();
         let root_signal = self.root.signal();
         drop(self.root.spawn(async move {
@@ -871,7 +916,7 @@ impl<B: AgentControllerCalls> Registry<B> {
     }
 
     fn check_bindings(&mut self) {
-        let Some(registration) = &self.registration else {
+        let Some(registration) = self.registration.clone() else {
             return;
         };
         if self.check == BindingCheck::InFlight || self.sessions.is_empty() {
@@ -886,47 +931,16 @@ impl<B: AgentControllerCalls> Registry<B> {
                 residency: entry.residency,
             })
             .collect();
-        let request = agent_controller::CheckRuntimeBindingsRequest {
-            runtime_process_id: registration.process.0.clone(),
-            registration_receipt: registration.receipt.0.clone(),
-            bindings: asked.iter().map(CheckedBinding::address).collect(),
-        };
         self.check = BindingCheck::InFlight;
         let calls = self.calls.clone();
+        let per_check = self.settings.bindings_per_check;
         let registry = self.messages.clone();
         let root_signal = self.root.signal();
         drop(self.root.spawn(async move {
-            let call = calls.call::<CheckRuntimeBindings>(request, None);
-            let answer = match race(&root_signal, call).await {
-                Ok(Ok(response)) => Some(response),
-                Ok(Err(_)) | Err(Stopped) => None,
-            };
-            let checked = RegistryMessage::BindingsChecked { asked, answer };
+            let absent = absent_bindings(calls, registration, asked, per_check, &root_signal).await;
+            let checked = RegistryMessage::BindingsChecked { absent };
             drop(registry.send(checked, &root_signal, None).await);
         }));
-    }
-
-    async fn bindings_checked(
-        &mut self,
-        asked: Vec<CheckedBinding>,
-        answer: Option<agent_controller::CheckRuntimeBindingsResponse>,
-        signal: &StopSignal,
-    ) {
-        self.check = BindingCheck::Idle;
-        let Some(response) = answer else {
-            return;
-        };
-        let absent = i32::from(agent_controller::RuntimeBindingPresence::Absent);
-        for checked in asked {
-            let address = checked.address();
-            let gone = response.bindings.iter().any(|standing| {
-                standing.presence == absent && standing.binding.as_ref() == Some(&address)
-            });
-            if gone && self.entry_of(&checked.key, checked.residency).is_some() {
-                self.retire(&checked.key, SessionEnd::Released, signal)
-                    .await;
-            }
-        }
     }
 
     async fn ready(
@@ -937,7 +951,12 @@ impl<B: AgentControllerCalls> Registry<B> {
         reply: QueueSender<ReadyReply>,
         signal: &StopSignal,
     ) {
-        let full = self.sessions.len() >= self.settings.capacity.0 as usize;
+        let kept = self
+            .draining
+            .values()
+            .filter(|draining| draining.place == Place::Kept)
+            .count();
+        let full = self.sessions.len() + kept >= self.settings.capacity.0 as usize;
         match self.sessions.get_mut(&key).map(|entry| &mut entry.state) {
             Some(EntryState::Resident(handle)) => {
                 let handle = handle.clone();
@@ -1036,7 +1055,13 @@ impl<B: AgentControllerCalls> Registry<B> {
                 }
             }
             Err(end) => {
-                self.drain(key.clone(), entry.fence, residency, entry.scope);
+                self.drain(
+                    key.clone(),
+                    entry.fence,
+                    residency,
+                    entry.scope,
+                    Place::Kept,
+                );
                 let failure = match end {
                     LoadEnd::Failed(failure) => failure,
                     LoadEnd::Defect(defect) => {
@@ -1151,7 +1176,7 @@ impl<B: AgentControllerCalls> Registry<B> {
                 CleanupReason::Expired => SessionEnd::Released,
                 CleanupReason::OperatorRequested => SessionEnd::Deleted,
             };
-            self.retire(&request.key, end, signal).await;
+            self.retire(&request.key, end, Place::Kept, signal).await;
         }
         let waited: BTreeSet<Residency> = self
             .draining
@@ -1193,6 +1218,53 @@ impl CheckedBinding {
             binding_generation: self.fence.generation.0,
         }
     }
+}
+
+async fn absent_bindings<B: AgentControllerCalls>(
+    calls: B,
+    registration: Registration,
+    asked: Vec<CheckedBinding>,
+    per_check: BindingsPerCheck,
+    signal: &StopSignal,
+) -> Vec<CheckedBinding> {
+    let mut absent = Vec::new();
+    for batch in asked.chunks(per_check.0.get()) {
+        let request = agent_controller::CheckRuntimeBindingsRequest {
+            runtime_process_id: registration.process.0.clone(),
+            registration_receipt: registration.receipt.0.clone(),
+            bindings: batch.iter().map(CheckedBinding::address).collect(),
+        };
+        let call = calls.call::<CheckRuntimeBindings>(request, None);
+        let Ok(Ok(response)) = race(signal, call).await else {
+            break;
+        };
+        let Some(gone) = absent_of(batch, &response) else {
+            break;
+        };
+        absent.extend(gone);
+    }
+    absent
+}
+
+fn absent_of(
+    batch: &[CheckedBinding],
+    response: &agent_controller::CheckRuntimeBindingsResponse,
+) -> Option<Vec<CheckedBinding>> {
+    if response.bindings.len() != batch.len() {
+        return None;
+    }
+    let mut absent = Vec::new();
+    for (checked, standing) in batch.iter().zip(&response.bindings) {
+        if standing.binding.as_ref() != Some(&checked.address()) {
+            return None;
+        }
+        match agent_controller::RuntimeBindingPresence::try_from(standing.presence) {
+            Ok(agent_controller::RuntimeBindingPresence::Absent) => absent.push(checked.clone()),
+            Ok(agent_controller::RuntimeBindingPresence::Present) => {}
+            Ok(agent_controller::RuntimeBindingPresence::Unspecified) | Err(_) => return None,
+        }
+    }
+    Some(absent)
 }
 
 fn config_flight(request: &ConfigRequest) -> FlightKey {

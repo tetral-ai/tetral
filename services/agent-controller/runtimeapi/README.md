@@ -113,8 +113,8 @@ order. The call only reads: the process is checked in a read-only transaction
 starting, reported within the freshness time), and each workspace's bindings
 are read in a read-only transaction of that workspace. It records no report
 time, takes no lock on a Session, and retires no process: an overdue one is
-refused as stale and left for its next report or write to retire. The Runtime
-ends a residency only on `absent`
+refused as stale and left for its next report or write to retire. A Runtime
+asks about 1,000 bindings in a call and ends a residency only on `absent`
 ([the Runtime's README](../../agent-runtime/README.md#states--lifecycle)).
 
 Every Runtime scope carries `runtime_process_id` alongside binding ID,
