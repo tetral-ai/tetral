@@ -1,0 +1,233 @@
+package integration
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+const runtimeServicePath = "/tetral.agent_runtime.v1.AgentRuntimeService/"
+
+func (c *engineChain) runtimeCalls(name string) []string {
+	c.t.Helper()
+	var calls []string
+	for _, record := range c.logRecords(name) {
+		method, served := strings.CutPrefix(fmt.Sprint(record["grpc.method"]), runtimeServicePath)
+		if record["event.kind"] == "grpc_request" && served {
+			calls = append(calls, method+" "+fmt.Sprint(record["grpc.code"]))
+		}
+	}
+	return calls
+}
+
+func (c *engineChain) deliverySteps(name, session string) []string {
+	c.t.Helper()
+	var steps []string
+	if _, err := os.Stat(filepath.Join(c.home, "logs", name+".log")); err != nil {
+		return steps
+	}
+	for _, record := range c.logRecords(name) {
+		if record["event.kind"] == "delivery_step" && record["session.id"] == session {
+			steps = append(steps, fmt.Sprint(record["runtime.input.id"], " ", record["finalization.disposition"]))
+		}
+	}
+	return steps
+}
+
+type configStanding struct {
+	sessionGeneration, bindingGeneration, afterAcceptOrder int64
+	sent                                                   bool
+}
+
+func (c *engineChain) configStanding(session string) configStanding {
+	c.t.Helper()
+	var standing configStanding
+	if err := c.admin.QueryRow(`SELECT session.config_generation, binding.config_generation, session.config_after_accept_order, binding.config_call_id IS NOT NULL
+		FROM sessions session JOIN session_runtime_bindings binding ON binding.workspace_id=session.workspace_id AND binding.session_id=session.id
+		WHERE session.id=$1`, session).Scan(&standing.sessionGeneration, &standing.bindingGeneration, &standing.afterAcceptOrder, &standing.sent); err != nil {
+		c.t.Fatal(err)
+	}
+	return standing
+}
+
+type inboxRow struct {
+	id, kind, status string
+	acceptOrder      int64
+	updatedAt        time.Time
+}
+
+func (c *engineChain) inbox(session string) []inboxRow {
+	c.t.Helper()
+	rows, err := c.admin.Query(`SELECT runtime_input_id, input_kind, status, accept_order, updated_at FROM session_runtime_inbox WHERE session_id=$1 ORDER BY accept_order`, session)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var inbox []inboxRow
+	for rows.Next() {
+		var row inboxRow
+		if err := rows.Scan(&row.id, &row.kind, &row.status, &row.acceptOrder, &row.updatedAt); err != nil {
+			c.t.Fatal(err)
+		}
+		inbox = append(inbox, row)
+	}
+	if err := rows.Err(); err != nil {
+		c.t.Fatal(err)
+	}
+	return inbox
+}
+
+func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
+	c := newEngineChain(t)
+	c.init()
+	c.env = append(c.env, "TETRAL_LOG_LEVEL=debug")
+	key := c.createWorkspace("first")
+	c.start()
+	session := c.createSession(key, c.createAgent(key, "agent"))
+	sessionPath := "/v1/sessions/" + session
+	done := func(what string, answer publicAnswer, want int) map[string]any {
+		t.Helper()
+		if answer.status != want {
+			t.Fatalf("%s = %d %s; want %d", what, answer.status, answer.body, want)
+		}
+		if len(answer.body) == 0 {
+			return nil
+		}
+		return answer.json(t)
+	}
+	created := done("create the drive", c.call(http.MethodPost, "/v1/drives", apiKey(key), map[string]any{}), http.StatusCreated)
+	drive, _ := created["id"].(string)
+	addDrive := func() {
+		t.Helper()
+		done("add the drive", c.call(http.MethodPost, sessionPath+"/drives", apiKey(key), map[string]any{"drive_id": drive, "access": "read_only"}), http.StatusCreated)
+	}
+	writeDrive := func() {
+		t.Helper()
+		done("let the Session write the drive", c.call(http.MethodPost, sessionPath+"/drives/"+drive, apiKey(key), map[string]any{"access": "read_write"}), http.StatusOK)
+	}
+	setTools := func(disabled string) {
+		t.Helper()
+		done("change the tools", c.call(http.MethodPost, sessionPath, apiKey(key), map[string]any{"agent": map[string]any{"tools": []any{
+			map[string]any{"type": "tetral_agent_toolset", "configs": []any{map[string]any{"name": disabled, "enabled": false}}},
+		}}}), http.StatusOK)
+	}
+	notices := 0
+	var computer string
+	notify := func() {
+		t.Helper()
+		notices++
+		if computer != "" {
+			done("remove the computer", c.call(http.MethodDelete, sessionPath+"/computers/"+computer, apiKey(key), nil), http.StatusNoContent)
+			computer = ""
+			return
+		}
+		header := apiKey(key)
+		header.Set("Idempotency-Key", fmt.Sprint("computer-", notices))
+		added := done("add a computer", c.call(http.MethodPost, sessionPath+"/computers", header, map[string]any{"type": "cloud", "working_directory": "/srv"}), http.StatusCreated)
+		computer, _ = added["id"].(string)
+	}
+
+	addDrive()
+	setTools("edit")
+	var generation, afterAcceptOrder int64
+	var bound, accepted int
+	if err := c.admin.QueryRow(`SELECT config_generation, config_after_accept_order,
+		(SELECT count(*) FROM session_runtime_bindings WHERE session_id=$1), (SELECT count(*) FROM session_runtime_inbox WHERE session_id=$1)
+		FROM sessions WHERE id=$1`, session).Scan(&generation, &afterAcceptOrder, &bound, &accepted); err != nil {
+		t.Fatal(err)
+	}
+	if generation != 3 || afterAcceptOrder != 0 || bound != 0 || accepted != 0 {
+		t.Fatalf("after two changes of the unbound Session: generation %d, config_after_accept_order %d, %d bindings, %d inputs; want 3, 0, 0, 0", generation, afterAcceptOrder, bound, accepted)
+	}
+	c.sendMessage(key, session, "the first message")
+	c.awaitAccepted(session, 1, "runtime-1")
+	if got, want := c.configStanding(session), (configStanding{sessionGeneration: 3, bindingGeneration: 3}); got != want {
+		t.Fatalf("after the first load: %+v; want %+v", got, want)
+	}
+	if calls := c.runtimeCalls("runtime-1"); !reflect.DeepEqual(calls, []string{"AcceptInput OK"}) {
+		t.Fatalf("the Runtime served %v; want the one AcceptInput", calls)
+	}
+
+	queue := func(controller int, operations []func(), wantQueued []string) (calls, steps int, inbox []inboxRow) {
+		t.Helper()
+		if err := syscall.Kill(controller, syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		c.eventually("Agent Controller ended", 10*time.Second, func() (bool, string) { return !processAlive(controller), "" })
+		calls = len(c.runtimeCalls("runtime-1"))
+		before := c.inbox(session)
+		for _, operation := range operations {
+			operation()
+		}
+		inbox = c.inbox(session)[len(before):]
+		var queued []string
+		for _, row := range inbox {
+			queued = append(queued, row.kind+" "+row.status)
+		}
+		if !reflect.DeepEqual(queued, wantQueued) {
+			t.Fatalf("with no Agent Controller the stored inputs are %v; want %v", queued, wantQueued)
+		}
+		if served := c.runtimeCalls("runtime-1"); len(served) != calls {
+			t.Fatalf("with no Agent Controller the Runtime served %v", served[calls:])
+		}
+		return calls, len(c.deliverySteps("agent-controller-10", session)), inbox
+	}
+	released := func(calls, steps int, queued []inboxRow, wantCalls []string, want configStanding) {
+		t.Helper()
+		c.eventually("the queued work delivered", time.Minute, func() (bool, string) {
+			served := c.runtimeCalls("runtime-1")[calls:]
+			return len(served) >= len(wantCalls) && c.configStanding(session) == want, fmt.Sprint(served, c.configStanding(session), c.inbox(session))
+		})
+		time.Sleep(time.Second)
+		if served := c.runtimeCalls("runtime-1")[calls:]; !reflect.DeepEqual(served, wantCalls) {
+			t.Fatalf("the Runtime served %v; want %v", served, wantCalls)
+		}
+		wantSteps := []string{fmt.Sprintf("runtime_config_update:%s:%d accepted", session, want.sessionGeneration)}
+		if stepped := c.deliverySteps("agent-controller-10", session)[steps:]; !reflect.DeepEqual(stepped, wantSteps) {
+			t.Fatalf("Agent Controller's configuration steps were %v; want %v", stepped, wantSteps)
+		}
+		inbox := c.inbox(session)
+		accepted := inbox[len(inbox)-len(queued):]
+		for index, row := range accepted {
+			if row.id != queued[index].id || row.status != "accepted" || (index > 0 && !row.updatedAt.After(accepted[index-1].updatedAt)) {
+				t.Fatalf("the queued inputs ended as %+v; want each accepted after the one stored before it", accepted)
+			}
+		}
+		if got := c.configStanding(session); got != want {
+			t.Fatalf("after the delivery: %+v; want %+v", got, want)
+		}
+	}
+
+	calls, steps, inbox := queue(c.pid("agent-controller"), []func(){
+		notify, writeDrive, notify, func() { setTools("exec_command") },
+	}, []string{"machine_message queued", "machine_message queued"})
+	if got, want := c.configStanding(session), (configStanding{sessionGeneration: 5, bindingGeneration: 3, afterAcceptOrder: inbox[0].acceptOrder}); got != want {
+		t.Fatalf("with two changes stored and none sent: %+v; want %+v", got, want)
+	}
+	controller := c.startController(10, 11)
+	released(calls, steps, inbox,
+		[]string{"AcceptNonStartingInput OK", "ApplyRuntimeConfig OK", "AcceptNonStartingInput OK"},
+		configStanding{sessionGeneration: 5, bindingGeneration: 5})
+
+	calls, steps, inbox = queue(controller, []func(){
+		func() { c.sendMessage(key, session, "a message before the change") }, notify,
+		func() { setTools("view_image") },
+		func() { c.sendMessage(key, session, "a message after the change") },
+	}, []string{"messages queued", "machine_message queued", "messages queued"})
+	if got, want := c.configStanding(session), (configStanding{sessionGeneration: 6, bindingGeneration: 5, afterAcceptOrder: inbox[1].acceptOrder}); got != want {
+		t.Fatalf("with one change stored between two messages: %+v; want %+v", got, want)
+	}
+	c.startController(10, 11)
+	released(calls, steps, inbox,
+		[]string{"AcceptInput OK", "AcceptNonStartingInput OK", "ApplyRuntimeConfig OK", "AcceptInput OK"},
+		configStanding{sessionGeneration: 6, bindingGeneration: 6})
+	if state := c.inputs(session); state != "inbox=accepted,accepted,accepted owed=0 errors=0 messages=3" {
+		t.Fatalf("after both rounds: %s", state)
+	}
+}

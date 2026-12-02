@@ -403,9 +403,7 @@ use std::time::Duration;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 
-use tetral_runtime_core::session::{
-    RegistrySettings, SessionCapacity, SessionEnd, ThreadReadiness,
-};
+use tetral_runtime_core::session::{RegistrySettings, SessionCapacity, ThreadReadiness};
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
 use tetral_runtime_core::thread::task::ThreadHandle;
 use tetral_runtime_testkit::fake_agent_controller::{CallEnd, HeldCall};
@@ -1469,205 +1467,109 @@ fn a_machine_message_changes_the_table_of_its_session_in_memory_and_reaches_each
     });
 }
 
-fn handed_back(ids: Vec<String>) -> agent_controller::HandBackThreadInputsResponse {
-    agent_controller::HandBackThreadInputsResponse {
-        outcome: Some(
-            agent_controller::hand_back_thread_inputs_response::Outcome::HandedBack(
-                agent_controller::HandBackThreadInputsHandedBack {
-                    runtime_input_ids: ids,
-                },
-            ),
-        ),
+#[test]
+fn a_cleanup_ends_the_residency_whatever_its_threads_hold_and_asks_the_agent_controller_for_nothing()
+ {
+    for reason in [
+        agent_runtime::CleanupSessionReason::Expired,
+        agent_runtime::CleanupSessionReason::OperatorRequested,
+    ] {
+        let recorded = recorded_telemetry();
+        let _installed = recorded.telemetry.install_scoped();
+        run(TestClock::RealOnOneThread, async {
+            let mut harness = start(&recorded);
+            let neighbour = idle_thread_in_memory(&mut harness, "sesn_n", "sthr_n", "main").await;
+            let holding = deliver_loaded(
+                &mut harness,
+                input_request("sesn_d", "sthr_d", "rin_1", &messages_command(&["hello"])),
+                thread_load("sthr_d", "main"),
+            )
+            .await;
+            let child =
+                idle_thread_in_memory(&mut harness, "sesn_d", "sthr_d_child", "subagent").await;
+            let notices_held = (
+                harness
+                    .accept_non_starting(non_starting_request(
+                        "sesn_d",
+                        "sthr_d",
+                        "machine_message:mmsg_r",
+                        "machine_message",
+                        &machine_message("replaced", "comp_laptop"),
+                    ))
+                    .answer()
+                    .await,
+                harness
+                    .accept_non_starting(non_starting_request(
+                        "sesn_d",
+                        "sthr_d_child",
+                        "drive_sync:msg_child",
+                        "drive_sync",
+                        r#"{"committed":0,"deleted":0,"rejected":[],"not_synced":[]}"#,
+                    ))
+                    .answer()
+                    .await,
+            );
+            let before = (
+                harness.active_sessions().await,
+                accepted_ids(&thread_state(&harness, "sesn_d", "sthr_d").await),
+                notices(&harness, "sesn_d", "sthr_d_child").await,
+            );
+            let mut cleanup = cleanup_request("sesn_d", BINDING_GENERATION, "cleanup_d");
+            cleanup.reason = reason as i32;
+            let cleaned =
+                tokio::time::timeout(Duration::from_secs(5), harness.cleanup(cleanup).answer())
+                    .await
+                    .ok();
+            let after = (
+                harness
+                    .registry
+                    .resident(key("sesn_d"), &harness.root.signal())
+                    .await
+                    .map(|handle| handle.is_some()),
+                accepted_ids(&thread_state(&harness, "sesn_n", "sthr_n").await),
+                harness.active_sessions().await,
+                methods_of(&pending_calls(&mut harness)),
+            );
+            assert_eq!(
+                (
+                    neighbour,
+                    holding,
+                    child,
+                    notices_held,
+                    before,
+                    cleaned,
+                    after
+                ),
+                (
+                    duplicate(),
+                    accepted(),
+                    duplicate(),
+                    (non_starting_accepted(), non_starting_accepted()),
+                    (
+                        "runtime_active_sessions 2".to_owned(),
+                        vec!["rin_1".to_owned()],
+                        vec![
+                            "machine_message:mmsg_r".to_owned(),
+                            "drive_sync:msg_child".to_owned()
+                        ],
+                    ),
+                    Some(completed()),
+                    (
+                        Ok(false),
+                        vec![],
+                        "runtime_active_sessions 1".to_owned(),
+                        vec![]
+                    ),
+                ),
+                "the cleanup's reason is {reason:?}",
+            );
+            harness.root.close().await;
+        });
     }
 }
 
-async fn hand_back_held(harness: &mut Harness) -> (HeldCall, (String, Vec<String>)) {
-    let held = tokio::time::timeout(Duration::from_secs(5), harness.agent_controller.next())
-        .await
-        .expect("a leaving thread that owes rows hands them back");
-    assert_eq!(
-        held.method, "HandBackThreadInputs",
-        "a leaving thread hands back its own rows"
-    );
-    let request: agent_controller::HandBackThreadInputsRequest = held.request();
-    let thread = request
-        .scope
-        .map(|scope| scope.session_thread_id)
-        .unwrap_or_default();
-    (held, (thread, request.runtime_input_ids))
-}
-
 #[test]
-fn a_cleanup_is_busy_while_a_thread_loads_or_holds_an_input_and_otherwise_each_thread_hands_back_its_own_rows()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::RealOnOneThread, async {
-        let mut harness = start(&recorded);
-        let holding = harness
-            .accept_input(input_request(
-                "sesn_b",
-                "sthr_b",
-                "rin_1",
-                &messages_command(&["hello"]),
-            ))
-            .answer();
-        harness
-            .agent_controller
-            .next()
-            .await
-            .answer(&thread_load("sthr_b", "main"));
-        let holding = holding.await;
-        let busy = harness
-            .cleanup(cleanup_request("sesn_b", BINDING_GENERATION, "cleanup_b"))
-            .answer()
-            .await;
-        let kept = (
-            harness.active_sessions().await,
-            accepted_ids(&thread_state(&harness, "sesn_b", "sthr_b").await),
-        );
-
-        let first_thread =
-            idle_thread_in_memory(&mut harness, "sesn_l", "sthr_l_main", "main").await;
-        let loading = harness.accept_input(input_request(
-            "sesn_l",
-            "sthr_l_child",
-            "rin_done",
-            &messages_command(&["done"]),
-        ));
-        let held_load = harness.agent_controller.next().await;
-        let while_loading = harness
-            .cleanup(cleanup_request("sesn_l", BINDING_GENERATION, "cleanup_l"))
-            .answer()
-            .await;
-        held_load.answer(&committed_load("sthr_l_child", "subagent", "rin_done"));
-        let loaded = loading.answer().await;
-
-        let threads = (
-            idle_thread_in_memory(&mut harness, "sesn_h", "sthr_h_main", "main").await,
-            idle_thread_in_memory(&mut harness, "sesn_h", "sthr_h_child", "subagent").await,
-        );
-        let report = r#"{"committed":0,"deleted":0,"rejected":[],"not_synced":[]}"#;
-        let delivered = (
-            harness
-                .accept_non_starting(non_starting_request(
-                    "sesn_h",
-                    "sthr_h_main",
-                    "machine_message:mmsg_r",
-                    "machine_message",
-                    &machine_message("replaced", "comp_laptop"),
-                ))
-                .answer()
-                .await,
-            harness
-                .accept_non_starting(non_starting_request(
-                    "sesn_h",
-                    "sthr_h_main",
-                    "machine_message:mmsg_a",
-                    "machine_message",
-                    &machine_message("added", "comp_desk"),
-                ))
-                .answer()
-                .await,
-            harness
-                .accept_non_starting(non_starting_request(
-                    "sesn_h",
-                    "sthr_h_main",
-                    "drive_sync:msg_main",
-                    "drive_sync",
-                    report,
-                ))
-                .answer()
-                .await,
-            harness
-                .accept_non_starting(non_starting_request(
-                    "sesn_h",
-                    "sthr_h_child",
-                    "drive_sync:msg_child",
-                    "drive_sync",
-                    report,
-                ))
-                .answer()
-                .await,
-        );
-        let before = harness.active_sessions().await;
-        let cleanup = harness.cleanup(cleanup_request("sesn_h", BINDING_GENERATION, "cleanup_h"));
-        let mut hand_backs = Vec::new();
-        for _ in 0..2 {
-            let (held, request) = hand_back_held(&mut harness).await;
-            held.answer(&handed_back(request.1.clone()));
-            hand_backs.push(request);
-        }
-        let completed_cleanup = cleanup.answer().await;
-        let after = (
-            harness.active_sessions().await,
-            harness
-                .registry
-                .resident(key("sesn_h"), &harness.root.signal())
-                .await
-                .map(|handle| handle.is_some()),
-            methods_of(&pending_calls(&mut harness)),
-        );
-        assert_eq!(
-            (
-                (holding, busy, kept),
-                (first_thread, while_loading, loaded),
-                (
-                    threads,
-                    delivered,
-                    before,
-                    hand_backs,
-                    completed_cleanup,
-                    after
-                ),
-            ),
-            (
-                (
-                    accepted(),
-                    cleanup_rejected(agent_runtime::CleanupSessionFailure::SessionBusy, true),
-                    (
-                        "runtime_active_sessions 1".to_owned(),
-                        vec!["rin_1".to_owned()]
-                    ),
-                ),
-                (
-                    duplicate(),
-                    cleanup_rejected(agent_runtime::CleanupSessionFailure::SessionBusy, true),
-                    duplicate(),
-                ),
-                (
-                    (duplicate(), duplicate()),
-                    (
-                        non_starting_accepted(),
-                        non_starting_accepted(),
-                        non_starting_accepted(),
-                        non_starting_accepted(),
-                    ),
-                    "runtime_active_sessions 3".to_owned(),
-                    vec![
-                        (
-                            "sthr_h_child".to_owned(),
-                            vec!["drive_sync:msg_child".to_owned()]
-                        ),
-                        (
-                            "sthr_h_main".to_owned(),
-                            vec![
-                                "machine_message:mmsg_r".to_owned(),
-                                "drive_sync:msg_main".to_owned()
-                            ],
-                        ),
-                    ],
-                    completed(),
-                    ("runtime_active_sessions 2".to_owned(), Ok(false), vec![]),
-                ),
-            )
-        );
-        harness.root.close().await;
-    });
-}
-
-#[test]
-fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_ended_residency_loads_the_session_anew()
+fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_that_held_the_ended_residency_loads_the_session_anew()
  {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
@@ -1676,18 +1578,11 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
         let t_thread = idle_thread_in_memory(&mut harness, "sesn_t", "sthr_t", "main").await;
         let tasks_with_t = harness.root.running_tasks();
         let s_thread = idle_thread_in_memory(&mut harness, "sesn_s", "sthr_s", "main").await;
-        let replaced = harness
-            .accept_non_starting(non_starting_request(
-                "sesn_s",
-                "sthr_s",
-                "machine_message:mmsg_s",
-                "machine_message",
-                &machine_message("replaced", "comp_laptop"),
-            ))
+        let first = harness
+            .cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"))
             .answer()
             .await;
-        let first = harness.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"));
-        let (held, _) = hand_back_held(&mut harness).await;
+        let tasks_after = harness.root.running_tasks();
         let t_update = harness
             .apply(apply_request(
                 "sesn_t",
@@ -1697,14 +1592,10 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
             ))
             .answer()
             .await;
-        let second = harness.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"));
-        held.answer(&handed_back(vec!["machine_message:mmsg_s".to_owned()]));
-        let (first, second) = (first.answer().await, second.answer().await);
-        let third = harness
+        let repeat = harness
             .cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"))
             .answer()
             .await;
-        let tasks_after = harness.root.running_tasks();
         let t_input = harness
             .accept_input(input_request(
                 "sesn_t",
@@ -1716,49 +1607,57 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
             .await;
         let left_calls = methods_of(&pending_calls(&mut harness));
 
-        let replaced_again = {
-            let again = idle_thread_in_memory(&mut harness, "sesn_s", "sthr_s", "main").await;
-            let notice = harness
-                .accept_non_starting(non_starting_request(
-                    "sesn_s",
-                    "sthr_s",
-                    "machine_message:mmsg_s2",
-                    "machine_message",
-                    &machine_message("replaced", "comp_laptop"),
-                ))
-                .answer()
-                .await;
-            (again, notice)
-        };
-        let cleanup = harness.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s2"));
-        let (held, _) = hand_back_held(&mut harness).await;
-        let ended_residency = harness.accept_input(input_request(
+        let again = idle_thread_in_memory(&mut harness, "sesn_s", "sthr_s", "main").await;
+        let signal = harness.root.signal();
+        let ended_residency = harness
+            .registry
+            .resident(key("sesn_s"), &signal)
+            .await
+            .ok()
+            .flatten();
+        let delivery_scope = harness.root.child();
+        let mut request = tonic::Request::new(input_request(
             "sesn_s",
             "sthr_s",
             "rin_x",
             &messages_command(&["after"]),
         ));
-        for _ in 0..HANDLER_TURNS {
-            tokio::task::yield_now().await;
+        request
+            .extensions_mut()
+            .insert(tetral_runtime_server::grpc_server::RequestScope {
+                spawner: delivery_scope.spawner(),
+            });
+        let commands = std::sync::Arc::clone(&harness.commands);
+        let mut handler = std::pin::pin!(commands.accept_input(request));
+        let mut pending = vec![polled_once(handler.as_mut()).await];
+        let _ = harness.registry.resident(key("sesn_s"), &signal).await;
+        pending.push(polled_once(handler.as_mut()).await);
+        if let Some(ended_residency) = &ended_residency {
+            let _ = ended_residency.thread_context(&signal).await;
         }
-        let waiting_on_the_leaving_session = methods_of(&pending_calls(&mut harness));
-        held.answer(&handed_back(vec!["machine_message:mmsg_s2".to_owned()]));
-        let cleaned = cleanup.answer().await;
-        let reload = tokio::time::timeout(Duration::from_secs(5), harness.agent_controller.next())
-            .await
-            .expect("the delivery that held the ended residency asks readiness again");
-        let reload_method = reload.method;
-        reload.answer(&committed_load("sthr_s", "main", "rin_done"));
-        let held_request = ended_residency.answer().await;
-        let other = harness
-            .accept_input(input_request(
-                "sesn_s",
-                "sthr_s",
-                "rin_y",
-                &messages_command(&["other"]),
-            ))
+        let cleaned = harness
+            .cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s2"))
             .answer()
             .await;
+        let mut reloads = Vec::new();
+        let held_request = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                tokio::select! {
+                    end = &mut handler => {
+                        break end
+                            .map(|answer| answer.into_inner())
+                            .map_err(|status| (status.code(), status.message().to_owned()));
+                    }
+                    call = harness.agent_controller.next() => {
+                        reloads.push(call.method);
+                        call.answer(&committed_load("sthr_s", "main", "rin_done"));
+                    }
+                }
+            }
+        })
+        .await
+        .ok();
+        drop(delivery_scope);
         let s_inputs = accepted_ids(&thread_state(&harness, "sesn_s", "sthr_s").await);
         let after_reload = (
             harness.active_sessions().await,
@@ -1766,46 +1665,42 @@ fn a_cleanup_completes_only_after_its_threads_have_left_and_a_delivery_from_the_
         );
         assert_eq!(
             (
-                (t_thread, s_thread, replaced),
+                (t_thread, s_thread),
                 (
-                    t_update,
                     first,
-                    second,
-                    third,
                     tasks_after == tasks_with_t,
+                    t_update,
+                    repeat,
                     t_input,
                     left_calls
                 ),
                 (
-                    replaced_again,
-                    waiting_on_the_leaving_session,
+                    again,
+                    pending,
                     cleaned,
-                    reload_method,
+                    reloads,
                     held_request,
-                    other,
                     s_inputs,
                     after_reload
                 ),
             ),
             (
-                (duplicate(), duplicate(), non_starting_accepted()),
+                (duplicate(), duplicate()),
                 (
-                    applied(),
-                    completed(),
-                    cleanup_duplicate(),
                     completed(),
                     true,
+                    applied(),
+                    completed(),
                     accepted(),
                     vec![]
                 ),
                 (
-                    (duplicate(), non_starting_accepted()),
-                    vec![],
+                    duplicate(),
+                    vec![true, true],
                     completed(),
-                    "LoadContext",
-                    accepted(),
-                    accepted(),
-                    vec!["rin_x".to_owned(), "rin_y".to_owned()],
+                    vec!["LoadContext"],
+                    Some(accepted()),
+                    vec!["rin_x".to_owned()],
                     ("runtime_active_sessions 2".to_owned(), vec![]),
                 ),
             )
@@ -2029,10 +1924,6 @@ async fn each_control_method(
         rejection!(
             harness.apply(apply_request("sesn_f", generation, 2, &config(2, "Operate.", true))).answer().await,
             apply_runtime_config_response
-        ),
-        rejection!(
-            harness.cleanup(cleanup_request("sesn_f", generation, "cleanup_f")).answer().await,
-            cleanup_session_response
         ),
     ]
 }
@@ -2385,16 +2276,34 @@ fn a_request_checked_against_one_residency_changes_neither_the_state_nor_the_fen
 }
 
 #[test]
-fn a_control_request_of_another_binding_reaches_no_session_and_the_checks_keep_the_servers_order() {
+fn a_control_request_of_an_earlier_binding_reaches_no_session_and_the_checks_keep_the_servers_order()
+ {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
         let mut harness = start(&recorded);
-        let held = idle_thread_in_memory(&mut harness, "sesn_f", "sthr_f", "main").await;
-        let other_binding = each_control_method(&harness, BINDING_GENERATION + 1).await;
+        let held_generation = BINDING_GENERATION + 1;
+        let mut held = input_request("sesn_f", "sthr_f", "rin_done", &messages_command(&["done"]));
+        held.binding_generation = held_generation;
+        let held = deliver_loaded(
+            &mut harness,
+            held,
+            committed_load("sthr_f", "main", "rin_done"),
+        )
+        .await;
+        let earlier_binding = each_control_method(&harness, BINDING_GENERATION).await;
+        let earlier_cleanup = harness
+            .cleanup(cleanup_request(
+                "sesn_f",
+                BINDING_GENERATION,
+                "cleanup_earlier",
+            ))
+            .answer()
+            .await;
+        let kept = harness.active_sessions().await;
         let mut other_runtime =
             input_request("sesn_f", "sthr_f", "rin_f2", &messages_command(&["hello"]));
-        other_runtime.binding_generation = BINDING_GENERATION + 1;
+        other_runtime.binding_generation = BINDING_GENERATION;
         other_runtime.target_runtime_id = "runtime-other".to_owned();
         let mut other_process = other_runtime.clone();
         other_process.target_runtime_id = RUNTIME_ID.to_owned();
@@ -2408,18 +2317,19 @@ fn a_control_request_of_another_binding_reaches_no_session_and_the_checks_keep_t
         );
         let loads = methods_of(&pending_calls(&mut harness));
         let cleanup = harness
-            .cleanup(cleanup_request("sesn_f", BINDING_GENERATION, "cleanup_f"))
+            .cleanup(cleanup_request("sesn_f", held_generation, "cleanup_f"))
             .answer()
             .await;
         let mut later = input_request("sesn_f", "sthr_f", "rin_f2", &messages_command(&["hello"]));
-        later.binding_generation = BINDING_GENERATION + 1;
+        later.binding_generation = held_generation + 1;
         let after_cleanup =
             deliver_loaded(&mut harness, later, thread_load("sthr_f", "main")).await;
         let mismatch = |reason: i32| Ok((reason, true));
         assert_eq!(
             (
                 held,
-                other_binding,
+                earlier_binding,
+                (earlier_cleanup, kept),
                 earlier_checks,
                 loads,
                 cleanup,
@@ -2436,8 +2346,8 @@ fn a_control_request_of_another_binding_reaches_no_session_and_the_checks_keep_t
                     mismatch(agent_runtime::InterruptFailure::BindingMismatch as i32),
                     mismatch(agent_runtime::ResolveToolConfirmationFailure::BindingMismatch as i32),
                     mismatch(agent_runtime::ApplyRuntimeConfigFailure::BindingMismatch as i32),
-                    mismatch(agent_runtime::CleanupSessionFailure::BindingMismatch as i32),
                 ],
+                (completed(), "runtime_active_sessions 1".to_owned()),
                 (
                     Ok((
                         agent_runtime::AcceptInputFailure::SelectedRuntimeMismatch as i32,
@@ -2451,6 +2361,133 @@ fn a_control_request_of_another_binding_reaches_no_session_and_the_checks_keep_t
                 vec![],
                 completed(),
                 accepted(),
+            )
+        );
+        harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_request_of_a_later_binding_that_starts_no_load_leaves_the_held_residency_and_a_delivery_of_it_takes_the_session_over()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut harness = start_with(
+            &recorded,
+            RegistrySettings {
+                capacity: SessionCapacity(1),
+                ..registry_settings()
+            },
+        );
+        let signal = harness.root.signal();
+        let later = BINDING_GENERATION + 1;
+        let held = idle_thread_in_memory(&mut harness, "sesn_f", "sthr_f", "main").await;
+        let old = harness
+            .registry
+            .resident(key("sesn_f"), &signal)
+            .await
+            .ok()
+            .flatten()
+            .expect("the first generation is resident");
+        let mut notice =
+            non_starting_request("sesn_f", "sthr_f", "drive_sync:msg_f", "drive_sync", "{}");
+        notice.binding_generation = later;
+        let interrupt = Some(agent_runtime::InterruptRef {
+            call_id: "call_1".to_owned(),
+        });
+        let no_load = (
+            harness.accept_non_starting(notice).answer().await,
+            harness
+                .apply(apply_request(
+                    "sesn_f",
+                    later,
+                    2,
+                    &config(2, "Operate.", false),
+                ))
+                .answer()
+                .await,
+            harness
+                .served(
+                    fenced!(InterruptRequest, later, {
+                        runtime_input_id: "rin_interrupt".to_owned(),
+                        origin: agent_runtime::InterruptOrigin::User as i32,
+                        interrupt_ref: interrupt,
+                    }),
+                    |commands, request| async move { commands.interrupt(request).await },
+                )
+                .answer()
+                .await
+                .map(|_| ()),
+        );
+        let other_session = tokio::time::timeout(
+            Duration::from_secs(5),
+            harness
+                .accept_input(input_request(
+                    "sesn_other",
+                    "sthr_other",
+                    "rin_o",
+                    &messages_command(&["other"]),
+                ))
+                .answer(),
+        )
+        .await
+        .ok();
+        let kept = (
+            old.thread_context(&signal)
+                .await
+                .map(|context| context.config.generation.0),
+            notices(&harness, "sesn_f", "sthr_f").await,
+            other_session,
+            harness.active_sessions().await,
+            methods_of(&pending_calls(&mut harness)),
+        );
+        assert_eq!(
+            (held, no_load, kept),
+            (
+                duplicate(),
+                (
+                    non_starting_accepted(),
+                    no_residency(),
+                    Err((tonic::Code::Unimplemented, "unimplemented".to_owned())),
+                ),
+                (
+                    Ok(1),
+                    vec![],
+                    Some(Err((
+                        tonic::Code::ResourceExhausted,
+                        "local runtime capacity exceeded".to_owned()
+                    ))),
+                    "runtime_active_sessions 1".to_owned(),
+                    vec![],
+                ),
+            )
+        );
+        let mut delivery =
+            input_request("sesn_f", "sthr_f", "rin_2", &messages_command(&["hello"]));
+        delivery.binding_generation = later;
+        let taken_over =
+            deliver_loaded(&mut harness, delivery, thread_load("sthr_f", "main")).await;
+        let replayed = harness
+            .accept_input(input_request(
+                "sesn_f",
+                "sthr_f",
+                "rin_1",
+                &messages_command(&["hello"]),
+            ))
+            .answer()
+            .await;
+        let after = (
+            old.thread_context(&signal).await.is_ok(),
+            harness.active_sessions().await,
+            methods_of(&pending_calls(&mut harness)),
+        );
+        assert_eq!(
+            (taken_over, replayed, after),
+            (
+                accepted(),
+                input_rejected(agent_runtime::AcceptInputFailure::BindingMismatch, true),
+                (false, "runtime_active_sessions 1".to_owned(), vec![]),
             )
         );
         harness.root.close().await;
@@ -2721,7 +2758,7 @@ fn a_cold_load_whose_config_does_not_parse_leaves_its_session_out_and_writes_one
     );
 }
 
-async fn owing_a_hand_back(
+async fn holding_a_replaced_notice(
     harness: &mut Harness,
     session: &str,
 ) -> (
@@ -2743,192 +2780,15 @@ async fn owing_a_hand_back(
     (loaded, replaced)
 }
 
-fn hand_back_stale() -> agent_controller::HandBackThreadInputsResponse {
-    agent_controller::HandBackThreadInputsResponse {
-        outcome: Some(
-            agent_controller::hand_back_thread_inputs_response::Outcome::Stale(
-                agent_controller::HandBackThreadInputsStale {},
-            ),
-        ),
-    }
-}
-
-#[test]
-fn a_cleanup_whose_owed_hand_back_fails_keeps_everything_for_its_repeat_and_one_answered_stale_ends_the_sessions_hold()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::RealOnOneThread, async {
-        let mut harness = start(&recorded);
-        let owing = owing_a_hand_back(&mut harness, "sesn_f").await;
-        let first = harness.cleanup(cleanup_request("sesn_f", BINDING_GENERATION, "cleanup_f"));
-        let (held, first_rows) = hand_back_held(&mut harness).await;
-        held.fail(GrpcCode::Unavailable);
-        let first = first.answer().await;
-        let kept = (
-            harness
-                .registry
-                .resident(key("sesn_f"), &harness.root.signal())
-                .await
-                .map(|handle| handle.is_some()),
-            notices(&harness, "sesn_f", "sthr_sesn_f").await,
-        );
-        let repeat = harness.cleanup(cleanup_request("sesn_f", BINDING_GENERATION, "cleanup_f"));
-        let (held, repeat_rows) = hand_back_held(&mut harness).await;
-        held.answer(&handed_back(repeat_rows.1.clone()));
-        let repeat = repeat.answer().await;
-        let gone = harness
-            .registry
-            .resident(key("sesn_f"), &harness.root.signal())
-            .await
-            .map(|handle| handle.is_some());
-
-        let stale_owing = (
-            owing_a_hand_back(&mut harness, "sesn_s").await,
-            idle_thread_in_memory(&mut harness, "sesn_s", "sthr_s_child", "subagent").await,
-            harness
-                .accept_non_starting(non_starting_request(
-                    "sesn_s",
-                    "sthr_s_child",
-                    "drive_sync:msg_child",
-                    "drive_sync",
-                    r#"{"committed":0,"deleted":0,"rejected":[],"not_synced":[]}"#,
-                ))
-                .answer()
-                .await,
-        );
-        let stale = harness.cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"));
-        let (held, stale_rows) = hand_back_held(&mut harness).await;
-        held.answer(&hand_back_stale());
-        let stale = tokio::time::timeout(Duration::from_secs(5), stale.answer())
-            .await
-            .expect("no thread writes after a stale hand-back, so the cleanup answers");
-        let stale_gone = harness
-            .registry
-            .resident(key("sesn_s"), &harness.root.signal())
-            .await
-            .map(|handle| handle.is_some());
-        let after_stale = methods_of(&pending_calls(&mut harness));
-        let stale_repeat = harness
-            .cleanup(cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s"))
-            .answer()
-            .await;
-        let calls = (after_stale, methods_of(&pending_calls(&mut harness)));
-
-        let drain_owing = owing_a_hand_back(&mut harness, "sesn_d").await;
-        let drained = harness.cleanup(cleanup_request("sesn_d", BINDING_GENERATION, "cleanup_d"));
-        let (held, _) = hand_back_held(&mut harness).await;
-        harness.root.close().await;
-        drop(held);
-        let drained = drained.task.join().await.ok().map(|answer| {
-            answer
-                .map(|response| response.into_inner())
-                .map_err(|status| status.code())
-        });
-        let rows = vec!["machine_message:mmsg_owed".to_owned()];
-        assert_eq!(
-            (
-                (owing, first, first_rows, kept),
-                (repeat, repeat_rows, gone),
-                (
-                    stale_owing,
-                    stale,
-                    stale_rows,
-                    stale_gone,
-                    stale_repeat,
-                    calls
-                ),
-                (drain_owing, drained),
-            ),
-            (
-                (
-                    (duplicate(), non_starting_accepted()),
-                    cleanup_rejected(agent_runtime::CleanupSessionFailure::CleanupFailed, true),
-                    ("sthr_sesn_f".to_owned(), rows.clone()),
-                    (Ok(true), rows.clone()),
-                ),
-                (
-                    completed(),
-                    ("sthr_sesn_f".to_owned(), rows.clone()),
-                    Ok(false)
-                ),
-                (
-                    (
-                        (duplicate(), non_starting_accepted()),
-                        duplicate(),
-                        non_starting_accepted()
-                    ),
-                    cleanup_rejected(agent_runtime::CleanupSessionFailure::CleanupFailed, true),
-                    (
-                        "sthr_s_child".to_owned(),
-                        vec!["drive_sync:msg_child".to_owned()]
-                    ),
-                    Ok(false),
-                    completed(),
-                    (vec![], vec![])
-                ),
-                (
-                    (duplicate(), non_starting_accepted()),
-                    Some(Err(tonic::Code::Cancelled))
-                ),
-            )
-        );
-    });
-}
-
-#[test]
-fn the_cleanup_of_a_deleted_session_drops_it_and_hands_nothing_back() {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::RealOnOneThread, async {
-        let mut harness = start(&recorded);
-        let owing = owing_a_hand_back(&mut harness, "sesn_x").await;
-        let mut deletion = cleanup_request("sesn_x", BINDING_GENERATION, "cleanup_x");
-        deletion.reason = agent_runtime::CleanupSessionReason::OperatorRequested as i32;
-        let answered =
-            tokio::time::timeout(Duration::from_secs(5), harness.cleanup(deletion).answer())
-                .await
-                .expect("the cleanup of a deleted Session waits for no hand-back");
-        let resident = harness
-            .registry
-            .resident(key("sesn_x"), &harness.root.signal())
-            .await
-            .map(|handle| handle.is_some());
-        let calls = methods_of(&pending_calls(&mut harness));
-        assert_eq!(
-            (owing, answered, resident, calls),
-            (
-                (duplicate(), non_starting_accepted()),
-                completed(),
-                Ok(false),
-                vec![]
-            )
-        );
-        harness.root.close().await;
-    });
-}
-
 #[test]
 fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles_the_queued_ones_in_their_order()
  {
     run(TestClock::Paused, async {
         use tetral_runtime_core::thread::inputs::{Acceptance, AcceptedInput, InputContent};
-        use tetral_runtime_core::thread::task::{
-            Occupancy, THREAD_QUEUE_BOUND, ThreadGone, start_thread,
-        };
+        use tetral_runtime_core::thread::task::{THREAD_QUEUE_BOUND, ThreadGone, start_thread};
         let root = tetral_runtime_kernel::Scope::root();
-        let (calls, _agent_controller) =
-            tetral_runtime_testkit::fake_agent_controller::fake_agent_controller(
-                tetral_runtime_server::config::agent_controller_method_policies(),
-            );
         let stored = decoded(thread_load("sthr_q", "main"));
-        let (handle, commands) = start_thread(
-            calls,
-            agent_controller::RuntimeScope::default(),
-            stored,
-            &session_config(),
-            root.signal(),
-        );
+        let (handle, commands) = start_thread(stored, &session_config(), root.signal());
         let input = |index: usize| AcceptedInput {
             id: RuntimeInputId(format!("rin_{index:03}")),
             content: InputContent::Messages(vec![
@@ -2975,180 +2835,17 @@ fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles
         let expected: Vec<String> = (0..THREAD_QUEUE_BOUND)
             .map(|index| format!("rin_{index:03}"))
             .collect();
+        assert_eq!(
+            (refused, waited, answers, held),
+            (
+                Ok(Err(ThreadGone::QueueFull)),
+                Duration::from_millis(250),
+                vec![Some(Ok(Acceptance::Accepted)); THREAD_QUEUE_BOUND],
+                expected,
+            )
+        );
         drop(task);
-        let (calls, _agent_controller) =
-            tetral_runtime_testkit::fake_agent_controller::fake_agent_controller(
-                tetral_runtime_server::config::agent_controller_method_policies(),
-            );
-        let (closing, commands) = start_thread(
-            calls,
-            agent_controller::RuntimeScope::default(),
-            decoded(thread_load("sthr_c", "main")),
-            &session_config(),
-            root.signal(),
-        );
-        let closed_task = root.spawn(commands);
-        let closed = closing.close(&root.signal()).await;
-        let mut held_while_closed = Vec::new();
-        for index in 0..THREAD_QUEUE_BOUND {
-            let handle = closing.clone();
-            let signal = root.signal();
-            let accepted = input(index);
-            held_while_closed
-                .push(root.spawn(async move { handle.accept(accepted, &signal, None).await }));
-            tokio::task::yield_now().await;
-        }
-        let accepted_ids = |handle: ThreadHandle, signal: tetral_runtime_kernel::StopSignal| async move {
-            handle
-                .state(&signal)
-                .await
-                .map(|state| {
-                    state
-                        .inputs
-                        .accepted()
-                        .iter()
-                        .map(|input| input.id.0.clone())
-                        .collect::<Vec<String>>()
-                })
-                .unwrap_or_default()
-        };
-        let before_reopen = accepted_ids(closing.clone(), root.signal()).await;
-        let closed_started = tetral_runtime_kernel::now();
-        let closed_refused = tokio::time::timeout(
-            Duration::from_secs(1),
-            closing.accept(
-                input(THREAD_QUEUE_BOUND),
-                &root.signal(),
-                Some(closed_started + Duration::from_millis(250)),
-            ),
-        )
-        .await;
-        let closed_waited = tetral_runtime_kernel::now().saturating_duration_since(closed_started);
-        let freed_started = tetral_runtime_kernel::now();
-        let freed_in_time = root.spawn({
-            let handle = closing.clone();
-            let signal = root.signal();
-            let accepted = input(THREAD_QUEUE_BOUND + 1);
-            async move {
-                handle
-                    .accept(
-                        accepted,
-                        &signal,
-                        Some(freed_started + Duration::from_millis(250)),
-                    )
-                    .await
-            }
-        });
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let reopened = closing.reopen(&root.signal()).await;
-        let mut closed_answers = Vec::new();
-        for waiter in held_while_closed {
-            closed_answers.push(waiter.join().await.ok());
-        }
-        let freed_answer = freed_in_time.join().await.ok();
-        let after_reopen = accepted_ids(closing.clone(), root.signal()).await;
-        let mut expected_after_reopen = expected.clone();
-        expected_after_reopen.push(format!("rin_{:03}", THREAD_QUEUE_BOUND + 1));
-        assert_eq!(
-            (
-                (refused, waited, answers, held),
-                (
-                    closed,
-                    before_reopen,
-                    closed_refused,
-                    closed_waited,
-                    reopened,
-                    closed_answers,
-                    freed_answer,
-                    after_reopen,
-                ),
-            ),
-            (
-                (
-                    Ok(Err(ThreadGone::QueueFull)),
-                    Duration::from_millis(250),
-                    vec![Some(Ok(Acceptance::Accepted)); THREAD_QUEUE_BOUND],
-                    expected,
-                ),
-                (
-                    Ok(Occupancy::Free),
-                    Vec::<String>::new(),
-                    Ok(Err(ThreadGone::QueueFull)),
-                    Duration::from_millis(250),
-                    Ok(()),
-                    vec![Some(Ok(Acceptance::Accepted)); THREAD_QUEUE_BOUND],
-                    Some(Ok(Acceptance::Accepted)),
-                    expected_after_reopen,
-                ),
-            )
-        );
-        drop(closed_task);
         root.close().await;
-    });
-}
-
-#[test]
-fn a_thread_holding_an_input_makes_an_expired_cleanup_busy_and_the_cleanup_of_a_deleted_session_drops_it_with_no_call()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::RealOnOneThread, async {
-        let mut harness = start(&recorded);
-        let neighbour = idle_thread_in_memory(&mut harness, "sesn_n", "sthr_n", "main").await;
-        let holding = harness
-            .accept_input(input_request(
-                "sesn_d",
-                "sthr_d",
-                "rin_1",
-                &messages_command(&["hello"]),
-            ))
-            .answer();
-        harness
-            .agent_controller
-            .next()
-            .await
-            .answer(&thread_load("sthr_d", "main"));
-        let holding = holding.await;
-        let expired = harness
-            .cleanup(cleanup_request(
-                "sesn_d",
-                BINDING_GENERATION,
-                "cleanup_expired",
-            ))
-            .answer()
-            .await;
-        let mut deletion = cleanup_request("sesn_d", BINDING_GENERATION, "cleanup_deleted");
-        deletion.reason = agent_runtime::CleanupSessionReason::OperatorRequested as i32;
-        let deleted =
-            tokio::time::timeout(Duration::from_secs(5), harness.cleanup(deletion).answer())
-                .await
-                .expect("the cleanup of a deleted Session waits for none of its work");
-        let after = (
-            harness
-                .registry
-                .resident(key("sesn_d"), &harness.root.signal())
-                .await
-                .map(|handle| handle.is_some()),
-            accepted_ids(&thread_state(&harness, "sesn_n", "sthr_n").await),
-            harness.active_sessions().await,
-            methods_of(&pending_calls(&mut harness)),
-        );
-        assert_eq!(
-            (neighbour, holding, expired, deleted, after),
-            (
-                duplicate(),
-                accepted(),
-                cleanup_rejected(agent_runtime::CleanupSessionFailure::SessionBusy, true),
-                completed(),
-                (
-                    Ok(false),
-                    vec![],
-                    "runtime_active_sessions 1".to_owned(),
-                    vec![]
-                ),
-            )
-        );
-        harness.root.close().await;
     });
 }
 
@@ -3156,179 +2853,6 @@ fn a_thread_holding_an_input_makes_an_expired_cleanup_busy_and_the_cleanup_of_a_
 enum FirstLoad {
     HeldThroughTheDrain,
     PublishedFirst,
-}
-
-#[test]
-fn a_deletion_admitted_during_an_expired_release_ends_its_residency_at_once_and_the_release_fails_with_no_further_hand_back()
- {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let session = "sesn_x";
-        let deletion = || {
-            let mut deletion = cleanup_request(session, BINDING_GENERATION, "cleanup_deleted");
-            deletion.reason = agent_runtime::CleanupSessionReason::OperatorRequested as i32;
-            deletion
-        };
-        let report = r#"{"task_id":null,"computer_id":"comp_laptop","drive_sync":{"committed":0,"deleted":0,"rejected":[],"not_synced":[]}}"#;
-
-        let mut harness = start(&recorded);
-        let signal = harness.root.signal();
-        let owing = owing_a_hand_back(&mut harness, session).await;
-        let child = idle_thread_in_memory(&mut harness, session, "sthr_x_child", "subagent").await;
-        let child_report = harness
-            .accept_non_starting(non_starting_request(
-                session,
-                "sthr_x_child",
-                "drive_sync:dsr_child",
-                "drive_sync",
-                report,
-            ))
-            .answer()
-            .await;
-        let old = harness
-            .registry
-            .resident(key(session), &signal)
-            .await
-            .ok()
-            .flatten();
-        let waiter_scope = harness.root.child();
-        let mut request = tonic::Request::new(input_request(
-            session,
-            "sthr_x_child",
-            "rin_waiting",
-            &messages_command(&["waiting"]),
-        ));
-        request
-            .extensions_mut()
-            .insert(tetral_runtime_server::grpc_server::RequestScope {
-                spawner: waiter_scope.spawner(),
-            });
-        let commands = std::sync::Arc::clone(&harness.commands);
-        let mut waiter = std::pin::pin!(commands.accept_input(request));
-        let mut waiting = vec![polled_once(waiter.as_mut()).await];
-        let _ = harness.registry.resident(key(session), &signal).await;
-        waiting.push(polled_once(waiter.as_mut()).await);
-        if let Some(old) = &old {
-            let _ = old.thread_context(&signal).await;
-        }
-        let expired = harness.cleanup(cleanup_request(session, BINDING_GENERATION, "cleanup_idle"));
-        let (first, (first_thread, first_rows)) = hand_back_held(&mut harness).await;
-        let joined = harness.cleanup(cleanup_request(session, BINDING_GENERATION, "cleanup_idle"));
-        let deleted = tokio::time::timeout(
-            Duration::from_millis(100),
-            harness.cleanup(deletion()).answer(),
-        )
-        .await
-        .ok();
-        let ended = old.as_ref().map(|old| old.ended());
-        let late_reply = first.answer(&handed_back(first_rows));
-        for _ in 0..HANDLER_TURNS {
-            tokio::task::yield_now().await;
-        }
-        let expired_answer = expired.answer().await;
-        let joined_answer = joined.answer().await;
-        let mut calls = Vec::new();
-        let waited = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                tokio::select! {
-                    end = &mut waiter => {
-                        break end
-                            .map(|answer| answer.into_inner())
-                            .map_err(|status| (status.code(), status.message().to_owned()));
-                    }
-                    call = harness.agent_controller.next() => {
-                        calls.push(call.method);
-                        call.fail(GrpcCode::FailedPrecondition);
-                    }
-                }
-            }
-        })
-        .await
-        .ok();
-        while let Some(call) = harness.agent_controller.try_next() {
-            calls.push(call.method);
-        }
-        let after = (
-            harness
-                .registry
-                .resident(key(session), &signal)
-                .await
-                .map(|handle| handle.is_some()),
-            harness.active_sessions().await,
-        );
-        drop(waiter_scope);
-        harness.root.close().await;
-
-        let mut harness = start(&recorded);
-        let signal = harness.root.signal();
-        let finished_owing = owing_a_hand_back(&mut harness, session).await;
-        let finished =
-            harness.cleanup(cleanup_request(session, BINDING_GENERATION, "cleanup_idle"));
-        let (held, (_, rows)) = hand_back_held(&mut harness).await;
-        let finished_reply = held.answer(&handed_back(rows));
-        let mut released = false;
-        for _ in 0..HANDLER_TURNS {
-            released = matches!(
-                harness.registry.resident(key(session), &signal).await,
-                Ok(None)
-            );
-            if released {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-        let deleted_after = harness.cleanup(deletion()).answer().await;
-        let finished_answer = finished.answer().await;
-        harness.root.close().await;
-
-        let failed = cleanup_rejected(agent_runtime::CleanupSessionFailure::CleanupFailed, true);
-        assert_eq!(
-            (
-                (owing, child, child_report, waiting, first_thread),
-                (deleted, ended, late_reply, expired_answer, joined_answer),
-                (waited, calls, after),
-                (
-                    finished_owing,
-                    finished_reply,
-                    released,
-                    deleted_after,
-                    finished_answer
-                ),
-            ),
-            (
-                (
-                    (duplicate(), non_starting_accepted()),
-                    duplicate(),
-                    non_starting_accepted(),
-                    vec![true, true],
-                    "sthr_sesn_x".to_owned(),
-                ),
-                (
-                    Some(completed()),
-                    Some(SessionEnd::Deleted),
-                    CallEnd::Dropped,
-                    failed.clone(),
-                    failed,
-                ),
-                (
-                    Some(input_rejected(
-                        agent_runtime::AcceptInputFailure::ContextLoadFailed,
-                        true
-                    )),
-                    Vec::<&str>::new(),
-                    (Ok(false), "runtime_active_sessions 0".to_owned()),
-                ),
-                (
-                    (duplicate(), non_starting_accepted()),
-                    CallEnd::RanToItsAnswer,
-                    true,
-                    completed(),
-                    completed(),
-                ),
-            )
-        );
-    });
 }
 
 #[test]
@@ -3360,14 +2884,6 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
             .answer();
         let held = harness.agent_controller.next().await;
         let held_method = held.method;
-        let expired = harness
-            .cleanup(cleanup_request(
-                "sesn_l",
-                BINDING_GENERATION,
-                "cleanup_expired",
-            ))
-            .answer()
-            .await;
         let deleted = harness.cleanup(deleting("sesn_l")).answer().await;
         let load_end = held.answer(&thread_load("sthr_l_second", "subagent"));
         let mut delivery = std::pin::pin!(delivery);
@@ -3405,11 +2921,8 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
 
         let mut harness = start(&recorded);
         let signal = harness.root.signal();
-        let mut at_thread = Vec::new();
-        for (session, thread, input) in [
-            ("sesn_h", "sthr_h", "rin_before_its_send"),
-            ("sesn_q", "sthr_q", "rin_queued_at_its_thread"),
-        ] {
+        let (session, thread, input) = ("sesn_h", "sthr_h", "rin_before_its_send");
+        let before_its_send = {
             let resident = idle_thread_in_memory(&mut harness, session, thread, "main").await;
             let handle = harness
                 .registry
@@ -3417,11 +2930,6 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                 .await
                 .ok()
                 .flatten();
-            let held_thread = thread_handle(&harness, session, thread).await;
-            let queued = input == "rin_queued_at_its_thread";
-            if queued && let Some(held_thread) = &held_thread {
-                let _ = held_thread.close(&signal).await;
-            }
             let delivery_scope = harness.root.child();
             let mut request = tonic::Request::new(input_request(
                 session,
@@ -3440,16 +2948,6 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
             pending.push(polled_once(handler.as_mut()).await);
             if let Some(handle) = &handle {
                 let _ = handle.thread_context(&signal).await;
-            }
-            let mut taken_before = None;
-            if queued {
-                pending.push(polled_once(handler.as_mut()).await);
-                if let Some(held_thread) = &held_thread {
-                    taken_before =
-                        held_thread.state(&signal).await.ok().map(|state| {
-                            state.inputs.accepted().iter().any(|row| row.id.0 == input)
-                        });
-                }
             }
             let deleted = harness.cleanup(deleting(session)).answer().await;
             let mut calls = Vec::new();
@@ -3471,16 +2969,8 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
             .await
             .ok();
             drop(delivery_scope);
-            at_thread.push((
-                input,
-                resident,
-                pending,
-                taken_before,
-                deleted,
-                answered,
-                calls,
-            ));
-        }
+            (resident, pending, deleted, answered, calls)
+        };
         let defects = config_records(&recorded)
             .into_iter()
             .filter(|record| record["event"] == "task.defect")
@@ -3492,7 +2982,6 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                 (
                     resident,
                     held_method,
-                    expired,
                     deleted,
                     load_end,
                     waited,
@@ -3500,14 +2989,13 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                     neighbour_while_held,
                     neighbour
                 ),
-                at_thread,
+                before_its_send,
                 defects,
             ),
             (
                 (
                     duplicate(),
                     "LoadContext",
-                    cleanup_rejected(agent_runtime::CleanupSessionFailure::SessionBusy, true),
                     completed(),
                     CallEnd::Dropped,
                     Some(failed_load.clone()),
@@ -3515,26 +3003,13 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
                     Vec::new(),
                     duplicate(),
                 ),
-                vec![
-                    (
-                        "rin_before_its_send",
-                        duplicate(),
-                        vec![true, true],
-                        None,
-                        completed(),
-                        Some(failed_load.clone()),
-                        Vec::<&str>::new(),
-                    ),
-                    (
-                        "rin_queued_at_its_thread",
-                        duplicate(),
-                        vec![true, true, true],
-                        Some(false),
-                        completed(),
-                        Some(failed_load),
-                        Vec::<&str>::new(),
-                    ),
-                ],
+                (
+                    duplicate(),
+                    vec![true, true],
+                    completed(),
+                    Some(failed_load),
+                    Vec::<&str>::new(),
+                ),
                 0,
             )
         );
@@ -3543,9 +3018,25 @@ fn a_delivery_that_waits_for_a_thread_of_a_resident_session_when_its_deletion_co
 }
 
 #[test]
-fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_published_and_an_expired_one_meets_it_busy()
- {
-    for order in [FirstLoad::HeldThroughTheDrain, FirstLoad::PublishedFirst] {
+fn a_cleanup_ends_the_held_first_load_of_its_session_or_drops_the_session_once_published() {
+    for (order, reason) in [
+        (
+            FirstLoad::HeldThroughTheDrain,
+            agent_runtime::CleanupSessionReason::Expired,
+        ),
+        (
+            FirstLoad::HeldThroughTheDrain,
+            agent_runtime::CleanupSessionReason::OperatorRequested,
+        ),
+        (
+            FirstLoad::PublishedFirst,
+            agent_runtime::CleanupSessionReason::Expired,
+        ),
+        (
+            FirstLoad::PublishedFirst,
+            agent_runtime::CleanupSessionReason::OperatorRequested,
+        ),
+    ] {
         let recorded = recorded_telemetry();
         let _installed = recorded.telemetry.install_scoped();
         run(TestClock::RealOnOneThread, async {
@@ -3572,14 +3063,11 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
                     answered = Some(delivery.await);
                 }
             }
-            let expired = harness
-                .cleanup(cleanup_request(
-                    "sesn_s",
-                    BINDING_GENERATION,
-                    "cleanup_expired",
-                ))
-                .answer()
-                .await;
+            let mut cleanup = cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_s");
+            cleanup.reason = reason as i32;
+            let cleaned =
+                tokio::time::timeout(Duration::from_secs(5), harness.cleanup(cleanup).answer())
+                    .await;
             let neighbour = harness
                 .apply(apply_request(
                     "sesn_t",
@@ -3589,11 +3077,6 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
                 ))
                 .answer()
                 .await;
-            let mut deletion = cleanup_request("sesn_s", BINDING_GENERATION, "cleanup_deleted");
-            deletion.reason = agent_runtime::CleanupSessionReason::OperatorRequested as i32;
-            let deleted =
-                tokio::time::timeout(Duration::from_secs(5), harness.cleanup(deletion).answer())
-                    .await;
             if let Some(call) = held.take() {
                 load_end = Some(call.answer(&thread_load("sthr_s", "main")));
             }
@@ -3626,22 +3109,11 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
                 FirstLoad::PublishedFirst => (CallEnd::RanToItsAnswer, accepted()),
             };
             assert_eq!(
+                (resident, cleaned.ok(), neighbour, answered, load_end, after),
                 (
-                    order,
-                    resident,
-                    expired,
-                    neighbour,
-                    deleted.ok(),
-                    answered,
-                    load_end,
-                    after
-                ),
-                (
-                    order,
                     duplicate(),
-                    cleanup_rejected(agent_runtime::CleanupSessionFailure::SessionBusy, true),
-                    applied(),
                     Some(completed()),
+                    applied(),
                     Some(answered_wanted),
                     Some(load_end_wanted),
                     (
@@ -3650,7 +3122,8 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
                         "runtime_active_sessions 1".to_owned(),
                         vec![]
                     ),
-                )
+                ),
+                "the first load was {order:?} and the cleanup's reason is {reason:?}",
             );
             harness.root.close().await;
         });
@@ -3658,8 +3131,7 @@ fn the_cleanup_of_a_deleted_session_ends_its_held_first_load_or_drops_it_once_pu
 }
 
 #[test]
-fn a_machine_notice_loaded_cold_is_the_same_notice_delivered_hot_and_only_the_main_thread_hands_its_replacement_back()
- {
+fn a_machine_notice_loaded_cold_is_the_same_notice_delivered_hot() {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
@@ -3718,27 +3190,12 @@ fn a_machine_notice_loaded_cold_is_the_same_notice_delivered_hot_and_only_the_ma
                 .answer()
                 .await,
         );
-        let cleanup = harness
-            .cleanup(cleanup_request("sesn_m", BINDING_GENERATION, "cleanup_m"))
-            .answer();
-        let (call, owed) = hand_back_held(&mut harness).await;
-        call.answer(&handed_back(owed.1.clone()));
-        let cleaned = cleanup.await;
         assert_eq!(
-            (
-                loaded,
-                held,
-                hot,
-                owed,
-                cleaned,
-                pending_calls(&mut harness).len()
-            ),
+            (loaded, held, hot, pending_calls(&mut harness).len()),
             (
                 (duplicate(), duplicate()),
                 (vec!["mmsg_r".to_owned()], vec!["mmsg_r".to_owned()]),
                 (non_starting_duplicate(), non_starting_conflict()),
-                ("sthr_m".to_owned(), vec!["mmsg_r".to_owned()]),
-                completed(),
                 0,
             )
         );
@@ -3754,7 +3211,7 @@ fn a_non_starting_input_that_its_session_has_not_taken_by_its_deadline_is_refuse
     run(TestClock::Paused, async {
         let mut harness = start(&recorded);
         let report = r#"{"task_id":null,"computer_id":"comp_laptop","drive_sync":{"committed":1,"deleted":0,"rejected":[],"not_synced":[]}}"#;
-        let owing = owing_a_hand_back(&mut harness, "sesn_n").await;
+        let owing = holding_a_replaced_notice(&mut harness, "sesn_n").await;
         let thread = thread_handle(&harness, "sesn_n", "sthr_sesn_n").await;
         let signal = harness.root.signal();
         let notices = |thread: Option<ThreadHandle>, signal: tetral_runtime_kernel::StopSignal| async move {
@@ -3815,84 +3272,18 @@ fn a_non_starting_input_that_its_session_has_not_taken_by_its_deadline_is_refuse
             resumed.push((after, pending, end, held));
             scope.close().await;
         }
-        let cleanup = harness
-            .cleanup(cleanup_request("sesn_n", BINDING_GENERATION, "cleanup_n"))
-            .answer();
-        let (hand_back, _) = hand_back_held(&mut harness).await;
-        let mut handlers = Vec::new();
-        let mut scopes = Vec::new();
-        let mut all_pending = true;
-        for index in 0..66 {
-            let scope = harness.root.child();
-            let mut handler =
-                Box::pin(harness.commands.accept_non_starting_input(request(
-                    format!("drive_sync:dsr_{index:03}"),
-                    &scope,
-                )));
-            for _ in 0..4 {
-                all_pending &= polled_once(handler.as_mut()).await;
-                let _ = harness.registry.resident(key("sesn_n"), &signal).await;
-            }
-            handlers.push(handler);
-            scopes.push(scope);
-        }
-        let abandoned = handlers.pop();
-        let mut late = handlers.pop();
-        tokio::time::advance(Duration::from_millis(250)).await;
-        let late_end = match late.as_mut() {
-            Some(late) => match std::future::poll_fn(|context| {
-                std::task::Poll::Ready(late.as_mut().poll(context))
-            })
-            .await
-            {
-                std::task::Poll::Ready(end) => Some(answered(end)),
-                std::task::Poll::Pending => None,
-            },
-            None => None,
-        };
-        drop(abandoned);
-        drop(late);
-        if let Some(scope) = scopes.pop() {
-            scope.close().await;
-        }
-        tokio::time::advance(Duration::from_millis(10)).await;
-        hand_back.fail(GrpcCode::Unavailable);
-        let cleaned = cleanup.await;
-        let mut taken = Vec::new();
-        for handler in handlers {
-            taken.push(answered(handler.await));
-        }
-        let held_after = notices(thread.clone(), signal.clone()).await;
-        for scope in scopes {
-            scope.close().await;
-        }
-        let mut expected_held = vec!["drive_sync:dsr_in_time".to_owned()];
-        expected_held.extend((0..64).map(|index| format!("drive_sync:dsr_{index:03}")));
         let late_answer = Err((
             tonic::Code::DeadlineExceeded,
             "thread command queue is full".to_owned(),
         ));
         assert_eq!(
-            (
-                owing,
-                resumed,
-                all_pending,
-                late_end,
-                cleaned,
-                taken,
-                held_after
-            ),
+            (owing, resumed),
             (
                 (duplicate(), non_starting_accepted()),
                 vec![
                     (100, vec![true], non_starting_accepted(), true),
-                    (260, vec![true], late_answer.clone(), false),
+                    (260, vec![true], late_answer, false),
                 ],
-                true,
-                Some(late_answer),
-                cleanup_rejected(agent_runtime::CleanupSessionFailure::CleanupFailed, true),
-                vec![non_starting_accepted(); 64],
-                expected_held,
             )
         );
         harness.root.close().await;
@@ -3959,23 +3350,13 @@ fn a_drive_sync_report_a_load_took_is_accepted_at_its_first_hot_delivery_and_dup
 enum ThreadStep {
     Accept,
     LeaveIfIdle,
-    Close,
-    Reopen,
-    HandBack,
-    Leave,
 }
 
 async fn thread_steps(steps: &[ThreadStep]) -> (Vec<String>, Option<Vec<String>>) {
     use tetral_runtime_core::thread::inputs::{AcceptedInput, InputContent};
     use tetral_runtime_core::thread::task::start_thread;
     let root = tetral_runtime_kernel::Scope::root();
-    let (calls, _agent_controller) =
-        tetral_runtime_testkit::fake_agent_controller::fake_agent_controller(
-            tetral_runtime_server::config::agent_controller_method_policies(),
-        );
     let (handle, commands) = start_thread(
-        calls,
-        agent_controller::RuntimeScope::default(),
         decoded(thread_load("sthr_s", "main")),
         &session_config(),
         root.signal(),
@@ -3997,10 +3378,6 @@ async fn thread_steps(steps: &[ThreadStep]) -> (Vec<String>, Option<Vec<String>>
                 ThreadStep::LeaveIfIdle => {
                     format!("{:?}", handle.leave_if_idle(Duration::ZERO, &signal).await)
                 }
-                ThreadStep::Close => format!("{:?}", handle.close(&signal).await),
-                ThreadStep::Reopen => format!("{:?}", handle.reopen(&signal).await),
-                ThreadStep::HandBack => format!("{:?}", handle.hand_back(&signal).await),
-                ThreadStep::Leave => format!("{:?}", handle.leave(&signal).await),
             }
         }));
         tokio::task::yield_now().await;
@@ -4034,13 +3411,7 @@ fn a_thread_that_answered_it_may_leave_admits_no_input_before_it_leaves_and_one_
     use ThreadStep::*;
     run(TestClock::RealOnOneThread, async {
         let mut outcomes = Vec::new();
-        for steps in [
-            vec![LeaveIfIdle, Accept],
-            vec![Accept, LeaveIfIdle],
-            vec![Close, Accept, HandBack, Leave],
-            vec![Close, Accept, Reopen],
-            vec![Accept, Close],
-        ] {
+        for steps in [vec![LeaveIfIdle, Accept], vec![Accept, LeaveIfIdle]] {
             outcomes.push(thread_steps(&steps).await);
         }
         let held = || Some(vec!["rin_held".to_owned()]);
@@ -4051,215 +3422,9 @@ fn a_thread_that_answered_it_may_leave_admits_no_input_before_it_leaves_and_one_
             vec![
                 (strings(&["Ok(Left)", "Err(Gone)"]), None),
                 (strings(&["Ok(Accepted)", "Ok(Stayed)"]), held()),
-                (
-                    strings(&["Ok(Free)", "Err(Gone)", "Ok(HandedBack)", "Ok(())"]),
-                    None
-                ),
-                (strings(&["Ok(Free)", "Ok(Accepted)", "Ok(())"]), held()),
-                (strings(&["Ok(Accepted)", "Ok(Busy)"]), held()),
             ]
         );
     });
-}
-
-#[test]
-fn a_thread_task_that_panics_writes_one_defect_and_its_next_delivery_loads_it_cold_while_an_unavailable_peer_is_no_defect()
- {
-    let mut outcomes = Vec::new();
-    for panics in [true, false] {
-        let recorded = recorded_telemetry();
-        let _installed = recorded.telemetry.install_scoped();
-        run(TestClock::RealOnOneThread, async {
-            let mut harness = start(&recorded);
-            let owing = owing_a_hand_back(&mut harness, "sesn_p").await;
-            let cleanup = harness
-                .cleanup(cleanup_request("sesn_p", BINDING_GENERATION, "cleanup_p"))
-                .answer();
-            let (call, _) = hand_back_held(&mut harness).await;
-            if panics {
-                call.panic();
-            } else {
-                call.fail(GrpcCode::Unavailable);
-            }
-            let cleaned = cleanup.await;
-            let delivery = harness
-                .accept_input(input_request(
-                    "sesn_p",
-                    "sthr_sesn_p",
-                    "rin_next",
-                    &messages_command(&["next"]),
-                ))
-                .answer();
-            let mut delivery =
-                std::pin::pin!(tokio::time::timeout(Duration::from_secs(5), delivery));
-            let mut loads = Vec::new();
-            let answered = loop {
-                tokio::select! {
-                    answered = &mut delivery => break answered,
-                    held = harness.agent_controller.next() => {
-                        loads.push(held.method);
-                        held.answer(&committed_load("sthr_sesn_p", "main", "rin_done"));
-                    }
-                }
-            };
-            outcomes.push((
-                owing,
-                cleaned,
-                loads,
-                answered.ok(),
-                config_records(&recorded),
-            ));
-            harness.root.close().await;
-        });
-    }
-    let queued_at_the_fault = {
-        let recorded = recorded_telemetry();
-        let _installed = recorded.telemetry.install_scoped();
-        run(TestClock::RealOnOneThread, async {
-            let mut harness = start(&recorded);
-            let owing = owing_a_hand_back(&mut harness, "sesn_q").await;
-            let signal = harness.root.signal();
-            let session = harness
-                .registry
-                .resident(key("sesn_q"), &signal)
-                .await
-                .ok()
-                .flatten();
-            let thread = thread_handle(&harness, "sesn_q", "sthr_sesn_q").await;
-            let hand_back = harness.root.spawn({
-                let signal = signal.clone();
-                async move {
-                    match thread {
-                        Some(thread) => Some(thread.hand_back(&signal).await),
-                        None => None,
-                    }
-                }
-            });
-            let (held, _) = hand_back_held(&mut harness).await;
-            let delivery_scope = harness.root.child();
-            let mut request = tonic::Request::new(input_request(
-                "sesn_q",
-                "sthr_sesn_q",
-                "rin_queued",
-                &messages_command(&["queued"]),
-            ));
-            request
-                .extensions_mut()
-                .insert(tetral_runtime_server::grpc_server::RequestScope {
-                    spawner: delivery_scope.spawner(),
-                });
-            let mut handler = std::pin::pin!(harness.commands.accept_input(request));
-            let mut pending = vec![polled_once(handler.as_mut()).await];
-            let _ = harness.registry.resident(key("sesn_q"), &signal).await;
-            pending.push(polled_once(handler.as_mut()).await);
-            let _ = harness.registry.resident(key("sesn_q"), &signal).await;
-            pending.push(polled_once(handler.as_mut()).await);
-            if let Some(session) = &session {
-                let _ = session.thread_context(&signal).await;
-            }
-            pending.push(polled_once(handler.as_mut()).await);
-            held.panic();
-            let handed = hand_back.join().await.ok().flatten();
-            let mut loads = Vec::new();
-            let queued = tokio::time::timeout(Duration::from_secs(5), async {
-                loop {
-                    tokio::select! {
-                        end = &mut handler => {
-                            break end
-                                .map(|answer| answer.into_inner())
-                                .map_err(|status| (status.code(), status.message().to_owned()));
-                        }
-                        call = harness.agent_controller.next() => {
-                            loads.push(call.method);
-                            call.answer(&committed_load("sthr_sesn_q", "main", "rin_done"));
-                        }
-                    }
-                }
-            })
-            .await
-            .ok();
-            drop(delivery_scope);
-            let fresh = harness
-                .accept_input(input_request(
-                    "sesn_q",
-                    "sthr_sesn_q",
-                    "rin_fresh",
-                    &messages_command(&["fresh"]),
-                ))
-                .answer();
-            let mut fresh = std::pin::pin!(fresh);
-            let mut reloads = Vec::new();
-            let fresh = tokio::time::timeout(Duration::from_secs(5), async {
-                loop {
-                    tokio::select! {
-                        answered = &mut fresh => break answered,
-                        call = harness.agent_controller.next() => {
-                            reloads.push(call.method);
-                            call.answer(&committed_load("sthr_sesn_q", "main", "rin_done"));
-                        }
-                    }
-                }
-            })
-            .await
-            .ok();
-            let defects = config_records(&recorded)
-                .iter()
-                .filter(|record| record["event"] == "task.defect")
-                .count();
-            harness.root.close().await;
-            (
-                owing, pending, handed, queued, loads, fresh, reloads, defects,
-            )
-        })
-    };
-    let (file, line) = tetral_runtime_testkit::fake_agent_controller::panic_site();
-    let failed = cleanup_rejected(agent_runtime::CleanupSessionFailure::CleanupFailed, true);
-    assert_eq!(
-        (outcomes, queued_at_the_fault),
-        (
-            vec![
-                (
-                    (duplicate(), non_starting_accepted()),
-                    failed.clone(),
-                    vec!["LoadContext"],
-                    Some(accepted()),
-                    vec![serde_json::json!({
-                        "event": "task.defect",
-                        "event.kind": "task.defect",
-                        "operation": "task",
-                        "component": "agent-runtime",
-                        "session.id": "sesn_p",
-                        "workspace.id": WORKSPACE,
-                        "error.class": "defect",
-                        "error.code": "panic",
-                        "error.message_safe": "internal defect",
-                        "code.file.path": file,
-                        "code.line.number": line,
-                    })],
-                ),
-                (
-                    (duplicate(), non_starting_accepted()),
-                    failed,
-                    vec![],
-                    Some(accepted()),
-                    vec![]
-                ),
-            ],
-            (
-                (duplicate(), non_starting_accepted()),
-                vec![true, true, true, true],
-                Some(Err(tetral_runtime_core::thread::task::ThreadGone::Ended)),
-                Some(Err((
-                    tonic::Code::Internal,
-                    "runtime command failed".to_owned()
-                ))),
-                Vec::<&str>::new(),
-                Some(accepted()),
-                vec!["LoadContext"],
-                1,
-            )
-        )
-    );
 }
 
 async fn polled_once<F: Future>(mut future: std::pin::Pin<&mut F>) -> bool {
@@ -4267,79 +3432,6 @@ async fn polled_once<F: Future>(mut future: std::pin::Pin<&mut F>) -> bool {
         std::task::Poll::Ready(future.as_mut().poll(context).is_pending())
     })
     .await
-}
-
-#[test]
-fn each_command_still_queued_at_a_thread_task_that_panics_ends_unanswered_and_a_later_one_meets_the_thread_gone()
- {
-    use tetral_runtime_core::thread::inputs::{AcceptedInput, InputContent};
-    use tetral_runtime_core::thread::task::{Occupancy, ThreadGone, start_thread};
-    run(TestClock::RealOnOneThread, async {
-        let root = tetral_runtime_kernel::Scope::root();
-        let (calls, mut agent_controller) =
-            tetral_runtime_testkit::fake_agent_controller::fake_agent_controller(
-                tetral_runtime_server::config::agent_controller_method_policies(),
-            );
-        let mut load = thread_load("sthr_x", "main");
-        load.inputs.push(agent_controller::LoadedInput {
-            input_kind: "drive_sync".to_owned(),
-            ..loaded_row("drive_sync:dsr_x", "accepted", None, "{}", true, 1)
-        });
-        let (handle, commands) = start_thread(
-            calls,
-            agent_controller::RuntimeScope::default(),
-            decoded(load),
-            &session_config(),
-            root.signal(),
-        );
-        let input = || AcceptedInput {
-            id: RuntimeInputId("rin_x".to_owned()),
-            content: InputContent::Rejection,
-            run: None,
-        };
-        let task = root.spawn(commands);
-        let closed = handle.close(&root.signal()).await;
-        let (deferred, handing, queued) = {
-            let (a, b, c) = (handle.clone(), handle.clone(), handle.clone());
-            let signal = root.signal();
-            let deferred = root.spawn({
-                let signal = signal.clone();
-                async move { a.accept(input(), &signal, None).await }
-            });
-            tokio::task::yield_now().await;
-            let handing = root.spawn({
-                let signal = signal.clone();
-                async move { b.hand_back(&signal).await }
-            });
-            tokio::task::yield_now().await;
-            let queued = root.spawn(async move { c.state(&signal).await.map(|_| ()) });
-            (deferred, handing, queued)
-        };
-        let held = agent_controller.next().await;
-        let method = held.method;
-        held.panic();
-        let ended = (
-            deferred.join().await.ok(),
-            handing.join().await.ok(),
-            queued.join().await.ok(),
-        );
-        let later = handle.accept(input(), &root.signal(), None).await;
-        assert_eq!(
-            (closed, method, ended, later),
-            (
-                Ok(Occupancy::Free),
-                "HandBackThreadInputs",
-                (
-                    Some(Err(ThreadGone::Ended)),
-                    Some(Err(ThreadGone::Ended)),
-                    Some(Err(ThreadGone::Ended)),
-                ),
-                Err(ThreadGone::Gone),
-            )
-        );
-        drop(task);
-        root.close().await;
-    });
 }
 
 #[test]

@@ -57,7 +57,7 @@ func isRuntimeMethod(method string) bool {
 		agentcontrollerv1.AgentControllerService_CommitRuntimeTermination_FullMethodName,
 		agentcontrollerv1.AgentControllerService_StoreThreadPrompt_FullMethodName,
 		agentcontrollerv1.AgentControllerService_AppendRuntimeNotification_FullMethodName,
-		agentcontrollerv1.AgentControllerService_HandBackThreadInputs_FullMethodName:
+		agentcontrollerv1.AgentControllerService_CheckRuntimeBindings_FullMethodName:
 		return true
 	default:
 		return false

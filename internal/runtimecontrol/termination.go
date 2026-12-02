@@ -473,10 +473,7 @@ func appendRuntimeTerminatedStatusTx(ctx context.Context, tx *dbconnect.Tx, scop
 	if !RowsAffected(runtimeStatusResult) {
 		return runtimeTerminationEventFact{}, status.Error(codes.FailedPrecondition, "runtime residency closeout is stale")
 	}
-	if _, err := tx.Exec(ctx,
-		`DELETE FROM session_runtime_bindings
-		  WHERE workspace_id=$1 AND session_id=$2 AND binding_id=$3 AND binding_generation=$4`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration()); err != nil {
+	if err := RemoveBindingRowTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration()); err != nil {
 		return runtimeTerminationEventFact{}, err
 	}
 	return statusStamp, nil

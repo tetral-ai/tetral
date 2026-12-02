@@ -38,5 +38,5 @@ agent_controller_methods! {
     ListChildThreads: ListChildThreadsRequest => ListChildThreadsResponse;
     StoreThreadPrompt: StoreThreadPromptRequest => StoreThreadPromptResponse;
     AppendRuntimeNotification: AppendRuntimeNotificationRequest => AppendRuntimeNotificationResponse;
-    HandBackThreadInputs: HandBackThreadInputsRequest => HandBackThreadInputsResponse;
+    CheckRuntimeBindings: CheckRuntimeBindingsRequest => CheckRuntimeBindingsResponse;
 }

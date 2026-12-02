@@ -50,7 +50,12 @@ secrets stay valid.
   It starts no container and makes no workspace, key or agent. An `init`
   interrupted after its files and before the schema commits leaves the schema
   absent; running it again finishes it.
-- `start` refuses while a recorded process still runs. It starts every program
+- `start` refuses while a recorded process still runs. A process gets its
+  addresses and keys from the home and, of `start`'s own environment, only
+  `PATH`, `HOME`, `TMPDIR`, `LANG` and `TETRAL_LOG_LEVEL`; Agent Controller
+  also `TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL` and
+  `TETRAL_AGENT_CONTROLLER_SESSION_IDLE_CLEANUP_MS`, and each Runtime
+  `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS`. It starts every program
   detached, in its own session, with its log and PID file, and waits up to
   120 s for each readiness address (the entry: its port accepting); if one
   fails it stops the ones it started and fails. Ports are the settings' base

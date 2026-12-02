@@ -100,11 +100,7 @@ func ReleaseIdleSessionTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, se
 }
 
 func ClearBindingTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string, binding Binding, now time.Time) error {
-	if _, err := tx.Exec(ctx,
-		`DELETE FROM session_runtime_bindings
-		  WHERE workspace_id = $1 AND session_id = $2 AND binding_id = $3 AND binding_generation = $4`,
-		workspaceID, sessionID, binding.BindingID, binding.BindingGeneration,
-	); err != nil {
+	if err := RemoveBindingRowTx(ctx, tx, workspaceID, sessionID, binding.BindingID, binding.BindingGeneration); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx,

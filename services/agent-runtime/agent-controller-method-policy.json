@@ -224,8 +224,8 @@
     "kind": "fixed"
   },
   {
-    "method": "HandBackThreadInputs",
-    "path": "/tetral.agent_controller.v1.AgentControllerService/HandBackThreadInputs",
+    "method": "CheckRuntimeBindings",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/CheckRuntimeBindings",
     "timeoutMs": 3000,
     "kind": "fixed"
   }

@@ -1994,35 +1994,37 @@ pub struct AppendRuntimeNotificationConflict {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AppendRuntimeNotificationStale {
 }
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct CheckRuntimeBindingsRequest {
+    #[prost(string, tag="1")]
+    pub runtime_process_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub registration_receipt: ::prost::alloc::string::String,
+    #[prost(message, repeated, tag="3")]
+    pub bindings: ::prost::alloc::vec::Vec<RuntimeBindingCheck>,
+}
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct HandBackThreadInputsRequest {
+pub struct RuntimeBindingCheck {
+    #[prost(string, tag="1")]
+    pub workspace_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub session_id: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub binding_id: ::prost::alloc::string::String,
+    #[prost(int64, tag="4")]
+    pub binding_generation: i64,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct CheckRuntimeBindingsResponse {
+    #[prost(message, repeated, tag="1")]
+    pub bindings: ::prost::alloc::vec::Vec<RuntimeBindingStanding>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RuntimeBindingStanding {
     #[prost(message, optional, tag="1")]
-    pub scope: ::core::option::Option<RuntimeScope>,
-    #[prost(string, repeated, tag="2")]
-    pub runtime_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct HandBackThreadInputsResponse {
-    #[prost(oneof="hand_back_thread_inputs_response::Outcome", tags="1, 2")]
-    pub outcome: ::core::option::Option<hand_back_thread_inputs_response::Outcome>,
-}
-/// Nested message and enum types in `HandBackThreadInputsResponse`.
-pub mod hand_back_thread_inputs_response {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Outcome {
-        #[prost(message, tag="1")]
-        HandedBack(super::HandBackThreadInputsHandedBack),
-        #[prost(message, tag="2")]
-        Stale(super::HandBackThreadInputsStale),
-    }
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct HandBackThreadInputsHandedBack {
-    #[prost(string, repeated, tag="1")]
-    pub runtime_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct HandBackThreadInputsStale {
+    pub binding: ::core::option::Option<RuntimeBindingCheck>,
+    #[prost(enumeration="RuntimeBindingPresence", tag="2")]
+    pub presence: i32,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
@@ -2314,6 +2316,35 @@ impl RuntimeHandoffDisposition {
             "RUNTIME_HANDOFF_DISPOSITION_UNSPECIFIED" => Some(Self::Unspecified),
             "RUNTIME_HANDOFF_DISPOSITION_IDLE" => Some(Self::Idle),
             "RUNTIME_HANDOFF_DISPOSITION_RECOVER" => Some(Self::Recover),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum RuntimeBindingPresence {
+    Unspecified = 0,
+    Present = 1,
+    Absent = 2,
+}
+impl RuntimeBindingPresence {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "RUNTIME_BINDING_PRESENCE_UNSPECIFIED",
+            Self::Present => "RUNTIME_BINDING_PRESENCE_PRESENT",
+            Self::Absent => "RUNTIME_BINDING_PRESENCE_ABSENT",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "RUNTIME_BINDING_PRESENCE_UNSPECIFIED" => Some(Self::Unspecified),
+            "RUNTIME_BINDING_PRESENCE_PRESENT" => Some(Self::Present),
+            "RUNTIME_BINDING_PRESENCE_ABSENT" => Some(Self::Absent),
             _ => None,
         }
     }

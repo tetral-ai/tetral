@@ -8,8 +8,9 @@ use tetral_runtime_core::agent_controller_methods::{
 };
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ids::RuntimeProcessId;
+use tetral_runtime_core::ids::{RegistrationReceipt, RuntimeProcessId};
 use tetral_runtime_core::ports::AgentControllerCalls;
+use tetral_runtime_core::session::Registration;
 use tetral_runtime_kernel::{
     AttemptEnd, Instant, RetryPolicy, Schedule, Spawner, Stopped, now, race, retry, sleep_until,
     within,
@@ -49,11 +50,6 @@ impl LifecycleFailure {
             LifecycleFailure::Stale => GrpcCode::FailedPrecondition.error_code(),
         }
     }
-}
-
-pub struct Registration {
-    pub process: RuntimeProcessId,
-    pub receipt: String,
 }
 
 pub struct Lifecycle<B> {
@@ -147,14 +143,14 @@ impl<B: AgentControllerCalls> Lifecycle<B> {
         }
         Ok(Registration {
             process: self.process.clone(),
-            receipt: answer.registration_receipt,
+            receipt: RegistrationReceipt(answer.registration_receipt),
         })
     }
 
     pub async fn report(&self, registration: &Registration) -> Result<(), LifecycleFailure> {
         let request = agent_controller::ReportRuntimeProcessRequest {
             runtime_process_id: registration.process.0.clone(),
-            registration_receipt: registration.receipt.clone(),
+            registration_receipt: registration.receipt.0.clone(),
             phase: agent_controller::RuntimeProcessPhase::Accepting.into(),
         };
         match self.operation::<ReportRuntimeProcess>(&request).await {

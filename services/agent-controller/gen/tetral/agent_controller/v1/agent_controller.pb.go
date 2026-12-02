@@ -495,6 +495,55 @@ func (RuntimeHandoffDisposition) EnumDescriptor() ([]byte, []int) {
 	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{8}
 }
 
+type RuntimeBindingPresence int32
+
+const (
+	RuntimeBindingPresence_RUNTIME_BINDING_PRESENCE_UNSPECIFIED RuntimeBindingPresence = 0
+	RuntimeBindingPresence_RUNTIME_BINDING_PRESENCE_PRESENT     RuntimeBindingPresence = 1
+	RuntimeBindingPresence_RUNTIME_BINDING_PRESENCE_ABSENT      RuntimeBindingPresence = 2
+)
+
+// Enum value maps for RuntimeBindingPresence.
+var (
+	RuntimeBindingPresence_name = map[int32]string{
+		0: "RUNTIME_BINDING_PRESENCE_UNSPECIFIED",
+		1: "RUNTIME_BINDING_PRESENCE_PRESENT",
+		2: "RUNTIME_BINDING_PRESENCE_ABSENT",
+	}
+	RuntimeBindingPresence_value = map[string]int32{
+		"RUNTIME_BINDING_PRESENCE_UNSPECIFIED": 0,
+		"RUNTIME_BINDING_PRESENCE_PRESENT":     1,
+		"RUNTIME_BINDING_PRESENCE_ABSENT":      2,
+	}
+)
+
+func (x RuntimeBindingPresence) Enum() *RuntimeBindingPresence {
+	p := new(RuntimeBindingPresence)
+	*p = x
+	return p
+}
+
+func (x RuntimeBindingPresence) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RuntimeBindingPresence) Descriptor() protoreflect.EnumDescriptor {
+	return file_tetral_agent_controller_v1_agent_controller_proto_enumTypes[9].Descriptor()
+}
+
+func (RuntimeBindingPresence) Type() protoreflect.EnumType {
+	return &file_tetral_agent_controller_v1_agent_controller_proto_enumTypes[9]
+}
+
+func (x RuntimeBindingPresence) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RuntimeBindingPresence.Descriptor instead.
+func (RuntimeBindingPresence) EnumDescriptor() ([]byte, []int) {
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{9}
+}
+
 type RuntimeContextDelta struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Parts         []*RuntimeContextPart  `protobuf:"bytes,1,rep,name=parts,proto3" json:"parts,omitempty"`
@@ -13707,28 +13756,29 @@ func (*AppendRuntimeNotificationStale) Descriptor() ([]byte, []int) {
 	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{209}
 }
 
-type HandBackThreadInputsRequest struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	Scope           *RuntimeScope          `protobuf:"bytes,1,opt,name=scope,proto3" json:"scope,omitempty"`
-	RuntimeInputIds []string               `protobuf:"bytes,2,rep,name=runtime_input_ids,json=runtimeInputIds,proto3" json:"runtime_input_ids,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+type CheckRuntimeBindingsRequest struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	RuntimeProcessId    string                 `protobuf:"bytes,1,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
+	RegistrationReceipt string                 `protobuf:"bytes,2,opt,name=registration_receipt,json=registrationReceipt,proto3" json:"registration_receipt,omitempty"`
+	Bindings            []*RuntimeBindingCheck `protobuf:"bytes,3,rep,name=bindings,proto3" json:"bindings,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
-func (x *HandBackThreadInputsRequest) Reset() {
-	*x = HandBackThreadInputsRequest{}
+func (x *CheckRuntimeBindingsRequest) Reset() {
+	*x = CheckRuntimeBindingsRequest{}
 	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[210]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *HandBackThreadInputsRequest) String() string {
+func (x *CheckRuntimeBindingsRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*HandBackThreadInputsRequest) ProtoMessage() {}
+func (*CheckRuntimeBindingsRequest) ProtoMessage() {}
 
-func (x *HandBackThreadInputsRequest) ProtoReflect() protoreflect.Message {
+func (x *CheckRuntimeBindingsRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[210]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -13740,50 +13790,56 @@ func (x *HandBackThreadInputsRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use HandBackThreadInputsRequest.ProtoReflect.Descriptor instead.
-func (*HandBackThreadInputsRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use CheckRuntimeBindingsRequest.ProtoReflect.Descriptor instead.
+func (*CheckRuntimeBindingsRequest) Descriptor() ([]byte, []int) {
 	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{210}
 }
 
-func (x *HandBackThreadInputsRequest) GetScope() *RuntimeScope {
+func (x *CheckRuntimeBindingsRequest) GetRuntimeProcessId() string {
 	if x != nil {
-		return x.Scope
+		return x.RuntimeProcessId
+	}
+	return ""
+}
+
+func (x *CheckRuntimeBindingsRequest) GetRegistrationReceipt() string {
+	if x != nil {
+		return x.RegistrationReceipt
+	}
+	return ""
+}
+
+func (x *CheckRuntimeBindingsRequest) GetBindings() []*RuntimeBindingCheck {
+	if x != nil {
+		return x.Bindings
 	}
 	return nil
 }
 
-func (x *HandBackThreadInputsRequest) GetRuntimeInputIds() []string {
-	if x != nil {
-		return x.RuntimeInputIds
-	}
-	return nil
+type RuntimeBindingCheck struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId       string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	SessionId         string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	BindingId         string                 `protobuf:"bytes,3,opt,name=binding_id,json=bindingId,proto3" json:"binding_id,omitempty"`
+	BindingGeneration int64                  `protobuf:"varint,4,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
-type HandBackThreadInputsResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Types that are valid to be assigned to Outcome:
-	//
-	//	*HandBackThreadInputsResponse_HandedBack
-	//	*HandBackThreadInputsResponse_Stale
-	Outcome       isHandBackThreadInputsResponse_Outcome `protobuf_oneof:"outcome"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *HandBackThreadInputsResponse) Reset() {
-	*x = HandBackThreadInputsResponse{}
+func (x *RuntimeBindingCheck) Reset() {
+	*x = RuntimeBindingCheck{}
 	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[211]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *HandBackThreadInputsResponse) String() string {
+func (x *RuntimeBindingCheck) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*HandBackThreadInputsResponse) ProtoMessage() {}
+func (*RuntimeBindingCheck) ProtoMessage() {}
 
-func (x *HandBackThreadInputsResponse) ProtoReflect() protoreflect.Message {
+func (x *RuntimeBindingCheck) ProtoReflect() protoreflect.Message {
 	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[211]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -13795,116 +13851,105 @@ func (x *HandBackThreadInputsResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use HandBackThreadInputsResponse.ProtoReflect.Descriptor instead.
-func (*HandBackThreadInputsResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use RuntimeBindingCheck.ProtoReflect.Descriptor instead.
+func (*RuntimeBindingCheck) Descriptor() ([]byte, []int) {
 	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{211}
 }
 
-func (x *HandBackThreadInputsResponse) GetOutcome() isHandBackThreadInputsResponse_Outcome {
+func (x *RuntimeBindingCheck) GetWorkspaceId() string {
 	if x != nil {
-		return x.Outcome
+		return x.WorkspaceId
 	}
-	return nil
+	return ""
 }
 
-func (x *HandBackThreadInputsResponse) GetHandedBack() *HandBackThreadInputsHandedBack {
+func (x *RuntimeBindingCheck) GetSessionId() string {
 	if x != nil {
-		if x, ok := x.Outcome.(*HandBackThreadInputsResponse_HandedBack); ok {
-			return x.HandedBack
-		}
+		return x.SessionId
 	}
-	return nil
+	return ""
 }
 
-func (x *HandBackThreadInputsResponse) GetStale() *HandBackThreadInputsStale {
+func (x *RuntimeBindingCheck) GetBindingId() string {
 	if x != nil {
-		if x, ok := x.Outcome.(*HandBackThreadInputsResponse_Stale); ok {
-			return x.Stale
-		}
+		return x.BindingId
 	}
-	return nil
+	return ""
 }
 
-type isHandBackThreadInputsResponse_Outcome interface {
-	isHandBackThreadInputsResponse_Outcome()
-}
-
-type HandBackThreadInputsResponse_HandedBack struct {
-	HandedBack *HandBackThreadInputsHandedBack `protobuf:"bytes,1,opt,name=handed_back,json=handedBack,proto3,oneof"`
-}
-
-type HandBackThreadInputsResponse_Stale struct {
-	Stale *HandBackThreadInputsStale `protobuf:"bytes,2,opt,name=stale,proto3,oneof"`
-}
-
-func (*HandBackThreadInputsResponse_HandedBack) isHandBackThreadInputsResponse_Outcome() {}
-
-func (*HandBackThreadInputsResponse_Stale) isHandBackThreadInputsResponse_Outcome() {}
-
-type HandBackThreadInputsHandedBack struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	RuntimeInputIds []string               `protobuf:"bytes,1,rep,name=runtime_input_ids,json=runtimeInputIds,proto3" json:"runtime_input_ids,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
-}
-
-func (x *HandBackThreadInputsHandedBack) Reset() {
-	*x = HandBackThreadInputsHandedBack{}
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[212]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *HandBackThreadInputsHandedBack) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*HandBackThreadInputsHandedBack) ProtoMessage() {}
-
-func (x *HandBackThreadInputsHandedBack) ProtoReflect() protoreflect.Message {
-	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[212]
+func (x *RuntimeBindingCheck) GetBindingGeneration() int64 {
 	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
+		return x.BindingGeneration
 	}
-	return mi.MessageOf(x)
+	return 0
 }
 
-// Deprecated: Use HandBackThreadInputsHandedBack.ProtoReflect.Descriptor instead.
-func (*HandBackThreadInputsHandedBack) Descriptor() ([]byte, []int) {
-	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{212}
-}
-
-func (x *HandBackThreadInputsHandedBack) GetRuntimeInputIds() []string {
-	if x != nil {
-		return x.RuntimeInputIds
-	}
-	return nil
-}
-
-type HandBackThreadInputsStale struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+type CheckRuntimeBindingsResponse struct {
+	state         protoimpl.MessageState    `protogen:"open.v1"`
+	Bindings      []*RuntimeBindingStanding `protobuf:"bytes,1,rep,name=bindings,proto3" json:"bindings,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *HandBackThreadInputsStale) Reset() {
-	*x = HandBackThreadInputsStale{}
+func (x *CheckRuntimeBindingsResponse) Reset() {
+	*x = CheckRuntimeBindingsResponse{}
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[212]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckRuntimeBindingsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckRuntimeBindingsResponse) ProtoMessage() {}
+
+func (x *CheckRuntimeBindingsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[212]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckRuntimeBindingsResponse.ProtoReflect.Descriptor instead.
+func (*CheckRuntimeBindingsResponse) Descriptor() ([]byte, []int) {
+	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{212}
+}
+
+func (x *CheckRuntimeBindingsResponse) GetBindings() []*RuntimeBindingStanding {
+	if x != nil {
+		return x.Bindings
+	}
+	return nil
+}
+
+type RuntimeBindingStanding struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Binding       *RuntimeBindingCheck   `protobuf:"bytes,1,opt,name=binding,proto3" json:"binding,omitempty"`
+	Presence      RuntimeBindingPresence `protobuf:"varint,2,opt,name=presence,proto3,enum=tetral.agent_controller.v1.RuntimeBindingPresence" json:"presence,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RuntimeBindingStanding) Reset() {
+	*x = RuntimeBindingStanding{}
 	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[213]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *HandBackThreadInputsStale) String() string {
+func (x *RuntimeBindingStanding) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*HandBackThreadInputsStale) ProtoMessage() {}
+func (*RuntimeBindingStanding) ProtoMessage() {}
 
-func (x *HandBackThreadInputsStale) ProtoReflect() protoreflect.Message {
+func (x *RuntimeBindingStanding) ProtoReflect() protoreflect.Message {
 	mi := &file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[213]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -13916,9 +13961,23 @@ func (x *HandBackThreadInputsStale) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use HandBackThreadInputsStale.ProtoReflect.Descriptor instead.
-func (*HandBackThreadInputsStale) Descriptor() ([]byte, []int) {
+// Deprecated: Use RuntimeBindingStanding.ProtoReflect.Descriptor instead.
+func (*RuntimeBindingStanding) Descriptor() ([]byte, []int) {
 	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP(), []int{213}
+}
+
+func (x *RuntimeBindingStanding) GetBinding() *RuntimeBindingCheck {
+	if x != nil {
+		return x.Binding
+	}
+	return nil
+}
+
+func (x *RuntimeBindingStanding) GetPresence() RuntimeBindingPresence {
+	if x != nil {
+		return x.Presence
+	}
+	return RuntimeBindingPresence_RUNTIME_BINDING_PRESENCE_UNSPECIFIED
 }
 
 var File_tetral_agent_controller_v1_agent_controller_proto protoreflect.FileDescriptor
@@ -14825,18 +14884,23 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\"AppendRuntimeNotificationDuplicate\x12)\n" +
 	"\x10message_sequence\x18\x01 \x01(\x03R\x0fmessageSequence\"#\n" +
 	"!AppendRuntimeNotificationConflict\" \n" +
-	"\x1eAppendRuntimeNotificationStale\"\x89\x01\n" +
-	"\x1bHandBackThreadInputsRequest\x12>\n" +
-	"\x05scope\x18\x01 \x01(\v2(.tetral.agent_controller.v1.RuntimeScopeR\x05scope\x12*\n" +
-	"\x11runtime_input_ids\x18\x02 \x03(\tR\x0fruntimeInputIds\"\xd7\x01\n" +
-	"\x1cHandBackThreadInputsResponse\x12]\n" +
-	"\vhanded_back\x18\x01 \x01(\v2:.tetral.agent_controller.v1.HandBackThreadInputsHandedBackH\x00R\n" +
-	"handedBack\x12M\n" +
-	"\x05stale\x18\x02 \x01(\v25.tetral.agent_controller.v1.HandBackThreadInputsStaleH\x00R\x05staleB\t\n" +
-	"\aoutcome\"L\n" +
-	"\x1eHandBackThreadInputsHandedBack\x12*\n" +
-	"\x11runtime_input_ids\x18\x01 \x03(\tR\x0fruntimeInputIds\"\x1b\n" +
-	"\x19HandBackThreadInputsStale*\xe1\x02\n" +
+	"\x1eAppendRuntimeNotificationStale\"\xcb\x01\n" +
+	"\x1bCheckRuntimeBindingsRequest\x12,\n" +
+	"\x12runtime_process_id\x18\x01 \x01(\tR\x10runtimeProcessId\x121\n" +
+	"\x14registration_receipt\x18\x02 \x01(\tR\x13registrationReceipt\x12K\n" +
+	"\bbindings\x18\x03 \x03(\v2/.tetral.agent_controller.v1.RuntimeBindingCheckR\bbindings\"\xa5\x01\n" +
+	"\x13RuntimeBindingCheck\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x1d\n" +
+	"\n" +
+	"binding_id\x18\x03 \x01(\tR\tbindingId\x12-\n" +
+	"\x12binding_generation\x18\x04 \x01(\x03R\x11bindingGeneration\"n\n" +
+	"\x1cCheckRuntimeBindingsResponse\x12N\n" +
+	"\bbindings\x18\x01 \x03(\v22.tetral.agent_controller.v1.RuntimeBindingStandingR\bbindings\"\xb3\x01\n" +
+	"\x16RuntimeBindingStanding\x12I\n" +
+	"\abinding\x18\x01 \x01(\v2/.tetral.agent_controller.v1.RuntimeBindingCheckR\abinding\x12N\n" +
+	"\bpresence\x18\x02 \x01(\x0e22.tetral.agent_controller.v1.RuntimeBindingPresenceR\bpresence*\xe1\x02\n" +
 	"\x19ChildLifecycleDisposition\x12+\n" +
 	"'CHILD_LIFECYCLE_DISPOSITION_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"CHILD_LIFECYCLE_DISPOSITION_CLOSED\x10\x01\x12.\n" +
@@ -14883,7 +14947,11 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\x19RuntimeHandoffDisposition\x12+\n" +
 	"'RUNTIME_HANDOFF_DISPOSITION_UNSPECIFIED\x10\x00\x12$\n" +
 	" RUNTIME_HANDOFF_DISPOSITION_IDLE\x10\x01\x12'\n" +
-	"#RUNTIME_HANDOFF_DISPOSITION_RECOVER\x10\x022\xd2(\n" +
+	"#RUNTIME_HANDOFF_DISPOSITION_RECOVER\x10\x02*\x8d\x01\n" +
+	"\x16RuntimeBindingPresence\x12(\n" +
+	"$RUNTIME_BINDING_PRESENCE_UNSPECIFIED\x10\x00\x12$\n" +
+	" RUNTIME_BINDING_PRESENCE_PRESENT\x10\x01\x12#\n" +
+	"\x1fRUNTIME_BINDING_PRESENCE_ABSENT\x10\x022\xd2(\n" +
 	"\x16AgentControllerService\x12\x8f\x01\n" +
 	"\x16RegisterRuntimeProcess\x129.tetral.agent_controller.v1.RegisterRuntimeProcessRequest\x1a:.tetral.agent_controller.v1.RegisterRuntimeProcessResponse\x12\x89\x01\n" +
 	"\x14ReportRuntimeProcess\x127.tetral.agent_controller.v1.ReportRuntimeProcessRequest\x1a8.tetral.agent_controller.v1.ReportRuntimeProcessResponse\x12\x8c\x01\n" +
@@ -14924,7 +14992,7 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\x18CommitRuntimeTermination\x12;.tetral.agent_controller.v1.CommitRuntimeTerminationRequest\x1a<.tetral.agent_controller.v1.CommitRuntimeTerminationResponse\x12\x80\x01\n" +
 	"\x11StoreThreadPrompt\x124.tetral.agent_controller.v1.StoreThreadPromptRequest\x1a5.tetral.agent_controller.v1.StoreThreadPromptResponse\x12\x98\x01\n" +
 	"\x19AppendRuntimeNotification\x12<.tetral.agent_controller.v1.AppendRuntimeNotificationRequest\x1a=.tetral.agent_controller.v1.AppendRuntimeNotificationResponse\x12\x89\x01\n" +
-	"\x14HandBackThreadInputs\x127.tetral.agent_controller.v1.HandBackThreadInputsRequest\x1a8.tetral.agent_controller.v1.HandBackThreadInputsResponseBhZfgithub.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1;agentcontrollerv1b\x06proto3"
+	"\x14CheckRuntimeBindings\x127.tetral.agent_controller.v1.CheckRuntimeBindingsRequest\x1a8.tetral.agent_controller.v1.CheckRuntimeBindingsResponseBhZfgithub.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1;agentcontrollerv1b\x06proto3"
 
 var (
 	file_tetral_agent_controller_v1_agent_controller_proto_rawDescOnce sync.Once
@@ -14938,7 +15006,7 @@ func file_tetral_agent_controller_v1_agent_controller_proto_rawDescGZIP() []byte
 	return file_tetral_agent_controller_v1_agent_controller_proto_rawDescData
 }
 
-var file_tetral_agent_controller_v1_agent_controller_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
+var file_tetral_agent_controller_v1_agent_controller_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
 var file_tetral_agent_controller_v1_agent_controller_proto_msgTypes = make([]protoimpl.MessageInfo, 214)
 var file_tetral_agent_controller_v1_agent_controller_proto_goTypes = []any{
 	(ChildLifecycleDisposition)(0),                   // 0: tetral.agent_controller.v1.ChildLifecycleDisposition
@@ -14950,512 +15018,514 @@ var file_tetral_agent_controller_v1_agent_controller_proto_goTypes = []any{
 	(ApprovalReviewerCloseSettlementKind)(0),         // 6: tetral.agent_controller.v1.ApprovalReviewerCloseSettlementKind
 	(RuntimeProcessPhase)(0),                         // 7: tetral.agent_controller.v1.RuntimeProcessPhase
 	(RuntimeHandoffDisposition)(0),                   // 8: tetral.agent_controller.v1.RuntimeHandoffDisposition
-	(*RuntimeContextDelta)(nil),                      // 9: tetral.agent_controller.v1.RuntimeContextDelta
-	(*RuntimeContextPart)(nil),                       // 10: tetral.agent_controller.v1.RuntimeContextPart
-	(*RuntimeContextMedia)(nil),                      // 11: tetral.agent_controller.v1.RuntimeContextMedia
-	(*RuntimeContextText)(nil),                       // 12: tetral.agent_controller.v1.RuntimeContextText
-	(*RuntimeContextReasoning)(nil),                  // 13: tetral.agent_controller.v1.RuntimeContextReasoning
-	(*RuntimeContextToolCall)(nil),                   // 14: tetral.agent_controller.v1.RuntimeContextToolCall
-	(*RuntimeContextToolResult)(nil),                 // 15: tetral.agent_controller.v1.RuntimeContextToolResult
-	(*RuntimeContextToolCompleted)(nil),              // 16: tetral.agent_controller.v1.RuntimeContextToolCompleted
-	(*RuntimeContextToolError)(nil),                  // 17: tetral.agent_controller.v1.RuntimeContextToolError
-	(*RuntimeContextToolCancelled)(nil),              // 18: tetral.agent_controller.v1.RuntimeContextToolCancelled
-	(*RuntimeToolSettlement)(nil),                    // 19: tetral.agent_controller.v1.RuntimeToolSettlement
-	(*RuntimeToolCompleted)(nil),                     // 20: tetral.agent_controller.v1.RuntimeToolCompleted
-	(*RuntimeToolError)(nil),                         // 21: tetral.agent_controller.v1.RuntimeToolError
-	(*RuntimeToolCancelled)(nil),                     // 22: tetral.agent_controller.v1.RuntimeToolCancelled
-	(*PrefixConsumptionDraft)(nil),                   // 23: tetral.agent_controller.v1.PrefixConsumptionDraft
-	(*RuntimeBindingRef)(nil),                        // 24: tetral.agent_controller.v1.RuntimeBindingRef
-	(*RuntimeScope)(nil),                             // 25: tetral.agent_controller.v1.RuntimeScope
-	(*LoadContextRequest)(nil),                       // 26: tetral.agent_controller.v1.LoadContextRequest
-	(*RecoveryRef)(nil),                              // 27: tetral.agent_controller.v1.RecoveryRef
-	(*LoadContextResponse)(nil),                      // 28: tetral.agent_controller.v1.LoadContextResponse
-	(*LoadedThreadPrompt)(nil),                       // 29: tetral.agent_controller.v1.LoadedThreadPrompt
-	(*RetryBudgets)(nil),                             // 30: tetral.agent_controller.v1.RetryBudgets
-	(*LoadedThread)(nil),                             // 31: tetral.agent_controller.v1.LoadedThread
-	(*IdleStopReason)(nil),                           // 32: tetral.agent_controller.v1.IdleStopReason
-	(*RequestUsage)(nil),                             // 33: tetral.agent_controller.v1.RequestUsage
-	(*LoadedModelRequest)(nil),                       // 34: tetral.agent_controller.v1.LoadedModelRequest
-	(*LoadedToolCall)(nil),                           // 35: tetral.agent_controller.v1.LoadedToolCall
-	(*LoadedMachineCall)(nil),                        // 36: tetral.agent_controller.v1.LoadedMachineCall
-	(*LoadedEntry)(nil),                              // 37: tetral.agent_controller.v1.LoadedEntry
-	(*LoadedForkCopy)(nil),                           // 38: tetral.agent_controller.v1.LoadedForkCopy
-	(*LoadedInput)(nil),                              // 39: tetral.agent_controller.v1.LoadedInput
-	(*ReadInputContentRequest)(nil),                  // 40: tetral.agent_controller.v1.ReadInputContentRequest
-	(*ReadInputContentResponse)(nil),                 // 41: tetral.agent_controller.v1.ReadInputContentResponse
-	(*InputContentPage)(nil),                         // 42: tetral.agent_controller.v1.InputContentPage
-	(*ReceiptRange)(nil),                             // 43: tetral.agent_controller.v1.ReceiptRange
-	(*EntryContent)(nil),                             // 44: tetral.agent_controller.v1.EntryContent
-	(*InputContent)(nil),                             // 45: tetral.agent_controller.v1.InputContent
-	(*InputContentStale)(nil),                        // 46: tetral.agent_controller.v1.InputContentStale
-	(*RefreshRuntimeBindingTokenRequest)(nil),        // 47: tetral.agent_controller.v1.RefreshRuntimeBindingTokenRequest
-	(*RefreshRuntimeBindingTokenResponse)(nil),       // 48: tetral.agent_controller.v1.RefreshRuntimeBindingTokenResponse
-	(*CommitInputsRequest)(nil),                      // 49: tetral.agent_controller.v1.CommitInputsRequest
-	(*InterruptRef)(nil),                             // 50: tetral.agent_controller.v1.InterruptRef
-	(*CommitInputsResponse)(nil),                     // 51: tetral.agent_controller.v1.CommitInputsResponse
-	(*CommitInputsBarrierStale)(nil),                 // 52: tetral.agent_controller.v1.CommitInputsBarrierStale
-	(*RuntimeInterruptToolFailed)(nil),               // 53: tetral.agent_controller.v1.RuntimeInterruptToolFailed
-	(*RuntimeInterruptToolCancelled)(nil),            // 54: tetral.agent_controller.v1.RuntimeInterruptToolCancelled
-	(*RuntimeInterruptToolResult)(nil),               // 55: tetral.agent_controller.v1.RuntimeInterruptToolResult
-	(*CommitInputsContextApplication)(nil),           // 56: tetral.agent_controller.v1.CommitInputsContextApplication
-	(*CommitInputsInterruptApplication)(nil),         // 57: tetral.agent_controller.v1.CommitInputsInterruptApplication
-	(*CommitInputsCommitted)(nil),                    // 58: tetral.agent_controller.v1.CommitInputsCommitted
-	(*CommitInputsStale)(nil),                        // 59: tetral.agent_controller.v1.CommitInputsStale
-	(*CommitTaskNotificationResultRequest)(nil),      // 60: tetral.agent_controller.v1.CommitTaskNotificationResultRequest
-	(*CommitTaskNotificationResultResponse)(nil),     // 61: tetral.agent_controller.v1.CommitTaskNotificationResultResponse
-	(*CommitTaskNotificationResultCommitted)(nil),    // 62: tetral.agent_controller.v1.CommitTaskNotificationResultCommitted
-	(*CommitTaskNotificationResultStale)(nil),        // 63: tetral.agent_controller.v1.CommitTaskNotificationResultStale
-	(*CommitTaskNotificationResultBarrierStale)(nil), // 64: tetral.agent_controller.v1.CommitTaskNotificationResultBarrierStale
-	(*CommitTaskNotificationResultParked)(nil),       // 65: tetral.agent_controller.v1.CommitTaskNotificationResultParked
-	(*CommitTaskNotificationResultRejected)(nil),     // 66: tetral.agent_controller.v1.CommitTaskNotificationResultRejected
-	(*ClaimMcpToolResultRequest)(nil),                // 67: tetral.agent_controller.v1.ClaimMcpToolResultRequest
-	(*ClaimMcpToolResultResponse)(nil),               // 68: tetral.agent_controller.v1.ClaimMcpToolResultResponse
-	(*McpToolClaimAcquired)(nil),                     // 69: tetral.agent_controller.v1.McpToolClaimAcquired
-	(*McpToolAlreadyCompleted)(nil),                  // 70: tetral.agent_controller.v1.McpToolAlreadyCompleted
-	(*McpToolClaimInFlight)(nil),                     // 71: tetral.agent_controller.v1.McpToolClaimInFlight
-	(*McpToolClaimStale)(nil),                        // 72: tetral.agent_controller.v1.McpToolClaimStale
-	(*CommitMcpToolResultRequest)(nil),               // 73: tetral.agent_controller.v1.CommitMcpToolResultRequest
-	(*McpInlineMedia)(nil),                           // 74: tetral.agent_controller.v1.McpInlineMedia
-	(*CommitMcpToolResultResponse)(nil),              // 75: tetral.agent_controller.v1.CommitMcpToolResultResponse
-	(*McpToolCommitCommitted)(nil),                   // 76: tetral.agent_controller.v1.McpToolCommitCommitted
-	(*McpToolCommitDuplicate)(nil),                   // 77: tetral.agent_controller.v1.McpToolCommitDuplicate
-	(*McpToolCommitStale)(nil),                       // 78: tetral.agent_controller.v1.McpToolCommitStale
-	(*RelinquishMcpToolResultRequest)(nil),           // 79: tetral.agent_controller.v1.RelinquishMcpToolResultRequest
-	(*RelinquishMcpToolResultResponse)(nil),          // 80: tetral.agent_controller.v1.RelinquishMcpToolResultResponse
-	(*McpToolRelinquishRelinquished)(nil),            // 81: tetral.agent_controller.v1.McpToolRelinquishRelinquished
-	(*McpToolRelinquishDuplicate)(nil),               // 82: tetral.agent_controller.v1.McpToolRelinquishDuplicate
-	(*McpToolRelinquishStale)(nil),                   // 83: tetral.agent_controller.v1.McpToolRelinquishStale
-	(*CommitRuntimeTerminationRequest)(nil),          // 84: tetral.agent_controller.v1.CommitRuntimeTerminationRequest
-	(*CommitRuntimeTerminationResponse)(nil),         // 85: tetral.agent_controller.v1.CommitRuntimeTerminationResponse
-	(*RuntimeFailure)(nil),                           // 86: tetral.agent_controller.v1.RuntimeFailure
-	(*RuntimeTerminationCommitted)(nil),              // 87: tetral.agent_controller.v1.RuntimeTerminationCommitted
-	(*RuntimeTerminationDuplicate)(nil),              // 88: tetral.agent_controller.v1.RuntimeTerminationDuplicate
-	(*RuntimeTerminationStale)(nil),                  // 89: tetral.agent_controller.v1.RuntimeTerminationStale
-	(*TransientAttachmentRef)(nil),                   // 90: tetral.agent_controller.v1.TransientAttachmentRef
-	(*ResolveTransientAttachmentRequest)(nil),        // 91: tetral.agent_controller.v1.ResolveTransientAttachmentRequest
-	(*ResolvedTransientAttachment)(nil),              // 92: tetral.agent_controller.v1.ResolvedTransientAttachment
-	(*TransientAttachmentUnavailable)(nil),           // 93: tetral.agent_controller.v1.TransientAttachmentUnavailable
-	(*ResolveTransientAttachmentResponse)(nil),       // 94: tetral.agent_controller.v1.ResolveTransientAttachmentResponse
-	(*ResolveAttachmentRequest)(nil),                 // 95: tetral.agent_controller.v1.ResolveAttachmentRequest
-	(*ResolvedAttachment)(nil),                       // 96: tetral.agent_controller.v1.ResolvedAttachment
-	(*AttachmentUnavailable)(nil),                    // 97: tetral.agent_controller.v1.AttachmentUnavailable
-	(*ResolveAttachmentResponse)(nil),                // 98: tetral.agent_controller.v1.ResolveAttachmentResponse
-	(*WriteEventRequest)(nil),                        // 99: tetral.agent_controller.v1.WriteEventRequest
-	(*RuntimeToolDeclaration)(nil),                   // 100: tetral.agent_controller.v1.RuntimeToolDeclaration
-	(*WriteEventResponse)(nil),                       // 101: tetral.agent_controller.v1.WriteEventResponse
-	(*WriteEventCommitted)(nil),                      // 102: tetral.agent_controller.v1.WriteEventCommitted
-	(*WriteEventDuplicate)(nil),                      // 103: tetral.agent_controller.v1.WriteEventDuplicate
-	(*WriteEventStale)(nil),                          // 104: tetral.agent_controller.v1.WriteEventStale
-	(*SettleToolResultRequest)(nil),                  // 105: tetral.agent_controller.v1.SettleToolResultRequest
-	(*SettleToolResultResponse)(nil),                 // 106: tetral.agent_controller.v1.SettleToolResultResponse
-	(*ToolResultCommitted)(nil),                      // 107: tetral.agent_controller.v1.ToolResultCommitted
-	(*ToolResultDuplicate)(nil),                      // 108: tetral.agent_controller.v1.ToolResultDuplicate
-	(*ToolResultStale)(nil),                          // 109: tetral.agent_controller.v1.ToolResultStale
-	(*WriteRequestEndRequest)(nil),                   // 110: tetral.agent_controller.v1.WriteRequestEndRequest
-	(*TurnError)(nil),                                // 111: tetral.agent_controller.v1.TurnError
-	(*RequestEndInterruptSettlement)(nil),            // 112: tetral.agent_controller.v1.RequestEndInterruptSettlement
-	(*WriteRequestEndResponse)(nil),                  // 113: tetral.agent_controller.v1.WriteRequestEndResponse
-	(*WriteRequestEndCommitted)(nil),                 // 114: tetral.agent_controller.v1.WriteRequestEndCommitted
-	(*WriteRequestEndDuplicate)(nil),                 // 115: tetral.agent_controller.v1.WriteRequestEndDuplicate
-	(*WriteRequestEndStale)(nil),                     // 116: tetral.agent_controller.v1.WriteRequestEndStale
-	(*RequestEndOrdinary)(nil),                       // 117: tetral.agent_controller.v1.RequestEndOrdinary
-	(*RequestEndRescheduled)(nil),                    // 118: tetral.agent_controller.v1.RequestEndRescheduled
-	(*RequestEndCompacted)(nil),                      // 119: tetral.agent_controller.v1.RequestEndCompacted
-	(*RequestEndReschedule)(nil),                     // 120: tetral.agent_controller.v1.RequestEndReschedule
-	(*FinishIdleRequest)(nil),                        // 121: tetral.agent_controller.v1.FinishIdleRequest
-	(*FinishIdleResponse)(nil),                       // 122: tetral.agent_controller.v1.FinishIdleResponse
-	(*FinishIdleCommitted)(nil),                      // 123: tetral.agent_controller.v1.FinishIdleCommitted
-	(*FinishIdleDuplicate)(nil),                      // 124: tetral.agent_controller.v1.FinishIdleDuplicate
-	(*FinishIdleStale)(nil),                          // 125: tetral.agent_controller.v1.FinishIdleStale
-	(*CreateSubagentThreadRequest)(nil),              // 126: tetral.agent_controller.v1.CreateSubagentThreadRequest
-	(*CreateSubagentThreadResponse)(nil),             // 127: tetral.agent_controller.v1.CreateSubagentThreadResponse
-	(*CreateSubagentThreadCommitted)(nil),            // 128: tetral.agent_controller.v1.CreateSubagentThreadCommitted
-	(*CreateSubagentThreadDuplicate)(nil),            // 129: tetral.agent_controller.v1.CreateSubagentThreadDuplicate
-	(*EnsureApprovalReviewerTrunkRequest)(nil),       // 130: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkRequest
-	(*EnsureApprovalReviewerTrunkResponse)(nil),      // 131: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse
-	(*EnsureApprovalReviewerTrunkCommitted)(nil),     // 132: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkCommitted
-	(*EnsureApprovalReviewerTrunkDuplicate)(nil),     // 133: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkDuplicate
-	(*EnsureApprovalReviewerTrunkStale)(nil),         // 134: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkStale
-	(*EnsureApprovalReviewerSidecarRequest)(nil),     // 135: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarRequest
-	(*EnsureApprovalReviewerSidecarResponse)(nil),    // 136: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse
-	(*EnsureApprovalReviewerSidecarCommitted)(nil),   // 137: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarCommitted
-	(*EnsureApprovalReviewerSidecarDuplicate)(nil),   // 138: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarDuplicate
-	(*EnsureApprovalReviewerSidecarStale)(nil),       // 139: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarStale
-	(*AdmitApprovalReviewInputRequest)(nil),          // 140: tetral.agent_controller.v1.AdmitApprovalReviewInputRequest
-	(*AdmitApprovalReviewInputResponse)(nil),         // 141: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse
-	(*AdmitApprovalReviewInputCommitted)(nil),        // 142: tetral.agent_controller.v1.AdmitApprovalReviewInputCommitted
-	(*AdmitApprovalReviewInputDuplicate)(nil),        // 143: tetral.agent_controller.v1.AdmitApprovalReviewInputDuplicate
-	(*AdmitApprovalReviewInputStale)(nil),            // 144: tetral.agent_controller.v1.AdmitApprovalReviewInputStale
-	(*ResolveChildThreadRequest)(nil),                // 145: tetral.agent_controller.v1.ResolveChildThreadRequest
-	(*ResolveChildThreadResponse)(nil),               // 146: tetral.agent_controller.v1.ResolveChildThreadResponse
-	(*ResolveChildThreadResolved)(nil),               // 147: tetral.agent_controller.v1.ResolveChildThreadResolved
-	(*ListChildThreadsRequest)(nil),                  // 148: tetral.agent_controller.v1.ListChildThreadsRequest
-	(*ListChildThreadsResponse)(nil),                 // 149: tetral.agent_controller.v1.ListChildThreadsResponse
-	(*ListChildThreadsCompleted)(nil),                // 150: tetral.agent_controller.v1.ListChildThreadsCompleted
-	(*ChildThreadFact)(nil),                          // 151: tetral.agent_controller.v1.ChildThreadFact
-	(*DeliverInterAgentMailRequest)(nil),             // 152: tetral.agent_controller.v1.DeliverInterAgentMailRequest
-	(*DeliverInterAgentMailResponse)(nil),            // 153: tetral.agent_controller.v1.DeliverInterAgentMailResponse
-	(*DeliverInterAgentMailCommitted)(nil),           // 154: tetral.agent_controller.v1.DeliverInterAgentMailCommitted
-	(*DeliverInterAgentMailDuplicate)(nil),           // 155: tetral.agent_controller.v1.DeliverInterAgentMailDuplicate
-	(*ReadAgentMailRequest)(nil),                     // 156: tetral.agent_controller.v1.ReadAgentMailRequest
-	(*ReadAgentMailResponse)(nil),                    // 157: tetral.agent_controller.v1.ReadAgentMailResponse
-	(*ReadAgentMailFound)(nil),                       // 158: tetral.agent_controller.v1.ReadAgentMailFound
-	(*ReadAgentMailEmpty)(nil),                       // 159: tetral.agent_controller.v1.ReadAgentMailEmpty
-	(*ChildInterruptTarget)(nil),                     // 160: tetral.agent_controller.v1.ChildInterruptTarget
-	(*AdmitChildInterruptRequest)(nil),               // 161: tetral.agent_controller.v1.AdmitChildInterruptRequest
-	(*AdmitChildInterruptResponse)(nil),              // 162: tetral.agent_controller.v1.AdmitChildInterruptResponse
-	(*AdmitChildInterruptCommitted)(nil),             // 163: tetral.agent_controller.v1.AdmitChildInterruptCommitted
-	(*AdmitChildInterruptDuplicate)(nil),             // 164: tetral.agent_controller.v1.AdmitChildInterruptDuplicate
-	(*AwaitChildInterruptRequest)(nil),               // 165: tetral.agent_controller.v1.AwaitChildInterruptRequest
-	(*ChildInterruptTargetOutcome)(nil),              // 166: tetral.agent_controller.v1.ChildInterruptTargetOutcome
-	(*AwaitChildInterruptResponse)(nil),              // 167: tetral.agent_controller.v1.AwaitChildInterruptResponse
-	(*AwaitChildInterruptCompleted)(nil),             // 168: tetral.agent_controller.v1.AwaitChildInterruptCompleted
-	(*CloseChildControlRequest)(nil),                 // 169: tetral.agent_controller.v1.CloseChildControlRequest
-	(*CloseChildControlResponse)(nil),                // 170: tetral.agent_controller.v1.CloseChildControlResponse
-	(*CloseChildControlCommitted)(nil),               // 171: tetral.agent_controller.v1.CloseChildControlCommitted
-	(*CloseChildControlDuplicate)(nil),               // 172: tetral.agent_controller.v1.CloseChildControlDuplicate
-	(*CloseChildControlStale)(nil),                   // 173: tetral.agent_controller.v1.CloseChildControlStale
-	(*CloseApprovalReviewerRequest)(nil),             // 174: tetral.agent_controller.v1.CloseApprovalReviewerRequest
-	(*CloseApprovalReviewerResponse)(nil),            // 175: tetral.agent_controller.v1.CloseApprovalReviewerResponse
-	(*CloseApprovalReviewerCommitted)(nil),           // 176: tetral.agent_controller.v1.CloseApprovalReviewerCommitted
-	(*CloseApprovalReviewerDuplicate)(nil),           // 177: tetral.agent_controller.v1.CloseApprovalReviewerDuplicate
-	(*CloseApprovalReviewerStale)(nil),               // 178: tetral.agent_controller.v1.CloseApprovalReviewerStale
-	(*ChildLifecycleResult)(nil),                     // 179: tetral.agent_controller.v1.ChildLifecycleResult
-	(*MarkChildThreadActiveRequest)(nil),             // 180: tetral.agent_controller.v1.MarkChildThreadActiveRequest
-	(*MarkChildThreadActiveResponse)(nil),            // 181: tetral.agent_controller.v1.MarkChildThreadActiveResponse
-	(*MarkChildThreadActiveCommitted)(nil),           // 182: tetral.agent_controller.v1.MarkChildThreadActiveCommitted
-	(*MarkChildThreadActiveDuplicate)(nil),           // 183: tetral.agent_controller.v1.MarkChildThreadActiveDuplicate
-	(*MarkChildThreadActiveStale)(nil),               // 184: tetral.agent_controller.v1.MarkChildThreadActiveStale
-	(*ToolVisibleLimits)(nil),                        // 185: tetral.agent_controller.v1.ToolVisibleLimits
-	(*AdmitToolCallRequest)(nil),                     // 186: tetral.agent_controller.v1.AdmitToolCallRequest
-	(*AdmitToolCallResponse)(nil),                    // 187: tetral.agent_controller.v1.AdmitToolCallResponse
-	(*ToolCallAdmitted)(nil),                         // 188: tetral.agent_controller.v1.ToolCallAdmitted
-	(*ToolCallTooLarge)(nil),                         // 189: tetral.agent_controller.v1.ToolCallTooLarge
-	(*ToolCallComputerNotAttached)(nil),              // 190: tetral.agent_controller.v1.ToolCallComputerNotAttached
-	(*ToolCallStale)(nil),                            // 191: tetral.agent_controller.v1.ToolCallStale
-	(*AdmitToolControlRequest)(nil),                  // 192: tetral.agent_controller.v1.AdmitToolControlRequest
-	(*AdmitToolControlResponse)(nil),                 // 193: tetral.agent_controller.v1.AdmitToolControlResponse
-	(*CancelToolCallRequest)(nil),                    // 194: tetral.agent_controller.v1.CancelToolCallRequest
-	(*CancelToolCallResponse)(nil),                   // 195: tetral.agent_controller.v1.CancelToolCallResponse
-	(*ToolCallCancelled)(nil),                        // 196: tetral.agent_controller.v1.ToolCallCancelled
-	(*AwaitToolCallRequest)(nil),                     // 197: tetral.agent_controller.v1.AwaitToolCallRequest
-	(*AwaitToolCallResponse)(nil),                    // 198: tetral.agent_controller.v1.AwaitToolCallResponse
-	(*ToolCallSettled)(nil),                          // 199: tetral.agent_controller.v1.ToolCallSettled
-	(*RegisterRuntimeProcessRequest)(nil),            // 200: tetral.agent_controller.v1.RegisterRuntimeProcessRequest
-	(*RegisterRuntimeProcessResponse)(nil),           // 201: tetral.agent_controller.v1.RegisterRuntimeProcessResponse
-	(*ReportRuntimeProcessRequest)(nil),              // 202: tetral.agent_controller.v1.ReportRuntimeProcessRequest
-	(*ReportRuntimeProcessResponse)(nil),             // 203: tetral.agent_controller.v1.ReportRuntimeProcessResponse
-	(*ReleaseRuntimeBindingRequest)(nil),             // 204: tetral.agent_controller.v1.ReleaseRuntimeBindingRequest
-	(*ReleaseRuntimeBindingResponse)(nil),            // 205: tetral.agent_controller.v1.ReleaseRuntimeBindingResponse
-	(*RuntimeHandoffThread)(nil),                     // 206: tetral.agent_controller.v1.RuntimeHandoffThread
-	(*StoreThreadPromptRequest)(nil),                 // 207: tetral.agent_controller.v1.StoreThreadPromptRequest
-	(*StoreThreadPromptResponse)(nil),                // 208: tetral.agent_controller.v1.StoreThreadPromptResponse
-	(*StoreThreadPromptStored)(nil),                  // 209: tetral.agent_controller.v1.StoreThreadPromptStored
-	(*StoreThreadPromptExists)(nil),                  // 210: tetral.agent_controller.v1.StoreThreadPromptExists
-	(*StoreThreadPromptConflict)(nil),                // 211: tetral.agent_controller.v1.StoreThreadPromptConflict
-	(*StoreThreadPromptStale)(nil),                   // 212: tetral.agent_controller.v1.StoreThreadPromptStale
-	(*AppendRuntimeNotificationRequest)(nil),         // 213: tetral.agent_controller.v1.AppendRuntimeNotificationRequest
-	(*AppendRuntimeNotificationResponse)(nil),        // 214: tetral.agent_controller.v1.AppendRuntimeNotificationResponse
-	(*AppendRuntimeNotificationCommitted)(nil),       // 215: tetral.agent_controller.v1.AppendRuntimeNotificationCommitted
-	(*AppendRuntimeNotificationDuplicate)(nil),       // 216: tetral.agent_controller.v1.AppendRuntimeNotificationDuplicate
-	(*AppendRuntimeNotificationConflict)(nil),        // 217: tetral.agent_controller.v1.AppendRuntimeNotificationConflict
-	(*AppendRuntimeNotificationStale)(nil),           // 218: tetral.agent_controller.v1.AppendRuntimeNotificationStale
-	(*HandBackThreadInputsRequest)(nil),              // 219: tetral.agent_controller.v1.HandBackThreadInputsRequest
-	(*HandBackThreadInputsResponse)(nil),             // 220: tetral.agent_controller.v1.HandBackThreadInputsResponse
-	(*HandBackThreadInputsHandedBack)(nil),           // 221: tetral.agent_controller.v1.HandBackThreadInputsHandedBack
-	(*HandBackThreadInputsStale)(nil),                // 222: tetral.agent_controller.v1.HandBackThreadInputsStale
+	(RuntimeBindingPresence)(0),                      // 9: tetral.agent_controller.v1.RuntimeBindingPresence
+	(*RuntimeContextDelta)(nil),                      // 10: tetral.agent_controller.v1.RuntimeContextDelta
+	(*RuntimeContextPart)(nil),                       // 11: tetral.agent_controller.v1.RuntimeContextPart
+	(*RuntimeContextMedia)(nil),                      // 12: tetral.agent_controller.v1.RuntimeContextMedia
+	(*RuntimeContextText)(nil),                       // 13: tetral.agent_controller.v1.RuntimeContextText
+	(*RuntimeContextReasoning)(nil),                  // 14: tetral.agent_controller.v1.RuntimeContextReasoning
+	(*RuntimeContextToolCall)(nil),                   // 15: tetral.agent_controller.v1.RuntimeContextToolCall
+	(*RuntimeContextToolResult)(nil),                 // 16: tetral.agent_controller.v1.RuntimeContextToolResult
+	(*RuntimeContextToolCompleted)(nil),              // 17: tetral.agent_controller.v1.RuntimeContextToolCompleted
+	(*RuntimeContextToolError)(nil),                  // 18: tetral.agent_controller.v1.RuntimeContextToolError
+	(*RuntimeContextToolCancelled)(nil),              // 19: tetral.agent_controller.v1.RuntimeContextToolCancelled
+	(*RuntimeToolSettlement)(nil),                    // 20: tetral.agent_controller.v1.RuntimeToolSettlement
+	(*RuntimeToolCompleted)(nil),                     // 21: tetral.agent_controller.v1.RuntimeToolCompleted
+	(*RuntimeToolError)(nil),                         // 22: tetral.agent_controller.v1.RuntimeToolError
+	(*RuntimeToolCancelled)(nil),                     // 23: tetral.agent_controller.v1.RuntimeToolCancelled
+	(*PrefixConsumptionDraft)(nil),                   // 24: tetral.agent_controller.v1.PrefixConsumptionDraft
+	(*RuntimeBindingRef)(nil),                        // 25: tetral.agent_controller.v1.RuntimeBindingRef
+	(*RuntimeScope)(nil),                             // 26: tetral.agent_controller.v1.RuntimeScope
+	(*LoadContextRequest)(nil),                       // 27: tetral.agent_controller.v1.LoadContextRequest
+	(*RecoveryRef)(nil),                              // 28: tetral.agent_controller.v1.RecoveryRef
+	(*LoadContextResponse)(nil),                      // 29: tetral.agent_controller.v1.LoadContextResponse
+	(*LoadedThreadPrompt)(nil),                       // 30: tetral.agent_controller.v1.LoadedThreadPrompt
+	(*RetryBudgets)(nil),                             // 31: tetral.agent_controller.v1.RetryBudgets
+	(*LoadedThread)(nil),                             // 32: tetral.agent_controller.v1.LoadedThread
+	(*IdleStopReason)(nil),                           // 33: tetral.agent_controller.v1.IdleStopReason
+	(*RequestUsage)(nil),                             // 34: tetral.agent_controller.v1.RequestUsage
+	(*LoadedModelRequest)(nil),                       // 35: tetral.agent_controller.v1.LoadedModelRequest
+	(*LoadedToolCall)(nil),                           // 36: tetral.agent_controller.v1.LoadedToolCall
+	(*LoadedMachineCall)(nil),                        // 37: tetral.agent_controller.v1.LoadedMachineCall
+	(*LoadedEntry)(nil),                              // 38: tetral.agent_controller.v1.LoadedEntry
+	(*LoadedForkCopy)(nil),                           // 39: tetral.agent_controller.v1.LoadedForkCopy
+	(*LoadedInput)(nil),                              // 40: tetral.agent_controller.v1.LoadedInput
+	(*ReadInputContentRequest)(nil),                  // 41: tetral.agent_controller.v1.ReadInputContentRequest
+	(*ReadInputContentResponse)(nil),                 // 42: tetral.agent_controller.v1.ReadInputContentResponse
+	(*InputContentPage)(nil),                         // 43: tetral.agent_controller.v1.InputContentPage
+	(*ReceiptRange)(nil),                             // 44: tetral.agent_controller.v1.ReceiptRange
+	(*EntryContent)(nil),                             // 45: tetral.agent_controller.v1.EntryContent
+	(*InputContent)(nil),                             // 46: tetral.agent_controller.v1.InputContent
+	(*InputContentStale)(nil),                        // 47: tetral.agent_controller.v1.InputContentStale
+	(*RefreshRuntimeBindingTokenRequest)(nil),        // 48: tetral.agent_controller.v1.RefreshRuntimeBindingTokenRequest
+	(*RefreshRuntimeBindingTokenResponse)(nil),       // 49: tetral.agent_controller.v1.RefreshRuntimeBindingTokenResponse
+	(*CommitInputsRequest)(nil),                      // 50: tetral.agent_controller.v1.CommitInputsRequest
+	(*InterruptRef)(nil),                             // 51: tetral.agent_controller.v1.InterruptRef
+	(*CommitInputsResponse)(nil),                     // 52: tetral.agent_controller.v1.CommitInputsResponse
+	(*CommitInputsBarrierStale)(nil),                 // 53: tetral.agent_controller.v1.CommitInputsBarrierStale
+	(*RuntimeInterruptToolFailed)(nil),               // 54: tetral.agent_controller.v1.RuntimeInterruptToolFailed
+	(*RuntimeInterruptToolCancelled)(nil),            // 55: tetral.agent_controller.v1.RuntimeInterruptToolCancelled
+	(*RuntimeInterruptToolResult)(nil),               // 56: tetral.agent_controller.v1.RuntimeInterruptToolResult
+	(*CommitInputsContextApplication)(nil),           // 57: tetral.agent_controller.v1.CommitInputsContextApplication
+	(*CommitInputsInterruptApplication)(nil),         // 58: tetral.agent_controller.v1.CommitInputsInterruptApplication
+	(*CommitInputsCommitted)(nil),                    // 59: tetral.agent_controller.v1.CommitInputsCommitted
+	(*CommitInputsStale)(nil),                        // 60: tetral.agent_controller.v1.CommitInputsStale
+	(*CommitTaskNotificationResultRequest)(nil),      // 61: tetral.agent_controller.v1.CommitTaskNotificationResultRequest
+	(*CommitTaskNotificationResultResponse)(nil),     // 62: tetral.agent_controller.v1.CommitTaskNotificationResultResponse
+	(*CommitTaskNotificationResultCommitted)(nil),    // 63: tetral.agent_controller.v1.CommitTaskNotificationResultCommitted
+	(*CommitTaskNotificationResultStale)(nil),        // 64: tetral.agent_controller.v1.CommitTaskNotificationResultStale
+	(*CommitTaskNotificationResultBarrierStale)(nil), // 65: tetral.agent_controller.v1.CommitTaskNotificationResultBarrierStale
+	(*CommitTaskNotificationResultParked)(nil),       // 66: tetral.agent_controller.v1.CommitTaskNotificationResultParked
+	(*CommitTaskNotificationResultRejected)(nil),     // 67: tetral.agent_controller.v1.CommitTaskNotificationResultRejected
+	(*ClaimMcpToolResultRequest)(nil),                // 68: tetral.agent_controller.v1.ClaimMcpToolResultRequest
+	(*ClaimMcpToolResultResponse)(nil),               // 69: tetral.agent_controller.v1.ClaimMcpToolResultResponse
+	(*McpToolClaimAcquired)(nil),                     // 70: tetral.agent_controller.v1.McpToolClaimAcquired
+	(*McpToolAlreadyCompleted)(nil),                  // 71: tetral.agent_controller.v1.McpToolAlreadyCompleted
+	(*McpToolClaimInFlight)(nil),                     // 72: tetral.agent_controller.v1.McpToolClaimInFlight
+	(*McpToolClaimStale)(nil),                        // 73: tetral.agent_controller.v1.McpToolClaimStale
+	(*CommitMcpToolResultRequest)(nil),               // 74: tetral.agent_controller.v1.CommitMcpToolResultRequest
+	(*McpInlineMedia)(nil),                           // 75: tetral.agent_controller.v1.McpInlineMedia
+	(*CommitMcpToolResultResponse)(nil),              // 76: tetral.agent_controller.v1.CommitMcpToolResultResponse
+	(*McpToolCommitCommitted)(nil),                   // 77: tetral.agent_controller.v1.McpToolCommitCommitted
+	(*McpToolCommitDuplicate)(nil),                   // 78: tetral.agent_controller.v1.McpToolCommitDuplicate
+	(*McpToolCommitStale)(nil),                       // 79: tetral.agent_controller.v1.McpToolCommitStale
+	(*RelinquishMcpToolResultRequest)(nil),           // 80: tetral.agent_controller.v1.RelinquishMcpToolResultRequest
+	(*RelinquishMcpToolResultResponse)(nil),          // 81: tetral.agent_controller.v1.RelinquishMcpToolResultResponse
+	(*McpToolRelinquishRelinquished)(nil),            // 82: tetral.agent_controller.v1.McpToolRelinquishRelinquished
+	(*McpToolRelinquishDuplicate)(nil),               // 83: tetral.agent_controller.v1.McpToolRelinquishDuplicate
+	(*McpToolRelinquishStale)(nil),                   // 84: tetral.agent_controller.v1.McpToolRelinquishStale
+	(*CommitRuntimeTerminationRequest)(nil),          // 85: tetral.agent_controller.v1.CommitRuntimeTerminationRequest
+	(*CommitRuntimeTerminationResponse)(nil),         // 86: tetral.agent_controller.v1.CommitRuntimeTerminationResponse
+	(*RuntimeFailure)(nil),                           // 87: tetral.agent_controller.v1.RuntimeFailure
+	(*RuntimeTerminationCommitted)(nil),              // 88: tetral.agent_controller.v1.RuntimeTerminationCommitted
+	(*RuntimeTerminationDuplicate)(nil),              // 89: tetral.agent_controller.v1.RuntimeTerminationDuplicate
+	(*RuntimeTerminationStale)(nil),                  // 90: tetral.agent_controller.v1.RuntimeTerminationStale
+	(*TransientAttachmentRef)(nil),                   // 91: tetral.agent_controller.v1.TransientAttachmentRef
+	(*ResolveTransientAttachmentRequest)(nil),        // 92: tetral.agent_controller.v1.ResolveTransientAttachmentRequest
+	(*ResolvedTransientAttachment)(nil),              // 93: tetral.agent_controller.v1.ResolvedTransientAttachment
+	(*TransientAttachmentUnavailable)(nil),           // 94: tetral.agent_controller.v1.TransientAttachmentUnavailable
+	(*ResolveTransientAttachmentResponse)(nil),       // 95: tetral.agent_controller.v1.ResolveTransientAttachmentResponse
+	(*ResolveAttachmentRequest)(nil),                 // 96: tetral.agent_controller.v1.ResolveAttachmentRequest
+	(*ResolvedAttachment)(nil),                       // 97: tetral.agent_controller.v1.ResolvedAttachment
+	(*AttachmentUnavailable)(nil),                    // 98: tetral.agent_controller.v1.AttachmentUnavailable
+	(*ResolveAttachmentResponse)(nil),                // 99: tetral.agent_controller.v1.ResolveAttachmentResponse
+	(*WriteEventRequest)(nil),                        // 100: tetral.agent_controller.v1.WriteEventRequest
+	(*RuntimeToolDeclaration)(nil),                   // 101: tetral.agent_controller.v1.RuntimeToolDeclaration
+	(*WriteEventResponse)(nil),                       // 102: tetral.agent_controller.v1.WriteEventResponse
+	(*WriteEventCommitted)(nil),                      // 103: tetral.agent_controller.v1.WriteEventCommitted
+	(*WriteEventDuplicate)(nil),                      // 104: tetral.agent_controller.v1.WriteEventDuplicate
+	(*WriteEventStale)(nil),                          // 105: tetral.agent_controller.v1.WriteEventStale
+	(*SettleToolResultRequest)(nil),                  // 106: tetral.agent_controller.v1.SettleToolResultRequest
+	(*SettleToolResultResponse)(nil),                 // 107: tetral.agent_controller.v1.SettleToolResultResponse
+	(*ToolResultCommitted)(nil),                      // 108: tetral.agent_controller.v1.ToolResultCommitted
+	(*ToolResultDuplicate)(nil),                      // 109: tetral.agent_controller.v1.ToolResultDuplicate
+	(*ToolResultStale)(nil),                          // 110: tetral.agent_controller.v1.ToolResultStale
+	(*WriteRequestEndRequest)(nil),                   // 111: tetral.agent_controller.v1.WriteRequestEndRequest
+	(*TurnError)(nil),                                // 112: tetral.agent_controller.v1.TurnError
+	(*RequestEndInterruptSettlement)(nil),            // 113: tetral.agent_controller.v1.RequestEndInterruptSettlement
+	(*WriteRequestEndResponse)(nil),                  // 114: tetral.agent_controller.v1.WriteRequestEndResponse
+	(*WriteRequestEndCommitted)(nil),                 // 115: tetral.agent_controller.v1.WriteRequestEndCommitted
+	(*WriteRequestEndDuplicate)(nil),                 // 116: tetral.agent_controller.v1.WriteRequestEndDuplicate
+	(*WriteRequestEndStale)(nil),                     // 117: tetral.agent_controller.v1.WriteRequestEndStale
+	(*RequestEndOrdinary)(nil),                       // 118: tetral.agent_controller.v1.RequestEndOrdinary
+	(*RequestEndRescheduled)(nil),                    // 119: tetral.agent_controller.v1.RequestEndRescheduled
+	(*RequestEndCompacted)(nil),                      // 120: tetral.agent_controller.v1.RequestEndCompacted
+	(*RequestEndReschedule)(nil),                     // 121: tetral.agent_controller.v1.RequestEndReschedule
+	(*FinishIdleRequest)(nil),                        // 122: tetral.agent_controller.v1.FinishIdleRequest
+	(*FinishIdleResponse)(nil),                       // 123: tetral.agent_controller.v1.FinishIdleResponse
+	(*FinishIdleCommitted)(nil),                      // 124: tetral.agent_controller.v1.FinishIdleCommitted
+	(*FinishIdleDuplicate)(nil),                      // 125: tetral.agent_controller.v1.FinishIdleDuplicate
+	(*FinishIdleStale)(nil),                          // 126: tetral.agent_controller.v1.FinishIdleStale
+	(*CreateSubagentThreadRequest)(nil),              // 127: tetral.agent_controller.v1.CreateSubagentThreadRequest
+	(*CreateSubagentThreadResponse)(nil),             // 128: tetral.agent_controller.v1.CreateSubagentThreadResponse
+	(*CreateSubagentThreadCommitted)(nil),            // 129: tetral.agent_controller.v1.CreateSubagentThreadCommitted
+	(*CreateSubagentThreadDuplicate)(nil),            // 130: tetral.agent_controller.v1.CreateSubagentThreadDuplicate
+	(*EnsureApprovalReviewerTrunkRequest)(nil),       // 131: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkRequest
+	(*EnsureApprovalReviewerTrunkResponse)(nil),      // 132: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse
+	(*EnsureApprovalReviewerTrunkCommitted)(nil),     // 133: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkCommitted
+	(*EnsureApprovalReviewerTrunkDuplicate)(nil),     // 134: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkDuplicate
+	(*EnsureApprovalReviewerTrunkStale)(nil),         // 135: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkStale
+	(*EnsureApprovalReviewerSidecarRequest)(nil),     // 136: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarRequest
+	(*EnsureApprovalReviewerSidecarResponse)(nil),    // 137: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse
+	(*EnsureApprovalReviewerSidecarCommitted)(nil),   // 138: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarCommitted
+	(*EnsureApprovalReviewerSidecarDuplicate)(nil),   // 139: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarDuplicate
+	(*EnsureApprovalReviewerSidecarStale)(nil),       // 140: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarStale
+	(*AdmitApprovalReviewInputRequest)(nil),          // 141: tetral.agent_controller.v1.AdmitApprovalReviewInputRequest
+	(*AdmitApprovalReviewInputResponse)(nil),         // 142: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse
+	(*AdmitApprovalReviewInputCommitted)(nil),        // 143: tetral.agent_controller.v1.AdmitApprovalReviewInputCommitted
+	(*AdmitApprovalReviewInputDuplicate)(nil),        // 144: tetral.agent_controller.v1.AdmitApprovalReviewInputDuplicate
+	(*AdmitApprovalReviewInputStale)(nil),            // 145: tetral.agent_controller.v1.AdmitApprovalReviewInputStale
+	(*ResolveChildThreadRequest)(nil),                // 146: tetral.agent_controller.v1.ResolveChildThreadRequest
+	(*ResolveChildThreadResponse)(nil),               // 147: tetral.agent_controller.v1.ResolveChildThreadResponse
+	(*ResolveChildThreadResolved)(nil),               // 148: tetral.agent_controller.v1.ResolveChildThreadResolved
+	(*ListChildThreadsRequest)(nil),                  // 149: tetral.agent_controller.v1.ListChildThreadsRequest
+	(*ListChildThreadsResponse)(nil),                 // 150: tetral.agent_controller.v1.ListChildThreadsResponse
+	(*ListChildThreadsCompleted)(nil),                // 151: tetral.agent_controller.v1.ListChildThreadsCompleted
+	(*ChildThreadFact)(nil),                          // 152: tetral.agent_controller.v1.ChildThreadFact
+	(*DeliverInterAgentMailRequest)(nil),             // 153: tetral.agent_controller.v1.DeliverInterAgentMailRequest
+	(*DeliverInterAgentMailResponse)(nil),            // 154: tetral.agent_controller.v1.DeliverInterAgentMailResponse
+	(*DeliverInterAgentMailCommitted)(nil),           // 155: tetral.agent_controller.v1.DeliverInterAgentMailCommitted
+	(*DeliverInterAgentMailDuplicate)(nil),           // 156: tetral.agent_controller.v1.DeliverInterAgentMailDuplicate
+	(*ReadAgentMailRequest)(nil),                     // 157: tetral.agent_controller.v1.ReadAgentMailRequest
+	(*ReadAgentMailResponse)(nil),                    // 158: tetral.agent_controller.v1.ReadAgentMailResponse
+	(*ReadAgentMailFound)(nil),                       // 159: tetral.agent_controller.v1.ReadAgentMailFound
+	(*ReadAgentMailEmpty)(nil),                       // 160: tetral.agent_controller.v1.ReadAgentMailEmpty
+	(*ChildInterruptTarget)(nil),                     // 161: tetral.agent_controller.v1.ChildInterruptTarget
+	(*AdmitChildInterruptRequest)(nil),               // 162: tetral.agent_controller.v1.AdmitChildInterruptRequest
+	(*AdmitChildInterruptResponse)(nil),              // 163: tetral.agent_controller.v1.AdmitChildInterruptResponse
+	(*AdmitChildInterruptCommitted)(nil),             // 164: tetral.agent_controller.v1.AdmitChildInterruptCommitted
+	(*AdmitChildInterruptDuplicate)(nil),             // 165: tetral.agent_controller.v1.AdmitChildInterruptDuplicate
+	(*AwaitChildInterruptRequest)(nil),               // 166: tetral.agent_controller.v1.AwaitChildInterruptRequest
+	(*ChildInterruptTargetOutcome)(nil),              // 167: tetral.agent_controller.v1.ChildInterruptTargetOutcome
+	(*AwaitChildInterruptResponse)(nil),              // 168: tetral.agent_controller.v1.AwaitChildInterruptResponse
+	(*AwaitChildInterruptCompleted)(nil),             // 169: tetral.agent_controller.v1.AwaitChildInterruptCompleted
+	(*CloseChildControlRequest)(nil),                 // 170: tetral.agent_controller.v1.CloseChildControlRequest
+	(*CloseChildControlResponse)(nil),                // 171: tetral.agent_controller.v1.CloseChildControlResponse
+	(*CloseChildControlCommitted)(nil),               // 172: tetral.agent_controller.v1.CloseChildControlCommitted
+	(*CloseChildControlDuplicate)(nil),               // 173: tetral.agent_controller.v1.CloseChildControlDuplicate
+	(*CloseChildControlStale)(nil),                   // 174: tetral.agent_controller.v1.CloseChildControlStale
+	(*CloseApprovalReviewerRequest)(nil),             // 175: tetral.agent_controller.v1.CloseApprovalReviewerRequest
+	(*CloseApprovalReviewerResponse)(nil),            // 176: tetral.agent_controller.v1.CloseApprovalReviewerResponse
+	(*CloseApprovalReviewerCommitted)(nil),           // 177: tetral.agent_controller.v1.CloseApprovalReviewerCommitted
+	(*CloseApprovalReviewerDuplicate)(nil),           // 178: tetral.agent_controller.v1.CloseApprovalReviewerDuplicate
+	(*CloseApprovalReviewerStale)(nil),               // 179: tetral.agent_controller.v1.CloseApprovalReviewerStale
+	(*ChildLifecycleResult)(nil),                     // 180: tetral.agent_controller.v1.ChildLifecycleResult
+	(*MarkChildThreadActiveRequest)(nil),             // 181: tetral.agent_controller.v1.MarkChildThreadActiveRequest
+	(*MarkChildThreadActiveResponse)(nil),            // 182: tetral.agent_controller.v1.MarkChildThreadActiveResponse
+	(*MarkChildThreadActiveCommitted)(nil),           // 183: tetral.agent_controller.v1.MarkChildThreadActiveCommitted
+	(*MarkChildThreadActiveDuplicate)(nil),           // 184: tetral.agent_controller.v1.MarkChildThreadActiveDuplicate
+	(*MarkChildThreadActiveStale)(nil),               // 185: tetral.agent_controller.v1.MarkChildThreadActiveStale
+	(*ToolVisibleLimits)(nil),                        // 186: tetral.agent_controller.v1.ToolVisibleLimits
+	(*AdmitToolCallRequest)(nil),                     // 187: tetral.agent_controller.v1.AdmitToolCallRequest
+	(*AdmitToolCallResponse)(nil),                    // 188: tetral.agent_controller.v1.AdmitToolCallResponse
+	(*ToolCallAdmitted)(nil),                         // 189: tetral.agent_controller.v1.ToolCallAdmitted
+	(*ToolCallTooLarge)(nil),                         // 190: tetral.agent_controller.v1.ToolCallTooLarge
+	(*ToolCallComputerNotAttached)(nil),              // 191: tetral.agent_controller.v1.ToolCallComputerNotAttached
+	(*ToolCallStale)(nil),                            // 192: tetral.agent_controller.v1.ToolCallStale
+	(*AdmitToolControlRequest)(nil),                  // 193: tetral.agent_controller.v1.AdmitToolControlRequest
+	(*AdmitToolControlResponse)(nil),                 // 194: tetral.agent_controller.v1.AdmitToolControlResponse
+	(*CancelToolCallRequest)(nil),                    // 195: tetral.agent_controller.v1.CancelToolCallRequest
+	(*CancelToolCallResponse)(nil),                   // 196: tetral.agent_controller.v1.CancelToolCallResponse
+	(*ToolCallCancelled)(nil),                        // 197: tetral.agent_controller.v1.ToolCallCancelled
+	(*AwaitToolCallRequest)(nil),                     // 198: tetral.agent_controller.v1.AwaitToolCallRequest
+	(*AwaitToolCallResponse)(nil),                    // 199: tetral.agent_controller.v1.AwaitToolCallResponse
+	(*ToolCallSettled)(nil),                          // 200: tetral.agent_controller.v1.ToolCallSettled
+	(*RegisterRuntimeProcessRequest)(nil),            // 201: tetral.agent_controller.v1.RegisterRuntimeProcessRequest
+	(*RegisterRuntimeProcessResponse)(nil),           // 202: tetral.agent_controller.v1.RegisterRuntimeProcessResponse
+	(*ReportRuntimeProcessRequest)(nil),              // 203: tetral.agent_controller.v1.ReportRuntimeProcessRequest
+	(*ReportRuntimeProcessResponse)(nil),             // 204: tetral.agent_controller.v1.ReportRuntimeProcessResponse
+	(*ReleaseRuntimeBindingRequest)(nil),             // 205: tetral.agent_controller.v1.ReleaseRuntimeBindingRequest
+	(*ReleaseRuntimeBindingResponse)(nil),            // 206: tetral.agent_controller.v1.ReleaseRuntimeBindingResponse
+	(*RuntimeHandoffThread)(nil),                     // 207: tetral.agent_controller.v1.RuntimeHandoffThread
+	(*StoreThreadPromptRequest)(nil),                 // 208: tetral.agent_controller.v1.StoreThreadPromptRequest
+	(*StoreThreadPromptResponse)(nil),                // 209: tetral.agent_controller.v1.StoreThreadPromptResponse
+	(*StoreThreadPromptStored)(nil),                  // 210: tetral.agent_controller.v1.StoreThreadPromptStored
+	(*StoreThreadPromptExists)(nil),                  // 211: tetral.agent_controller.v1.StoreThreadPromptExists
+	(*StoreThreadPromptConflict)(nil),                // 212: tetral.agent_controller.v1.StoreThreadPromptConflict
+	(*StoreThreadPromptStale)(nil),                   // 213: tetral.agent_controller.v1.StoreThreadPromptStale
+	(*AppendRuntimeNotificationRequest)(nil),         // 214: tetral.agent_controller.v1.AppendRuntimeNotificationRequest
+	(*AppendRuntimeNotificationResponse)(nil),        // 215: tetral.agent_controller.v1.AppendRuntimeNotificationResponse
+	(*AppendRuntimeNotificationCommitted)(nil),       // 216: tetral.agent_controller.v1.AppendRuntimeNotificationCommitted
+	(*AppendRuntimeNotificationDuplicate)(nil),       // 217: tetral.agent_controller.v1.AppendRuntimeNotificationDuplicate
+	(*AppendRuntimeNotificationConflict)(nil),        // 218: tetral.agent_controller.v1.AppendRuntimeNotificationConflict
+	(*AppendRuntimeNotificationStale)(nil),           // 219: tetral.agent_controller.v1.AppendRuntimeNotificationStale
+	(*CheckRuntimeBindingsRequest)(nil),              // 220: tetral.agent_controller.v1.CheckRuntimeBindingsRequest
+	(*RuntimeBindingCheck)(nil),                      // 221: tetral.agent_controller.v1.RuntimeBindingCheck
+	(*CheckRuntimeBindingsResponse)(nil),             // 222: tetral.agent_controller.v1.CheckRuntimeBindingsResponse
+	(*RuntimeBindingStanding)(nil),                   // 223: tetral.agent_controller.v1.RuntimeBindingStanding
 }
 var file_tetral_agent_controller_v1_agent_controller_proto_depIdxs = []int32{
-	10,  // 0: tetral.agent_controller.v1.RuntimeContextDelta.parts:type_name -> tetral.agent_controller.v1.RuntimeContextPart
-	12,  // 1: tetral.agent_controller.v1.RuntimeContextPart.text:type_name -> tetral.agent_controller.v1.RuntimeContextText
-	13,  // 2: tetral.agent_controller.v1.RuntimeContextPart.reasoning:type_name -> tetral.agent_controller.v1.RuntimeContextReasoning
-	14,  // 3: tetral.agent_controller.v1.RuntimeContextPart.tool_call:type_name -> tetral.agent_controller.v1.RuntimeContextToolCall
-	15,  // 4: tetral.agent_controller.v1.RuntimeContextPart.tool_result:type_name -> tetral.agent_controller.v1.RuntimeContextToolResult
-	11,  // 5: tetral.agent_controller.v1.RuntimeContextPart.media:type_name -> tetral.agent_controller.v1.RuntimeContextMedia
-	16,  // 6: tetral.agent_controller.v1.RuntimeContextToolResult.completed:type_name -> tetral.agent_controller.v1.RuntimeContextToolCompleted
-	17,  // 7: tetral.agent_controller.v1.RuntimeContextToolResult.error:type_name -> tetral.agent_controller.v1.RuntimeContextToolError
-	18,  // 8: tetral.agent_controller.v1.RuntimeContextToolResult.cancelled:type_name -> tetral.agent_controller.v1.RuntimeContextToolCancelled
-	20,  // 9: tetral.agent_controller.v1.RuntimeToolSettlement.completed:type_name -> tetral.agent_controller.v1.RuntimeToolCompleted
-	21,  // 10: tetral.agent_controller.v1.RuntimeToolSettlement.error:type_name -> tetral.agent_controller.v1.RuntimeToolError
-	22,  // 11: tetral.agent_controller.v1.RuntimeToolSettlement.cancelled:type_name -> tetral.agent_controller.v1.RuntimeToolCancelled
-	24,  // 12: tetral.agent_controller.v1.RuntimeScope.binding:type_name -> tetral.agent_controller.v1.RuntimeBindingRef
-	25,  // 13: tetral.agent_controller.v1.LoadContextRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	27,  // 14: tetral.agent_controller.v1.LoadContextRequest.recovery_ref:type_name -> tetral.agent_controller.v1.RecoveryRef
-	31,  // 15: tetral.agent_controller.v1.LoadContextResponse.thread:type_name -> tetral.agent_controller.v1.LoadedThread
-	34,  // 16: tetral.agent_controller.v1.LoadContextResponse.open_requests:type_name -> tetral.agent_controller.v1.LoadedModelRequest
-	34,  // 17: tetral.agent_controller.v1.LoadContextResponse.latest_ended_request:type_name -> tetral.agent_controller.v1.LoadedModelRequest
-	34,  // 18: tetral.agent_controller.v1.LoadContextResponse.latest_completed_request:type_name -> tetral.agent_controller.v1.LoadedModelRequest
-	35,  // 19: tetral.agent_controller.v1.LoadContextResponse.waiting_calls:type_name -> tetral.agent_controller.v1.LoadedToolCall
-	36,  // 20: tetral.agent_controller.v1.LoadContextResponse.machine_calls:type_name -> tetral.agent_controller.v1.LoadedMachineCall
-	37,  // 21: tetral.agent_controller.v1.LoadContextResponse.entries:type_name -> tetral.agent_controller.v1.LoadedEntry
-	38,  // 22: tetral.agent_controller.v1.LoadContextResponse.fork_copy:type_name -> tetral.agent_controller.v1.LoadedForkCopy
-	39,  // 23: tetral.agent_controller.v1.LoadContextResponse.inputs:type_name -> tetral.agent_controller.v1.LoadedInput
-	30,  // 24: tetral.agent_controller.v1.LoadContextResponse.retry_budgets:type_name -> tetral.agent_controller.v1.RetryBudgets
-	29,  // 25: tetral.agent_controller.v1.LoadContextResponse.thread_prompt:type_name -> tetral.agent_controller.v1.LoadedThreadPrompt
-	111, // 26: tetral.agent_controller.v1.LoadedThread.turn_error:type_name -> tetral.agent_controller.v1.TurnError
-	32,  // 27: tetral.agent_controller.v1.LoadedThread.stop_reason:type_name -> tetral.agent_controller.v1.IdleStopReason
-	33,  // 28: tetral.agent_controller.v1.LoadedModelRequest.usage:type_name -> tetral.agent_controller.v1.RequestUsage
-	37,  // 29: tetral.agent_controller.v1.LoadedForkCopy.entries:type_name -> tetral.agent_controller.v1.LoadedEntry
-	25,  // 30: tetral.agent_controller.v1.ReadInputContentRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	42,  // 31: tetral.agent_controller.v1.ReadInputContentResponse.page:type_name -> tetral.agent_controller.v1.InputContentPage
-	46,  // 32: tetral.agent_controller.v1.ReadInputContentResponse.stale:type_name -> tetral.agent_controller.v1.InputContentStale
-	45,  // 33: tetral.agent_controller.v1.InputContentPage.contents:type_name -> tetral.agent_controller.v1.InputContent
-	44,  // 34: tetral.agent_controller.v1.InputContentPage.entries:type_name -> tetral.agent_controller.v1.EntryContent
-	43,  // 35: tetral.agent_controller.v1.InputContentPage.receipt:type_name -> tetral.agent_controller.v1.ReceiptRange
-	25,  // 36: tetral.agent_controller.v1.RefreshRuntimeBindingTokenRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	25,  // 37: tetral.agent_controller.v1.CommitInputsRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	50,  // 38: tetral.agent_controller.v1.CommitInputsRequest.interrupt_ref:type_name -> tetral.agent_controller.v1.InterruptRef
-	58,  // 39: tetral.agent_controller.v1.CommitInputsResponse.committed:type_name -> tetral.agent_controller.v1.CommitInputsCommitted
-	59,  // 40: tetral.agent_controller.v1.CommitInputsResponse.stale:type_name -> tetral.agent_controller.v1.CommitInputsStale
-	52,  // 41: tetral.agent_controller.v1.CommitInputsResponse.barrier_stale:type_name -> tetral.agent_controller.v1.CommitInputsBarrierStale
-	53,  // 42: tetral.agent_controller.v1.RuntimeInterruptToolResult.error:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolFailed
-	54,  // 43: tetral.agent_controller.v1.RuntimeInterruptToolResult.cancelled:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolCancelled
-	55,  // 44: tetral.agent_controller.v1.CommitInputsInterruptApplication.interrupt_tool_results:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolResult
-	37,  // 45: tetral.agent_controller.v1.CommitInputsInterruptApplication.committed_entries:type_name -> tetral.agent_controller.v1.LoadedEntry
-	56,  // 46: tetral.agent_controller.v1.CommitInputsCommitted.context:type_name -> tetral.agent_controller.v1.CommitInputsContextApplication
-	57,  // 47: tetral.agent_controller.v1.CommitInputsCommitted.interrupt:type_name -> tetral.agent_controller.v1.CommitInputsInterruptApplication
-	25,  // 48: tetral.agent_controller.v1.CommitTaskNotificationResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	62,  // 49: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.committed:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultCommitted
-	63,  // 50: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.stale:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultStale
-	65,  // 51: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.parked:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultParked
-	66,  // 52: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.rejected:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultRejected
-	64,  // 53: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.barrier_stale:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultBarrierStale
+	11,  // 0: tetral.agent_controller.v1.RuntimeContextDelta.parts:type_name -> tetral.agent_controller.v1.RuntimeContextPart
+	13,  // 1: tetral.agent_controller.v1.RuntimeContextPart.text:type_name -> tetral.agent_controller.v1.RuntimeContextText
+	14,  // 2: tetral.agent_controller.v1.RuntimeContextPart.reasoning:type_name -> tetral.agent_controller.v1.RuntimeContextReasoning
+	15,  // 3: tetral.agent_controller.v1.RuntimeContextPart.tool_call:type_name -> tetral.agent_controller.v1.RuntimeContextToolCall
+	16,  // 4: tetral.agent_controller.v1.RuntimeContextPart.tool_result:type_name -> tetral.agent_controller.v1.RuntimeContextToolResult
+	12,  // 5: tetral.agent_controller.v1.RuntimeContextPart.media:type_name -> tetral.agent_controller.v1.RuntimeContextMedia
+	17,  // 6: tetral.agent_controller.v1.RuntimeContextToolResult.completed:type_name -> tetral.agent_controller.v1.RuntimeContextToolCompleted
+	18,  // 7: tetral.agent_controller.v1.RuntimeContextToolResult.error:type_name -> tetral.agent_controller.v1.RuntimeContextToolError
+	19,  // 8: tetral.agent_controller.v1.RuntimeContextToolResult.cancelled:type_name -> tetral.agent_controller.v1.RuntimeContextToolCancelled
+	21,  // 9: tetral.agent_controller.v1.RuntimeToolSettlement.completed:type_name -> tetral.agent_controller.v1.RuntimeToolCompleted
+	22,  // 10: tetral.agent_controller.v1.RuntimeToolSettlement.error:type_name -> tetral.agent_controller.v1.RuntimeToolError
+	23,  // 11: tetral.agent_controller.v1.RuntimeToolSettlement.cancelled:type_name -> tetral.agent_controller.v1.RuntimeToolCancelled
+	25,  // 12: tetral.agent_controller.v1.RuntimeScope.binding:type_name -> tetral.agent_controller.v1.RuntimeBindingRef
+	26,  // 13: tetral.agent_controller.v1.LoadContextRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	28,  // 14: tetral.agent_controller.v1.LoadContextRequest.recovery_ref:type_name -> tetral.agent_controller.v1.RecoveryRef
+	32,  // 15: tetral.agent_controller.v1.LoadContextResponse.thread:type_name -> tetral.agent_controller.v1.LoadedThread
+	35,  // 16: tetral.agent_controller.v1.LoadContextResponse.open_requests:type_name -> tetral.agent_controller.v1.LoadedModelRequest
+	35,  // 17: tetral.agent_controller.v1.LoadContextResponse.latest_ended_request:type_name -> tetral.agent_controller.v1.LoadedModelRequest
+	35,  // 18: tetral.agent_controller.v1.LoadContextResponse.latest_completed_request:type_name -> tetral.agent_controller.v1.LoadedModelRequest
+	36,  // 19: tetral.agent_controller.v1.LoadContextResponse.waiting_calls:type_name -> tetral.agent_controller.v1.LoadedToolCall
+	37,  // 20: tetral.agent_controller.v1.LoadContextResponse.machine_calls:type_name -> tetral.agent_controller.v1.LoadedMachineCall
+	38,  // 21: tetral.agent_controller.v1.LoadContextResponse.entries:type_name -> tetral.agent_controller.v1.LoadedEntry
+	39,  // 22: tetral.agent_controller.v1.LoadContextResponse.fork_copy:type_name -> tetral.agent_controller.v1.LoadedForkCopy
+	40,  // 23: tetral.agent_controller.v1.LoadContextResponse.inputs:type_name -> tetral.agent_controller.v1.LoadedInput
+	31,  // 24: tetral.agent_controller.v1.LoadContextResponse.retry_budgets:type_name -> tetral.agent_controller.v1.RetryBudgets
+	30,  // 25: tetral.agent_controller.v1.LoadContextResponse.thread_prompt:type_name -> tetral.agent_controller.v1.LoadedThreadPrompt
+	112, // 26: tetral.agent_controller.v1.LoadedThread.turn_error:type_name -> tetral.agent_controller.v1.TurnError
+	33,  // 27: tetral.agent_controller.v1.LoadedThread.stop_reason:type_name -> tetral.agent_controller.v1.IdleStopReason
+	34,  // 28: tetral.agent_controller.v1.LoadedModelRequest.usage:type_name -> tetral.agent_controller.v1.RequestUsage
+	38,  // 29: tetral.agent_controller.v1.LoadedForkCopy.entries:type_name -> tetral.agent_controller.v1.LoadedEntry
+	26,  // 30: tetral.agent_controller.v1.ReadInputContentRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	43,  // 31: tetral.agent_controller.v1.ReadInputContentResponse.page:type_name -> tetral.agent_controller.v1.InputContentPage
+	47,  // 32: tetral.agent_controller.v1.ReadInputContentResponse.stale:type_name -> tetral.agent_controller.v1.InputContentStale
+	46,  // 33: tetral.agent_controller.v1.InputContentPage.contents:type_name -> tetral.agent_controller.v1.InputContent
+	45,  // 34: tetral.agent_controller.v1.InputContentPage.entries:type_name -> tetral.agent_controller.v1.EntryContent
+	44,  // 35: tetral.agent_controller.v1.InputContentPage.receipt:type_name -> tetral.agent_controller.v1.ReceiptRange
+	26,  // 36: tetral.agent_controller.v1.RefreshRuntimeBindingTokenRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	26,  // 37: tetral.agent_controller.v1.CommitInputsRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	51,  // 38: tetral.agent_controller.v1.CommitInputsRequest.interrupt_ref:type_name -> tetral.agent_controller.v1.InterruptRef
+	59,  // 39: tetral.agent_controller.v1.CommitInputsResponse.committed:type_name -> tetral.agent_controller.v1.CommitInputsCommitted
+	60,  // 40: tetral.agent_controller.v1.CommitInputsResponse.stale:type_name -> tetral.agent_controller.v1.CommitInputsStale
+	53,  // 41: tetral.agent_controller.v1.CommitInputsResponse.barrier_stale:type_name -> tetral.agent_controller.v1.CommitInputsBarrierStale
+	54,  // 42: tetral.agent_controller.v1.RuntimeInterruptToolResult.error:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolFailed
+	55,  // 43: tetral.agent_controller.v1.RuntimeInterruptToolResult.cancelled:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolCancelled
+	56,  // 44: tetral.agent_controller.v1.CommitInputsInterruptApplication.interrupt_tool_results:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolResult
+	38,  // 45: tetral.agent_controller.v1.CommitInputsInterruptApplication.committed_entries:type_name -> tetral.agent_controller.v1.LoadedEntry
+	57,  // 46: tetral.agent_controller.v1.CommitInputsCommitted.context:type_name -> tetral.agent_controller.v1.CommitInputsContextApplication
+	58,  // 47: tetral.agent_controller.v1.CommitInputsCommitted.interrupt:type_name -> tetral.agent_controller.v1.CommitInputsInterruptApplication
+	26,  // 48: tetral.agent_controller.v1.CommitTaskNotificationResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	63,  // 49: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.committed:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultCommitted
+	64,  // 50: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.stale:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultStale
+	66,  // 51: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.parked:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultParked
+	67,  // 52: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.rejected:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultRejected
+	65,  // 53: tetral.agent_controller.v1.CommitTaskNotificationResultResponse.barrier_stale:type_name -> tetral.agent_controller.v1.CommitTaskNotificationResultBarrierStale
 	4,   // 54: tetral.agent_controller.v1.CommitTaskNotificationResultRejected.reason:type_name -> tetral.agent_controller.v1.TaskNotificationRejectionReason
-	25,  // 55: tetral.agent_controller.v1.ClaimMcpToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	69,  // 56: tetral.agent_controller.v1.ClaimMcpToolResultResponse.acquired:type_name -> tetral.agent_controller.v1.McpToolClaimAcquired
-	70,  // 57: tetral.agent_controller.v1.ClaimMcpToolResultResponse.already_completed:type_name -> tetral.agent_controller.v1.McpToolAlreadyCompleted
-	71,  // 58: tetral.agent_controller.v1.ClaimMcpToolResultResponse.in_flight:type_name -> tetral.agent_controller.v1.McpToolClaimInFlight
-	72,  // 59: tetral.agent_controller.v1.ClaimMcpToolResultResponse.stale:type_name -> tetral.agent_controller.v1.McpToolClaimStale
-	25,  // 60: tetral.agent_controller.v1.CommitMcpToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	74,  // 61: tetral.agent_controller.v1.CommitMcpToolResultRequest.inline_media:type_name -> tetral.agent_controller.v1.McpInlineMedia
-	76,  // 62: tetral.agent_controller.v1.CommitMcpToolResultResponse.committed:type_name -> tetral.agent_controller.v1.McpToolCommitCommitted
-	77,  // 63: tetral.agent_controller.v1.CommitMcpToolResultResponse.duplicate:type_name -> tetral.agent_controller.v1.McpToolCommitDuplicate
-	78,  // 64: tetral.agent_controller.v1.CommitMcpToolResultResponse.stale:type_name -> tetral.agent_controller.v1.McpToolCommitStale
-	25,  // 65: tetral.agent_controller.v1.RelinquishMcpToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	81,  // 66: tetral.agent_controller.v1.RelinquishMcpToolResultResponse.relinquished:type_name -> tetral.agent_controller.v1.McpToolRelinquishRelinquished
-	82,  // 67: tetral.agent_controller.v1.RelinquishMcpToolResultResponse.duplicate:type_name -> tetral.agent_controller.v1.McpToolRelinquishDuplicate
-	83,  // 68: tetral.agent_controller.v1.RelinquishMcpToolResultResponse.stale:type_name -> tetral.agent_controller.v1.McpToolRelinquishStale
-	25,  // 69: tetral.agent_controller.v1.CommitRuntimeTerminationRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	86,  // 70: tetral.agent_controller.v1.CommitRuntimeTerminationRequest.failure:type_name -> tetral.agent_controller.v1.RuntimeFailure
-	87,  // 71: tetral.agent_controller.v1.CommitRuntimeTerminationResponse.committed:type_name -> tetral.agent_controller.v1.RuntimeTerminationCommitted
-	88,  // 72: tetral.agent_controller.v1.CommitRuntimeTerminationResponse.duplicate:type_name -> tetral.agent_controller.v1.RuntimeTerminationDuplicate
-	89,  // 73: tetral.agent_controller.v1.CommitRuntimeTerminationResponse.stale:type_name -> tetral.agent_controller.v1.RuntimeTerminationStale
-	25,  // 74: tetral.agent_controller.v1.ResolveTransientAttachmentRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	92,  // 75: tetral.agent_controller.v1.ResolveTransientAttachmentResponse.resolved:type_name -> tetral.agent_controller.v1.ResolvedTransientAttachment
-	93,  // 76: tetral.agent_controller.v1.ResolveTransientAttachmentResponse.unavailable:type_name -> tetral.agent_controller.v1.TransientAttachmentUnavailable
-	25,  // 77: tetral.agent_controller.v1.ResolveAttachmentRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	96,  // 78: tetral.agent_controller.v1.ResolveAttachmentResponse.resolved:type_name -> tetral.agent_controller.v1.ResolvedAttachment
-	97,  // 79: tetral.agent_controller.v1.ResolveAttachmentResponse.unavailable:type_name -> tetral.agent_controller.v1.AttachmentUnavailable
-	25,  // 80: tetral.agent_controller.v1.WriteEventRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	9,   // 81: tetral.agent_controller.v1.WriteEventRequest.assistant_context_delta:type_name -> tetral.agent_controller.v1.RuntimeContextDelta
-	100, // 82: tetral.agent_controller.v1.WriteEventRequest.tool_declaration:type_name -> tetral.agent_controller.v1.RuntimeToolDeclaration
+	26,  // 55: tetral.agent_controller.v1.ClaimMcpToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	70,  // 56: tetral.agent_controller.v1.ClaimMcpToolResultResponse.acquired:type_name -> tetral.agent_controller.v1.McpToolClaimAcquired
+	71,  // 57: tetral.agent_controller.v1.ClaimMcpToolResultResponse.already_completed:type_name -> tetral.agent_controller.v1.McpToolAlreadyCompleted
+	72,  // 58: tetral.agent_controller.v1.ClaimMcpToolResultResponse.in_flight:type_name -> tetral.agent_controller.v1.McpToolClaimInFlight
+	73,  // 59: tetral.agent_controller.v1.ClaimMcpToolResultResponse.stale:type_name -> tetral.agent_controller.v1.McpToolClaimStale
+	26,  // 60: tetral.agent_controller.v1.CommitMcpToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	75,  // 61: tetral.agent_controller.v1.CommitMcpToolResultRequest.inline_media:type_name -> tetral.agent_controller.v1.McpInlineMedia
+	77,  // 62: tetral.agent_controller.v1.CommitMcpToolResultResponse.committed:type_name -> tetral.agent_controller.v1.McpToolCommitCommitted
+	78,  // 63: tetral.agent_controller.v1.CommitMcpToolResultResponse.duplicate:type_name -> tetral.agent_controller.v1.McpToolCommitDuplicate
+	79,  // 64: tetral.agent_controller.v1.CommitMcpToolResultResponse.stale:type_name -> tetral.agent_controller.v1.McpToolCommitStale
+	26,  // 65: tetral.agent_controller.v1.RelinquishMcpToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	82,  // 66: tetral.agent_controller.v1.RelinquishMcpToolResultResponse.relinquished:type_name -> tetral.agent_controller.v1.McpToolRelinquishRelinquished
+	83,  // 67: tetral.agent_controller.v1.RelinquishMcpToolResultResponse.duplicate:type_name -> tetral.agent_controller.v1.McpToolRelinquishDuplicate
+	84,  // 68: tetral.agent_controller.v1.RelinquishMcpToolResultResponse.stale:type_name -> tetral.agent_controller.v1.McpToolRelinquishStale
+	26,  // 69: tetral.agent_controller.v1.CommitRuntimeTerminationRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	87,  // 70: tetral.agent_controller.v1.CommitRuntimeTerminationRequest.failure:type_name -> tetral.agent_controller.v1.RuntimeFailure
+	88,  // 71: tetral.agent_controller.v1.CommitRuntimeTerminationResponse.committed:type_name -> tetral.agent_controller.v1.RuntimeTerminationCommitted
+	89,  // 72: tetral.agent_controller.v1.CommitRuntimeTerminationResponse.duplicate:type_name -> tetral.agent_controller.v1.RuntimeTerminationDuplicate
+	90,  // 73: tetral.agent_controller.v1.CommitRuntimeTerminationResponse.stale:type_name -> tetral.agent_controller.v1.RuntimeTerminationStale
+	26,  // 74: tetral.agent_controller.v1.ResolveTransientAttachmentRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	93,  // 75: tetral.agent_controller.v1.ResolveTransientAttachmentResponse.resolved:type_name -> tetral.agent_controller.v1.ResolvedTransientAttachment
+	94,  // 76: tetral.agent_controller.v1.ResolveTransientAttachmentResponse.unavailable:type_name -> tetral.agent_controller.v1.TransientAttachmentUnavailable
+	26,  // 77: tetral.agent_controller.v1.ResolveAttachmentRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	97,  // 78: tetral.agent_controller.v1.ResolveAttachmentResponse.resolved:type_name -> tetral.agent_controller.v1.ResolvedAttachment
+	98,  // 79: tetral.agent_controller.v1.ResolveAttachmentResponse.unavailable:type_name -> tetral.agent_controller.v1.AttachmentUnavailable
+	26,  // 80: tetral.agent_controller.v1.WriteEventRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	10,  // 81: tetral.agent_controller.v1.WriteEventRequest.assistant_context_delta:type_name -> tetral.agent_controller.v1.RuntimeContextDelta
+	101, // 82: tetral.agent_controller.v1.WriteEventRequest.tool_declaration:type_name -> tetral.agent_controller.v1.RuntimeToolDeclaration
 	5,   // 83: tetral.agent_controller.v1.RuntimeToolDeclaration.event_kind:type_name -> tetral.agent_controller.v1.RuntimeToolEventKind
-	13,  // 84: tetral.agent_controller.v1.RuntimeToolDeclaration.leading_reasoning:type_name -> tetral.agent_controller.v1.RuntimeContextReasoning
-	102, // 85: tetral.agent_controller.v1.WriteEventResponse.committed:type_name -> tetral.agent_controller.v1.WriteEventCommitted
-	103, // 86: tetral.agent_controller.v1.WriteEventResponse.duplicate:type_name -> tetral.agent_controller.v1.WriteEventDuplicate
-	104, // 87: tetral.agent_controller.v1.WriteEventResponse.stale:type_name -> tetral.agent_controller.v1.WriteEventStale
-	25,  // 88: tetral.agent_controller.v1.SettleToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	19,  // 89: tetral.agent_controller.v1.SettleToolResultRequest.settlement:type_name -> tetral.agent_controller.v1.RuntimeToolSettlement
-	107, // 90: tetral.agent_controller.v1.SettleToolResultResponse.committed:type_name -> tetral.agent_controller.v1.ToolResultCommitted
-	108, // 91: tetral.agent_controller.v1.SettleToolResultResponse.duplicate:type_name -> tetral.agent_controller.v1.ToolResultDuplicate
-	109, // 92: tetral.agent_controller.v1.SettleToolResultResponse.stale:type_name -> tetral.agent_controller.v1.ToolResultStale
-	25,  // 93: tetral.agent_controller.v1.WriteRequestEndRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	33,  // 94: tetral.agent_controller.v1.WriteRequestEndRequest.usage:type_name -> tetral.agent_controller.v1.RequestUsage
-	111, // 95: tetral.agent_controller.v1.WriteRequestEndRequest.turn_error:type_name -> tetral.agent_controller.v1.TurnError
-	120, // 96: tetral.agent_controller.v1.WriteRequestEndRequest.reschedule:type_name -> tetral.agent_controller.v1.RequestEndReschedule
-	9,   // 97: tetral.agent_controller.v1.WriteRequestEndRequest.trailing_context_delta:type_name -> tetral.agent_controller.v1.RuntimeContextDelta
-	23,  // 98: tetral.agent_controller.v1.WriteRequestEndRequest.prefix_consumption:type_name -> tetral.agent_controller.v1.PrefixConsumptionDraft
-	112, // 99: tetral.agent_controller.v1.WriteRequestEndRequest.interrupt_settlement:type_name -> tetral.agent_controller.v1.RequestEndInterruptSettlement
-	9,   // 100: tetral.agent_controller.v1.WriteRequestEndRequest.compaction_context:type_name -> tetral.agent_controller.v1.RuntimeContextDelta
-	50,  // 101: tetral.agent_controller.v1.RequestEndInterruptSettlement.interrupt_ref:type_name -> tetral.agent_controller.v1.InterruptRef
-	114, // 102: tetral.agent_controller.v1.WriteRequestEndResponse.committed:type_name -> tetral.agent_controller.v1.WriteRequestEndCommitted
-	115, // 103: tetral.agent_controller.v1.WriteRequestEndResponse.duplicate:type_name -> tetral.agent_controller.v1.WriteRequestEndDuplicate
-	116, // 104: tetral.agent_controller.v1.WriteRequestEndResponse.stale:type_name -> tetral.agent_controller.v1.WriteRequestEndStale
-	117, // 105: tetral.agent_controller.v1.WriteRequestEndCommitted.ordinary:type_name -> tetral.agent_controller.v1.RequestEndOrdinary
-	118, // 106: tetral.agent_controller.v1.WriteRequestEndCommitted.rescheduled:type_name -> tetral.agent_controller.v1.RequestEndRescheduled
-	119, // 107: tetral.agent_controller.v1.WriteRequestEndCommitted.compacted:type_name -> tetral.agent_controller.v1.RequestEndCompacted
-	55,  // 108: tetral.agent_controller.v1.WriteRequestEndCommitted.interrupt_tool_results:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolResult
-	117, // 109: tetral.agent_controller.v1.WriteRequestEndDuplicate.ordinary:type_name -> tetral.agent_controller.v1.RequestEndOrdinary
-	118, // 110: tetral.agent_controller.v1.WriteRequestEndDuplicate.rescheduled:type_name -> tetral.agent_controller.v1.RequestEndRescheduled
-	119, // 111: tetral.agent_controller.v1.WriteRequestEndDuplicate.compacted:type_name -> tetral.agent_controller.v1.RequestEndCompacted
-	55,  // 112: tetral.agent_controller.v1.WriteRequestEndDuplicate.interrupt_tool_results:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolResult
-	25,  // 113: tetral.agent_controller.v1.FinishIdleRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	32,  // 114: tetral.agent_controller.v1.FinishIdleRequest.stop_reason:type_name -> tetral.agent_controller.v1.IdleStopReason
-	123, // 115: tetral.agent_controller.v1.FinishIdleResponse.committed:type_name -> tetral.agent_controller.v1.FinishIdleCommitted
-	124, // 116: tetral.agent_controller.v1.FinishIdleResponse.duplicate:type_name -> tetral.agent_controller.v1.FinishIdleDuplicate
-	125, // 117: tetral.agent_controller.v1.FinishIdleResponse.stale:type_name -> tetral.agent_controller.v1.FinishIdleStale
-	25,  // 118: tetral.agent_controller.v1.CreateSubagentThreadRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	128, // 119: tetral.agent_controller.v1.CreateSubagentThreadResponse.committed:type_name -> tetral.agent_controller.v1.CreateSubagentThreadCommitted
-	129, // 120: tetral.agent_controller.v1.CreateSubagentThreadResponse.duplicate:type_name -> tetral.agent_controller.v1.CreateSubagentThreadDuplicate
-	25,  // 121: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	132, // 122: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse.committed:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkCommitted
-	133, // 123: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse.duplicate:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkDuplicate
-	134, // 124: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse.stale:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkStale
-	25,  // 125: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	137, // 126: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse.committed:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarCommitted
-	138, // 127: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse.duplicate:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarDuplicate
-	139, // 128: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse.stale:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarStale
-	25,  // 129: tetral.agent_controller.v1.AdmitApprovalReviewInputRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	142, // 130: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse.committed:type_name -> tetral.agent_controller.v1.AdmitApprovalReviewInputCommitted
-	143, // 131: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse.duplicate:type_name -> tetral.agent_controller.v1.AdmitApprovalReviewInputDuplicate
-	144, // 132: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse.stale:type_name -> tetral.agent_controller.v1.AdmitApprovalReviewInputStale
-	25,  // 133: tetral.agent_controller.v1.ResolveChildThreadRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	147, // 134: tetral.agent_controller.v1.ResolveChildThreadResponse.resolved:type_name -> tetral.agent_controller.v1.ResolveChildThreadResolved
-	151, // 135: tetral.agent_controller.v1.ResolveChildThreadResolved.child:type_name -> tetral.agent_controller.v1.ChildThreadFact
-	25,  // 136: tetral.agent_controller.v1.ListChildThreadsRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	150, // 137: tetral.agent_controller.v1.ListChildThreadsResponse.completed:type_name -> tetral.agent_controller.v1.ListChildThreadsCompleted
-	151, // 138: tetral.agent_controller.v1.ListChildThreadsCompleted.children:type_name -> tetral.agent_controller.v1.ChildThreadFact
-	25,  // 139: tetral.agent_controller.v1.DeliverInterAgentMailRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	154, // 140: tetral.agent_controller.v1.DeliverInterAgentMailResponse.committed:type_name -> tetral.agent_controller.v1.DeliverInterAgentMailCommitted
-	155, // 141: tetral.agent_controller.v1.DeliverInterAgentMailResponse.duplicate:type_name -> tetral.agent_controller.v1.DeliverInterAgentMailDuplicate
-	25,  // 142: tetral.agent_controller.v1.ReadAgentMailRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	158, // 143: tetral.agent_controller.v1.ReadAgentMailResponse.found:type_name -> tetral.agent_controller.v1.ReadAgentMailFound
-	159, // 144: tetral.agent_controller.v1.ReadAgentMailResponse.empty:type_name -> tetral.agent_controller.v1.ReadAgentMailEmpty
+	14,  // 84: tetral.agent_controller.v1.RuntimeToolDeclaration.leading_reasoning:type_name -> tetral.agent_controller.v1.RuntimeContextReasoning
+	103, // 85: tetral.agent_controller.v1.WriteEventResponse.committed:type_name -> tetral.agent_controller.v1.WriteEventCommitted
+	104, // 86: tetral.agent_controller.v1.WriteEventResponse.duplicate:type_name -> tetral.agent_controller.v1.WriteEventDuplicate
+	105, // 87: tetral.agent_controller.v1.WriteEventResponse.stale:type_name -> tetral.agent_controller.v1.WriteEventStale
+	26,  // 88: tetral.agent_controller.v1.SettleToolResultRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	20,  // 89: tetral.agent_controller.v1.SettleToolResultRequest.settlement:type_name -> tetral.agent_controller.v1.RuntimeToolSettlement
+	108, // 90: tetral.agent_controller.v1.SettleToolResultResponse.committed:type_name -> tetral.agent_controller.v1.ToolResultCommitted
+	109, // 91: tetral.agent_controller.v1.SettleToolResultResponse.duplicate:type_name -> tetral.agent_controller.v1.ToolResultDuplicate
+	110, // 92: tetral.agent_controller.v1.SettleToolResultResponse.stale:type_name -> tetral.agent_controller.v1.ToolResultStale
+	26,  // 93: tetral.agent_controller.v1.WriteRequestEndRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	34,  // 94: tetral.agent_controller.v1.WriteRequestEndRequest.usage:type_name -> tetral.agent_controller.v1.RequestUsage
+	112, // 95: tetral.agent_controller.v1.WriteRequestEndRequest.turn_error:type_name -> tetral.agent_controller.v1.TurnError
+	121, // 96: tetral.agent_controller.v1.WriteRequestEndRequest.reschedule:type_name -> tetral.agent_controller.v1.RequestEndReschedule
+	10,  // 97: tetral.agent_controller.v1.WriteRequestEndRequest.trailing_context_delta:type_name -> tetral.agent_controller.v1.RuntimeContextDelta
+	24,  // 98: tetral.agent_controller.v1.WriteRequestEndRequest.prefix_consumption:type_name -> tetral.agent_controller.v1.PrefixConsumptionDraft
+	113, // 99: tetral.agent_controller.v1.WriteRequestEndRequest.interrupt_settlement:type_name -> tetral.agent_controller.v1.RequestEndInterruptSettlement
+	10,  // 100: tetral.agent_controller.v1.WriteRequestEndRequest.compaction_context:type_name -> tetral.agent_controller.v1.RuntimeContextDelta
+	51,  // 101: tetral.agent_controller.v1.RequestEndInterruptSettlement.interrupt_ref:type_name -> tetral.agent_controller.v1.InterruptRef
+	115, // 102: tetral.agent_controller.v1.WriteRequestEndResponse.committed:type_name -> tetral.agent_controller.v1.WriteRequestEndCommitted
+	116, // 103: tetral.agent_controller.v1.WriteRequestEndResponse.duplicate:type_name -> tetral.agent_controller.v1.WriteRequestEndDuplicate
+	117, // 104: tetral.agent_controller.v1.WriteRequestEndResponse.stale:type_name -> tetral.agent_controller.v1.WriteRequestEndStale
+	118, // 105: tetral.agent_controller.v1.WriteRequestEndCommitted.ordinary:type_name -> tetral.agent_controller.v1.RequestEndOrdinary
+	119, // 106: tetral.agent_controller.v1.WriteRequestEndCommitted.rescheduled:type_name -> tetral.agent_controller.v1.RequestEndRescheduled
+	120, // 107: tetral.agent_controller.v1.WriteRequestEndCommitted.compacted:type_name -> tetral.agent_controller.v1.RequestEndCompacted
+	56,  // 108: tetral.agent_controller.v1.WriteRequestEndCommitted.interrupt_tool_results:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolResult
+	118, // 109: tetral.agent_controller.v1.WriteRequestEndDuplicate.ordinary:type_name -> tetral.agent_controller.v1.RequestEndOrdinary
+	119, // 110: tetral.agent_controller.v1.WriteRequestEndDuplicate.rescheduled:type_name -> tetral.agent_controller.v1.RequestEndRescheduled
+	120, // 111: tetral.agent_controller.v1.WriteRequestEndDuplicate.compacted:type_name -> tetral.agent_controller.v1.RequestEndCompacted
+	56,  // 112: tetral.agent_controller.v1.WriteRequestEndDuplicate.interrupt_tool_results:type_name -> tetral.agent_controller.v1.RuntimeInterruptToolResult
+	26,  // 113: tetral.agent_controller.v1.FinishIdleRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	33,  // 114: tetral.agent_controller.v1.FinishIdleRequest.stop_reason:type_name -> tetral.agent_controller.v1.IdleStopReason
+	124, // 115: tetral.agent_controller.v1.FinishIdleResponse.committed:type_name -> tetral.agent_controller.v1.FinishIdleCommitted
+	125, // 116: tetral.agent_controller.v1.FinishIdleResponse.duplicate:type_name -> tetral.agent_controller.v1.FinishIdleDuplicate
+	126, // 117: tetral.agent_controller.v1.FinishIdleResponse.stale:type_name -> tetral.agent_controller.v1.FinishIdleStale
+	26,  // 118: tetral.agent_controller.v1.CreateSubagentThreadRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	129, // 119: tetral.agent_controller.v1.CreateSubagentThreadResponse.committed:type_name -> tetral.agent_controller.v1.CreateSubagentThreadCommitted
+	130, // 120: tetral.agent_controller.v1.CreateSubagentThreadResponse.duplicate:type_name -> tetral.agent_controller.v1.CreateSubagentThreadDuplicate
+	26,  // 121: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	133, // 122: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse.committed:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkCommitted
+	134, // 123: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse.duplicate:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkDuplicate
+	135, // 124: tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse.stale:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkStale
+	26,  // 125: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	138, // 126: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse.committed:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarCommitted
+	139, // 127: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse.duplicate:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarDuplicate
+	140, // 128: tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse.stale:type_name -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarStale
+	26,  // 129: tetral.agent_controller.v1.AdmitApprovalReviewInputRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	143, // 130: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse.committed:type_name -> tetral.agent_controller.v1.AdmitApprovalReviewInputCommitted
+	144, // 131: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse.duplicate:type_name -> tetral.agent_controller.v1.AdmitApprovalReviewInputDuplicate
+	145, // 132: tetral.agent_controller.v1.AdmitApprovalReviewInputResponse.stale:type_name -> tetral.agent_controller.v1.AdmitApprovalReviewInputStale
+	26,  // 133: tetral.agent_controller.v1.ResolveChildThreadRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	148, // 134: tetral.agent_controller.v1.ResolveChildThreadResponse.resolved:type_name -> tetral.agent_controller.v1.ResolveChildThreadResolved
+	152, // 135: tetral.agent_controller.v1.ResolveChildThreadResolved.child:type_name -> tetral.agent_controller.v1.ChildThreadFact
+	26,  // 136: tetral.agent_controller.v1.ListChildThreadsRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	151, // 137: tetral.agent_controller.v1.ListChildThreadsResponse.completed:type_name -> tetral.agent_controller.v1.ListChildThreadsCompleted
+	152, // 138: tetral.agent_controller.v1.ListChildThreadsCompleted.children:type_name -> tetral.agent_controller.v1.ChildThreadFact
+	26,  // 139: tetral.agent_controller.v1.DeliverInterAgentMailRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	155, // 140: tetral.agent_controller.v1.DeliverInterAgentMailResponse.committed:type_name -> tetral.agent_controller.v1.DeliverInterAgentMailCommitted
+	156, // 141: tetral.agent_controller.v1.DeliverInterAgentMailResponse.duplicate:type_name -> tetral.agent_controller.v1.DeliverInterAgentMailDuplicate
+	26,  // 142: tetral.agent_controller.v1.ReadAgentMailRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	159, // 143: tetral.agent_controller.v1.ReadAgentMailResponse.found:type_name -> tetral.agent_controller.v1.ReadAgentMailFound
+	160, // 144: tetral.agent_controller.v1.ReadAgentMailResponse.empty:type_name -> tetral.agent_controller.v1.ReadAgentMailEmpty
 	2,   // 145: tetral.agent_controller.v1.ChildInterruptTarget.disposition:type_name -> tetral.agent_controller.v1.ChildInterruptDisposition
-	25,  // 146: tetral.agent_controller.v1.AdmitChildInterruptRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	26,  // 146: tetral.agent_controller.v1.AdmitChildInterruptRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
 	1,   // 147: tetral.agent_controller.v1.AdmitChildInterruptRequest.action:type_name -> tetral.agent_controller.v1.ChildControlAction
-	163, // 148: tetral.agent_controller.v1.AdmitChildInterruptResponse.committed:type_name -> tetral.agent_controller.v1.AdmitChildInterruptCommitted
-	164, // 149: tetral.agent_controller.v1.AdmitChildInterruptResponse.duplicate:type_name -> tetral.agent_controller.v1.AdmitChildInterruptDuplicate
-	25,  // 150: tetral.agent_controller.v1.AwaitChildInterruptRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	164, // 148: tetral.agent_controller.v1.AdmitChildInterruptResponse.committed:type_name -> tetral.agent_controller.v1.AdmitChildInterruptCommitted
+	165, // 149: tetral.agent_controller.v1.AdmitChildInterruptResponse.duplicate:type_name -> tetral.agent_controller.v1.AdmitChildInterruptDuplicate
+	26,  // 150: tetral.agent_controller.v1.AwaitChildInterruptRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
 	3,   // 151: tetral.agent_controller.v1.ChildInterruptTargetOutcome.outcome:type_name -> tetral.agent_controller.v1.ChildInterruptOutcome
-	168, // 152: tetral.agent_controller.v1.AwaitChildInterruptResponse.completed:type_name -> tetral.agent_controller.v1.AwaitChildInterruptCompleted
-	166, // 153: tetral.agent_controller.v1.AwaitChildInterruptCompleted.targets:type_name -> tetral.agent_controller.v1.ChildInterruptTargetOutcome
-	25,  // 154: tetral.agent_controller.v1.CloseChildControlRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	171, // 155: tetral.agent_controller.v1.CloseChildControlResponse.committed:type_name -> tetral.agent_controller.v1.CloseChildControlCommitted
-	172, // 156: tetral.agent_controller.v1.CloseChildControlResponse.duplicate:type_name -> tetral.agent_controller.v1.CloseChildControlDuplicate
-	173, // 157: tetral.agent_controller.v1.CloseChildControlResponse.stale:type_name -> tetral.agent_controller.v1.CloseChildControlStale
-	179, // 158: tetral.agent_controller.v1.CloseChildControlCommitted.children:type_name -> tetral.agent_controller.v1.ChildLifecycleResult
-	179, // 159: tetral.agent_controller.v1.CloseChildControlDuplicate.children:type_name -> tetral.agent_controller.v1.ChildLifecycleResult
-	25,  // 160: tetral.agent_controller.v1.CloseApprovalReviewerRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	169, // 152: tetral.agent_controller.v1.AwaitChildInterruptResponse.completed:type_name -> tetral.agent_controller.v1.AwaitChildInterruptCompleted
+	167, // 153: tetral.agent_controller.v1.AwaitChildInterruptCompleted.targets:type_name -> tetral.agent_controller.v1.ChildInterruptTargetOutcome
+	26,  // 154: tetral.agent_controller.v1.CloseChildControlRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	172, // 155: tetral.agent_controller.v1.CloseChildControlResponse.committed:type_name -> tetral.agent_controller.v1.CloseChildControlCommitted
+	173, // 156: tetral.agent_controller.v1.CloseChildControlResponse.duplicate:type_name -> tetral.agent_controller.v1.CloseChildControlDuplicate
+	174, // 157: tetral.agent_controller.v1.CloseChildControlResponse.stale:type_name -> tetral.agent_controller.v1.CloseChildControlStale
+	180, // 158: tetral.agent_controller.v1.CloseChildControlCommitted.children:type_name -> tetral.agent_controller.v1.ChildLifecycleResult
+	180, // 159: tetral.agent_controller.v1.CloseChildControlDuplicate.children:type_name -> tetral.agent_controller.v1.ChildLifecycleResult
+	26,  // 160: tetral.agent_controller.v1.CloseApprovalReviewerRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
 	6,   // 161: tetral.agent_controller.v1.CloseApprovalReviewerRequest.settlement_kind:type_name -> tetral.agent_controller.v1.ApprovalReviewerCloseSettlementKind
-	176, // 162: tetral.agent_controller.v1.CloseApprovalReviewerResponse.committed:type_name -> tetral.agent_controller.v1.CloseApprovalReviewerCommitted
-	177, // 163: tetral.agent_controller.v1.CloseApprovalReviewerResponse.duplicate:type_name -> tetral.agent_controller.v1.CloseApprovalReviewerDuplicate
-	178, // 164: tetral.agent_controller.v1.CloseApprovalReviewerResponse.stale:type_name -> tetral.agent_controller.v1.CloseApprovalReviewerStale
+	177, // 162: tetral.agent_controller.v1.CloseApprovalReviewerResponse.committed:type_name -> tetral.agent_controller.v1.CloseApprovalReviewerCommitted
+	178, // 163: tetral.agent_controller.v1.CloseApprovalReviewerResponse.duplicate:type_name -> tetral.agent_controller.v1.CloseApprovalReviewerDuplicate
+	179, // 164: tetral.agent_controller.v1.CloseApprovalReviewerResponse.stale:type_name -> tetral.agent_controller.v1.CloseApprovalReviewerStale
 	0,   // 165: tetral.agent_controller.v1.ChildLifecycleResult.disposition:type_name -> tetral.agent_controller.v1.ChildLifecycleDisposition
-	25,  // 166: tetral.agent_controller.v1.MarkChildThreadActiveRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	182, // 167: tetral.agent_controller.v1.MarkChildThreadActiveResponse.committed:type_name -> tetral.agent_controller.v1.MarkChildThreadActiveCommitted
-	183, // 168: tetral.agent_controller.v1.MarkChildThreadActiveResponse.duplicate:type_name -> tetral.agent_controller.v1.MarkChildThreadActiveDuplicate
-	184, // 169: tetral.agent_controller.v1.MarkChildThreadActiveResponse.stale:type_name -> tetral.agent_controller.v1.MarkChildThreadActiveStale
+	26,  // 166: tetral.agent_controller.v1.MarkChildThreadActiveRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	183, // 167: tetral.agent_controller.v1.MarkChildThreadActiveResponse.committed:type_name -> tetral.agent_controller.v1.MarkChildThreadActiveCommitted
+	184, // 168: tetral.agent_controller.v1.MarkChildThreadActiveResponse.duplicate:type_name -> tetral.agent_controller.v1.MarkChildThreadActiveDuplicate
+	185, // 169: tetral.agent_controller.v1.MarkChildThreadActiveResponse.stale:type_name -> tetral.agent_controller.v1.MarkChildThreadActiveStale
 	0,   // 170: tetral.agent_controller.v1.MarkChildThreadActiveCommitted.disposition:type_name -> tetral.agent_controller.v1.ChildLifecycleDisposition
 	0,   // 171: tetral.agent_controller.v1.MarkChildThreadActiveDuplicate.disposition:type_name -> tetral.agent_controller.v1.ChildLifecycleDisposition
-	25,  // 172: tetral.agent_controller.v1.AdmitToolCallRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	185, // 173: tetral.agent_controller.v1.AdmitToolCallRequest.limits:type_name -> tetral.agent_controller.v1.ToolVisibleLimits
-	188, // 174: tetral.agent_controller.v1.AdmitToolCallResponse.admitted:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
-	188, // 175: tetral.agent_controller.v1.AdmitToolCallResponse.duplicate:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
-	189, // 176: tetral.agent_controller.v1.AdmitToolCallResponse.too_large:type_name -> tetral.agent_controller.v1.ToolCallTooLarge
-	190, // 177: tetral.agent_controller.v1.AdmitToolCallResponse.computer_not_attached:type_name -> tetral.agent_controller.v1.ToolCallComputerNotAttached
-	191, // 178: tetral.agent_controller.v1.AdmitToolCallResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
-	25,  // 179: tetral.agent_controller.v1.AdmitToolControlRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	185, // 180: tetral.agent_controller.v1.AdmitToolControlRequest.limits:type_name -> tetral.agent_controller.v1.ToolVisibleLimits
-	188, // 181: tetral.agent_controller.v1.AdmitToolControlResponse.admitted:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
-	188, // 182: tetral.agent_controller.v1.AdmitToolControlResponse.duplicate:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
-	189, // 183: tetral.agent_controller.v1.AdmitToolControlResponse.too_large:type_name -> tetral.agent_controller.v1.ToolCallTooLarge
-	191, // 184: tetral.agent_controller.v1.AdmitToolControlResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
-	25,  // 185: tetral.agent_controller.v1.CancelToolCallRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	196, // 186: tetral.agent_controller.v1.CancelToolCallResponse.cancelled:type_name -> tetral.agent_controller.v1.ToolCallCancelled
-	191, // 187: tetral.agent_controller.v1.CancelToolCallResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
-	25,  // 188: tetral.agent_controller.v1.AwaitToolCallRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	199, // 189: tetral.agent_controller.v1.AwaitToolCallResponse.settled:type_name -> tetral.agent_controller.v1.ToolCallSettled
-	191, // 190: tetral.agent_controller.v1.AwaitToolCallResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
+	26,  // 172: tetral.agent_controller.v1.AdmitToolCallRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	186, // 173: tetral.agent_controller.v1.AdmitToolCallRequest.limits:type_name -> tetral.agent_controller.v1.ToolVisibleLimits
+	189, // 174: tetral.agent_controller.v1.AdmitToolCallResponse.admitted:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
+	189, // 175: tetral.agent_controller.v1.AdmitToolCallResponse.duplicate:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
+	190, // 176: tetral.agent_controller.v1.AdmitToolCallResponse.too_large:type_name -> tetral.agent_controller.v1.ToolCallTooLarge
+	191, // 177: tetral.agent_controller.v1.AdmitToolCallResponse.computer_not_attached:type_name -> tetral.agent_controller.v1.ToolCallComputerNotAttached
+	192, // 178: tetral.agent_controller.v1.AdmitToolCallResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
+	26,  // 179: tetral.agent_controller.v1.AdmitToolControlRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	186, // 180: tetral.agent_controller.v1.AdmitToolControlRequest.limits:type_name -> tetral.agent_controller.v1.ToolVisibleLimits
+	189, // 181: tetral.agent_controller.v1.AdmitToolControlResponse.admitted:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
+	189, // 182: tetral.agent_controller.v1.AdmitToolControlResponse.duplicate:type_name -> tetral.agent_controller.v1.ToolCallAdmitted
+	190, // 183: tetral.agent_controller.v1.AdmitToolControlResponse.too_large:type_name -> tetral.agent_controller.v1.ToolCallTooLarge
+	192, // 184: tetral.agent_controller.v1.AdmitToolControlResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
+	26,  // 185: tetral.agent_controller.v1.CancelToolCallRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	197, // 186: tetral.agent_controller.v1.CancelToolCallResponse.cancelled:type_name -> tetral.agent_controller.v1.ToolCallCancelled
+	192, // 187: tetral.agent_controller.v1.CancelToolCallResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
+	26,  // 188: tetral.agent_controller.v1.AwaitToolCallRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	200, // 189: tetral.agent_controller.v1.AwaitToolCallResponse.settled:type_name -> tetral.agent_controller.v1.ToolCallSettled
+	192, // 190: tetral.agent_controller.v1.AwaitToolCallResponse.stale:type_name -> tetral.agent_controller.v1.ToolCallStale
 	7,   // 191: tetral.agent_controller.v1.ReportRuntimeProcessRequest.phase:type_name -> tetral.agent_controller.v1.RuntimeProcessPhase
 	7,   // 192: tetral.agent_controller.v1.ReportRuntimeProcessResponse.phase:type_name -> tetral.agent_controller.v1.RuntimeProcessPhase
-	24,  // 193: tetral.agent_controller.v1.ReleaseRuntimeBindingResponse.released_binding:type_name -> tetral.agent_controller.v1.RuntimeBindingRef
-	206, // 194: tetral.agent_controller.v1.ReleaseRuntimeBindingResponse.threads:type_name -> tetral.agent_controller.v1.RuntimeHandoffThread
+	25,  // 193: tetral.agent_controller.v1.ReleaseRuntimeBindingResponse.released_binding:type_name -> tetral.agent_controller.v1.RuntimeBindingRef
+	207, // 194: tetral.agent_controller.v1.ReleaseRuntimeBindingResponse.threads:type_name -> tetral.agent_controller.v1.RuntimeHandoffThread
 	8,   // 195: tetral.agent_controller.v1.RuntimeHandoffThread.disposition:type_name -> tetral.agent_controller.v1.RuntimeHandoffDisposition
-	25,  // 196: tetral.agent_controller.v1.StoreThreadPromptRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	209, // 197: tetral.agent_controller.v1.StoreThreadPromptResponse.stored:type_name -> tetral.agent_controller.v1.StoreThreadPromptStored
-	210, // 198: tetral.agent_controller.v1.StoreThreadPromptResponse.exists:type_name -> tetral.agent_controller.v1.StoreThreadPromptExists
-	211, // 199: tetral.agent_controller.v1.StoreThreadPromptResponse.conflict:type_name -> tetral.agent_controller.v1.StoreThreadPromptConflict
-	212, // 200: tetral.agent_controller.v1.StoreThreadPromptResponse.stale:type_name -> tetral.agent_controller.v1.StoreThreadPromptStale
-	25,  // 201: tetral.agent_controller.v1.AppendRuntimeNotificationRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	215, // 202: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.committed:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationCommitted
-	216, // 203: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.duplicate:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationDuplicate
-	217, // 204: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.conflict:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationConflict
-	218, // 205: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.stale:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationStale
-	25,  // 206: tetral.agent_controller.v1.HandBackThreadInputsRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
-	221, // 207: tetral.agent_controller.v1.HandBackThreadInputsResponse.handed_back:type_name -> tetral.agent_controller.v1.HandBackThreadInputsHandedBack
-	222, // 208: tetral.agent_controller.v1.HandBackThreadInputsResponse.stale:type_name -> tetral.agent_controller.v1.HandBackThreadInputsStale
-	200, // 209: tetral.agent_controller.v1.AgentControllerService.RegisterRuntimeProcess:input_type -> tetral.agent_controller.v1.RegisterRuntimeProcessRequest
-	202, // 210: tetral.agent_controller.v1.AgentControllerService.ReportRuntimeProcess:input_type -> tetral.agent_controller.v1.ReportRuntimeProcessRequest
-	204, // 211: tetral.agent_controller.v1.AgentControllerService.ReleaseRuntimeBinding:input_type -> tetral.agent_controller.v1.ReleaseRuntimeBindingRequest
-	26,  // 212: tetral.agent_controller.v1.AgentControllerService.LoadContext:input_type -> tetral.agent_controller.v1.LoadContextRequest
-	40,  // 213: tetral.agent_controller.v1.AgentControllerService.ReadInputContent:input_type -> tetral.agent_controller.v1.ReadInputContentRequest
-	47,  // 214: tetral.agent_controller.v1.AgentControllerService.RefreshRuntimeBindingToken:input_type -> tetral.agent_controller.v1.RefreshRuntimeBindingTokenRequest
-	49,  // 215: tetral.agent_controller.v1.AgentControllerService.CommitInputs:input_type -> tetral.agent_controller.v1.CommitInputsRequest
-	60,  // 216: tetral.agent_controller.v1.AgentControllerService.CommitTaskNotificationResult:input_type -> tetral.agent_controller.v1.CommitTaskNotificationResultRequest
-	99,  // 217: tetral.agent_controller.v1.AgentControllerService.WriteEvent:input_type -> tetral.agent_controller.v1.WriteEventRequest
-	105, // 218: tetral.agent_controller.v1.AgentControllerService.SettleToolResult:input_type -> tetral.agent_controller.v1.SettleToolResultRequest
-	110, // 219: tetral.agent_controller.v1.AgentControllerService.WriteRequestEnd:input_type -> tetral.agent_controller.v1.WriteRequestEndRequest
-	121, // 220: tetral.agent_controller.v1.AgentControllerService.FinishIdle:input_type -> tetral.agent_controller.v1.FinishIdleRequest
-	126, // 221: tetral.agent_controller.v1.AgentControllerService.CreateSubagentThread:input_type -> tetral.agent_controller.v1.CreateSubagentThreadRequest
-	130, // 222: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerTrunk:input_type -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkRequest
-	135, // 223: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerSidecar:input_type -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarRequest
-	140, // 224: tetral.agent_controller.v1.AgentControllerService.AdmitApprovalReviewInput:input_type -> tetral.agent_controller.v1.AdmitApprovalReviewInputRequest
-	145, // 225: tetral.agent_controller.v1.AgentControllerService.ResolveChildThread:input_type -> tetral.agent_controller.v1.ResolveChildThreadRequest
-	148, // 226: tetral.agent_controller.v1.AgentControllerService.ListChildThreads:input_type -> tetral.agent_controller.v1.ListChildThreadsRequest
-	152, // 227: tetral.agent_controller.v1.AgentControllerService.DeliverInterAgentMail:input_type -> tetral.agent_controller.v1.DeliverInterAgentMailRequest
-	156, // 228: tetral.agent_controller.v1.AgentControllerService.ReadAgentMail:input_type -> tetral.agent_controller.v1.ReadAgentMailRequest
-	161, // 229: tetral.agent_controller.v1.AgentControllerService.AdmitChildInterrupt:input_type -> tetral.agent_controller.v1.AdmitChildInterruptRequest
-	165, // 230: tetral.agent_controller.v1.AgentControllerService.AwaitChildInterrupt:input_type -> tetral.agent_controller.v1.AwaitChildInterruptRequest
-	169, // 231: tetral.agent_controller.v1.AgentControllerService.CloseChildControl:input_type -> tetral.agent_controller.v1.CloseChildControlRequest
-	174, // 232: tetral.agent_controller.v1.AgentControllerService.CloseApprovalReviewer:input_type -> tetral.agent_controller.v1.CloseApprovalReviewerRequest
-	180, // 233: tetral.agent_controller.v1.AgentControllerService.MarkChildThreadActive:input_type -> tetral.agent_controller.v1.MarkChildThreadActiveRequest
-	186, // 234: tetral.agent_controller.v1.AgentControllerService.AdmitToolCall:input_type -> tetral.agent_controller.v1.AdmitToolCallRequest
-	192, // 235: tetral.agent_controller.v1.AgentControllerService.AdmitToolControl:input_type -> tetral.agent_controller.v1.AdmitToolControlRequest
-	194, // 236: tetral.agent_controller.v1.AgentControllerService.CancelToolCall:input_type -> tetral.agent_controller.v1.CancelToolCallRequest
-	197, // 237: tetral.agent_controller.v1.AgentControllerService.AwaitToolCall:input_type -> tetral.agent_controller.v1.AwaitToolCallRequest
-	91,  // 238: tetral.agent_controller.v1.AgentControllerService.ResolveTransientAttachment:input_type -> tetral.agent_controller.v1.ResolveTransientAttachmentRequest
-	95,  // 239: tetral.agent_controller.v1.AgentControllerService.ResolveAttachment:input_type -> tetral.agent_controller.v1.ResolveAttachmentRequest
-	67,  // 240: tetral.agent_controller.v1.AgentControllerService.ClaimMcpToolResult:input_type -> tetral.agent_controller.v1.ClaimMcpToolResultRequest
-	73,  // 241: tetral.agent_controller.v1.AgentControllerService.CommitMcpToolResult:input_type -> tetral.agent_controller.v1.CommitMcpToolResultRequest
-	79,  // 242: tetral.agent_controller.v1.AgentControllerService.RelinquishMcpToolResult:input_type -> tetral.agent_controller.v1.RelinquishMcpToolResultRequest
-	84,  // 243: tetral.agent_controller.v1.AgentControllerService.CommitRuntimeTermination:input_type -> tetral.agent_controller.v1.CommitRuntimeTerminationRequest
-	207, // 244: tetral.agent_controller.v1.AgentControllerService.StoreThreadPrompt:input_type -> tetral.agent_controller.v1.StoreThreadPromptRequest
-	213, // 245: tetral.agent_controller.v1.AgentControllerService.AppendRuntimeNotification:input_type -> tetral.agent_controller.v1.AppendRuntimeNotificationRequest
-	219, // 246: tetral.agent_controller.v1.AgentControllerService.HandBackThreadInputs:input_type -> tetral.agent_controller.v1.HandBackThreadInputsRequest
-	201, // 247: tetral.agent_controller.v1.AgentControllerService.RegisterRuntimeProcess:output_type -> tetral.agent_controller.v1.RegisterRuntimeProcessResponse
-	203, // 248: tetral.agent_controller.v1.AgentControllerService.ReportRuntimeProcess:output_type -> tetral.agent_controller.v1.ReportRuntimeProcessResponse
-	205, // 249: tetral.agent_controller.v1.AgentControllerService.ReleaseRuntimeBinding:output_type -> tetral.agent_controller.v1.ReleaseRuntimeBindingResponse
-	28,  // 250: tetral.agent_controller.v1.AgentControllerService.LoadContext:output_type -> tetral.agent_controller.v1.LoadContextResponse
-	41,  // 251: tetral.agent_controller.v1.AgentControllerService.ReadInputContent:output_type -> tetral.agent_controller.v1.ReadInputContentResponse
-	48,  // 252: tetral.agent_controller.v1.AgentControllerService.RefreshRuntimeBindingToken:output_type -> tetral.agent_controller.v1.RefreshRuntimeBindingTokenResponse
-	51,  // 253: tetral.agent_controller.v1.AgentControllerService.CommitInputs:output_type -> tetral.agent_controller.v1.CommitInputsResponse
-	61,  // 254: tetral.agent_controller.v1.AgentControllerService.CommitTaskNotificationResult:output_type -> tetral.agent_controller.v1.CommitTaskNotificationResultResponse
-	101, // 255: tetral.agent_controller.v1.AgentControllerService.WriteEvent:output_type -> tetral.agent_controller.v1.WriteEventResponse
-	106, // 256: tetral.agent_controller.v1.AgentControllerService.SettleToolResult:output_type -> tetral.agent_controller.v1.SettleToolResultResponse
-	113, // 257: tetral.agent_controller.v1.AgentControllerService.WriteRequestEnd:output_type -> tetral.agent_controller.v1.WriteRequestEndResponse
-	122, // 258: tetral.agent_controller.v1.AgentControllerService.FinishIdle:output_type -> tetral.agent_controller.v1.FinishIdleResponse
-	127, // 259: tetral.agent_controller.v1.AgentControllerService.CreateSubagentThread:output_type -> tetral.agent_controller.v1.CreateSubagentThreadResponse
-	131, // 260: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerTrunk:output_type -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse
-	136, // 261: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerSidecar:output_type -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse
-	141, // 262: tetral.agent_controller.v1.AgentControllerService.AdmitApprovalReviewInput:output_type -> tetral.agent_controller.v1.AdmitApprovalReviewInputResponse
-	146, // 263: tetral.agent_controller.v1.AgentControllerService.ResolveChildThread:output_type -> tetral.agent_controller.v1.ResolveChildThreadResponse
-	149, // 264: tetral.agent_controller.v1.AgentControllerService.ListChildThreads:output_type -> tetral.agent_controller.v1.ListChildThreadsResponse
-	153, // 265: tetral.agent_controller.v1.AgentControllerService.DeliverInterAgentMail:output_type -> tetral.agent_controller.v1.DeliverInterAgentMailResponse
-	157, // 266: tetral.agent_controller.v1.AgentControllerService.ReadAgentMail:output_type -> tetral.agent_controller.v1.ReadAgentMailResponse
-	162, // 267: tetral.agent_controller.v1.AgentControllerService.AdmitChildInterrupt:output_type -> tetral.agent_controller.v1.AdmitChildInterruptResponse
-	167, // 268: tetral.agent_controller.v1.AgentControllerService.AwaitChildInterrupt:output_type -> tetral.agent_controller.v1.AwaitChildInterruptResponse
-	170, // 269: tetral.agent_controller.v1.AgentControllerService.CloseChildControl:output_type -> tetral.agent_controller.v1.CloseChildControlResponse
-	175, // 270: tetral.agent_controller.v1.AgentControllerService.CloseApprovalReviewer:output_type -> tetral.agent_controller.v1.CloseApprovalReviewerResponse
-	181, // 271: tetral.agent_controller.v1.AgentControllerService.MarkChildThreadActive:output_type -> tetral.agent_controller.v1.MarkChildThreadActiveResponse
-	187, // 272: tetral.agent_controller.v1.AgentControllerService.AdmitToolCall:output_type -> tetral.agent_controller.v1.AdmitToolCallResponse
-	193, // 273: tetral.agent_controller.v1.AgentControllerService.AdmitToolControl:output_type -> tetral.agent_controller.v1.AdmitToolControlResponse
-	195, // 274: tetral.agent_controller.v1.AgentControllerService.CancelToolCall:output_type -> tetral.agent_controller.v1.CancelToolCallResponse
-	198, // 275: tetral.agent_controller.v1.AgentControllerService.AwaitToolCall:output_type -> tetral.agent_controller.v1.AwaitToolCallResponse
-	94,  // 276: tetral.agent_controller.v1.AgentControllerService.ResolveTransientAttachment:output_type -> tetral.agent_controller.v1.ResolveTransientAttachmentResponse
-	98,  // 277: tetral.agent_controller.v1.AgentControllerService.ResolveAttachment:output_type -> tetral.agent_controller.v1.ResolveAttachmentResponse
-	68,  // 278: tetral.agent_controller.v1.AgentControllerService.ClaimMcpToolResult:output_type -> tetral.agent_controller.v1.ClaimMcpToolResultResponse
-	75,  // 279: tetral.agent_controller.v1.AgentControllerService.CommitMcpToolResult:output_type -> tetral.agent_controller.v1.CommitMcpToolResultResponse
-	80,  // 280: tetral.agent_controller.v1.AgentControllerService.RelinquishMcpToolResult:output_type -> tetral.agent_controller.v1.RelinquishMcpToolResultResponse
-	85,  // 281: tetral.agent_controller.v1.AgentControllerService.CommitRuntimeTermination:output_type -> tetral.agent_controller.v1.CommitRuntimeTerminationResponse
-	208, // 282: tetral.agent_controller.v1.AgentControllerService.StoreThreadPrompt:output_type -> tetral.agent_controller.v1.StoreThreadPromptResponse
-	214, // 283: tetral.agent_controller.v1.AgentControllerService.AppendRuntimeNotification:output_type -> tetral.agent_controller.v1.AppendRuntimeNotificationResponse
-	220, // 284: tetral.agent_controller.v1.AgentControllerService.HandBackThreadInputs:output_type -> tetral.agent_controller.v1.HandBackThreadInputsResponse
-	247, // [247:285] is the sub-list for method output_type
-	209, // [209:247] is the sub-list for method input_type
-	209, // [209:209] is the sub-list for extension type_name
-	209, // [209:209] is the sub-list for extension extendee
-	0,   // [0:209] is the sub-list for field type_name
+	26,  // 196: tetral.agent_controller.v1.StoreThreadPromptRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	210, // 197: tetral.agent_controller.v1.StoreThreadPromptResponse.stored:type_name -> tetral.agent_controller.v1.StoreThreadPromptStored
+	211, // 198: tetral.agent_controller.v1.StoreThreadPromptResponse.exists:type_name -> tetral.agent_controller.v1.StoreThreadPromptExists
+	212, // 199: tetral.agent_controller.v1.StoreThreadPromptResponse.conflict:type_name -> tetral.agent_controller.v1.StoreThreadPromptConflict
+	213, // 200: tetral.agent_controller.v1.StoreThreadPromptResponse.stale:type_name -> tetral.agent_controller.v1.StoreThreadPromptStale
+	26,  // 201: tetral.agent_controller.v1.AppendRuntimeNotificationRequest.scope:type_name -> tetral.agent_controller.v1.RuntimeScope
+	216, // 202: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.committed:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationCommitted
+	217, // 203: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.duplicate:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationDuplicate
+	218, // 204: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.conflict:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationConflict
+	219, // 205: tetral.agent_controller.v1.AppendRuntimeNotificationResponse.stale:type_name -> tetral.agent_controller.v1.AppendRuntimeNotificationStale
+	221, // 206: tetral.agent_controller.v1.CheckRuntimeBindingsRequest.bindings:type_name -> tetral.agent_controller.v1.RuntimeBindingCheck
+	223, // 207: tetral.agent_controller.v1.CheckRuntimeBindingsResponse.bindings:type_name -> tetral.agent_controller.v1.RuntimeBindingStanding
+	221, // 208: tetral.agent_controller.v1.RuntimeBindingStanding.binding:type_name -> tetral.agent_controller.v1.RuntimeBindingCheck
+	9,   // 209: tetral.agent_controller.v1.RuntimeBindingStanding.presence:type_name -> tetral.agent_controller.v1.RuntimeBindingPresence
+	201, // 210: tetral.agent_controller.v1.AgentControllerService.RegisterRuntimeProcess:input_type -> tetral.agent_controller.v1.RegisterRuntimeProcessRequest
+	203, // 211: tetral.agent_controller.v1.AgentControllerService.ReportRuntimeProcess:input_type -> tetral.agent_controller.v1.ReportRuntimeProcessRequest
+	205, // 212: tetral.agent_controller.v1.AgentControllerService.ReleaseRuntimeBinding:input_type -> tetral.agent_controller.v1.ReleaseRuntimeBindingRequest
+	27,  // 213: tetral.agent_controller.v1.AgentControllerService.LoadContext:input_type -> tetral.agent_controller.v1.LoadContextRequest
+	41,  // 214: tetral.agent_controller.v1.AgentControllerService.ReadInputContent:input_type -> tetral.agent_controller.v1.ReadInputContentRequest
+	48,  // 215: tetral.agent_controller.v1.AgentControllerService.RefreshRuntimeBindingToken:input_type -> tetral.agent_controller.v1.RefreshRuntimeBindingTokenRequest
+	50,  // 216: tetral.agent_controller.v1.AgentControllerService.CommitInputs:input_type -> tetral.agent_controller.v1.CommitInputsRequest
+	61,  // 217: tetral.agent_controller.v1.AgentControllerService.CommitTaskNotificationResult:input_type -> tetral.agent_controller.v1.CommitTaskNotificationResultRequest
+	100, // 218: tetral.agent_controller.v1.AgentControllerService.WriteEvent:input_type -> tetral.agent_controller.v1.WriteEventRequest
+	106, // 219: tetral.agent_controller.v1.AgentControllerService.SettleToolResult:input_type -> tetral.agent_controller.v1.SettleToolResultRequest
+	111, // 220: tetral.agent_controller.v1.AgentControllerService.WriteRequestEnd:input_type -> tetral.agent_controller.v1.WriteRequestEndRequest
+	122, // 221: tetral.agent_controller.v1.AgentControllerService.FinishIdle:input_type -> tetral.agent_controller.v1.FinishIdleRequest
+	127, // 222: tetral.agent_controller.v1.AgentControllerService.CreateSubagentThread:input_type -> tetral.agent_controller.v1.CreateSubagentThreadRequest
+	131, // 223: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerTrunk:input_type -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkRequest
+	136, // 224: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerSidecar:input_type -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarRequest
+	141, // 225: tetral.agent_controller.v1.AgentControllerService.AdmitApprovalReviewInput:input_type -> tetral.agent_controller.v1.AdmitApprovalReviewInputRequest
+	146, // 226: tetral.agent_controller.v1.AgentControllerService.ResolveChildThread:input_type -> tetral.agent_controller.v1.ResolveChildThreadRequest
+	149, // 227: tetral.agent_controller.v1.AgentControllerService.ListChildThreads:input_type -> tetral.agent_controller.v1.ListChildThreadsRequest
+	153, // 228: tetral.agent_controller.v1.AgentControllerService.DeliverInterAgentMail:input_type -> tetral.agent_controller.v1.DeliverInterAgentMailRequest
+	157, // 229: tetral.agent_controller.v1.AgentControllerService.ReadAgentMail:input_type -> tetral.agent_controller.v1.ReadAgentMailRequest
+	162, // 230: tetral.agent_controller.v1.AgentControllerService.AdmitChildInterrupt:input_type -> tetral.agent_controller.v1.AdmitChildInterruptRequest
+	166, // 231: tetral.agent_controller.v1.AgentControllerService.AwaitChildInterrupt:input_type -> tetral.agent_controller.v1.AwaitChildInterruptRequest
+	170, // 232: tetral.agent_controller.v1.AgentControllerService.CloseChildControl:input_type -> tetral.agent_controller.v1.CloseChildControlRequest
+	175, // 233: tetral.agent_controller.v1.AgentControllerService.CloseApprovalReviewer:input_type -> tetral.agent_controller.v1.CloseApprovalReviewerRequest
+	181, // 234: tetral.agent_controller.v1.AgentControllerService.MarkChildThreadActive:input_type -> tetral.agent_controller.v1.MarkChildThreadActiveRequest
+	187, // 235: tetral.agent_controller.v1.AgentControllerService.AdmitToolCall:input_type -> tetral.agent_controller.v1.AdmitToolCallRequest
+	193, // 236: tetral.agent_controller.v1.AgentControllerService.AdmitToolControl:input_type -> tetral.agent_controller.v1.AdmitToolControlRequest
+	195, // 237: tetral.agent_controller.v1.AgentControllerService.CancelToolCall:input_type -> tetral.agent_controller.v1.CancelToolCallRequest
+	198, // 238: tetral.agent_controller.v1.AgentControllerService.AwaitToolCall:input_type -> tetral.agent_controller.v1.AwaitToolCallRequest
+	92,  // 239: tetral.agent_controller.v1.AgentControllerService.ResolveTransientAttachment:input_type -> tetral.agent_controller.v1.ResolveTransientAttachmentRequest
+	96,  // 240: tetral.agent_controller.v1.AgentControllerService.ResolveAttachment:input_type -> tetral.agent_controller.v1.ResolveAttachmentRequest
+	68,  // 241: tetral.agent_controller.v1.AgentControllerService.ClaimMcpToolResult:input_type -> tetral.agent_controller.v1.ClaimMcpToolResultRequest
+	74,  // 242: tetral.agent_controller.v1.AgentControllerService.CommitMcpToolResult:input_type -> tetral.agent_controller.v1.CommitMcpToolResultRequest
+	80,  // 243: tetral.agent_controller.v1.AgentControllerService.RelinquishMcpToolResult:input_type -> tetral.agent_controller.v1.RelinquishMcpToolResultRequest
+	85,  // 244: tetral.agent_controller.v1.AgentControllerService.CommitRuntimeTermination:input_type -> tetral.agent_controller.v1.CommitRuntimeTerminationRequest
+	208, // 245: tetral.agent_controller.v1.AgentControllerService.StoreThreadPrompt:input_type -> tetral.agent_controller.v1.StoreThreadPromptRequest
+	214, // 246: tetral.agent_controller.v1.AgentControllerService.AppendRuntimeNotification:input_type -> tetral.agent_controller.v1.AppendRuntimeNotificationRequest
+	220, // 247: tetral.agent_controller.v1.AgentControllerService.CheckRuntimeBindings:input_type -> tetral.agent_controller.v1.CheckRuntimeBindingsRequest
+	202, // 248: tetral.agent_controller.v1.AgentControllerService.RegisterRuntimeProcess:output_type -> tetral.agent_controller.v1.RegisterRuntimeProcessResponse
+	204, // 249: tetral.agent_controller.v1.AgentControllerService.ReportRuntimeProcess:output_type -> tetral.agent_controller.v1.ReportRuntimeProcessResponse
+	206, // 250: tetral.agent_controller.v1.AgentControllerService.ReleaseRuntimeBinding:output_type -> tetral.agent_controller.v1.ReleaseRuntimeBindingResponse
+	29,  // 251: tetral.agent_controller.v1.AgentControllerService.LoadContext:output_type -> tetral.agent_controller.v1.LoadContextResponse
+	42,  // 252: tetral.agent_controller.v1.AgentControllerService.ReadInputContent:output_type -> tetral.agent_controller.v1.ReadInputContentResponse
+	49,  // 253: tetral.agent_controller.v1.AgentControllerService.RefreshRuntimeBindingToken:output_type -> tetral.agent_controller.v1.RefreshRuntimeBindingTokenResponse
+	52,  // 254: tetral.agent_controller.v1.AgentControllerService.CommitInputs:output_type -> tetral.agent_controller.v1.CommitInputsResponse
+	62,  // 255: tetral.agent_controller.v1.AgentControllerService.CommitTaskNotificationResult:output_type -> tetral.agent_controller.v1.CommitTaskNotificationResultResponse
+	102, // 256: tetral.agent_controller.v1.AgentControllerService.WriteEvent:output_type -> tetral.agent_controller.v1.WriteEventResponse
+	107, // 257: tetral.agent_controller.v1.AgentControllerService.SettleToolResult:output_type -> tetral.agent_controller.v1.SettleToolResultResponse
+	114, // 258: tetral.agent_controller.v1.AgentControllerService.WriteRequestEnd:output_type -> tetral.agent_controller.v1.WriteRequestEndResponse
+	123, // 259: tetral.agent_controller.v1.AgentControllerService.FinishIdle:output_type -> tetral.agent_controller.v1.FinishIdleResponse
+	128, // 260: tetral.agent_controller.v1.AgentControllerService.CreateSubagentThread:output_type -> tetral.agent_controller.v1.CreateSubagentThreadResponse
+	132, // 261: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerTrunk:output_type -> tetral.agent_controller.v1.EnsureApprovalReviewerTrunkResponse
+	137, // 262: tetral.agent_controller.v1.AgentControllerService.EnsureApprovalReviewerSidecar:output_type -> tetral.agent_controller.v1.EnsureApprovalReviewerSidecarResponse
+	142, // 263: tetral.agent_controller.v1.AgentControllerService.AdmitApprovalReviewInput:output_type -> tetral.agent_controller.v1.AdmitApprovalReviewInputResponse
+	147, // 264: tetral.agent_controller.v1.AgentControllerService.ResolveChildThread:output_type -> tetral.agent_controller.v1.ResolveChildThreadResponse
+	150, // 265: tetral.agent_controller.v1.AgentControllerService.ListChildThreads:output_type -> tetral.agent_controller.v1.ListChildThreadsResponse
+	154, // 266: tetral.agent_controller.v1.AgentControllerService.DeliverInterAgentMail:output_type -> tetral.agent_controller.v1.DeliverInterAgentMailResponse
+	158, // 267: tetral.agent_controller.v1.AgentControllerService.ReadAgentMail:output_type -> tetral.agent_controller.v1.ReadAgentMailResponse
+	163, // 268: tetral.agent_controller.v1.AgentControllerService.AdmitChildInterrupt:output_type -> tetral.agent_controller.v1.AdmitChildInterruptResponse
+	168, // 269: tetral.agent_controller.v1.AgentControllerService.AwaitChildInterrupt:output_type -> tetral.agent_controller.v1.AwaitChildInterruptResponse
+	171, // 270: tetral.agent_controller.v1.AgentControllerService.CloseChildControl:output_type -> tetral.agent_controller.v1.CloseChildControlResponse
+	176, // 271: tetral.agent_controller.v1.AgentControllerService.CloseApprovalReviewer:output_type -> tetral.agent_controller.v1.CloseApprovalReviewerResponse
+	182, // 272: tetral.agent_controller.v1.AgentControllerService.MarkChildThreadActive:output_type -> tetral.agent_controller.v1.MarkChildThreadActiveResponse
+	188, // 273: tetral.agent_controller.v1.AgentControllerService.AdmitToolCall:output_type -> tetral.agent_controller.v1.AdmitToolCallResponse
+	194, // 274: tetral.agent_controller.v1.AgentControllerService.AdmitToolControl:output_type -> tetral.agent_controller.v1.AdmitToolControlResponse
+	196, // 275: tetral.agent_controller.v1.AgentControllerService.CancelToolCall:output_type -> tetral.agent_controller.v1.CancelToolCallResponse
+	199, // 276: tetral.agent_controller.v1.AgentControllerService.AwaitToolCall:output_type -> tetral.agent_controller.v1.AwaitToolCallResponse
+	95,  // 277: tetral.agent_controller.v1.AgentControllerService.ResolveTransientAttachment:output_type -> tetral.agent_controller.v1.ResolveTransientAttachmentResponse
+	99,  // 278: tetral.agent_controller.v1.AgentControllerService.ResolveAttachment:output_type -> tetral.agent_controller.v1.ResolveAttachmentResponse
+	69,  // 279: tetral.agent_controller.v1.AgentControllerService.ClaimMcpToolResult:output_type -> tetral.agent_controller.v1.ClaimMcpToolResultResponse
+	76,  // 280: tetral.agent_controller.v1.AgentControllerService.CommitMcpToolResult:output_type -> tetral.agent_controller.v1.CommitMcpToolResultResponse
+	81,  // 281: tetral.agent_controller.v1.AgentControllerService.RelinquishMcpToolResult:output_type -> tetral.agent_controller.v1.RelinquishMcpToolResultResponse
+	86,  // 282: tetral.agent_controller.v1.AgentControllerService.CommitRuntimeTermination:output_type -> tetral.agent_controller.v1.CommitRuntimeTerminationResponse
+	209, // 283: tetral.agent_controller.v1.AgentControllerService.StoreThreadPrompt:output_type -> tetral.agent_controller.v1.StoreThreadPromptResponse
+	215, // 284: tetral.agent_controller.v1.AgentControllerService.AppendRuntimeNotification:output_type -> tetral.agent_controller.v1.AppendRuntimeNotificationResponse
+	222, // 285: tetral.agent_controller.v1.AgentControllerService.CheckRuntimeBindings:output_type -> tetral.agent_controller.v1.CheckRuntimeBindingsResponse
+	248, // [248:286] is the sub-list for method output_type
+	210, // [210:248] is the sub-list for method input_type
+	210, // [210:210] is the sub-list for extension type_name
+	210, // [210:210] is the sub-list for extension extendee
+	0,   // [0:210] is the sub-list for field type_name
 }
 
 func init() { file_tetral_agent_controller_v1_agent_controller_proto_init() }
@@ -15676,16 +15746,12 @@ func file_tetral_agent_controller_v1_agent_controller_proto_init() {
 		(*AppendRuntimeNotificationResponse_Stale)(nil),
 	}
 	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[206].OneofWrappers = []any{}
-	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[211].OneofWrappers = []any{
-		(*HandBackThreadInputsResponse_HandedBack)(nil),
-		(*HandBackThreadInputsResponse_Stale)(nil),
-	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tetral_agent_controller_v1_agent_controller_proto_rawDesc), len(file_tetral_agent_controller_v1_agent_controller_proto_rawDesc)),
-			NumEnums:      9,
+			NumEnums:      10,
 			NumMessages:   214,
 			NumExtensions: 0,
 			NumServices:   1,

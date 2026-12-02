@@ -92,11 +92,7 @@ func ReleaseBindingTx(ctx context.Context, tx *dbconnect.Tx, identity ProcessIde
 			return nil, 0, err
 		}
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM session_runtime_bindings WHERE workspace_id=$1 AND session_id=$2 AND binding_id=$3 AND binding_generation=$4 AND runtime_process_id=$5`, request.GetWorkspaceId(), request.GetSessionId(), binding.BindingID, binding.BindingGeneration, identity.ID); err != nil {
-		return nil, 0, err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE session_runtime_status SET binding_id=NULL,binding_generation=NULL,cleanup_after=NULL,updated_at=$5
-  WHERE workspace_id=$1 AND session_id=$2 AND binding_id=$3 AND binding_generation=$4`, request.GetWorkspaceId(), request.GetSessionId(), binding.BindingID, binding.BindingGeneration, now); err != nil {
+	if err := ClearBindingTx(ctx, tx, request.GetWorkspaceId(), request.GetSessionId(), binding, now); err != nil {
 		return nil, 0, err
 	}
 	return &agentcontrollerv1.ReleaseRuntimeBindingResponse{OperationId: request.GetOperationId(), HandoffId: handoffID, ReleasedBinding: &agentcontrollerv1.RuntimeBindingRef{BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, TargetRuntimeId: identity.RuntimeID, RuntimeProcessId: identity.ID}, Threads: threads}, handedBack, nil

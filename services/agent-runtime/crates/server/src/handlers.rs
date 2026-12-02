@@ -10,9 +10,9 @@ use tetral_runtime_core::ids::{
 };
 use tetral_runtime_core::machine_table::parse_machine_message;
 use tetral_runtime_core::session::{
-    Admission, BindingFence, CleanupAnswer, CleanupReason, CleanupRejection, CleanupRequest,
-    ConfigAnswer, ConfigRejection, ConfigRequest, FenceCheck, NonStartingEnd, NonStartingInput,
-    ReadinessFailure, SessionEnd, SessionGone, SessionKey, SessionRegistry, ThreadReadiness,
+    Admission, BindingFence, CleanupAnswer, CleanupReason, CleanupRequest, ConfigAnswer,
+    ConfigRejection, ConfigRequest, FenceCheck, NonStartingEnd, NonStartingInput, ReadinessFailure,
+    SessionEnd, SessionGone, SessionKey, SessionRegistry, ThreadReadiness,
 };
 use tetral_runtime_core::thread::inputs::{
     Acceptance, AcceptedInput, InputContent, delivered_messages,
@@ -516,17 +516,8 @@ fn cleanup_response(answer: CleanupAnswer) -> agent_runtime::CleanupSessionRespo
     let outcome = match answer {
         CleanupAnswer::Completed => Outcome::Completed(agent_runtime::CleanupSessionCompleted {}),
         CleanupAnswer::Duplicate => Outcome::Duplicate(agent_runtime::CleanupSessionDuplicate {}),
-        CleanupAnswer::Rejected(CleanupRejection::BindingMismatch) => {
-            return cleanup_rejected(Failure::BindingMismatch, true);
-        }
-        CleanupAnswer::Rejected(CleanupRejection::SessionBusy) => {
-            return cleanup_rejected(Failure::SessionBusy, true);
-        }
-        CleanupAnswer::Rejected(CleanupRejection::IdentityConflict) => {
+        CleanupAnswer::IdentityConflict => {
             return cleanup_rejected(Failure::CleanupFailed, false);
-        }
-        CleanupAnswer::Rejected(CleanupRejection::CleanupFailed) => {
-            return cleanup_rejected(Failure::CleanupFailed, true);
         }
     };
     agent_runtime::CleanupSessionResponse {
@@ -591,7 +582,7 @@ impl AgentRuntimeService for RuntimeCommands {
             };
             let ready = self
                 .registry
-                .ready(key.clone(), fence.clone(), load, &signal)
+                .ready(key.clone(), fence.clone(), load, deadline, &signal)
                 .await;
             let session = match ready {
                 Ok(session) => session,
@@ -610,6 +601,9 @@ impl AgentRuntimeService for RuntimeCommands {
                 }
                 Err(ReadinessFailure::CapacityExceeded) => {
                     return Err(Status::resource_exhausted(CAPACITY_EXCEEDED));
+                }
+                Err(ReadinessFailure::DeadlinePassed) => {
+                    return Err(Status::deadline_exceeded(LOAD_OUTLASTED_DEADLINE));
                 }
                 Err(ReadinessFailure::Aborted) => return Err(stopped(Stopped)),
             };

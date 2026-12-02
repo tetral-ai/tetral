@@ -706,13 +706,6 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 	if titlePresent {
 		title = update.Title
 	}
-	nextConfigGeneration := current.ConfigGeneration
-	if nextConfigGeneration <= 0 {
-		nextConfigGeneration = 1
-	}
-	if runtimeConfigChanged {
-		nextConfigGeneration++
-	}
 	var installedToolsJSON any
 	if update.RuntimeAgentConfig != nil {
 		encodedRuntimeAgentConfig, err := encodeRuntimeAgentConfig(runtimeAgentConfig)
@@ -729,13 +722,11 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 		`UPDATE sessions
 		    SET title = $1,
 		        metadata_json = $2,
-		        config_generation = $3,
-		        installed_tools_json = COALESCE($4, installed_tools_json),
-		        updated_at = $5
-		  WHERE workspace_id = $6 AND id = $7`,
+		        installed_tools_json = COALESCE($3, installed_tools_json),
+		        updated_at = $4
+		  WHERE workspace_id = $5 AND id = $6`,
 		nullablePointerString(title),
 		string(metadataJSON),
-		nextConfigGeneration,
 		installedToolsJSON,
 		updatedAt,
 		string(t.workspaceID),
@@ -748,7 +739,7 @@ func (t *postgresqlTransaction) UpdateSession(ctx context.Context, sessionID str
 		return nil, &NotFoundError{Message: "session not found"}
 	}
 	if runtimeConfigChanged {
-		if err := t.notifyDelivery(ctx); err != nil {
+		if err := t.advanceConfigGeneration(ctx, sessionID); err != nil {
 			return nil, err
 		}
 	}

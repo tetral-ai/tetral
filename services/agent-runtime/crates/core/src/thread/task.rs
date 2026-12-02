@@ -3,23 +3,15 @@ use std::time::Duration;
 
 use tetral_runtime_kernel::{
     DEFAULT_QUEUE_BOUND, Instant, QueueReceiver, QueueSender, SendEnd, Slot, Slots, StopSignal,
-    bounded_queue, now, race, slots,
+    bounded_queue, now, slots,
 };
-use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 
-use crate::agent_controller_methods::HandBackThreadInputs;
-use crate::failures::RuntimeFailure;
-use crate::grpc_code::GrpcCode;
-use crate::ids::RuntimeInputId;
-use crate::machine_table::MachineChange;
-use crate::ports::AgentControllerCalls;
 use crate::session_config::SessionConfig;
 use crate::thread::StoredThread;
 use crate::thread::inputs::{Acceptance, AcceptedInput, NoticeKind, QueuedNotice};
 
 pub const THREAD_QUEUE_BOUND: usize = DEFAULT_QUEUE_BOUND;
 const THREAD_CONTROL_BOUND: usize = 8;
-const MAIN_ROLE: &str = "main";
 const REVIEWER_ROLE: &str = "reviewer";
 
 #[derive(Clone)]
@@ -37,7 +29,7 @@ pub enum ThreadGone {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Occupancy {
+enum Occupancy {
     Busy,
     Free,
 }
@@ -46,13 +38,6 @@ pub enum Occupancy {
 pub enum Departure {
     Left,
     Stayed,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HandBack {
-    HandedBack,
-    Stale,
-    Failed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,10 +80,6 @@ enum ThreadCommand {
         reply: QueueSender<()>,
     },
     Config(QueueSender<Arc<SessionConfig>>),
-    Close(QueueSender<Occupancy>),
-    Reopen(QueueSender<()>),
-    HandBack(QueueSender<HandBack>),
-    Leave(QueueSender<()>),
 }
 
 impl ThreadHandle {
@@ -172,22 +153,6 @@ impl ThreadHandle {
         self.ask(ThreadCommand::Config, signal, None).await
     }
 
-    pub async fn close(&self, signal: &StopSignal) -> Result<Occupancy, ThreadGone> {
-        self.ask(ThreadCommand::Close, signal, None).await
-    }
-
-    pub async fn reopen(&self, signal: &StopSignal) -> Result<(), ThreadGone> {
-        self.ask(ThreadCommand::Reopen, signal, None).await
-    }
-
-    pub async fn hand_back(&self, signal: &StopSignal) -> Result<HandBack, ThreadGone> {
-        self.ask(ThreadCommand::HandBack, signal, None).await
-    }
-
-    pub async fn leave(&self, signal: &StopSignal) -> Result<(), ThreadGone> {
-        self.ask(ThreadCommand::Leave, signal, None).await
-    }
-
     async fn ask<T>(
         &self,
         command: impl FnOnce(QueueSender<T>) -> ThreadCommand,
@@ -227,9 +192,7 @@ pub fn notice_reach(role: &str, notice: &QueuedNotice) -> NoticeReach {
     }
 }
 
-pub fn start_thread<B: AgentControllerCalls>(
-    calls: B,
-    scope: agent_controller::RuntimeScope,
+pub fn start_thread(
     stored: StoredThread,
     session_config: &Arc<SessionConfig>,
     signal: StopSignal,
@@ -238,14 +201,11 @@ pub fn start_thread<B: AgentControllerCalls>(
     let role = stored.thread.role.clone();
     let agent = ThreadAgent::Main;
     let thread = Thread {
-        calls,
-        scope,
         stored,
         agent,
         config: agent.config(session_config),
         signal,
         last_activity: now(),
-        admission: Admission::Open,
     };
     (
         ThreadHandle {
@@ -257,29 +217,21 @@ pub fn start_thread<B: AgentControllerCalls>(
     )
 }
 
-enum Admission {
-    Open,
-    Closed(Vec<ThreadCommand>),
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
     Stay,
     Depart,
 }
 
-struct Thread<B> {
-    calls: B,
-    scope: agent_controller::RuntimeScope,
+struct Thread {
     stored: StoredThread,
     agent: ThreadAgent,
     config: Arc<SessionConfig>,
     signal: StopSignal,
     last_activity: Instant,
-    admission: Admission,
 }
 
-impl<B: AgentControllerCalls> Thread<B> {
+impl Thread {
     async fn run(mut self, mut commands: QueueReceiver<ThreadCommand>) {
         let signal = self.signal.clone();
         while let Ok(Some(command)) = commands.receive(&signal).await {
@@ -288,18 +240,10 @@ impl<B: AgentControllerCalls> Thread<B> {
             }
         }
         commands.depart();
-        drop(self.admission);
     }
 
     async fn handle(&mut self, command: ThreadCommand, signal: &StopSignal) -> Step {
         match command {
-            command @ (ThreadCommand::Accept { .. } | ThreadCommand::AcceptNotice { .. })
-                if matches!(self.admission, Admission::Closed(_)) =>
-            {
-                if let Admission::Closed(held) = &mut self.admission {
-                    held.push(command);
-                }
-            }
             ThreadCommand::Accept { input, reply, slot } => {
                 let acceptance = self.stored.inputs.accept(input);
                 self.admitted(acceptance);
@@ -317,14 +261,14 @@ impl<B: AgentControllerCalls> Thread<B> {
                 answer(&reply, acceptance, signal).await;
             }
             ThreadCommand::LeaveIfIdle { idle, reply } => {
-                let departure = match (&self.admission, self.occupancy()) {
-                    (Admission::Open, Occupancy::Free)
+                let departure = match self.occupancy() {
+                    Occupancy::Free
                         if self.stored.waiting_calls.is_empty()
                             && now().duration_since(self.last_activity) >= idle =>
                     {
                         Departure::Left
                     }
-                    _ => Departure::Stayed,
+                    Occupancy::Free | Occupancy::Busy => Departure::Stayed,
                 };
                 answer(&reply, departure, signal).await;
                 if departure == Departure::Left {
@@ -343,34 +287,6 @@ impl<B: AgentControllerCalls> Thread<B> {
             ThreadCommand::Config(reply) => {
                 answer(&reply, Arc::clone(&self.config), signal).await;
             }
-            ThreadCommand::Close(reply) => {
-                let occupancy = match self.admission {
-                    Admission::Closed(_) => Occupancy::Free,
-                    Admission::Open => self.occupancy(),
-                };
-                if occupancy == Occupancy::Free && matches!(self.admission, Admission::Open) {
-                    self.admission = Admission::Closed(Vec::new());
-                }
-                answer(&reply, occupancy, signal).await;
-            }
-            ThreadCommand::Reopen(reply) => {
-                let held = match std::mem::replace(&mut self.admission, Admission::Open) {
-                    Admission::Closed(held) => held,
-                    Admission::Open => Vec::new(),
-                };
-                answer(&reply, (), signal).await;
-                for command in held {
-                    Box::pin(self.handle(command, signal)).await;
-                }
-            }
-            ThreadCommand::HandBack(reply) => {
-                let handed = self.hand_back().await;
-                answer(&reply, handed, signal).await;
-            }
-            ThreadCommand::Leave(reply) => {
-                answer(&reply, (), signal).await;
-                return Step::Depart;
-            }
         }
         Step::Stay
     }
@@ -388,50 +304,6 @@ impl<B: AgentControllerCalls> Thread<B> {
             Occupancy::Busy
         }
     }
-
-    async fn hand_back(&self) -> HandBack {
-        use agent_controller::hand_back_thread_inputs_response::Outcome;
-        let runtime_input_ids: Vec<String> = handed_back(&self.stored)
-            .into_iter()
-            .map(|input| input.0)
-            .collect();
-        if runtime_input_ids.is_empty() {
-            return HandBack::HandedBack;
-        }
-        let request = agent_controller::HandBackThreadInputsRequest {
-            scope: Some(self.scope.clone()),
-            runtime_input_ids,
-        };
-        let answered = race(
-            &self.signal,
-            self.calls.call::<HandBackThreadInputs>(request, None),
-        )
-        .await
-        .unwrap_or(Err(RuntimeFailure::AgentControllerCall(
-            GrpcCode::Cancelled,
-        )));
-        match answered.map(|response| response.outcome) {
-            Ok(Some(Outcome::HandedBack(_))) => HandBack::HandedBack,
-            Ok(Some(Outcome::Stale(_))) => HandBack::Stale,
-            Ok(None) | Err(_) => HandBack::Failed,
-        }
-    }
-}
-
-pub fn handed_back(thread: &StoredThread) -> Vec<RuntimeInputId> {
-    let main = thread.thread.role == MAIN_ROLE;
-    thread
-        .inputs
-        .notices()
-        .iter()
-        .filter(|notice| match notice.kind {
-            NoticeKind::DriveSync => true,
-            NoticeKind::MachineMessage => {
-                main && MachineChange::of_payload(&notice.payload) == Some(MachineChange::Replaced)
-            }
-        })
-        .map(|notice| notice.id.clone())
-        .collect()
 }
 
 async fn answer<T>(reply: &QueueSender<T>, value: T, signal: &StopSignal) {

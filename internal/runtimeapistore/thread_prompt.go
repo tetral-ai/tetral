@@ -214,37 +214,3 @@ func commitNoticeMailboxRowTx(ctx context.Context, tx *dbconnect.Tx, scope *agen
 	_, err := runtimecontrol.CommitInputRowTx(ctx, tx, scope, runtimeInputID, "", now)
 	return err
 }
-
-func (s *PostgreSQLStore) HandBackThreadInputs(ctx context.Context, request *agentcontrollerv1.HandBackThreadInputsRequest) (*agentcontrollerv1.HandBackThreadInputsResponse, error) {
-	scope := request.GetScope()
-	now := s.now()
-	var handedBack []string
-	err := s.withScopeTx(ctx, scope, "runtimeapi.hand_back_thread_inputs", func(tx *dbconnect.Tx) error {
-		proof, err := lockRuntimeReceiptScopeTx(ctx, tx, scope)
-		if err != nil {
-			return err
-		}
-		if err := proof.requireCurrent(tx); err != nil {
-			return err
-		}
-		binding := runtimecontrol.Binding{
-			BindingID:         scope.GetBinding().GetBindingId(),
-			BindingGeneration: scope.GetBinding().GetBindingGeneration(),
-			RuntimeID:         scope.GetBinding().GetTargetRuntimeId(),
-		}
-		for _, runtimeInputID := range request.GetRuntimeInputIds() {
-			moved, err := runtimecontrol.HandBackAcceptedNoticeTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runtimeInputID, binding, now)
-			if err != nil {
-				return err
-			}
-			if moved {
-				handedBack = append(handedBack, runtimeInputID)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return &agentcontrollerv1.HandBackThreadInputsResponse{Outcome: &agentcontrollerv1.HandBackThreadInputsResponse_HandedBack{HandedBack: &agentcontrollerv1.HandBackThreadInputsHandedBack{RuntimeInputIds: handedBack}}}, nil
-}

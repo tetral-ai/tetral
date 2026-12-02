@@ -956,10 +956,7 @@ func finalizeInterruptDeliveryTerminalTx(
 		return RuntimeDeliveryResult{}, err
 	}
 	if threadScope.Role == "main" {
-		if _, err := tx.Exec(ctx,
-			`DELETE FROM session_runtime_bindings WHERE workspace_id=$1 AND session_id=$2`,
-			owed.WorkspaceID, owed.SessionID,
-		); err != nil {
+		if err := runtimecontrol.RemoveBindingRowTx(ctx, tx, owed.WorkspaceID, owed.SessionID, bindingID.String, bindingGeneration.Int64); err != nil {
 			return RuntimeDeliveryResult{}, err
 		}
 		if _, err := tx.Exec(ctx,

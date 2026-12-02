@@ -981,8 +981,6 @@ impl CleanupSessionReason {
 pub enum CleanupSessionFailure {
     Unspecified = 0,
     SelectedRuntimeMismatch = 1,
-    BindingMismatch = 2,
-    SessionBusy = 3,
     CleanupFailed = 4,
 }
 impl CleanupSessionFailure {
@@ -994,8 +992,6 @@ impl CleanupSessionFailure {
         match self {
             Self::Unspecified => "CLEANUP_SESSION_FAILURE_UNSPECIFIED",
             Self::SelectedRuntimeMismatch => "CLEANUP_SESSION_FAILURE_SELECTED_RUNTIME_MISMATCH",
-            Self::BindingMismatch => "CLEANUP_SESSION_FAILURE_BINDING_MISMATCH",
-            Self::SessionBusy => "CLEANUP_SESSION_FAILURE_SESSION_BUSY",
             Self::CleanupFailed => "CLEANUP_SESSION_FAILURE_CLEANUP_FAILED",
         }
     }
@@ -1004,8 +1000,6 @@ impl CleanupSessionFailure {
         match value {
             "CLEANUP_SESSION_FAILURE_UNSPECIFIED" => Some(Self::Unspecified),
             "CLEANUP_SESSION_FAILURE_SELECTED_RUNTIME_MISMATCH" => Some(Self::SelectedRuntimeMismatch),
-            "CLEANUP_SESSION_FAILURE_BINDING_MISMATCH" => Some(Self::BindingMismatch),
-            "CLEANUP_SESSION_FAILURE_SESSION_BUSY" => Some(Self::SessionBusy),
             "CLEANUP_SESSION_FAILURE_CLEANUP_FAILED" => Some(Self::CleanupFailed),
             _ => None,
         }

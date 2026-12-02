@@ -30,6 +30,7 @@ type program struct {
 	role    roletoken.Role
 	command []string
 	env     map[string]string
+	inherit []string
 	ready   string
 }
 
@@ -54,7 +55,10 @@ func (p plan) script(name string) []string {
 func (p plan) programs(runtimes []RuntimeFile) []program {
 	s := p.secrets
 	programs := []program{
-		{name: "agent-controller", role: roletoken.RoleAgentController, command: p.binary("tetral-agent-controller"), ready: p.url(portAgentControllerHTTP) + "/ready", env: map[string]string{
+		{name: "agent-controller", role: roletoken.RoleAgentController, command: p.binary("tetral-agent-controller"), ready: p.url(portAgentControllerHTTP) + "/ready", inherit: []string{
+			"TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL",
+			"TETRAL_AGENT_CONTROLLER_SESSION_IDLE_CLEANUP_MS",
+		}, env: map[string]string{
 			"TETRAL_AGENT_CONTROLLER_GRPC_ADDR":     p.addr(portAgentControllerGRPC),
 			"TETRAL_AGENT_CONTROLLER_HTTP_ADDR":     p.addr(portAgentControllerHTTP),
 			"TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY": s.BindingTokenKey,
@@ -69,7 +73,9 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 		}},
 	}
 	for _, runtime := range runtimes {
-		programs = append(programs, program{name: runtime.ID, role: roletoken.RoleRuntime, command: p.binary("tetral-agent-runtime"), ready: "http://" + runtime.HTTPAddress + "/ready", env: map[string]string{
+		programs = append(programs, program{name: runtime.ID, role: roletoken.RoleRuntime, command: p.binary("tetral-agent-runtime"), ready: "http://" + runtime.HTTPAddress + "/ready", inherit: []string{
+			"TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS",
+		}, env: map[string]string{
 			"TETRAL_RUNTIME_ID":                 runtime.ID,
 			"TETRAL_RUNTIME_GRPC_ADDR":          runtime.GRPCAddress,
 			"TETRAL_RUNTIME_HTTP_ADDR":          runtime.HTTPAddress,
@@ -111,7 +117,7 @@ func (p plan) environment(prog program) ([]string, error) {
 		values["TETRAL_DATABASE_TLS_CA_PATH"] = p.settings.DatabaseCAPath
 		values["TETRAL_DATABASE_TLS_SERVER_NAME"] = serverName
 	}
-	for _, key := range []string{"PATH", "HOME", "TMPDIR", "LANG", "TETRAL_LOG_LEVEL"} {
+	for _, key := range append([]string{"PATH", "HOME", "TMPDIR", "LANG", "TETRAL_LOG_LEVEL"}, prog.inherit...) {
 		if value, ok := os.LookupEnv(key); ok {
 			values[key] = value
 		}

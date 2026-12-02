@@ -50,3 +50,24 @@ func ReadOptionalRuntimeBindingForDeliveryTx(ctx context.Context, tx *dbconnect.
 	}
 	return binding, true, nil
 }
+
+func RemoveBindingRowTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, bindingID string, bindingGeneration int64) error {
+	result, err := tx.Exec(ctx,
+		`DELETE FROM session_runtime_bindings
+		  WHERE workspace_id = $1 AND session_id = $2 AND binding_id = $3 AND binding_generation = $4`,
+		workspaceID, sessionID, bindingID, bindingGeneration,
+	)
+	if err != nil || !RowsAffected(result) {
+		return err
+	}
+	return ResetConfigAfterAcceptOrderTx(ctx, tx, workspaceID, sessionID)
+}
+
+func ResetConfigAfterAcceptOrderTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string) error {
+	_, err := tx.Exec(ctx,
+		`UPDATE sessions SET config_after_accept_order = 0
+		  WHERE workspace_id = $1 AND id = $2 AND config_after_accept_order <> 0`,
+		workspaceID, sessionID,
+	)
+	return err
+}

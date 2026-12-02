@@ -254,10 +254,6 @@ func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, ag
 				failure = err
 			}
 			now := time.Now()
-			sessionWide := false
-			for _, owed := range owedWork {
-				sessionWide = sessionWide || owed.SessionScope()
-			}
 			type startable struct {
 				owed deliverystore.OwedWork
 				lane string
@@ -279,9 +275,6 @@ func (c *Controller) work(ctx context.Context, workspaceID, sessionID string, ag
 					continue
 				}
 				if c.pausedUntil(key).After(now) {
-					continue
-				}
-				if sessionWide && !owed.SessionScope() && owed.InputKind != "interrupt_control" {
 					continue
 				}
 				next = append(next, startable{owed: owed, lane: lane})

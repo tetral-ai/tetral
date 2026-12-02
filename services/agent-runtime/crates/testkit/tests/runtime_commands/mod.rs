@@ -148,7 +148,13 @@ impl Harness {
         let session = session.to_owned();
         scope.spawn(async move {
             registry
-                .ready(key(&session), fence(&session), load(&session), &signal)
+                .ready(
+                    key(&session),
+                    fence(&session),
+                    load(&session),
+                    None,
+                    &signal,
+                )
                 .await
                 .ok()
         })

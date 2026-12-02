@@ -42,26 +42,29 @@ compiler holds the layers:
 
 ## States & lifecycle
 
-### Session infrastructure and Thread execution
+### Session residencies and thread tasks
 
-`SessionEntry` owns shared binding-local infrastructure and the `controlGate`.
-Each `ThreadEntry` independently owns one `ThreadRuntime`, command queue and
-`ThreadRunSlot`:
+The registry task (`SessionRegistry`, `crates/core`) owns every Session this
+process holds in memory. One load of a Session is one residency: a number of
+its own, the binding it was loaded under, its Session Scope and its Session
+task. Each thread of a resident Session is a task of that Scope with a queue
+of its own:
 
 ```text
-SessionEntry
-  -> shared configuration / binding / cleanup control
-  -> ThreadEntry A -> ThreadRuntime A -> runSlot A -> ThreadLoop A
-  -> ThreadEntry B -> ThreadRuntime B -> runSlot B -> ThreadLoop B
+registry task
+  -> residency (binding, Session Scope) -> Session task: installed config, machine table
+       -> thread task A -> queue A
+       -> thread task B -> queue B
 ```
 
-Sibling run slots may execute concurrently. An interrupt or close addresses one
-ThreadEntry and cannot make another Thread's custody stale. Session-wide config
-installation and cleanup still use `SessionEntry.controlGate`; config returns
-`control_busy` while any resident Thread is installing or running, then applies
-once every run slot is idle. The order of deliveries is Agent Controller's
-(`delivery`), while `threadRunCanStart`, `startThreadRunUnderControl`, and
-`applyRuntimeConfigPatch` own the corresponding hot-state rules.
+A residency takes one of the process's places (`TETRAL_RUNTIME_CAPACITY`)
+from the start of its load until its entry leaves the registry; its Scope
+drains after that, in the background, and holds no place. A residency ends
+by a `CleanupSession` for its binding, by a delivery under a later binding of
+its Session, by an `absent` answer of the binding check, or by a failed load
+or a defect of its task. `ApplyRuntimeConfig` is taken by the Session task in
+the order of its messages and replaces the installed configuration whole. The
+order of deliveries is Agent Controller's (`delivery`).
 
 The turn data and execution flow for each thread is:
 
@@ -413,32 +416,39 @@ table cannot undo it; a load that fails or is ended leaves the input
 one whose load is still running then answers `DEADLINE_EXCEEDED` (`session
 load outlasted the request deadline`), with the same effect.
 
-`CleanupSession` of an expired Session answers `SESSION_BUSY`, retryable,
-while a thread loads, holds an accepted input or has an open run. Otherwise
-every thread hands back, through Agent Controller's `HandBackThreadInputs`, the rows it
-owes (the main thread its `replaced` machine messages, each thread its drive
-sync reports), and then leaves. A hand-back that fails keeps every thread and
-row for the repeat and answers `CLEANUP_FAILED`, retryable; one answered
-`stale` ends the Runtime's hold: no further thread hands back, the Session's Scope
-drains and the cleanup, with each request that joined it, answers
-`CLEANUP_FAILED`, retryable. A cleanup whose reason is `OPERATOR_REQUESTED`
-belongs to a deleted Session: it ends the residency when the Runtime admits it,
-asks no thread anything, hands nothing back, stops the Session's work without
-waiting for any Agent Controller reply, and answers `completed` once the Scope has
-drained. An expired cleanup of that residency still in progress then starts no
-further hand-back, and it answers `CLEANUP_FAILED`, retryable, with each
-request that joined it, whatever a hand-back sent before the deletion is
-answered; one that had finished before the deletion keeps its `completed`.
-The registry counts every Scope of a Session that is still draining, whether
-a release, a deletion, a failed load or a defect ended it, and no cleanup of
-that Session answers `completed` before each of them has drained; a cleanup
-that finds nothing of the Session in memory and nothing draining answers
-`completed` at once. A Session whose first load is
-still in flight answers an expired cleanup `SESSION_BUSY`; a deleted Session's
-cleanup ends that load with the Session's Scope, answers each delivery that
-waits for it `CONTEXT_LOAD_FAILED`, retryable, and answers `completed` once
-the Scope has drained, so the load's result can no longer bring the Session
-into memory.
+`CleanupSession` is addressed by its binding and asks Agent Controller for
+nothing. One that names the binding the Runtime holds for the Session ends
+that residency whatever its threads hold: the entry leaves the registry, its
+place is free for another Session at once, and the answer is `completed` when
+the residency's Scope has drained. A first load still in flight is ended the
+same way: each delivery that waits for it answers `CONTEXT_LOAD_FAILED`,
+retryable, and the load's result can no longer bring the Session into memory.
+One that names any other binding, or a Session with nothing in memory, ends
+nothing and answers `completed`, after the Scopes of that same binding that
+are still draining. The reason tells a resident Session's work why it stops:
+`OPERATOR_REQUESTED` (a deleted Session) as deleted, `EXPIRED` as released.
+The Runtime hands nothing back: Agent Controller returned what the binding
+held to `queued` in the transaction that removed the binding. A cleanup is
+never answered `SESSION_BUSY` or `BINDING_MISMATCH`.
+
+A delivery under a later binding takes the Session over. `AcceptInput` whose
+binding has a higher generation than the residency in memory first checks the
+request's deadline, and one that has passed changes nothing. Otherwise it
+ends the earlier residency as a release does and loads the Session under the
+new binding without waiting for the earlier Scope to drain; the place is
+counted once. `AcceptNonStartingInput` and `ApplyRuntimeConfig` under a later
+binding load nothing and leave the earlier residency as it is: they answer
+`accepted` and `no_residency`. A request under any other binding than the
+held one or a later one answers `BINDING_MISMATCH`.
+
+The binding check repairs a release the Runtime was never told of. At each
+sweep (`TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS`) after its registration, a
+Runtime that holds at least one residency, a loading one included, sends one
+`CheckRuntimeBindings` that names every binding it holds; none is sent while
+one is out. A residency ends, as by a release, only when the answer says
+`absent` for its binding and the residency is still the one the question was
+about. `present`, an answer that does not name the binding, a failure and a
+timeout leave it.
 
 ### Process registration and shutdown
 
@@ -490,13 +500,15 @@ Lifecycle controls are `TETRAL_RUNTIME_REPORT_INTERVAL_MS`,
 report timeout must be shorter than interval, which must be shorter than
 freshness. Session capacity defaults to 256 and concurrent tools to eight.
 `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS` (default 60,000) is how often the
-Runtime sweeps its threads from memory, and `TETRAL_RUNTIME_THREAD_IDLE_MS`
+Runtime sweeps its threads from memory and checks its bindings with Agent
+Controller, and `TETRAL_RUNTIME_THREAD_IDLE_MS`
 (default 1,800,000) how long a thread with nothing pending stays after its
 last activity; a swept thread is loaded again by its next input.
 
 The exhaustive method policy in `agent-controller-method-policy.json` owns actual unary
-deadlines: reads 30 seconds, durable waits 35 seconds, ordinary writes
-three seconds, registration/release five seconds, and reports one second.
+deadlines: reads 30 seconds, durable waits 35 seconds, ordinary writes and
+the binding check three seconds, registration/release five seconds, and
+reports one second.
 `WriteEvent` alone scales with its encoded request: three seconds plus two
 seconds per MiB, at most 30 seconds, or the configured base if that is larger.
 Small events keep about three seconds; the largest legal `agent.message` (about

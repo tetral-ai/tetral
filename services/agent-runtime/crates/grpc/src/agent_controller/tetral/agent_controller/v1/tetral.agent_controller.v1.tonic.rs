@@ -1313,14 +1313,14 @@ pub mod agent_controller_service_client {
                 );
             self.inner.unary(req, path, codec).await
         }
-        pub async fn hand_back_thread_inputs(
+        pub async fn check_runtime_bindings(
             &mut self,
             request: impl tonic::IntoRequest<
-                ::tetral_runtime_protocol::tetral::agent_controller::v1::HandBackThreadInputsRequest,
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::CheckRuntimeBindingsRequest,
             >,
         ) -> std::result::Result<
             tonic::Response<
-                ::tetral_runtime_protocol::tetral::agent_controller::v1::HandBackThreadInputsResponse,
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::CheckRuntimeBindingsResponse,
             >,
             tonic::Status,
         > {
@@ -1334,14 +1334,14 @@ pub mod agent_controller_service_client {
                 })?;
             let codec = tonic_prost::ProstCodec::default();
             let path = http::uri::PathAndQuery::from_static(
-                "/tetral.agent_controller.v1.AgentControllerService/HandBackThreadInputs",
+                "/tetral.agent_controller.v1.AgentControllerService/CheckRuntimeBindings",
             );
             let mut req = request.into_request();
             req.extensions_mut()
                 .insert(
                     GrpcMethod::new(
                         "tetral.agent_controller.v1.AgentControllerService",
-                        "HandBackThreadInputs",
+                        "CheckRuntimeBindings",
                     ),
                 );
             self.inner.unary(req, path, codec).await
@@ -1768,14 +1768,14 @@ pub mod agent_controller_service_server {
             >,
             tonic::Status,
         >;
-        async fn hand_back_thread_inputs(
+        async fn check_runtime_bindings(
             &self,
             request: tonic::Request<
-                ::tetral_runtime_protocol::tetral::agent_controller::v1::HandBackThreadInputsRequest,
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::CheckRuntimeBindingsRequest,
             >,
         ) -> std::result::Result<
             tonic::Response<
-                ::tetral_runtime_protocol::tetral::agent_controller::v1::HandBackThreadInputsResponse,
+                ::tetral_runtime_protocol::tetral::agent_controller::v1::CheckRuntimeBindingsResponse,
             >,
             tonic::Status,
         >;
@@ -3804,17 +3804,17 @@ pub mod agent_controller_service_server {
                     };
                     Box::pin(fut)
                 }
-                "/tetral.agent_controller.v1.AgentControllerService/HandBackThreadInputs" => {
+                "/tetral.agent_controller.v1.AgentControllerService/CheckRuntimeBindings" => {
                     #[allow(non_camel_case_types)]
-                    struct HandBackThreadInputsSvc<T: AgentControllerService>(
+                    struct CheckRuntimeBindingsSvc<T: AgentControllerService>(
                         pub Arc<T>,
                     );
                     impl<
                         T: AgentControllerService,
                     > tonic::server::UnaryService<
-                        ::tetral_runtime_protocol::tetral::agent_controller::v1::HandBackThreadInputsRequest,
-                    > for HandBackThreadInputsSvc<T> {
-                        type Response = ::tetral_runtime_protocol::tetral::agent_controller::v1::HandBackThreadInputsResponse;
+                        ::tetral_runtime_protocol::tetral::agent_controller::v1::CheckRuntimeBindingsRequest,
+                    > for CheckRuntimeBindingsSvc<T> {
+                        type Response = ::tetral_runtime_protocol::tetral::agent_controller::v1::CheckRuntimeBindingsResponse;
                         type Future = BoxFuture<
                             tonic::Response<Self::Response>,
                             tonic::Status,
@@ -3822,12 +3822,12 @@ pub mod agent_controller_service_server {
                         fn call(
                             &mut self,
                             request: tonic::Request<
-                                ::tetral_runtime_protocol::tetral::agent_controller::v1::HandBackThreadInputsRequest,
+                                ::tetral_runtime_protocol::tetral::agent_controller::v1::CheckRuntimeBindingsRequest,
                             >,
                         ) -> Self::Future {
                             let inner = Arc::clone(&self.0);
                             let fut = async move {
-                                <T as AgentControllerService>::hand_back_thread_inputs(
+                                <T as AgentControllerService>::check_runtime_bindings(
                                         &inner,
                                         request,
                                     )
@@ -3842,7 +3842,7 @@ pub mod agent_controller_service_server {
                     let max_encoding_message_size = self.max_encoding_message_size;
                     let inner = self.inner.clone();
                     let fut = async move {
-                        let method = HandBackThreadInputsSvc(inner);
+                        let method = CheckRuntimeBindingsSvc(inner);
                         let codec = tonic_prost::ProstCodec::default();
                         let mut grpc = tonic::server::Grpc::new(codec)
                             .apply_compression_config(

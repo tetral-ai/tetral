@@ -29,7 +29,7 @@ func (t *postgresqlTransaction) SetDriveBinding(ctx context.Context, sessionID s
 	if err := t.insertDriveBinding(ctx, sessionID, binding); err != nil {
 		return err
 	}
-	return t.advanceDriveConfigGeneration(ctx, sessionID)
+	return t.advanceConfigGeneration(ctx, sessionID)
 }
 
 func (t *postgresqlTransaction) insertDriveBinding(ctx context.Context, sessionID string, binding DriveBinding) error {
@@ -58,12 +58,23 @@ func (t *postgresqlTransaction) DeleteDriveBinding(ctx context.Context, sessionI
 		string(t.workspaceID), sessionID, driveID); err != nil {
 		return err
 	}
-	return t.advanceDriveConfigGeneration(ctx, sessionID)
+	return t.advanceConfigGeneration(ctx, sessionID)
 }
 
-func (t *postgresqlTransaction) advanceDriveConfigGeneration(ctx context.Context, sessionID string) error {
+func (t *postgresqlTransaction) advanceConfigGeneration(ctx context.Context, sessionID string) error {
 	if _, err := t.tx.Exec(ctx,
-		`UPDATE sessions SET config_generation = config_generation + 1 WHERE workspace_id = $1 AND id = $2`,
+		`UPDATE sessions session
+		    SET config_generation = session.config_generation + 1,
+		        config_after_accept_order = COALESCE((
+		            SELECT CASE WHEN session.config_generation > binding.config_generation
+		                        THEN session.config_after_accept_order
+		                        ELSE (SELECT COALESCE(max(inbox.accept_order), 0)
+		                                FROM session_runtime_inbox inbox
+		                               WHERE inbox.workspace_id = session.workspace_id AND inbox.session_id = session.id)
+		                   END
+		              FROM session_runtime_bindings binding
+		             WHERE binding.workspace_id = session.workspace_id AND binding.session_id = session.id), 0)
+		  WHERE session.workspace_id = $1 AND session.id = $2`,
 		string(t.workspaceID), sessionID,
 	); err != nil {
 		return err

@@ -476,6 +476,7 @@ impl Probe {
                             ),
                         },
                         agent_controller::LoadContextRequest::default(),
+                        None,
                         &signal,
                     )
                     .await;

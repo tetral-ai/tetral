@@ -50,7 +50,7 @@ type Store interface {
 	CommitRuntimeTermination(context.Context, *agentcontrollerv1.CommitRuntimeTerminationRequest) (*agentcontrollerv1.CommitRuntimeTerminationResponse, error)
 	StoreThreadPrompt(context.Context, *agentcontrollerv1.StoreThreadPromptRequest) (*agentcontrollerv1.StoreThreadPromptResponse, error)
 	AppendRuntimeNotification(context.Context, *agentcontrollerv1.AppendRuntimeNotificationRequest) (*agentcontrollerv1.AppendRuntimeNotificationResponse, error)
-	HandBackThreadInputs(context.Context, *agentcontrollerv1.HandBackThreadInputsRequest) (*agentcontrollerv1.HandBackThreadInputsResponse, error)
+	CheckRuntimeBindings(context.Context, *agentcontrollerv1.CheckRuntimeBindingsRequest) (*agentcontrollerv1.CheckRuntimeBindingsResponse, error)
 }
 
 type Server struct {
@@ -189,16 +189,12 @@ func (s Server) AppendRuntimeNotification(ctx context.Context, request *agentcon
 	return response, err
 }
 
-func (s Server) HandBackThreadInputs(ctx context.Context, request *agentcontrollerv1.HandBackThreadInputsRequest) (*agentcontrollerv1.HandBackThreadInputsResponse, error) {
+func (s Server) CheckRuntimeBindings(ctx context.Context, request *agentcontrollerv1.CheckRuntimeBindingsRequest) (*agentcontrollerv1.CheckRuntimeBindingsResponse, error) {
 	store, err := s.requireStore()
 	if err != nil {
 		return nil, err
 	}
-	response, err := store.HandBackThreadInputs(ctx, request)
-	if runtimecontrol.IsScopeSupersededError(err) {
-		return &agentcontrollerv1.HandBackThreadInputsResponse{Outcome: &agentcontrollerv1.HandBackThreadInputsResponse_Stale{Stale: &agentcontrollerv1.HandBackThreadInputsStale{}}}, nil
-	}
-	return response, err
+	return store.CheckRuntimeBindings(ctx, request)
 }
 
 func (s Server) CommitRuntimeTermination(ctx context.Context, request *agentcontrollerv1.CommitRuntimeTerminationRequest) (*agentcontrollerv1.CommitRuntimeTerminationResponse, error) {

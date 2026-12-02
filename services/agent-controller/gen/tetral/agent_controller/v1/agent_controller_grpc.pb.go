@@ -56,7 +56,7 @@ const (
 	AgentControllerService_CommitRuntimeTermination_FullMethodName      = "/tetral.agent_controller.v1.AgentControllerService/CommitRuntimeTermination"
 	AgentControllerService_StoreThreadPrompt_FullMethodName             = "/tetral.agent_controller.v1.AgentControllerService/StoreThreadPrompt"
 	AgentControllerService_AppendRuntimeNotification_FullMethodName     = "/tetral.agent_controller.v1.AgentControllerService/AppendRuntimeNotification"
-	AgentControllerService_HandBackThreadInputs_FullMethodName          = "/tetral.agent_controller.v1.AgentControllerService/HandBackThreadInputs"
+	AgentControllerService_CheckRuntimeBindings_FullMethodName          = "/tetral.agent_controller.v1.AgentControllerService/CheckRuntimeBindings"
 )
 
 // AgentControllerServiceClient is the client API for AgentControllerService service.
@@ -100,7 +100,7 @@ type AgentControllerServiceClient interface {
 	CommitRuntimeTermination(ctx context.Context, in *CommitRuntimeTerminationRequest, opts ...grpc.CallOption) (*CommitRuntimeTerminationResponse, error)
 	StoreThreadPrompt(ctx context.Context, in *StoreThreadPromptRequest, opts ...grpc.CallOption) (*StoreThreadPromptResponse, error)
 	AppendRuntimeNotification(ctx context.Context, in *AppendRuntimeNotificationRequest, opts ...grpc.CallOption) (*AppendRuntimeNotificationResponse, error)
-	HandBackThreadInputs(ctx context.Context, in *HandBackThreadInputsRequest, opts ...grpc.CallOption) (*HandBackThreadInputsResponse, error)
+	CheckRuntimeBindings(ctx context.Context, in *CheckRuntimeBindingsRequest, opts ...grpc.CallOption) (*CheckRuntimeBindingsResponse, error)
 }
 
 type agentControllerServiceClient struct {
@@ -481,10 +481,10 @@ func (c *agentControllerServiceClient) AppendRuntimeNotification(ctx context.Con
 	return out, nil
 }
 
-func (c *agentControllerServiceClient) HandBackThreadInputs(ctx context.Context, in *HandBackThreadInputsRequest, opts ...grpc.CallOption) (*HandBackThreadInputsResponse, error) {
+func (c *agentControllerServiceClient) CheckRuntimeBindings(ctx context.Context, in *CheckRuntimeBindingsRequest, opts ...grpc.CallOption) (*CheckRuntimeBindingsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(HandBackThreadInputsResponse)
-	err := c.cc.Invoke(ctx, AgentControllerService_HandBackThreadInputs_FullMethodName, in, out, cOpts...)
+	out := new(CheckRuntimeBindingsResponse)
+	err := c.cc.Invoke(ctx, AgentControllerService_CheckRuntimeBindings_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -532,7 +532,7 @@ type AgentControllerServiceServer interface {
 	CommitRuntimeTermination(context.Context, *CommitRuntimeTerminationRequest) (*CommitRuntimeTerminationResponse, error)
 	StoreThreadPrompt(context.Context, *StoreThreadPromptRequest) (*StoreThreadPromptResponse, error)
 	AppendRuntimeNotification(context.Context, *AppendRuntimeNotificationRequest) (*AppendRuntimeNotificationResponse, error)
-	HandBackThreadInputs(context.Context, *HandBackThreadInputsRequest) (*HandBackThreadInputsResponse, error)
+	CheckRuntimeBindings(context.Context, *CheckRuntimeBindingsRequest) (*CheckRuntimeBindingsResponse, error)
 	mustEmbedUnimplementedAgentControllerServiceServer()
 }
 
@@ -654,8 +654,8 @@ func (UnimplementedAgentControllerServiceServer) StoreThreadPrompt(context.Conte
 func (UnimplementedAgentControllerServiceServer) AppendRuntimeNotification(context.Context, *AppendRuntimeNotificationRequest) (*AppendRuntimeNotificationResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AppendRuntimeNotification not implemented")
 }
-func (UnimplementedAgentControllerServiceServer) HandBackThreadInputs(context.Context, *HandBackThreadInputsRequest) (*HandBackThreadInputsResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method HandBackThreadInputs not implemented")
+func (UnimplementedAgentControllerServiceServer) CheckRuntimeBindings(context.Context, *CheckRuntimeBindingsRequest) (*CheckRuntimeBindingsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CheckRuntimeBindings not implemented")
 }
 func (UnimplementedAgentControllerServiceServer) mustEmbedUnimplementedAgentControllerServiceServer() {
 }
@@ -1345,20 +1345,20 @@ func _AgentControllerService_AppendRuntimeNotification_Handler(srv interface{}, 
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentControllerService_HandBackThreadInputs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(HandBackThreadInputsRequest)
+func _AgentControllerService_CheckRuntimeBindings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CheckRuntimeBindingsRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(AgentControllerServiceServer).HandBackThreadInputs(ctx, in)
+		return srv.(AgentControllerServiceServer).CheckRuntimeBindings(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: AgentControllerService_HandBackThreadInputs_FullMethodName,
+		FullMethod: AgentControllerService_CheckRuntimeBindings_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentControllerServiceServer).HandBackThreadInputs(ctx, req.(*HandBackThreadInputsRequest))
+		return srv.(AgentControllerServiceServer).CheckRuntimeBindings(ctx, req.(*CheckRuntimeBindingsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1519,8 +1519,8 @@ var AgentControllerService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _AgentControllerService_AppendRuntimeNotification_Handler,
 		},
 		{
-			MethodName: "HandBackThreadInputs",
-			Handler:    _AgentControllerService_HandBackThreadInputs_Handler,
+			MethodName: "CheckRuntimeBindings",
+			Handler:    _AgentControllerService_CheckRuntimeBindings_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

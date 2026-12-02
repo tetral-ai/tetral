@@ -14,6 +14,9 @@ pub struct RuntimeProcessId(pub String);
 pub struct RuntimeBindingToken(pub String);
 
 #[derive(Clone, PartialEq, Eq)]
+pub struct RegistrationReceipt(pub String);
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct BearerToken(pub String);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -25,6 +28,12 @@ pub struct ContextSequence(pub i64);
 impl std::fmt::Debug for RuntimeBindingToken {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("RuntimeBindingToken(..)")
+    }
+}
+
+impl std::fmt::Debug for RegistrationReceipt {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("RegistrationReceipt(..)")
     }
 }
 

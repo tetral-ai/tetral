@@ -81,6 +81,9 @@ yourself.
 | `TestEngineChainAnIdleThreadIsArchivedWhileItsMessageWaitsAndTheMessageIsVoided` | `engine_chain_archive_test.go` | the same for a thread's archive |
 | `TestEngineChainAnIdleSessionIsArchivedWhileARuntimeHoldsItsMessageAndTheRuntimesCommitIsRefused` | `engine_chain_archive_test.go` | the same while a Runtime holds the message: the Runtime's commit of it is refused and the Session's binding is released (about a minute, the release's cycle) |
 | `TestEngineChainAThreadArchiveAndARuntimesCommitAtTheSameTimeBothEndWithNoInternalError` | `engine_chain_archive_test.go` | a thread's archive and the Runtime's commit of that thread's message, held until both wait for a lock: the commit is stored, the archive answers 200 or 409, and no internal error is recorded |
+| `TestEngineChainConfigurationUpdateQueuesInArrivalOrder` | `engine_chain_configuration_queue_test.go` | two changes of an unbound Session owe nothing and its first load is under the latest generation; work stored while Agent Controller is stopped reaches the Runtime in the order it arrived: a notice, one configuration call of the latest of two changes, a notice; then a message, a notice, a change, a message |
+| `TestEngineChainArchivedSessionIdleReleaseFreesCapacityForNextSession` | `engine_chain_release_test.go` | on a Runtime with one place, the archive of the Session that holds it is followed by its release and the Runtime's cleanup, and the same process accepts the next Session |
+| `TestEngineChainDeletedSessionCleansBindingAttachmentsAndFreesCapacity` | `engine_chain_release_test.go` | a deleted Session's binding, attachment row and stored object are gone, its cleanup is marked finished, the same process accepts the next Session, and no answer about it holds an internal word |
 | `TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings` | `engine_chain_controller_test.go` | a second Agent Controller started beside the first: the first exits, and a silent Runtime is not retired by the first's shorter freshness time |
 | `TestEngineChainAReplacedControllerRenewsNoRuntimeByItsOwnSettings` | `engine_chain_controller_test.go` | a replaced Agent Controller with a longer freshness time, still running: a Runtime's report to it is refused and moves no time, and the Agent Controller in charge retires the Runtime by its own shorter time |
 | `TestEngineChainAnInternalFailureOfARequestIsRecordedAndCountedOnceForTheOperator` | `engine_chain_operator_signal_test.go` | a request that fails inside answers `internal error` and leaves one operator's record and one count |
@@ -91,30 +94,6 @@ yourself.
 
 The paths no test drives yet, and the check that would prove each, are listed
 in [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).
-
-## A test that plays the controller
-
-Some orders of events cannot be made with real processes: a request that
-arrives between the controller's read and its decision, a Runtime that answers
-what the real Runtime does not answer yet, a transaction that rolls back. For
-these, a test builds the state through the public address with the four
-processes, then ends the Agent Controller process and takes its place
-(`c.playController()`): it registers the next incarnation and calls the real
-`deliverystore` and the real `delivery.Controller` on the same database, step
-by step, with a Runtime of its own behind `delivery.RuntimeCommandSender`
-where an answer has to be held or chosen. Nothing of the store or of the
-controller is replaced. Such a test has about ten seconds after it ended the
-controller: the real Runtime's reports are no longer taken, and it is retired
-for silence after that.
-
-| What a test does | With |
-| --- | --- |
-| end the Agent Controller and take its place | `controller := c.playController()` |
-| read what a Session is owed | `controller.owed(session)` |
-| one decision, one storing | `controller.store.PrepareRuntimeCommand(…)`, `MarkRuntimeInputAccepted(…)`, `FinalizeRuntimeDelivery(…)` |
-| run the real controller loop against a Runtime of the test | `controller.run(sender)` |
-| a second controller of real processes | `c.startController(grpcOffset, httpOffset, settings…)` |
-| one input's row | `c.inputRow(session, input)`: `status/call/tries` |
 
 ## A test that plays a Runtime
 
@@ -160,6 +139,9 @@ cargo test --locked -p tetral-runtime-testkit --test thread_level --test session
 | kill or find a process | `c.kill("runtime-1")`, `c.pid("entry")` |
 | more Runtimes, or none | `c.writeRuntime(id, grpcOffset, httpOffset, capacity)` before `start`; `c.removeRuntime("runtime-1")`; `c.startRuntime(…)` starts one by hand so that the test owns its process |
 | call `runtimeapi` as a Runtime would | `c.runtimeAPIAs("runtime-1")` with `c.scopeOf(session, binding)` |
+| a setting of a process | `c.env = append(c.env, "NAME=value")` before `c.start()`, for the settings the launcher passes on ([its README](../internal/launcher/README.md#commands)) |
+| an Agent Controller of the test's own, beside the first or after it ended | `c.startController(grpcOffset, httpOffset, settings…)` returns its PID |
+| the commands a Runtime served, in order | `c.runtimeCalls("runtime-1")`, with `TETRAL_LOG_LEVEL=debug` |
 
 When a launcher command fails, the failure prints the command's output and the
 last lines of each process's log.
@@ -199,16 +181,14 @@ Rules that keep these tests worth having:
 1. **Through the public address and the rows.** A test sends what a developer
    sends and reads what the database holds. It does not call a package's
    function to put the system into a state, and it does not assert on a text
-   meant for a person. The exception is a state only a Runtime's run can
-   make and the Runtime does not make yet (a child thread, mail between
-   threads): a test that plays the controller writes it with the producer's
-   own function.
+   meant for a person.
 2. **One path, named by what it proves.** The name is a sentence; the test
    fails for one reason.
 3. **Real processes.** Nothing is replaced by a double. A fault is made the
    way it happens: a process is killed, stopped or started again. Where the
-   order of two events must be exact, the test plays the controller (above)
-   and nothing else.
+   order of Agent Controller's work must be exact, the test ends the real
+   Agent Controller, stores the work through the public address and starts
+   one again (`c.startController`).
 4. **Wait for a state, never for a time.** `c.eventually` with a limit; no
    sleep.
 5. **When the path was in the table of unproven paths**, remove its line from

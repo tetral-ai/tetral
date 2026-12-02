@@ -158,7 +158,8 @@ where
         thread_idle: config.thread_idle,
     };
     let registry = SessionRegistry::start(&root, ports.calls.clone(), &start.metrics, settings);
-    let handlers = RuntimeCommands::new(registry, config.runtime_id.clone(), process.clone());
+    let handlers =
+        RuntimeCommands::new(registry.clone(), config.runtime_id.clone(), process.clone());
     let grpc = runtime_grpc(
         runtime_handlers(handlers),
         ports.tokens,
@@ -206,6 +207,12 @@ where
             ));
         }
     };
+    let registered = registry
+        .registered(registration.clone(), &scope.signal())
+        .await;
+    if registered.is_err() {
+        return Ok(());
+    }
     lifecycle.record_accepting();
     owner.set(Readiness::Ready);
     start.cold_start.end_phase(ColdStartPhase::Ready);

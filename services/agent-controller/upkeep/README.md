@@ -58,10 +58,14 @@ idle; `session_runtime_status.cleanup_after` holds the time. The pass
    - then everything the binding held is handed back to `queued`
      (`HandBackRuntimeInputsTx`), each turn that waits only for its
      continuation is ended, and exactly that binding is cleared;
-4. after the commit, tells the Runtime (`CleanupSession`) so that it drops
-   the Session's hot state. The release is complete without that call: a
-   Runtime that was not told finds, at its next write, that it holds no
-   binding. A failed call writes `upkeep.idle_release.runtime_not_told`.
+4. after the commit, tells the Runtime once (`CleanupSession` with the reason
+   `EXPIRED`, addressed by the binding just removed) so that it drops the
+   Session from memory and its place is free for another Session. The
+   release is complete without that call: a Runtime that was not told
+   learns it at its next binding check (`CheckRuntimeBindings`, every
+   `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS`), at its next write, or when a
+   later binding of the Session delivers to it. A failed call writes
+   `upkeep.idle_release.runtime_not_told`.
 
 Nothing claims a Session before its release and no public request is refused
 because a release is under way: the release is one transaction, and a request

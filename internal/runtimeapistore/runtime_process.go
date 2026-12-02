@@ -2,10 +2,12 @@ package runtimeapistore
 
 import (
 	"context"
+	"database/sql"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/internalgrpc/auth"
 	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
@@ -62,4 +64,61 @@ func (s *PostgreSQLStore) ReportRuntimeProcess(ctx context.Context, request *age
 		return nil, runtimeAPIContextError(ctx, err)
 	}
 	return &agentcontrollerv1.ReportRuntimeProcessResponse{RuntimeProcessId: process.ID, Phase: request.GetPhase(), Current: process.Current}, nil
+}
+
+func (s *PostgreSQLStore) CheckRuntimeBindings(ctx context.Context, request *agentcontrollerv1.CheckRuntimeBindingsRequest) (*agentcontrollerv1.CheckRuntimeBindingsResponse, error) {
+	if err := s.ProcessPolicy.Validate(); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, "runtime process policy is unavailable")
+	}
+	identity, err := authenticatedRuntimeProcess(ctx, request.GetRuntimeProcessId())
+	if err != nil {
+		return nil, err
+	}
+	if request.GetRegistrationReceipt() == "" {
+		return nil, status.Error(codes.InvalidArgument, "runtime binding check is malformed")
+	}
+	var workspaces []string
+	asked := map[string][]int{}
+	for index, binding := range request.GetBindings() {
+		if binding.GetWorkspaceId() == "" || binding.GetSessionId() == "" || binding.GetBindingId() == "" || binding.GetBindingGeneration() <= 0 {
+			return nil, status.Error(codes.InvalidArgument, "runtime binding check is malformed")
+		}
+		if _, listed := asked[binding.GetWorkspaceId()]; !listed {
+			workspaces = append(workspaces, binding.GetWorkspaceId())
+		}
+		asked[binding.GetWorkspaceId()] = append(asked[binding.GetWorkspaceId()], index)
+	}
+	if s.Client == nil {
+		return nil, status.Error(codes.Unavailable, "runtime registry is unavailable")
+	}
+	err = s.Client.WithTx(ctx, "runtimeapi.check_runtime_bindings.process", &sql.TxOptions{ReadOnly: true}, func(tx *dbconnect.Tx) error {
+		return runtimecontrol.ReadProcessInTimeTx(ctx, tx, identity, request.GetRegistrationReceipt(), s.ProcessPolicy.Freshness)
+	})
+	if err != nil {
+		return nil, runtimeAPIContextError(ctx, err)
+	}
+	standings := make([]*agentcontrollerv1.RuntimeBindingStanding, len(request.GetBindings()))
+	for _, workspaceID := range workspaces {
+		err := s.Client.WithWorkspaceReadOnlyTx(ctx, workspaceID, "runtimeapi.check_runtime_bindings", func(tx *dbconnect.Tx) error {
+			for _, index := range asked[workspaceID] {
+				binding := request.GetBindings()[index]
+				held, err := runtimecontrol.ReadBindingHeldByProcessTx(ctx, tx, runtimecontrol.BindingAddress{
+					WorkspaceID: workspaceID, SessionID: binding.GetSessionId(), BindingID: binding.GetBindingId(), BindingGeneration: binding.GetBindingGeneration(),
+				}, identity)
+				if err != nil {
+					return err
+				}
+				presence := agentcontrollerv1.RuntimeBindingPresence_RUNTIME_BINDING_PRESENCE_ABSENT
+				if held {
+					presence = agentcontrollerv1.RuntimeBindingPresence_RUNTIME_BINDING_PRESENCE_PRESENT
+				}
+				standings[index] = &agentcontrollerv1.RuntimeBindingStanding{Binding: binding, Presence: presence}
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, runtimeAPIContextError(ctx, err)
+		}
+	}
+	return &agentcontrollerv1.CheckRuntimeBindingsResponse{Bindings: standings}, nil
 }

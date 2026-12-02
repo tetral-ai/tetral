@@ -259,14 +259,6 @@ func runtimeResultFromCleanup(response *agentruntimev1.CleanupSessionResponse) d
 		return deliverystore.RuntimeDeliveryResult{Status: deliverystore.RuntimeDeliveryDuplicate}
 	}
 	if rejected := response.GetRejected(); rejected != nil {
-		if rejected.GetReason() == agentruntimev1.CleanupSessionFailure_CLEANUP_SESSION_FAILURE_SESSION_BUSY {
-			return deliverystore.RuntimeDeliveryResult{
-				Status:       deliverystore.RuntimeDeliveryRejected,
-				Retryable:    rejected.GetRetryable(),
-				ErrorKind:    "cleanup_session_busy",
-				ErrorMessage: "runtime session is busy",
-			}
-		}
 		return rejectedRuntimeResponse(runtimeFailureKind(rejected.GetReason().String()), rejected.GetRetryable())
 	}
 	return invalidRuntimeResponse()

@@ -23,6 +23,7 @@ const (
 		status TEXT NOT NULL,
 		lifecycle_state TEXT NOT NULL DEFAULT 'admitted',
 		config_generation BIGINT NOT NULL DEFAULT 1,
+		config_after_accept_order BIGINT NOT NULL DEFAULT 0,
 		usage_json TEXT NOT NULL DEFAULT '{}',
 		archived_at TIMESTAMPTZ,
 		agent_id TEXT NOT NULL,
@@ -46,7 +47,8 @@ const (
 			FOREIGN KEY (workspace_id, agent_id, agent_version, agent_version_id) REFERENCES agent_versions(workspace_id, agent_id, version, id) ON DELETE RESTRICT,
 		CONSTRAINT sessions_status_shape CHECK (status IN ('idle', 'running', 'rescheduling', 'terminated')),
 		CONSTRAINT sessions_lifecycle_state_shape CHECK (lifecycle_state IN ('admitted', 'active', 'archiving', 'archived', 'deleted')),
-		CONSTRAINT sessions_config_generation_shape CHECK (config_generation > 0)
+		CONSTRAINT sessions_config_generation_shape CHECK (config_generation > 0),
+		CONSTRAINT sessions_config_after_accept_order_shape CHECK (config_after_accept_order >= 0)
 	)`
 
 	createPostgreSQLSessionThreadsTable = `CREATE TABLE IF NOT EXISTS session_threads (

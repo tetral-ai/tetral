@@ -42,7 +42,7 @@ service AgentControllerService {
   rpc CommitRuntimeTermination(CommitRuntimeTerminationRequest) returns (CommitRuntimeTerminationResponse);
   rpc StoreThreadPrompt(StoreThreadPromptRequest) returns (StoreThreadPromptResponse);
   rpc AppendRuntimeNotification(AppendRuntimeNotificationRequest) returns (AppendRuntimeNotificationResponse);
-  rpc HandBackThreadInputs(HandBackThreadInputsRequest) returns (HandBackThreadInputsResponse);
+  rpc CheckRuntimeBindings(CheckRuntimeBindingsRequest) returns (CheckRuntimeBindingsResponse);
 }
 
 enum ChildLifecycleDisposition {
@@ -1294,18 +1294,26 @@ message AppendRuntimeNotificationDuplicate {
 message AppendRuntimeNotificationConflict {}
 message AppendRuntimeNotificationStale {}
 
-message HandBackThreadInputsRequest {
-  RuntimeScope scope = 1;
-  repeated string runtime_input_ids = 2;
+message CheckRuntimeBindingsRequest {
+  string runtime_process_id = 1;
+  string registration_receipt = 2;
+  repeated RuntimeBindingCheck bindings = 3;
 }
-
-message HandBackThreadInputsResponse {
-  oneof outcome {
-    HandBackThreadInputsHandedBack handed_back = 1;
-    HandBackThreadInputsStale stale = 2;
-  }
+message RuntimeBindingCheck {
+  string workspace_id = 1;
+  string session_id = 2;
+  string binding_id = 3;
+  int64 binding_generation = 4;
 }
-message HandBackThreadInputsHandedBack {
-  repeated string runtime_input_ids = 1;
+enum RuntimeBindingPresence {
+  RUNTIME_BINDING_PRESENCE_UNSPECIFIED = 0;
+  RUNTIME_BINDING_PRESENCE_PRESENT = 1;
+  RUNTIME_BINDING_PRESENCE_ABSENT = 2;
 }
-message HandBackThreadInputsStale {}
+message CheckRuntimeBindingsResponse {
+  repeated RuntimeBindingStanding bindings = 1;
+}
+message RuntimeBindingStanding {
+  RuntimeBindingCheck binding = 1;
+  RuntimeBindingPresence presence = 2;
+}

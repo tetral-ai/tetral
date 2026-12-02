@@ -124,7 +124,7 @@ func owedRowStateTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (owedR
 		).Scan(&state.owed, &state.current)
 	case KindRuntimeConfigUpdate:
 		err = tx.QueryRow(ctx,
-			`SELECT session.config_generation > binding.config_generation AND session.config_generation >= $3::bigint,
+			`SELECT session.config_generation > binding.config_generation AND session.config_generation = $3::bigint,
 			        binding.config_call_id IS NOT DISTINCT FROM $4
 			   FROM session_runtime_bindings binding
 			   JOIN sessions session ON session.workspace_id = binding.workspace_id AND session.id = binding.session_id
@@ -152,19 +152,21 @@ func owedRowStateTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (owedR
 
 func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string) ([]OwedWork, error) {
 	var lifecycleState, sessionStatus string
-	var sessionGeneration int64
+	var sessionGeneration, configAfterAcceptOrder int64
 	var deleteCleanupID sql.NullString
 	var deleteFinished sql.NullTime
 	var bindingGeneration sql.NullInt64
+	var configSent sql.NullBool
 	err := tx.QueryRow(ctx,
-		`SELECT session.lifecycle_state, session.status, session.config_generation, session.delete_cleanup_id,
-		        session.delete_cleanup_finished_at, binding.config_generation
+		`SELECT session.lifecycle_state, session.status, session.config_generation, session.config_after_accept_order,
+		        session.delete_cleanup_id, session.delete_cleanup_finished_at, binding.config_generation,
+		        binding.config_call_id IS NOT NULL
 		   FROM sessions session
 		   LEFT JOIN session_runtime_bindings binding
 		     ON binding.workspace_id = session.workspace_id AND binding.session_id = session.id
 		  WHERE session.workspace_id = $1 AND session.id = $2`,
 		workspaceID, sessionID,
-	).Scan(&lifecycleState, &sessionStatus, &sessionGeneration, &deleteCleanupID, &deleteFinished, &bindingGeneration)
+	).Scan(&lifecycleState, &sessionStatus, &sessionGeneration, &configAfterAcceptOrder, &deleteCleanupID, &deleteFinished, &bindingGeneration, &configSent)
 	if dbconnect.IsNoRows(err) {
 		return nil, nil
 	}
@@ -186,13 +188,6 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 	bound := bindingGeneration.Valid
 	var work []OwedWork
 	configOwed := bound && sessionGeneration > bindingGeneration.Int64
-	if configOwed {
-		config := base
-		config.Kind = KindRuntimeConfigUpdate
-		config.ConfigGeneration = strconv.FormatInt(sessionGeneration, 10)
-		config.RuntimeInputID = runtimeConfigUpdateInputID(sessionID, config.ConfigGeneration)
-		work = append(work, config)
-	}
 	recovering := map[string]bool{}
 	marked := map[string]string{}
 	threadRows, err := tx.Query(ctx,
@@ -236,7 +231,7 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 	inputRows, err := tx.Query(ctx,
 		`SELECT inbox.session_thread_id, inbox.runtime_input_id, inbox.input_kind, inbox.status, inbox.event_ids_json,
 		        COALESCE(inbox.sequence_from, 0), COALESCE(inbox.sequence_to, 0), COALESCE(inbox.rejection_reason_code, ''),
-		        inbox.delivery_tries, inbox.delivery_refused, inbox.run_id IS NOT NULL,
+		        inbox.delivery_tries, inbox.delivery_refused, inbox.run_id IS NOT NULL, inbox.accept_order,
 		        COALESCE((SELECT message.change FROM session_machine_messages message
 		                   WHERE message.workspace_id = inbox.workspace_id AND message.session_id = inbox.session_id
 		                     AND message.runtime_input_id = inbox.runtime_input_id), '')
@@ -252,13 +247,15 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 		return nil, err
 	}
 	taken := map[string]bool{}
+	acceptedBeforeConfig := false
 	for inputRows.Next() {
 		input := base
 		input.Kind, input.MaxTries = KindRuntimeInput, runtimeinput.MaxDeliveryTries
 		var status, eventIDsJSON, change string
 		var refused bool
+		var acceptOrder int64
 		if err := inputRows.Scan(&input.SessionThreadID, &input.RuntimeInputID, &input.InputKind, &status, &eventIDsJSON,
-			&input.SequenceFrom, &input.SequenceTo, &input.RejectionReasonCode, &input.Tries, &refused, &input.HeldByRun, &change); err != nil {
+			&input.SequenceFrom, &input.SequenceTo, &input.RejectionReasonCode, &input.Tries, &refused, &input.HeldByRun, &acceptOrder, &change); err != nil {
 			return nil, errors.Join(err, inputRows.Close())
 		}
 		if err := json.Unmarshal([]byte(eventIDsJSON), &input.EventIDs); err != nil {
@@ -268,7 +265,7 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 			input.EventIDs, input.SequenceFrom, input.SequenceTo = nil, 0, 0
 		}
 		input.CommittedInterrupt = status != "queued" && status != "delivering" && status != "accepted"
-		if recovering[input.SessionThreadID] || taken[input.SessionThreadID] {
+		if recovering[input.SessionThreadID] {
 			continue
 		}
 		if input.CommittedInterrupt && marked[input.SessionThreadID] != input.RuntimeInputID {
@@ -287,6 +284,12 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 			input.StartsAgain = true
 		}
 		if configOwed && input.InputKind != "interrupt_control" {
+			if configSent.Bool || acceptOrder > configAfterAcceptOrder {
+				continue
+			}
+			acceptedBeforeConfig = true
+		}
+		if taken[input.SessionThreadID] {
 			continue
 		}
 		taken[input.SessionThreadID] = true
@@ -294,6 +297,13 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 	}
 	if err := errors.Join(inputRows.Err(), inputRows.Close()); err != nil {
 		return nil, err
+	}
+	if configOwed && !acceptedBeforeConfig {
+		config := base
+		config.Kind = KindRuntimeConfigUpdate
+		config.ConfigGeneration = strconv.FormatInt(sessionGeneration, 10)
+		config.RuntimeInputID = runtimeConfigUpdateInputID(sessionID, config.ConfigGeneration)
+		work = append([]OwedWork{config}, work...)
 	}
 	return work, nil
 }
@@ -323,10 +333,10 @@ func settleOwedTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork, now time
 			    SET config_generation = GREATEST(config_generation, $3::bigint), config_call_id = NULL
 			  WHERE workspace_id = $1 AND session_id = $2`,
 			owed.WorkspaceID, owed.SessionID, owed.ConfigGeneration)
-		if err != nil {
+		if err != nil || !runtimecontrol.RowsAffected(result) {
 			return false, err
 		}
-		return runtimecontrol.RowsAffected(result), nil
+		return true, runtimecontrol.ResetConfigAfterAcceptOrderTx(ctx, tx, owed.WorkspaceID, owed.SessionID)
 	case KindSessionDeleteCleanup:
 		result, err := tx.Exec(ctx,
 			`UPDATE sessions session SET delete_cleanup_finished_at = $4

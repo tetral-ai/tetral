@@ -281,8 +281,11 @@ var runtimeAPITextFields = map[string]string{
 	"AppendRuntimeNotificationRequest.text":                        "content:model",
 	"AppendRuntimeNotificationRequest.announced_state_json":        "content:record",
 	"AppendRuntimeNotificationCommitted.text":                      "content:model",
-	"HandBackThreadInputsRequest.runtime_input_ids":                "identifier",
-	"HandBackThreadInputsHandedBack.runtime_input_ids":             "identifier",
+	"CheckRuntimeBindingsRequest.runtime_process_id":               "identifier",
+	"CheckRuntimeBindingsRequest.registration_receipt":             "identifier",
+	"RuntimeBindingCheck.workspace_id":                             "identifier",
+	"RuntimeBindingCheck.session_id":                               "identifier",
+	"RuntimeBindingCheck.binding_id":                               "identifier",
 }
 
 func runtimeAPIStringFields(file protoreflect.FileDescriptor) []string {

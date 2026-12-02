@@ -438,6 +438,45 @@ export function runtimeHandoffDispositionToJSON(object: RuntimeHandoffDispositio
   }
 }
 
+export enum RuntimeBindingPresence {
+  RUNTIME_BINDING_PRESENCE_UNSPECIFIED = 0,
+  RUNTIME_BINDING_PRESENCE_PRESENT = 1,
+  RUNTIME_BINDING_PRESENCE_ABSENT = 2,
+  UNRECOGNIZED = -1,
+}
+
+export function runtimeBindingPresenceFromJSON(object: any): RuntimeBindingPresence {
+  switch (object) {
+    case 0:
+    case "RUNTIME_BINDING_PRESENCE_UNSPECIFIED":
+      return RuntimeBindingPresence.RUNTIME_BINDING_PRESENCE_UNSPECIFIED;
+    case 1:
+    case "RUNTIME_BINDING_PRESENCE_PRESENT":
+      return RuntimeBindingPresence.RUNTIME_BINDING_PRESENCE_PRESENT;
+    case 2:
+    case "RUNTIME_BINDING_PRESENCE_ABSENT":
+      return RuntimeBindingPresence.RUNTIME_BINDING_PRESENCE_ABSENT;
+    case -1:
+    case "UNRECOGNIZED":
+    default:
+      return RuntimeBindingPresence.UNRECOGNIZED;
+  }
+}
+
+export function runtimeBindingPresenceToJSON(object: RuntimeBindingPresence): string {
+  switch (object) {
+    case RuntimeBindingPresence.RUNTIME_BINDING_PRESENCE_UNSPECIFIED:
+      return "RUNTIME_BINDING_PRESENCE_UNSPECIFIED";
+    case RuntimeBindingPresence.RUNTIME_BINDING_PRESENCE_PRESENT:
+      return "RUNTIME_BINDING_PRESENCE_PRESENT";
+    case RuntimeBindingPresence.RUNTIME_BINDING_PRESENCE_ABSENT:
+      return "RUNTIME_BINDING_PRESENCE_ABSENT";
+    case RuntimeBindingPresence.UNRECOGNIZED:
+    default:
+      return "UNRECOGNIZED";
+  }
+}
+
 export interface RuntimeContextDelta {
   parts: RuntimeContextPart[];
 }
@@ -1594,21 +1633,26 @@ export interface AppendRuntimeNotificationConflict {
 export interface AppendRuntimeNotificationStale {
 }
 
-export interface HandBackThreadInputsRequest {
-  scope: RuntimeScope | undefined;
-  runtimeInputIds: string[];
+export interface CheckRuntimeBindingsRequest {
+  runtimeProcessId: string;
+  registrationReceipt: string;
+  bindings: RuntimeBindingCheck[];
 }
 
-export interface HandBackThreadInputsResponse {
-  handedBack?: HandBackThreadInputsHandedBack | undefined;
-  stale?: HandBackThreadInputsStale | undefined;
+export interface RuntimeBindingCheck {
+  workspaceId: string;
+  sessionId: string;
+  bindingId: string;
+  bindingGeneration: number;
 }
 
-export interface HandBackThreadInputsHandedBack {
-  runtimeInputIds: string[];
+export interface CheckRuntimeBindingsResponse {
+  bindings: RuntimeBindingStanding[];
 }
 
-export interface HandBackThreadInputsStale {
+export interface RuntimeBindingStanding {
+  binding: RuntimeBindingCheck | undefined;
+  presence: RuntimeBindingPresence;
 }
 
 function createBaseRuntimeContextDelta(): RuntimeContextDelta {
@@ -21200,25 +21244,28 @@ export const AppendRuntimeNotificationStale: MessageFns<AppendRuntimeNotificatio
   },
 };
 
-function createBaseHandBackThreadInputsRequest(): HandBackThreadInputsRequest {
-  return { scope: undefined, runtimeInputIds: [] };
+function createBaseCheckRuntimeBindingsRequest(): CheckRuntimeBindingsRequest {
+  return { runtimeProcessId: "", registrationReceipt: "", bindings: [] };
 }
 
-export const HandBackThreadInputsRequest: MessageFns<HandBackThreadInputsRequest> = {
-  encode(message: HandBackThreadInputsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.scope !== undefined) {
-      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+export const CheckRuntimeBindingsRequest: MessageFns<CheckRuntimeBindingsRequest> = {
+  encode(message: CheckRuntimeBindingsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.runtimeProcessId !== "") {
+      writer.uint32(10).string(message.runtimeProcessId);
     }
-    for (const v of message.runtimeInputIds) {
-      writer.uint32(18).string(v!);
+    if (message.registrationReceipt !== "") {
+      writer.uint32(18).string(message.registrationReceipt);
+    }
+    for (const v of message.bindings) {
+      RuntimeBindingCheck.encode(v!, writer.uint32(26).fork()).join();
     }
     return writer;
   },
 
-  decode(input: BinaryReader | Uint8Array, length?: number): HandBackThreadInputsRequest {
+  decode(input: BinaryReader | Uint8Array, length?: number): CheckRuntimeBindingsRequest {
     const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
     const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseHandBackThreadInputsRequest();
+    const message = createBaseCheckRuntimeBindingsRequest();
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
@@ -21227,7 +21274,7 @@ export const HandBackThreadInputsRequest: MessageFns<HandBackThreadInputsRequest
             break;
           }
 
-          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          message.runtimeProcessId = reader.string();
           continue;
         }
         case 2: {
@@ -21235,7 +21282,15 @@ export const HandBackThreadInputsRequest: MessageFns<HandBackThreadInputsRequest
             break;
           }
 
-          message.runtimeInputIds.push(reader.string());
+          message.registrationReceipt = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.bindings.push(RuntimeBindingCheck.decode(reader, reader.uint32()));
           continue;
         }
       }
@@ -21247,60 +21302,75 @@ export const HandBackThreadInputsRequest: MessageFns<HandBackThreadInputsRequest
     return message;
   },
 
-  fromJSON(object: any): HandBackThreadInputsRequest {
+  fromJSON(object: any): CheckRuntimeBindingsRequest {
     return {
-      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
-      runtimeInputIds: globalThis.Array.isArray(object?.runtimeInputIds)
-        ? object.runtimeInputIds.map((e: any) => globalThis.String(e))
-        : globalThis.Array.isArray(object?.runtime_input_ids)
-        ? object.runtime_input_ids.map((e: any) => globalThis.String(e))
+      runtimeProcessId: isSet(object.runtimeProcessId)
+        ? globalThis.String(object.runtimeProcessId)
+        : isSet(object.runtime_process_id)
+        ? globalThis.String(object.runtime_process_id)
+        : "",
+      registrationReceipt: isSet(object.registrationReceipt)
+        ? globalThis.String(object.registrationReceipt)
+        : isSet(object.registration_receipt)
+        ? globalThis.String(object.registration_receipt)
+        : "",
+      bindings: globalThis.Array.isArray(object?.bindings)
+        ? object.bindings.map((e: any) => RuntimeBindingCheck.fromJSON(e))
         : [],
     };
   },
 
-  toJSON(message: HandBackThreadInputsRequest): unknown {
+  toJSON(message: CheckRuntimeBindingsRequest): unknown {
     const obj: any = {};
-    if (message.scope !== undefined) {
-      obj.scope = RuntimeScope.toJSON(message.scope);
+    if (message.runtimeProcessId !== "") {
+      obj.runtimeProcessId = message.runtimeProcessId;
     }
-    if (message.runtimeInputIds?.length) {
-      obj.runtimeInputIds = message.runtimeInputIds;
+    if (message.registrationReceipt !== "") {
+      obj.registrationReceipt = message.registrationReceipt;
+    }
+    if (message.bindings?.length) {
+      obj.bindings = message.bindings.map((e) => RuntimeBindingCheck.toJSON(e));
     }
     return obj;
   },
 
-  create<I extends Exact<DeepPartial<HandBackThreadInputsRequest>, I>>(base?: I): HandBackThreadInputsRequest {
-    return HandBackThreadInputsRequest.fromPartial(base ?? ({} as any));
+  create<I extends Exact<DeepPartial<CheckRuntimeBindingsRequest>, I>>(base?: I): CheckRuntimeBindingsRequest {
+    return CheckRuntimeBindingsRequest.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<HandBackThreadInputsRequest>, I>>(object: I): HandBackThreadInputsRequest {
-    const message = createBaseHandBackThreadInputsRequest();
-    message.scope = (object.scope !== undefined && object.scope !== null)
-      ? RuntimeScope.fromPartial(object.scope)
-      : undefined;
-    message.runtimeInputIds = object.runtimeInputIds?.map((e) => e) || [];
+  fromPartial<I extends Exact<DeepPartial<CheckRuntimeBindingsRequest>, I>>(object: I): CheckRuntimeBindingsRequest {
+    const message = createBaseCheckRuntimeBindingsRequest();
+    message.runtimeProcessId = object.runtimeProcessId ?? "";
+    message.registrationReceipt = object.registrationReceipt ?? "";
+    message.bindings = object.bindings?.map((e) => RuntimeBindingCheck.fromPartial(e)) || [];
     return message;
   },
 };
 
-function createBaseHandBackThreadInputsResponse(): HandBackThreadInputsResponse {
-  return { handedBack: undefined, stale: undefined };
+function createBaseRuntimeBindingCheck(): RuntimeBindingCheck {
+  return { workspaceId: "", sessionId: "", bindingId: "", bindingGeneration: 0 };
 }
 
-export const HandBackThreadInputsResponse: MessageFns<HandBackThreadInputsResponse> = {
-  encode(message: HandBackThreadInputsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.handedBack !== undefined) {
-      HandBackThreadInputsHandedBack.encode(message.handedBack, writer.uint32(10).fork()).join();
+export const RuntimeBindingCheck: MessageFns<RuntimeBindingCheck> = {
+  encode(message: RuntimeBindingCheck, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.workspaceId !== "") {
+      writer.uint32(10).string(message.workspaceId);
     }
-    if (message.stale !== undefined) {
-      HandBackThreadInputsStale.encode(message.stale, writer.uint32(18).fork()).join();
+    if (message.sessionId !== "") {
+      writer.uint32(18).string(message.sessionId);
+    }
+    if (message.bindingId !== "") {
+      writer.uint32(26).string(message.bindingId);
+    }
+    if (message.bindingGeneration !== 0) {
+      writer.uint32(32).int64(message.bindingGeneration);
     }
     return writer;
   },
 
-  decode(input: BinaryReader | Uint8Array, length?: number): HandBackThreadInputsResponse {
+  decode(input: BinaryReader | Uint8Array, length?: number): RuntimeBindingCheck {
     const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
     const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseHandBackThreadInputsResponse();
+    const message = createBaseRuntimeBindingCheck();
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
@@ -21309,7 +21379,7 @@ export const HandBackThreadInputsResponse: MessageFns<HandBackThreadInputsRespon
             break;
           }
 
-          message.handedBack = HandBackThreadInputsHandedBack.decode(reader, reader.uint32());
+          message.workspaceId = reader.string();
           continue;
         }
         case 2: {
@@ -21317,7 +21387,23 @@ export const HandBackThreadInputsResponse: MessageFns<HandBackThreadInputsRespon
             break;
           }
 
-          message.stale = HandBackThreadInputsStale.decode(reader, reader.uint32());
+          message.sessionId = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.bindingId = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.bindingGeneration = longToNumber(reader.int64());
           continue;
         }
       }
@@ -21329,59 +21415,77 @@ export const HandBackThreadInputsResponse: MessageFns<HandBackThreadInputsRespon
     return message;
   },
 
-  fromJSON(object: any): HandBackThreadInputsResponse {
+  fromJSON(object: any): RuntimeBindingCheck {
     return {
-      handedBack: isSet(object.handedBack)
-        ? HandBackThreadInputsHandedBack.fromJSON(object.handedBack)
-        : isSet(object.handed_back)
-        ? HandBackThreadInputsHandedBack.fromJSON(object.handed_back)
-        : undefined,
-      stale: isSet(object.stale) ? HandBackThreadInputsStale.fromJSON(object.stale) : undefined,
+      workspaceId: isSet(object.workspaceId)
+        ? globalThis.String(object.workspaceId)
+        : isSet(object.workspace_id)
+        ? globalThis.String(object.workspace_id)
+        : "",
+      sessionId: isSet(object.sessionId)
+        ? globalThis.String(object.sessionId)
+        : isSet(object.session_id)
+        ? globalThis.String(object.session_id)
+        : "",
+      bindingId: isSet(object.bindingId)
+        ? globalThis.String(object.bindingId)
+        : isSet(object.binding_id)
+        ? globalThis.String(object.binding_id)
+        : "",
+      bindingGeneration: isSet(object.bindingGeneration)
+        ? globalThis.Number(object.bindingGeneration)
+        : isSet(object.binding_generation)
+        ? globalThis.Number(object.binding_generation)
+        : 0,
     };
   },
 
-  toJSON(message: HandBackThreadInputsResponse): unknown {
+  toJSON(message: RuntimeBindingCheck): unknown {
     const obj: any = {};
-    if (message.handedBack !== undefined) {
-      obj.handedBack = HandBackThreadInputsHandedBack.toJSON(message.handedBack);
+    if (message.workspaceId !== "") {
+      obj.workspaceId = message.workspaceId;
     }
-    if (message.stale !== undefined) {
-      obj.stale = HandBackThreadInputsStale.toJSON(message.stale);
+    if (message.sessionId !== "") {
+      obj.sessionId = message.sessionId;
+    }
+    if (message.bindingId !== "") {
+      obj.bindingId = message.bindingId;
+    }
+    if (message.bindingGeneration !== 0) {
+      obj.bindingGeneration = Math.round(message.bindingGeneration);
     }
     return obj;
   },
 
-  create<I extends Exact<DeepPartial<HandBackThreadInputsResponse>, I>>(base?: I): HandBackThreadInputsResponse {
-    return HandBackThreadInputsResponse.fromPartial(base ?? ({} as any));
+  create<I extends Exact<DeepPartial<RuntimeBindingCheck>, I>>(base?: I): RuntimeBindingCheck {
+    return RuntimeBindingCheck.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<HandBackThreadInputsResponse>, I>>(object: I): HandBackThreadInputsResponse {
-    const message = createBaseHandBackThreadInputsResponse();
-    message.handedBack = (object.handedBack !== undefined && object.handedBack !== null)
-      ? HandBackThreadInputsHandedBack.fromPartial(object.handedBack)
-      : undefined;
-    message.stale = (object.stale !== undefined && object.stale !== null)
-      ? HandBackThreadInputsStale.fromPartial(object.stale)
-      : undefined;
+  fromPartial<I extends Exact<DeepPartial<RuntimeBindingCheck>, I>>(object: I): RuntimeBindingCheck {
+    const message = createBaseRuntimeBindingCheck();
+    message.workspaceId = object.workspaceId ?? "";
+    message.sessionId = object.sessionId ?? "";
+    message.bindingId = object.bindingId ?? "";
+    message.bindingGeneration = object.bindingGeneration ?? 0;
     return message;
   },
 };
 
-function createBaseHandBackThreadInputsHandedBack(): HandBackThreadInputsHandedBack {
-  return { runtimeInputIds: [] };
+function createBaseCheckRuntimeBindingsResponse(): CheckRuntimeBindingsResponse {
+  return { bindings: [] };
 }
 
-export const HandBackThreadInputsHandedBack: MessageFns<HandBackThreadInputsHandedBack> = {
-  encode(message: HandBackThreadInputsHandedBack, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    for (const v of message.runtimeInputIds) {
-      writer.uint32(10).string(v!);
+export const CheckRuntimeBindingsResponse: MessageFns<CheckRuntimeBindingsResponse> = {
+  encode(message: CheckRuntimeBindingsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.bindings) {
+      RuntimeBindingStanding.encode(v!, writer.uint32(10).fork()).join();
     }
     return writer;
   },
 
-  decode(input: BinaryReader | Uint8Array, length?: number): HandBackThreadInputsHandedBack {
+  decode(input: BinaryReader | Uint8Array, length?: number): CheckRuntimeBindingsResponse {
     const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
     const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseHandBackThreadInputsHandedBack();
+    const message = createBaseCheckRuntimeBindingsResponse();
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
@@ -21390,7 +21494,7 @@ export const HandBackThreadInputsHandedBack: MessageFns<HandBackThreadInputsHand
             break;
           }
 
-          message.runtimeInputIds.push(reader.string());
+          message.bindings.push(RuntimeBindingStanding.decode(reader, reader.uint32()));
           continue;
         }
       }
@@ -21402,52 +21506,70 @@ export const HandBackThreadInputsHandedBack: MessageFns<HandBackThreadInputsHand
     return message;
   },
 
-  fromJSON(object: any): HandBackThreadInputsHandedBack {
+  fromJSON(object: any): CheckRuntimeBindingsResponse {
     return {
-      runtimeInputIds: globalThis.Array.isArray(object?.runtimeInputIds)
-        ? object.runtimeInputIds.map((e: any) => globalThis.String(e))
-        : globalThis.Array.isArray(object?.runtime_input_ids)
-        ? object.runtime_input_ids.map((e: any) => globalThis.String(e))
+      bindings: globalThis.Array.isArray(object?.bindings)
+        ? object.bindings.map((e: any) => RuntimeBindingStanding.fromJSON(e))
         : [],
     };
   },
 
-  toJSON(message: HandBackThreadInputsHandedBack): unknown {
+  toJSON(message: CheckRuntimeBindingsResponse): unknown {
     const obj: any = {};
-    if (message.runtimeInputIds?.length) {
-      obj.runtimeInputIds = message.runtimeInputIds;
+    if (message.bindings?.length) {
+      obj.bindings = message.bindings.map((e) => RuntimeBindingStanding.toJSON(e));
     }
     return obj;
   },
 
-  create<I extends Exact<DeepPartial<HandBackThreadInputsHandedBack>, I>>(base?: I): HandBackThreadInputsHandedBack {
-    return HandBackThreadInputsHandedBack.fromPartial(base ?? ({} as any));
+  create<I extends Exact<DeepPartial<CheckRuntimeBindingsResponse>, I>>(base?: I): CheckRuntimeBindingsResponse {
+    return CheckRuntimeBindingsResponse.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<HandBackThreadInputsHandedBack>, I>>(
-    object: I,
-  ): HandBackThreadInputsHandedBack {
-    const message = createBaseHandBackThreadInputsHandedBack();
-    message.runtimeInputIds = object.runtimeInputIds?.map((e) => e) || [];
+  fromPartial<I extends Exact<DeepPartial<CheckRuntimeBindingsResponse>, I>>(object: I): CheckRuntimeBindingsResponse {
+    const message = createBaseCheckRuntimeBindingsResponse();
+    message.bindings = object.bindings?.map((e) => RuntimeBindingStanding.fromPartial(e)) || [];
     return message;
   },
 };
 
-function createBaseHandBackThreadInputsStale(): HandBackThreadInputsStale {
-  return {};
+function createBaseRuntimeBindingStanding(): RuntimeBindingStanding {
+  return { binding: undefined, presence: 0 };
 }
 
-export const HandBackThreadInputsStale: MessageFns<HandBackThreadInputsStale> = {
-  encode(_: HandBackThreadInputsStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+export const RuntimeBindingStanding: MessageFns<RuntimeBindingStanding> = {
+  encode(message: RuntimeBindingStanding, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.binding !== undefined) {
+      RuntimeBindingCheck.encode(message.binding, writer.uint32(10).fork()).join();
+    }
+    if (message.presence !== 0) {
+      writer.uint32(16).int32(message.presence);
+    }
     return writer;
   },
 
-  decode(input: BinaryReader | Uint8Array, length?: number): HandBackThreadInputsStale {
+  decode(input: BinaryReader | Uint8Array, length?: number): RuntimeBindingStanding {
     const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
     const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseHandBackThreadInputsStale();
+    const message = createBaseRuntimeBindingStanding();
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.binding = RuntimeBindingCheck.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.presence = reader.int32() as any;
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -21457,20 +21579,33 @@ export const HandBackThreadInputsStale: MessageFns<HandBackThreadInputsStale> = 
     return message;
   },
 
-  fromJSON(_: any): HandBackThreadInputsStale {
-    return {};
+  fromJSON(object: any): RuntimeBindingStanding {
+    return {
+      binding: isSet(object.binding) ? RuntimeBindingCheck.fromJSON(object.binding) : undefined,
+      presence: isSet(object.presence) ? runtimeBindingPresenceFromJSON(object.presence) : 0,
+    };
   },
 
-  toJSON(_: HandBackThreadInputsStale): unknown {
+  toJSON(message: RuntimeBindingStanding): unknown {
     const obj: any = {};
+    if (message.binding !== undefined) {
+      obj.binding = RuntimeBindingCheck.toJSON(message.binding);
+    }
+    if (message.presence !== 0) {
+      obj.presence = runtimeBindingPresenceToJSON(message.presence);
+    }
     return obj;
   },
 
-  create<I extends Exact<DeepPartial<HandBackThreadInputsStale>, I>>(base?: I): HandBackThreadInputsStale {
-    return HandBackThreadInputsStale.fromPartial(base ?? ({} as any));
+  create<I extends Exact<DeepPartial<RuntimeBindingStanding>, I>>(base?: I): RuntimeBindingStanding {
+    return RuntimeBindingStanding.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<HandBackThreadInputsStale>, I>>(_: I): HandBackThreadInputsStale {
-    const message = createBaseHandBackThreadInputsStale();
+  fromPartial<I extends Exact<DeepPartial<RuntimeBindingStanding>, I>>(object: I): RuntimeBindingStanding {
+    const message = createBaseRuntimeBindingStanding();
+    message.binding = (object.binding !== undefined && object.binding !== null)
+      ? RuntimeBindingCheck.fromPartial(object.binding)
+      : undefined;
+    message.presence = object.presence ?? 0;
     return message;
   },
 };
@@ -21892,16 +22027,16 @@ export const AgentControllerServiceService = {
     responseDeserialize: (value: Buffer): AppendRuntimeNotificationResponse =>
       AppendRuntimeNotificationResponse.decode(value),
   },
-  handBackThreadInputs: {
-    path: "/tetral.agent_controller.v1.AgentControllerService/HandBackThreadInputs" as const,
+  checkRuntimeBindings: {
+    path: "/tetral.agent_controller.v1.AgentControllerService/CheckRuntimeBindings" as const,
     requestStream: false as const,
     responseStream: false as const,
-    requestSerialize: (value: HandBackThreadInputsRequest): Buffer =>
-      Buffer.from(HandBackThreadInputsRequest.encode(value).finish()),
-    requestDeserialize: (value: Buffer): HandBackThreadInputsRequest => HandBackThreadInputsRequest.decode(value),
-    responseSerialize: (value: HandBackThreadInputsResponse): Buffer =>
-      Buffer.from(HandBackThreadInputsResponse.encode(value).finish()),
-    responseDeserialize: (value: Buffer): HandBackThreadInputsResponse => HandBackThreadInputsResponse.decode(value),
+    requestSerialize: (value: CheckRuntimeBindingsRequest): Buffer =>
+      Buffer.from(CheckRuntimeBindingsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): CheckRuntimeBindingsRequest => CheckRuntimeBindingsRequest.decode(value),
+    responseSerialize: (value: CheckRuntimeBindingsResponse): Buffer =>
+      Buffer.from(CheckRuntimeBindingsResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): CheckRuntimeBindingsResponse => CheckRuntimeBindingsResponse.decode(value),
   },
 } as const;
 
@@ -21949,7 +22084,7 @@ export interface AgentControllerServiceServer extends UntypedServiceImplementati
   commitRuntimeTermination: handleUnaryCall<CommitRuntimeTerminationRequest, CommitRuntimeTerminationResponse>;
   storeThreadPrompt: handleUnaryCall<StoreThreadPromptRequest, StoreThreadPromptResponse>;
   appendRuntimeNotification: handleUnaryCall<AppendRuntimeNotificationRequest, AppendRuntimeNotificationResponse>;
-  handBackThreadInputs: handleUnaryCall<HandBackThreadInputsRequest, HandBackThreadInputsResponse>;
+  checkRuntimeBindings: handleUnaryCall<CheckRuntimeBindingsRequest, CheckRuntimeBindingsResponse>;
 }
 
 export interface AgentControllerServiceClient extends Client {
@@ -22508,20 +22643,20 @@ export interface AgentControllerServiceClient extends Client {
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: AppendRuntimeNotificationResponse) => void,
   ): ClientUnaryCall;
-  handBackThreadInputs(
-    request: HandBackThreadInputsRequest,
-    callback: (error: ServiceError | null, response: HandBackThreadInputsResponse) => void,
+  checkRuntimeBindings(
+    request: CheckRuntimeBindingsRequest,
+    callback: (error: ServiceError | null, response: CheckRuntimeBindingsResponse) => void,
   ): ClientUnaryCall;
-  handBackThreadInputs(
-    request: HandBackThreadInputsRequest,
+  checkRuntimeBindings(
+    request: CheckRuntimeBindingsRequest,
     metadata: Metadata,
-    callback: (error: ServiceError | null, response: HandBackThreadInputsResponse) => void,
+    callback: (error: ServiceError | null, response: CheckRuntimeBindingsResponse) => void,
   ): ClientUnaryCall;
-  handBackThreadInputs(
-    request: HandBackThreadInputsRequest,
+  checkRuntimeBindings(
+    request: CheckRuntimeBindingsRequest,
     metadata: Metadata,
     options: Partial<CallOptions>,
-    callback: (error: ServiceError | null, response: HandBackThreadInputsResponse) => void,
+    callback: (error: ServiceError | null, response: CheckRuntimeBindingsResponse) => void,
   ): ClientUnaryCall;
 }
 

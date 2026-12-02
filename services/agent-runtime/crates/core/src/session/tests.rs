@@ -45,9 +45,7 @@ impl AgentControllerCalls for CannedAgentController {
 enum Kind {
     Loaded,
     Ended,
-    Release,
     ConfigSettled,
-    CleanupSettled,
     Drained,
 }
 
@@ -55,12 +53,12 @@ fn kind(message: &RegistryMessage) -> Kind {
     match message {
         RegistryMessage::Loaded { .. } => Kind::Loaded,
         RegistryMessage::Ended { .. } => Kind::Ended,
-        RegistryMessage::Release { .. } => Kind::Release,
         RegistryMessage::ConfigSettled { .. } => Kind::ConfigSettled,
-        RegistryMessage::CleanupSettled { .. } => Kind::CleanupSettled,
         RegistryMessage::Drained { .. } => Kind::Drained,
         RegistryMessage::Ready { .. }
         | RegistryMessage::Sweep
+        | RegistryMessage::Registered(_)
+        | RegistryMessage::BindingsChecked { .. }
         | RegistryMessage::Resident { .. }
         | RegistryMessage::Admit { .. }
         | RegistryMessage::CheckFence { .. }
@@ -75,6 +73,22 @@ fn kind(message: &RegistryMessage) -> Kind {
 enum Readiness {
     Resident,
     Failed,
+    BindingMismatch,
+    CapacityExceeded,
+    DeadlinePassed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Admitted {
+    Mismatch,
+    Absent,
+    Resident,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Held {
+    sessions: usize,
+    draining: usize,
 }
 
 struct Harness {
@@ -87,9 +101,13 @@ struct Harness {
 }
 
 fn session() -> SessionKey {
+    session_named("sesn_s")
+}
+
+fn session_named(name: &str) -> SessionKey {
     SessionKey {
         workspace: WorkspaceId("default".to_owned()),
-        session: SessionId("sesn_s".to_owned()),
+        session: SessionId(name.to_owned()),
     }
 }
 
@@ -134,6 +152,10 @@ async fn received<T>(answer: &mut QueueReceiver<T>, signal: &StopSignal) -> T {
 
 impl Harness {
     fn new() -> Harness {
+        Harness::of_capacity(SessionCapacity(256))
+    }
+
+    fn of_capacity(capacity: SessionCapacity) -> Harness {
         let telemetry = match Telemetry::new(TelemetryOptions::new("agent-runtime")) {
             Ok(telemetry) => telemetry,
             Err(_) => panic!("the registry's tests build their telemetry"),
@@ -152,7 +174,7 @@ impl Harness {
             },
         };
         let settings = RegistrySettings {
-            capacity: SessionCapacity(256),
+            capacity,
             delivery: EncodedBytes(4_194_304),
             thread_sweep_interval: Duration::from_millis(60_000),
             thread_idle: Duration::from_millis(1_800_000),
@@ -201,11 +223,21 @@ impl Harness {
     }
 
     async fn ready(&mut self, binding_generation: i64) -> QueueReceiver<ReadyReply> {
+        self.ready_of(session(), binding_generation, None).await
+    }
+
+    async fn ready_of(
+        &mut self,
+        key: SessionKey,
+        binding_generation: i64,
+        deadline: Option<Instant>,
+    ) -> QueueReceiver<ReadyReply> {
         let (reply, answer) = bounded_queue(REPLY_BOUND);
         let ready = RegistryMessage::Ready {
-            key: session(),
+            key,
             fence: fence(binding_generation),
             load: agent_controller::LoadContextRequest::default(),
+            deadline,
             reply,
         };
         self.hand(ready).await;
@@ -214,11 +246,40 @@ impl Harness {
 
     async fn readiness(&mut self, answer: &mut QueueReceiver<ReadyReply>) -> Readiness {
         match received(answer, &self.signal).await {
-            Ok(handle) => match handle.thread_context(&self.signal).await {
-                Ok(_) => Readiness::Resident,
-                Err(SessionGone) => Readiness::Failed,
-            },
-            Err(_) => Readiness::Failed,
+            Ok(handle) => self.readable(&handle).await,
+            Err(ReadinessFailure::BindingMismatch) => Readiness::BindingMismatch,
+            Err(ReadinessFailure::CapacityExceeded) => Readiness::CapacityExceeded,
+            Err(ReadinessFailure::DeadlinePassed) => Readiness::DeadlinePassed,
+            Err(ReadinessFailure::Failed(_) | ReadinessFailure::Aborted) => Readiness::Failed,
+        }
+    }
+
+    async fn readable(&self, handle: &SessionHandle) -> Readiness {
+        match handle.thread_context(&self.signal).await {
+            Ok(_) => Readiness::Resident,
+            Err(SessionGone) => Readiness::Failed,
+        }
+    }
+
+    async fn admit(&mut self, binding_generation: i64) -> Admitted {
+        let (reply, mut answer) = bounded_queue(REPLY_BOUND);
+        let admit = RegistryMessage::Admit {
+            key: session(),
+            fence: fence(binding_generation),
+            reply,
+        };
+        self.hand(admit).await;
+        match received(&mut answer, &self.signal).await {
+            Admission::Mismatch => Admitted::Mismatch,
+            Admission::Absent => Admitted::Absent,
+            Admission::Resident(_) => Admitted::Resident,
+        }
+    }
+
+    fn held(&self) -> Held {
+        Held {
+            sessions: self.registry.sessions.len(),
+            draining: self.registry.draining.len(),
         }
     }
 
@@ -325,10 +386,14 @@ impl Harness {
         }
     }
 
-    async fn deletion(&mut self, operation: &str) -> QueueReceiver<CleanupAnswer> {
+    async fn deletion(
+        &mut self,
+        binding_generation: i64,
+        operation: &str,
+    ) -> QueueReceiver<CleanupAnswer> {
         let request = CleanupRequest {
             key: session(),
-            fence: fence(1),
+            fence: fence(binding_generation),
             operation: CleanupOperationId(operation.to_owned()),
             reason: CleanupReason::OperatorRequested,
             identity: RequestIdentity([1; 32]),
@@ -348,17 +413,6 @@ impl Harness {
             let _ = finished.receive(&signal).await;
         }));
         finish
-    }
-
-    async fn answer_handing_settles<T>(&mut self, answer: &mut QueueReceiver<T>) -> T {
-        loop {
-            let signal = self.signal.clone();
-            if let Ok(Ok(Some(value))) = within(now() + ANSWER_WAIT, answer.receive(&signal)).await
-            {
-                return value;
-            }
-            self.settle_all(Kind::ConfigSettled, 1).await;
-        }
     }
 
     async fn close(self) {
@@ -387,8 +441,6 @@ fn a_config_that_outlives_the_cleanup_of_its_residency_leaves_no_fence_and_no_me
             let mut update = h.config(1, 4).await;
             let late = h.take(Kind::ConfigSettled).await;
             let mut cleanup = h.cleanup(1, "cleanup_1").await;
-            h.settle_all(Kind::Release, 1).await;
-            h.settle_all(Kind::CleanupSettled, 1).await;
             let mut late = Some(late);
             if let LateSettle::WhileTheSessionIsGone = late_settle
                 && let Some(message) = late.take()
@@ -434,169 +486,382 @@ fn a_config_that_outlives_the_cleanup_of_its_residency_leaves_no_fence_and_no_me
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Overlap {
-    DeletionBeforeTheReleaseTakesTheScope,
-    DeletionWhileTheReleaseDrains,
-    ReleaseDrainedFirst,
+    DeletionWhileTheExpiredCleanupDrains,
+    CleanupOfAnotherBindingWhileTheScopeDrains,
     NothingInMemory,
 }
 
 #[test]
-fn no_cleanup_of_a_session_is_answered_completed_while_a_scope_of_it_drains() {
+fn a_cleanup_is_answered_completed_only_after_the_scope_of_the_binding_it_names_has_drained() {
     let mut cells = Vec::new();
     for overlap in [
-        Overlap::DeletionBeforeTheReleaseTakesTheScope,
-        Overlap::DeletionWhileTheReleaseDrains,
-        Overlap::ReleaseDrainedFirst,
+        Overlap::DeletionWhileTheExpiredCleanupDrains,
+        Overlap::CleanupOfAnotherBindingWhileTheScopeDrains,
         Overlap::NothingInMemory,
     ] {
         cells.push(run(async {
             let mut h = Harness::new();
             let mut held = Vec::new();
             let mut after = Vec::new();
-            let mut expired = None;
-            let mut deletion = None;
-            let mut finish = None;
-            if overlap != Overlap::NothingInMemory {
+            if overlap == Overlap::NothingInMemory {
+                let mut deletion = h.deletion(1, "delete").await;
+                held.push(("deletion", h.answered_without_a_drain(&mut deletion).await));
+            } else {
                 h.resident().await;
-                finish = Some(h.hold_the_drain());
+                let finish = h.hold_the_drain();
                 let mut first = h.cleanup(1, "expired").await;
                 let mut joined = h.cleanup(1, "expired").await;
-                let release = h.take(Kind::Release).await;
-                if overlap == Overlap::DeletionBeforeTheReleaseTakesTheScope {
-                    deletion = Some(h.deletion("delete").await);
-                }
-                h.hand(release).await;
-                h.settle_all(Kind::CleanupSettled, 1).await;
-                if overlap == Overlap::ReleaseDrainedFirst {
-                    drop(finish.take());
-                    let answers = (h.answer(&mut first).await, h.answer(&mut joined).await);
-                    after.push(("expired", answers.0));
-                    after.push(("joined", answers.1));
-                } else {
-                    expired = Some((first, joined));
-                }
-            }
-            if deletion.is_none() {
-                deletion = Some(h.deletion("delete").await);
-            }
-            if let Some((first, joined)) = expired.as_mut() {
-                held.push(("expired", h.answered_without_a_drain(first).await));
-                held.push(("joined", h.answered_without_a_drain(joined).await));
-            }
-            let Some(mut deletion) = deletion else {
-                panic!("every cell sends the deletion");
-            };
-            let deleted_at_once = h.answered_without_a_drain(&mut deletion).await;
-            held.push(("deletion", deleted_at_once));
-            drop(finish);
-            if let Some((mut first, mut joined)) = expired
-                && held[0].1.is_none()
-            {
+                let mut other = match overlap {
+                    Overlap::DeletionWhileTheExpiredCleanupDrains => h.deletion(1, "delete").await,
+                    _ => h.deletion(2, "delete").await,
+                };
+                held.push(("expired", h.answered_without_a_drain(&mut first).await));
+                held.push(("joined", h.answered_without_a_drain(&mut joined).await));
+                let other_at_once = h.answered_without_a_drain(&mut other).await;
+                held.push(("deletion", other_at_once));
+                drop(finish);
                 after.push(("expired", h.answer(&mut first).await));
                 after.push(("joined", h.answer(&mut joined).await));
-            }
-            if deleted_at_once.is_none() {
-                after.push(("deletion", h.answer(&mut deletion).await));
+                if other_at_once.is_none() {
+                    after.push(("deletion", h.answer(&mut other).await));
+                }
             }
             let left = (
-                h.registry.sessions.is_empty(),
-                h.registry.draining.is_empty(),
+                h.held(),
                 h.registry.flights.is_empty(),
+                h.registry.completions.is_empty(),
             );
             h.close().await;
             (overlap, held, after, left)
         }));
     }
-    let failed = CleanupAnswer::Rejected(CleanupRejection::CleanupFailed);
     let completed = CleanupAnswer::Completed;
     let duplicate = CleanupAnswer::Duplicate;
+    let nothing = (
+        Held {
+            sessions: 0,
+            draining: 0,
+        },
+        true,
+        true,
+    );
     assert_eq!(
         cells,
         vec![
             (
-                Overlap::DeletionBeforeTheReleaseTakesTheScope,
-                vec![
-                    ("expired", Some(failed)),
-                    ("joined", Some(failed)),
-                    ("deletion", None),
-                ],
-                vec![("deletion", completed)],
-                (true, true, true),
-            ),
-            (
-                Overlap::DeletionWhileTheReleaseDrains,
+                Overlap::DeletionWhileTheExpiredCleanupDrains,
                 vec![("expired", None), ("joined", None), ("deletion", None)],
                 vec![
                     ("expired", completed),
                     ("joined", duplicate),
                     ("deletion", completed),
                 ],
-                (true, true, true),
+                nothing,
             ),
             (
-                Overlap::ReleaseDrainedFirst,
-                vec![("deletion", Some(completed))],
+                Overlap::CleanupOfAnotherBindingWhileTheScopeDrains,
+                vec![
+                    ("expired", None),
+                    ("joined", None),
+                    ("deletion", Some(completed)),
+                ],
                 vec![("expired", completed), ("joined", duplicate)],
-                (true, true, true),
+                nothing,
             ),
             (
                 Overlap::NothingInMemory,
                 vec![("deletion", Some(completed))],
                 vec![],
-                (true, true, true),
+                nothing,
             ),
         ]
     );
 }
 
-#[derive(Clone, Copy, Debug)]
-enum SecondRelease {
-    BeforeTheNewLoadEnds,
-    AfterTheNewLoadEnds,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Departure {
+    TakenOverByALaterGeneration,
+    CleanedUp,
 }
 
 #[test]
-fn a_second_release_of_an_old_residency_leaves_the_new_load_of_its_session() {
-    for second in [
-        SecondRelease::BeforeTheNewLoadEnds,
-        SecondRelease::AfterTheNewLoadEnds,
-    ] {
-        run(async {
-            let mut h = Harness::new();
+fn a_later_generation_is_loaded_before_the_scope_of_the_residency_it_replaces_has_drained() {
+    let mut cells = Vec::new();
+    for departure in [Departure::TakenOverByALaterGeneration, Departure::CleanedUp] {
+        cells.push(run(async {
+            let mut h = Harness::of_capacity(SessionCapacity(1));
             h.resident().await;
-            let mut first = h.cleanup(1, "cleanup_1").await;
-            let mut other = h.cleanup(1, "cleanup_2").await;
-            let release = h.take(Kind::Release).await;
-            let old_release = h.take(Kind::Release).await;
-            h.hand(release).await;
-            let mut again = h.ready(2).await;
-            match second {
-                SecondRelease::BeforeTheNewLoadEnds => {
-                    h.hand(old_release).await;
+            let finish = h.hold_the_drain();
+            let mut while_the_old_scope_is_held = Vec::new();
+            let mut after_the_drain = Vec::new();
+            match departure {
+                Departure::TakenOverByALaterGeneration => {
+                    let mut later = h.ready(2).await;
                     h.settle_all(Kind::Loaded, 1).await;
+                    while_the_old_scope_is_held
+                        .push(("the later generation", h.readiness(&mut later).await));
+                    let mut replayed = h.ready(1).await;
+                    while_the_old_scope_is_held
+                        .push(("the old generation", h.readiness(&mut replayed).await));
+                    let mut other = h.ready_of(session_named("sesn_other"), 1, None).await;
+                    while_the_old_scope_is_held
+                        .push(("another session", h.readiness(&mut other).await));
                 }
-                SecondRelease::AfterTheNewLoadEnds => {
-                    h.settle_all(Kind::Loaded, 1).await;
-                    h.hand(old_release).await;
+                Departure::CleanedUp => {
+                    let mut cleanup = h.cleanup(1, "cleanup_1").await;
+                    let answered = h.answered_without_a_drain(&mut cleanup).await;
+                    assert_eq!(answered, None, "the cleanup waits for its scope");
+                    drop(cleanup);
                 }
             }
-            let loaded_again = h.readiness(&mut again).await;
-            h.settle_all(Kind::CleanupSettled, 2).await;
-            let cleanups = (h.answer(&mut first).await, h.answer(&mut other).await);
-            let mut resident = h.ready(2).await;
-            let still_resident = h.readiness(&mut resident).await;
+            let held = h.held();
+            drop(finish);
+            h.settle_all(Kind::Drained, 1).await;
+            let drained = h.held();
+            if departure == Departure::TakenOverByALaterGeneration {
+                let mut cleanup = h.cleanup(2, "cleanup_2").await;
+                assert_eq!(h.answer(&mut cleanup).await, CleanupAnswer::Completed);
+            }
+            let mut other = h.ready_of(session_named("sesn_other"), 1, None).await;
+            h.settle_all(Kind::Loaded, 1).await;
+            after_the_drain.push(("another session", h.readiness(&mut other).await));
+            let left = h.held();
+            h.close().await;
+            (
+                departure,
+                while_the_old_scope_is_held,
+                (held, drained),
+                after_the_drain,
+                left,
+            )
+        }));
+    }
+    let one = Held {
+        sessions: 1,
+        draining: 0,
+    };
+    assert_eq!(
+        cells,
+        vec![
+            (
+                Departure::TakenOverByALaterGeneration,
+                vec![
+                    ("the later generation", Readiness::Resident),
+                    ("the old generation", Readiness::BindingMismatch),
+                    ("another session", Readiness::CapacityExceeded),
+                ],
+                (
+                    Held {
+                        sessions: 1,
+                        draining: 1,
+                    },
+                    one,
+                ),
+                vec![("another session", Readiness::Resident)],
+                one,
+            ),
+            (
+                Departure::CleanedUp,
+                vec![],
+                (
+                    Held {
+                        sessions: 0,
+                        draining: 1,
+                    },
+                    Held {
+                        sessions: 0,
+                        draining: 0,
+                    },
+                ),
+                vec![("another session", Readiness::Resident)],
+                one,
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_request_past_its_deadline_starts_no_load_and_moves_no_residency() {
+    run(async {
+        let mut h = Harness::of_capacity(SessionCapacity(1));
+        let mut first = h.ready(1).await;
+        h.settle_all(Kind::Loaded, 1).await;
+        let Ok(handle) = received(&mut first, &h.signal).await else {
+            panic!("the first generation loads");
+        };
+        let mut late = h.ready_of(session(), 2, Some(now())).await;
+        let late = h.readiness(&mut late).await;
+        let held = (h.held(), h.readable(&handle).await);
+        let mut in_time = h.ready_of(session(), 2, Some(now() + ANSWER_WAIT)).await;
+        h.settle_all(Kind::Loaded, 1).await;
+        let in_time = h.readiness(&mut in_time).await;
+        assert_eq!(
+            (late, held, in_time, h.held()),
+            (
+                Readiness::DeadlinePassed,
+                (
+                    Held {
+                        sessions: 1,
+                        draining: 0,
+                    },
+                    Readiness::Resident,
+                ),
+                Readiness::Resident,
+                Held {
+                    sessions: 1,
+                    draining: 1,
+                },
+            )
+        );
+        h.close().await;
+    });
+}
+
+#[test]
+fn a_later_generation_that_starts_no_load_is_answered_absent_and_leaves_the_held_residency() {
+    run(async {
+        let mut h = Harness::of_capacity(SessionCapacity(1));
+        let mut first = h.ready(1).await;
+        h.settle_all(Kind::Loaded, 1).await;
+        let Ok(handle) = received(&mut first, &h.signal).await else {
+            panic!("the first generation loads");
+        };
+        let admitted = (h.admit(2).await, h.admit(1).await, h.admit(0).await);
+        let mut later = h.config(2, 9).await;
+        let mut earlier = h.config(0, 9).await;
+        let configs = (h.answer(&mut later).await, h.answer(&mut earlier).await);
+        let checked = (h.check_fence(2).await, h.check_fence(0).await);
+        let mut other = h.ready_of(session_named("sesn_other"), 1, None).await;
+        let slot = h.readiness(&mut other).await;
+        assert_eq!(
+            (
+                admitted,
+                configs,
+                checked,
+                slot,
+                h.held(),
+                h.readable(&handle).await
+            ),
+            (
+                (Admitted::Absent, Admitted::Resident, Admitted::Mismatch),
+                (
+                    ConfigAnswer::NoResidency,
+                    ConfigAnswer::Rejected(ConfigRejection::BindingMismatch),
+                ),
+                (FenceCheck::Holds, FenceCheck::Mismatch),
+                Readiness::CapacityExceeded,
+                Held {
+                    sessions: 1,
+                    draining: 0,
+                },
+                Readiness::Resident,
+            )
+        );
+        h.close().await;
+    });
+}
+
+#[derive(Clone, Copy, Debug)]
+enum LoadEnds {
+    BeforeTheCleanup,
+    AfterTheCleanup,
+}
+
+#[test]
+fn a_cleanup_of_a_binding_that_a_later_generation_replaced_leaves_the_later_residency() {
+    for load_ends in [LoadEnds::BeforeTheCleanup, LoadEnds::AfterTheCleanup] {
+        run(async {
+            let mut h = Harness::of_capacity(SessionCapacity(1));
+            h.resident().await;
+            let finish = h.hold_the_drain();
+            let mut later = h.ready(2).await;
+            if let LoadEnds::BeforeTheCleanup = load_ends {
+                h.settle_all(Kind::Loaded, 1).await;
+            }
+            let mut old = h.cleanup(1, "cleanup_1").await;
+            let while_held = h.answered_without_a_drain(&mut old).await;
+            if let LoadEnds::AfterTheCleanup = load_ends {
+                h.settle_all(Kind::Loaded, 1).await;
+            }
+            drop(finish);
+            let old = h.answer(&mut old).await;
+            let mut again = h.cleanup(1, "cleanup_again").await;
+            let again = h.answered_without_a_drain(&mut again).await;
+            let later = h.readiness(&mut later).await;
             let mut update = h.config(2, 3).await;
             h.settle_all(Kind::ConfigSettled, 1).await;
             let update = h.answer(&mut update).await;
             assert_eq!(
-                (loaded_again, cleanups, still_resident, update),
+                (while_held, old, again, later, update, h.held()),
                 (
-                    Readiness::Resident,
-                    (CleanupAnswer::Completed, CleanupAnswer::Completed),
+                    None,
+                    CleanupAnswer::Completed,
+                    Some(CleanupAnswer::Completed),
                     Readiness::Resident,
                     ConfigAnswer::Applied,
+                    Held {
+                        sessions: 1,
+                        draining: 0,
+                    },
                 ),
-                "the second release came {second:?}",
+                "the later load ends {load_ends:?}",
+            );
+            h.close().await;
+        });
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum LoadingEnd {
+    CleanedUp,
+    TakenOver,
+}
+
+#[test]
+fn a_loading_residency_that_is_retired_fails_its_waiters_and_gives_its_slot_back_once() {
+    for end in [LoadingEnd::CleanedUp, LoadingEnd::TakenOver] {
+        run(async {
+            let mut h = Harness::of_capacity(SessionCapacity(1));
+            let mut waiter = h.ready(1).await;
+            let late_load = h.take(Kind::Loaded).await;
+            let mut cleanup = None;
+            let mut later = None;
+            match end {
+                LoadingEnd::CleanedUp => cleanup = Some(h.cleanup(1, "cleanup_1").await),
+                LoadingEnd::TakenOver => later = Some(h.ready(2).await),
+            }
+            let waiter = h.readiness(&mut waiter).await;
+            h.hand(late_load).await;
+            let mut next = match later {
+                Some(later) => later,
+                None => h.ready_of(session_named("sesn_other"), 1, None).await,
+            };
+            h.settle_all(Kind::Loaded, 1).await;
+            let next = h.readiness(&mut next).await;
+            let cleanup = match cleanup.as_mut() {
+                Some(cleanup) => Some(h.answer(cleanup).await),
+                None => None,
+            };
+            h.settle_all(Kind::Drained, usize::from(cleanup.is_none()))
+                .await;
+            let mut full = h.ready_of(session_named("sesn_third"), 1, None).await;
+            let full = h.readiness(&mut full).await;
+            assert_eq!(
+                (waiter, next, cleanup, full, h.held()),
+                (
+                    Readiness::Failed,
+                    Readiness::Resident,
+                    match end {
+                        LoadingEnd::CleanedUp => Some(CleanupAnswer::Completed),
+                        LoadingEnd::TakenOver => None,
+                    },
+                    Readiness::CapacityExceeded,
+                    Held {
+                        sessions: 1,
+                        draining: 0,
+                    },
+                ),
+                "the loading residency was {end:?}",
             );
             h.close().await;
         });
@@ -662,30 +927,22 @@ fn a_panic_of_a_resident_sessions_task_ends_its_residency_and_the_session_loads_
 
 #[derive(Clone, Copy, Debug)]
 enum SessionEnd {
-    ByLeave,
+    ByCleanup,
     ByPanic,
 }
 
 #[test]
 fn a_config_whose_ask_outlives_the_task_of_its_session_settles_as_no_residency() {
-    for end in [SessionEnd::ByLeave, SessionEnd::ByPanic] {
+    for end in [SessionEnd::ByCleanup, SessionEnd::ByPanic] {
         run(async {
             let mut h = Harness::new();
             let (key, residency, mut session_task) = h.resident_with_its_queue().await;
             let mut update = h.config(1, 3).await;
             let unanswered: SessionCommand = received(&mut session_task, &h.signal).await;
             let cleanup = match end {
-                SessionEnd::ByLeave => {
+                SessionEnd::ByCleanup => {
                     let mut cleanup = h.cleanup(1, "cleanup_1").await;
-                    let SessionCommand::Leave { reply, .. } =
-                        received(&mut session_task, &h.signal).await
-                    else {
-                        panic!("the cleanup asks the session to leave");
-                    };
-                    answer(&reply, Leaving::Left, &h.signal).await;
                     drop(session_task);
-                    h.settle_all(Kind::Release, 1).await;
-                    h.settle_all(Kind::CleanupSettled, 1).await;
                     Some(h.answer(&mut cleanup).await)
                 }
                 SessionEnd::ByPanic => {
@@ -707,7 +964,7 @@ fn a_config_whose_ask_outlives_the_task_of_its_session_settles_as_no_residency()
                 (cleanup, update, later),
                 (
                     match end {
-                        SessionEnd::ByLeave => Some(CleanupAnswer::Completed),
+                        SessionEnd::ByCleanup => Some(CleanupAnswer::Completed),
                         SessionEnd::ByPanic => None,
                     },
                     ConfigAnswer::NoResidency,
@@ -775,52 +1032,79 @@ fn a_stale_generation_answered_duplicate_is_held_in_the_memo_against_other_conte
 enum SettleOrder {
     NoResidencyThenTheEarlierApplied,
     TheEarlierAppliedThenNoResidency,
-    ReleaseFirst,
+    TheEndOfTheResidencyFirst,
 }
 
 #[test]
-fn a_no_residency_answer_ends_the_memo_and_the_fence_of_its_residency_before_the_release() {
+fn a_no_residency_answer_ends_the_memo_and_the_fence_of_its_residency_before_its_end_arrives() {
     for order in [
         SettleOrder::NoResidencyThenTheEarlierApplied,
         SettleOrder::TheEarlierAppliedThenNoResidency,
-        SettleOrder::ReleaseFirst,
+        SettleOrder::TheEndOfTheResidencyFirst,
     ] {
         run(async {
             let mut h = Harness::new();
-            h.resident().await;
+            let (key, residency, mut session_task) = h.resident_with_its_queue().await;
             let mut earlier = h.config(1, 3).await;
-            let mut earlier_settled = Some(h.take(Kind::ConfigSettled).await);
-            let mut cleanup = h.cleanup(1, "cleanup_1").await;
-            let mut release = Some(h.take(Kind::Release).await);
-            if let SettleOrder::ReleaseFirst = order
-                && let Some(message) = release.take()
-            {
-                h.hand(message).await;
-                h.settle_all(Kind::CleanupSettled, 1).await;
-            }
+            let SessionCommand::ThreadContext(reply) = received(&mut session_task, &h.signal).await
+            else {
+                panic!("a config first reads the installed generation");
+            };
+            let Ok(installed) = parse_session_config(&config_text(2)) else {
+                panic!("the test's config parses");
+            };
+            let context = ThreadContext {
+                config: Arc::new(installed),
+                machine_table: Vec::new().into(),
+                retry_budgets: RetryBudgets {
+                    provider_reschedule: RescheduleBudget(3),
+                    compaction_reschedule: RescheduleBudget(2),
+                },
+            };
+            answer(&reply, context, &h.signal).await;
+            let SessionCommand::Apply { reply, .. } = received(&mut session_task, &h.signal).await
+            else {
+                panic!("a later generation is applied");
+            };
+            answer(&reply, Installed::Replaced, &h.signal).await;
+            let earlier_settled = h.take(Kind::ConfigSettled).await;
             let mut gone = h.config(1, 4).await;
             let mut joined = h.config(1, 4).await;
-            if let SettleOrder::TheEarlierAppliedThenNoResidency = order
-                && let Some(message) = earlier_settled.take()
-            {
-                h.hand(message).await;
+            drop(session_task);
+            let gone_settled = h.take(Kind::ConfigSettled).await;
+            let ended = RegistryMessage::Ended {
+                key,
+                residency,
+                defect: Defect { location: None },
+            };
+            let mut ended = Some(ended);
+            match order {
+                SettleOrder::NoResidencyThenTheEarlierApplied => {
+                    h.hand(gone_settled).await;
+                    h.hand(earlier_settled).await;
+                }
+                SettleOrder::TheEarlierAppliedThenNoResidency => {
+                    h.hand(earlier_settled).await;
+                    h.hand(gone_settled).await;
+                }
+                SettleOrder::TheEndOfTheResidencyFirst => {
+                    if let Some(ended) = ended.take() {
+                        h.hand(ended).await;
+                    }
+                    h.hand(earlier_settled).await;
+                    h.hand(gone_settled).await;
+                }
             }
-            let gone = (
-                h.answer_handing_settles(&mut gone).await,
-                h.answer(&mut joined).await,
-            );
-            if let Some(message) = earlier_settled.take() {
-                h.hand(message).await;
-            }
+            let gone = (h.answer(&mut gone).await, h.answer(&mut joined).await);
             let earlier = h.answer(&mut earlier).await;
             let mut same_binding = h.config(1, 3).await;
-            let same_binding = h.answer_handing_settles(&mut same_binding).await;
+            let same_binding = h.answer(&mut same_binding).await;
             let mut other_binding = h.config(2, 4).await;
-            let other_binding = h.answer_handing_settles(&mut other_binding).await;
-            if let Some(message) = release.take() {
-                h.hand(message).await;
-                h.settle_all(Kind::CleanupSettled, 1).await;
+            let other_binding = h.answer(&mut other_binding).await;
+            if let Some(ended) = ended.take() {
+                h.hand(ended).await;
             }
+            let mut cleanup = h.cleanup(1, "cleanup_1").await;
             let cleanup = h.answer(&mut cleanup).await;
             assert_eq!(
                 (earlier, gone, same_binding, other_binding, cleanup),

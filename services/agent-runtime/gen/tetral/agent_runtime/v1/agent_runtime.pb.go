@@ -719,8 +719,6 @@ type CleanupSessionFailure int32
 const (
 	CleanupSessionFailure_CLEANUP_SESSION_FAILURE_UNSPECIFIED               CleanupSessionFailure = 0
 	CleanupSessionFailure_CLEANUP_SESSION_FAILURE_SELECTED_RUNTIME_MISMATCH CleanupSessionFailure = 1
-	CleanupSessionFailure_CLEANUP_SESSION_FAILURE_BINDING_MISMATCH          CleanupSessionFailure = 2
-	CleanupSessionFailure_CLEANUP_SESSION_FAILURE_SESSION_BUSY              CleanupSessionFailure = 3
 	CleanupSessionFailure_CLEANUP_SESSION_FAILURE_CLEANUP_FAILED            CleanupSessionFailure = 4
 )
 
@@ -729,15 +727,11 @@ var (
 	CleanupSessionFailure_name = map[int32]string{
 		0: "CLEANUP_SESSION_FAILURE_UNSPECIFIED",
 		1: "CLEANUP_SESSION_FAILURE_SELECTED_RUNTIME_MISMATCH",
-		2: "CLEANUP_SESSION_FAILURE_BINDING_MISMATCH",
-		3: "CLEANUP_SESSION_FAILURE_SESSION_BUSY",
 		4: "CLEANUP_SESSION_FAILURE_CLEANUP_FAILED",
 	}
 	CleanupSessionFailure_value = map[string]int32{
 		"CLEANUP_SESSION_FAILURE_UNSPECIFIED":               0,
 		"CLEANUP_SESSION_FAILURE_SELECTED_RUNTIME_MISMATCH": 1,
-		"CLEANUP_SESSION_FAILURE_BINDING_MISMATCH":          2,
-		"CLEANUP_SESSION_FAILURE_SESSION_BUSY":              3,
 		"CLEANUP_SESSION_FAILURE_CLEANUP_FAILED":            4,
 	}
 )
@@ -4468,13 +4462,11 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x14CleanupSessionReason\x12&\n" +
 	"\"CLEANUP_SESSION_REASON_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eCLEANUP_SESSION_REASON_EXPIRED\x10\x01\x12-\n" +
-	")CLEANUP_SESSION_REASON_OPERATOR_REQUESTED\x10\x02*\xfb\x01\n" +
+	")CLEANUP_SESSION_REASON_OPERATOR_REQUESTED\x10\x02*\xff\x01\n" +
 	"\x15CleanupSessionFailure\x12'\n" +
 	"#CLEANUP_SESSION_FAILURE_UNSPECIFIED\x10\x00\x125\n" +
-	"1CLEANUP_SESSION_FAILURE_SELECTED_RUNTIME_MISMATCH\x10\x01\x12,\n" +
-	"(CLEANUP_SESSION_FAILURE_BINDING_MISMATCH\x10\x02\x12(\n" +
-	"$CLEANUP_SESSION_FAILURE_SESSION_BUSY\x10\x03\x12*\n" +
-	"&CLEANUP_SESSION_FAILURE_CLEANUP_FAILED\x10\x042\xe2\b\n" +
+	"1CLEANUP_SESSION_FAILURE_SELECTED_RUNTIME_MISMATCH\x10\x01\x12*\n" +
+	"&CLEANUP_SESSION_FAILURE_CLEANUP_FAILED\x10\x04\"\x04\b\x02\x10\x02\"\x04\b\x03\x10\x03*(CLEANUP_SESSION_FAILURE_BINDING_MISMATCH*$CLEANUP_SESSION_FAILURE_SESSION_BUSY2\xe2\b\n" +
 	"\x13AgentRuntimeService\x12n\n" +
 	"\rRecoverThread\x12-.tetral.agent_runtime.v1.RecoverThreadRequest\x1a..tetral.agent_runtime.v1.RecoverThreadResponse\x12h\n" +
 	"\vAcceptInput\x12+.tetral.agent_runtime.v1.AcceptInputRequest\x1a,.tetral.agent_runtime.v1.AcceptInputResponse\x12t\n" +

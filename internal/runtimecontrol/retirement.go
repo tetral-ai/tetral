@@ -106,20 +106,7 @@ func handBackLostBindingTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, s
 	} else if handedOff, err = HandBackRuntimeInputsTx(ctx, tx, workspaceID, sessionID, binding, now); err != nil {
 		return 0, err
 	}
-	if _, err := tx.Exec(ctx,
-		`DELETE FROM session_runtime_bindings
-		  WHERE workspace_id=$1 AND session_id=$2 AND binding_id=$3 AND binding_generation=$4`,
-		workspaceID, sessionID, binding.BindingID, binding.BindingGeneration,
-	); err != nil {
-		return 0, err
-	}
-	_, err = tx.Exec(ctx,
-		`UPDATE session_runtime_status
-		    SET cleanup_after=NULL, binding_id=NULL, binding_generation=NULL, updated_at=$5
-		  WHERE workspace_id=$1 AND session_id=$2 AND binding_id=$3 AND binding_generation=$4`,
-		workspaceID, sessionID, binding.BindingID, binding.BindingGeneration, now,
-	)
-	return handedOff, err
+	return handedOff, ClearBindingTx(ctx, tx, workspaceID, sessionID, binding, now)
 }
 
 func RetireOverdueProcess(ctx context.Context, client *dbconnect.Client, identity ProcessIdentity, authority Authority) (bool, Retirement, error) {

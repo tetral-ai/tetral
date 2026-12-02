@@ -116,6 +116,18 @@ interrupt that marked the open run; cleared by the statements that end a run).
 The limit is `runtimeinput.MaxDeliveryTries`, 10. An interrupt's limit is one
 below, so its last opportunity is left for ending the thread.
 
+A configuration change takes its place in the order the Session's work
+arrived. The change that makes a bound Session owe one records, in its own
+transaction, the latest `accept_order` of the Session's inputs in
+`sessions.config_after_accept_order` (0 when it has none); a further change
+before the binding has caught up leaves that number as it is. The inputs
+accepted up to that number go first, then the one call that carries the
+latest generation, then everything accepted after it; only an interrupt
+passes ([delivery](delivery/README.md#the-order-of-a-sessions-work)). The
+number returns to 0 when the binding catches up and when the binding is
+removed. A change of a Session with no binding records none and owes
+nothing: the Session's next load reads the latest configuration.
+
 ## Settings
 
 `tetral-server start` sets them all. Durations ending in `_MS` are positive
@@ -199,9 +211,9 @@ leaves the table, which is done together with the test that proves the path.
 | Path | The Runtime's command | State | The check that proves it |
 | --- | --- | --- | --- |
 | an ordinary message; an input that starts no run | `AcceptInput`, `AcceptNonStartingInput` | delivered and accepted today; the Runtime does not run a turn yet, so nothing is committed | accepted once under the binding the database names: `TestEngineChainK4…`, `K5…`, `K6…`, `K7…`. The commit by the run that took it, and a refusal turned into a rejection: with the agent loop |
-| a configuration change | `ApplyRuntimeConfig` | served by the Runtime | not written: change an agent's configuration on a bound Session, read `session_runtime_bindings.config_generation` reach the Session's |
-| idle release | `CleanupSession` | served by the Runtime; the release itself is one transaction in `upkeep` | written for an archived Session (`TestEngineChainAnIdleSessionIsArchivedWhileARuntimeHoldsItsMessageAndTheRuntimesCommitIsRefused`: its binding is released); not written for a Session idle past its time, whose Runtime's place must be free for another Session |
-| deletion cleanup | `CleanupSession` | served by the Runtime | not written: delete a bound Session; its binding and its image attachments are gone and `sessions.delete_cleanup_finished_at` is set. `TestEngineChainK4…` reads only that a deleted Session's input reaches no Runtime |
+| a configuration change | `ApplyRuntimeConfig` | proven | `TestEngineChainConfigurationUpdateQueuesInArrivalOrder`: two changes of an unbound Session owe nothing and its first load is under the latest generation; with Agent Controller stopped, a notice, a change, a notice and a change are stored, and the Runtime is then sent the first notice, one `ApplyRuntimeConfig` of the latest generation and the second notice, in that order; a message, a notice, a change and a message arrive in that order. The two moments at which a later generation is stored around an earlier one's call are read in `internal/deliverystore`, and what the Runtime installs from a load and from an update in its own tests (`session_level.rs`) |
+| idle release | `CleanupSession` | proven for an archived Session | `TestEngineChainArchivedSessionIdleReleaseFreesCapacityForNextSession`: on a Runtime with one place, the archive of the Session that holds it is followed by the release and the Runtime's `CleanupSession`, and the same process accepts the next Session. A Session idle past its time takes the same pass; no test waits that time out. A release whose `CleanupSession` is lost is repaired by the Runtime's `CheckRuntimeBindings`, read in the Runtime's tests (`session_level.rs`) and in `internal/runtimeapistore`, not on the whole system |
+| deletion cleanup | `CleanupSession` | proven | `TestEngineChainDeletedSessionCleansBindingAttachmentsAndFreesCapacity`: a bound Session that holds an image is deleted; its binding, its attachment row and the stored object are gone, `sessions.delete_cleanup_finished_at` is set, and the same process accepts the next Session |
 | a silent Runtime retired, its Sessions and inputs handed back | none | proven | `TestEngineChainK4…` |
 | a Runtime started again; a new incarnation while the old lives | none | proven | the two `TestEngineChainK5…` |
 | a message with no Runtime uses no try | none | proven | `TestEngineChainK6…` |
@@ -221,7 +233,7 @@ a Runtime or a controller in their place.
 
 | Decision | What the Runtime must do first | The check that proves it |
 | --- | --- | --- |
-| a message overtaken by an interrupt or a configuration change after it was read is not sent ahead of it | serve `Interrupt`; run a turn | post a message, then an interrupt of its thread before the message's decision: the interrupt arrives first |
+| a message overtaken by an interrupt after it was read is not sent ahead of it | serve `Interrupt`; run a turn | post a message, then an interrupt of its thread before the message's decision: the interrupt arrives first |
 | an interrupt is sent while the Session's configuration call is out; a recovery is not | serve `Interrupt` and `RecoverThread` | change the configuration of a Session with a run and interrupt it: the interrupt arrives before the configuration's answer |
 | a thread's next input is sent while another thread's call is out | run sub-agents, so a Session has two threads | two threads of one Session each get their next message while the other's call is out |
 | a recovery, an input or an interrupt whose tries are used up is not ended while a configuration change is owed before it, or after its row was handed back | serve `RecoverThread`; fail a delivery ten times | use up a recovery's tries during a configuration call: the Session is not terminated |
@@ -232,6 +244,6 @@ a Runtime or a controller in their place.
 | a Session whose messages keep coming goes behind the Sessions that waited for a place; an interrupt reaches a Session with a call out whoever waits | run a turn, so a call stays out | with one place and two Sessions, each gets a turn in the order it asked |
 | an outcome whose transaction rolls back leaves no record and no count | fail at the commit of an ending | none planned: the record is written by `RecordInternalErrorTx` only after commit |
 
-Known and not built: a non-starting input admitted before a configuration
-change keeps its place in the order. Today every input except an interrupt
-waits while a configuration change is owed.
+Configuration changes queue in the order they arrived among the Session's
+inputs, and only an interrupt passes one
+([what is owed](#what-is-owed-and-where-it-is-stored)).
