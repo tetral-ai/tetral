@@ -11,7 +11,7 @@ import {
 	validateProviderRequest,
 	validateProviderStreamEvent,
 } from "@tetral/gateway-protocol/src/bounds.js";
-import type { ProviderStreamEvent } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import type { ProviderRequest, ProviderStreamEvent } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import {
 	ProviderContextRole,
 	ProviderFinishReason,
@@ -24,7 +24,7 @@ import {
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { validProviderRequest } from "./fixtures.js";
 
-const { MaxProviderRequestAttachments, MaxProviderToolCallInputJsonBytes } = ContentLimits;
+const { MaxProviderToolCallInputJsonBytes } = ContentLimits;
 const MaxProviderUsageJsonBytes = 16 * 1024;
 
 const approvalReviewerOutputSchemaJson = await readFile(
@@ -571,218 +571,40 @@ describe("Gateway protocol bounds", () => {
 		}
 	});
 
-	test("validates ProviderRequest attachment lowering hints", () => {
-		const base = validProviderRequest();
-		const attachment = base.attachments[0]!;
-		for (const mime of [
-			"application/pdf",
-			"image/png",
-			"image/jpeg",
-			"image/gif",
-			"image/webp",
-		]) {
-			expect(
-				validateProviderRequest(
-					validProviderRequest({
-						attachments: [{ ...attachment, mime }],
-					}),
-				),
-			).toEqual({ ok: true });
-		}
-		expect(
-			validateProviderRequest(
-				validProviderRequest({
-					attachments: [
-						{
-							...attachment,
-							transient: {
-								...attachment.transient!,
-								pageRange: "1-3,5",
-								detail: "high",
-							},
-						},
-					],
-				}),
-			),
-		).toEqual({ ok: true });
-		expect(
-			validateProviderRequest(
-				validProviderRequest({
-					attachments: [
-						{
-							...attachment,
-							transient: {
-								...attachment.transient!,
-								pageRange: "",
-								detail: "auto",
-							},
-						},
-					],
-				}),
-			),
-		).toEqual({ ok: true });
-		expect(
-			validateProviderRequest(
-				validProviderRequest({
-					attachments: [
-						{
-							...attachment,
-							transient: {
-								...attachment.transient!,
-								pageRange: "",
-								detail: "provider-defined-detail",
-							},
-						},
-					],
-				}),
-			),
-		).toEqual({ ok: true });
-		expect(
-			validateProviderRequest(
-				validProviderRequest({
-					attachments: [
-						{
-							...attachment,
-							transient: {
-								...attachment.transient!,
-								pageRange: "",
-								detail: "d".repeat(128),
-							},
-						},
-					],
-				}),
-			),
-		).toEqual({ ok: true });
+	test("accepts a media reference only in a user entry and only with a reference and a type", () => {
+		const reference = { attachmentRef: "att_1", mime: "image/png" };
+		const withUserContent = (content: ProviderRequest["context"][number]["content"]) =>
+			validProviderRequest({
+				context: [{ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content }],
+			});
+		const between = withUserContent([
+			{ text: { text: "before" } },
+			{ media: reference },
+			{ text: { text: "after" } },
+		]);
+
+		expect(validateProviderRequest(between)).toEqual({ ok: true });
+		const decoded = ProviderRequestMessage.decode(ProviderRequestMessage.encode(between).finish());
+		expect(decoded.context[0]!.content.map((item) => item.media ?? item.text?.text)).toEqual([
+			"before",
+			reference,
+			"after",
+		]);
+		expect(validateProviderRequest(decoded)).toEqual({ ok: true });
+		expect(validateProviderRequest(withUserContent([{ media: { attachmentRef: "a".repeat(MaxIdBytes), mime: "m".repeat(MaxIdBytes) } }]))).toEqual({ ok: true });
 
 		for (const request of [
+			withUserContent([{ media: { ...reference, attachmentRef: "" } }]),
+			withUserContent([{ media: { ...reference, mime: "" } }]),
+			withUserContent([{ media: { ...reference, attachmentRef: "a".repeat(MaxIdBytes + 1) } }]),
+			withUserContent([{ media: { ...reference, mime: "m".repeat(MaxIdBytes + 1) } }]),
+			withUserContent([{ media: reference, text: { text: "both" } }]),
 			validProviderRequest({
-				attachments: [
-					{
-						...attachment,
-						transient: {
-							...attachment.transient!,
-							pageRange: "0",
-							detail: "auto",
-						},
-					},
-				],
-			}),
-			validProviderRequest({
-				attachments: [
-					{
-						...attachment,
-						transient: {
-							...attachment.transient!,
-							pageRange: "3-1",
-							detail: "auto",
-						},
-					},
-				],
-			}),
-			validProviderRequest({
-				attachments: [
-					{
-						...attachment,
-						transient: {
-							...attachment.transient!,
-							pageRange: "1, two",
-							detail: "auto",
-						},
-					},
-				],
-			}),
-			validProviderRequest({
-				attachments: [
-					{
-						...attachment,
-						transient: {
-							...attachment.transient!,
-							pageRange: "1-2,".repeat(32),
-							detail: "auto",
-						},
-					},
-				],
-			}),
-			validProviderRequest({
-				attachments: [
-					{
-						...attachment,
-						transient: { ...attachment.transient!, pageRange: "", detail: "" },
-					},
-				],
-			}),
-			validProviderRequest({
-				attachments: [
-					{
-						...attachment,
-						transient: {
-							...attachment.transient!,
-							pageRange: "",
-							detail: "d".repeat(129),
-						},
-					},
-				],
-			}),
-			validProviderRequest({
-				attachments: [{ ...attachment, mime: "image/svg+xml" }],
-			}),
-			validProviderRequest({
-				attachments: [{ ...attachment, mime: "image/bmp" }],
-			}),
-			validProviderRequest({
-				attachments: [{ ...attachment, mime: "text/plain" }],
-			}),
-			validProviderRequest({
-				attachments: [
-					{ ...attachment, transient: undefined },
-				],
+				context: [{ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT, content: [{ media: reference }] }],
 			}),
 		]) {
 			expectInvalid(validateProviderRequest(request));
 		}
-	});
-
-	test("round-trips exactly one ProviderRequest attachment origin", () => {
-		const transient = validProviderRequest().attachments[0]!;
-		for (const attachment of [transient]) {
-			const request = validProviderRequest({ attachments: [attachment] });
-			const decoded = ProviderRequestMessage.decode(
-				ProviderRequestMessage.encode(request).finish(),
-			);
-			expect(decoded.attachments).toEqual([attachment]);
-			expect(validateProviderRequest(decoded)).toEqual({ ok: true });
-		}
-	});
-
-	test("rejects ProviderRequest attachment overflow before provider work", () => {
-		const attachment = validProviderRequest().attachments[0]!;
-		const attachments = Array.from(
-			{ length: MaxProviderRequestAttachments },
-			(_, index) => ({
-				...attachment,
-				transient: { ...attachment.transient!, attachmentRef: `att_${index}` },
-			}),
-		);
-
-		expect(
-			validateProviderRequest(validProviderRequest({ attachments })),
-		).toEqual({ ok: true });
-		expectInvalid(
-			validateProviderRequest(
-				validProviderRequest({
-					attachments: [
-						...attachments,
-						{
-							...attachment,
-							transient: {
-								...attachment.transient!,
-								attachmentRef: "att_overflow",
-							},
-						},
-					],
-				}),
-			),
-		);
 	});
 
 	test("rejects malformed ProviderRequest fields before Gateway side effects", () => {
@@ -808,10 +630,6 @@ describe("Gateway protocol bounds", () => {
 				tools: [
 					{ ...base.tools[0]!, function: { inputSchemaJson: "not-json" } },
 				],
-			},
-			{
-				...base,
-				attachments: [{ ...base.attachments[0]!, mime: "text/plain" }],
 			},
 			{ ...base, limits: undefined },
 			{ ...base, limits: { maxOutputTokens: -1, timeoutMs: 30_000 } },
@@ -853,23 +671,6 @@ describe("Gateway protocol bounds", () => {
 				},
 			}),
 		).toEqual({ ok: true });
-	});
-
-	test("accepts one bounded non-terminal attachment rejection envelope", () => {
-		const event = {
-            frameSequence:1,
-			type: 13,
-			attachmentRejections: {
-				rejections: [
-					{
-						transientAttachmentRef: "att_expired",
-						reason: 1,
-					},
-				],
-			},
-		} as unknown as ProviderStreamEvent;
-
-		expect(validateProviderStreamEvent(event)).toEqual({ ok: true });
 	});
 
 	test("rejects negative ProviderError numeric fields", () => {
@@ -924,11 +725,10 @@ describe("Gateway protocol bounds", () => {
       {...base,type:16,reasoningComplete:{providerPartId:"r",thinkingEventId:id,text:"",providerMetadataJson:'{"anthropic":{"signature":"signed"}}'}},
       {...base,type:17,toolCallComplete:{modelToolCallId:"call",name:"Read",inputJson:"{}",providerMetadataJson:"{}"}},
       {...base,type:11,finish:{reason:ProviderFinishReason.PROVIDER_FINISH_REASON_STOP,metadataJson:"{}"}},
-      {...base,type:12,providerError:{metadataJson:"{}",error:{code:"provider_error",message:"safe",retryable:true,fatal:false,statusCode:503,retryAfterMs:0}}},
-      {...base,type:13,attachmentRejections:{rejections:[{transientAttachmentRef:"att",reason:1}]}}
+      {...base,type:12,providerError:{metadataJson:"{}",error:{code:"provider_error",message:"safe",retryable:true,fatal:false,statusCode:503,retryAfterMs:0}}}
     ];
     for(const frame of valid){expect(validateProviderStreamEvent(frame)).toEqual({ok:true});expect(validateProviderStreamEvent(ProviderStreamEventMessage.decode(ProviderStreamEventMessage.encode(frame).finish()))).toEqual({ok:true});for(const frameSequence of [0,-1,0xffffffff+1,1.5])expectInvalid(validateProviderStreamEvent({...frame,frameSequence}));}
-    for(const type of [0,1,2,3,4,5,6,7,8,9,10,-1,18])expectInvalid(validateProviderStreamEvent({...valid[1]!,type}));
+    for(const type of [0,1,2,3,4,5,6,7,8,9,10,13,-1,18])expectInvalid(validateProviderStreamEvent({...valid[1]!,type}));
     expectInvalid(validateProviderStreamEvent({...valid[1]!,reasoningComplete:valid[2]!.reasoningComplete}));
     expectInvalid(validateProviderStreamEvent({...valid[1]!,textComplete:{providerPartId:"t",eventId:id,text:""}}));
     expectInvalid(validateProviderStreamEvent({...valid[1]!,textComplete:{providerPartId:"t",eventId:"sevt_legacy",text:"body"}}));

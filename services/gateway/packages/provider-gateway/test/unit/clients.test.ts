@@ -26,7 +26,6 @@ import type { GatewayCredentialSQL } from "../../src/providers/credentials.js";
 import type { TextStreamPart, ToolSet } from "ai";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 import type { ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-import type { ResolvedProviderRequestAttachment } from "@tetral/gateway-lowering/src/request.js";
 import type {
   AnthropicProviderSettings,
   GatewayModelStreamInput,
@@ -235,7 +234,6 @@ describe("ProviderClientRegistry provider streaming", () => {
     const request = anthropicRequest({
       model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "xhigh" },
       limits: { maxOutputTokens: 200_000, timeoutMs: 30_000 },
-      attachments: [],
     });
     const registry = new ProviderClientRegistry({
       fetch: unusedProviderFetch,
@@ -400,39 +398,57 @@ describe("ProviderClientRegistry provider streaming", () => {
     });
   });
 
-  test("passes resolved image and PDF attachments to AI SDK user content parts", async () => {
-    const calls: GatewayModelStreamInput[] = [];
-    const attachments = [
-      resolvedAttachment({ transient: transientOrigin("att_image"), mime: "image/png", filename: "plot.png", data: new Uint8Array([1, 2]) }),
-      resolvedAttachment({ transient: transientOrigin("att_pdf"), mime: "application/pdf", filename: "report.pdf", data: new Uint8Array([3, 4]) }),
-    ];
-    const request = anthropicRequest({
-      model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
-      attachments,
-    });
-    const registry = new ProviderClientRegistry({
-      fetch: unusedProviderFetch,
-      anthropicProviderFactory: () => (modelId) => ({ provider: "anthropic", modelId }),
-      streamModel: (input) => {
-        calls.push(input);
-        return modelStreamResult([finishPart()]);
-      },
-    });
-
-    await collectEvents(registry.stream({ request, credential: sessionAnthropicCredential(), resolvedAttachments: attachments }));
-
-    expect(calls[0]?.messages.at(-1)).toEqual({
-      role: "user",
+  test("passes an image and a PDF to AI SDK user content parts at their places in the message on every provider family", async () => {
+    const context = [{
+      role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
       content: [
-        { type: "image", image: new Uint8Array([1, 2]), mediaType: "image/png" },
-        { type: "file", data: new Uint8Array([3, 4]), filename: "report.pdf", mediaType: "application/pdf" },
+        { media: { attachmentRef: "att_image", mime: "image/png" } },
+        { text: { text: "between" } },
+        { media: { attachmentRef: "att_pdf", mime: "application/pdf" } },
       ],
-      providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
-    });
+    }];
+    const content = [
+      { type: "image", image: new Uint8Array([1, 2]), mediaType: "image/png" },
+      { type: "text", text: "between" },
+      { type: "file", data: new Uint8Array([3, 4]), filename: "document.pdf", mediaType: "application/pdf" },
+    ];
+    for (const family of [
+      {
+        request: anthropicRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" }, context }),
+        credential: sessionAnthropicCredential(),
+        message: { role: "user", content, providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } },
+      },
+      { request: openAIRequest({ context }), credential: sessionOpenAICredential(), message: { role: "user", content } },
+      { request: deepSeekRequest({ context }), credential: sessionDeepSeekCredential(), message: { role: "user", content } },
+    ]) {
+      const calls: GatewayModelStreamInput[] = [];
+      const registry = new ProviderClientRegistry({
+        fetch: unusedProviderFetch,
+        anthropicProviderFactory: () => (modelId) => ({ provider: "anthropic", modelId }),
+        openAIProviderFactory: () => ({ responses: (modelId) => ({ provider: "openai", modelId }) }),
+        openAICompatibleProviderFactory: () => (modelId) => ({ provider: "deepseek", modelId }),
+        streamModel: (input) => {
+          calls.push(input);
+          return modelStreamResult([finishPart()]);
+        },
+      });
+
+      await collectEvents(registry.stream({
+        request: family.request,
+        credential: family.credential,
+        resolvedMedia: [
+          { kind: "image", mediaType: "image/png", data: new Uint8Array([1, 2]) },
+          { kind: "pdf", data: new Uint8Array([3, 4]) },
+        ],
+      }));
+
+      const sent: unknown[] = calls.map((call) => call.messages.at(-1));
+      expect(sent, family.request.model?.providerId).toEqual([family.message]);
+    }
   });
 
   test("uses platform Anthropic keys without exposing key identity in finish metadata", async () => {
-    const request = anthropicRequest({ attachments: [] });
+    const request = anthropicRequest();
     const registry = new ProviderClientRegistry({
       fetch: unusedProviderFetch,
       anthropicProviderFactory: () => () => ({}),
@@ -458,7 +474,7 @@ describe("ProviderClientRegistry provider streaming", () => {
   });
 
   test("drops AI SDK stream lifecycle markers before raising provider events", async () => {
-    const request = anthropicRequest({ attachments: [] });
+    const request = anthropicRequest();
     const registry = new ProviderClientRegistry({
       fetch: unusedProviderFetch,
       anthropicProviderFactory: () => () => ({}),
@@ -508,7 +524,7 @@ describe("ProviderClientRegistry provider streaming", () => {
       }]),
     });
 
-    await collectEvents(registry.stream({ request: anthropicRequest({ attachments: [] }), credential: sessionAnthropicCredential() }));
+    await collectEvents(registry.stream({ request: anthropicRequest(), credential: sessionAnthropicCredential() }));
     await providerSettings[0]?.fetch?.("https://api.anthropic.com/v1/messages", {
       headers: {
         "anthropic-beta": "structured-outputs-2025-11-13",
@@ -536,7 +552,7 @@ describe("ProviderClientRegistry provider streaming", () => {
       streamModel: () => modelStreamResult([finishPart()]),
     });
 
-    await collectEvents(registry.stream({ request: anthropicRequest({ attachments: [] }), credential: sessionAnthropicCredential() }));
+    await collectEvents(registry.stream({ request: anthropicRequest(), credential: sessionAnthropicCredential() }));
     await providerSettings[0]?.fetch?.("https://api.anthropic.com/v1/messages");
     const deniedOAuthHost = await caughtError(providerSettings[0]?.fetch?.("https://chatgpt.com/backend-api/codex/responses"));
     const denied = await caughtError(providerSettings[0]?.fetch?.("https://example.com/v1/messages"));
@@ -570,7 +586,7 @@ describe("ProviderClientRegistry provider streaming", () => {
     });
 
     await collectEvents(registry.stream({ request: openAIRequest(), credential: sessionOpenAICredential() }));
-    await collectEvents(registry.stream({ request: kimiRequest({ attachments: [] }), credential: sessionKimiCredential() }));
+    await collectEvents(registry.stream({ request: kimiRequest(), credential: sessionKimiCredential() }));
 
     await openAISettings[0]?.fetch?.("https://api.openai.com/v1/responses");
     const deniedChatGPT = await caughtError(openAISettings[0]?.fetch?.(OpenAICodexResponsesEndpoint));
@@ -608,10 +624,10 @@ describe("ProviderClientRegistry provider streaming", () => {
       streamModel: () => modelStreamResult([finishPart()]),
     });
 
-    await collectEvents(registry.stream({ request: anthropicRequest({ attachments: [] }), credential: sessionAnthropicCredential() }));
-    await collectEvents(registry.stream({ request: kimiRequest({ attachments: [] }), credential: sessionKimiCredential() }));
-    await collectEvents(registry.stream({ request: deepSeekRequest({ attachments: [] }), credential: sessionDeepSeekCredential() }));
-    await collectEvents(registry.stream({ request: zaiRequest({ attachments: [] }), credential: sessionZaiCredential() }));
+    await collectEvents(registry.stream({ request: anthropicRequest(), credential: sessionAnthropicCredential() }));
+    await collectEvents(registry.stream({ request: kimiRequest(), credential: sessionKimiCredential() }));
+    await collectEvents(registry.stream({ request: deepSeekRequest(), credential: sessionDeepSeekCredential() }));
+    await collectEvents(registry.stream({ request: zaiRequest(), credential: sessionZaiCredential() }));
 
     const providerFetches = [
       anthropicProviderSettings[0]?.fetch,
@@ -658,7 +674,7 @@ describe("ProviderClientRegistry provider streaming", () => {
       streamModel: () => modelStreamResult([finishPart()]),
     });
 
-    await collectEvents(registry.stream({ request: anthropicRequest({ attachments: [] }), credential: sessionAnthropicCredential() }));
+    await collectEvents(registry.stream({ request: anthropicRequest(), credential: sessionAnthropicCredential() }));
     const denied = await caughtError(providerSettings[0]?.fetch?.("https://api.anthropic.com/v1/messages"));
 
     expect(denied).toBeInstanceOf(TypeError);
@@ -735,7 +751,7 @@ describe("ProviderClientRegistry provider streaming", () => {
         streamModel: () => modelStreamResult([finishPart()]),
       });
 
-      await collectEvents(registry.stream({ request: anthropicRequest({ attachments: [] }), credential: sessionAnthropicCredential() }));
+      await collectEvents(registry.stream({ request: anthropicRequest(), credential: sessionAnthropicCredential() }));
       const responsePromise = providerSettings[0]?.fetch?.("https://api.anthropic.com/v1/messages");
       await Promise.resolve();
       jest.advanceTimersByTime(10_001);
@@ -763,7 +779,7 @@ describe("ProviderClientRegistry provider streaming", () => {
       },
       streamModel: () => modelStreamResult([finishPart()]),
     });
-    await collectEvents(bodyRegistry.stream({ request: anthropicRequest({ attachments: [] }), credential: sessionAnthropicCredential() }));
+    await collectEvents(bodyRegistry.stream({ request: anthropicRequest(), credential: sessionAnthropicCredential() }));
     const bodyResponse = await bodyProviderSettings[0]?.fetch?.("https://api.anthropic.com/v1/messages");
     const interChunkTimeout = await caughtError(bodyResponse?.text());
 
@@ -789,7 +805,7 @@ describe("ProviderClientRegistry provider streaming", () => {
     });
     let transportActivity = 0;
     await collectEvents(registry.stream({
-      request: anthropicRequest({ attachments: [] }),
+      request: anthropicRequest(),
       credential: sessionAnthropicCredential(),
       onTransportActivity: () => {
         transportActivity += 1;
@@ -817,14 +833,13 @@ describe("ProviderClientRegistry provider streaming", () => {
     const unsupported = await collectEvents(registry.stream({
       request: validProviderRequest({
         model: { providerId: "openai", modelId: "gpt-4.1", variant: "" },
-        attachments: [],
       }),
     }));
     const missingCredential = await collectEvents(registry.stream({
-      request: anthropicRequest({ attachments: [] }),
+      request: anthropicRequest(),
     }));
     const missingMoonshotCredential = await collectEvents(registry.stream({
-      request: kimiRequest({ attachments: [] }),
+      request: kimiRequest(),
     }));
 
     expect(unsupported[0]?.providerError?.error).toMatchObject({
@@ -1161,6 +1176,8 @@ describe("ProviderClientRegistry provider streaming", () => {
       config: {
         grpcBindAddress: "127.0.0.1:0",
         maxConcurrentTurns: 8,
+        requestMediaTriggerBytes: 26_214_400,
+        requestMediaTargetBytes: 15_728_640,
         roleToken: "tetral-role.test",
         rolePublicKey: testRoleKeys.publicKey,
         runtimeBindingTokenHMACKey: "0123456789abcdef0123456789abcdef",
@@ -1445,7 +1462,7 @@ describe("ProviderClientRegistry provider streaming", () => {
   }
 
   test("classifies Anthropic body errors so service can switch platform keys before first byte", async () => {
-    const request = anthropicRequest({ attachments: [] });
+    const request = anthropicRequest();
     const registry = new ProviderClientRegistry({
       fetch: unusedProviderFetch,
       anthropicProviderFactory: () => () => ({}),
@@ -1481,7 +1498,7 @@ describe("ProviderClientRegistry provider streaming", () => {
   });
 
   test("classifies an untagged status-less Anthropic error as transport failure", async () => {
-    const request = anthropicRequest({ attachments: [] });
+    const request = anthropicRequest();
     const registry = new ProviderClientRegistry({
       fetch: unusedProviderFetch,
       anthropicProviderFactory: () => () => ({}),
@@ -1513,7 +1530,7 @@ describe("ProviderClientRegistry provider streaming", () => {
   });
 
   test("treats an Anthropic stream that closes without finish as a retryable terminal failure", async () => {
-    const request = anthropicRequest({ attachments: [] });
+    const request = anthropicRequest();
     const registry = new ProviderClientRegistry({
       fetch: unusedProviderFetch,
       anthropicProviderFactory: () => () => ({}),
@@ -1547,36 +1564,13 @@ describe("ProviderClientRegistry provider streaming", () => {
 function anthropicRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
   return validProviderRequest({
     model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
-    attachments: [],
     ...overrides,
   });
-}
-
-function resolvedAttachment(
-  overrides: Partial<ResolvedProviderRequestAttachment> = {},
-): ResolvedProviderRequestAttachment {
-  return {
-    transient: transientOrigin("att_1"),
-    mime: "image/png",
-    filename: "image.png",
-    data: new Uint8Array([1, 2, 3]),
-    ...overrides,
-  };
-}
-
-function transientOrigin(attachmentRef: string): NonNullable<ResolvedProviderRequestAttachment["transient"]> {
-  return {
-    attachmentRef,
-    sourcePath: "/tmp/image.png",
-    pageRange: "",
-    detail: "auto",
-  };
 }
 
 function kimiRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
   return validProviderRequest({
     model: { providerId: "moonshotai", modelId: "kimi-k3.1-pro", variant: "" },
-    attachments: [],
     ...overrides,
   });
 }
@@ -1584,7 +1578,6 @@ function kimiRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest 
 function openAIRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
   return validProviderRequest({
     model: { providerId: "openai", modelId: "gpt-6.2-astra", variant: "" },
-    attachments: [],
     ...overrides,
   });
 }
@@ -1592,7 +1585,6 @@ function openAIRequest(overrides: Partial<ProviderRequest> = {}): ProviderReques
 function deepSeekRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
   return validProviderRequest({
     model: { providerId: "deepseek", modelId: "deepseek-flash", variant: "" },
-    attachments: [],
     ...overrides,
   });
 }
@@ -1601,7 +1593,6 @@ function zaiRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
   return validProviderRequest({
     model: { providerId: "zai", modelId: "glm-5.3", variant: "" },
     system: [],
-    attachments: [],
     ...overrides,
   });
 }

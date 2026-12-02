@@ -48,11 +48,10 @@ enum ProviderContextRole {
 
 enum ProviderStreamEventType {
   PROVIDER_STREAM_EVENT_TYPE_UNSPECIFIED = 0;
-  reserved 1 to 10;
-  reserved "PROVIDER_STREAM_EVENT_TYPE_TEXT_START", "PROVIDER_STREAM_EVENT_TYPE_TEXT_DELTA", "PROVIDER_STREAM_EVENT_TYPE_TEXT_END", "PROVIDER_STREAM_EVENT_TYPE_REASONING_START", "PROVIDER_STREAM_EVENT_TYPE_REASONING_DELTA", "PROVIDER_STREAM_EVENT_TYPE_REASONING_END", "PROVIDER_STREAM_EVENT_TYPE_TOOL_INPUT_START", "PROVIDER_STREAM_EVENT_TYPE_TOOL_INPUT_DELTA", "PROVIDER_STREAM_EVENT_TYPE_TOOL_INPUT_END", "PROVIDER_STREAM_EVENT_TYPE_TOOL_CALL";
+  reserved 1 to 10, 13;
+  reserved "PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS", "PROVIDER_STREAM_EVENT_TYPE_TEXT_START", "PROVIDER_STREAM_EVENT_TYPE_TEXT_DELTA", "PROVIDER_STREAM_EVENT_TYPE_TEXT_END", "PROVIDER_STREAM_EVENT_TYPE_REASONING_START", "PROVIDER_STREAM_EVENT_TYPE_REASONING_DELTA", "PROVIDER_STREAM_EVENT_TYPE_REASONING_END", "PROVIDER_STREAM_EVENT_TYPE_TOOL_INPUT_START", "PROVIDER_STREAM_EVENT_TYPE_TOOL_INPUT_DELTA", "PROVIDER_STREAM_EVENT_TYPE_TOOL_INPUT_END", "PROVIDER_STREAM_EVENT_TYPE_TOOL_CALL";
   PROVIDER_STREAM_EVENT_TYPE_FINISH = 11;
   PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR = 12;
-  PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS = 13;
   PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED = 14;
   PROVIDER_STREAM_EVENT_TYPE_TEXT_COMPLETE = 15;
   PROVIDER_STREAM_EVENT_TYPE_REASONING_COMPLETE = 16;
@@ -70,12 +69,6 @@ enum ProviderThreadVisibility {
   PROVIDER_THREAD_VISIBILITY_UNSPECIFIED = 0;
   PROVIDER_THREAD_VISIBILITY_PUBLIC = 1;
   PROVIDER_THREAD_VISIBILITY_INTERNAL = 2;
-}
-
-enum ProviderAttachmentRejectionReason {
-  PROVIDER_ATTACHMENT_REJECTION_REASON_UNSPECIFIED = 0;
-  PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED = 1;
-  PROVIDER_ATTACHMENT_REJECTION_REASON_OVER_ENVELOPE = 2;
 }
 
 enum ProviderFinishReason {
@@ -125,8 +118,8 @@ message ProviderRequest {
   string workspace_id = 4;
   string session_id = 5;
   string session_thread_id = 6;
-  reserved 7;
-  reserved "parent_thread_id";
+  reserved 7, 15;
+  reserved "parent_thread_id", "attachments";
   string binding_id = 8;
   int64 binding_generation = 9;
   string runtime_binding_token = 10;
@@ -134,7 +127,6 @@ message ProviderRequest {
   repeated SystemSegment system = 12;
   repeated ProviderContextEntry context = 13;
   repeated RuntimeToolDefinition tools = 14;
-  repeated ProviderRequestAttachment attachments = 15;
   ProviderRequestLimits limits = 16;
   optional string output_schema_json = 17;
   string runtime_process_id = 18;
@@ -167,7 +159,13 @@ message ProviderContextItem {
     ProviderContextReasoning reasoning = 2;
     ProviderToolCall tool_call = 3;
     ProviderToolResult tool_result = 4;
+    ProviderMediaRef media = 5;
   }
+}
+
+message ProviderMediaRef {
+  string attachment_ref = 1;
+  string mime = 2;
 }
 
 message ProviderContextText {
@@ -222,23 +220,6 @@ message RuntimeFreeformToolDefinition {
   string lark_grammar = 1;
 }
 
-message ProviderRequestAttachment {
-  reserved 2;
-  reserved "file_backed";
-  oneof origin {
-    ProviderRequestTransientAttachment transient = 1;
-  }
-  string mime = 3;
-  string filename = 4;
-}
-
-message ProviderRequestTransientAttachment {
-  string attachment_ref = 1;
-  string source_path = 2;
-  string page_range = 3;
-  string detail = 4;
-}
-
 message ProviderRequestLimits {
   int32 max_output_tokens = 1;
   int32 timeout_ms = 2;
@@ -247,8 +228,8 @@ message ProviderRequestLimits {
 message ProviderStreamEvent {
   reserved 1, 2;
   reserved "request_id", "model_request_id";
-  reserved 4 to 7;
-  reserved "text", "reasoning", "tool_input", "tool_call";
+  reserved 4 to 7, 10;
+  reserved "text", "reasoning", "tool_input", "tool_call", "attachment_rejections";
   ProviderStreamEventType type = 3;
   uint32 frame_sequence = 11;
   oneof payload {
@@ -258,21 +239,7 @@ message ProviderStreamEvent {
     ProviderToolCallCompletePayload tool_call_complete = 15;
     ProviderFinishPayload finish = 8;
     ProviderErrorPayload provider_error = 9;
-    ProviderAttachmentRejectionsPayload attachment_rejections = 10;
   }
-}
-
-message ProviderAttachmentRejection {
-  reserved 2;
-  reserved "file_backed";
-  oneof origin {
-    string transient_attachment_ref = 1;
-  }
-  ProviderAttachmentRejectionReason reason = 3;
-}
-
-message ProviderAttachmentRejectionsPayload {
-  repeated ProviderAttachmentRejection rejections = 1;
 }
 
 message ProviderThinkingStartedPayload {

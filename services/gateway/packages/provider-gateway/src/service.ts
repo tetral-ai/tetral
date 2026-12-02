@@ -3,7 +3,6 @@ import type { RuntimeCaller, RuntimeCallerResult } from "@tetral/gateway-protoco
 import { causeOf, grpcStatusCodeName, semanticErrorFields } from "@tetral/ts-observability";
 import type { FailureCause, MetricSample } from "@tetral/ts-observability";
 import type {
-  ProviderAttachmentRejection,
   ProviderRequest,
   ProviderStreamEvent,
   RequestUsage,
@@ -28,7 +27,10 @@ import { classifyProviderFailure, PlatformKeyPoolConstants, ProviderKeyFailureEr
 import type { ProviderFailureClassification } from "./providers/pool.js";
 import type { ProviderCredentialResolver, ResolvedProviderCredential } from "./providers/credentials.js";
 import type { ProviderErrorInput } from "@tetral/gateway-lowering/src/errors.js";
-import type { ResolvedProviderRequestAttachment } from "@tetral/gateway-lowering/src/request.js";
+import type { ResolvedRequestMedia } from "@tetral/gateway-lowering/src/request.js";
+import { lookupGatewayProviderRules } from "@tetral/gateway-lowering/src/rules/index.js";
+import { DefaultRequestMediaTargetBytes, DefaultRequestMediaTriggerBytes, settleRequestMedia } from "./media.js";
+import type { RequestMediaBudget, RequestMediaSource } from "./media.js";
 import { ProviderGatewayMetricsRegistry } from "./metrics.js";
 import type { ProviderStageSample, ProviderStageOutcome, ProviderContentKind, ProviderStreamSample } from "./metrics.js";
 import { ProviderStreamEvent as ProviderStreamFrame } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
@@ -45,7 +47,8 @@ export interface ProviderGatewayServiceOptions {
   readonly ready: () => boolean;
   readonly providerStreamer?: ProviderRequestStreamer | undefined;
   readonly credentialResolver?: ProviderCredentialResolver | undefined;
-  readonly attachmentResolver?: ProviderAttachmentResolver | undefined;
+  readonly mediaSource?: RequestMediaSource | undefined;
+  readonly mediaBudget?: RequestMediaBudget | undefined;
   readonly maxConcurrentTurns?: number | undefined;
   readonly providerStreamTimeouts?: ProviderStreamTimeoutOptions | undefined;
   readonly metrics?: ProviderGatewayMetricsRegistry | undefined;
@@ -426,10 +429,11 @@ export class ProviderGatewayServiceShell {
       yield* assembler.accept(refusal(catalogUnavailableError()));
       return;
     }
-    const attachmentResolution = await withinProviderDeadline(
-      this.resolveAttachments(
+    const settledMedia = await withinProviderDeadline(
+      this.settleMedia(
         request,
         runtimeId,
+        catalogEntry,
         abortSignal,
         Date.now() + Math.max(0, providerDeadline - performance.now()),
       ),
@@ -437,20 +441,10 @@ export class ProviderGatewayServiceShell {
       providerDeadline,
       () => abortOnTimeout({ kind: "overall_timeout" }),
     );
-    if (!attachmentResolution.ok) {
-      yield* assembler.accept(refusal(attachmentResolution.error, attachmentResolution.cause));
+    if (!settledMedia.ok) {
+      yield* assembler.accept(refusal(settledMedia.error, settledMedia.cause));
       return;
     }
-    if (attachmentResolution.rejections.length > 0) {
-      yield* assembler.accept({
-        type: NormalizedProviderEventType.AttachmentRejections,
-        attachmentRejections: { rejections: [...attachmentResolution.rejections] },
-      });
-    }
-    const providerRequest = {
-      ...request,
-      attachments: attachmentResolution.attachments.map(({ data: _data, ...attachment }) => attachment),
-    };
     const attemptedPlatformKeyIds = new Set<string>();
     let platformAttempts = 0;
     let lastPlatformProviderError: ProviderErrorInput | undefined;
@@ -484,10 +478,10 @@ export class ProviderGatewayServiceShell {
       let attemptOutcome: ProviderStageOutcome = "cancelled";
       try {
         const providerEvents = controlProviderStream(this.providerStreamer.stream({
-          request: providerRequest,
+          request,
           abortSignal,
           credential: resolvedCredential,
-          resolvedAttachments: attachmentResolution.attachments,
+          resolvedMedia: settledMedia.media,
           onTransportActivity: () => {
             lastTransportActivityAt = Date.now();
           },
@@ -680,29 +674,51 @@ export class ProviderGatewayServiceShell {
     return resolved;
   }
 
-  private async resolveAttachments(
+  private async settleMedia(
     request: ProviderRequest,
     runtimeId: string,
+    catalogEntry: GatewayModelCatalogEntry,
     abortSignal: AbortSignal,
     deadline: number,
-  ): Promise<{
-    readonly ok: true;
-    readonly attachments: readonly ResolvedProviderRequestAttachment[];
-    readonly rejections: readonly ProviderAttachmentRejection[];
-  } | ProviderAttachmentFailure> {
-    if (request.attachments.length === 0) {
-      return { ok: true, attachments: [], rejections: [] };
+  ): Promise<
+    | { readonly ok: true; readonly media: readonly ResolvedRequestMedia[] }
+    | { readonly ok: false; readonly error: ProviderErrorInput; readonly cause?: unknown }
+  > {
+    if (!request.context.some((entry) => entry.content.some((item) => item.media !== undefined))) {
+      return { ok: true, media: [] };
     }
-    if (this.options.attachmentResolver === undefined) {
+    const rules = lookupGatewayProviderRules(catalogEntry.providerId, catalogEntry.modelId);
+    if (rules === undefined) {
+      return { ok: true, media: [] };
+    }
+    const source = this.options.mediaSource;
+    if (source === undefined) {
       return { ok: false, error: attachmentUnavailableProviderError() };
     }
     try {
-      return await this.options.attachmentResolver.resolve({
+      const media = await settleRequestMedia(
         request,
-        runtimeId,
-        abortSignal,
-        deadline,
-      });
+        {
+          providerId: catalogEntry.providerId,
+          modelId: catalogEntry.modelId,
+          supportedMedia: rules.supportedMedia,
+          imageCountLimit: catalogEntry.imageCountLimit,
+          imagePixelRule: catalogEntry.imagePixelRule,
+          pdfPageLimit: catalogEntry.pdfPageLimit,
+          budget: this.options.mediaBudget ?? {
+            triggerBytes: DefaultRequestMediaTriggerBytes,
+            targetBytes: DefaultRequestMediaTargetBytes,
+          },
+        },
+        (reference) => source.fetch({
+          request,
+          runtimeId,
+          attachmentRef: reference.attachmentRef,
+          abortSignal,
+          deadline,
+        }),
+      );
+      return { ok: true, media };
     } catch (error) {
       return { ok: false, error: attachmentUnavailableProviderError(), cause: error };
     }
@@ -809,7 +825,6 @@ function boundedProviderEventKind(type: NormalizedProviderEventType): string {
     case NormalizedProviderEventType.ToolCall: return "tool_call";
     case NormalizedProviderEventType.Finish: return "finish";
     case NormalizedProviderEventType.ProviderError: return "provider_error";
-    case NormalizedProviderEventType.AttachmentRejections: return "attachment_rejections";
     default: return "unknown";
   }
 }
@@ -910,30 +925,6 @@ function logProviderStreamIncomplete(
   }
 }
 
-export interface ProviderAttachmentResolver {
-  readonly resolve: (input: ProviderAttachmentResolveInput) => Promise<
-    {
-      readonly ok: true;
-      readonly attachments: readonly ResolvedProviderRequestAttachment[];
-      readonly rejections: readonly ProviderAttachmentRejection[];
-    } |
-    ProviderAttachmentFailure
-  >;
-}
-
-export interface ProviderAttachmentFailure {
-  readonly ok: false;
-  readonly error: ProviderErrorInput;
-  readonly cause?: unknown;
-}
-
-export interface ProviderAttachmentResolveInput {
-  readonly request: ProviderRequest;
-  readonly runtimeId: string;
-  readonly abortSignal?: AbortSignal | undefined;
-  readonly deadline?: number;
-}
-
 export interface ProviderRequestStreamer {
   readonly joinIteratorReturn?: true;
   readonly stream: (input: ProviderRequestStreamInput) => AsyncIterable<NormalizedProviderEvent>;
@@ -943,7 +934,7 @@ export interface ProviderRequestStreamInput {
   readonly request: ProviderRequest;
   readonly abortSignal?: AbortSignal | undefined;
   readonly credential?: ResolvedProviderCredential | undefined;
-  readonly resolvedAttachments?: readonly ResolvedProviderRequestAttachment[] | undefined;
+  readonly resolvedMedia?: readonly ResolvedRequestMedia[] | undefined;
   readonly onTransportActivity?: (() => void) | undefined;
 }
 

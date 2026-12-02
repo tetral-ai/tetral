@@ -228,12 +228,11 @@ Invariants a replacement must preserve:
   proposal, so a lost Runtime cannot reset the budget.
 - The reviewer model and provider credentials are platform-owned; Gateway injects
   credentials but never chooses or replaces the model.
-- Media attachments obey `MaxProviderRequestAttachments` = 32. Runtime admits at most that many
-  attachments into a pending request ride; it does not synthesize model-only
-  advisory messages for attachments outside the ride.
-- Transient tool-result media remains hot-owned and is consumed only by a
-  successful Request End. Attachments admitted during an active ride wait for
-  the next request.
+- An image or document of a user message goes into every request as a
+  reference at its place in that message (`ProviderMediaRef`: the attachment
+  reference and its type). The Runtime holds and sends no media bytes and
+  applies no media limit; the Gateway reads the bytes and applies the model's
+  limits.
 
 ### Tool route table
 

@@ -100,7 +100,6 @@ function openAIRequest(): ProviderRequest {
         additionalProperties: false,
       }), outputSchemaJson: undefined },
     }],
-    attachments: [],
   });
 }
 

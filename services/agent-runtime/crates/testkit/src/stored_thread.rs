@@ -20,6 +20,7 @@ pub struct StoredThread {
     sequence: i64,
     reply: Option<i64>,
     texts: BTreeMap<String, String>,
+    parts: BTreeMap<String, Vec<String>>,
     prompt_version: i64,
     drives: BTreeMap<String, agent_controller::DriveSettings>,
 }
@@ -34,6 +35,14 @@ impl StoredThread {
 
     pub fn holding(mut self, input: &str, text: &str) -> Self {
         self.texts.insert(input.to_owned(), text.to_owned());
+        self
+    }
+
+    pub fn holding_parts(mut self, input: &str, parts: &[serde_json::Value]) -> Self {
+        self.parts.insert(
+            input.to_owned(),
+            parts.iter().map(serde_json::Value::to_string).collect(),
+        );
         self
     }
 
@@ -96,15 +105,21 @@ impl StoredThread {
             "CommitInputs" => {
                 let asked = held.request::<agent_controller::CommitInputsRequest>();
                 let sequence = self.place();
-                let text = self
-                    .texts
-                    .get(&asked.runtime_input_id)
-                    .unwrap_or(&asked.runtime_input_id);
+                let parts_json = match self.parts.get(&asked.runtime_input_id) {
+                    Some(parts) => parts.clone(),
+                    None => {
+                        let text = self
+                            .texts
+                            .get(&asked.runtime_input_id)
+                            .unwrap_or(&asked.runtime_input_id);
+                        vec![serde_json::json!({"type": "text", "text": text}).to_string()]
+                    }
+                };
                 let entry = agent_controller::LoadedEntry {
                     sequence,
                     kind: "user".to_owned(),
                     input_key: Some(format!("{}:0", asked.runtime_input_id)),
-                    parts_json: vec![serde_json::json!({"type": "text", "text": text}).to_string()],
+                    parts_json,
                     ..Default::default()
                 };
                 held.answer(&agent_controller::CommitInputsResponse {

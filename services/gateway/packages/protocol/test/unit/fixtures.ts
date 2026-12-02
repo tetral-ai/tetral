@@ -53,18 +53,6 @@ export function validProviderRequest(overrides: Partial<ProviderRequest> = {}): 
         function: { inputSchemaJson: JSON.stringify({ type: "object" }), outputSchemaJson: undefined },
       },
     ],
-    attachments: [
-      {
-        transient: {
-          attachmentRef: "att_1",
-          sourcePath: "/tmp/image.png",
-          pageRange: "",
-          detail: "auto",
-        },
-        mime: "image/png",
-        filename: "image.png",
-      },
-    ],
     limits: {
       maxOutputTokens: 1024,
       timeoutMs: 30_000,

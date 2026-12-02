@@ -9,7 +9,8 @@ import type { GatewayGrpcServer } from "./grpc-server.js";
 import type { ProviderGatewayConfig } from "./config.js";
 import type { GatewayLogger } from "./logger.js";
 import type { ProviderCredentialResolver } from "./providers/credentials.js";
-import type { ProviderAttachmentResolver, ProviderRequestStreamer } from "./service.js";
+import type { ProviderRequestStreamer } from "./service.js";
+import type { RequestMediaSource } from "./media.js";
 import type { PreviewRequestProducer } from "./providers/preview-publisher.js";
 import type { ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 
@@ -19,7 +20,7 @@ export interface ProviderGatewayAppOptions {
   readonly config: ProviderGatewayConfig;
   readonly logger: GatewayLogger;
   readonly credentialResolver?: ProviderCredentialResolver | undefined;
-  readonly attachmentResolver?: ProviderAttachmentResolver | undefined;
+  readonly mediaSource?: RequestMediaSource | undefined;
   readonly providerStreamer?: ProviderRequestStreamer | undefined;
   readonly ready: () => boolean;
   readonly bootstrap?: () => Promise<void>;
@@ -52,7 +53,11 @@ export function createProviderGatewayApp(options: ProviderGatewayAppOptions): Pr
       hmacKey: options.config.runtimeBindingTokenHMACKey,
     }),
     credentialResolver: options.credentialResolver,
-    attachmentResolver: options.attachmentResolver,
+    mediaSource: options.mediaSource,
+    mediaBudget: {
+      triggerBytes: options.config.requestMediaTriggerBytes,
+      targetBytes: options.config.requestMediaTargetBytes,
+    },
     providerStreamer: options.providerStreamer,
     maxConcurrentTurns: options.config.maxConcurrentTurns,
     ...(options.assemblyBounds === undefined ? {} : {assemblyBounds:options.assemblyBounds}),

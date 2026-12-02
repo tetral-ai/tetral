@@ -656,7 +656,6 @@ function openAIGoldenRequest(): ProviderRequest {
         additionalProperties: false,
       }), outputSchemaJson: undefined },
     }],
-    attachments: [],
     limits: { maxOutputTokens: 1024, timeoutMs: 60_000 },
   });
 }

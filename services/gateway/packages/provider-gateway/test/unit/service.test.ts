@@ -6,7 +6,7 @@ import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
 import { Metadata, status } from "@grpc/grpc-js";
 import {
-  ProviderAttachmentRejectionReason,
+  ProviderContextRole,
   ProviderFinishReason,
   ProviderRequestKind,
   ProviderStreamEventType,
@@ -20,13 +20,15 @@ import { classifyProviderFailure, PlatformKeyPool, ProviderKeyFailureError } fro
 import { ProviderRequestLoweringError, ProviderStreamTimeoutError } from "@tetral/gateway-lowering/src/errors.js";
 import { ProviderGatewayServiceShell } from "../../src/service.js";
 import { writeProviderStreamEvents } from "../../src/grpc-server.js";
-import { unusedProviderFetch, validProviderAttachment, validProviderRequest, writtenLogs } from "./fixtures.js";
+import { unusedProviderFetch, validProviderRequest, writtenLogs } from "./fixtures.js";
+import { ExpiredDocumentNote, ExpiredImageNote } from "../../src/media.js";
+import type { MediaFetchInput, RequestMediaSource } from "../../src/media.js";
 import { createJsonLogger, providerGatewayDeclarations } from "../../src/logger.js";
 import { recordingTelemetry } from "@tetral/ts-observability/test-support/recording-telemetry";
 import type { GatewayLogger } from "../../src/logger.js";
-import type { GatewayAuthenticator, ProviderAttachmentResolver, ProviderRequestStreamer } from "../../src/service.js";
+import type { GatewayAuthenticator, ProviderRequestStreamer } from "../../src/service.js";
 import type { RuntimeBindingRequestIdentity, RuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
-import type { ProviderRequest, ProviderStreamEvent } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import type { ProviderContextItem, ProviderRequest, ProviderStreamEvent } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { GatewayCredentialStore, PlatformCredentialPool } from "../../src/providers/credentials.js";
 import type { PreviewRequestProducer } from "../../src/providers/preview-publisher.js";
 import type { EncryptedPlatformProviderKeyRow, PlatformHostedProviderId, PlatformKeySelectionOptions, ProviderFailureClassification } from "../../src/providers/pool.js";
@@ -1818,79 +1820,27 @@ describe("ProviderGatewayServiceShell", () => {
     }, metadata())), status.PERMISSION_DENIED);
   });
 
-  test("resolves transient attachments before provider streaming and passes bytes once", async () => {
-    const attachment = validProviderAttachment();
-    const base = validProviderRequest({
-      model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
-      attachments: [attachment],
-    });
-    const request = validProviderRequest({
-      ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
-    });
-    const resolverCalls: unknown[] = [];
-    const streamInputs: unknown[] = [];
-    const attachmentResolver: ProviderAttachmentResolver = {
-      resolve: async (input) => {
-        resolverCalls.push(input);
-        return {
-          ok: true,
-          attachments: [{
-            ...attachment,
-            data: new Uint8Array([1, 2, 3]),
-          }],
-          rejections: [],
-        };
-      },
+  test("reads each attachment a request refers to once and hands the provider call its bytes at the reference's place", async () => {
+    const request = signedMediaRequest({ providerId: "anthropic", modelId: "claude-opus-5-5" }, [
+      { text: { text: "before" } },
+      { media: { attachmentRef: "att_image", mime: "image/png" } },
+      { text: { text: "between" } },
+      { media: { attachmentRef: "att_pdf", mime: "application/pdf" } },
+      { media: { attachmentRef: "att_notes", mime: "text/plain" } },
+    ]);
+    const stored: Record<string, Uint8Array> = {
+      att_image: new Uint8Array([1, 2, 3]),
+      att_pdf: new Uint8Array([4, 5]),
+      att_notes: new TextEncoder().encode("the notes"),
     };
-    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-      attachmentResolver,
-      providerStreamer: {
-        stream: async function* (input) {
-          streamInputs.push(input);
-          yield providerError("provider_test_done", false);
-        },
-      },
-    });
-
-    const events = await collectEvents(service.streamProviderRequest(request, metadata()));
-
-    expect(events).toHaveLength(1);
-    expect(resolverCalls).toHaveLength(1);
-    expect(resolverCalls[0]).toMatchObject({ runtimeId: RuntimeId });
-    expect(streamInputs).toHaveLength(1);
-    expect(streamInputs[0]).toMatchObject({
-      resolvedAttachments: [{
-        transient: { attachmentRef: "att_1" },
-        data: new Uint8Array([1, 2, 3]),
-      }],
-    });
-  });
-
-  test("reports rejected attachment origins once before streaming the surviving subset", async () => {
-    const transient = validProviderAttachment();
-    const deleted = validProviderAttachment({
-      transient: { attachmentRef: "att_deleted", sourcePath: "/tmp/deleted.png", pageRange: "", detail: "auto" },
-    });
-    const base = validProviderRequest({
-      model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
-      attachments: [transient, deleted],
-    });
-    const request = validProviderRequest({
-      ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
-    });
+    const reads: MediaFetchInput[] = [];
     const streamInputs: unknown[] = [];
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-      attachmentResolver: {
-        resolve: async () => ({
-          ok: true,
-          attachments: [{ ...transient, data: new Uint8Array([1, 2, 3]) }],
-          rejections: [{
-            transientAttachmentRef: deleted.transient!.attachmentRef,
-            reason: ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED,
-          }],
-        }),
+      mediaSource: {
+        fetch: async (input) => {
+          reads.push(input);
+          return { mediaType: "application/octet-stream", data: stored[input.attachmentRef]! };
+        },
       },
       providerStreamer: {
         stream: async function* (input) {
@@ -1902,18 +1852,95 @@ describe("ProviderGatewayServiceShell", () => {
 
     const events = await collectEvents(service.streamProviderRequest(request, metadata()));
 
-    expect(events.map((event) => event.type)).toEqual([
-      ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS,
-      ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH,
+    expect(events.map((event) => event.type)).toEqual([ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH]);
+    expect(reads.map((read) => [read.attachmentRef, read.runtimeId, read.request.sessionId])).toEqual([
+      ["att_image", RuntimeId, request.sessionId],
+      ["att_pdf", RuntimeId, request.sessionId],
+      ["att_notes", RuntimeId, request.sessionId],
     ]);
-    expect(events[0]?.attachmentRejections?.rejections).toEqual([{
-      transientAttachmentRef: deleted.transient!.attachmentRef,
-      reason: ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED,
-    }]);
     expect(streamInputs).toEqual([
       expect.objectContaining({
-        request: expect.objectContaining({ attachments: [transient] }),
-        resolvedAttachments: [{ ...transient, data: new Uint8Array([1, 2, 3]) }],
+        request,
+        resolvedMedia: [
+          { kind: "image", mediaType: "image/png", data: new Uint8Array([1, 2, 3]) },
+          { kind: "pdf", data: new Uint8Array([4, 5]) },
+          { kind: "text", text: "the notes" },
+        ],
+      }),
+    ]);
+  });
+
+  test("an attachment the Agent Controller no longer serves is replaced at its place by the note of its kind", async () => {
+    const request = signedMediaRequest({ providerId: "anthropic", modelId: "claude-opus-5-5" }, [
+      { media: { attachmentRef: "att_image_gone", mime: "image/jpeg" } },
+      { media: { attachmentRef: "att_image", mime: "image/png" } },
+      { media: { attachmentRef: "att_pdf_gone", mime: "application/pdf" } },
+      { media: { attachmentRef: "att_notes_gone", mime: "text/plain" } },
+    ]);
+    const streamInputs: unknown[] = [];
+    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
+      mediaSource: {
+        fetch: async (input) => input.attachmentRef === "att_image"
+          ? { mediaType: "image/png", data: new Uint8Array([7]) }
+          : undefined,
+      },
+      providerStreamer: {
+        stream: async function* (input) {
+          streamInputs.push(input);
+          yield finishEvent();
+        },
+      },
+    });
+
+    const events = await collectEvents(service.streamProviderRequest(request, metadata()));
+
+    expect(events.map((event) => event.type)).toEqual([ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH]);
+    expect(streamInputs).toEqual([
+      expect.objectContaining({
+        resolvedMedia: [
+          { kind: "text", text: ExpiredImageNote },
+          { kind: "image", mediaType: "image/png", data: new Uint8Array([7]) },
+          { kind: "text", text: ExpiredDocumentNote },
+          { kind: "text", text: ExpiredDocumentNote },
+        ],
+      }),
+    ]);
+  });
+
+  test("a model that takes no images is never handed one and still reads a plain text document", async () => {
+    const request = signedMediaRequest({ providerId: "zai", modelId: "glm-5.3" }, [
+      { text: { text: "before" } },
+      { media: { attachmentRef: "att_image", mime: "image/png" } },
+      { media: { attachmentRef: "att_pdf", mime: "application/pdf" } },
+      { media: { attachmentRef: "att_notes", mime: "text/plain" } },
+    ]);
+    const reads: string[] = [];
+    const streamInputs: unknown[] = [];
+    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
+      mediaSource: {
+        fetch: async (input) => {
+          reads.push(input.attachmentRef);
+          return { mediaType: "text/plain", data: new TextEncoder().encode("the notes") };
+        },
+      },
+      providerStreamer: {
+        stream: async function* (input) {
+          streamInputs.push(input);
+          yield finishEvent();
+        },
+      },
+    });
+
+    await collectEvents(service.streamProviderRequest(request, metadata()));
+
+    expect(reads).toEqual(["att_notes"]);
+    expect(streamInputs).toEqual([
+      expect.objectContaining({
+        resolvedMedia: [
+          { kind: "text", text: "ERROR: media image/png is not supported by zai/glm-5.3." },
+          { kind: "text", text: "ERROR: media application/pdf is not supported by zai/glm-5.3." },
+          { kind: "text", text: "the notes" },
+        ],
       }),
     ]);
   });
@@ -1934,9 +1961,9 @@ describe("ProviderGatewayServiceShell", () => {
         cause: "Provider is unavailable.",
       },
       {
-        name: "an attachment resolver that throws",
-        request: () => { const base = validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" }, attachments: [validProviderAttachment()] }); return validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId) }); },
-        options: { attachmentResolver: { resolve: async () => { throw new Error("the resolver's connection closed"); } } },
+        name: "an attachment read that fails",
+        request: () => signedMediaRequest({ providerId: "anthropic", modelId: "claude-opus-5-5" }, [{ media: { attachmentRef: "att_1", mime: "image/png" } }]),
+        options: { mediaSource: { fetch: async () => { throw new Error("the resolver's connection closed"); } } },
         cause: "Attachment bytes are not available to the provider request: the resolver's connection closed",
       },
       {
@@ -1957,58 +1984,51 @@ describe("ProviderGatewayServiceShell", () => {
     }
   });
 
-  test("attachment requests fail loudly without resolving credentials when resolver is missing", async () => {
-    const base = validProviderRequest({
-      model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
-      attachments: [validProviderAttachment()],
-    });
-    const request = validProviderRequest({
-      ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
-    });
-    let credentialCalls = 0;
-    const credentialResolver = {
-      resolve: async () => {
-        credentialCalls += 1;
-        return { ok: true, credential: undefined };
-      },
-      recordPlatformFailure: () => undefined,
-    } as unknown as ProviderCredentialResolver;
-    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
-      credentialResolver,
-      providerStreamer: {
-        stream: async function* () {
-          throw new Error("provider streamer must not run without attachment bytes");
+  test("an attachment that cannot be read fails the request as retryable before any credential or provider call", async () => {
+    const internal = Object.assign(new Error("13 INTERNAL: internal error"), { code: status.INTERNAL });
+    for (const mediaSource of [undefined, { fetch: async () => { throw internal; } }]) {
+      const request = signedMediaRequest({ providerId: "anthropic", modelId: "claude-opus-5-5" }, [
+        { media: { attachmentRef: "att_1", mime: "image/png" } },
+      ]);
+      let credentialCalls = 0;
+      let providerCalls = 0;
+      const credentialResolver = {
+        resolve: async () => {
+          credentialCalls += 1;
+          return { ok: true, credential: undefined };
         },
-      },
-    });
+        recordPlatformFailure: () => undefined,
+      } as unknown as ProviderCredentialResolver;
+      const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
+        credentialResolver,
+        mediaSource,
+        providerStreamer: {
+          stream: async function* () {
+            providerCalls += 1;
+            yield finishEvent();
+          },
+        },
+      });
 
-    const events = await collectEvents(service.streamProviderRequest(request, metadata()));
+      const events = await collectEvents(service.streamProviderRequest(request, metadata()));
 
-    expect(events).toHaveLength(1);
-    expect(events[0]?.providerError?.error).toMatchObject({
-      code: "attachment_unavailable",
-      retryable: true,
-      fatal: false,
-    });
-    expect(credentialCalls).toBe(0);
+      expect(events.map((event) => event.providerError?.error)).toEqual([
+        expect.objectContaining({ code: "attachment_unavailable", retryable: true, fatal: false, statusCode: 503 }),
+      ]);
+      expect([credentialCalls, providerCalls]).toEqual([0, 0]);
+    }
   });
 
-  test("overall timeout includes attachment resolution", async () => {
+  test("overall timeout includes reading attachments", async () => {
     const logs: unknown[] = [];
-    const attachment = validProviderAttachment();
-    const base = validProviderRequest({
-      model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" },
-      attachments: [attachment],
-      limits: { maxOutputTokens: 1024, timeoutMs: 5 },
-    });
-    const request = validProviderRequest({
-      ...base,
-      runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
-    });
+    const request = signedMediaRequest(
+      { providerId: "anthropic", modelId: "claude-opus-5-5" },
+      [{ media: { attachmentRef: "att_1", mime: "image/png" } }],
+      { limits: { maxOutputTokens: 1024, timeoutMs: 5 } },
+    );
     const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
       logger: writtenLogs(logs),
-      attachmentResolver: { resolve: async () => never() },
+      mediaSource: { fetch: async () => never() },
     });
 
     const events = await collectEvents(service.streamProviderRequest(request, metadata()));
@@ -2068,7 +2088,7 @@ function createService(
   overrides: {
     readonly maxConcurrentTurns?: number | undefined;
     readonly credentialResolver?: ProviderCredentialResolver | undefined;
-    readonly attachmentResolver?: ProviderAttachmentResolver | undefined;
+    readonly mediaSource?: RequestMediaSource | undefined;
     readonly providerStreamer?: ProviderRequestStreamer | undefined;
     readonly providerStreamTimeouts?: {
       readonly firstByteTimeoutMs?: number | undefined;
@@ -2329,6 +2349,19 @@ function signedProviderRequest() {
     ...base,
     runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId),
   });
+}
+
+function signedMediaRequest(
+  model: { readonly providerId: string; readonly modelId: string },
+  content: ProviderContextItem[],
+  overrides: Partial<ProviderRequest> = {},
+): ProviderRequest {
+  const base = validProviderRequest({
+    model: { ...model, variant: "" },
+    context: [{ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content }],
+    ...overrides,
+  });
+  return validProviderRequest({ ...base, runtimeBindingToken: signedRuntimeBindingToken(base, RuntimeId) });
 }
 
 function never(): Promise<never> {

@@ -100,7 +100,6 @@ export function modelRequest(sessionId: string, providerId: Provider, reviewer =
     sessionId,
     model: { providerId, modelId: lineupModel[providerId], variant: "" },
     tools: [],
-    attachments: [],
     ...(reviewer
       ? {
           requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,

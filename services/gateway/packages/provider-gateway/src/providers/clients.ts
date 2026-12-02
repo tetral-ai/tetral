@@ -228,7 +228,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
 
     const lowered = lowerProviderRequest(input.request, rules, {
       modelOutputTokenLimit: entry.modelOutputTokenLimit,
-      resolvedAttachments: input.resolvedAttachments,
+      resolvedMedia: input.resolvedMedia,
     });
     if (lowered.options.maxOutputTokens === undefined) {
       yield providerErrorEvent({
@@ -359,7 +359,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
   ): AsyncGenerator<NormalizedProviderEvent> {
     const lowered = lowerProviderRequest(input.request, rules, {
       modelOutputTokenLimit: entry.modelOutputTokenLimit,
-      resolvedAttachments: input.resolvedAttachments,
+      resolvedMedia: input.resolvedMedia,
     });
     const baseURL = openAISdkBaseURL(entry.baseURLs[0]);
     const provider = this.openAIProviderFactory({
@@ -419,7 +419,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
 
     const lowered = lowerProviderRequest(input.request, rules, {
       modelOutputTokenLimit: entry.modelOutputTokenLimit,
-      resolvedAttachments: input.resolvedAttachments,
+      resolvedMedia: input.resolvedMedia,
     });
     if (lowered.options.maxOutputTokens === undefined) {
       yield providerErrorEvent({

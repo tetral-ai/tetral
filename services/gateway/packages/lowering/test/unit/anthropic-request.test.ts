@@ -7,7 +7,7 @@ import {
   SystemSegmentKind,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ProviderContextItem, ProviderRequest } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-import { lowerProviderRequest, type ResolvedProviderRequestAttachment } from "../../src/request.js";
+import { lowerProviderRequest, type ResolvedRequestMedia } from "../../src/request.js";
 import { classifyProviderStreamError, ProviderRequestLoweringError } from "../../src/errors.js";
 import { AnthropicOpus55Rules } from "../../src/rules/anthropic.js";
 
@@ -225,32 +225,43 @@ describe("anthropic request lowering", () => {
     ]);
   });
 
-  test("anthropic-media-lowering lowers image and PDF attachments into user media parts and plain text into a text part", () => {
+  test("anthropic-media-lowering sends an image, a PDF and a plain text document at their places in the user message", () => {
     expect(AnthropicOpus55Rules.supportedMedia).toEqual({
       exactMimes: ["application/pdf"],
       mimePrefixes: ["image/"],
     });
-    const attachments: ResolvedProviderRequestAttachment[] = [
-      resolvedAttachment({ transient: transientOrigin("att_image"), mime: "image/png", filename: "image.png", data: new Uint8Array([1, 2]) }),
-      resolvedAttachment({ transient: transientOrigin("att_pdf"), mime: "application/pdf", filename: "report.pdf", data: new Uint8Array([3, 4]) }),
-      resolvedAttachment({
-        mime: "text/plain",
-        filename: "notes.txt",
-        data: new TextEncoder().encode("hello"),
-      }),
-    ];
-    const lowered = lowerAnthropicRequest(anthropicRequest({ attachments }), { resolvedAttachments: attachments });
+    const lowered = lowerAnthropicRequest(anthropicRequest({
+      context: [{
+        role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+        content: [
+          { text: { text: "before" } },
+          { media: { attachmentRef: "att_image", mime: "image/png" } },
+          { text: { text: "between" } },
+          { media: { attachmentRef: "att_pdf", mime: "application/pdf" } },
+          { media: { attachmentRef: "att_text", mime: "text/plain" } },
+          { text: { text: "after" } },
+        ],
+      }],
+    }), {
+      resolvedMedia: [
+        { kind: "image", mediaType: "image/png", data: new Uint8Array([1, 2]) },
+        { kind: "pdf", data: new Uint8Array([3, 4]) },
+        { kind: "text", text: "hello" },
+      ],
+    });
 
     expect(lowered.messages.at(-1)).toEqual({
       role: "user",
       content: [
+        { type: "text", text: "before" },
         { type: "image", image: new Uint8Array([1, 2]), mediaType: "image/png" },
-        { type: "file", data: new Uint8Array([3, 4]), filename: "report.pdf", mediaType: "application/pdf" },
-        { type: "text", text: "[attachment: notes.txt (text/plain)]\nhello" },
+        { type: "text", text: "between" },
+        { type: "file", data: new Uint8Array([3, 4]), filename: "document.pdf", mediaType: "application/pdf" },
+        { type: "text", text: "hello" },
+        { type: "text", text: "after" },
       ],
       providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } },
     });
-    expect(JSON.stringify(lowered)).not.toContain("ERROR: cannot read attachment");
   });
 
   test("anthropic-cache-placement places cache control at message level on first system and last non-system messages", () => {
@@ -469,31 +480,30 @@ describe("anthropic request lowering", () => {
     });
   });
 
-  test("L6 attachment requests fail loudly when the process layer does not provide bytes", () => {
-    let caught: unknown;
-    try {
-      lowerAnthropicRequest(anthropicRequest({
-        attachments: [{
-          transient: {
-            attachmentRef: "att_1",
-            sourcePath: "/tmp/image.png",
-            pageRange: "",
-            detail: "auto",
-          },
-          mime: "image/png",
-          filename: "image.png",
-        }],
-      }));
-    } catch (error) {
-      caught = error;
-    }
-
-    expect(caught).toBeInstanceOf(ProviderRequestLoweringError);
-    expect(classifyProviderStreamError(caught)).toMatchObject({
-      code: "provider_request_invalid",
-      retryable: false,
-      fatal: true,
+  test("L6 a request whose settled media do not match its media references fails loudly", () => {
+    const image = { kind: "image", mediaType: "image/png", data: new Uint8Array([1]) } as const;
+    const oneReference = anthropicRequest({
+      context: [{
+        role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+        content: [{ media: { attachmentRef: "att_1", mime: "image/png" } }],
+      }],
     });
+
+    for (const resolvedMedia of [[], [image, image]]) {
+      let caught: unknown;
+      try {
+        lowerAnthropicRequest(oneReference, { resolvedMedia });
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught).toBeInstanceOf(ProviderRequestLoweringError);
+      expect(classifyProviderStreamError(caught)).toMatchObject({
+        code: "provider_request_invalid",
+        retryable: false,
+        fatal: true,
+      });
+    }
   });
 
   test("L8 clamps request max_output_tokens to the catalog model output cap", () => {
@@ -513,12 +523,12 @@ describe("anthropic request lowering", () => {
 
 function lowerAnthropicRequest(
   request: ProviderRequest,
-  options: number | { readonly modelOutputTokenLimit?: number; readonly resolvedAttachments?: readonly ResolvedProviderRequestAttachment[] } = 16_384,
+  options: number | { readonly modelOutputTokenLimit?: number; readonly resolvedMedia?: readonly ResolvedRequestMedia[] } = 16_384,
 ) {
   const normalized = typeof options === "number" ? { modelOutputTokenLimit: options } : options;
   return lowerProviderRequest(request, AnthropicOpus55Rules, {
     modelOutputTokenLimit: normalized.modelOutputTokenLimit ?? 16_384,
-    resolvedAttachments: normalized.resolvedAttachments,
+    resolvedMedia: normalized.resolvedMedia,
   });
 }
 
@@ -542,7 +552,6 @@ function anthropicRequest(overrides: Partial<ProviderRequest> = {}): ProviderReq
     system: [{ kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE, text: "You are concise.", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE }],
     context: [textMessage("hello")],
     tools: [],
-    attachments: [],
     limits: { maxOutputTokens: 2048, timeoutMs: 30_000 },
     ...overrides,
   };
@@ -552,27 +561,6 @@ function textMessage(text: string) {
   return {
     role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
     content: [{ text: { text } }],
-  };
-}
-
-function resolvedAttachment(
-  overrides: Partial<ResolvedProviderRequestAttachment> = {},
-): ResolvedProviderRequestAttachment {
-  return {
-    transient: transientOrigin("att_1"),
-    mime: "image/png",
-    filename: "image.png",
-    data: new Uint8Array([1, 2, 3]),
-    ...overrides,
-  };
-}
-
-function transientOrigin(attachmentRef: string): NonNullable<ResolvedProviderRequestAttachment["transient"]> {
-  return {
-    attachmentRef,
-    sourcePath: "/tmp/image.png",
-    pageRange: "",
-    detail: "auto",
   };
 }
 

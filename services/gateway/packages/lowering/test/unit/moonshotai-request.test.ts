@@ -6,7 +6,7 @@ import {
   SystemSegmentKind,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ProviderRequest, ProviderContextEntry } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-import { lowerProviderRequest, type ResolvedProviderRequestAttachment } from "../../src/request.js";
+import { lowerProviderRequest, type ResolvedRequestMedia } from "../../src/request.js";
 import { MoonshotKimiK31ProRules } from "../../src/rules/moonshotai.js";
 
 describe("moonshotai Kimi request lowering", () => {
@@ -48,9 +48,13 @@ describe("moonshotai Kimi request lowering", () => {
       content: [{ type: "tool-result", toolCallId: "call:with/slashes and spaces" }],
     });
 
-    const attachment = resolvedAttachment({ transient: transientOrigin("att_image"), mime: "image/png", filename: "image.png" });
-    const withAttachment = lowerKimiRequest(kimiRequest({ attachments: [attachment] }), { resolvedAttachments: [attachment] });
-    expect(withAttachment.messages.at(-1)).toEqual({
+    const withImage = lowerKimiRequest(kimiRequest({
+      context: [{
+        role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+        content: [{ media: { attachmentRef: "att_image", mime: "image/png" } }],
+      }],
+    }), { resolvedMedia: [{ kind: "image", mediaType: "image/png", data: new Uint8Array([1, 2, 3]) }] });
+    expect(withImage.messages.at(-1)).toEqual({
       role: "user",
       content: [{
         type: "image",
@@ -61,22 +65,18 @@ describe("moonshotai Kimi request lowering", () => {
     });
   });
 
-  test("kimi-content-media-lowering lowers plain text into a text part", () => {
-    const attachment = resolvedAttachment({
-      mime: "text/plain",
-      filename: "notes.txt",
-      data: new TextEncoder().encode("hello"),
-    });
-    const lowered = lowerKimiRequest(kimiRequest({ attachments: [attachment] }), { resolvedAttachments: [attachment] });
+  test("kimi-content-media-lowering sends a plain text document as its content", () => {
+    const lowered = lowerKimiRequest(kimiRequest({
+      context: [{
+        role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+        content: [{ media: { attachmentRef: "att_text", mime: "text/plain" } }],
+      }],
+    }), { resolvedMedia: [{ kind: "text", text: "hello" }] });
 
     expect(lowered.messages.at(-1)).toMatchObject({
       role: "user",
-      content: [{
-        type: "text",
-        text: "[attachment: notes.txt (text/plain)]\nhello",
-      }],
+      content: [{ type: "text", text: "hello" }],
     });
-    expect(JSON.stringify(lowered)).not.toContain("ERROR: cannot read attachment");
   });
 
   test("kimi-cache-placement places Kimi cache markers on selected content parts", () => {
@@ -190,12 +190,12 @@ describe("moonshotai Kimi request lowering", () => {
 
 function lowerKimiRequest(
   request: ProviderRequest,
-  options: number | { readonly modelOutputTokenLimit?: number; readonly resolvedAttachments?: readonly ResolvedProviderRequestAttachment[] } = 32_000,
+  options: number | { readonly modelOutputTokenLimit?: number; readonly resolvedMedia?: readonly ResolvedRequestMedia[] } = 32_000,
 ) {
   const normalized = typeof options === "number" ? { modelOutputTokenLimit: options } : options;
   return lowerProviderRequest(request, MoonshotKimiK31ProRules, {
     modelOutputTokenLimit: normalized.modelOutputTokenLimit ?? 32_000,
-    resolvedAttachments: normalized.resolvedAttachments,
+    resolvedMedia: normalized.resolvedMedia,
   });
 }
 
@@ -219,7 +219,6 @@ function kimiRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest 
     system: [{ kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE, text: "You are concise.", cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE }],
     context: [textMessage("hello")],
     tools: [],
-    attachments: [],
     limits: { maxOutputTokens: 2048, timeoutMs: 30_000 },
     ...overrides,
   };
@@ -229,27 +228,6 @@ function textMessage(text: string): ProviderContextEntry {
   return {
     role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
     content: [{ text: { text } }],
-  };
-}
-
-function resolvedAttachment(
-  overrides: Partial<ResolvedProviderRequestAttachment> = {},
-): ResolvedProviderRequestAttachment {
-  return {
-    transient: transientOrigin("att_1"),
-    mime: "image/png",
-    filename: "image.png",
-    data: new Uint8Array([1, 2, 3]),
-    ...overrides,
-  };
-}
-
-function transientOrigin(attachmentRef: string): NonNullable<ResolvedProviderRequestAttachment["transient"]> {
-  return {
-    attachmentRef,
-    sourcePath: "/tmp/image.png",
-    pageRange: "",
-    detail: "auto",
   };
 }
 

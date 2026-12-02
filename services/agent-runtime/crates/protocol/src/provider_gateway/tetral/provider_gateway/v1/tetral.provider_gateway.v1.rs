@@ -28,8 +28,6 @@ pub struct ProviderRequest {
     pub context: ::prost::alloc::vec::Vec<ProviderContextEntry>,
     #[prost(message, repeated, tag="14")]
     pub tools: ::prost::alloc::vec::Vec<RuntimeToolDefinition>,
-    #[prost(message, repeated, tag="15")]
-    pub attachments: ::prost::alloc::vec::Vec<ProviderRequestAttachment>,
     #[prost(message, optional, tag="16")]
     pub limits: ::core::option::Option<ProviderRequestLimits>,
     #[prost(string, optional, tag="17")]
@@ -72,7 +70,7 @@ pub struct ProviderContextEntry {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ProviderContextItem {
-    #[prost(oneof="provider_context_item::Value", tags="1, 2, 3, 4")]
+    #[prost(oneof="provider_context_item::Value", tags="1, 2, 3, 4, 5")]
     pub value: ::core::option::Option<provider_context_item::Value>,
 }
 /// Nested message and enum types in `ProviderContextItem`.
@@ -87,7 +85,16 @@ pub mod provider_context_item {
         ToolCall(super::ProviderToolCall),
         #[prost(message, tag="4")]
         ToolResult(super::ProviderToolResult),
+        #[prost(message, tag="5")]
+        Media(super::ProviderMediaRef),
     }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProviderMediaRef {
+    #[prost(string, tag="1")]
+    pub attachment_ref: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub mime: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ProviderContextText {
@@ -173,34 +180,6 @@ pub struct RuntimeFreeformToolDefinition {
     #[prost(string, tag="1")]
     pub lark_grammar: ::prost::alloc::string::String,
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ProviderRequestAttachment {
-    #[prost(string, tag="3")]
-    pub mime: ::prost::alloc::string::String,
-    #[prost(string, tag="4")]
-    pub filename: ::prost::alloc::string::String,
-    #[prost(oneof="provider_request_attachment::Origin", tags="1")]
-    pub origin: ::core::option::Option<provider_request_attachment::Origin>,
-}
-/// Nested message and enum types in `ProviderRequestAttachment`.
-pub mod provider_request_attachment {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Origin {
-        #[prost(message, tag="1")]
-        Transient(super::ProviderRequestTransientAttachment),
-    }
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ProviderRequestTransientAttachment {
-    #[prost(string, tag="1")]
-    pub attachment_ref: ::prost::alloc::string::String,
-    #[prost(string, tag="2")]
-    pub source_path: ::prost::alloc::string::String,
-    #[prost(string, tag="3")]
-    pub page_range: ::prost::alloc::string::String,
-    #[prost(string, tag="4")]
-    pub detail: ::prost::alloc::string::String,
-}
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ProviderRequestLimits {
     #[prost(int32, tag="1")]
@@ -208,18 +187,18 @@ pub struct ProviderRequestLimits {
     #[prost(int32, tag="2")]
     pub timeout_ms: i32,
 }
-#[derive(Clone, PartialEq, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ProviderStreamEvent {
     #[prost(enumeration="ProviderStreamEventType", tag="3")]
     pub r#type: i32,
     #[prost(uint32, tag="11")]
     pub frame_sequence: u32,
-    #[prost(oneof="provider_stream_event::Payload", tags="12, 13, 14, 15, 8, 9, 10")]
+    #[prost(oneof="provider_stream_event::Payload", tags="12, 13, 14, 15, 8, 9")]
     pub payload: ::core::option::Option<provider_stream_event::Payload>,
 }
 /// Nested message and enum types in `ProviderStreamEvent`.
 pub mod provider_stream_event {
-    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum Payload {
         #[prost(message, tag="12")]
         ThinkingStarted(super::ProviderThinkingStartedPayload),
@@ -233,29 +212,7 @@ pub mod provider_stream_event {
         Finish(super::ProviderFinishPayload),
         #[prost(message, tag="9")]
         ProviderError(super::ProviderErrorPayload),
-        #[prost(message, tag="10")]
-        AttachmentRejections(super::ProviderAttachmentRejectionsPayload),
     }
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ProviderAttachmentRejection {
-    #[prost(enumeration="ProviderAttachmentRejectionReason", tag="3")]
-    pub reason: i32,
-    #[prost(oneof="provider_attachment_rejection::Origin", tags="1")]
-    pub origin: ::core::option::Option<provider_attachment_rejection::Origin>,
-}
-/// Nested message and enum types in `ProviderAttachmentRejection`.
-pub mod provider_attachment_rejection {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Origin {
-        #[prost(string, tag="1")]
-        TransientAttachmentRef(::prost::alloc::string::String),
-    }
-}
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct ProviderAttachmentRejectionsPayload {
-    #[prost(message, repeated, tag="1")]
-    pub rejections: ::prost::alloc::vec::Vec<ProviderAttachmentRejection>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ProviderThinkingStartedPayload {
@@ -571,7 +528,6 @@ pub enum ProviderStreamEventType {
     Unspecified = 0,
     Finish = 11,
     ProviderError = 12,
-    AttachmentRejections = 13,
     ThinkingStarted = 14,
     TextComplete = 15,
     ReasoningComplete = 16,
@@ -587,7 +543,6 @@ impl ProviderStreamEventType {
             Self::Unspecified => "PROVIDER_STREAM_EVENT_TYPE_UNSPECIFIED",
             Self::Finish => "PROVIDER_STREAM_EVENT_TYPE_FINISH",
             Self::ProviderError => "PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR",
-            Self::AttachmentRejections => "PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS",
             Self::ThinkingStarted => "PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED",
             Self::TextComplete => "PROVIDER_STREAM_EVENT_TYPE_TEXT_COMPLETE",
             Self::ReasoningComplete => "PROVIDER_STREAM_EVENT_TYPE_REASONING_COMPLETE",
@@ -600,7 +555,6 @@ impl ProviderStreamEventType {
             "PROVIDER_STREAM_EVENT_TYPE_UNSPECIFIED" => Some(Self::Unspecified),
             "PROVIDER_STREAM_EVENT_TYPE_FINISH" => Some(Self::Finish),
             "PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR" => Some(Self::ProviderError),
-            "PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS" => Some(Self::AttachmentRejections),
             "PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED" => Some(Self::ThinkingStarted),
             "PROVIDER_STREAM_EVENT_TYPE_TEXT_COMPLETE" => Some(Self::TextComplete),
             "PROVIDER_STREAM_EVENT_TYPE_REASONING_COMPLETE" => Some(Self::ReasoningComplete),
@@ -666,35 +620,6 @@ impl ProviderThreadVisibility {
             "PROVIDER_THREAD_VISIBILITY_UNSPECIFIED" => Some(Self::Unspecified),
             "PROVIDER_THREAD_VISIBILITY_PUBLIC" => Some(Self::Public),
             "PROVIDER_THREAD_VISIBILITY_INTERNAL" => Some(Self::Internal),
-            _ => None,
-        }
-    }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
-#[repr(i32)]
-pub enum ProviderAttachmentRejectionReason {
-    Unspecified = 0,
-    Deleted = 1,
-    OverEnvelope = 2,
-}
-impl ProviderAttachmentRejectionReason {
-    /// String value of the enum field names used in the ProtoBuf definition.
-    ///
-    /// The values are not transformed in any way and thus are considered stable
-    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
-    pub fn as_str_name(&self) -> &'static str {
-        match self {
-            Self::Unspecified => "PROVIDER_ATTACHMENT_REJECTION_REASON_UNSPECIFIED",
-            Self::Deleted => "PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED",
-            Self::OverEnvelope => "PROVIDER_ATTACHMENT_REJECTION_REASON_OVER_ENVELOPE",
-        }
-    }
-    /// Creates an enum from field names used in the ProtoBuf definition.
-    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
-        match value {
-            "PROVIDER_ATTACHMENT_REJECTION_REASON_UNSPECIFIED" => Some(Self::Unspecified),
-            "PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED" => Some(Self::Deleted),
-            "PROVIDER_ATTACHMENT_REJECTION_REASON_OVER_ENVELOPE" => Some(Self::OverEnvelope),
             _ => None,
         }
     }

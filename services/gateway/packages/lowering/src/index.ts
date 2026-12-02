@@ -18,7 +18,7 @@
  *
  * OWNS:
  * - ProviderContextEntry -> LoweredProviderMessage planning (request.ts:
- *   lowerProviderRequest) including attachment lowering, cache-control marking,
+ *   lowerProviderRequest) including media in place, cache-control marking,
  *   output-schema / provider-option assembly, and JSON-schema lowering.
  *   The concrete message records are this package's `LoweredProviderMessage`
  *   intermediate values; provider-gateway performs the final SDK conversion.
@@ -40,12 +40,13 @@
  * - Pure and self-contained: performs no network, database, or runtime-
  *   environment access; the only dependency is the generated protocol types
  *   package @tetral/gateway-protocol.
- * - Attachment bytes arrive already resolved: callers pass
- *   ResolvedProviderRequestAttachment (data: Uint8Array); this package never
- *   dereferences or reads an attachment reference itself.
+ * - Media arrive already settled: callers pass one ResolvedRequestMedia per
+ *   media reference of the request, in request order; this package never
+ *   reads an attachment reference itself and fails the request when the two
+ *   do not match one for one.
  * - No connector-protocol token appears anywhere in this package's source;
  *   provider lowering and the connector wire are separate packages.
- * - Lowering runs in a fixed order (attachment + message normalization, then
+ * - Lowering runs in a fixed order (media + message normalization, then
  *   cache-control marking, then output-schema / provider-option assembly);
  *   reordering is outbound-wire visible (see request.ts: lowerProviderRequest).
  * - Producer-side stream-contract enforcement (single terminal, stable fragment

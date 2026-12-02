@@ -7,8 +7,7 @@ import {
   SystemSegmentKind,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ProviderRequest, ProviderContextEntry } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
-import { ProviderRequestLoweringError, classifyProviderStreamError } from "../../src/errors.js";
-import { lowerProviderRequest, remapOpenAICompatibleMessageMetadataForSDK, type ResolvedProviderRequestAttachment } from "../../src/request.js";
+import { lowerProviderRequest, remapOpenAICompatibleMessageMetadataForSDK, type ResolvedRequestMedia } from "../../src/request.js";
 import { DeepSeekFlashRules } from "../../src/rules/deepseek.js";
 
 const deepSeekFixtureRoot = new URL("../fixtures/deepseek/", import.meta.url);
@@ -51,70 +50,52 @@ describe("deepseek request lowering", () => {
     });
   }
 
-  test("deepseek-media-lowering lowers an image into a user image part and a PDF into a model-visible error text part", () => {
+  test("deepseek-media-lowering sends an image at its place and the text that stands for a PDF at the PDF's place", () => {
     expect(DeepSeekFlashRules.supportedMedia).toEqual({
       exactMimes: [],
       mimePrefixes: ["image/"],
     });
 
-    let caught: unknown;
-    try {
-      lowerDeepSeekRequest(deepSeekRequest({
-        attachments: [{
-          transient: {
-            attachmentRef: "att_1",
-            sourcePath: "/tmp/image.png",
-            pageRange: "",
-            detail: "auto",
-          },
-          mime: "image/png",
-          filename: "image.png",
-        }],
-      }));
-    } catch (error) {
-      caught = error;
-    }
-
-    expect(caught).toBeInstanceOf(ProviderRequestLoweringError);
-    expect(classifyProviderStreamError(caught)).toMatchObject({
-      code: "provider_request_invalid",
-      retryable: false,
-      fatal: true,
+    const lowered = lowerDeepSeekRequest(deepSeekRequest({
+      context: [{
+        role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+        content: [
+          { media: { attachmentRef: "att_pdf", mime: "application/pdf" } },
+          { text: { text: "between" } },
+          { media: { attachmentRef: "att_image", mime: "image/png" } },
+        ],
+      }],
+    }), {
+      resolvedMedia: [
+        { kind: "text", text: "ERROR: media application/pdf is not supported by deepseek/deepseek-flash." },
+        { kind: "image", mediaType: "image/png", data: new Uint8Array([1, 2]) },
+      ],
     });
-
-    const attachments = [
-      resolvedAttachment({ transient: transientOrigin("att_image"), mime: "image/png", filename: "image.png", data: new Uint8Array([1, 2]) }),
-      resolvedAttachment({ transient: transientOrigin("att_pdf"), mime: "application/pdf", filename: "report.pdf", data: new Uint8Array([3, 4]) }),
-    ];
-    const lowered = lowerDeepSeekRequest(deepSeekRequest({ attachments }), { resolvedAttachments: attachments });
     expect(lowered.messages.at(-1)).toEqual({
       role: "user",
       content: [
+        { type: "text", text: "ERROR: media application/pdf is not supported by deepseek/deepseek-flash." },
+        { type: "text", text: "between" },
         { type: "image", image: new Uint8Array([1, 2]), mediaType: "image/png" },
-        {
-          type: "text",
-          text: "ERROR: cannot read attachment report.pdf (application/pdf) from /tmp/image.png: media is not supported by deepseek/deepseek-flash.",
-        },
       ],
     });
   });
 
-  test("deepseek-media-lowering never treats an empty plain-text attachment as unsupported media", () => {
-    const attachment = resolvedAttachment({
-      mime: "text/plain",
-      filename: "empty.txt",
-      data: new Uint8Array(),
-    });
-    const lowered = lowerDeepSeekRequest(deepSeekRequest({ attachments: [attachment] }), { resolvedAttachments: [attachment] });
+  test("deepseek-media-lowering leaves an empty plain text document out of the user message", () => {
+    const lowered = lowerDeepSeekRequest(deepSeekRequest({
+      context: [{
+        role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+        content: [
+          { text: { text: "before" } },
+          { media: { attachmentRef: "att_empty", mime: "text/plain" } },
+        ],
+      }],
+    }), { resolvedMedia: [{ kind: "text", text: "" }] });
 
     expect(lowered.messages.at(-1)).toEqual({
       role: "user",
-      content: [{
-        type: "text",
-        text: "[attachment: empty.txt (text/plain)]\n",
-      }],
+      content: [{ type: "text", text: "before" }],
     });
-    expect(JSON.stringify(lowered)).not.toContain("ERROR: cannot read attachment");
   });
 
   test("deepseek-provider-options uses the stable deepseek providerOptions key", () => {
@@ -275,12 +256,12 @@ function projectLoweredDeepSeek(input: DeepSeekFixtureInput): LoweredProjection 
 
 function lowerDeepSeekRequest(
   request: ProviderRequest,
-  options: number | { readonly modelOutputTokenLimit?: number; readonly resolvedAttachments?: readonly ResolvedProviderRequestAttachment[] } = 128_000,
+  options: number | { readonly modelOutputTokenLimit?: number; readonly resolvedMedia?: readonly ResolvedRequestMedia[] } = 128_000,
 ) {
   const normalized = typeof options === "number" ? { modelOutputTokenLimit: options } : options;
   return lowerProviderRequest(request, DeepSeekFlashRules, {
     modelOutputTokenLimit: normalized.modelOutputTokenLimit ?? 128_000,
-    resolvedAttachments: normalized.resolvedAttachments,
+    resolvedMedia: normalized.resolvedMedia,
   });
 }
 
@@ -304,7 +285,6 @@ function deepSeekRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequ
     system: [],
     context: [textMessage("hello")],
     tools: [],
-    attachments: [],
     limits: { maxOutputTokens: 2048, timeoutMs: 30_000 },
     ...overrides,
   };
@@ -314,26 +294,5 @@ function textMessage(text: string): ProviderContextEntry {
   return {
     role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
     content: [{ text: { text } }],
-  };
-}
-
-function resolvedAttachment(
-  overrides: Partial<ResolvedProviderRequestAttachment> = {},
-): ResolvedProviderRequestAttachment {
-  return {
-    transient: transientOrigin("att_1"),
-    mime: "image/png",
-    filename: "image.png",
-    data: new Uint8Array([1, 2, 3]),
-    ...overrides,
-  };
-}
-
-function transientOrigin(attachmentRef: string): NonNullable<ResolvedProviderRequestAttachment["transient"]> {
-  return {
-    attachmentRef,
-    sourcePath: "/tmp/image.png",
-    pageRange: "",
-    detail: "auto",
   };
 }

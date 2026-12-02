@@ -28,7 +28,6 @@ func TestRuntimeAPIContentLimitsMatchCanonicalProviderPolicy(t *testing.T) {
 		"MaxStableReasoningBytesPerRequest": MaxStableReasoningBytesPerRequest,
 	}
 	projections["MaxProviderRequestToolOutputJsonBytes"] = runtimecontrol.RuntimeToolOutputJSONMaxBytes
-	projections["MaxProviderRequestAttachments"] = MaxProviderRequestAttachments
 	for name, value := range projections {
 		if canonical, exists := policy[name]; !exists || canonical != value {
 			t.Errorf("RuntimeAPI %s = %d; canonical provider-content policy = %d (present %v)", name, value, canonical, exists)

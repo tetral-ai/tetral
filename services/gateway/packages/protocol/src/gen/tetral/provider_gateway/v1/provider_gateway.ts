@@ -225,7 +225,6 @@ export enum ProviderStreamEventType {
   PROVIDER_STREAM_EVENT_TYPE_UNSPECIFIED = 0,
   PROVIDER_STREAM_EVENT_TYPE_FINISH = 11,
   PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR = 12,
-  PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS = 13,
   PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED = 14,
   PROVIDER_STREAM_EVENT_TYPE_TEXT_COMPLETE = 15,
   PROVIDER_STREAM_EVENT_TYPE_REASONING_COMPLETE = 16,
@@ -244,9 +243,6 @@ export function providerStreamEventTypeFromJSON(object: any): ProviderStreamEven
     case 12:
     case "PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR":
       return ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR;
-    case 13:
-    case "PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS":
-      return ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS;
     case 14:
     case "PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED":
       return ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED;
@@ -274,8 +270,6 @@ export function providerStreamEventTypeToJSON(object: ProviderStreamEventType): 
       return "PROVIDER_STREAM_EVENT_TYPE_FINISH";
     case ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR:
       return "PROVIDER_STREAM_EVENT_TYPE_PROVIDER_ERROR";
-    case ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS:
-      return "PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS";
     case ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED:
       return "PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED";
     case ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_TEXT_COMPLETE:
@@ -369,45 +363,6 @@ export function providerThreadVisibilityToJSON(object: ProviderThreadVisibility)
     case ProviderThreadVisibility.PROVIDER_THREAD_VISIBILITY_INTERNAL:
       return "PROVIDER_THREAD_VISIBILITY_INTERNAL";
     case ProviderThreadVisibility.UNRECOGNIZED:
-    default:
-      return "UNRECOGNIZED";
-  }
-}
-
-export enum ProviderAttachmentRejectionReason {
-  PROVIDER_ATTACHMENT_REJECTION_REASON_UNSPECIFIED = 0,
-  PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED = 1,
-  PROVIDER_ATTACHMENT_REJECTION_REASON_OVER_ENVELOPE = 2,
-  UNRECOGNIZED = -1,
-}
-
-export function providerAttachmentRejectionReasonFromJSON(object: any): ProviderAttachmentRejectionReason {
-  switch (object) {
-    case 0:
-    case "PROVIDER_ATTACHMENT_REJECTION_REASON_UNSPECIFIED":
-      return ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_UNSPECIFIED;
-    case 1:
-    case "PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED":
-      return ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED;
-    case 2:
-    case "PROVIDER_ATTACHMENT_REJECTION_REASON_OVER_ENVELOPE":
-      return ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_OVER_ENVELOPE;
-    case -1:
-    case "UNRECOGNIZED":
-    default:
-      return ProviderAttachmentRejectionReason.UNRECOGNIZED;
-  }
-}
-
-export function providerAttachmentRejectionReasonToJSON(object: ProviderAttachmentRejectionReason): string {
-  switch (object) {
-    case ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_UNSPECIFIED:
-      return "PROVIDER_ATTACHMENT_REJECTION_REASON_UNSPECIFIED";
-    case ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED:
-      return "PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED";
-    case ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_OVER_ENVELOPE:
-      return "PROVIDER_ATTACHMENT_REJECTION_REASON_OVER_ENVELOPE";
-    case ProviderAttachmentRejectionReason.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
   }
@@ -679,7 +634,6 @@ export interface ProviderRequest {
   system: SystemSegment[];
   context: ProviderContextEntry[];
   tools: RuntimeToolDefinition[];
-  attachments: ProviderRequestAttachment[];
   limits: ProviderRequestLimits | undefined;
   outputSchemaJson?: string | undefined;
   runtimeProcessId: string;
@@ -711,6 +665,12 @@ export interface ProviderContextItem {
   reasoning?: ProviderContextReasoning | undefined;
   toolCall?: ProviderToolCall | undefined;
   toolResult?: ProviderToolResult | undefined;
+  media?: ProviderMediaRef | undefined;
+}
+
+export interface ProviderMediaRef {
+  attachmentRef: string;
+  mime: string;
 }
 
 export interface ProviderContextText {
@@ -762,19 +722,6 @@ export interface RuntimeFreeformToolDefinition {
   larkGrammar: string;
 }
 
-export interface ProviderRequestAttachment {
-  transient?: ProviderRequestTransientAttachment | undefined;
-  mime: string;
-  filename: string;
-}
-
-export interface ProviderRequestTransientAttachment {
-  attachmentRef: string;
-  sourcePath: string;
-  pageRange: string;
-  detail: string;
-}
-
 export interface ProviderRequestLimits {
   maxOutputTokens: number;
   timeoutMs: number;
@@ -789,16 +736,6 @@ export interface ProviderStreamEvent {
   toolCallComplete?: ProviderToolCallCompletePayload | undefined;
   finish?: ProviderFinishPayload | undefined;
   providerError?: ProviderErrorPayload | undefined;
-  attachmentRejections?: ProviderAttachmentRejectionsPayload | undefined;
-}
-
-export interface ProviderAttachmentRejection {
-  transientAttachmentRef?: string | undefined;
-  reason: ProviderAttachmentRejectionReason;
-}
-
-export interface ProviderAttachmentRejectionsPayload {
-  rejections: ProviderAttachmentRejection[];
 }
 
 export interface ProviderThinkingStartedPayload {
@@ -924,7 +861,6 @@ function createBaseProviderRequest(): ProviderRequest {
     system: [],
     context: [],
     tools: [],
-    attachments: [],
     limits: undefined,
     outputSchemaJson: undefined,
     runtimeProcessId: "",
@@ -975,9 +911,6 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
     }
     for (const v of message.tools) {
       RuntimeToolDefinition.encode(v!, writer.uint32(114).fork()).join();
-    }
-    for (const v of message.attachments) {
-      ProviderRequestAttachment.encode(v!, writer.uint32(122).fork()).join();
     }
     if (message.limits !== undefined) {
       ProviderRequestLimits.encode(message.limits, writer.uint32(130).fork()).join();
@@ -1114,14 +1047,6 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
           message.tools.push(RuntimeToolDefinition.decode(reader, reader.uint32()));
           continue;
         }
-        case 15: {
-          if (tag !== 122) {
-            break;
-          }
-
-          message.attachments.push(ProviderRequestAttachment.decode(reader, reader.uint32()));
-          continue;
-        }
         case 16: {
           if (tag !== 130) {
             break;
@@ -1244,9 +1169,6 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
       tools: globalThis.Array.isArray(object?.tools)
         ? object.tools.map((e: any) => RuntimeToolDefinition.fromJSON(e))
         : [],
-      attachments: globalThis.Array.isArray(object?.attachments)
-        ? object.attachments.map((e: any) => ProviderRequestAttachment.fromJSON(e))
-        : [],
       limits: isSet(object.limits) ? ProviderRequestLimits.fromJSON(object.limits) : undefined,
       outputSchemaJson: isSet(object.outputSchemaJson)
         ? globalThis.String(object.outputSchemaJson)
@@ -1322,9 +1244,6 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
     if (message.tools?.length) {
       obj.tools = message.tools.map((e) => RuntimeToolDefinition.toJSON(e));
     }
-    if (message.attachments?.length) {
-      obj.attachments = message.attachments.map((e) => ProviderRequestAttachment.toJSON(e));
-    }
     if (message.limits !== undefined) {
       obj.limits = ProviderRequestLimits.toJSON(message.limits);
     }
@@ -1369,7 +1288,6 @@ export const ProviderRequest: MessageFns<ProviderRequest> = {
     message.system = object.system?.map((e) => SystemSegment.fromPartial(e)) || [];
     message.context = object.context?.map((e) => ProviderContextEntry.fromPartial(e)) || [];
     message.tools = object.tools?.map((e) => RuntimeToolDefinition.fromPartial(e)) || [];
-    message.attachments = object.attachments?.map((e) => ProviderRequestAttachment.fromPartial(e)) || [];
     message.limits = (object.limits !== undefined && object.limits !== null)
       ? ProviderRequestLimits.fromPartial(object.limits)
       : undefined;
@@ -1658,7 +1576,7 @@ export const ProviderContextEntry: MessageFns<ProviderContextEntry> = {
 };
 
 function createBaseProviderContextItem(): ProviderContextItem {
-  return { text: undefined, reasoning: undefined, toolCall: undefined, toolResult: undefined };
+  return { text: undefined, reasoning: undefined, toolCall: undefined, toolResult: undefined, media: undefined };
 }
 
 export const ProviderContextItem: MessageFns<ProviderContextItem> = {
@@ -1674,6 +1592,9 @@ export const ProviderContextItem: MessageFns<ProviderContextItem> = {
     }
     if (message.toolResult !== undefined) {
       ProviderToolResult.encode(message.toolResult, writer.uint32(34).fork()).join();
+    }
+    if (message.media !== undefined) {
+      ProviderMediaRef.encode(message.media, writer.uint32(42).fork()).join();
     }
     return writer;
   },
@@ -1717,6 +1638,14 @@ export const ProviderContextItem: MessageFns<ProviderContextItem> = {
           message.toolResult = ProviderToolResult.decode(reader, reader.uint32());
           continue;
         }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.media = ProviderMediaRef.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1740,6 +1669,7 @@ export const ProviderContextItem: MessageFns<ProviderContextItem> = {
         : isSet(object.tool_result)
         ? ProviderToolResult.fromJSON(object.tool_result)
         : undefined,
+      media: isSet(object.media) ? ProviderMediaRef.fromJSON(object.media) : undefined,
     };
   },
 
@@ -1756,6 +1686,9 @@ export const ProviderContextItem: MessageFns<ProviderContextItem> = {
     }
     if (message.toolResult !== undefined) {
       obj.toolResult = ProviderToolResult.toJSON(message.toolResult);
+    }
+    if (message.media !== undefined) {
+      obj.media = ProviderMediaRef.toJSON(message.media);
     }
     return obj;
   },
@@ -1777,6 +1710,89 @@ export const ProviderContextItem: MessageFns<ProviderContextItem> = {
     message.toolResult = (object.toolResult !== undefined && object.toolResult !== null)
       ? ProviderToolResult.fromPartial(object.toolResult)
       : undefined;
+    message.media = (object.media !== undefined && object.media !== null)
+      ? ProviderMediaRef.fromPartial(object.media)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseProviderMediaRef(): ProviderMediaRef {
+  return { attachmentRef: "", mime: "" };
+}
+
+export const ProviderMediaRef: MessageFns<ProviderMediaRef> = {
+  encode(message: ProviderMediaRef, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.attachmentRef !== "") {
+      writer.uint32(10).string(message.attachmentRef);
+    }
+    if (message.mime !== "") {
+      writer.uint32(18).string(message.mime);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ProviderMediaRef {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseProviderMediaRef();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.attachmentRef = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.mime = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ProviderMediaRef {
+    return {
+      attachmentRef: isSet(object.attachmentRef)
+        ? globalThis.String(object.attachmentRef)
+        : isSet(object.attachment_ref)
+        ? globalThis.String(object.attachment_ref)
+        : "",
+      mime: isSet(object.mime) ? globalThis.String(object.mime) : "",
+    };
+  },
+
+  toJSON(message: ProviderMediaRef): unknown {
+    const obj: any = {};
+    if (message.attachmentRef !== "") {
+      obj.attachmentRef = message.attachmentRef;
+    }
+    if (message.mime !== "") {
+      obj.mime = message.mime;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ProviderMediaRef>, I>>(base?: I): ProviderMediaRef {
+    return ProviderMediaRef.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ProviderMediaRef>, I>>(object: I): ProviderMediaRef {
+    const message = createBaseProviderMediaRef();
+    message.attachmentRef = object.attachmentRef ?? "";
+    message.mime = object.mime ?? "";
     return message;
   },
 };
@@ -2572,224 +2588,6 @@ export const RuntimeFreeformToolDefinition: MessageFns<RuntimeFreeformToolDefini
   },
 };
 
-function createBaseProviderRequestAttachment(): ProviderRequestAttachment {
-  return { transient: undefined, mime: "", filename: "" };
-}
-
-export const ProviderRequestAttachment: MessageFns<ProviderRequestAttachment> = {
-  encode(message: ProviderRequestAttachment, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.transient !== undefined) {
-      ProviderRequestTransientAttachment.encode(message.transient, writer.uint32(10).fork()).join();
-    }
-    if (message.mime !== "") {
-      writer.uint32(26).string(message.mime);
-    }
-    if (message.filename !== "") {
-      writer.uint32(34).string(message.filename);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderRequestAttachment {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderRequestAttachment();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.transient = ProviderRequestTransientAttachment.decode(reader, reader.uint32());
-          continue;
-        }
-        case 3: {
-          if (tag !== 26) {
-            break;
-          }
-
-          message.mime = reader.string();
-          continue;
-        }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.filename = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ProviderRequestAttachment {
-    return {
-      transient: isSet(object.transient) ? ProviderRequestTransientAttachment.fromJSON(object.transient) : undefined,
-      mime: isSet(object.mime) ? globalThis.String(object.mime) : "",
-      filename: isSet(object.filename) ? globalThis.String(object.filename) : "",
-    };
-  },
-
-  toJSON(message: ProviderRequestAttachment): unknown {
-    const obj: any = {};
-    if (message.transient !== undefined) {
-      obj.transient = ProviderRequestTransientAttachment.toJSON(message.transient);
-    }
-    if (message.mime !== "") {
-      obj.mime = message.mime;
-    }
-    if (message.filename !== "") {
-      obj.filename = message.filename;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ProviderRequestAttachment>, I>>(base?: I): ProviderRequestAttachment {
-    return ProviderRequestAttachment.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ProviderRequestAttachment>, I>>(object: I): ProviderRequestAttachment {
-    const message = createBaseProviderRequestAttachment();
-    message.transient = (object.transient !== undefined && object.transient !== null)
-      ? ProviderRequestTransientAttachment.fromPartial(object.transient)
-      : undefined;
-    message.mime = object.mime ?? "";
-    message.filename = object.filename ?? "";
-    return message;
-  },
-};
-
-function createBaseProviderRequestTransientAttachment(): ProviderRequestTransientAttachment {
-  return { attachmentRef: "", sourcePath: "", pageRange: "", detail: "" };
-}
-
-export const ProviderRequestTransientAttachment: MessageFns<ProviderRequestTransientAttachment> = {
-  encode(message: ProviderRequestTransientAttachment, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.attachmentRef !== "") {
-      writer.uint32(10).string(message.attachmentRef);
-    }
-    if (message.sourcePath !== "") {
-      writer.uint32(18).string(message.sourcePath);
-    }
-    if (message.pageRange !== "") {
-      writer.uint32(26).string(message.pageRange);
-    }
-    if (message.detail !== "") {
-      writer.uint32(34).string(message.detail);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderRequestTransientAttachment {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderRequestTransientAttachment();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.attachmentRef = reader.string();
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.sourcePath = reader.string();
-          continue;
-        }
-        case 3: {
-          if (tag !== 26) {
-            break;
-          }
-
-          message.pageRange = reader.string();
-          continue;
-        }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.detail = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ProviderRequestTransientAttachment {
-    return {
-      attachmentRef: isSet(object.attachmentRef)
-        ? globalThis.String(object.attachmentRef)
-        : isSet(object.attachment_ref)
-        ? globalThis.String(object.attachment_ref)
-        : "",
-      sourcePath: isSet(object.sourcePath)
-        ? globalThis.String(object.sourcePath)
-        : isSet(object.source_path)
-        ? globalThis.String(object.source_path)
-        : "",
-      pageRange: isSet(object.pageRange)
-        ? globalThis.String(object.pageRange)
-        : isSet(object.page_range)
-        ? globalThis.String(object.page_range)
-        : "",
-      detail: isSet(object.detail) ? globalThis.String(object.detail) : "",
-    };
-  },
-
-  toJSON(message: ProviderRequestTransientAttachment): unknown {
-    const obj: any = {};
-    if (message.attachmentRef !== "") {
-      obj.attachmentRef = message.attachmentRef;
-    }
-    if (message.sourcePath !== "") {
-      obj.sourcePath = message.sourcePath;
-    }
-    if (message.pageRange !== "") {
-      obj.pageRange = message.pageRange;
-    }
-    if (message.detail !== "") {
-      obj.detail = message.detail;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ProviderRequestTransientAttachment>, I>>(
-    base?: I,
-  ): ProviderRequestTransientAttachment {
-    return ProviderRequestTransientAttachment.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ProviderRequestTransientAttachment>, I>>(
-    object: I,
-  ): ProviderRequestTransientAttachment {
-    const message = createBaseProviderRequestTransientAttachment();
-    message.attachmentRef = object.attachmentRef ?? "";
-    message.sourcePath = object.sourcePath ?? "";
-    message.pageRange = object.pageRange ?? "";
-    message.detail = object.detail ?? "";
-    return message;
-  },
-};
-
 function createBaseProviderRequestLimits(): ProviderRequestLimits {
   return { maxOutputTokens: 0, timeoutMs: 0 };
 }
@@ -2884,7 +2682,6 @@ function createBaseProviderStreamEvent(): ProviderStreamEvent {
     toolCallComplete: undefined,
     finish: undefined,
     providerError: undefined,
-    attachmentRejections: undefined,
   };
 }
 
@@ -2913,9 +2710,6 @@ export const ProviderStreamEvent: MessageFns<ProviderStreamEvent> = {
     }
     if (message.providerError !== undefined) {
       ProviderErrorPayload.encode(message.providerError, writer.uint32(74).fork()).join();
-    }
-    if (message.attachmentRejections !== undefined) {
-      ProviderAttachmentRejectionsPayload.encode(message.attachmentRejections, writer.uint32(82).fork()).join();
     }
     return writer;
   },
@@ -2991,14 +2785,6 @@ export const ProviderStreamEvent: MessageFns<ProviderStreamEvent> = {
           message.providerError = ProviderErrorPayload.decode(reader, reader.uint32());
           continue;
         }
-        case 10: {
-          if (tag !== 82) {
-            break;
-          }
-
-          message.attachmentRejections = ProviderAttachmentRejectionsPayload.decode(reader, reader.uint32());
-          continue;
-        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3042,11 +2828,6 @@ export const ProviderStreamEvent: MessageFns<ProviderStreamEvent> = {
         : isSet(object.provider_error)
         ? ProviderErrorPayload.fromJSON(object.provider_error)
         : undefined,
-      attachmentRejections: isSet(object.attachmentRejections)
-        ? ProviderAttachmentRejectionsPayload.fromJSON(object.attachmentRejections)
-        : isSet(object.attachment_rejections)
-        ? ProviderAttachmentRejectionsPayload.fromJSON(object.attachment_rejections)
-        : undefined,
     };
   },
 
@@ -3076,9 +2857,6 @@ export const ProviderStreamEvent: MessageFns<ProviderStreamEvent> = {
     if (message.providerError !== undefined) {
       obj.providerError = ProviderErrorPayload.toJSON(message.providerError);
     }
-    if (message.attachmentRejections !== undefined) {
-      obj.attachmentRejections = ProviderAttachmentRejectionsPayload.toJSON(message.attachmentRejections);
-    }
     return obj;
   },
 
@@ -3107,155 +2885,6 @@ export const ProviderStreamEvent: MessageFns<ProviderStreamEvent> = {
     message.providerError = (object.providerError !== undefined && object.providerError !== null)
       ? ProviderErrorPayload.fromPartial(object.providerError)
       : undefined;
-    message.attachmentRejections = (object.attachmentRejections !== undefined && object.attachmentRejections !== null)
-      ? ProviderAttachmentRejectionsPayload.fromPartial(object.attachmentRejections)
-      : undefined;
-    return message;
-  },
-};
-
-function createBaseProviderAttachmentRejection(): ProviderAttachmentRejection {
-  return { transientAttachmentRef: undefined, reason: 0 };
-}
-
-export const ProviderAttachmentRejection: MessageFns<ProviderAttachmentRejection> = {
-  encode(message: ProviderAttachmentRejection, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.transientAttachmentRef !== undefined) {
-      writer.uint32(10).string(message.transientAttachmentRef);
-    }
-    if (message.reason !== 0) {
-      writer.uint32(24).int32(message.reason);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderAttachmentRejection {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderAttachmentRejection();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.transientAttachmentRef = reader.string();
-          continue;
-        }
-        case 3: {
-          if (tag !== 24) {
-            break;
-          }
-
-          message.reason = reader.int32() as any;
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ProviderAttachmentRejection {
-    return {
-      transientAttachmentRef: isSet(object.transientAttachmentRef)
-        ? globalThis.String(object.transientAttachmentRef)
-        : isSet(object.transient_attachment_ref)
-        ? globalThis.String(object.transient_attachment_ref)
-        : undefined,
-      reason: isSet(object.reason) ? providerAttachmentRejectionReasonFromJSON(object.reason) : 0,
-    };
-  },
-
-  toJSON(message: ProviderAttachmentRejection): unknown {
-    const obj: any = {};
-    if (message.transientAttachmentRef !== undefined) {
-      obj.transientAttachmentRef = message.transientAttachmentRef;
-    }
-    if (message.reason !== 0) {
-      obj.reason = providerAttachmentRejectionReasonToJSON(message.reason);
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ProviderAttachmentRejection>, I>>(base?: I): ProviderAttachmentRejection {
-    return ProviderAttachmentRejection.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ProviderAttachmentRejection>, I>>(object: I): ProviderAttachmentRejection {
-    const message = createBaseProviderAttachmentRejection();
-    message.transientAttachmentRef = object.transientAttachmentRef ?? undefined;
-    message.reason = object.reason ?? 0;
-    return message;
-  },
-};
-
-function createBaseProviderAttachmentRejectionsPayload(): ProviderAttachmentRejectionsPayload {
-  return { rejections: [] };
-}
-
-export const ProviderAttachmentRejectionsPayload: MessageFns<ProviderAttachmentRejectionsPayload> = {
-  encode(message: ProviderAttachmentRejectionsPayload, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    for (const v of message.rejections) {
-      ProviderAttachmentRejection.encode(v!, writer.uint32(10).fork()).join();
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderAttachmentRejectionsPayload {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderAttachmentRejectionsPayload();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.rejections.push(ProviderAttachmentRejection.decode(reader, reader.uint32()));
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ProviderAttachmentRejectionsPayload {
-    return {
-      rejections: globalThis.Array.isArray(object?.rejections)
-        ? object.rejections.map((e: any) => ProviderAttachmentRejection.fromJSON(e))
-        : [],
-    };
-  },
-
-  toJSON(message: ProviderAttachmentRejectionsPayload): unknown {
-    const obj: any = {};
-    if (message.rejections?.length) {
-      obj.rejections = message.rejections.map((e) => ProviderAttachmentRejection.toJSON(e));
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ProviderAttachmentRejectionsPayload>, I>>(
-    base?: I,
-  ): ProviderAttachmentRejectionsPayload {
-    return ProviderAttachmentRejectionsPayload.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ProviderAttachmentRejectionsPayload>, I>>(
-    object: I,
-  ): ProviderAttachmentRejectionsPayload {
-    const message = createBaseProviderAttachmentRejectionsPayload();
-    message.rejections = object.rejections?.map((e) => ProviderAttachmentRejection.fromPartial(e)) || [];
     return message;
   },
 };

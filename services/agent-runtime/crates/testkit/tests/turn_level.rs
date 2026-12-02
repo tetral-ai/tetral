@@ -408,7 +408,6 @@ fn model_request_under(
         system,
         context,
         tools: vec![],
-        attachments: vec![],
         limits: Some(gateway::ProviderRequestLimits {
             max_output_tokens: 0,
             timeout_ms: 1_800_000,
@@ -1887,6 +1886,110 @@ fn a_computer_that_is_added_replaced_or_removed_is_told_in_its_own_words_and_one
                     user(removed),
                     user("rin_2"),
                 ],
+            )
+        );
+        turn.harness.root.close().await;
+    });
+}
+
+fn media_item(attachment: &str, mime: &str) -> gateway::ProviderContextItem {
+    gateway::ProviderContextItem {
+        value: Some(gateway::provider_context_item::Value::Media(
+            gateway::ProviderMediaRef {
+                attachment_ref: attachment.to_owned(),
+                mime: mime.to_owned(),
+            },
+        )),
+    }
+}
+
+fn media_part(attachment: &str, mime: &str) -> Value {
+    json!({"type": "media", "attachmentRef": attachment, "mimeType": mime})
+}
+
+fn loaded_entry(sequence: i64, kind: &str, parts: &[Value]) -> agent_controller::LoadedEntry {
+    let parts_json: Vec<String> = parts.iter().map(Value::to_string).collect();
+    agent_controller::LoadedEntry {
+        sequence,
+        kind: kind.to_owned(),
+        content_bytes: parts_json.iter().map(String::len).sum::<usize>() as i64,
+        parts_json,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn an_image_between_two_texts_is_sent_at_its_place_in_every_request_and_an_input_of_two_attachments_alone_makes_one_request()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, registry_settings());
+        let attachments = [
+            media_part("att_photo", "image/png"),
+            media_part("att_paper", "application/pdf"),
+        ];
+        let stored = StoredThread::after(2).holding_parts("rin_1", &attachments);
+        let mut turn = Turn::start(harness, stored);
+        let mut load = thread_load(THREAD, "main");
+        load.entries = vec![
+            loaded_entry(
+                1,
+                "user",
+                &[
+                    json!({"type": "text", "text": "before"}),
+                    media_part("att_chart", "image/jpeg"),
+                    json!({"type": "text", "text": "after"}),
+                ],
+            ),
+            loaded_entry(2, "assistant", &[json!({"type": "text", "text": "seen"})]),
+        ];
+        let delivery = turn.harness.accept_input(input_request(
+            SESSION,
+            THREAD,
+            "rin_1",
+            &json!({"messages": [{"parts": attachments}]}).to_string(),
+        ));
+        let held = turn.harness.agent_controller.next().await;
+        held.answer(&load);
+        delivery.answer().await.expect("the delivery is answered");
+        let model = turn.until_the_model_is_asked().await;
+        let first = model.request().context;
+        let mut stream = model.open();
+        stream.send(text("evt_text", "hi"));
+        stream.send(finish(11, 7));
+        turn.through("FinishIdle").await;
+        let first_models = turn
+            .taken()
+            .iter()
+            .filter(|call| call.get("model").is_some())
+            .count();
+        let second = next_turn(&mut turn, "rin_2").await.context;
+
+        let through_first = vec![
+            gateway::ProviderContextEntry {
+                role: gateway::ProviderContextRole::User.into(),
+                content: vec![
+                    text_item("before"),
+                    media_item("att_chart", "image/jpeg"),
+                    text_item("after"),
+                ],
+            },
+            assistant("seen"),
+            gateway::ProviderContextEntry {
+                role: gateway::ProviderContextRole::User.into(),
+                content: vec![
+                    media_item("att_photo", "image/png"),
+                    media_item("att_paper", "application/pdf"),
+                ],
+            },
+        ];
+        assert_eq!(
+            (first, first_models, second),
+            (
+                through_first.clone(),
+                1,
+                [through_first, vec![assistant("hi"), user("rin_2")]].concat(),
             )
         );
         turn.harness.root.close().await;

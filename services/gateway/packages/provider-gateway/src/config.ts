@@ -1,9 +1,12 @@
 import { PreviewNatsEnvKeys, parsePreviewNatsConfig } from "./providers/preview-config.js";
 import type { PreviewNatsConfig } from "./providers/preview-config.js";
+import { DefaultRequestMediaTargetBytes, DefaultRequestMediaTriggerBytes, validRequestMediaBudget } from "./media.js";
 
 export interface ProviderGatewayConfig {
   readonly grpcBindAddress: string;
   readonly maxConcurrentTurns: number;
+  readonly requestMediaTriggerBytes: number;
+  readonly requestMediaTargetBytes: number;
   readonly previewNats?: PreviewNatsConfig;
   readonly roleToken: string;
   readonly rolePublicKey: string;
@@ -14,7 +17,7 @@ export interface ProviderGatewayConfig {
   readonly cancelJoinTimeoutMs: number;
 }
 
-export type ProviderGatewaySettings = Pick<ProviderGatewayConfig, "grpcBindAddress" | "maxConcurrentTurns" | "previewNats">;
+export type ProviderGatewaySettings = Pick<ProviderGatewayConfig, "grpcBindAddress" | "maxConcurrentTurns" | "requestMediaTriggerBytes" | "requestMediaTargetBytes" | "previewNats">;
 
 export type ProviderGatewaySettingsResult =
   | { readonly ok: true; readonly settings: ProviderGatewaySettings }
@@ -24,6 +27,8 @@ export const ProviderGatewayEnvKeys = [
   ...PreviewNatsEnvKeys,
   "TETRAL_PROVIDER_GATEWAY_GRPC_ADDR",
   "TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS",
+  "TETRAL_GATEWAY_REQUEST_MEDIA_TRIGGER_BYTES",
+  "TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES",
 ] as const;
 
 export const DefaultMaxConcurrentTurns = 8;
@@ -37,7 +42,16 @@ export function parseProviderGatewaySettings(env: Readonly<Record<string, string
   if (grpcBindAddress === undefined || grpcBindAddress.length < 1 || grpcBindAddress.length > 512 || maxConcurrentTurns === undefined) {
     return { ok: false, problem: "invalid provider gateway config" };
   }
-  return { ok: true, settings: { grpcBindAddress, maxConcurrentTurns, ...(previewNats === undefined ? {} : { previewNats }) } };
+  const requestMediaTriggerBytes = parsePositiveInteger(env.TETRAL_GATEWAY_REQUEST_MEDIA_TRIGGER_BYTES, DefaultRequestMediaTriggerBytes);
+  const requestMediaTargetBytes = parsePositiveInteger(env.TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES, DefaultRequestMediaTargetBytes);
+  if (
+    requestMediaTriggerBytes === undefined ||
+    requestMediaTargetBytes === undefined ||
+    !validRequestMediaBudget({ triggerBytes: requestMediaTriggerBytes, targetBytes: requestMediaTargetBytes })
+  ) {
+    return { ok: false, problem: "invalid provider gateway request media budget" };
+  }
+  return { ok: true, settings: { grpcBindAddress, maxConcurrentTurns, requestMediaTriggerBytes, requestMediaTargetBytes, ...(previewNats === undefined ? {} : { previewNats }) } };
 }
 
 function parsePositiveInteger(value: string | undefined, fallback: number): number | undefined {

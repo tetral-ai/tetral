@@ -72,8 +72,6 @@ export class ProviderBlockAssembler {
   private readonly eventIds = new Set<string>();
   private sequence = 0;
   private terminal = false;
-  private contentStarted = false;
-  private attachmentsSeen = false;
   private retainedBytes = 0;
   private cumulativeContentBytes = 0;
   private segments = 0;
@@ -118,10 +116,6 @@ export class ProviderBlockAssembler {
         this.toolInput(event.toolInput, true); return [];
       case Kind.ToolCall:
         return [this.toolCall(event.toolCall)];
-      case Kind.AttachmentRejections:
-        if (this.contentStarted || this.attachmentsSeen) throw new Error("misplaced attachment rejections");
-        this.attachmentsSeen = true;
-        return [this.frame({ type: ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS, attachmentRejections: event.attachmentRejections })];
       case Kind.Finish:
         this.assertComplete("finish");
         this.terminal = true;
@@ -157,7 +151,7 @@ export class ProviderBlockAssembler {
     const block: TextBlock = { kind, id, eventId: kind === "reasoning" ? this.allocate() : undefined,
       chunks: [], pendingChunk: "", accounting: new ScalarTextAccounting(), metadata, metadataBytes };
     this.blocks.set(`${kind}:${id}`, block); this.retainedBytes += metadataBytes;
-    this.contentStarted = true; this.check(); return block;
+    this.check(); return block;
   }
   private delta(kind: "text" | "reasoning", id: string, delta: string, metadataJson: string): void {
     const block = this.block(kind, id);
@@ -203,7 +197,7 @@ export class ProviderBlockAssembler {
     this.identity("tool", fragment.id); requireId(fragment.name);
     const metadata = parseMetadata(fragment.metadataJson), metadataBytes = jsonBytes(metadata);
     this.tools.set(fragment.id, { accounting: new ScalarTextAccounting(), name: fragment.name, ended: false, metadata, metadataBytes });
-    this.retainedBytes += metadataBytes; this.contentStarted = true; this.check();
+    this.retainedBytes += metadataBytes; this.check();
   }
   private toolInput(fragment: { readonly id: string; readonly name: string; readonly text: string; readonly metadataJson: string }, ended: boolean): void {
     const block = this.tools.get(fragment.id);
@@ -235,7 +229,7 @@ export class ProviderBlockAssembler {
     if (!validProviderMetadataJson(metadataJson)) throw new ProviderAssemblyLimitError("metadata_bytes");
     if (prior !== undefined) { this.tools.delete(call.id); this.retainedBytes -= prior.metadataBytes + prior.accounting.rawBytes; }
     this.cumulativeContentBytes += encoder.encode(call.inputJson).byteLength + encoder.encode(metadataJson).byteLength;
-    this.contentStarted = true; this.check();
+    this.check();
     return this.frame({ type: ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_TOOL_CALL_COMPLETE,
       toolCallComplete: { modelToolCallId: call.id, name: call.name, inputJson: call.inputJson, providerMetadataJson: metadataJson } });
   }

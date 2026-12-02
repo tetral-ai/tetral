@@ -6,7 +6,6 @@ import {
   SystemSegmentKind,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type {
-  ProviderRequestAttachment,
   ProviderRequest,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
@@ -69,27 +68,12 @@ export function validProviderRequest(overrides: Partial<ProviderRequest> = {}): 
         function: { inputSchemaJson: JSON.stringify({ type: "object" }), outputSchemaJson: undefined },
       },
     ],
-    attachments: [],
     limits: {
       maxOutputTokens: 1024,
       timeoutMs: 30_000,
     },
   };
   return { ...request, ...overrides };
-}
-
-export function validProviderAttachment(overrides: Partial<ProviderRequestAttachment> = {}): ProviderRequestAttachment {
-  return {
-    transient: {
-      attachmentRef: "att_1",
-      sourcePath: "/tmp/image.png",
-      pageRange: "",
-      detail: "auto",
-    },
-    mime: "image/png",
-    filename: "image.png",
-    ...overrides,
-  };
 }
 
 export const unusedProviderFetch: FetchFunction = Object.assign(

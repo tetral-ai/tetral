@@ -4,7 +4,6 @@ import { describe, expect, test } from "bun:test";
 import { readdir, readFile } from "node:fs/promises";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 import { classifyProviderStreamError } from "@tetral/gateway-lowering/src/errors.js";
-import type { ResolvedProviderRequestAttachment } from "@tetral/gateway-lowering/src/request.js";
 import type {
 	ProviderRequest,
 
@@ -172,7 +171,6 @@ describe("provider golden fixture provenance", () => {
 									},
 								},
 							],
-							attachments: [],
 							limits: { maxOutputTokens: entry.modelOutputTokenLimit + 1, timeoutMs: 60_000 },
 						}),
 						credential: replay.credential(),
@@ -256,30 +254,40 @@ describe("provider golden fixture provenance", () => {
 		}
 	});
 
-	test("emits plain-text attachments as text blocks on both Anthropic-family routes", async () => {
-		const attachment = plainTextAttachment("notes.txt", "hello");
+	test("sends a plain text document as a text block at its place on both Anthropic-family routes", async () => {
+		const withDocument = (request: ProviderRequest): ProviderRequest => ({
+			...request,
+			context: [
+				{
+					role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER,
+					content: [
+						{ text: { text: "before the notes" } },
+						{ media: { attachmentRef: "att_plain_text", mime: "text/plain" } },
+						{ text: { text: "after the notes" } },
+					],
+				},
+			],
+		});
 		const scenarios: readonly {
 			readonly request: ProviderRequest;
 			readonly credential: ResolvedProviderCredential;
 			readonly fixture: URL;
 		}[] = [
 			{
-				request: {
+				request: withDocument({
 					...anthropicGoldenRequest(),
 					requestId: "req_anthropic_plain_text",
 					modelRequestId: "mreq_anthropic_plain_text",
-					attachments: [attachment.request],
-				},
+				}),
 				credential: sessionAnthropicCredential(),
 				fixture: AnthropicFixtureUrl,
 			},
 			{
-				request: {
+				request: withDocument({
 					...kimiK3GoldenRequest(),
 					requestId: "req_kimi_plain_text",
 					modelRequestId: "mreq_kimi_plain_text",
-					attachments: [attachment.request],
-				},
+				}),
 				credential: sessionKimiCredential(),
 				fixture: KimiK3FixtureUrl,
 			},
@@ -295,7 +303,7 @@ describe("provider golden fixture provenance", () => {
 					registry.stream({
 						request: scenario.request,
 						credential: scenario.credential,
-						resolvedAttachments: [attachment.resolved],
+						resolvedMedia: [{ kind: "text", text: "hello" }],
 					}),
 				);
 
@@ -303,17 +311,12 @@ describe("provider golden fixture provenance", () => {
 				const messages = mock.requests[0]!.body.messages as readonly {
 					readonly content: readonly Record<string, unknown>[];
 				}[];
-				const parts = messages.flatMap((message) => message.content);
-				expect(parts.filter((part) => part.type === "document")).toEqual([]);
-				expect(parts).toContainEqual(
-					expect.objectContaining({
-						type: "text",
-						text: "[attachment: notes.txt (text/plain)]\nhello",
-					}),
-				);
-				expect(JSON.stringify(messages)).not.toContain(
-					"ERROR: cannot read attachment",
-				);
+				const texts = messages.at(-1)!.content.map((part) => [part.type, part.text]);
+				expect(texts).toEqual([
+					["text", "before the notes"],
+					["text", "hello"],
+					["text", "after the notes"],
+				]);
 			} finally {
 				await mock.close();
 			}
@@ -3007,32 +3010,6 @@ function redactCapturedHeaders(
 	return redacted;
 }
 
-function plainTextAttachment(
-	filename: string,
-	text: string,
-): {
-	readonly request: ProviderRequest["attachments"][number];
-	readonly resolved: ResolvedProviderRequestAttachment;
-} {
-	const request: ProviderRequest["attachments"][number] = {
-		transient: {
-			attachmentRef: "att_plain_text",
-			sourcePath: "/tmp/notes.txt",
-			pageRange: "",
-			detail: "auto",
-		},
-		mime: "text/plain",
-		filename,
-	};
-	return {
-		request,
-		resolved: {
-			...request,
-			data: new TextEncoder().encode(text),
-		},
-	};
-}
-
 function openAIGoldenRequest(modelId = "gpt-6.2-astra"): ProviderRequest {
 	return validProviderRequest({
 		requestId: "req_live_openai_1",
@@ -3090,7 +3067,6 @@ function openAIGoldenRequest(modelId = "gpt-6.2-astra"): ProviderRequest {
 				},
 			},
 		],
-		attachments: [],
 		limits: {
 			maxOutputTokens: 1024,
 			timeoutMs: 60_000,
@@ -3180,7 +3156,6 @@ function anthropicGoldenRequest(modelId = "claude-opus-5-5"): ProviderRequest {
 				},
 			},
 		],
-		attachments: [],
 		limits: {
 			maxOutputTokens: 1024,
 			timeoutMs: 60_000,
@@ -3208,7 +3183,6 @@ function anthropicFableGoldenRequest(modelId = "claude-fable-5-2"): ProviderRequ
 			},
 		],
 		tools: [],
-		attachments: [],
 		limits: { maxOutputTokens: 128, timeoutMs: 120_000 },
 	});
 }
@@ -3237,7 +3211,6 @@ function anthropicCacheHitGoldenRequest(modelId = "claude-opus-5-5"): ProviderRe
 			},
 		],
 		tools: [],
-		attachments: [],
 		limits: {
 			maxOutputTokens: 32,
 			timeoutMs: 120_000,
@@ -3265,7 +3238,6 @@ function kimiK3GoldenRequest(): ProviderRequest {
 			},
 		],
 		tools: [],
-		attachments: [],
 		limits: { maxOutputTokens: 1024, timeoutMs: 120_000 },
 	});
 }
@@ -3385,7 +3357,6 @@ function kimiCacheHitGoldenRequest(): ProviderRequest {
 			},
 		],
 		tools: [],
-		attachments: [],
 		limits: {
 			maxOutputTokens: 32,
 			timeoutMs: 120_000,
@@ -3443,7 +3414,6 @@ function zaiGoldenRequest(
 				},
 			},
 		],
-		attachments: [],
 		limits: {
 			maxOutputTokens: 1024,
 			timeoutMs: 60_000,
@@ -3507,7 +3477,6 @@ function deepSeekGoldenRequest(
 			},
 		],
 		tools: [],
-		attachments: [],
 		limits: {
 			maxOutputTokens: 1024,
 			timeoutMs: 60_000,

@@ -2,7 +2,7 @@ import type { SQLSource } from "@tetral/ts-dbconnect";
 import { causeOf, semanticErrorFields } from "@tetral/ts-observability";
 
 import { createProviderGatewayApp } from "./app.js";
-import { AgentControllerAttachmentResolver } from "./attachments.js";
+import { AgentControllerMediaSource } from "./media.js";
 import { providerGatewayDeclarations } from "./logger.js";
 import {
   CachedPlatformCredentialPool,
@@ -75,7 +75,7 @@ export async function buildProviderGatewayDependencies(input: {
     fetch: providerTransport.fetch,
     logger: input.logger,
   });
-  const attachmentResolver = new AgentControllerAttachmentResolver({
+  const mediaSource = new AgentControllerMediaSource({
     address: input.config.agentControllerGrpcAddress,
     roleToken: input.config.roleToken,
   });
@@ -83,7 +83,7 @@ export async function buildProviderGatewayDependencies(input: {
   try {
     previewPublisher = input.config.previewNats === undefined ? undefined : await createNatsPreviewPublisher(input.config.previewNats, input.logger);
   } catch (error) {
-    await Promise.allSettled([attachmentResolver.close(), providerTransport.close()]);
+    await Promise.allSettled([mediaSource.close(), providerTransport.close()]);
     throw new Error("gateway preview credential startup failed", { cause: error });
   }
   const app = createProviderGatewayApp({
@@ -91,7 +91,7 @@ export async function buildProviderGatewayDependencies(input: {
     logger: input.logger,
     ready: input.ready,
     credentialResolver,
-    attachmentResolver,
+    mediaSource,
     providerStreamer,
     ...(previewPublisher === undefined ? {} : { previewPublisher }),
     bootstrap: async () => {
@@ -107,7 +107,7 @@ export async function buildProviderGatewayDependencies(input: {
       let failed = false;
       for (const close of [
         () => providerTransport.close(deadline),
-        () => attachmentResolver.close(),
+        () => mediaSource.close(),
       ]) {
         try {await close();} catch (error) {if (!failed) failure=error;failed=true;}
       }

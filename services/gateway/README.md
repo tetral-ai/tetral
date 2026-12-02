@@ -60,6 +60,8 @@ address yet: no Runtime code calls `McpConnectorService`.
 | `TETRAL_DEPLOYMENT_ENVIRONMENT`, `TETRAL_SERVICE_VERSION`, `TETRAL_LOG_*`, `TETRAL_TRACE_SAMPLE_RATIO`, `TETRAL_DB_SLOW_QUERY_MS`, `OTEL_EXPORTER_OTLP_ENDPOINT` | process | | diagnostics |
 | `TETRAL_PROVIDER_GATEWAY_GRPC_ADDR` | provider-gateway | required | its gRPC listener |
 | `TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS` | provider-gateway | 8 | turns admitted at once |
+| `TETRAL_GATEWAY_REQUEST_MEDIA_TRIGGER_BYTES` | provider-gateway | 26214400 | encoded bytes of one request's images and PDFs past which the oldest are replaced by a note |
+| `TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES` | provider-gateway | 15728640 | encoded bytes that replacement brings a request down to; under 13981016 or not under the trigger, the Gateway does not start |
 | `TETRAL_NATS_*` | provider-gateway | off | stream previews |
 | `TETRAL_MCP_CONNECTOR_GRPC_ADDR` | mcp-connector | required | its gRPC listener |
 | `TETRAL_MCP_{CREDENTIAL,CONNECT,CALL,DISCOVERY,EXECUTION,SESSION_IDLE}_TIMEOUT_MS`, `TETRAL_AGENT_CONTROLLER_{CLAIM,COMMIT,RELINQUISH}_MCP_TOOL_RESULT_TIMEOUT_MS` | mcp-connector | see "Process lifecycle" | the time limit of each MCP phase and of each result call |
@@ -75,8 +77,8 @@ request into the native API of a **closed ten-model catalog**, streams the
 provider response back as a normalized internal event set, and classifies
 provider failures into a bounded taxonomy. It resolves the request's credential
 by `request_kind` alone — never by inspecting messages or tools — decrypts it in
-process, runs a platform key pool for platform-hosted access, and resolves media
-attachment references at lowering time. It is a **stateless pure streaming
+process, runs a platform key pool for platform-hosted access, and reads the
+images and documents a request refers to before lowering. It is a **stateless pure streaming
 transformer**: it writes no `session_events`, `session_messages`, or
 `sessions.usage`, holds no cross-turn state, and scales by replica count. Exactly
 one durable write is sanctioned — provider OAuth rotation write-back through the
@@ -132,8 +134,7 @@ runs only after the prior succeeds.
 | Raise + assemble + write | Private normalized SDK records → `ProviderBlockAssembler` → complete protobuf frames; one frame held through its write callback and any required drain | partial blocks discarded; complete prefix retained |
 
 The v2 wire carries `ThinkingStarted`, `TextComplete`, `ReasoningComplete`,
-`ToolCallComplete`, Finish, ProviderError, and the pre-stream attachment-rejection
-report. Every frame has a consecutive `frame_sequence` beginning at one. Requests
+`ToolCallComplete`, Finish and ProviderError. Every frame has a consecutive `frame_sequence` beginning at one. Requests
 must explicitly set `output_contract_version = 2`; absent, older, or unknown
 versions fail before attachment, credential, or provider work. There is no fragment
 wire fallback. Runtime supplies the acknowledged `model_request_start_event_id`,
@@ -246,8 +247,7 @@ become metric labels. Event Stream owns authorized Session opt-in, contiguous
 prefix delivery and full text publication before the durable request End.
 
 Finish and ProviderError are mutually exclusive terminal frames. Usage rides
-Finish only. Attachment rejections are nonterminal and appear at most once before
-provider streaming. Incomplete content is discarded on failure; delivered complete
+Finish only. Incomplete content is discarded on failure; delivered complete
 frames retain their normal Runtime settlement semantics.
 
 ### Credential resolution by `request_kind`
@@ -285,9 +285,7 @@ provider-originated event** (up to `min(healthy keys, 3)` attempts, no backoff
 between different keys). After the first provider byte there is no key switch and
 no retry — the terminal event is forwarded and the runtime owns recovery, while
 an evidence-backed platform-key failure is still recorded so a later turn does
-not select that key. The
-pre-stream `attachment-rejections` event is gateway-originated and does not close
-the failover window. User-credential sessions never enter the pool (one key,
+not select that key. User-credential sessions never enter the pool (one key,
 dead is dead). An empty tier → `provider-error(code = platform_keys_exhausted,
 retryable = true, retry-after = shortest remaining cooldown)`. If a turn first
 quarantines an unusable key and no healthy key remains, the outward failure is
@@ -346,7 +344,7 @@ process termination, with no fabricated successful cleanup. Silent or throwing
 diagnostic sinks cannot extend the deadline.
 
 Provider request timeout starts at ingress and covers authentication,
-credential preparation, every attachment resolve RPC, provider headers,
+credential preparation, every attachment read, provider headers,
 and response consumption. Each downstream call receives the remaining absolute
 budget and real cancellation. Shutdown joins actual unary callbacks before
 closing their channel. MCP similarly retains pending credential transactions,
@@ -407,17 +405,15 @@ it preserves the stated invariants and passes the named suites.
   `MaxProviderContextTextJsonBytes` instead, measured, as the Runtime measures
   it, on the text's JSON string form so that escape-dense content meets one
   limit. Tool output in a request is bounded at 512 KiB, which carries the MCP
-  formatter's 50 KiB raw result under the worst JSON escaping. The attachment
-  bound counts attachments, on a request and on a rejection event; the bytes of
-  a transient attachment are bounded on the resolver's path.
-- **Attachment resolution.** Gateway resolves a request's attachment
-  references through Agent Controller before lowering, in request order, and checks each
-  returned origin and MIME type. A reference that Agent Controller answers in-band as
-  unavailable (expired or consumed) is dropped and reported once as an
-  attachment rejection; the rest proceed. `INVALID_ARGUMENT` rejects the whole
-  request as invalid; `UNAVAILABLE` or `DEADLINE_EXCEEDED` is a retryable
-  whole-request error with nothing dropped; any other status is a fatal,
-  non-retryable whole-request error. The Agent Controller attachment channel carries one
+  formatter's 50 KiB raw result under the worst JSON escaping. A media
+  reference stands only in a user entry and carries an attachment reference
+  and a type of at most 128 bytes each; the bytes it refers to are bounded on
+  the read path.
+- **Media in place.** A user entry holds text and media references in the
+  order the user wrote them, and the provider call carries each image, PDF or
+  plain text document at that place in that message. The request carries no
+  bytes: the Gateway reads them from the Agent Controller before lowering (see
+  *Media of a request*). The Agent Controller attachment channel carries one
   10 MiB attachment plus 64 KiB of message headroom in each direction.
 - **Invariants.** `ProviderRequest` has no credential field, by design. The
   request channel is pinned at 64 MiB at both ends and is exercised with the
@@ -613,8 +609,8 @@ it preserves the stated invariants and passes the named suites.
   operating bounds, separate from the legal content limits and not capacity
   measurements; tests may inject smaller bounds through the constructor. Resource
   exhaustion produces a fatal, nonretryable request error, never a truncated
-  successful block. No raw-record, completed-content history or
-  attachment-envelope limit is introduced here.
+  successful block. No raw-record or completed-content history limit is
+  introduced here.
 - **Observations.** Three stage durations, dispatch → first private content
   fragment, first fragment → first complete semantic frame, and complete frame →
   local write callback, go to the operation histograms with a closed outcome;
@@ -664,19 +660,44 @@ it preserves the stated invariants and passes the named suites.
   independently generated digests, and requires released assembler, SDK and
   writer owners, including cancellation with a held block and a delayed reader.
 
-### Attachment resolution
+### Media of a request
 
-- **Contract.** `AgentControllerAttachmentResolver`
-  (`packages/provider-gateway/src/attachments.ts`) resolves each
-  `ProviderRequestAttachment` before lowering: transient refs (tool-produced
-  media) through Agent Controller with the full scope quadruple validated server-side.
-- **Lifecycle.** Read-only resolution per turn; the gateway GCs nothing.
-- **Invariants.** At most 32 references per request. A dead reference is dropped
-  per-ref and reported on the pre-stream `attachment-rejections` event (the
-  provider call proceeds with the valid subset); a resolver infrastructure
-  outage stays whole-request retryable; a resolved attachment that disagrees
-  with its request reference is a fatal integrity error, never a silent drop.
-- **Conformance.** `packages/provider-gateway/test/unit/attachments.test.ts`.
+- **Contract.** `settleRequestMedia` (`packages/provider-gateway/src/media.ts`)
+  decides, for every media reference of a request in request order, what the
+  provider is sent at that reference's place, and `AgentControllerMediaSource`
+  reads the bytes with `ResolveAttachment` under the request's own scope
+  quadruple, which the Agent Controller validates. The steps run in this order:
+  1. A type the model does not take is replaced by
+     `ERROR: media <type> is not supported by <provider>/<model>.` and is not
+     read. `text/plain` is taken by every model.
+  2. Every other reference is read. One the Agent Controller answers as
+     unavailable is replaced by the note for a missing image or a missing
+     document. A plain text document is sent as its text and is never counted
+     or replaced by the steps below.
+  3. While the images exceed the model's image count, the oldest image is
+     replaced by the note for a removed image.
+  4. Under a model's pixel rule, while more images remain than the rule allows
+     and one of them is wider or taller than the rule's edge, the oldest image
+     is replaced. Width and height come from the PNG, JPEG, GIF or WebP header.
+  5. When the base64 size of the remaining images and PDFs is over
+     `TETRAL_GATEWAY_REQUEST_MEDIA_TRIGGER_BYTES`, the oldest remaining image or
+     PDF is replaced until the size is within
+     `TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES`.
+  6. While the remaining PDFs hold more pages than the model reads, the oldest
+     PDF is replaced. Pages are the `/Count` of the page tree root; a PDF whose
+     page tree this reader cannot follow counts as no pages.
+- **Lifecycle.** Read per provider request and held for that request only; the
+  Gateway stores and deletes nothing.
+- **Invariants.** A replaced reference keeps its place in its message. Any
+  failed read — a gRPC error of any status, an answer over the channel bound,
+  an answer that names no outcome, or no media source — fails the whole request
+  as retryable `attachment_unavailable` before any credential or provider call.
+  Lowering fails the request as invalid when the settled values do not match
+  the request's references one for one. A PDF is sent under the file name
+  `document.pdf`.
+- **Conformance.** `packages/provider-gateway/test/unit/media.test.ts`,
+  the media cases of `service.test.ts`, and the `*-media-lowering` cases under
+  `packages/lowering/test/unit/`.
 
 ### Startup schema verification
 
@@ -715,7 +736,7 @@ it preserves the stated invariants and passes the named suites.
 | `service.test.ts`, `grpc-server.test.ts` | End-to-end streaming turn, drain backpressure, cancellation, header/inter-chunk and semantic-progress timeouts, admission cap and its refusal episode, and the Bun/grpc-js tripwire (many private records → complete frames + trailers + clean status) |
 | `provider-stream-observations.test.ts` | Stage durations on independent clocks, model speed and tokens once per stream, no record per fragment, provider `429`/`503`/`529` refusal counts |
 | `packages/gateway/test/unit/http-server.test.ts` | Ops-route responses and readiness-first graceful shutdown |
-| `attachments.test.ts` | Transient resolution, per-ref rejection reporting, and the integrity-mismatch fatal path |
+| `media.test.ts` | Replacement of the oldest images and PDFs over each limit, image sizes and PDF pages, the largest PDF in one Agent Controller answer, failed reads, and the media budget settings |
 | `ai-sdk-pins.test.ts` | The exact AI SDK versions the workspace and the package both declare |
 | `preview-protocol.test.ts`, `preview-publisher.test.ts`, `preview-metrics.test.ts` | Strict cross-language preview fixture, UTF-8/scalar boundaries, charged bounded batches/queues, uncertain flush/reconnect/shutdown, request eligibility and safe local instruments |
 
@@ -1325,7 +1346,7 @@ bun scripts/platform-key.ts disable \
 
 If a PR changes the credential resolution table, a lowering rule family, the
 stream event set, the error taxonomy, the key pool, the model catalog, or the
-attachment resolution in this folder, it updates the matching section here.
+media of a request in this folder, it updates the matching section here.
 
 ## Caller identity
 

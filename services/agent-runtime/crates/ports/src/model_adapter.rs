@@ -119,9 +119,14 @@ fn context_item(part: &ContextPart) -> Result<gateway::ProviderContextItem, Mode
                 .map(|metadata| metadata.to_string())
                 .unwrap_or_default(),
         }),
-        ContextPart::Media { .. }
-        | ContextPart::ToolCall { .. }
-        | ContextPart::ToolResult { .. } => {
+        ContextPart::Media {
+            attachment,
+            media_type,
+        } => provider_context_item::Value::Media(gateway::ProviderMediaRef {
+            attachment_ref: attachment.0.clone(),
+            mime: media_type.0.clone(),
+        }),
+        ContextPart::ToolCall { .. } | ContextPart::ToolResult { .. } => {
             return Err(protocol_failure());
         }
     };
@@ -207,7 +212,6 @@ fn encoded(
             .map(|entry| context_entry(entry))
             .collect::<Result<Vec<_>, ModelFailure>>()?,
         tools: Vec::new(),
-        attachments: Vec::new(),
         limits: Some(gateway::ProviderRequestLimits {
             max_output_tokens: request
                 .limits
@@ -305,11 +309,7 @@ fn model_event(event: gateway::ProviderStreamEvent) -> Result<ModelEvent, ModelF
         Some(provider_stream_event::Payload::ProviderError(failed)) => {
             Err(provider_failure(failed.error))
         }
-        Some(
-            provider_stream_event::Payload::ToolCallComplete(_)
-            | provider_stream_event::Payload::AttachmentRejections(_),
-        )
-        | None => Err(protocol_failure()),
+        Some(provider_stream_event::Payload::ToolCallComplete(_)) | None => Err(protocol_failure()),
     }
 }
 

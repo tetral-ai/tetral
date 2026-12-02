@@ -1,14 +1,12 @@
 import ContentLimits from "./content-limits.json";
 
 import type {
-	ProviderAttachmentRejection,
 	ProviderContextItem,
 	ProviderRequest,
 	ProviderStreamEvent,
 	RequestUsage,
 } from "./gen/tetral/provider_gateway/v1/provider_gateway.js";
 import {
-	ProviderAttachmentRejectionReason,
 	ProviderContextRole,
 	ProviderFinishReason,
 	ProviderRequestKind,
@@ -28,8 +26,6 @@ export const MaxMcpToolInputJsonBytes = 64 * 1024;
 export const MaxProviderErrorMessageBytes = 8 * 1024;
 export const MaxSchemaBytes = 32 * 1024;
 export const MaxMetadataBytes = ContentLimits.MaxMetadataBytes;
-export const MaxAttachmentHintBytes = 128;
-const MaxProviderRequestAttachments = ContentLimits.MaxProviderRequestAttachments;
 export const MaxBindingGeneration = 0xffffffff;
 export const MaxStableReasoningPartsPerRequest = ContentLimits.MaxStableReasoningPartsPerRequest;
 export const MaxStableReasoningBytesPerRequest = ContentLimits.MaxStableReasoningBytesPerRequest;
@@ -48,14 +44,6 @@ export function validProviderToolCallInputJson(value: string): boolean {
 export function validProviderMetadataJson(value: string): boolean {
   return validMetadata(value);
 }
-
-const AllowedProviderRequestAttachmentMimes = new Set([
-	"application/pdf",
-	"image/png",
-	"image/jpeg",
-	"image/gif",
-	"image/webp",
-]);
 
 export type ValidationResult =
 	| { readonly ok: true }
@@ -202,24 +190,6 @@ export function validateProviderRequest(
 			return invalidRequest("invalid_tool_definition", "tools");
 		}
 	}
-	if (request.attachments.length > MaxProviderRequestAttachments) {
-		return invalidRequest("too_many_attachments", "attachments");
-	}
-	for (const attachment of request.attachments) {
-		if (invalidBytes(attachment.filename, MaxIdBytes)) {
-			return invalidRequest("invalid_attachment", "attachments.filename");
-		}
-		if (
-			attachment.transient === undefined ||
-			!AllowedProviderRequestAttachmentMimes.has(attachment.mime) ||
-			invalidBytes(attachment.transient.attachmentRef, MaxIdBytes) ||
-			invalidBytes(attachment.transient.sourcePath, MaxTextBytes) ||
-			!validAttachmentPageRange(attachment.transient.pageRange) ||
-			invalidBytes(attachment.transient.detail, MaxAttachmentHintBytes)
-		) {
-			return invalidRequest("invalid_attachment", "attachments.transient");
-		}
-	}
 	if (
 		request.limits === undefined ||
 		request.limits.maxOutputTokens < 0 ||
@@ -238,7 +208,7 @@ export function validateProviderStreamEvent(
   }
   const payloadCount = [event.thinkingStarted, event.textComplete,
     event.reasoningComplete, event.toolCallComplete, event.finish,
-    event.providerError, event.attachmentRejections].filter(payload => payload !== undefined).length;
+    event.providerError].filter(payload => payload !== undefined).length;
   if (payloadCount !== 1) return invalidRequest();
   switch (event.type) {
     case ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_THINKING_STARTED:
@@ -294,54 +264,9 @@ export function validateProviderStreamEvent(
 				validMetadata(event.providerError.metadataJson)
 				? { ok: true }
 				: invalidRequest();
-		case ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_ATTACHMENT_REJECTIONS:
-			return validAttachmentRejections(event.attachmentRejections?.rejections)
-				? { ok: true }
-				: invalidRequest();
 		default:
 			return invalidRequest();
 	}
-}
-
-function validAttachmentRejections(
-	rejections: readonly ProviderAttachmentRejection[] | undefined,
-): boolean {
-	if (
-		!Array.isArray(rejections) ||
-		rejections.length === 0 ||
-		rejections.length > MaxProviderRequestAttachments
-	) {
-		return false;
-	}
-	const origins = new Set<string>();
-	for (const rejection of rejections) {
-		if (
-			!validEnumValue(
-				rejection.reason,
-				ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_DELETED,
-				ProviderAttachmentRejectionReason.PROVIDER_ATTACHMENT_REJECTION_REASON_OVER_ENVELOPE,
-			)
-		) {
-			return false;
-		}
-		let originKey: string;
-		if (rejection.transientAttachmentRef !== undefined) {
-			if (invalidBytes(rejection.transientAttachmentRef, MaxIdBytes)) {
-				return false;
-			}
-			originKey = JSON.stringify([
-				"transient",
-				rejection.transientAttachmentRef,
-			]);
-		} else {
-			return false;
-		}
-		if (origins.has(originKey)) {
-			return false;
-		}
-		origins.add(originKey);
-	}
-	return true;
 }
 
 function validProviderContextItem(
@@ -355,6 +280,7 @@ function validProviderContextItem(
 		item.reasoning,
 		item.toolCall,
 		item.toolResult,
+		item.media,
 	].filter((payload) => payload !== undefined).length;
 	if (payloadCount !== 1) {
 		return false;
@@ -363,6 +289,13 @@ function validProviderContextItem(
 		return (
 			item.text.text.length > 0 &&
 			validJsonString(item.text.text, MaxProviderContextTextJsonBytes)
+		);
+	}
+	if (item.media !== undefined) {
+		return (
+			role === ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER &&
+			!invalidBytes(item.media.attachmentRef, MaxIdBytes) &&
+			!invalidBytes(item.media.mime, MaxIdBytes)
 		);
 	}
 	if (role !== ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT) {
@@ -445,28 +378,6 @@ export function truncateUtf8Bytes(value: string, maxBytes: number): string {
 		usedBytes += characterBytes;
 	}
 	return characters.join("");
-}
-
-function validAttachmentPageRange(value: string): boolean {
-	if (value === "") {
-		return true;
-	}
-	if (invalidBytes(value, MaxAttachmentHintBytes)) {
-		return false;
-	}
-	const segments = value.split(",");
-	for (const segment of segments) {
-		const match = /^([1-9][0-9]{0,3})(?:-([1-9][0-9]{0,3}))?$/.exec(segment);
-		if (match === null) {
-			return false;
-		}
-		const start = Number(match[1]);
-		const end = match[2] === undefined ? start : Number(match[2]);
-		if (end < start) {
-			return false;
-		}
-	}
-	return true;
 }
 
 function nonNegativeInteger(value: number): boolean {
