@@ -1,7 +1,5 @@
 [
   {"command": "AcceptAgentMail", "path": "mail between agents of one Session"},
   {"command": "AcceptTaskNotification", "path": "a finished task's notice to the thread that started it"},
-  {"command": "Interrupt", "path": "an interrupt of a running thread"},
-  {"command": "RecoverThread", "path": "the recovery of a thread whose Runtime was lost"},
   {"command": "ResolveToolConfirmation", "path": "a tool confirmation's answer"}
 ]

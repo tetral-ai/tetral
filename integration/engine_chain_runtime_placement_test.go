@@ -18,10 +18,11 @@ import (
 )
 
 type runtimeProcess struct {
-	c     *engineChain
-	cmd   *exec.Cmd
-	grpc  string
-	ended chan struct{}
+	c      *engineChain
+	cmd    *exec.Cmd
+	grpc   string
+	ended  chan struct{}
+	failed bool
 }
 
 func (p *runtimeProcess) signal(signal syscall.Signal) {
@@ -31,13 +32,14 @@ func (p *runtimeProcess) signal(signal syscall.Signal) {
 	}
 }
 
-func (p *runtimeProcess) awaitExit(limit time.Duration) {
+func (p *runtimeProcess) awaitExit(limit time.Duration) (failed bool) {
 	p.c.t.Helper()
 	select {
 	case <-p.ended:
 	case <-time.After(limit):
 		p.c.t.Fatalf("the Runtime at %s has not ended within %s", p.grpc, limit)
 	}
+	return p.failed
 }
 
 func (c *engineChain) startRuntime(id string, grpcOffset, httpOffset, capacity int, settings ...string) *runtimeProcess {
@@ -74,7 +76,7 @@ func (c *engineChain) startRuntime(id string, grpcOffset, httpOffset, capacity i
 	}
 	p := &runtimeProcess{c: c, cmd: cmd, grpc: address(grpcOffset), ended: make(chan struct{})}
 	go func() {
-		_ = cmd.Wait()
+		p.failed = cmd.Wait() != nil
 		close(p.ended)
 	}()
 	c.t.Cleanup(func() {

@@ -199,8 +199,9 @@ write the records their READMEs name.
 The control side of every path is written. A path is **proven** when one test
 on the whole-system fixture ([integration](../../integration/README.md))
 drives it through the four real processes and reads the rows. The Runtime
-today accepts an input and a configuration and releases a Session; it answers
-`unimplemented` to five commands, so their paths cannot be proven yet.
+today runs a turn, accepts an input, an interrupt, a recovery and a
+configuration and releases a Session; it answers `unimplemented` to three
+commands, so their paths cannot be proven yet.
 
 `delivery/paths-not-yet-proven.json` is the table of those paths, and
 `integration/static/delivery_paths_not_yet_proven_test.go` compares it with
@@ -218,8 +219,8 @@ leaves the table, which is done together with the test that proves the path.
 | a Runtime started again; a new incarnation while the old lives | none | proven | `TestEngineChainARuntimeStartedAgainAsksItsOpenTurnAgainAndTakesItsOwedInputsOnce`, `TestEngineChainANewIncarnationWhileTheOldLivesTakesTheRuntimeAtItsFirstAcceptingReport` |
 | a message with no Runtime uses no try | none | proven | `TestEngineChainAMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime` |
 | Runtimes of different capacities | none | proven | `TestEngineChainRuntimesOfDifferentCapacitiesOnOneHost` |
-| an interrupt of a running thread | `Interrupt` | in the table | an interrupt during a turn ends the run once, cancels the messages it overtook, and the closeout stays owed on that interrupt's tries when its answer is lost |
-| the recovery of a thread | `RecoverThread` | in the table | a thread with an open run whose Runtime is killed continues on another Runtime; a later recovery replaces an earlier one with no error |
+| an interrupt of a running thread | `Interrupt` | proven | `TestAnInterruptInTheMiddleOfAReplyKeepsItsFinishedPartEndsTheRequestOnceAndTheNextMessageGoesOn`: two interrupts at once end the open request once and cancel the message that waited. `TestAnInterruptBeforeARunCommittedItsMessageCommitsThatMessageOnceAndCancelsTheMessageThatWaited`: the interrupt's commit, asked again after its answer was lost, answers the same receipt. `TestAnInputDeliveredLateToARuntimeThatAcceptedAnInterruptIsRefusedWhenItCameBeforeTheInterruptAndTakenWhenItCameAfter`. `TestARuntimeKilledWithAnInterruptNotYetCommittedLeavesTheRequestToTheInterruptDeliveredAgain`: the interrupt handed back from a killed Runtime is delivered to the next one, which ends the request with it |
+| the recovery of a thread | `RecoverThread` | proven | `TestAThreadWhoseRuntimeIsKilledWithAModelRequestOpenIsAskedAgainOnceUnderTheIdentityOfTheLoss`: the recovery reaches the next Runtime under its own identity and the lost binding's, the request is asked again once, and the same recovery delivered again is a duplicate. `TestAThreadWhoseRuntimeIsKilledDuringItsLastRetryEndsItsTurnWithAnErrorAndIsNotAskedAgain`, `TestARuntimeKilledAfterAnInterruptWasCommittedAndBeforeItsRunEndedHasTheRunEndedByTheRepair`, `TestARuntimeKilledAfterAReplyWasStoredGetsOnlyTheRunsEndAndARunWithNoRequestOfItsOwnIsAsked`, and under a handoff `TestARuntimeToldToStopHandsAThreadThatWaitsToAskAgainToTheNextRuntimeUnderItsHandoff`. A later recovery that replaces an earlier one has no whole-system test |
 | mail between agents | `AcceptAgentMail` | in the table | a sub-agent's mail reaches its target thread once; at the limit the sender gets its own outcome |
 | a task notification | `AcceptTaskNotification` | in the table | a finished task's notice reaches the thread that started it once; one for a closing thread is parked |
 | a tool confirmation | `ResolveToolConfirmation` | in the table | an allowed call goes on once and gets one result, however many deliveries that takes |
@@ -227,21 +228,21 @@ leaves the table, which is done together with the test that proves the path.
 
 The decisions below are written and are held by the one entry of a write
 ([delivery](delivery/README.md#the-one-entry-of-a-write)); none has a
-whole-system test, because each needs a Runtime that runs a turn, serves one
-of the five commands, or can be made to hold or refuse a call. No test plays
-a Runtime or a controller in their place.
+whole-system test: each needs a Runtime that serves one of the three
+commands or can be made to hold or refuse a call, or its test is not written.
+No test plays a Runtime or a controller in their place.
 
 | Decision | What the Runtime must do first | The check that proves it |
 | --- | --- | --- |
-| a message overtaken by an interrupt after it was read is not sent ahead of it | serve `Interrupt`; run a turn | post a message, then an interrupt of its thread before the message's decision: the interrupt arrives first |
-| an interrupt is sent while the Session's configuration call is out; a recovery is not | serve `Interrupt` and `RecoverThread` | change the configuration of a Session with a run and interrupt it: the interrupt arrives before the configuration's answer |
+| a message overtaken by an interrupt after it was read is not sent ahead of it | nothing more; the test is not written | post a message, then an interrupt of its thread before the message's decision: the interrupt arrives first |
+| an interrupt is sent while the Session's configuration call is out; a recovery is not | nothing more; the test is not written | change the configuration of a Session with a run and interrupt it: the interrupt arrives before the configuration's answer |
 | a thread's next input is sent while another thread's call is out | run sub-agents, so a Session has two threads | two threads of one Session each get their next message while the other's call is out |
-| a recovery, an input or an interrupt whose tries are used up is not ended while a configuration change is owed before it, or after its row was handed back | serve `RecoverThread`; fail a delivery ten times | use up a recovery's tries during a configuration call: the Session is not terminated |
+| a recovery, an input or an interrupt whose tries are used up is not ended while a configuration change is owed before it, or after its row was handed back | fail a delivery ten times | use up a recovery's tries during a configuration call: the Session is not terminated |
 | an earlier controller's late answer or ending changes nothing of a later controller's call | hold a call open across a controller's restart | start a second controller while the first one's call is out: the row keeps the later call's identity |
 | mail's decision names its call and can be decided again | serve `AcceptAgentMail` | the mail row of the table above |
 | an unbound notice with spent tries starts its count again at the scan and keeps it when its Session is bound first | refuse a delivery, so a notice has tries spent | a notice refused nine times, then handed back, is delivered after its Session is bound again |
 | a deletion's cleanup stays owed when its call never reached the Runtime, and is finished only with the binding and the image gone | refuse `CleanupSession`, or be unreachable for one call | delete a bound Session whose Runtime is unreachable for one call: the cleanup is sent again |
-| a Session whose messages keep coming goes behind the Sessions that waited for a place; an interrupt reaches a Session with a call out whoever waits | run a turn, so a call stays out | with one place and two Sessions, each gets a turn in the order it asked |
+| a Session whose messages keep coming goes behind the Sessions that waited for a place; an interrupt reaches a Session with a call out whoever waits | nothing more; the test is not written | with one place and two Sessions, each gets a turn in the order it asked |
 | an outcome whose transaction rolls back leaves no record and no count | fail at the commit of an ending | none planned: the record is written by `RecordInternalErrorTx` only after commit |
 
 Configuration changes queue in the order they arrived among the Session's
