@@ -92,6 +92,7 @@ yourself.
 | `TestEachSessionsMachineTableCarriesItsOwnComputersFacts` | `engine_chain_vectors_test.go` | each Session's machine table and machine messages hold its own computers' facts; pins `machine-table/two-sessions-one-device.json` for the Runtime's tests |
 | `TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAroundItArriveInOrder` | `engine_chain_queued_input_vectors_test.go` | *(Runtime played)* a message whose command is exactly one delivery is sent, one byte more ends undelivered with no error, its row read as ended at the moment the next message's command arrives, and the messages around it arrive in order; pins the three `queued-input` vectors for the Runtime's tests |
 | `TestAMessageIsAnsweredByTheModelThroughTheFourProcessesAndTheSessionRestsIdle` | `engine_chain_conversation_test.go` | a message is answered by one model request under the platform key, its reply is the agent's message, and the Session ends idle |
+| `TestTheFirstTurnsSystemPromptStaysAndEachChangeIsToldToTheModelOnceByAHotAndByAColdRuntime` | `engine_chain_prompt_test.go` | the first turn's system prompt, written out in the test for a drive with its own Memory and Skills folders and a user and a cloud computer, is what every later turn sends; a changed drive access, an added computer and a machine's drive sync report, sent through `POST /v1/client/drive-sync`, wait without a turn and are each told once before the next message, by the Runtime that kept the thread and by one that read it from what is stored |
 | `TestEngineChainOneGatewayProcessServesItsTwoPartsAndStopsClean` | `engine_chain_gateway_test.go` | one gateway process serves each part at its own address to a Runtime's token only, gives one metrics text, and stops at once while a caller still holds its channels |
 
 ## A test that talks to a model
@@ -128,6 +129,15 @@ two relays (`v.controller`, `v.gateway`). `relay.hold(method, beforeTheCall |
 beforeItsAnswer, matches)` keeps the first such call until the test releases or
 loses it, and `relay.callsOf(method)` returns each call's request, answers and
 status, decoded with `decoded(t, bytes, &message)`.
+
+`v.runtime.signal(…)` and `v.runtime.awaitExit(limit)` end that Runtime and
+`v.startRuntime()` starts it again behind the same relays.
+
+A test that needs a user's machine calls `c.connectMachine(key, name)`: it
+registers an instance and connects it with the protocol client of
+`enginetest`, which reports each Session it is asked to prepare, close or
+apply drives for. `machine.reportDriveSync(session, messageID, outcome)` sends
+a drive sync report under the binding the machine was prepared with.
 
 The paths no test drives yet, and the check that would prove each, are listed
 in [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).

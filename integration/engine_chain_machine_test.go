@@ -1,0 +1,93 @@
+package integration
+
+import (
+	"context"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/tetral-ai/tetral/integration/enginetest"
+	"github.com/tetral-ai/tetral/internal/protocol"
+)
+
+type connectedMachine struct {
+	c        *engineChain
+	machine  *enginetest.Machine
+	instance string
+	ctx      context.Context
+
+	mu       sync.Mutex
+	prepared map[string]string
+}
+
+func (c *engineChain) connectMachine(key, name string) *connectedMachine {
+	c.t.Helper()
+	header := apiKey(key)
+	header.Set("Idempotency-Key", "instance-"+name)
+	created := c.call(http.MethodPost, "/v1/instances", header, map[string]any{"name": name, "credential": map[string]any{}})
+	if created.status != http.StatusCreated && created.status != http.StatusOK {
+		c.t.Fatalf("create the instance %s: %d %s", name, created.status, created.body)
+	}
+	credential, _ := created.json(c.t)["credential"].(map[string]any)
+	cli := enginetest.NewCLI(c.t)
+	cli.BaseURL = c.entry
+	cli.InstanceID, _ = credential["instance_id"].(string)
+	cli.CredentialID, _ = credential["id"].(string)
+	cli.Key, _ = credential["connection_key"].(string)
+	ctx, cancel := context.WithCancel(context.Background())
+	m := &connectedMachine{c: c, instance: cli.InstanceID, ctx: ctx, prepared: map[string]string{},
+		machine: enginetest.NewMachine(cli, protocol.Capabilities{Drives: protocol.DriveCapability{Mount: true}})}
+	if err := m.machine.Connect(ctx); err != nil {
+		cancel()
+		c.t.Fatalf("connect the machine %s: %v", name, err)
+	}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		for instruction := range m.machine.Events {
+			switch payload := instruction.Envelope.Payload.(type) {
+			case protocol.SessionPreparePayload:
+				if _, err := m.machine.Report(instruction); err != nil && ctx.Err() == nil {
+					c.t.Errorf("the machine's report of a prepared Session: %v", err)
+				}
+				m.mu.Lock()
+				m.prepared[payload.SessionID] = payload.BindingID
+				m.mu.Unlock()
+			case protocol.SessionClosePayload, protocol.SessionDrivesPayload:
+				if _, err := m.machine.Report(instruction); err != nil && ctx.Err() == nil {
+					c.t.Errorf("the machine's report of a Session instruction: %v", err)
+				}
+			}
+		}
+	}()
+	c.t.Cleanup(func() {
+		cancel()
+		m.machine.Close()
+		<-served
+	})
+	return m
+}
+
+func (m *connectedMachine) preparedFor(session string) string {
+	m.c.t.Helper()
+	var binding string
+	m.c.eventually("the machine prepared for "+session, 30*time.Second, func() (bool, string) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		binding = m.prepared[session]
+		return binding != "", ""
+	})
+	return binding
+}
+
+func (m *connectedMachine) reportDriveSync(session, messageID string, outcome protocol.DriveSyncOutcome) {
+	m.c.t.Helper()
+	report := protocol.DriveSyncReport{ConnectionID: m.machine.ConnectionID, MessageID: messageID, SessionID: session, BindingID: m.preparedFor(session), DriveSync: outcome}
+	answer, err := m.machine.CLI.Post(m.ctx, "/v1/client/drive-sync", protocol.Encode(report))
+	if err != nil {
+		m.c.t.Fatalf("the machine's drive sync report: %v", err)
+	}
+	if _, err := answer.Acknowledgement(); err != nil {
+		m.c.t.Fatalf("the machine's drive sync report = %d %s: %v", answer.Status, answer.Body, err)
+	}
+}
