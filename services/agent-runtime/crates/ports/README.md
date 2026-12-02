@@ -23,7 +23,11 @@ interrupt's receipt still owes, and decodes the whole answer into a
 `ThreadSnapshot` (`thread_load.rs`): a history that starts at the latest
 compaction, the inputs that fit a delivery, and a 32-byte digest in place of a
 notice's payload. A row that would not fit a delivery is held back with every
-row after it (`command_measure.rs`).
+row after it (`command_measure.rs`). The stored prompt's announced state is
+decoded into its generation, drives and computers, and one that does not
+decode makes the load malformed. A notice append is sent up to three times
+under the same key; its entry holds the text that Agent Controller answers,
+or the sent text when the answer names none.
 
 A request end is read against what was asked: a retry is answered
 `rescheduled` with an RFC 3339 deadline, or `ordinary` when the retry was not

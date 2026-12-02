@@ -15,6 +15,7 @@ use crate::ports::{ContextPort, ModelPort, TurnPort};
 use crate::scope::ThreadScope;
 use crate::session_config::SessionConfig;
 use crate::thread::inputs::{Acceptance, AcceptedInput, NoticeKind, QueuedNotice};
+use crate::thread::notices::CatchUp;
 use crate::thread::snapshot::{ThreadRole, ThreadSnapshot, ThreadStatus};
 use crate::thread::turn::{Desk, RunEnd, run_turn};
 
@@ -280,11 +281,18 @@ where
         provider_retries: setup.provider_retries,
         stream_limit: setup.stream_limit,
     };
+    let config = agent.config(&setup.config);
+    let catch_up = setup.stored.prompt.as_ref().map(|prompt| CatchUp {
+        version: prompt.version,
+        config: Arc::clone(&config),
+        machine_table: Arc::clone(&setup.machine_table),
+    });
     let thread = Resident {
         stored: setup.stored,
         agent,
-        config: agent.config(&setup.config),
+        config,
         machine_table: setup.machine_table,
+        catch_up,
         last_activity: now(),
         interrupt: None,
         activity: Activity::Resting,
@@ -316,6 +324,7 @@ pub(super) struct Resident {
     agent: ThreadAgent,
     pub(super) config: Arc<SessionConfig>,
     pub(super) machine_table: Arc<[MachineRow]>,
+    pub(super) catch_up: Option<CatchUp>,
     last_activity: Instant,
     pub(super) interrupt: Option<InterruptIdentity>,
     pub(super) activity: Activity,

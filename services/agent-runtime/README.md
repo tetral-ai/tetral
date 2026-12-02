@@ -69,9 +69,10 @@ the order of its messages and replaces the installed configuration whole. The
 order of deliveries is Agent Controller's (`delivery`).
 
 A thread task runs one turn at a time (`crates/core/README.md`, Thread
-level): it starts the run, commits its delivered inputs, stores the prompt
-once, asks the model through the Gateway and stores the reply as it arrives,
-ends the request and goes idle. Each of those steps is a durable write that
+level): it starts the run, stores the prompt once, tells the model what
+changed since the prompt was stored, commits its delivered inputs, asks the
+model through the Gateway and stores the reply as it arrives, ends the request
+and goes idle. Each of those steps is a durable write that
 Agent Controller answers before the task changes what it holds, and each
 write's identity is derived from stored facts, so the same turn run again
 names the same writes. A thread that cannot tell whether a write landed leaves
@@ -79,7 +80,7 @@ memory and is loaded again; nothing it held is the truth.
 
 ```text
 delivered input
-  -> run start -> input commits -> prompt (once per thread)
+  -> run start -> prompt (once per thread) -> notices -> input commits
   -> model request start -> binding token -> Gateway stream
        -> thinking / text blocks, written as they arrive
   -> request end: completed | retry (wait, ask again) | failed
@@ -172,10 +173,16 @@ Gateway owns all provider lowering and credential injection.
 - Gateway resource failures preserve `provider_stream_limit_exceeded`, status
   and message through normalization. They are fatal and nonretryable; existing
   Tool custody and settlement still follow the committed Request End.
-- System-segment composition (assembly order): the platform base prompt (the
-  `gpt` family also carries the `apply_patch` format instructions), then the
-  agent's create-time `system` text. Reviewer requests carry base + reviewer
-  policy only; compaction requests carry no system segments.
+- System-segment composition (assembly order): the platform base prompt, the
+  agent's create-time `system` text when it has one, the Session's drives when
+  it binds any (each with its access, its memory and Skills folders and its
+  memory instructions, read from Agent Controller), and the Session's
+  computers (a user computer with its networking, and for each bound drive the
+  paths that are not on that computer). The segments are stored once per
+  thread and sent unchanged in every later request; a later change of the
+  drives or the computers is told as a notice in the history. Reviewer
+  requests carry base + reviewer policy only; compaction requests carry no
+  system segments.
 - Lifecycle: a provider request begins at the `span.model_request_start` ACK; before
   that ACK no request end is owed. After it, every terminal success, provider
   error, cancellation, or repairable failure closes with `WriteRequestEnd`.
@@ -402,6 +409,11 @@ read answers the commit stale.
 AcceptNonStartingInput loads nothing. A machine message changes the machine
 table of a Session in memory and queues one notice in each main and sub-agent
 thread in memory; a drive sync report reaches its thread when it is in memory.
+A queued notice starts no run. The next turn of its thread appends it to the
+history, ahead of the input that started the run: a machine message in the
+Runtime's words when it changes what the thread was told (and with no text
+when it does not, which only commits its row), a drive sync report with the
+text that Agent Controller renders from the stored report.
 An input that meets the Session's own load waits for that load and is then
 taken by the resident Session, so a load that answers with an older machine
 table cannot undo it; a load that fails or is ended leaves the input

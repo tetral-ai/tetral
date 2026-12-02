@@ -6,7 +6,7 @@ use tetral_runtime_core::machine_table::{
     DriveExclude, MachineKind, MachineRow, MachineTableParseFailure, parse_machine_table,
 };
 use tetral_runtime_core::session_config::{
-    ConfigParseFailure, DriveAccess, ListedAgent, SessionConfig, ToolConfig, ToolPolicy,
+    Access, ConfigParseFailure, DriveAccess, ListedAgent, SessionConfig, ToolConfig, ToolPolicy,
     ToolsetPolicy, parse_session_config,
 };
 
@@ -114,11 +114,11 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
     let drives = vec![
         DriveAccess {
             drive_id: DriveId("drive_ar".to_owned()),
-            access: "read_only".to_owned(),
+            access: Access::ReadOnly,
         },
         DriveAccess {
             drive_id: DriveId("drive_xw".to_owned()),
-            access: "read_write".to_owned(),
+            access: Access::ReadWrite,
         },
     ];
     let large_number = SessionConfig {

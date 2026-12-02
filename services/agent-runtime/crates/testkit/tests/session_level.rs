@@ -17,7 +17,7 @@ use tetral_runtime_core::session::{
     RegistrySettings, RetryBudgets, SessionCapacity, SessionGone, SessionHandle,
 };
 use tetral_runtime_core::session_config::{
-    DriveAccess, SessionConfig, ToolConfig, ToolPolicy, ToolsetPolicy, parse_session_config,
+    Access, DriveAccess, SessionConfig, ToolConfig, ToolPolicy, ToolsetPolicy, parse_session_config,
 };
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_ports::transport::agent_controller_message_bounds;
@@ -1005,9 +1005,9 @@ fn a_hot_update_replaces_the_tools_and_the_drives_that_the_session_holds() {
                     .collect::<BTreeMap<String, ToolConfig>>(),
             }),
         };
-        let drive = |id: &str, access: &str| DriveAccess {
+        let drive = |id: &str, access: Access| DriveAccess {
             drive_id: DriveId(id.to_owned()),
-            access: access.to_owned(),
+            access,
         };
         assert_eq!(
             (before, answer, after),
@@ -1017,8 +1017,8 @@ fn a_hot_update_replaces_the_tools_and_the_drives_that_the_session_holds() {
                 Ok((
                     ConfigGeneration(2),
                     vec![
-                        drive("drive_ar", "read_only"),
-                        drive("drive_xw", "read_write")
+                        drive("drive_ar", Access::ReadOnly),
+                        drive("drive_xw", Access::ReadWrite)
                     ],
                     tools(&[("edit", false), ("bash", true)]),
                 )),

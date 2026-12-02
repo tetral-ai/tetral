@@ -66,6 +66,19 @@ fn sent(held: &HeldCall) -> Value {
                 "replaces": asked.expected_prompt_version,
             }})
         }
+        "ReadDriveSettings" => {
+            let asked = held.request::<agent_controller::ReadDriveSettingsRequest>();
+            json!({"drives": asked.drive_ids})
+        }
+        "AppendRuntimeNotification" => {
+            let asked = held.request::<agent_controller::AppendRuntimeNotificationRequest>();
+            json!({"notice": {
+                "key": asked.notice_key,
+                "text": asked.text,
+                "announced": parsed(&asked.announced_state_json),
+                "expects": asked.expected_prompt_version,
+            }})
+        }
         "WriteEvent" => {
             let asked = held.request::<agent_controller::WriteEventRequest>();
             let write = asked.runtime_write_id;
@@ -212,13 +225,18 @@ impl Turn {
             Point::RunStart => "run",
             Point::InputCommit => "commit",
             Point::PromptStore => "prompt",
+            Point::Notice => "notice",
             Point::RequestStart => "request",
             Point::Block => "message",
             Point::RequestEnd => "end",
             Point::Idle => "idle",
         };
         let stream = match point {
-            Point::RunStart | Point::InputCommit | Point::PromptStore | Point::RequestStart => None,
+            Point::RunStart
+            | Point::InputCommit
+            | Point::PromptStore
+            | Point::Notice
+            | Point::RequestStart => None,
             Point::Block | Point::RequestEnd | Point::Idle => {
                 let mut stream = self.until_the_model_is_asked().await.open();
                 stream.send(text("evt_text", "hi"));
@@ -279,16 +297,18 @@ enum Point {
     RunStart,
     InputCommit,
     PromptStore,
+    Notice,
     RequestStart,
     Block,
     RequestEnd,
     Idle,
 }
 
-const POINTS: [Point; 7] = [
+const POINTS: [Point; 8] = [
     Point::RunStart,
-    Point::InputCommit,
     Point::PromptStore,
+    Point::Notice,
+    Point::InputCommit,
     Point::RequestStart,
     Point::Block,
     Point::RequestEnd,
@@ -340,22 +360,10 @@ fn model_request(
     start_event: &str,
     context: Vec<gateway::ProviderContextEntry>,
 ) -> gateway::ProviderRequest {
-    gateway::ProviderRequest {
-        request_id: id.to_owned(),
-        model_request_id: id.to_owned(),
-        request_kind: gateway::ProviderRequestKind::AgentProviderRequest.into(),
-        workspace_id: WORKSPACE.to_owned(),
-        session_id: SESSION.to_owned(),
-        session_thread_id: THREAD.to_owned(),
-        binding_id: binding(SESSION),
-        binding_generation: BINDING_GENERATION,
-        runtime_binding_token: BINDING_TOKEN.to_owned(),
-        model: Some(gateway::ModelRef {
-            provider_id: "anthropic".to_owned(),
-            model_id: "claude-opus-5-5".to_owned(),
-            variant: String::new(),
-        }),
-        system: vec![
+    model_request_under(
+        id,
+        start_event,
+        vec![
             segment(
                 gateway::SystemSegmentKind::Base,
                 gateway::SystemCacheHint::Stable,
@@ -372,6 +380,32 @@ fn model_request(
                 COMPUTERS_TEXT,
             ),
         ],
+        context,
+    )
+}
+
+fn model_request_under(
+    id: &str,
+    start_event: &str,
+    system: Vec<gateway::SystemSegment>,
+    context: Vec<gateway::ProviderContextEntry>,
+) -> gateway::ProviderRequest {
+    gateway::ProviderRequest {
+        request_id: id.to_owned(),
+        model_request_id: id.to_owned(),
+        request_kind: gateway::ProviderRequestKind::AgentProviderRequest.into(),
+        workspace_id: WORKSPACE.to_owned(),
+        session_id: SESSION.to_owned(),
+        session_thread_id: THREAD.to_owned(),
+        binding_id: binding(SESSION),
+        binding_generation: BINDING_GENERATION,
+        runtime_binding_token: BINDING_TOKEN.to_owned(),
+        model: Some(gateway::ModelRef {
+            provider_id: "anthropic".to_owned(),
+            model_id: "claude-opus-5-5".to_owned(),
+            variant: String::new(),
+        }),
+        system,
         context,
         tools: vec![],
         attachments: vec![],
@@ -537,8 +571,8 @@ fn a_delivered_input_runs_one_turn_to_idle_with_its_reply_stored_as_it_arrives_a
                 accepted(),
                 vec![
                     run_start("rin_1"),
-                    commit("rin_1"),
                     the_prompt(),
+                    commit("rin_1"),
                     request_start(request, 1),
                     json!("token"),
                     asked(request, 0),
@@ -670,8 +704,8 @@ fn a_model_request_that_fails_retryably_is_asked_again_after_its_backoff_until_t
                 accepted(),
                 vec![
                     run_start("rin_1"),
-                    commit("rin_1"),
                     the_prompt(),
+                    commit("rin_1"),
                     request_start("mreq_1_1_0", 1),
                     json!("token"),
                     asked("mreq_1_1_0", 0),
@@ -830,8 +864,8 @@ fn a_request_above_the_gateways_bound_reaches_no_gateway_and_ends_its_turn_after
                 accepted(),
                 vec![
                     run_start("rin_1"),
-                    commit("rin_1"),
                     the_prompt(),
+                    commit("rin_1"),
                     request_start("mreq_1_1_0", 1),
                     json!("token"),
                     end(
@@ -947,7 +981,11 @@ async fn turn_at(
 ) -> (Turn, HeldCall, Option<OpenStream>) {
     let harness = start_with_every_call(recorded, registry_settings());
     let mut turn = Turn::start(harness, StoredThread::default());
-    turn.deliver_loaded("rin_1", thread_load(THREAD, "main"))
+    let mut load = thread_load(THREAD, "main");
+    if point == Point::Notice {
+        load.inputs.push(report_row("drive_sync:dsr_1"));
+    }
+    turn.deliver_loaded("rin_1", load)
         .await
         .expect("the delivery is answered");
     let (held, stream) = turn.until_the_write_at(point).await;
@@ -979,6 +1017,7 @@ fn a_write_answered_as_of_a_stale_binding_ends_the_turn_with_no_further_call_and
                     Point::RunStart
                     | Point::InputCommit
                     | Point::PromptStore
+                    | Point::Notice
                     | Point::RequestStart => None,
                     Point::Block | Point::RequestEnd | Point::Idle => Some(true),
                 };
@@ -1016,8 +1055,9 @@ fn a_write_whose_outcome_stays_unknown_drops_the_thread_and_loads_it_again_from_
             seen,
             vec![
                 (Point::RunStart, thrice("WriteEvent"), vec![]),
-                (Point::InputCommit, thrice("CommitInputs"), vec![]),
                 (Point::PromptStore, vec!["StoreThreadPrompt"], vec![]),
+                (Point::Notice, thrice("AppendRuntimeNotification"), vec![]),
+                (Point::InputCommit, thrice("CommitInputs"), vec![]),
                 (Point::RequestStart, thrice("WriteEvent"), vec![]),
                 (Point::Block, thrice("WriteEvent"), vec![]),
                 (Point::RequestEnd, thrice("WriteRequestEnd"), vec![]),
@@ -1061,6 +1101,8 @@ fn a_write_that_agent_controller_refuses_ends_the_thread_with_one_termination_th
         };
         let expected = vec![
             (Point::RunStart, sequence(THREAD)),
+            (Point::PromptStore, sequence("evt_1")),
+            (Point::Notice, sequence("evt_1")),
             (
                 Point::InputCommit,
                 termination(
@@ -1069,7 +1111,6 @@ fn a_write_that_agent_controller_refuses_ends_the_thread_with_one_termination_th
                     "runtime_input_commit_exhausted",
                 ),
             ),
-            (Point::PromptStore, sequence("evt_1")),
             (Point::RequestStart, sequence("evt_1")),
             (Point::Block, sequence("mreq_1_1_0")),
             (Point::RequestEnd, sequence("mreq_1_1_0")),
@@ -1109,5 +1150,745 @@ fn a_termination_that_cannot_be_stored_leaves_the_thread_out_of_memory_without_a
             turn.harness.root.close().await;
         }
         assert_eq!(seen, vec![(vec![], "LoadContext"), (vec![], "LoadContext")]);
+    });
+}
+
+const REPORT: &str = r#"{"committed":2,"deleted":0,"rejected":[],"not_synced":[]}"#;
+const REPORT_TEXT: &str = "Drive sync of earlier writes on computer comp_laptop: saved 2 written and 0 deleted files to the drives";
+
+const TEAM_LINE: &str = "$TETRAL_DRIVES/drive_team (read-only). Memory folder: $TETRAL_DRIVES/drive_team/notes/. Skills folder: $TETRAL_DRIVES/drive_team/playbooks/.\n  Memory instructions: Keep notes short.";
+const SCRATCH_LINE: &str = "$TETRAL_DRIVES/drive_scratch (read-write). Memory folder: $TETRAL_DRIVES/drive_scratch/memory/. Skills folder: $TETRAL_DRIVES/drive_scratch/skills/.";
+const DRIVES_CLOSING: &str = "When a Skill may help, look in these Skills folders for one that fits, and use it if it does.\n$TETRAL_DRIVES is set in your commands' environment; edit and view_image take the absolute path, which a command such as echo \"$TETRAL_DRIVES\" prints.";
+const CLOUD_AND_MAC_TEXT: &str = "Computers of this session:\n- comp_laptop: cloud computer, working directory /workspace\n- comp_mac: user computer, working directory /Users/me/proj, networking blocked; drive_team: datasets/, tmp/ are not on this computer";
+
+fn notice_row(input: &str, kind: &str, content: &str) -> agent_controller::LoadedInput {
+    agent_controller::LoadedInput {
+        runtime_input_id: input.to_owned(),
+        input_kind: kind.to_owned(),
+        status: "accepted".to_owned(),
+        content_bytes: content.len() as i64,
+        content_json: Some(content.to_owned()),
+        ..Default::default()
+    }
+}
+
+fn report_row(input: &str) -> agent_controller::LoadedInput {
+    notice_row(input, "drive_sync", REPORT)
+}
+
+fn team() -> Value {
+    json!({"drive_id": "drive_team", "access": "read_only"})
+}
+
+fn scratch() -> Value {
+    json!({"drive_id": "drive_scratch", "access": "read_write"})
+}
+
+fn session_config(generation: i64, system: &str, drives: Value) -> String {
+    json!({
+        "generation": generation,
+        "model": MODEL,
+        "system": system,
+        "drives": drives,
+        "tools": [],
+        "mcpServers": [],
+        "agents": [],
+        "inlineAgents": false,
+    })
+    .to_string()
+}
+
+fn cloud(computer: &str) -> Value {
+    json!({
+        "computerId": computer,
+        "kind": "cloud",
+        "workingDirectory": "/workspace",
+        "driveExclude": [],
+    })
+}
+
+fn mac() -> Value {
+    json!({
+        "computerId": "comp_mac",
+        "kind": "user",
+        "workingDirectory": "/Users/me/proj",
+        "networking": {"type": "blocked"},
+        "driveExclude": [
+            {"driveId": "drive_team", "paths": ["datasets/", "tmp/"]},
+            {"driveId": "drive_elsewhere", "paths": ["cache/"]},
+        ],
+    })
+}
+
+fn session_load(config: &str, machines: Value) -> agent_controller::LoadContextResponse {
+    agent_controller::LoadContextResponse {
+        thread: Some(agent_controller::LoadedThread {
+            session_thread_id: THREAD.to_owned(),
+            role: "main".to_owned(),
+            status: "idle".to_owned(),
+            ..Default::default()
+        }),
+        ..loaded(config, &machines.to_string(), budgets(3, 2))
+    }
+}
+
+fn with_both_drives(stored: StoredThread) -> StoredThread {
+    stored
+        .with_drive(
+            "drive_team",
+            "playbooks/",
+            "notes/",
+            Some("Keep notes short."),
+        )
+        .with_drive("drive_scratch", "skills/", "memory/", None)
+}
+
+fn announced(generation: i64, drives: Value, computers: &[&str]) -> Value {
+    json!({"generation": generation, "drives": drives, "computers": computers})
+}
+
+fn notice(key: &str, text: &str, announced: Value, expects: i64) -> Value {
+    json!({"notice": {"key": key, "text": text, "announced": announced, "expects": expects}})
+}
+
+fn base_and_agent() -> Vec<gateway::SystemSegment> {
+    vec![
+        segment(
+            gateway::SystemSegmentKind::Base,
+            gateway::SystemCacheHint::Stable,
+            PLATFORM_TEXT,
+        ),
+        segment(
+            gateway::SystemSegmentKind::Agent,
+            gateway::SystemCacheHint::Session,
+            "Operate.",
+        ),
+    ]
+}
+
+fn computers_segment(text: &str) -> gateway::SystemSegment {
+    segment(
+        gateway::SystemSegmentKind::Computers,
+        gateway::SystemCacheHint::Session,
+        text,
+    )
+}
+
+fn assistant(text: &str) -> gateway::ProviderContextEntry {
+    gateway::ProviderContextEntry {
+        role: gateway::ProviderContextRole::Assistant.into(),
+        content: vec![text_item(text)],
+    }
+}
+
+async fn first_turn(
+    turn: &mut Turn,
+    load: agent_controller::LoadContextResponse,
+) -> gateway::ProviderRequest {
+    turn.deliver_loaded("rin_1", load)
+        .await
+        .expect("the delivery is answered");
+    let model = turn.until_the_model_is_asked().await;
+    let asked = model.request();
+    let mut stream = model.open();
+    stream.send(text("evt_text", "hi"));
+    stream.send(finish(11, 7));
+    turn.through("FinishIdle").await;
+    asked
+}
+
+async fn next_turn(turn: &mut Turn, input: &str) -> gateway::ProviderRequest {
+    turn.deliver(input)
+        .answer()
+        .await
+        .expect("the delivery is answered");
+    let model = turn.until_the_model_is_asked().await;
+    let asked = model.request();
+    let mut stream = model.open();
+    stream.send(text(&format!("evt_text_{input}"), "ok"));
+    stream.send(finish(11, 7));
+    turn.through("FinishIdle").await;
+    asked
+}
+
+async fn install(turn: &Turn, generation: i64, config: &str) {
+    let answer = turn
+        .harness
+        .apply(apply_request(
+            SESSION,
+            BINDING_GENERATION,
+            generation,
+            config,
+        ))
+        .answer()
+        .await;
+    assert_eq!(answer, applied());
+}
+
+async fn tell_computer(turn: &Turn, input: &str, payload: &str) {
+    turn.harness
+        .accept_non_starting(non_starting_request(
+            SESSION,
+            THREAD,
+            input,
+            "machine_message",
+            payload,
+        ))
+        .answer()
+        .await
+        .expect("the machine message is answered");
+}
+
+#[test]
+fn the_first_turn_stores_a_prompt_of_the_agent_the_drives_with_their_settings_and_the_computers_and_a_newer_generation_leaves_its_bytes_as_they_are()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, registry_settings());
+        let stored = with_both_drives(StoredThread::default().holding("rin_1", "hello"));
+        let mut turn = Turn::start(harness, stored);
+        let drives = json!([team(), scratch()]);
+        let load = session_load(
+            &session_config(1, "Operate.", drives.clone()),
+            json!([cloud("comp_laptop"), mac()]),
+        );
+        let first_asked = first_turn(&mut turn, load).await;
+        let first_sent = turn.taken();
+        install(
+            &turn,
+            2,
+            &session_config(2, "Operate otherwise.", drives.clone()),
+        )
+        .await;
+        let second_asked = next_turn(&mut turn, "rin_2").await;
+        let second_sent = turn.taken();
+
+        let drives_text =
+            format!("Drives of this session:\n- {TEAM_LINE}\n- {SCRATCH_LINE}\n{DRIVES_CLOSING}");
+        let mut system = base_and_agent();
+        system.push(segment(
+            gateway::SystemSegmentKind::Drives,
+            gateway::SystemCacheHint::Session,
+            &drives_text,
+        ));
+        system.push(computers_segment(CLOUD_AND_MAC_TEXT));
+        assert_eq!(
+            (&first_sent[..4], first_asked),
+            (
+                &[
+                    run_start("rin_1"),
+                    json!({"drives": ["drive_team", "drive_scratch"]}),
+                    json!({"prompt": {
+                        "segments": [
+                            {"kind": "base", "cache": "stable", "text": PLATFORM_TEXT},
+                            {"kind": "agent", "cache": "session", "text": "Operate."},
+                            {"kind": "drives", "cache": "session", "text": drives_text},
+                            {"kind": "computers", "cache": "session", "text": CLOUD_AND_MAC_TEXT},
+                        ],
+                        "tools": [],
+                        "announced": announced(1, drives, &["comp_laptop", "comp_mac"]),
+                        "replaces": null,
+                    }}),
+                    commit("rin_1"),
+                ][..],
+                model_request_under("mreq_1_1_0", "evt_2", system.clone(), vec![user("hello")]),
+            )
+        );
+        assert_eq!(
+            (&second_sent[..3], second_asked),
+            (
+                &[
+                    run_start("rin_2"),
+                    commit("rin_2"),
+                    request_start("mreq_5_3_0", 3),
+                ][..],
+                model_request_under(
+                    "mreq_5_3_0",
+                    "evt_6",
+                    system,
+                    vec![user("hello"), assistant("hi"), user("rin_2")]
+                ),
+            )
+        );
+        turn.harness.root.close().await;
+    });
+}
+
+#[test]
+fn drive_settings_that_cannot_be_read_fail_the_model_request_retryably_and_no_model_is_asked_before_the_retry_has_stored_the_prompt()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut seen = Vec::new();
+        for answered_short in [false, true] {
+            let harness = start_with_every_call(&recorded, registry_settings());
+            let mut turn = Turn::start(harness, with_both_drives(StoredThread::default()));
+            let load = session_load(
+                &session_config(1, "Operate.", json!([scratch()])),
+                json!([cloud("comp_laptop")]),
+            );
+            turn.deliver_loaded("rin_1", load)
+                .await
+                .expect("the delivery is answered");
+            let read = turn.until("ReadDriveSettings").await;
+            let _ = if answered_short {
+                read.answer(&agent_controller::ReadDriveSettingsResponse {
+                    outcome: Some(
+                        agent_controller::read_drive_settings_response::Outcome::Read(
+                            agent_controller::DriveSettingsRead { drives: vec![] },
+                        ),
+                    ),
+                })
+            } else {
+                read.fail(GrpcCode::Unavailable)
+            };
+            let asked_model = turn.until_the_model_is_asked().await.request();
+            seen.push((turn.taken(), asked_model));
+            turn.harness.root.close().await;
+        }
+
+        let drives_text = format!("Drives of this session:\n- {SCRATCH_LINE}\n{DRIVES_CLOSING}");
+        let mut system = base_and_agent();
+        system.push(segment(
+            gateway::SystemSegmentKind::Drives,
+            gateway::SystemCacheHint::Session,
+            &drives_text,
+        ));
+        system.push(computers_segment(COMPUTERS_TEXT));
+        let expected = (
+            vec![
+                run_start("rin_1"),
+                json!({"drives": ["drive_scratch"]}),
+                request_start("mreq_1_0_0", 0),
+                end(
+                    "mreq_1_0_0",
+                    json!({"error": "runtime_persistence_error", "retry": [1, 1_000]}),
+                ),
+                json!({"drives": ["drive_scratch"]}),
+                json!({"prompt": {
+                    "segments": [
+                        {"kind": "base", "cache": "stable", "text": PLATFORM_TEXT},
+                        {"kind": "agent", "cache": "session", "text": "Operate."},
+                        {"kind": "drives", "cache": "session", "text": drives_text},
+                        {"kind": "computers", "cache": "session", "text": COMPUTERS_TEXT},
+                    ],
+                    "tools": [],
+                    "announced": announced(1, json!([scratch()]), &["comp_laptop"]),
+                    "replaces": null,
+                }}),
+                commit("rin_1"),
+                request_start("mreq_1_1_1", 1),
+                json!("token"),
+                asked("mreq_1_1_1", 1_000),
+            ],
+            model_request_under("mreq_1_1_1", "evt_4", system, vec![user("rin_1")]),
+        );
+        assert_eq!(seen, vec![expected.clone(), expected]);
+    });
+}
+
+#[test]
+fn a_change_of_drives_is_told_once_before_the_next_model_request_under_the_unchanged_prompt() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, registry_settings());
+        let stored = with_both_drives(StoredThread::default().holding("rin_1", "hello"));
+        let mut turn = Turn::start(harness, stored);
+        let machines = json!([cloud("comp_laptop"), mac()]);
+        let load = session_load(&session_config(1, "Operate.", json!([])), machines);
+        first_turn(&mut turn, load).await;
+        turn.taken();
+
+        let both = json!([team(), scratch()]);
+        install(&turn, 2, &session_config(2, "Operate.", both.clone())).await;
+        let after_adding = next_turn(&mut turn, "rin_2").await;
+        let told_adding = turn.taken();
+        let third = next_turn(&mut turn, "rin_3").await;
+        let told_nothing = turn.taken();
+        let changed = json!([{"drive_id": "drive_team", "access": "read_write"}]);
+        install(&turn, 3, &session_config(3, "Operate.", changed.clone())).await;
+        next_turn(&mut turn, "rin_4").await;
+        let told_changing = turn.taken();
+
+        let added = format!(
+            "Your drives changed. Added: {TEAM_LINE} On comp_mac: datasets/, tmp/ are not on this computer. Added: {SCRATCH_LINE}"
+        );
+        let computers = ["comp_laptop", "comp_mac"];
+        let mut system = base_and_agent();
+        system.push(computers_segment(
+            "Computers of this session:\n- comp_laptop: cloud computer, working directory /workspace\n- comp_mac: user computer, working directory /Users/me/proj, networking blocked",
+        ));
+        let before = vec![user("hello"), assistant("hi")];
+        assert_eq!(
+            (
+                &told_adding[..4],
+                after_adding,
+                third.system,
+                &told_nothing[..2]
+            ),
+            (
+                &[
+                    run_start("rin_2"),
+                    json!({"drives": ["drive_team", "drive_scratch"]}),
+                    notice("notice:2:drives", &added, announced(2, both, &computers), 1),
+                    commit("rin_2"),
+                ][..],
+                model_request_under(
+                    "mreq_5_4_0",
+                    "evt_6",
+                    system.clone(),
+                    [before, vec![user(&added), user("rin_2")]].concat()
+                ),
+                system,
+                &[run_start("rin_3"), commit("rin_3")][..],
+            )
+        );
+        assert_eq!(
+            &told_changing[..3],
+            &[
+                run_start("rin_4"),
+                notice(
+                    "notice:3:drives",
+                    "Your drives changed. Access changed: $TETRAL_DRIVES/drive_team is now read-write. Removed: $TETRAL_DRIVES/drive_scratch.",
+                    announced(3, changed, &computers),
+                    2
+                ),
+                commit("rin_4"),
+            ][..]
+        );
+        turn.harness.root.close().await;
+    });
+}
+
+fn stored_prompt(version: i64, announced: Value) -> agent_controller::LoadedThreadPrompt {
+    agent_controller::LoadedThreadPrompt {
+        prompt_version: version,
+        system_segments_json: the_prompt()["prompt"]["segments"].to_string(),
+        tool_definitions_json: "[]".to_owned(),
+        announced_state_json: announced.to_string(),
+    }
+}
+
+#[test]
+fn a_thread_loaded_after_changes_it_was_not_told_tells_them_in_one_notice_of_each_kind_before_its_own_machine_message_and_its_input()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, registry_settings());
+        let stored = with_both_drives(StoredThread::default().holding("rin_1", "hello"))
+            .with_prompt_version(3);
+        let mut turn = Turn::start(harness, stored);
+        let mut load = session_load(
+            &session_config(4, "Operate otherwise.", json!([scratch()])),
+            json!([cloud("comp_laptop"), cloud("comp_new"), cloud("comp_newer")]),
+        );
+        load.thread_prompt = Some(stored_prompt(
+            3,
+            announced(1, json!([]), &["comp_old", "comp_laptop", "comp_older"]),
+        ));
+        load.inputs.push(notice_row(
+            "mm_1",
+            "machine_message",
+            &json!({"change": "added", "row": cloud("comp_new")}).to_string(),
+        ));
+        turn.deliver_loaded("rin_1", load)
+            .await
+            .expect("the delivery is answered");
+        let asked_model = turn.until_the_model_is_asked().await.request();
+
+        let removed = "Computer removed: comp_old. It is no longer available; do not use it. Computer removed: comp_older. It is no longer available; do not use it.";
+        let added = "Computer added: comp_new: cloud computer, working directory /workspace Computer added: comp_newer: cloud computer, working directory /workspace";
+        let drives = format!("Your drives changed. Added: {SCRATCH_LINE}");
+        let all = ["comp_laptop", "comp_new", "comp_newer"];
+        assert_eq!(
+            (turn.taken(), asked_model),
+            (
+                vec![
+                    run_start("rin_1"),
+                    notice(
+                        "notice:catchup:3:computers_removed",
+                        removed,
+                        announced(4, json!([]), &["comp_laptop"]),
+                        3
+                    ),
+                    notice(
+                        "notice:catchup:3:computers_added",
+                        added,
+                        announced(4, json!([]), &all),
+                        4
+                    ),
+                    json!({"drives": ["drive_scratch"]}),
+                    notice(
+                        "notice:catchup:3:drives",
+                        &drives,
+                        announced(4, json!([scratch()]), &all),
+                        5
+                    ),
+                    notice("input:mm_1", "", announced(4, json!([scratch()]), &all), 6),
+                    commit("rin_1"),
+                    request_start("mreq_1_4_0", 4),
+                    json!("token"),
+                    asked("mreq_1_4_0", 0),
+                ],
+                model_request(
+                    "mreq_1_4_0",
+                    "evt_2",
+                    vec![user(removed), user(added), user(&drives), user("hello")]
+                ),
+            )
+        );
+        turn.harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_notice_that_meets_a_newer_stored_prompt_drops_the_thread_which_is_loaded_again_and_tells_only_what_the_stored_state_lacks()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut seen = Vec::new();
+        for duplicate in [false, true] {
+            let harness = start_with_every_call(&recorded, registry_settings());
+            let stored = with_both_drives(StoredThread::default().holding("rin_1", "hello"));
+            let mut turn = Turn::start(harness, stored);
+            let load = session_load(
+                &session_config(1, "Operate.", json!([])),
+                json!([cloud("comp_laptop")]),
+            );
+            first_turn(&mut turn, load).await;
+            turn.taken();
+            let one = json!([scratch()]);
+            install(&turn, 2, &session_config(2, "Operate.", one.clone())).await;
+            let delivery = turn.deliver("rin_2");
+            let append = turn.until_the_write_of("notice").await;
+            let _ = if duplicate {
+                append.answer(&agent_controller::AppendRuntimeNotificationResponse {
+                    outcome: Some(
+                        agent_controller::append_runtime_notification_response::Outcome::Duplicate(
+                            agent_controller::AppendRuntimeNotificationDuplicate {
+                                message_sequence: 3,
+                            },
+                        ),
+                    ),
+                })
+            } else {
+                append.answer(&agent_controller::AppendRuntimeNotificationResponse {
+                    outcome: Some(
+                        agent_controller::append_runtime_notification_response::Outcome::Conflict(
+                            agent_controller::AppendRuntimeNotificationConflict {},
+                        ),
+                    ),
+                })
+            };
+            let reload = turn.until("LoadContext").await;
+            let told = format!("Your drives changed. Added: {SCRATCH_LINE}");
+            let mut again = session_load(
+                &session_config(2, "Operate.", one.clone()),
+                json!([cloud("comp_laptop")]),
+            );
+            again.thread = Some(agent_controller::LoadedThread {
+                session_thread_id: THREAD.to_owned(),
+                role: "main".to_owned(),
+                status: "running".to_owned(),
+                run_id: Some("evt_5".to_owned()),
+                ..Default::default()
+            });
+            again.thread_prompt = Some(stored_prompt(
+                2,
+                announced(2, one.clone(), &["comp_laptop"]),
+            ));
+            let entry = |sequence: i64, kind: &str, text: &str, key: Option<&str>| {
+                let part = json!({"type": "text", "text": text}).to_string();
+                agent_controller::LoadedEntry {
+                    sequence,
+                    kind: kind.to_owned(),
+                    notice_key: key.map(str::to_owned),
+                    content_bytes: part.len() as i64,
+                    parts_json: vec![part],
+                    ..Default::default()
+                }
+            };
+            again.entries = vec![
+                entry(1, "user", "hello", None),
+                entry(2, "assistant", "hi", None),
+                entry(3, "runtime_notification", &told, Some("notice:2:drives")),
+            ];
+            again.inputs = vec![agent_controller::LoadedInput {
+                run_id: Some("evt_5".to_owned()),
+                accept_order: 2,
+                ..notice_row(
+                    "rin_2",
+                    "messages",
+                    &json!([{"content": [{"type": "text", "text": "rin_2"}]}]).to_string(),
+                )
+            }];
+            reload.answer(&again);
+            turn.stored = StoredThread::after(3);
+            let asked_model = turn.until_the_model_is_asked().await.request();
+            drop(delivery);
+            let sent = turn.taken();
+            seen.push((
+                sent.iter()
+                    .filter(|call| call.get("notice").is_some() || call.get("prompt").is_some())
+                    .count(),
+                sent.iter().filter(|call| **call == json!("load")).count(),
+                asked_model.context,
+            ));
+            turn.harness.root.close().await;
+        }
+        let told = format!("Your drives changed. Added: {SCRATCH_LINE}");
+        let context = vec![user("hello"), assistant("hi"), user(&told), user("rin_2")];
+        assert_eq!(seen, vec![(1, 1, context.clone()), (1, 1, context)]);
+    });
+}
+
+#[test]
+fn a_drive_sync_report_alone_starts_no_run_and_stands_once_before_the_next_input_with_the_text_that_agent_controller_stored()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, registry_settings());
+        let stored = StoredThread::default()
+            .holding("rin_1", "hello")
+            .holding("drive_sync:dsr_1", REPORT_TEXT);
+        let mut turn = Turn::start(harness, stored);
+        first_turn(&mut turn, thread_load(THREAD, "main")).await;
+        turn.taken();
+
+        turn.harness
+            .accept_non_starting(non_starting_request(
+                SESSION,
+                THREAD,
+                "drive_sync:dsr_1",
+                "drive_sync",
+                REPORT,
+            ))
+            .answer()
+            .await
+            .expect("the report is answered");
+        let alone = turn.settled_calls().await;
+        let held_alone = thread_state(&turn.harness, SESSION, THREAD)
+            .await
+            .map(|held| held.notices.len());
+        let second = next_turn(&mut turn, "rin_2").await;
+        let told = turn.taken();
+        let third = next_turn(&mut turn, "rin_3").await;
+        let told_again = turn.taken();
+        let held_after = thread_state(&turn.harness, SESSION, THREAD)
+            .await
+            .map(|held| held.notices.len());
+
+        let computers = ["comp_laptop"];
+        let through_second = vec![
+            user("hello"),
+            assistant("hi"),
+            user(REPORT_TEXT),
+            user("rin_2"),
+        ];
+        assert_eq!(
+            (alone, held_alone, &told[..3], second.context, held_after),
+            (
+                vec![],
+                Some(1),
+                &[
+                    run_start("rin_2"),
+                    notice(
+                        "input:drive_sync:dsr_1",
+                        "",
+                        announced(1, json!([]), &computers),
+                        1
+                    ),
+                    commit("rin_2"),
+                ][..],
+                through_second.clone(),
+                Some(0),
+            )
+        );
+        assert_eq!(
+            (&told_again[..2], third.context),
+            (
+                &[run_start("rin_3"), commit("rin_3")][..],
+                [through_second, vec![assistant("ok"), user("rin_3")]].concat(),
+            )
+        );
+        turn.harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_computer_that_is_added_replaced_or_removed_is_told_in_its_own_words_and_one_the_thread_already_knows_commits_its_row_without_a_text()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, registry_settings());
+        let stored = StoredThread::default().holding("rin_1", "hello");
+        let mut turn = Turn::start(harness, stored);
+        first_turn(&mut turn, thread_load(THREAD, "main")).await;
+        turn.taken();
+
+        tell_computer(&turn, "mm_add", &machine_message("added", "comp_mac")).await;
+        tell_computer(
+            &turn,
+            "mm_swap",
+            &machine_message("replaced", "comp_laptop"),
+        )
+        .await;
+        tell_computer(&turn, "mm_gone", &machine_message("removed", "comp_laptop")).await;
+        tell_computer(&turn, "mm_again", &machine_message("added", "comp_mac")).await;
+        tell_computer(
+            &turn,
+            "mm_never",
+            &machine_message("removed", "comp_unknown"),
+        )
+        .await;
+        let alone = turn.settled_calls().await;
+        let second = next_turn(&mut turn, "rin_2").await;
+        let told = turn.taken();
+
+        let added = "Computer added: comp_mac: user computer, working directory /home/dev, networking blocked";
+        let replaced = "Computer comp_laptop was replaced by a new machine. Its local files and running commands are gone; its drives are intact.";
+        let removed = "Computer removed: comp_laptop. It is no longer available; do not use it.";
+        let state = |computers: &[&str]| announced(1, json!([]), computers);
+        assert_eq!(
+            (alone, &told[..7], second.context),
+            (
+                vec![],
+                &[
+                    run_start("rin_2"),
+                    notice(
+                        "input:mm_add",
+                        added,
+                        state(&["comp_laptop", "comp_mac"]),
+                        1
+                    ),
+                    notice(
+                        "input:mm_swap",
+                        replaced,
+                        state(&["comp_laptop", "comp_mac"]),
+                        2
+                    ),
+                    notice("input:mm_gone", removed, state(&["comp_mac"]), 3),
+                    notice("input:mm_again", "", state(&["comp_mac"]), 4),
+                    notice("input:mm_never", "", state(&["comp_mac"]), 5),
+                    commit("rin_2"),
+                ][..],
+                vec![
+                    user("hello"),
+                    assistant("hi"),
+                    user(added),
+                    user(replaced),
+                    user(removed),
+                    user("rin_2"),
+                ],
+            )
+        );
+        turn.harness.root.close().await;
     });
 }

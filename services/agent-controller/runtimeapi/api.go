@@ -50,6 +50,7 @@ type Store interface {
 	CommitRuntimeTermination(context.Context, *agentcontrollerv1.CommitRuntimeTerminationRequest) (*agentcontrollerv1.CommitRuntimeTerminationResponse, error)
 	StoreThreadPrompt(context.Context, *agentcontrollerv1.StoreThreadPromptRequest) (*agentcontrollerv1.StoreThreadPromptResponse, error)
 	AppendRuntimeNotification(context.Context, *agentcontrollerv1.AppendRuntimeNotificationRequest) (*agentcontrollerv1.AppendRuntimeNotificationResponse, error)
+	ReadDriveSettings(context.Context, *agentcontrollerv1.ReadDriveSettingsRequest) (*agentcontrollerv1.ReadDriveSettingsResponse, error)
 	CheckRuntimeBindings(context.Context, *agentcontrollerv1.CheckRuntimeBindingsRequest) (*agentcontrollerv1.CheckRuntimeBindingsResponse, error)
 }
 
@@ -194,6 +195,18 @@ func (s Server) AppendRuntimeNotification(ctx context.Context, request *agentcon
 	response, err := store.AppendRuntimeNotification(ctx, request)
 	if runtimecontrol.IsScopeSupersededError(err) {
 		return &agentcontrollerv1.AppendRuntimeNotificationResponse{Outcome: &agentcontrollerv1.AppendRuntimeNotificationResponse_Stale{Stale: &agentcontrollerv1.AppendRuntimeNotificationStale{}}}, nil
+	}
+	return response, err
+}
+
+func (s Server) ReadDriveSettings(ctx context.Context, request *agentcontrollerv1.ReadDriveSettingsRequest) (*agentcontrollerv1.ReadDriveSettingsResponse, error) {
+	store, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	response, err := store.ReadDriveSettings(ctx, request)
+	if runtimecontrol.IsScopeSupersededError(err) {
+		return &agentcontrollerv1.ReadDriveSettingsResponse{Outcome: &agentcontrollerv1.ReadDriveSettingsResponse_Stale{Stale: &agentcontrollerv1.DriveSettingsStale{}}}, nil
 	}
 	return response, err
 }

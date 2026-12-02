@@ -5,15 +5,19 @@ use prost::Message;
 use ring::digest::{SHA256, digest};
 use serde::Serialize;
 use serde_json::Value;
+use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ids::{ContextSequence, PromptVersion, RescheduleBudget, RuntimeInputId};
+use tetral_runtime_core::ids::{
+    ContextSequence, DriveId, PromptVersion, RescheduleBudget, RuntimeInputId,
+};
 use tetral_runtime_core::ports::ContextPort;
 use tetral_runtime_core::ports::context_port::{
-    InputCommit, InterruptCommit, InterruptIdentity, InterruptReceipt, LoadCause, NoticeAppend,
-    NoticeCommit, PromptStore, PromptWrite, RecoverySource, SessionFacts, SessionLoad, ThreadLoad,
+    DriveSettingsRead, InputCommit, InterruptCommit, InterruptIdentity, InterruptReceipt,
+    LoadCause, NoticeAppend, NoticeCommit, PromptStore, PromptWrite, RecoverySource, SessionFacts,
+    SessionLoad, ThreadLoad,
 };
-use tetral_runtime_core::prompt::{CacheHint, FrozenPrompt, SegmentKind};
+use tetral_runtime_core::prompt::{Announced, CacheHint, DriveSettings, FrozenPrompt, SegmentKind};
 use tetral_runtime_core::retry_policies::input_commit_retry_policy;
 use tetral_runtime_core::scope::ThreadScope;
 use tetral_runtime_core::thread::snapshot::ThreadSnapshot;
@@ -21,17 +25,18 @@ use tetral_runtime_kernel::{StopSignal, race, retry};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::{
     append_runtime_notification_response, commit_inputs_committed, commit_inputs_response,
-    read_input_content_response, store_thread_prompt_response,
+    read_drive_settings_response, read_input_content_response, store_thread_prompt_response,
 };
 
 use crate::agent_controller_adapter::{AgentControllerAdapter, FirstThreadLoad};
 use crate::agent_controller_calls::AgentControllerCalls;
 use crate::agent_controller_methods::{
-    AppendRuntimeNotification, CommitInputs, LoadContext, ReadInputContent, StoreThreadPrompt,
+    AppendRuntimeNotification, CommitInputs, LoadContext, ReadDriveSettings, ReadInputContent,
+    StoreThreadPrompt,
 };
 use crate::load_assembly::LoadAssembly;
 use crate::scope_wire::wire_scope;
-use crate::thread_load::{context_entry, thread_snapshot};
+use crate::thread_load::{announced_json, context_entry, thread_snapshot};
 use crate::tool_results::are_well_formed;
 
 const MALFORMED: RuntimeFailure = RuntimeFailure::MalformedAgentControllerAnswer;
@@ -374,7 +379,7 @@ impl<B: AgentControllerCalls> ContextPort for AgentControllerAdapter<B> {
         &self,
         scope: &ThreadScope,
         prompt: &FrozenPrompt,
-        announced: &Arc<str>,
+        announced: &Announced,
         write: PromptWrite,
     ) -> Result<PromptStore, RuntimeFailure> {
         let (system_segments_json, tool_definitions_json) = prompt_json(prompt);
@@ -382,7 +387,7 @@ impl<B: AgentControllerCalls> ContextPort for AgentControllerAdapter<B> {
             scope: Some(wire_scope(scope)),
             system_segments_json,
             tool_definitions_json,
-            announced_state_json: announced.to_string(),
+            announced_state_json: announced_json(announced),
             expected_prompt_version: match write {
                 PromptWrite::First => None,
                 PromptWrite::Replacing(version) => Some(version.0),
@@ -404,41 +409,91 @@ impl<B: AgentControllerCalls> ContextPort for AgentControllerAdapter<B> {
 
     async fn append_notice(
         &self,
+        signal: &StopSignal,
         scope: &ThreadScope,
         notice: NoticeAppend,
     ) -> Result<NoticeCommit, RuntimeFailure> {
         let request = agent_controller::AppendRuntimeNotificationRequest {
             scope: Some(wire_scope(scope)),
-            notice_key: notice.key.0,
+            notice_key: notice.key.0.clone(),
             text: notice.text.to_string(),
-            announced_state_json: notice.announced.to_string(),
+            announced_state_json: announced_json(&notice.announced),
             expected_prompt_version: notice.expected.0,
         };
-        let appended = self
-            .calls
-            .call::<AppendRuntimeNotification>(request, None)
-            .await?;
-        let sequence = |sequence: i64| match sequence {
-            0 => Ok(None),
-            sequence if is_sequence(sequence) => Ok(Some(ContextSequence(sequence))),
-            _ => Err(MALFORMED),
-        };
+        let policy = input_commit_retry_policy();
+        let appended = retry(signal, &policy, |_| {
+            let call = self
+                .calls
+                .call::<AppendRuntimeNotification>(request.clone(), None);
+            async move {
+                race(signal, call)
+                    .await
+                    .unwrap_or(Err(RuntimeFailure::AgentControllerCall(
+                        GrpcCode::Cancelled,
+                    )))
+            }
+        })
+        .await?;
         match appended.outcome {
             Some(append_runtime_notification_response::Outcome::Committed(committed)) => {
-                Ok(NoticeCommit::Committed {
-                    sequence: sequence(committed.message_sequence)?,
-                    text: committed.text.map(Into::into),
-                })
+                let text: Arc<str> = match committed.text {
+                    Some(text) => text.into(),
+                    None => notice.text,
+                };
+                match (committed.message_sequence, text.is_empty()) {
+                    (0, true) => Ok(NoticeCommit::Committed(None)),
+                    (sequence, false) if is_sequence(sequence) => {
+                        Ok(NoticeCommit::Committed(Some(Arc::new(ContextEntry {
+                            sequence: ContextSequence(sequence),
+                            kind: EntryKind::Notification,
+                            input: None,
+                            notice: Some(notice.key),
+                            request: None,
+                            parts: vec![ContextPart::Text(text)],
+                        }))))
+                    }
+                    _ => Err(MALFORMED),
+                }
             }
-            Some(append_runtime_notification_response::Outcome::Duplicate(duplicate)) => Ok(
-                NoticeCommit::Duplicate(sequence(duplicate.message_sequence)?),
-            ),
+            Some(append_runtime_notification_response::Outcome::Duplicate(duplicate))
+                if duplicate.message_sequence == 0 || is_sequence(duplicate.message_sequence) =>
+            {
+                Ok(NoticeCommit::Duplicate)
+            }
+            Some(append_runtime_notification_response::Outcome::Duplicate(_)) => Err(MALFORMED),
             Some(append_runtime_notification_response::Outcome::Conflict(_)) => {
                 Ok(NoticeCommit::Conflict)
             }
             Some(append_runtime_notification_response::Outcome::Stale(_)) => {
                 Ok(NoticeCommit::Stale)
             }
+            None => Err(MALFORMED),
+        }
+    }
+
+    async fn read_drive_settings(
+        &self,
+        scope: &ThreadScope,
+        drives: &[DriveId],
+    ) -> Result<DriveSettingsRead, RuntimeFailure> {
+        let request = agent_controller::ReadDriveSettingsRequest {
+            scope: Some(wire_scope(scope)),
+            drive_ids: drives.iter().map(|drive| drive.0.clone()).collect(),
+        };
+        let read = self.calls.call::<ReadDriveSettings>(request, None).await?;
+        match read.outcome {
+            Some(read_drive_settings_response::Outcome::Read(read)) => Ok(DriveSettingsRead::Read(
+                read.drives
+                    .into_iter()
+                    .map(|drive| DriveSettings {
+                        drive: DriveId(drive.drive_id),
+                        skills_path: drive.skills_path.into(),
+                        memory_path: drive.memory_path.into(),
+                        memory_instructions: drive.memory_instructions.map(Into::into),
+                    })
+                    .collect(),
+            )),
+            Some(read_drive_settings_response::Outcome::Stale(_)) => Ok(DriveSettingsRead::Stale),
             None => Err(MALFORMED),
         }
     }

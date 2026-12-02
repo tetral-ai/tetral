@@ -42,6 +42,7 @@ service AgentControllerService {
   rpc CommitRuntimeTermination(CommitRuntimeTerminationRequest) returns (CommitRuntimeTerminationResponse);
   rpc StoreThreadPrompt(StoreThreadPromptRequest) returns (StoreThreadPromptResponse);
   rpc AppendRuntimeNotification(AppendRuntimeNotificationRequest) returns (AppendRuntimeNotificationResponse);
+  rpc ReadDriveSettings(ReadDriveSettingsRequest) returns (ReadDriveSettingsResponse);
   rpc CheckRuntimeBindings(CheckRuntimeBindingsRequest) returns (CheckRuntimeBindingsResponse);
 }
 
@@ -1300,6 +1301,28 @@ message AppendRuntimeNotificationDuplicate {
 }
 message AppendRuntimeNotificationConflict {}
 message AppendRuntimeNotificationStale {}
+
+message ReadDriveSettingsRequest {
+  RuntimeScope scope = 1;
+  repeated string drive_ids = 2;
+}
+
+message ReadDriveSettingsResponse {
+  oneof outcome {
+    DriveSettingsRead read = 1;
+    DriveSettingsStale stale = 2;
+  }
+}
+message DriveSettingsRead {
+  repeated DriveSettings drives = 1;
+}
+message DriveSettings {
+  string drive_id = 1;
+  string skills_path = 2;
+  string memory_path = 3;
+  optional string memory_instructions = 4;
+}
+message DriveSettingsStale {}
 
 message CheckRuntimeBindingsRequest {
   string runtime_process_id = 1;

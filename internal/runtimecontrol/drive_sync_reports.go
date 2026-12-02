@@ -3,12 +3,15 @@ package runtimecontrol
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/childcontrol"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/dbnotify"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/protocol"
 	"github.com/tetral-ai/tetral/internal/runtimeinput"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
@@ -116,4 +119,102 @@ func DriveSyncPayloadTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sess
 	payload.DriveSync = json.RawMessage(driveSync)
 	encoded, err := json.Marshal(payload)
 	return string(encoded), err == nil, err
+}
+
+func DriveSyncNoticeTextTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, runtimeInputID string) (string, bool, error) {
+	var computerID, driveSync string
+	err := tx.QueryRow(ctx, `SELECT computer_id,drive_sync_json FROM session_drive_sync_reports
+		WHERE workspace_id=$1 AND session_id=$2 AND runtime_input_id=$3`, workspaceID, sessionID, runtimeInputID).Scan(&computerID, &driveSync)
+	if dbconnect.IsNoRows(err) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	outcome, err := protocol.DecodeDriveSyncOutcome([]byte(driveSync))
+	if err != nil {
+		return "", false, fmt.Errorf("stored drive sync report %s: %w", runtimeInputID, err)
+	}
+	return DriveSyncBlock("Drive sync of earlier writes on computer "+computerID, sessionID, outcome), true, nil
+}
+
+func DriveSyncBlock(opening, sessionID string, outcome protocol.DriveSyncOutcome) string {
+	var block strings.Builder
+	fmt.Fprintf(&block, "%s: saved %d written and %d deleted files to the drives", opening, outcome.Committed, outcome.Deleted)
+	section := func(heading string, lines []string, total protocol.Optional[int64]) {
+		if len(lines) == 0 && !total.Set {
+			return
+		}
+		block.WriteString("\n" + heading)
+		for _, line := range lines {
+			block.WriteString("\n" + line)
+		}
+		if total.Set {
+			fmt.Fprintf(&block, "\n... and %d more", total.Value-int64(len(lines)))
+		}
+	}
+	var unmounted, rejected, notSynced, downloading []string
+	for _, failure := range outcome.Unmounted.Value {
+		unmounted = append(unmounted, failure.DriveID+": "+failure.Error)
+	}
+	for _, rejection := range outcome.Rejected {
+		rejected = append(rejected, rejection.Path+": "+driveRejectionText(sessionID, rejection))
+	}
+	for _, path := range outcome.NotSynced {
+		notSynced = append(notSynced, path.Path+": "+driveNotSyncedText(path.Reason))
+	}
+	for _, download := range outcome.Downloading.Value {
+		downloading = append(downloading, fmt.Sprintf("%s: %d of %d bytes", download.Path, download.DownloadedBytes, download.SizeBytes))
+	}
+	section("Drives that failed to mount; $TETRAL_DRIVES/<drive_id> is missing on the computer until a later command there mounts it:", unmounted, protocol.Optional[int64]{})
+	section("Not saved; each path again holds the drive's version, or no file where the drive has none:", rejected, outcome.RejectedTotal)
+	section("Not synced to the drives:", notSynced, outcome.NotSyncedTotal)
+	section("Still downloading; a command reading these files waits until they arrive:", downloading, outcome.DownloadingTotal)
+	return block.String()
+}
+
+func driveRejectionText(sessionID string, rejection protocol.DriveRejection) string {
+	switch rejection.Reason {
+	case "path_rule":
+		return "breaks a drive path rule: " + rejection.Rule.Value
+	case "limit":
+		return "exceeds a drive limit: " + rejection.Rule.Value
+	}
+	changed := "the drive changed first"
+	if rejection.CurrentVersionID.Set {
+		changed += " and holds version " + rejection.CurrentVersionID.Value + " by " + driveWriterText(sessionID, rejection.CurrentWriter.Value)
+	}
+	if rejection.Change == "delete" {
+		return changed + "; the file was not deleted."
+	}
+	return changed + "; your change is lost. Read the file again and redo it if it still applies."
+}
+
+func driveWriterText(sessionID string, writer protocol.DriveWriter) string {
+	switch writer.Type {
+	case "api_actor":
+		return "API key " + writer.APIKeyID
+	case "user_actor":
+		return "user " + writer.UserID
+	case "service_account_actor":
+		return "service account " + writer.ServiceAccountID
+	}
+	if writer.SessionID == sessionID {
+		return "this session on computer " + writer.ComputerID
+	}
+	return "session " + writer.SessionID + " on computer " + writer.ComputerID
+}
+
+func driveNotSyncedText(reason string) string {
+	switch reason {
+	case "git_repository":
+		return "Git repository; it stays on the computer"
+	case "symlink":
+		return "symbolic link; it stays on the computer"
+	case "special_file":
+		return "special file; it stays on the computer"
+	case "uploading":
+		return "still uploading; it is saved when its upload ends, and a later drive sync report tells you if the drive rejects it"
+	}
+	return "upload failed; the change stays on the computer until it is tried again"
 }

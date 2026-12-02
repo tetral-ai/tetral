@@ -3,9 +3,10 @@ use std::collections::BTreeMap;
 use tetral_runtime_kernel::{Either, Spawner, Task, either};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::{
-    commit_inputs_committed, commit_inputs_response, commit_runtime_termination_response,
-    finish_idle_response, store_thread_prompt_response, write_event_response,
-    write_request_end_committed, write_request_end_response,
+    append_runtime_notification_response, commit_inputs_committed, commit_inputs_response,
+    commit_runtime_termination_response, finish_idle_response, read_drive_settings_response,
+    store_thread_prompt_response, write_event_response, write_request_end_committed,
+    write_request_end_response,
 };
 
 use crate::fake_agent_controller::{FakeAgentController, HeldCall, held_calls};
@@ -19,6 +20,8 @@ pub struct StoredThread {
     sequence: i64,
     reply: Option<i64>,
     texts: BTreeMap<String, String>,
+    prompt_version: i64,
+    drives: BTreeMap<String, agent_controller::DriveSettings>,
 }
 
 impl StoredThread {
@@ -31,6 +34,30 @@ impl StoredThread {
 
     pub fn holding(mut self, input: &str, text: &str) -> Self {
         self.texts.insert(input.to_owned(), text.to_owned());
+        self
+    }
+
+    pub fn with_prompt_version(mut self, version: i64) -> Self {
+        self.prompt_version = version;
+        self
+    }
+
+    pub fn with_drive(
+        mut self,
+        drive: &str,
+        skills_path: &str,
+        memory_path: &str,
+        memory_instructions: Option<&str>,
+    ) -> Self {
+        self.drives.insert(
+            drive.to_owned(),
+            agent_controller::DriveSettings {
+                drive_id: drive.to_owned(),
+                skills_path: skills_path.to_owned(),
+                memory_path: memory_path.to_owned(),
+                memory_instructions: memory_instructions.map(str::to_owned),
+            },
+        );
         self
     }
 
@@ -94,11 +121,51 @@ impl StoredThread {
                     )),
                 })
             }
-            "StoreThreadPrompt" => held.answer(&agent_controller::StoreThreadPromptResponse {
-                outcome: Some(store_thread_prompt_response::Outcome::Stored(
-                    agent_controller::StoreThreadPromptStored { prompt_version: 1 },
-                )),
-            }),
+            "StoreThreadPrompt" => {
+                self.prompt_version += 1;
+                held.answer(&agent_controller::StoreThreadPromptResponse {
+                    outcome: Some(store_thread_prompt_response::Outcome::Stored(
+                        agent_controller::StoreThreadPromptStored {
+                            prompt_version: self.prompt_version,
+                        },
+                    )),
+                })
+            }
+            "ReadDriveSettings" => {
+                let asked = held.request::<agent_controller::ReadDriveSettingsRequest>();
+                let drives = asked
+                    .drive_ids
+                    .iter()
+                    .filter_map(|drive| self.drives.get(drive).cloned())
+                    .collect();
+                held.answer(&agent_controller::ReadDriveSettingsResponse {
+                    outcome: Some(read_drive_settings_response::Outcome::Read(
+                        agent_controller::DriveSettingsRead { drives },
+                    )),
+                })
+            }
+            "AppendRuntimeNotification" => {
+                let asked = held.request::<agent_controller::AppendRuntimeNotificationRequest>();
+                let rendered = asked
+                    .notice_key
+                    .strip_prefix("input:")
+                    .filter(|_| asked.text.is_empty())
+                    .and_then(|input| self.texts.get(input).cloned());
+                let message_sequence = if asked.text.is_empty() && rendered.is_none() {
+                    0
+                } else {
+                    self.place()
+                };
+                self.prompt_version += 1;
+                held.answer(&agent_controller::AppendRuntimeNotificationResponse {
+                    outcome: Some(append_runtime_notification_response::Outcome::Committed(
+                        agent_controller::AppendRuntimeNotificationCommitted {
+                            message_sequence,
+                            text: rendered,
+                        },
+                    )),
+                })
+            }
             "RefreshRuntimeBindingToken" => {
                 held.answer(&agent_controller::RefreshRuntimeBindingTokenResponse {
                     runtime_binding_token: BINDING_TOKEN.to_owned(),
@@ -198,6 +265,13 @@ pub fn answer_stale(held: HeldCall) {
                 agent_controller::StoreThreadPromptStale::default(),
             )),
         }),
+        "AppendRuntimeNotification" => {
+            held.answer(&agent_controller::AppendRuntimeNotificationResponse {
+                outcome: Some(append_runtime_notification_response::Outcome::Stale(
+                    agent_controller::AppendRuntimeNotificationStale::default(),
+                )),
+            })
+        }
         "WriteRequestEnd" => held.answer(&agent_controller::WriteRequestEndResponse {
             outcome: Some(write_request_end_response::Outcome::Stale(
                 agent_controller::WriteRequestEndStale::default(),
@@ -219,10 +293,12 @@ pub fn answer_stale(held: HeldCall) {
     };
 }
 
-const TURN_WRITES: [HeldMethod; 7] = [
+const TURN_WRITES: [HeldMethod; 9] = [
     "WriteEvent",
     "CommitInputs",
     "StoreThreadPrompt",
+    "ReadDriveSettings",
+    "AppendRuntimeNotification",
     "RefreshRuntimeBindingToken",
     "WriteRequestEnd",
     "FinishIdle",

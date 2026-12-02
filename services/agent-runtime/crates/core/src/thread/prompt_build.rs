@@ -1,29 +1,29 @@
-use std::sync::Arc;
-
-use serde::Serialize;
-
+use crate::ids::{ComputerId, DriveId};
 use crate::machine_table::{MachineKind, MachineRow};
-use crate::prompt::{CacheHint, FrozenPrompt, SegmentKind, SystemSegment};
-use crate::session_config::SessionConfig;
+use crate::prompt::{
+    Announced, CacheHint, DriveSettings, FrozenPrompt, SegmentKind, SystemSegment,
+};
+use crate::session_config::{Access, DriveAccess, SessionConfig};
 
 pub(super) const PLATFORM_TEXT: &str = "You are Tetral Agent. You work through your tools on the computers of this session, which are listed below.\n\nFiles you write on a computer outside a drive stay on that computer. A cloud computer's machine can be replaced; its local files and running commands are then gone. Files in a drive are shared by every computer of this session and are kept after it ends. Save work that must last, or that the user should receive, into a drive when this session has one.\n\nMessages from the platform tell you when a computer, a drive or your tools change.";
 
 const COMPUTERS_HEADING: &str = "Computers of this session:";
+const DRIVES_HEADING: &str = "Drives of this session:";
+const DRIVES_CLOSING: &str = "When a Skill may help, look in these Skills folders for one that fits, and use it if it does.\n$TETRAL_DRIVES is set in your commands' environment; edit and view_image take the absolute path, which a command such as echo \"$TETRAL_DRIVES\" prints.";
 
-#[derive(Serialize)]
-struct AnnouncedDrive<'a> {
-    drive_id: &'a str,
-    access: &'a str,
+fn access_words(access: Access) -> &'static str {
+    match access {
+        Access::ReadOnly => "read-only",
+        Access::ReadWrite => "read-write",
+    }
 }
 
-#[derive(Serialize)]
-struct Announced<'a> {
-    generation: i64,
-    drives: Vec<AnnouncedDrive<'a>>,
-    computers: Vec<&'a str>,
+fn absent(paths: &[String]) -> String {
+    let verb = if paths.len() == 1 { "is" } else { "are" };
+    format!("{} {verb} not on this computer", paths.join(", "))
 }
 
-pub(super) fn computer_line(row: &MachineRow, config: &SessionConfig) -> String {
+pub(super) fn computer_line(row: &MachineRow, drives: &[DriveAccess]) -> String {
     let mut line = match row.kind {
         MachineKind::Cloud => format!(
             "{}: cloud computer, working directory {}",
@@ -37,62 +37,75 @@ pub(super) fn computer_line(row: &MachineRow, config: &SessionConfig) -> String 
         ),
     };
     for exclude in &row.drive_exclude {
-        let bound = config
-            .drives
+        let bound = drives
             .iter()
             .any(|drive| drive.drive_id == exclude.drive_id);
-        if !bound || exclude.paths.is_empty() {
-            continue;
+        if bound && !exclude.paths.is_empty() {
+            line.push_str(&format!(
+                "; {}: {}",
+                exclude.drive_id.0,
+                absent(&exclude.paths)
+            ));
         }
-        let verb = if exclude.paths.len() == 1 {
-            "is"
-        } else {
-            "are"
-        };
-        line.push_str(&format!(
-            "; {}: {} {verb} not on this computer",
-            exclude.drive_id.0,
-            exclude.paths.join(", ")
-        ));
     }
     line
 }
 
-fn computer_part(config: &SessionConfig, machine_table: &[MachineRow]) -> String {
+fn drive_line(drive: &DriveAccess, settings: &DriveSettings) -> String {
+    let id = &drive.drive_id.0;
+    let mut line = format!(
+        "$TETRAL_DRIVES/{id} ({}). Memory folder: $TETRAL_DRIVES/{id}/{}. Skills folder: $TETRAL_DRIVES/{id}/{}.",
+        access_words(drive.access),
+        settings.memory_path,
+        settings.skills_path
+    );
+    if let Some(instructions) = settings
+        .memory_instructions
+        .as_deref()
+        .filter(|instructions| !instructions.is_empty())
+    {
+        line.push_str("\n  Memory instructions: ");
+        line.push_str(instructions);
+    }
+    line
+}
+
+fn drive_part(drives: &[DriveAccess], settings: &[DriveSettings]) -> String {
+    let mut part = DRIVES_HEADING.to_owned();
+    for (drive, settings) in drives.iter().zip(settings) {
+        part.push_str("\n- ");
+        part.push_str(&drive_line(drive, settings));
+    }
+    part.push('\n');
+    part.push_str(DRIVES_CLOSING);
+    part
+}
+
+fn computer_part(drives: &[DriveAccess], machine_table: &[MachineRow]) -> String {
     let mut part = COMPUTERS_HEADING.to_owned();
     for row in machine_table {
         part.push_str("\n- ");
-        part.push_str(&computer_line(row, config));
+        part.push_str(&computer_line(row, drives));
     }
     part
 }
 
-pub(super) fn announced_state(config: &SessionConfig, machine_table: &[MachineRow]) -> Arc<str> {
-    let announced = Announced {
-        generation: config.generation.0,
-        drives: config
-            .drives
-            .iter()
-            .map(|drive| AnnouncedDrive {
-                drive_id: &drive.drive_id.0,
-                access: &drive.access,
-            })
-            .collect(),
+pub(super) fn current_state(config: &SessionConfig, machine_table: &[MachineRow]) -> Announced {
+    Announced {
+        generation: config.generation,
+        drives: config.drives.clone(),
         computers: machine_table
             .iter()
-            .map(|row| row.computer_id.0.as_str())
+            .map(|row| row.computer_id.clone())
             .collect(),
-    };
-    match serde_json::to_string(&announced) {
-        Ok(text) => text.into(),
-        Err(_) => panic!("an announced state encodes as JSON"),
     }
 }
 
 pub(super) fn build_prompt(
     config: &SessionConfig,
     machine_table: &[MachineRow],
-) -> (FrozenPrompt, Arc<str>) {
+    settings: &[DriveSettings],
+) -> FrozenPrompt {
     let mut segments = vec![SystemSegment {
         kind: SegmentKind::Base,
         cache: CacheHint::Stable,
@@ -105,16 +118,101 @@ pub(super) fn build_prompt(
             text: system.as_str().into(),
         });
     }
+    if !config.drives.is_empty() {
+        segments.push(SystemSegment {
+            kind: SegmentKind::Drives,
+            cache: CacheHint::Session,
+            text: drive_part(&config.drives, settings).into(),
+        });
+    }
     segments.push(SystemSegment {
         kind: SegmentKind::Computers,
         cache: CacheHint::Session,
-        text: computer_part(config, machine_table).into(),
+        text: computer_part(&config.drives, machine_table).into(),
     });
-    (
-        FrozenPrompt {
-            segments: segments.into(),
-            tools: Vec::new().into(),
-        },
-        announced_state(config, machine_table),
+    FrozenPrompt {
+        segments: segments.into(),
+        tools: Vec::new().into(),
+    }
+}
+
+pub(super) fn computer_added(row: &MachineRow, drives: &[DriveAccess]) -> String {
+    format!("Computer added: {}", computer_line(row, drives))
+}
+
+pub(super) fn computer_removed(computer: &ComputerId) -> String {
+    format!(
+        "Computer removed: {}. It is no longer available; do not use it.",
+        computer.0
     )
+}
+
+pub(super) fn computer_replaced(computer: &ComputerId) -> String {
+    format!(
+        "Computer {} was replaced by a new machine. Its local files and running commands are gone; its drives are intact.",
+        computer.0
+    )
+}
+
+pub(super) fn drives_added(announced: &Announced, drives: &[DriveAccess]) -> Vec<DriveId> {
+    drives
+        .iter()
+        .filter(|drive| !holds(&announced.drives, &drive.drive_id))
+        .map(|drive| drive.drive_id.clone())
+        .collect()
+}
+
+fn holds(drives: &[DriveAccess], drive: &DriveId) -> bool {
+    drives.iter().any(|held| held.drive_id == *drive)
+}
+
+pub(super) fn drives_changed(
+    announced: &Announced,
+    drives: &[DriveAccess],
+    added: &[DriveSettings],
+    machine_table: &[MachineRow],
+) -> String {
+    let mut text = "Your drives changed.".to_owned();
+    let mut added = added.iter();
+    for drive in drives {
+        match announced
+            .drives
+            .iter()
+            .find(|held| held.drive_id == drive.drive_id)
+        {
+            Some(held) if held.access == drive.access => {}
+            Some(_) => text.push_str(&format!(
+                " Access changed: $TETRAL_DRIVES/{} is now {}.",
+                drive.drive_id.0,
+                access_words(drive.access)
+            )),
+            None => {
+                let Some(settings) = added.next() else {
+                    panic!("the notice of an added drive is built with that drive's settings");
+                };
+                text.push_str(" Added: ");
+                text.push_str(&drive_line(drive, settings));
+                for computer in &announced.computers {
+                    let excluded = machine_table
+                        .iter()
+                        .find(|row| row.computer_id == *computer)
+                        .and_then(|row| {
+                            row.drive_exclude
+                                .iter()
+                                .find(|exclude| exclude.drive_id == drive.drive_id)
+                        })
+                        .filter(|exclude| !exclude.paths.is_empty());
+                    if let Some(exclude) = excluded {
+                        text.push_str(&format!(" On {}: {}.", computer.0, absent(&exclude.paths)));
+                    }
+                }
+            }
+        }
+    }
+    for held in &announced.drives {
+        if !holds(drives, &held.drive_id) {
+            text.push_str(&format!(" Removed: $TETRAL_DRIVES/{}.", held.drive_id.0));
+        }
+    }
+    text
 }

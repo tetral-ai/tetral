@@ -13,7 +13,7 @@ names a gRPC method, a proto message or a field of one.
 
 | Trait | Operations | Error |
 | --- | --- | --- |
-| `ContextPort` | `load_session`, `load_thread`, `commit_input`, `commit_interrupt`, `store_prompt`, `append_notice` | `RuntimeFailure` |
+| `ContextPort` | `load_session`, `load_thread`, `commit_input`, `commit_interrupt`, `store_prompt`, `append_notice`, `read_drive_settings` | `RuntimeFailure` |
 | `TurnPort` | `start_run`, `start_request`, `write_block`, `end_request`, `finish_idle`, `terminate` | `TurnWriteError` |
 | `ModelPort` | `request`, which answers a `ModelStream` whose `next` gives one `ModelEvent` at a time | `ModelFailure` |
 | `ToolPort` | `specs`, `execute`, `cancel` | none: a call answers a `ToolOutcome` |
@@ -53,9 +53,26 @@ for a durable write serves the queue and is cut by nothing; the wait for the
 model and the wait before a retry also end when an interrupt is delivered or
 the stop signal fires.
 
-A turn starts its run, commits each delivered input in order and places the
-entries that the commit answers, stores the prompt once per thread
-(`thread/prompt_build.rs`), starts a model request and reads its stream. A
+A turn starts its run and stores the prompt once per thread
+(`thread/prompt_build.rs`): the platform text, the agent's `system`, the
+bound drives with the settings read through `read_drive_settings`, and the
+computers. With the prompt it stores the announced state: the configuration
+generation, the drives and the computers the model has been told. Before each
+model request the turn appends what the thread still owes the model
+(`thread/notices.rs`), one notice at a time under the prompt version it
+expects: first what changed between the stored announced state and the state
+at load (computers removed, computers added, drives, under
+`notice:catchup:<prompt version>:<kind>`), then each queued notice under
+`input:<runtime input>`, then a change of the installed drives under
+`notice:<generation>:drives`. A committed append places its entry, advances
+the version and replaces the announced state; `duplicate` or `conflict` means
+the store is ahead of the thread, which leaves memory and is loaded again.
+Then the turn commits each delivered input in order and places the entries
+that the commit answers, so a notice stands ahead of the input that started
+the run. Drive settings that cannot be read, or an answer that lacks an asked
+drive, fail the model request as `runtime_persistence_error` without a call to
+the Gateway; the request is retried within the provider retry budget. The
+turn then starts a model request and reads its stream. A
 thinking block's start and a text block are written as they arrive; a
 reasoning block is written with the text that follows it, and one that no
 text follows with the request's end. The stream is bounded by the thread's

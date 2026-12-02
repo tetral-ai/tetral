@@ -149,6 +149,14 @@ impl ModelFailure {
         )
     }
 
+    pub fn of_settings_not_read() -> ModelFailure {
+        ModelFailure::of_transport(
+            "runtime_persistence_error",
+            RequestErrorKind::RuntimePersistence,
+            Retryability::Retryable,
+        )
+    }
+
     pub fn of_a_stream_cut_short() -> ModelFailure {
         ModelFailure::of_transport(
             "gateway_stream_error",

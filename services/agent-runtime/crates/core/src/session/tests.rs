@@ -7,10 +7,10 @@ use tetral_runtime_kernel::{Instant, now, within};
 
 use super::*;
 use crate::ids::RunId;
-use crate::ids::{HandoffId, SessionThreadId, TargetRuntimeId};
+use crate::ids::{DriveId, HandoffId, SessionThreadId, TargetRuntimeId};
 use crate::ports::context_port::{
-    InputCommit, InterruptCommit, InterruptIdentity, LoadCause, NoticeAppend, NoticeCommit,
-    PromptStore, PromptWrite,
+    DriveSettingsRead, InputCommit, InterruptCommit, InterruptIdentity, LoadCause, NoticeAppend,
+    NoticeCommit, PromptStore, PromptWrite,
 };
 use crate::ports::model_port::{ModelEvent, ModelFailure, ModelRequest, ModelStream};
 use crate::ports::process_port::{
@@ -20,7 +20,7 @@ use crate::ports::turn_port::{
     BlockWrite, BlockWritten, IdleWritten, RequestEnd, RequestEnded, RequestStart, RequestStarted,
     RunStart, RunStarted, Terminated, Termination, TurnStop, WriteResult,
 };
-use crate::prompt::FrozenPrompt;
+use crate::prompt::{Announced, FrozenPrompt};
 use crate::scope::{Binding, ThreadScope};
 use crate::thread::snapshot::ThreadSnapshot;
 
@@ -78,7 +78,7 @@ impl ContextPort for CannedAgentController {
         &self,
         _scope: &ThreadScope,
         _prompt: &FrozenPrompt,
-        _announced: &Arc<str>,
+        _announced: &Announced,
         _write: PromptWrite,
     ) -> Result<PromptStore, RuntimeFailure> {
         panic!("{ONLY_THE_COLD_LOAD}")
@@ -86,9 +86,18 @@ impl ContextPort for CannedAgentController {
 
     async fn append_notice(
         &self,
+        _signal: &StopSignal,
         _scope: &ThreadScope,
         _notice: NoticeAppend,
     ) -> Result<NoticeCommit, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn read_drive_settings(
+        &self,
+        _scope: &ThreadScope,
+        _drives: &[DriveId],
+    ) -> Result<DriveSettingsRead, RuntimeFailure> {
         panic!("{ONLY_THE_COLD_LOAD}")
     }
 }

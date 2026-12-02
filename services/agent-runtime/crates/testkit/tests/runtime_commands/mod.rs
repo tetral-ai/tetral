@@ -546,3 +546,39 @@ pub async fn thread_handle(harness: &Harness, session: &str, thread: &str) -> Op
         ThreadReadiness::Failed(_) => None,
     }
 }
+
+pub fn non_starting_request(
+    session: &str,
+    thread: &str,
+    input: &str,
+    kind: &str,
+    payload: &str,
+) -> agent_runtime::AcceptNonStartingInputRequest {
+    agent_runtime::AcceptNonStartingInputRequest {
+        workspace_id: WORKSPACE.to_owned(),
+        session_id: session.to_owned(),
+        session_thread_id: thread.to_owned(),
+        binding_id: binding(session),
+        binding_generation: BINDING_GENERATION,
+        target_runtime_id: RUNTIME_ID.to_owned(),
+        runtime_input_id: input.to_owned(),
+        input_order: 1,
+        runtime_process_id: PROCESS.to_owned(),
+        input_kind: kind.to_owned(),
+        payload_json: payload.to_owned(),
+    }
+}
+
+pub fn machine_message(change: &str, computer: &str) -> String {
+    json!({
+        "change": change,
+        "row": {
+            "computerId": computer,
+            "kind": "user",
+            "workingDirectory": "/home/dev",
+            "networking": {"type": "blocked"},
+            "driveExclude": [],
+        },
+    })
+    .to_string()
+}

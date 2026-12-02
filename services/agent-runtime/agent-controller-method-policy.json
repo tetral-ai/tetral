@@ -224,6 +224,12 @@
     "kind": "fixed"
   },
   {
+    "method": "ReadDriveSettings",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/ReadDriveSettings",
+    "timeoutMs": 3000,
+    "kind": "fixed"
+  },
+  {
     "method": "CheckRuntimeBindings",
     "path": "/tetral.agent_controller.v1.AgentControllerService/CheckRuntimeBindings",
     "timeoutMs": 3000,

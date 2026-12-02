@@ -6,10 +6,10 @@ use tetral_runtime_kernel::StopSignal;
 use crate::context::ContextEntry;
 use crate::failures::RuntimeFailure;
 use crate::ids::{
-    ContextSequence, DeliveryCallId, EventId, HandoffId, NoticeKey, PromptVersion, RecoveryId,
+    DeliveryCallId, DriveId, EventId, HandoffId, NoticeKey, PromptVersion, RecoveryId,
     RescheduleBudget, RuntimeInputId,
 };
-use crate::prompt::FrozenPrompt;
+use crate::prompt::{Announced, DriveSettings, FrozenPrompt};
 use crate::scope::ThreadScope;
 use crate::thread::snapshot::ThreadSnapshot;
 
@@ -92,18 +92,21 @@ pub enum PromptStore {
 pub struct NoticeAppend {
     pub key: NoticeKey,
     pub text: Arc<str>,
-    pub announced: Arc<str>,
+    pub announced: Announced,
     pub expected: PromptVersion,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoticeCommit {
-    Committed {
-        sequence: Option<ContextSequence>,
-        text: Option<Arc<str>>,
-    },
-    Duplicate(Option<ContextSequence>),
+    Committed(Option<Arc<ContextEntry>>),
+    Duplicate,
     Conflict,
+    Stale,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DriveSettingsRead {
+    Read(Vec<DriveSettings>),
     Stale,
 }
 
@@ -139,13 +142,20 @@ pub trait ContextPort: Clone + Send + Sync + 'static {
         &self,
         scope: &ThreadScope,
         prompt: &FrozenPrompt,
-        announced: &Arc<str>,
+        announced: &Announced,
         write: PromptWrite,
     ) -> impl Future<Output = Result<PromptStore, RuntimeFailure>> + Send;
 
     fn append_notice(
         &self,
+        signal: &StopSignal,
         scope: &ThreadScope,
         notice: NoticeAppend,
     ) -> impl Future<Output = Result<NoticeCommit, RuntimeFailure>> + Send;
+
+    fn read_drive_settings(
+        &self,
+        scope: &ThreadScope,
+        drives: &[DriveId],
+    ) -> impl Future<Output = Result<DriveSettingsRead, RuntimeFailure>> + Send;
 }

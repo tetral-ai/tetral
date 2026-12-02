@@ -160,12 +160,24 @@ func (s *PostgreSQLStore) AppendRuntimeNotification(ctx context.Context, request
 			response = &agentcontrollerv1.AppendRuntimeNotificationResponse{Outcome: &agentcontrollerv1.AppendRuntimeNotificationResponse_Conflict{Conflict: &agentcontrollerv1.AppendRuntimeNotificationConflict{}}}
 			return nil
 		}
+		text := request.GetText()
+		var rendered *string
 		if hasMailbox && mailbox.inputKind == runtimeinput.KindDriveSync {
-			return status.Error(codes.FailedPrecondition, "drive sync notice is not served")
+			if !ownRow || text != "" {
+				return status.Error(codes.FailedPrecondition, "drive sync report is appended by its thread without a text")
+			}
+			report, found, err := runtimecontrol.DriveSyncNoticeTextTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), runtimeInputID)
+			if err != nil {
+				return err
+			}
+			if !found {
+				return status.Error(codes.Internal, "drive sync input has no stored report")
+			}
+			text, rendered = report, &report
 		}
 		var sequence int64
-		if request.GetText() != "" {
-			if sequence, err = appendNoticeEntryTx(ctx, tx, scope, key, request.GetText(), now); err != nil {
+		if text != "" {
+			if sequence, err = appendNoticeEntryTx(ctx, tx, scope, key, text, now); err != nil {
 				return err
 			}
 		}
@@ -182,7 +194,7 @@ func (s *PostgreSQLStore) AppendRuntimeNotification(ctx context.Context, request
 		); err != nil {
 			return err
 		}
-		response = &agentcontrollerv1.AppendRuntimeNotificationResponse{Outcome: &agentcontrollerv1.AppendRuntimeNotificationResponse_Committed{Committed: &agentcontrollerv1.AppendRuntimeNotificationCommitted{MessageSequence: sequence}}}
+		response = &agentcontrollerv1.AppendRuntimeNotificationResponse{Outcome: &agentcontrollerv1.AppendRuntimeNotificationResponse_Committed{Committed: &agentcontrollerv1.AppendRuntimeNotificationCommitted{MessageSequence: sequence, Text: rendered}}}
 		return nil
 	})
 	return response, err

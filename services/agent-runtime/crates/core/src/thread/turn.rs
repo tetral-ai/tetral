@@ -8,11 +8,12 @@ use crate::context::{ContextEntry, ContextPart, EntryKind};
 use crate::failures::{RuntimeFailure, TurnWriteError, WriteFailureClass};
 use crate::grpc_code::GrpcCode;
 use crate::ids::{
-    ContextSequence, EventId, Milliseconds, ModelRequestId, RescheduleBudget, RetryAttempt, RunId,
-    WriteId,
+    ContextSequence, DriveId, EventId, Milliseconds, ModelRequestId, PromptVersion,
+    RescheduleBudget, RetryAttempt, RunId, WriteId,
 };
 use crate::ports::context_port::{
-    InputCommit, InterruptCommit, InterruptIdentity, InterruptReceipt, PromptStore, PromptWrite,
+    DriveSettingsRead, InputCommit, InterruptCommit, InterruptIdentity, InterruptReceipt,
+    NoticeAppend, NoticeCommit, PromptStore, PromptWrite,
 };
 use crate::ports::model_port::{
     FailureClass, FailureOrigin, ModelEvent, ModelFailure, ModelLimits, ModelRequest, ModelStream,
@@ -23,9 +24,10 @@ use crate::ports::turn_port::{
     Usage, WriteAnswer, WriteResult,
 };
 use crate::ports::{ContextPort, ModelPort, TurnPort};
-use crate::prompt::StoredPrompt;
+use crate::prompt::{Announced, DriveSettings, StoredPrompt};
 use crate::scope::ThreadScope;
-use crate::thread::prompt_build::build_prompt;
+use crate::thread::notices::{Owed, Telling, owed};
+use crate::thread::prompt_build::{build_prompt, current_state, drives_added, drives_changed};
 use crate::thread::snapshot::{
     EndedRequest, EstimateBase, IdleStop, OpenRequest, OpenRun, RequestOutcomeKind, RunStanding,
     ThreadRole, ThreadStatus,
@@ -79,6 +81,11 @@ enum Reply {
     RetryIn(Duration),
     Failed(TurnStop),
     Interrupted,
+}
+
+enum Readiness {
+    Ready,
+    Unready(ModelFailure),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -166,9 +173,8 @@ where
                     Err(Cut::Stopped) => return Err(Halt::Leaves(ThreadExit::Stopped)),
                 },
                 None => {
-                    commit_inputs(desk, thread, commands).await?;
-                    store_prompt(desk, thread, commands).await?;
-                    request(desk, thread, commands, &run).await?
+                    let readiness = prepare(desk, thread, commands).await?;
+                    request(desk, thread, commands, &run, readiness).await?
                 }
             },
         };
@@ -312,19 +318,177 @@ where
     Ok(())
 }
 
-async fn store_prompt<B, M>(
+async fn prepare<B, M>(
     desk: &Desk<B, M>,
     thread: &mut Resident,
     commands: &mut Commands,
+) -> Result<Readiness, Halt>
+where
+    B: ContextPort + TurnPort,
+    M: ModelPort,
+{
+    if thread.stored.facts.role == ThreadRole::Reviewer {
+        commit_inputs(desk, thread, commands).await?;
+        return Ok(Readiness::Ready);
+    }
+    if let Readiness::Unready(failure) = store_prompt(desk, thread, commands).await? {
+        return Ok(Readiness::Unready(failure));
+    }
+    loop {
+        while let Some(owed) = owed(thread) {
+            let telling = match owed {
+                Owed::Notice(telling) => telling,
+                Owed::Drives(change) => {
+                    let announced = announced(thread);
+                    let added = drives_added(&announced, &change.drives);
+                    let settings = match drive_settings(desk, thread, commands, added).await? {
+                        Ok(settings) => settings,
+                        Err(failure) => return Ok(Readiness::Unready(failure)),
+                    };
+                    Telling {
+                        key: change.key,
+                        text: drives_changed(
+                            &announced,
+                            &change.drives,
+                            &settings,
+                            &change.machine_table,
+                        )
+                        .into(),
+                        announced: Announced {
+                            generation: thread.config.generation,
+                            drives: change.drives,
+                            computers: announced.computers,
+                        },
+                        input: None,
+                    }
+                }
+            };
+            tell(desk, thread, commands, telling).await?;
+        }
+        commit_inputs(desk, thread, commands).await?;
+        if owed(thread).is_none() {
+            return Ok(Readiness::Ready);
+        }
+    }
+}
+
+fn announced(thread: &Resident) -> Announced {
+    match &thread.stored.prompt {
+        Some(prompt) => prompt.announced.clone(),
+        None => panic!("a thread tells a change only after its prompt is stored"),
+    }
+}
+
+async fn drive_settings<B, M>(
+    desk: &Desk<B, M>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    drives: Vec<DriveId>,
+) -> Result<Result<Vec<DriveSettings>, ModelFailure>, Halt>
+where
+    B: ContextPort + TurnPort,
+    M: ModelPort,
+{
+    if drives.is_empty() {
+        return Ok(Ok(Vec::new()));
+    }
+    let read = through(
+        thread,
+        commands,
+        &desk.signal,
+        desk.calls.read_drive_settings(&desk.scope, &drives),
+    )
+    .await;
+    match read {
+        Ok(DriveSettingsRead::Read(settings))
+            if settings.len() == drives.len()
+                && settings
+                    .iter()
+                    .zip(&drives)
+                    .all(|(settings, drive)| settings.drive == *drive) =>
+        {
+            Ok(Ok(settings))
+        }
+        Ok(DriveSettingsRead::Stale) | Err(RuntimeFailure::CustodyLost) => {
+            Err(Halt::Leaves(ThreadExit::CustodyLost))
+        }
+        Ok(DriveSettingsRead::Read(_)) | Err(_) => Ok(Err(ModelFailure::of_settings_not_read())),
+    }
+}
+
+async fn tell<B, M>(
+    desk: &Desk<B, M>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    telling: Telling,
 ) -> Result<(), Halt>
 where
     B: ContextPort + TurnPort,
     M: ModelPort,
 {
-    if thread.stored.prompt.is_some() || thread.stored.facts.role == ThreadRole::Reviewer {
-        return Ok(());
+    let Some(expected) = thread.stored.prompt.as_ref().map(|prompt| prompt.version) else {
+        panic!("a thread tells a change only after its prompt is stored");
+    };
+    let notice = NoticeAppend {
+        key: telling.key,
+        text: telling.text,
+        announced: telling.announced.clone(),
+        expected,
+    };
+    let appended = through(
+        thread,
+        commands,
+        &desk.signal,
+        desk.calls.append_notice(&desk.signal, &desk.scope, notice),
+    )
+    .await;
+    match appended {
+        Ok(NoticeCommit::Committed(entry)) => {
+            if let Some(entry) = entry {
+                thread.stored.history.place(entry);
+            }
+            if let Some(prompt) = thread.stored.prompt.as_mut() {
+                prompt.version = PromptVersion(expected.0 + 1);
+                prompt.announced = telling.announced;
+            }
+            if let Some(input) = &telling.input {
+                thread.stored.inputs.confirm(input);
+            }
+            Ok(())
+        }
+        Ok(NoticeCommit::Duplicate | NoticeCommit::Conflict) => {
+            Err(Halt::Leaves(ThreadExit::Reload))
+        }
+        Ok(NoticeCommit::Stale) => Err(Halt::Leaves(ThreadExit::CustodyLost)),
+        Err(failure) => Err(failed_call(&failure, Refusal::OfATurnWrite)),
     }
-    let (frozen, announced) = build_prompt(&thread.config, &thread.machine_table);
+}
+
+async fn store_prompt<B, M>(
+    desk: &Desk<B, M>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+) -> Result<Readiness, Halt>
+where
+    B: ContextPort + TurnPort,
+    M: ModelPort,
+{
+    if thread.stored.prompt.is_some() {
+        return Ok(Readiness::Ready);
+    }
+    let config = Arc::clone(&thread.config);
+    let machine_table = Arc::clone(&thread.machine_table);
+    let drives = config
+        .drives
+        .iter()
+        .map(|drive| drive.drive_id.clone())
+        .collect();
+    let settings = match drive_settings(desk, thread, commands, drives).await? {
+        Ok(settings) => settings,
+        Err(failure) => return Ok(Readiness::Unready(failure)),
+    };
+    let frozen = build_prompt(&config, &machine_table, &settings);
+    let announced = current_state(&config, &machine_table);
     let stored = through(
         thread,
         commands,
@@ -340,7 +504,7 @@ where
                 frozen,
                 announced,
             });
-            Ok(())
+            Ok(Readiness::Ready)
         }
         Ok(PromptStore::Exists | PromptStore::Conflict) => Err(Halt::Leaves(ThreadExit::Reload)),
         Ok(PromptStore::Stale) => Err(Halt::Leaves(ThreadExit::CustodyLost)),
@@ -362,19 +526,12 @@ async fn request<B, M>(
     thread: &mut Resident,
     commands: &mut Commands,
     run: &RunId,
+    readiness: Readiness,
 ) -> Result<Reply, Halt>
 where
     B: ContextPort + TurnPort,
     M: ModelPort,
 {
-    let Some(prompt) = thread
-        .stored
-        .prompt
-        .as_ref()
-        .map(|stored| stored.frozen.clone())
-    else {
-        panic!("a thread sends a model request only with a stored prompt");
-    };
     let id = request_id(thread, run);
     let through_sequence = thread.stored.history.through();
     let start = RequestStart {
@@ -396,6 +553,17 @@ where
         through: through_sequence,
     });
     thread.stored.facts.status = ThreadStatus::Running;
+    if let Readiness::Unready(failure) = readiness {
+        return fail_request(desk, thread, commands, &id, Draft::default(), failure).await;
+    }
+    let Some(prompt) = thread
+        .stored
+        .prompt
+        .as_ref()
+        .map(|stored| stored.frozen.clone())
+    else {
+        panic!("a thread sends a model request only with a stored prompt");
+    };
     let history: Vec<Arc<ContextEntry>> = thread
         .stored
         .inherited

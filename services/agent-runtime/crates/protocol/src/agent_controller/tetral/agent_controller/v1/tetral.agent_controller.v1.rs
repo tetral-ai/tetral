@@ -2009,6 +2009,47 @@ pub struct AppendRuntimeNotificationConflict {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AppendRuntimeNotificationStale {
 }
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadDriveSettingsRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, repeated, tag="2")]
+    pub drive_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ReadDriveSettingsResponse {
+    #[prost(oneof="read_drive_settings_response::Outcome", tags="1, 2")]
+    pub outcome: ::core::option::Option<read_drive_settings_response::Outcome>,
+}
+/// Nested message and enum types in `ReadDriveSettingsResponse`.
+pub mod read_drive_settings_response {
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Read(super::DriveSettingsRead),
+        #[prost(message, tag="2")]
+        Stale(super::DriveSettingsStale),
+    }
+}
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct DriveSettingsRead {
+    #[prost(message, repeated, tag="1")]
+    pub drives: ::prost::alloc::vec::Vec<DriveSettings>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DriveSettings {
+    #[prost(string, tag="1")]
+    pub drive_id: ::prost::alloc::string::String,
+    #[prost(string, tag="2")]
+    pub skills_path: ::prost::alloc::string::String,
+    #[prost(string, tag="3")]
+    pub memory_path: ::prost::alloc::string::String,
+    #[prost(string, optional, tag="4")]
+    pub memory_instructions: ::core::option::Option<::prost::alloc::string::String>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct DriveSettingsStale {
+}
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CheckRuntimeBindingsRequest {
     #[prost(string, tag="1")]

@@ -16,10 +16,33 @@ pub struct SessionConfig {
     pub inline_agents: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    ReadOnly,
+    ReadWrite,
+}
+
+impl Access {
+    pub fn of_name(name: &str) -> Option<Access> {
+        match name {
+            "read_only" => Some(Access::ReadOnly),
+            "read_write" => Some(Access::ReadWrite),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Access::ReadOnly => "read_only",
+            Access::ReadWrite => "read_write",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DriveAccess {
     pub drive_id: DriveId,
-    pub access: String,
+    pub access: Access,
 }
 
 #[derive(Deserialize)]
@@ -137,18 +160,18 @@ pub fn parse_session_config(text: &str) -> Result<SessionConfig, ConfigParseFail
             _ => return Err(failed()),
         });
     }
+    let mut drives = Vec::with_capacity(wire.drives.len());
+    for drive in wire.drives {
+        drives.push(DriveAccess {
+            drive_id: DriveId(drive.drive_id),
+            access: Access::of_name(&drive.access).ok_or_else(failed)?,
+        });
+    }
     Ok(SessionConfig {
         generation: ConfigGeneration(wire.generation),
         model: wire.model,
         system: wire.system,
-        drives: wire
-            .drives
-            .into_iter()
-            .map(|drive| DriveAccess {
-                drive_id: DriveId(drive.drive_id),
-                access: drive.access,
-            })
-            .collect(),
+        drives,
         tool_policy,
         agents,
         inline_agents: wire.inline_agents,

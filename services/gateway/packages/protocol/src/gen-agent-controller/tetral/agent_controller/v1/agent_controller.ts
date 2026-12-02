@@ -1642,6 +1642,30 @@ export interface AppendRuntimeNotificationConflict {
 export interface AppendRuntimeNotificationStale {
 }
 
+export interface ReadDriveSettingsRequest {
+  scope: RuntimeScope | undefined;
+  driveIds: string[];
+}
+
+export interface ReadDriveSettingsResponse {
+  read?: DriveSettingsRead | undefined;
+  stale?: DriveSettingsStale | undefined;
+}
+
+export interface DriveSettingsRead {
+  drives: DriveSettings[];
+}
+
+export interface DriveSettings {
+  driveId: string;
+  skillsPath: string;
+  memoryPath: string;
+  memoryInstructions?: string | undefined;
+}
+
+export interface DriveSettingsStale {
+}
+
 export interface CheckRuntimeBindingsRequest {
   runtimeProcessId: string;
   registrationReceipt: string;
@@ -21428,6 +21452,395 @@ export const AppendRuntimeNotificationStale: MessageFns<AppendRuntimeNotificatio
   },
 };
 
+function createBaseReadDriveSettingsRequest(): ReadDriveSettingsRequest {
+  return { scope: undefined, driveIds: [] };
+}
+
+export const ReadDriveSettingsRequest: MessageFns<ReadDriveSettingsRequest> = {
+  encode(message: ReadDriveSettingsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    for (const v of message.driveIds) {
+      writer.uint32(18).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReadDriveSettingsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseReadDriveSettingsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.driveIds.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ReadDriveSettingsRequest {
+    return {
+      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
+      driveIds: globalThis.Array.isArray(object?.driveIds)
+        ? object.driveIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.drive_ids)
+        ? object.drive_ids.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: ReadDriveSettingsRequest): unknown {
+    const obj: any = {};
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    if (message.driveIds?.length) {
+      obj.driveIds = message.driveIds;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ReadDriveSettingsRequest>, I>>(base?: I): ReadDriveSettingsRequest {
+    return ReadDriveSettingsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReadDriveSettingsRequest>, I>>(object: I): ReadDriveSettingsRequest {
+    const message = createBaseReadDriveSettingsRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    message.driveIds = object.driveIds?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseReadDriveSettingsResponse(): ReadDriveSettingsResponse {
+  return { read: undefined, stale: undefined };
+}
+
+export const ReadDriveSettingsResponse: MessageFns<ReadDriveSettingsResponse> = {
+  encode(message: ReadDriveSettingsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.read !== undefined) {
+      DriveSettingsRead.encode(message.read, writer.uint32(10).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      DriveSettingsStale.encode(message.stale, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ReadDriveSettingsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseReadDriveSettingsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.read = DriveSettingsRead.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.stale = DriveSettingsStale.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ReadDriveSettingsResponse {
+    return {
+      read: isSet(object.read) ? DriveSettingsRead.fromJSON(object.read) : undefined,
+      stale: isSet(object.stale) ? DriveSettingsStale.fromJSON(object.stale) : undefined,
+    };
+  },
+
+  toJSON(message: ReadDriveSettingsResponse): unknown {
+    const obj: any = {};
+    if (message.read !== undefined) {
+      obj.read = DriveSettingsRead.toJSON(message.read);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = DriveSettingsStale.toJSON(message.stale);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ReadDriveSettingsResponse>, I>>(base?: I): ReadDriveSettingsResponse {
+    return ReadDriveSettingsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ReadDriveSettingsResponse>, I>>(object: I): ReadDriveSettingsResponse {
+    const message = createBaseReadDriveSettingsResponse();
+    message.read = (object.read !== undefined && object.read !== null)
+      ? DriveSettingsRead.fromPartial(object.read)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? DriveSettingsStale.fromPartial(object.stale)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseDriveSettingsRead(): DriveSettingsRead {
+  return { drives: [] };
+}
+
+export const DriveSettingsRead: MessageFns<DriveSettingsRead> = {
+  encode(message: DriveSettingsRead, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.drives) {
+      DriveSettings.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DriveSettingsRead {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseDriveSettingsRead();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.drives.push(DriveSettings.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): DriveSettingsRead {
+    return {
+      drives: globalThis.Array.isArray(object?.drives) ? object.drives.map((e: any) => DriveSettings.fromJSON(e)) : [],
+    };
+  },
+
+  toJSON(message: DriveSettingsRead): unknown {
+    const obj: any = {};
+    if (message.drives?.length) {
+      obj.drives = message.drives.map((e) => DriveSettings.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<DriveSettingsRead>, I>>(base?: I): DriveSettingsRead {
+    return DriveSettingsRead.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DriveSettingsRead>, I>>(object: I): DriveSettingsRead {
+    const message = createBaseDriveSettingsRead();
+    message.drives = object.drives?.map((e) => DriveSettings.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseDriveSettings(): DriveSettings {
+  return { driveId: "", skillsPath: "", memoryPath: "", memoryInstructions: undefined };
+}
+
+export const DriveSettings: MessageFns<DriveSettings> = {
+  encode(message: DriveSettings, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.driveId !== "") {
+      writer.uint32(10).string(message.driveId);
+    }
+    if (message.skillsPath !== "") {
+      writer.uint32(18).string(message.skillsPath);
+    }
+    if (message.memoryPath !== "") {
+      writer.uint32(26).string(message.memoryPath);
+    }
+    if (message.memoryInstructions !== undefined) {
+      writer.uint32(34).string(message.memoryInstructions);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DriveSettings {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseDriveSettings();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.driveId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.skillsPath = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.memoryPath = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.memoryInstructions = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): DriveSettings {
+    return {
+      driveId: isSet(object.driveId)
+        ? globalThis.String(object.driveId)
+        : isSet(object.drive_id)
+        ? globalThis.String(object.drive_id)
+        : "",
+      skillsPath: isSet(object.skillsPath)
+        ? globalThis.String(object.skillsPath)
+        : isSet(object.skills_path)
+        ? globalThis.String(object.skills_path)
+        : "",
+      memoryPath: isSet(object.memoryPath)
+        ? globalThis.String(object.memoryPath)
+        : isSet(object.memory_path)
+        ? globalThis.String(object.memory_path)
+        : "",
+      memoryInstructions: isSet(object.memoryInstructions)
+        ? globalThis.String(object.memoryInstructions)
+        : isSet(object.memory_instructions)
+        ? globalThis.String(object.memory_instructions)
+        : undefined,
+    };
+  },
+
+  toJSON(message: DriveSettings): unknown {
+    const obj: any = {};
+    if (message.driveId !== "") {
+      obj.driveId = message.driveId;
+    }
+    if (message.skillsPath !== "") {
+      obj.skillsPath = message.skillsPath;
+    }
+    if (message.memoryPath !== "") {
+      obj.memoryPath = message.memoryPath;
+    }
+    if (message.memoryInstructions !== undefined) {
+      obj.memoryInstructions = message.memoryInstructions;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<DriveSettings>, I>>(base?: I): DriveSettings {
+    return DriveSettings.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DriveSettings>, I>>(object: I): DriveSettings {
+    const message = createBaseDriveSettings();
+    message.driveId = object.driveId ?? "";
+    message.skillsPath = object.skillsPath ?? "";
+    message.memoryPath = object.memoryPath ?? "";
+    message.memoryInstructions = object.memoryInstructions ?? undefined;
+    return message;
+  },
+};
+
+function createBaseDriveSettingsStale(): DriveSettingsStale {
+  return {};
+}
+
+export const DriveSettingsStale: MessageFns<DriveSettingsStale> = {
+  encode(_: DriveSettingsStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DriveSettingsStale {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseDriveSettingsStale();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): DriveSettingsStale {
+    return {};
+  },
+
+  toJSON(_: DriveSettingsStale): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<DriveSettingsStale>, I>>(base?: I): DriveSettingsStale {
+    return DriveSettingsStale.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DriveSettingsStale>, I>>(_: I): DriveSettingsStale {
+    const message = createBaseDriveSettingsStale();
+    return message;
+  },
+};
+
 function createBaseCheckRuntimeBindingsRequest(): CheckRuntimeBindingsRequest {
   return { runtimeProcessId: "", registrationReceipt: "", bindings: [] };
 }
@@ -22211,6 +22624,17 @@ export const AgentControllerServiceService = {
     responseDeserialize: (value: Buffer): AppendRuntimeNotificationResponse =>
       AppendRuntimeNotificationResponse.decode(value),
   },
+  readDriveSettings: {
+    path: "/tetral.agent_controller.v1.AgentControllerService/ReadDriveSettings" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: ReadDriveSettingsRequest): Buffer =>
+      Buffer.from(ReadDriveSettingsRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): ReadDriveSettingsRequest => ReadDriveSettingsRequest.decode(value),
+    responseSerialize: (value: ReadDriveSettingsResponse): Buffer =>
+      Buffer.from(ReadDriveSettingsResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): ReadDriveSettingsResponse => ReadDriveSettingsResponse.decode(value),
+  },
   checkRuntimeBindings: {
     path: "/tetral.agent_controller.v1.AgentControllerService/CheckRuntimeBindings" as const,
     requestStream: false as const,
@@ -22268,6 +22692,7 @@ export interface AgentControllerServiceServer extends UntypedServiceImplementati
   commitRuntimeTermination: handleUnaryCall<CommitRuntimeTerminationRequest, CommitRuntimeTerminationResponse>;
   storeThreadPrompt: handleUnaryCall<StoreThreadPromptRequest, StoreThreadPromptResponse>;
   appendRuntimeNotification: handleUnaryCall<AppendRuntimeNotificationRequest, AppendRuntimeNotificationResponse>;
+  readDriveSettings: handleUnaryCall<ReadDriveSettingsRequest, ReadDriveSettingsResponse>;
   checkRuntimeBindings: handleUnaryCall<CheckRuntimeBindingsRequest, CheckRuntimeBindingsResponse>;
 }
 
@@ -22826,6 +23251,21 @@ export interface AgentControllerServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: AppendRuntimeNotificationResponse) => void,
+  ): ClientUnaryCall;
+  readDriveSettings(
+    request: ReadDriveSettingsRequest,
+    callback: (error: ServiceError | null, response: ReadDriveSettingsResponse) => void,
+  ): ClientUnaryCall;
+  readDriveSettings(
+    request: ReadDriveSettingsRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: ReadDriveSettingsResponse) => void,
+  ): ClientUnaryCall;
+  readDriveSettings(
+    request: ReadDriveSettingsRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: ReadDriveSettingsResponse) => void,
   ): ClientUnaryCall;
   checkRuntimeBindings(
     request: CheckRuntimeBindingsRequest,

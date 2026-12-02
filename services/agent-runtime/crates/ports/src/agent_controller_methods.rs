@@ -36,5 +36,6 @@ agent_controller_methods! {
     ListChildThreads: ListChildThreadsRequest => ListChildThreadsResponse;
     StoreThreadPrompt: StoreThreadPromptRequest => StoreThreadPromptResponse;
     AppendRuntimeNotification: AppendRuntimeNotificationRequest => AppendRuntimeNotificationResponse;
+    ReadDriveSettings: ReadDriveSettingsRequest => ReadDriveSettingsResponse;
     CheckRuntimeBindings: CheckRuntimeBindingsRequest => CheckRuntimeBindingsResponse;
 }

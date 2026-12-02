@@ -1,7 +1,8 @@
 use std::sync::Arc;
 
-use crate::ids::PromptVersion;
+use crate::ids::{ComputerId, ConfigGeneration, DriveId, PromptVersion};
 use crate::ports::tool_port::ToolSpec;
+use crate::session_config::DriveAccess;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SegmentKind {
@@ -34,5 +35,20 @@ pub struct FrozenPrompt {
 pub struct StoredPrompt {
     pub version: PromptVersion,
     pub frozen: FrozenPrompt,
-    pub announced: Arc<str>,
+    pub announced: Announced,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Announced {
+    pub generation: ConfigGeneration,
+    pub drives: Vec<DriveAccess>,
+    pub computers: Vec<ComputerId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DriveSettings {
+    pub drive: DriveId,
+    pub skills_path: Arc<str>,
+    pub memory_path: Arc<str>,
+    pub memory_instructions: Option<Arc<str>>,
 }

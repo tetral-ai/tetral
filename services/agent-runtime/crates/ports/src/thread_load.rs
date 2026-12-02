@@ -1,20 +1,22 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tetral_runtime_core::context::{Context, ContextEntry, ContextPart, EntryKind};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
-    AttachmentId, ContextSequence, EventId, InputKey, MediaType, ModelRequestId, ModelToolCallId,
-    NoticeKey, PromptVersion, RetryAttempt, RunId, RuntimeInputId, SessionThreadId, TokenCount,
+    AttachmentId, ComputerId, ConfigGeneration, ContextSequence, DriveId, EventId, InputKey,
+    MediaType, ModelRequestId, ModelToolCallId, NoticeKey, PromptVersion, RetryAttempt, RunId,
+    RuntimeInputId, SessionThreadId, TokenCount,
 };
 use tetral_runtime_core::machine_table::{MachineChange, parse_machine_message};
 use tetral_runtime_core::ports::tool_port::ToolSpec;
 use tetral_runtime_core::prompt::{
-    CacheHint, FrozenPrompt, SegmentKind, StoredPrompt, SystemSegment,
+    Announced, CacheHint, FrozenPrompt, SegmentKind, StoredPrompt, SystemSegment,
 };
 use tetral_runtime_core::scope::ThreadScope;
+use tetral_runtime_core::session_config::{Access, DriveAccess};
 use tetral_runtime_core::thread::inputs::{
     AcceptedInput, Delivery, InputContent, NoticeBody, NoticeKind, QueuedNotice, ThreadInputs,
     stored_messages,
@@ -219,6 +221,58 @@ struct WireTool {
     input_schema: Value,
 }
 
+#[derive(Serialize, Deserialize)]
+struct WireAnnouncedDrive {
+    drive_id: String,
+    access: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WireAnnounced {
+    generation: i64,
+    drives: Vec<WireAnnouncedDrive>,
+    computers: Vec<String>,
+}
+
+pub(crate) fn announced_json(announced: &Announced) -> String {
+    let wire = WireAnnounced {
+        generation: announced.generation.0,
+        drives: announced
+            .drives
+            .iter()
+            .map(|drive| WireAnnouncedDrive {
+                drive_id: drive.drive_id.0.clone(),
+                access: drive.access.name().to_owned(),
+            })
+            .collect(),
+        computers: announced
+            .computers
+            .iter()
+            .map(|computer| computer.0.clone())
+            .collect(),
+    };
+    match serde_json::to_string(&wire) {
+        Ok(text) => text,
+        Err(_) => panic!("an announced state encodes as JSON"),
+    }
+}
+
+fn announced_state(text: &str) -> Result<Announced, RuntimeFailure> {
+    let wire: WireAnnounced = serde_json::from_str(text).map_err(|_| MALFORMED)?;
+    let mut drives = Vec::with_capacity(wire.drives.len());
+    for drive in wire.drives {
+        drives.push(DriveAccess {
+            drive_id: DriveId(drive.drive_id),
+            access: Access::of_name(&drive.access).ok_or(MALFORMED)?,
+        });
+    }
+    Ok(Announced {
+        generation: ConfigGeneration(wire.generation),
+        drives,
+        computers: wire.computers.into_iter().map(ComputerId).collect(),
+    })
+}
+
 fn stored_prompt(
     prompt: &agent_controller::LoadedThreadPrompt,
 ) -> Result<StoredPrompt, RuntimeFailure> {
@@ -260,7 +314,7 @@ fn stored_prompt(
             segments: segments.into(),
             tools: tools.into(),
         },
-        announced: prompt.announced_state_json.as_str().into(),
+        announced: announced_state(&prompt.announced_state_json)?,
     })
 }
 

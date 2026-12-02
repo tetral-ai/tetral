@@ -2232,6 +2232,12 @@ func DecodeDriveSyncReport(data []byte) (DriveSyncReport, error) {
 	return toolChecked(data, driveSyncReport, checkDriveSyncReport)
 }
 
+func DecodeDriveSyncOutcome(data []byte) (DriveSyncOutcome, error) {
+	return toolChecked(data, driveSyncOutcome, func(outcome DriveSyncOutcome, v *value) error {
+		return checkDriveSyncOutcome("", outcome, v)
+	})
+}
+
 func DecodeAcknowledgement(data []byte) (Acknowledgement, error) {
 	return toolChecked(data, acknowledgement, messageSizeCheck[Acknowledgement](DefaultMessageJSONBytes, "body over 64 KiB"))
 }

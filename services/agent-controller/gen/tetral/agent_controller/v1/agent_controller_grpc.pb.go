@@ -56,6 +56,7 @@ const (
 	AgentControllerService_CommitRuntimeTermination_FullMethodName      = "/tetral.agent_controller.v1.AgentControllerService/CommitRuntimeTermination"
 	AgentControllerService_StoreThreadPrompt_FullMethodName             = "/tetral.agent_controller.v1.AgentControllerService/StoreThreadPrompt"
 	AgentControllerService_AppendRuntimeNotification_FullMethodName     = "/tetral.agent_controller.v1.AgentControllerService/AppendRuntimeNotification"
+	AgentControllerService_ReadDriveSettings_FullMethodName             = "/tetral.agent_controller.v1.AgentControllerService/ReadDriveSettings"
 	AgentControllerService_CheckRuntimeBindings_FullMethodName          = "/tetral.agent_controller.v1.AgentControllerService/CheckRuntimeBindings"
 )
 
@@ -100,6 +101,7 @@ type AgentControllerServiceClient interface {
 	CommitRuntimeTermination(ctx context.Context, in *CommitRuntimeTerminationRequest, opts ...grpc.CallOption) (*CommitRuntimeTerminationResponse, error)
 	StoreThreadPrompt(ctx context.Context, in *StoreThreadPromptRequest, opts ...grpc.CallOption) (*StoreThreadPromptResponse, error)
 	AppendRuntimeNotification(ctx context.Context, in *AppendRuntimeNotificationRequest, opts ...grpc.CallOption) (*AppendRuntimeNotificationResponse, error)
+	ReadDriveSettings(ctx context.Context, in *ReadDriveSettingsRequest, opts ...grpc.CallOption) (*ReadDriveSettingsResponse, error)
 	CheckRuntimeBindings(ctx context.Context, in *CheckRuntimeBindingsRequest, opts ...grpc.CallOption) (*CheckRuntimeBindingsResponse, error)
 }
 
@@ -481,6 +483,16 @@ func (c *agentControllerServiceClient) AppendRuntimeNotification(ctx context.Con
 	return out, nil
 }
 
+func (c *agentControllerServiceClient) ReadDriveSettings(ctx context.Context, in *ReadDriveSettingsRequest, opts ...grpc.CallOption) (*ReadDriveSettingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReadDriveSettingsResponse)
+	err := c.cc.Invoke(ctx, AgentControllerService_ReadDriveSettings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *agentControllerServiceClient) CheckRuntimeBindings(ctx context.Context, in *CheckRuntimeBindingsRequest, opts ...grpc.CallOption) (*CheckRuntimeBindingsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CheckRuntimeBindingsResponse)
@@ -532,6 +544,7 @@ type AgentControllerServiceServer interface {
 	CommitRuntimeTermination(context.Context, *CommitRuntimeTerminationRequest) (*CommitRuntimeTerminationResponse, error)
 	StoreThreadPrompt(context.Context, *StoreThreadPromptRequest) (*StoreThreadPromptResponse, error)
 	AppendRuntimeNotification(context.Context, *AppendRuntimeNotificationRequest) (*AppendRuntimeNotificationResponse, error)
+	ReadDriveSettings(context.Context, *ReadDriveSettingsRequest) (*ReadDriveSettingsResponse, error)
 	CheckRuntimeBindings(context.Context, *CheckRuntimeBindingsRequest) (*CheckRuntimeBindingsResponse, error)
 	mustEmbedUnimplementedAgentControllerServiceServer()
 }
@@ -653,6 +666,9 @@ func (UnimplementedAgentControllerServiceServer) StoreThreadPrompt(context.Conte
 }
 func (UnimplementedAgentControllerServiceServer) AppendRuntimeNotification(context.Context, *AppendRuntimeNotificationRequest) (*AppendRuntimeNotificationResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AppendRuntimeNotification not implemented")
+}
+func (UnimplementedAgentControllerServiceServer) ReadDriveSettings(context.Context, *ReadDriveSettingsRequest) (*ReadDriveSettingsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReadDriveSettings not implemented")
 }
 func (UnimplementedAgentControllerServiceServer) CheckRuntimeBindings(context.Context, *CheckRuntimeBindingsRequest) (*CheckRuntimeBindingsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CheckRuntimeBindings not implemented")
@@ -1345,6 +1361,24 @@ func _AgentControllerService_AppendRuntimeNotification_Handler(srv interface{}, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentControllerService_ReadDriveSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReadDriveSettingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentControllerServiceServer).ReadDriveSettings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentControllerService_ReadDriveSettings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentControllerServiceServer).ReadDriveSettings(ctx, req.(*ReadDriveSettingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AgentControllerService_CheckRuntimeBindings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CheckRuntimeBindingsRequest)
 	if err := dec(in); err != nil {
@@ -1517,6 +1551,10 @@ var AgentControllerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AppendRuntimeNotification",
 			Handler:    _AgentControllerService_AppendRuntimeNotification_Handler,
+		},
+		{
+			MethodName: "ReadDriveSettings",
+			Handler:    _AgentControllerService_ReadDriveSettings_Handler,
 		},
 		{
 			MethodName: "CheckRuntimeBindings",
