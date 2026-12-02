@@ -374,27 +374,27 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEngineChainK4ASilentRuntimeIsRetiredAndItsSessionsAndInputsHandedBack",
+      "name": "TestEngineChainASilentRuntimeIsRetiredAndItsSessionsAndInputsHandedBack",
       "dependencies": ["postgresql", "engine-programs"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEngineChainK5ANewIncarnationWhileTheOldLivesTakesTheRuntimeAtItsFirstAcceptingReport",
+      "name": "TestEngineChainANewIncarnationWhileTheOldLivesTakesTheRuntimeAtItsFirstAcceptingReport",
       "dependencies": ["postgresql", "engine-programs"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEngineChainK5ARuntimeStartedAgainTakesItsOwedInputsOnce",
+      "name": "TestEngineChainARuntimeStartedAgainAsksItsOpenTurnAgainAndTakesItsOwedInputsOnce",
       "dependencies": ["postgresql", "engine-programs"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEngineChainK6AMessageWithNoRuntimeIsKeptPastTheOldLimitAndReachesTheFirstRuntime",
+      "name": "TestEngineChainAMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime",
       "dependencies": ["postgresql", "engine-programs"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEngineChainK7RuntimesOfDifferentCapacitiesOnOneHost",
+      "name": "TestEngineChainRuntimesOfDifferentCapacitiesOnOneHost",
       "dependencies": ["postgresql", "engine-programs"]
     },
     {
@@ -409,7 +409,7 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEngineChainSmoke",
+      "name": "TestAMessageIsAnsweredByTheModelThroughTheFourProcessesAndTheSessionRestsIdle",
       "dependencies": ["postgresql", "engine-programs"]
     },
     {

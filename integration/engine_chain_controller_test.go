@@ -75,11 +75,14 @@ func (c *engineChain) startController(grpcOffset, httpOffset int, settings ...st
 func TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings(t *testing.T) {
 	c := newEngineChain(t)
 	c.init()
+	provider := c.withModel()
 	key := c.createWorkspace("first")
 	c.start()
 	session := c.createSession(key, c.createAgent(key, "agent"))
-	c.sendMessage(key, session, "a message the Runtime holds")
-	held := c.awaitAccepted(session, 1, "runtime-1")
+	provider.answers("first", "a message the Runtime answers", "a reply before the replacement")
+	c.sendMessage(key, session, "a message the Runtime answers")
+	held := c.awaitDelivered(session, 1, "runtime-1")
+	c.awaitAnswered(key, session, "a message the Runtime answers", "a reply before the replacement")
 	replaced := c.pid("agent-controller")
 
 	c.startController(46, 47, "TETRAL_RUNTIME_PROCESS_FRESHNESS_MS=60000")
@@ -103,7 +106,7 @@ func TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings(
 	if now, bound := c.binding(session); !bound || now != held {
 		t.Fatalf("the Session's binding after 15s of silence: %+v, bound %v; want %+v", now, bound, held)
 	}
-	if state := c.inputs(session); state != "inbox=accepted owed=0 errors=0 messages=1" {
+	if state := c.inputs(session); state != "inbox=committed owed=0 errors=0 messages=1" {
 		t.Fatalf("after 15s of silence: %s", state)
 	}
 }
@@ -111,11 +114,18 @@ func TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings(
 func TestEngineChainAReplacedControllerRenewsNoRuntimeByItsOwnSettings(t *testing.T) {
 	c := newEngineChain(t)
 	c.init()
+	provider := c.withModel()
 	key := c.createWorkspace("first")
 	c.start()
 	session := c.createSession(key, c.createAgent(key, "agent"))
-	c.sendMessage(key, session, "a message the Runtime holds")
-	held := c.awaitAccepted(session, 1, "runtime-1")
+	provider.holds("held", "a message whose reply is held", "a reply nobody reads")
+	c.sendMessage(key, session, "a message whose reply is held")
+	provider.reached("held", "arrived", 30*time.Second)
+	c.sendMessage(key, session, "a message the Runtime holds behind it")
+	held := c.awaitDelivered(session, 2, "runtime-1")
+	if state := c.inputs(session); state != "inbox=committed,accepted owed=0 errors=0 messages=2" {
+		t.Fatalf("with the first reply held: %s", state)
+	}
 	var receipt string
 	if err := c.admin.QueryRow(`SELECT registration_receipt FROM runtime_processes WHERE runtime_process_id=$1`, held.processID).Scan(&receipt); err != nil {
 		t.Fatal(err)
@@ -154,7 +164,7 @@ func TestEngineChainAReplacedControllerRenewsNoRuntimeByItsOwnSettings(t *testin
 	if silent := time.Since(last); silent > 12*time.Second {
 		t.Fatalf("the Runtime was retired %s after its last report; the Agent Controller in charge allows 4.5s", silent.Round(time.Millisecond))
 	}
-	if state := c.inputs(session); state != "inbox=queued owed=1 errors=0 messages=1" {
-		t.Fatalf("after the retirement: %s; want the input handed back", state)
+	if state := c.inputs(session); state != "inbox=committed,queued owed=1 errors=0 messages=2" {
+		t.Fatalf("after the retirement: %s; want the input the Runtime had not taken handed back", state)
 	}
 }

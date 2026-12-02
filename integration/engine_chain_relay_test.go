@@ -1,0 +1,243 @@
+package integration
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/encoding"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/tetral-ai/tetral/internal/sessionrpc"
+)
+
+type relayedFrame struct{ data []byte }
+
+type relayCodec struct{}
+
+func (relayCodec) Marshal(value any) ([]byte, error) {
+	frame, ok := value.(*relayedFrame)
+	if !ok {
+		return nil, errors.New("the relay sends frames only")
+	}
+	return frame.data, nil
+}
+
+func (relayCodec) Unmarshal(data []byte, value any) error {
+	frame, ok := value.(*relayedFrame)
+	if !ok {
+		return errors.New("the relay receives frames only")
+	}
+	frame.data = append([]byte(nil), data...)
+	return nil
+}
+
+func (relayCodec) Name() string { return "proto" }
+
+var _ encoding.Codec = relayCodec{} //nolint:staticcheck
+
+type relayedCall struct {
+	method  string
+	request []byte
+	answers [][]byte
+	code    codes.Code
+	ended   bool
+}
+
+type holdPoint int
+
+const (
+	beforeTheCall holdPoint = iota
+	beforeItsAnswer
+)
+
+type heldCall struct {
+	t        *testing.T
+	method   string
+	point    holdPoint
+	matches  func(request []byte) bool
+	arrived  chan struct{}
+	verdict  chan bool
+	taken    bool
+	decided  sync.Once
+	arriving sync.Once
+}
+
+func (h *heldCall) await(limit time.Duration) {
+	h.t.Helper()
+	select {
+	case <-h.arrived:
+	case <-time.After(limit):
+		h.t.Fatalf("no call of %s reached its hold within %s", h.method, limit)
+	}
+}
+
+func (h *heldCall) release() { h.decided.Do(func() { h.verdict <- true }) }
+
+func (h *heldCall) lose() { h.decided.Do(func() { h.verdict <- false }) }
+
+type relay struct {
+	t       *testing.T
+	address string
+	conn    *grpc.ClientConn
+
+	mu    sync.Mutex
+	calls []*relayedCall
+	holds []*heldCall
+}
+
+func newRelay(t *testing.T, target string) *relay {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.ForceCodec(relayCodec{}), grpc.MaxCallRecvMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes), grpc.MaxCallSendMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes))) //nolint:staticcheck
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &relay{t: t, address: listener.Addr().String(), conn: conn}
+	server := grpc.NewServer(grpc.UnknownServiceHandler(r.serve), grpc.ForceServerCodec(relayCodec{}), //nolint:staticcheck
+		grpc.MaxRecvMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes), grpc.MaxSendMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes))
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() {
+		r.mu.Lock()
+		holds := r.holds
+		r.mu.Unlock()
+		for _, hold := range holds {
+			hold.lose()
+		}
+		server.Stop()
+		_ = conn.Close()
+	})
+	return r
+}
+
+func (r *relay) hold(method string, point holdPoint, matches func(request []byte) bool) *heldCall {
+	r.t.Helper()
+	hold := &heldCall{t: r.t, method: method, point: point, matches: matches, arrived: make(chan struct{}), verdict: make(chan bool, 1)}
+	r.mu.Lock()
+	r.holds = append(r.holds, hold)
+	r.mu.Unlock()
+	return hold
+}
+
+func (r *relay) begin(method string, request []byte) (*relayedCall, *heldCall) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	call := &relayedCall{method: method, request: request}
+	r.calls = append(r.calls, call)
+	for _, hold := range r.holds {
+		if !hold.taken && hold.method == method && (hold.matches == nil || hold.matches(request)) {
+			hold.taken = true
+			return call, hold
+		}
+	}
+	return call, nil
+}
+
+func (r *relay) held(ctx context.Context, hold *heldCall, point holdPoint) error {
+	if hold == nil || hold.point != point {
+		return nil
+	}
+	hold.arriving.Do(func() { close(hold.arrived) })
+	select {
+	case forwarded := <-hold.verdict:
+		if !forwarded {
+			return status.Error(codes.Unavailable, "the relay lost this call")
+		}
+		return nil
+	case <-ctx.Done():
+		return status.FromContextError(ctx.Err()).Err()
+	}
+}
+
+func (r *relay) serve(_ any, stream grpc.ServerStream) error {
+	full, _ := grpc.MethodFromServerStream(stream)
+	method := full[strings.LastIndex(full, "/")+1:]
+	ctx := stream.Context()
+	if incoming, ok := metadata.FromIncomingContext(ctx); ok {
+		ctx = metadata.NewOutgoingContext(ctx, incoming.Copy())
+	}
+	request := &relayedFrame{}
+	if err := stream.RecvMsg(request); err != nil {
+		return err
+	}
+	call, hold := r.begin(method, request.data)
+	end := func(err error) error {
+		r.mu.Lock()
+		call.code, call.ended = status.Code(err), true
+		r.mu.Unlock()
+		return err
+	}
+	if err := r.held(ctx, hold, beforeTheCall); err != nil {
+		return end(err)
+	}
+	backend, err := r.conn.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true, ClientStreams: true}, full)
+	if err != nil {
+		return end(err)
+	}
+	if err := backend.SendMsg(request); err != nil {
+		return end(err)
+	}
+	if err := backend.CloseSend(); err != nil {
+		return end(err)
+	}
+	for {
+		answer := &relayedFrame{}
+		err := backend.RecvMsg(answer)
+		if errors.Is(err, io.EOF) {
+			stream.SetTrailer(backend.Trailer())
+			return end(nil)
+		}
+		if err != nil {
+			if heldErr := r.held(ctx, hold, beforeItsAnswer); heldErr != nil {
+				return end(heldErr)
+			}
+			return end(err)
+		}
+		r.mu.Lock()
+		call.answers = append(call.answers, answer.data)
+		first := len(call.answers) == 1
+		r.mu.Unlock()
+		if first {
+			if err := r.held(ctx, hold, beforeItsAnswer); err != nil {
+				return end(err)
+			}
+		}
+		if err := stream.SendMsg(answer); err != nil {
+			return end(err)
+		}
+	}
+}
+
+func (r *relay) callsOf(method string) []relayedCall {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var calls []relayedCall
+	for _, call := range r.calls {
+		if call.method == method {
+			calls = append(calls, relayedCall{method: call.method, request: call.request, answers: append([][]byte(nil), call.answers...), code: call.code, ended: call.ended})
+		}
+	}
+	return calls
+}
+
+func decoded[M proto.Message](t *testing.T, data []byte, message M) M {
+	t.Helper()
+	if err := proto.Unmarshal(data, message); err != nil {
+		t.Fatalf("a relayed message does not decode as %T: %v", message, err)
+	}
+	return message
+}

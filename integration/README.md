@@ -63,7 +63,6 @@ yourself.
 
 | Test | File | What it proves |
 | --- | --- | --- |
-| `TestEngineChainSmoke` | `engine_chain_smoke_test.go` | a message sent through the public address is accepted by the Runtime the database names |
 | `TestEngineChainK1InitWorkspacesStartStopAndRepeat` | `engine_chain_k1_test.go` | `init`, two workspaces, `start`, `stop`, and each of them repeated |
 | `TestEngineChainK1InterruptedInitFinishesOnItsRetry` | `engine_chain_k1_test.go` | an `init` stopped half way is finished by the next |
 | `TestEngineChainK1AFailedChildFailsTheStartAndLeavesNoProcess` | `engine_chain_k1_test.go` | a process that cannot start fails `start`, and nothing is left running |
@@ -71,23 +70,23 @@ yourself.
 | `TestEngineChainK1OnTheComposeFilesDatabaseWithItsOwnAccount` | `engine_chain_k1_databases_test.go` | the compose file's database and its ordinary account |
 | `TestEngineChainK2EachCredentialOnItsOwnPathsThroughTheEntry` | `engine_chain_k2_test.go` | an API key, an exchanged token and a connection key each open their own routes and no other |
 | `TestEngineChainK3ARoleTokenAndAUserCredentialAreNeverTakenForEachOther` | `engine_chain_k3_test.go` | a process's role token opens no public route, and a developer's credential opens no call between processes |
-| `TestEngineChainK4ASilentRuntimeIsRetiredAndItsSessionsAndInputsHandedBack` | `engine_chain_k4_test.go` | a killed Runtime is retired within the freshness time; its Sessions and inputs go to another Runtime; its late writes change nothing |
-| `TestEngineChainK5ARuntimeStartedAgainTakesItsOwedInputsOnce` | `engine_chain_k5_k6_k7_test.go` | a Runtime started again takes what it owed, once |
-| `TestEngineChainK5ANewIncarnationWhileTheOldLivesTakesTheRuntimeAtItsFirstAcceptingReport` | `engine_chain_k5_k6_k7_test.go` | a second start of the same Runtime retires the first at its first report |
-| `TestEngineChainK6AMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime` | `engine_chain_k5_k6_k7_test.go` | with no Runtime a message stays owed and uses no try; the first Runtime gets it |
-| `TestEngineChainK7RuntimesOfDifferentCapacitiesOnOneHost` | `engine_chain_k5_k6_k7_test.go` | Sessions are placed up to each Runtime's capacity; one more waits until a place is free |
+| `TestEngineChainASilentRuntimeIsRetiredAndItsSessionsAndInputsHandedBack` | `engine_chain_runtime_loss_test.go` | a Runtime killed while the model answers two of its Sessions is retired within the freshness time: each open turn is ended as failed and marked rescheduled, the message it had not taken is owed again, the model sees both requests dropped, the killed Runtime's late report and write change nothing, and the other Runtime's turn is answered and asked once |
+| `TestEngineChainARuntimeStartedAgainAsksItsOpenTurnAgainAndTakesItsOwedInputsOnce` | `engine_chain_runtime_loss_test.go` | a Runtime killed while the model answers is started again: the open turn is asked again without the message behind it and answered, the message behind it then gets its own turn, and each event, row and reply is stored once |
+| `TestEngineChainANewIncarnationWhileTheOldLivesTakesTheRuntimeAtItsFirstAcceptingReport` | `engine_chain_runtime_loss_test.go` | a second start of the same Runtime retires the first at its first report; the turn answered before it stays, and the next message is answered by the new one |
+| `TestEngineChainAMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime` | `engine_chain_runtime_placement_test.go` | with no Runtime a message stays owed and uses no try; the first Runtime gets it and the model answers it |
+| `TestEngineChainRuntimesOfDifferentCapacitiesOnOneHost` | `engine_chain_runtime_placement_test.go` | Sessions are placed up to each Runtime's capacity and answered; one more waits, also while the only Runtime with a free place is down, and is answered once that Runtime is started again; the model is asked once for each Session |
 | `TestEngineChainK8AnImageStoredThroughTheAPIIsReadBackThroughTheEventList` | `engine_chain_k8_test.go` | an image goes into the object store and comes back through the event list |
 | `TestEngineChainK9AProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAfterARestart` | `engine_chain_k9_test.go` | a model key given on standard input is in no file of the home and is found again after a restart |
 | `TestEngineChainK11ACrossingOperationLeavesOrdinaryReadsInTheirWorkspace` | `engine_chain_k11_test.go` | one workspace's reads are untouched by another workspace's work |
 | `TestEngineChainAnIdleSessionIsArchivedWhileItsMessageWaitsAndTheMessageIsVoided` | `engine_chain_archive_test.go` | a Session that shows idle is archived though no Runtime has taken its message; the message is voided and no Runtime gets it later |
 | `TestEngineChainAnIdleThreadIsArchivedWhileItsMessageWaitsAndTheMessageIsVoided` | `engine_chain_archive_test.go` | the same for a thread's archive |
-| `TestEngineChainAnIdleSessionIsArchivedWhileARuntimeHoldsItsMessageAndTheRuntimesCommitIsRefused` | `engine_chain_archive_test.go` | the same while a Runtime holds the message: the Runtime's commit of it is refused and the Session's binding is released (about a minute, the release's cycle) |
-| `TestEngineChainAThreadArchiveAndARuntimesCommitAtTheSameTimeBothEndWithNoInternalError` | `engine_chain_archive_test.go` | a thread's archive and the Runtime's commit of that thread's message, held until both wait for a lock: the commit is stored, the archive answers 200 or 409, and no internal error is recorded |
-| `TestEngineChainConfigurationUpdateQueuesInArrivalOrder` | `engine_chain_configuration_queue_test.go` | two changes of an unbound Session owe nothing and its first load is under the latest generation; work stored while Agent Controller is stopped reaches the Runtime in the order it arrived: a notice, one configuration call of the latest of two changes, a notice; then a message, a notice, a change, a message |
-| `TestEngineChainArchivedSessionIdleReleaseFreesCapacityForNextSession` | `engine_chain_release_test.go` | on a Runtime with one place, the archive of the Session that holds it is followed by its release and the Runtime's cleanup, and the same process accepts the next Session |
-| `TestEngineChainDeletedSessionCleansBindingAttachmentsAndFreesCapacity` | `engine_chain_release_test.go` | a deleted Session's binding, attachment row and stored object are gone, its cleanup is marked finished, the same process accepts the next Session, and no answer about it holds an internal word |
-| `TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings` | `engine_chain_controller_test.go` | a second Agent Controller started beside the first: the first exits, and a silent Runtime is not retired by the first's shorter freshness time |
-| `TestEngineChainAReplacedControllerRenewsNoRuntimeByItsOwnSettings` | `engine_chain_controller_test.go` | a replaced Agent Controller with a longer freshness time, still running: a Runtime's report to it is refused and moves no time, and the Agent Controller in charge retires the Runtime by its own shorter time |
+| `TestEngineChainAnIdleSessionIsArchivedWhileARuntimeHoldsItsMessageAndTheRuntimeLetsTheVoidedMessageGo` | `engine_chain_archive_test.go` | the same while a Runtime holds the message, its first write held on the way to Agent Controller: the archive voids the message, the Runtime's start of a run is answered stale, the Runtime writes nothing more, the Session stays idle and archived with no error event, and its binding is released |
+| `TestEngineChainAThreadArchiveAndARuntimesStartOfARunAtTheSameTimeBothEndWithNoInternalError` | `engine_chain_archive_test.go` | a thread's archive and the Runtime's start of a run for that thread's message, held until both wait for a lock: the run starts, the archive answers 409, the turn is answered, and no internal error is recorded |
+| `TestEngineChainConfigurationUpdateQueuesInArrivalOrder` | `engine_chain_configuration_queue_test.go` | two changes of an unbound Session owe nothing and its first load is under the latest generation; work stored while Agent Controller is stopped reaches the Runtime in the order it arrived: a notice, one configuration call of the latest of two changes, a notice; then a message, a notice, a change, a message; every message is then answered, every stored input is committed, the model is asked under the first turn's system prompt throughout, and its last request holds each message and each notice once, in order |
+| `TestEngineChainArchivedSessionIdleReleaseFreesCapacityForNextSession` | `engine_chain_release_test.go` | on a Runtime with one place, the archive of the answered Session that holds it is followed by its release and the Runtime's cleanup, and the same process accepts and answers the next Session |
+| `TestEngineChainDeletedSessionCleansBindingAttachmentsAndFreesCapacity` | `engine_chain_release_test.go` | a deleted Session, whose image message was answered, loses its binding, attachment row and stored object, its cleanup is marked finished, the same process accepts and answers the next Session, and no answer about it holds an internal word |
+| `TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings` | `engine_chain_controller_test.go` | a second Agent Controller started beside the first, after a turn was answered: the first exits, and a silent Runtime is not retired by the first's shorter freshness time |
+| `TestEngineChainAReplacedControllerRenewsNoRuntimeByItsOwnSettings` | `engine_chain_controller_test.go` | a replaced Agent Controller with a longer freshness time, still running: a Runtime's report to it is refused and moves no time, and the Agent Controller in charge retires the Runtime, whose model reply is held, by its own shorter time and hands back the message that Runtime had not taken |
 | `TestEngineChainAnInternalFailureOfARequestIsRecordedAndCountedOnceForTheOperator` | `engine_chain_operator_signal_test.go` | a request that fails inside answers `internal error` and leaves one operator's record and one count |
 | `TestEngineChainAQuietRoutesInternalFailureIsRecordedAndCountedAndItsSuccessLeavesNoRecord` | `engine_chain_operator_signal_test.go` | a machine's heartbeat that fails inside answers 500 and leaves one operator's record and one count; one that succeeds leaves no record |
 | `TestEachSessionsMachineTableCarriesItsOwnComputersFacts` | `engine_chain_vectors_test.go` | each Session's machine table and machine messages hold its own computers' facts; pins `machine-table/two-sessions-one-device.json` for the Runtime's tests |
@@ -97,16 +96,38 @@ yourself.
 
 ## A test that talks to a model
 
-A test that needs a model's reply calls `newConversation(t)`. It starts the
-[fake provider](fakeprovider/README.md) on two ports of the test's block and
-gives the launcher a bin directory of the test's own: the real
-`tetral-server`, `tetral-entry`, `tetral-agent-controller` and
-`tetral-agent-runtime`, and a `gateway.js` built for the test from the
-production entry, whose provider requests go to the fake provider. The test
-says what each request is answered (`provider.expect(…)`), waits for a
-request (`provider.reached(id, "arrived" | "finished" | "disconnected", limit)`)
-and lets a held one go on (`provider.release(id)`). A request no expectation
-matches, or an expectation no request met, fails the test.
+A test that sends a message to a Runtime needs a model's reply: the Runtime
+runs the turn. `provider := c.withModel()`, called after `c.init()` and before
+`c.start()`, starts the [fake provider](fakeprovider/README.md) on two ports
+of the test's block, stores a platform key for it and gives the launcher a bin
+directory of the test's own: the real `tetral-server`, `tetral-entry`,
+`tetral-agent-controller` and `tetral-agent-runtime`, and a `gateway.js` built
+for the test from the production entry, whose provider requests go to the fake
+provider. `newConversation(t)` is the same with one workspace and one agent
+made. `c.createAgent` makes an agent of the model the key is for.
+
+The test says what each request is answered (`provider.answers(id, text, reply)`
+for a request that holds `text`, `provider.holds(…)` for one kept until
+`provider.release(id)`, `provider.expect(…)` for every other script), waits for
+a request (`provider.reached(id, "arrived" | "finished" | "disconnected", limit)`)
+and reads what the model was asked (`arrival.asked(t)`: the system segments
+and the history, one line for each block). A request no expectation matches,
+or an expectation no request met, fails the test. `c.awaitTranscript(key,
+session, limit, lines…)` waits for the Session's events and compares them all;
+`c.awaitAnswered(key, session, message, reply, …)` does so for turns that were
+each answered once.
+
+The Gateway gives a provider 30 seconds to its first byte, so a held request is
+released, or its caller ended, before that; a request held longer fails as a
+provider's timeout would and is asked again.
+
+A test that needs a call between the Runtime and Agent Controller or the
+gateway held, lost or read calls `newRelayedConversation(t)`: the launcher
+starts the three other processes, and the test starts the real Runtime behind
+two relays (`v.controller`, `v.gateway`). `relay.hold(method, beforeTheCall |
+beforeItsAnswer, matches)` keeps the first such call until the test releases or
+loses it, and `relay.callsOf(method)` returns each call's request, answers and
+status, decoded with `decoded(t, bytes, &message)`.
 
 The paths no test drives yet, and the check that would prove each, are listed
 in [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).
@@ -140,8 +161,9 @@ cargo test --locked -p tetral-runtime-testkit --test thread_level --test session
 
 ## The fixture
 
-`engine_chain_fixture_test.go` holds it; `engine_chain_k4_test.go` and
-`engine_chain_k5_k6_k7_test.go` add the helpers for Runtimes and rows.
+`engine_chain_fixture_test.go` holds it; `engine_chain_runtime_loss_test.go`
+and `engine_chain_runtime_placement_test.go` add the helpers for Runtimes and
+rows.
 
 | What a test does | With |
 | --- | --- |
@@ -160,7 +182,8 @@ cargo test --locked -p tetral-runtime-testkit --test thread_level --test session
 | the commands a Runtime served, in order | `c.awaitServed("runtime-1", want)` waits until the log holds as many and compares them all; `c.runtimeCalls("runtime-1")` reads them once. Both need `TETRAL_LOG_LEVEL=debug` |
 
 When a launcher command fails, the failure prints the command's output and the
-last lines of each process's log.
+last lines of each process's log. When a test fails, it prints the last
+warnings and errors each process recorded.
 
 ## Add a test
 

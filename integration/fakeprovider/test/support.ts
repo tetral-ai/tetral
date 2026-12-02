@@ -20,11 +20,11 @@ export async function scriptedProvider(): Promise<Scripted> {
       if (answer.status !== 200) throw new Error(`expectation ${expectation.id} was refused: ${await answer.text()}`);
     },
     release: async (id) => {
-      const answer = await control(`/expectations/${id}/release`, { method: "POST" });
+      const answer = await control(`/expectations/${encodeURIComponent(id)}/release`, { method: "POST" });
       if (answer.status !== 200) throw new Error(`the release of ${id} was refused: ${await answer.text()}`);
     },
     reached: async (id, reached, withinMs) => {
-      const answer = await control(`/expectations/${id}/arrival?reached=${reached}&within_ms=${withinMs}`);
+      const answer = await control(`/expectations/${encodeURIComponent(id)}/arrival?reached=${reached}&within_ms=${withinMs}`);
       const body = await answer.json() as Arrival;
       return { status: answer.status, arrival: answer.status === 200 ? body : undefined };
     },

@@ -46,14 +46,14 @@ test("a wait for a request that never arrives ends at its limit as a failure", a
 
 test("two held requests are answered apart, each when the test releases it, and an expectation is met once", async () => {
   await fake.expect({ id: "first", contains: "question one", held: true, answer: { kind: "reply", events: [{ type: "text", text: "answer one" }] } });
-  await fake.expect({ id: "second", contains: "question two", held: true, answer: { kind: "reply", events: [{ type: "text", text: "answer two" }] } });
+  await fake.expect({ id: "the second / of two", contains: "question two", held: true, answer: { kind: "reply", events: [{ type: "text", text: "answer two" }] } });
   const one = fetch(`${fake.url}/v1/messages`, messages("question one")).then((answer) => answer.text());
   const two = fetch(`${fake.url}/v1/messages`, messages("question two")).then((answer) => answer.text());
   expect((await fake.reached("first", "arrived", 5_000)).arrival?.credential).toBe("key-of-the-messages-route");
-  expect((await fake.reached("second", "arrived", 5_000)).status).toBe(200);
-  await fake.release("second");
+  expect((await fake.reached("the second / of two", "arrived", 5_000)).status).toBe(200);
+  await fake.release("the second / of two");
   expect(await two).toContain("answer ");
-  expect((await fake.reached("second", "finished", 5_000)).status).toBe(200);
+  expect((await fake.reached("the second / of two", "finished", 5_000)).status).toBe(200);
   expect((await fake.reached("first", "finished", 200)).status).toBe(408);
   await fake.release("first");
   const first = await one;

@@ -15,19 +15,20 @@ import (
 	"github.com/tetral-ai/tetral/integration/enginetest"
 )
 
-func newOneSlotChain(t *testing.T, settings ...string) (c *engineChain, key, agent string) {
+func newOneSlotChain(t *testing.T, settings ...string) (c *engineChain, provider *fakeProvider, key, agent string) {
 	t.Helper()
 	c = newEngineChain(t)
 	c.developer = enginetest.NewDeveloper(t)
 	c.init()
+	provider = c.withModel()
 	c.setCapacity("runtime-1", 1)
 	c.env = append(append(c.env, "TETRAL_LOG_LEVEL=debug", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=3600000"), settings...)
 	key = c.createWorkspace("first")
 	c.start()
-	return c, key, c.createAgent(key, "agent")
+	return c, provider, key, c.createAgent(key, "agent")
 }
 
-func (c *engineChain) releasedAndTakenByTheNextSession(key, agent, released string, held sessionBinding) {
+func (c *engineChain) releasedAndTakenByTheNextSession(provider *fakeProvider, key, agent, released string, held sessionBinding) {
 	c.t.Helper()
 	served := []string{"AcceptInput OK", "CleanupSession OK", "AcceptInput OK"}
 	c.eventually("the Session released and its Runtime told", 20*time.Second, func() (bool, string) {
@@ -39,22 +40,26 @@ func (c *engineChain) releasedAndTakenByTheNextSession(key, agent, released stri
 		c.t.Fatalf("before the next Session the Runtime served %v; want %v", calls, served[:2])
 	}
 	next := c.createSession(key, agent)
+	provider.answers("next", "a message for the freed place", "a reply from the freed place")
 	c.sendMessage(key, next, "a message for the freed place")
-	taken := c.awaitAccepted(next, 1, "runtime-1")
+	taken := c.awaitDelivered(next, 1, "runtime-1")
 	if taken.processID != held.processID || taken.generation <= held.generation {
 		c.t.Fatalf("the next Session is bound as %+v; want the process of %+v under a later generation", taken, held)
 	}
 	c.awaitServed("runtime-1", served)
-	if state := c.inputs(next); state != "inbox=accepted owed=0 errors=0 messages=1" {
+	c.awaitAnswered(key, next, "a message for the freed place", "a reply from the freed place")
+	if state := c.inputs(next); state != "inbox=committed owed=0 errors=0 messages=1" {
 		c.t.Fatalf("the next Session: %s", state)
 	}
 }
 
 func TestEngineChainArchivedSessionIdleReleaseFreesCapacityForNextSession(t *testing.T) {
-	c, key, agent := newOneSlotChain(t, "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1s")
+	c, provider, key, agent := newOneSlotChain(t, "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1s")
 	archived := c.createSession(key, agent)
+	provider.answers("first", "a message that takes the one place", "a reply from the one place")
 	c.sendMessage(key, archived, "a message that takes the one place")
-	held := c.awaitAccepted(archived, 1, "runtime-1")
+	held := c.awaitDelivered(archived, 1, "runtime-1")
+	c.awaitAnswered(key, archived, "a message that takes the one place", "a reply from the one place")
 	var capacity int
 	if err := c.admin.QueryRow(`SELECT capacity FROM runtime_processes WHERE runtime_process_id=$1`, held.processID).Scan(&capacity); err != nil || capacity != 1 {
 		t.Fatalf("the Runtime process registered capacity %d, %v; want 1", capacity, err)
@@ -62,8 +67,8 @@ func TestEngineChainArchivedSessionIdleReleaseFreesCapacityForNextSession(t *tes
 
 	c.archive(key, archived)
 
-	c.releasedAndTakenByTheNextSession(key, agent, archived, held)
-	if state := c.inputs(archived); state != "inbox=cancelled owed=0 errors=0 messages=1" {
+	c.releasedAndTakenByTheNextSession(provider, key, agent, archived, held)
+	if state := c.inputs(archived); state != "inbox=committed owed=0 errors=0 messages=1" {
 		t.Fatalf("the archived Session: %s", state)
 	}
 	if shown, isArchived := c.sessionShows(key, archived); shown != "idle" || !isArchived {
@@ -72,8 +77,9 @@ func TestEngineChainArchivedSessionIdleReleaseFreesCapacityForNextSession(t *tes
 }
 
 func TestEngineChainDeletedSessionCleansBindingAttachmentsAndFreesCapacity(t *testing.T) {
-	c, key, agent := newOneSlotChain(t)
+	c, provider, key, agent := newOneSlotChain(t)
 	deleted := c.createSession(key, agent)
+	provider.expect(providerExpectation{ID: "image", Answer: textReply("a reply to the image")})
 	picture := image.NewRGBA(image.Rect(0, 0, 16, 9))
 	for x := range 16 {
 		picture.Set(x, x%9, color.RGBA{R: uint8(x * 16), G: 40, B: 200, A: 255})
@@ -90,7 +96,8 @@ func TestEngineChainDeletedSessionCleansBindingAttachmentsAndFreesCapacity(t *te
 	if sent.status != http.StatusOK {
 		t.Fatalf("send the image: %d %s", sent.status, sent.body)
 	}
-	held := c.awaitAccepted(deleted, 1, "runtime-1")
+	held := c.awaitDelivered(deleted, 1, "runtime-1")
+	c.awaitAnswered(key, deleted, "<image>", "a reply to the image")
 	stored := func() (rows int, files []string) {
 		t.Helper()
 		if err := c.admin.QueryRow(`SELECT count(*) FROM session_attachments WHERE session_id=$1`, deleted).Scan(&rows); err != nil {
@@ -117,7 +124,7 @@ func TestEngineChainDeletedSessionCleansBindingAttachmentsAndFreesCapacity(t *te
 	if rows, files := stored(); rows != 0 || len(files) != 0 {
 		t.Fatalf("after the cleanup: %d attachment rows, the image's bytes in %v; want none of either", rows, files)
 	}
-	c.releasedAndTakenByTheNextSession(key, agent, deleted, held)
+	c.releasedAndTakenByTheNextSession(provider, key, agent, deleted, held)
 
 	answers = append(answers,
 		c.call(http.MethodGet, "/v1/sessions/"+deleted, apiKey(key), nil),

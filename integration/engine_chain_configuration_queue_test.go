@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -100,6 +101,7 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 	c := newEngineChain(t)
 	c.developer = enginetest.NewDeveloper(t)
 	c.init()
+	provider := c.withModel()
 	c.env = append(c.env, "TETRAL_LOG_LEVEL=debug")
 	key := c.createWorkspace("first")
 	c.start()
@@ -133,6 +135,7 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 	}
 	notices := 0
 	var computer string
+	var computers []string
 	notify := func() {
 		t.Helper()
 		notices++
@@ -145,6 +148,7 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		header.Set("Idempotency-Key", fmt.Sprint("computer-", notices))
 		added := done("add a computer", c.call(http.MethodPost, sessionPath+"/computers", header, map[string]any{"type": "cloud", "working_directory": "/srv"}), http.StatusCreated)
 		computer, _ = added["id"].(string)
+		computers = append(computers, computer)
 	}
 
 	addDrive()
@@ -159,8 +163,11 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 	if generation != 3 || afterAcceptOrder != 0 || bound != 0 || accepted != 0 {
 		t.Fatalf("after two changes of the unbound Session: generation %d, config_after_accept_order %d, %d bindings, %d inputs; want 3, 0, 0, 0", generation, afterAcceptOrder, bound, accepted)
 	}
+	provider.answers("first", "the first message", "a reply to the first message")
 	c.sendMessage(key, session, "the first message")
-	c.awaitAccepted(session, 1, "runtime-1")
+	c.awaitDelivered(session, 1, "runtime-1")
+	history := append([]string{"session.thread_created", "session.updated"}, answered("the first message", "a reply to the first message")...)
+	c.awaitTranscript(key, session, 30*time.Second, history...)
 	if got, want := c.configStanding(session), (configStanding{sessionGeneration: 3, bindingGeneration: 3}); got != want {
 		t.Fatalf("after the first load: %+v; want %+v", got, want)
 	}
@@ -191,7 +198,7 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		}
 		return inbox
 	}
-	released := func(queued []inboxRow, wantCalls []string, want configStanding) {
+	released := func(queued []inboxRow, wantStatuses, wantCalls []string, want configStanding) {
 		t.Helper()
 		served = append(served, wantCalls...)
 		stepped = append(stepped, fmt.Sprintf("runtime_config_update:%s:%d accepted", session, want.sessionGeneration))
@@ -200,15 +207,15 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 			return inbox[len(inbox)-len(queued):]
 		}
 		c.eventually("the queued work delivered and its records written", time.Minute, func() (bool, string) {
-			accepted := 0
-			for _, row := range delivered() {
-				if row.status == "accepted" {
-					accepted++
+			standing := 0
+			for index, row := range delivered() {
+				if slices.Contains(strings.Split(wantStatuses[index], " or "), row.status) {
+					standing++
 				}
 			}
-			calls, steps, standing := c.runtimeCalls("runtime-1"), c.configSteps("agent-controller-10", session), c.configStanding(session)
-			return accepted == len(queued) && standing == want && len(calls) >= len(served) && len(steps) >= len(stepped),
-				fmt.Sprint(calls, steps, standing, delivered())
+			calls, steps, config := c.runtimeCalls("runtime-1"), c.configSteps("agent-controller-10", session), c.configStanding(session)
+			return standing == len(queued) && config == want && len(calls) >= len(served) && len(steps) >= len(stepped),
+				fmt.Sprint(calls, steps, config, delivered())
 		})
 		if calls := c.runtimeCalls("runtime-1"); !reflect.DeepEqual(calls, served) {
 			t.Fatalf("the Runtime served %v; want %v", calls, served)
@@ -216,10 +223,13 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		if steps := c.configSteps("agent-controller-10", session); !reflect.DeepEqual(steps, stepped) {
 			t.Fatalf("Agent Controller's configuration steps were %v; want %v", steps, stepped)
 		}
-		accepted := delivered()
-		for index, row := range accepted {
-			if row.id != queued[index].id || row.status != "accepted" || (index > 0 && !row.updatedAt.After(accepted[index-1].updatedAt)) {
-				t.Fatalf("the queued inputs ended as %+v; want each accepted after the one stored before it", accepted)
+		var earlier time.Time
+		for index, row := range delivered() {
+			if row.id != queued[index].id || !slices.Contains(strings.Split(wantStatuses[index], " or "), row.status) || (row.status == "accepted" && !row.updatedAt.After(earlier)) {
+				t.Fatalf("the queued inputs ended as %+v; want %v, each accepted after the one stored before it", delivered(), wantStatuses)
+			}
+			if row.status == "accepted" {
+				earlier = row.updatedAt
 			}
 		}
 		if got := c.configStanding(session); got != want {
@@ -234,9 +244,10 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		t.Fatalf("with two changes stored and none sent: %+v; want %+v", got, want)
 	}
 	controller := c.startController(10, 11)
-	released(inbox,
+	released(inbox, []string{"accepted", "accepted"},
 		[]string{"AcceptNonStartingInput OK", "ApplyRuntimeConfig OK", "AcceptNonStartingInput OK"},
 		configStanding{sessionGeneration: 5, bindingGeneration: 5})
+	provider.holds("before", "a message before the change", "a reply to the message before the change")
 
 	inbox = queue(controller, []func(){
 		func() { c.sendMessage(key, session, "a message before the change") }, notify,
@@ -247,10 +258,45 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		t.Fatalf("with one change stored between two messages: %+v; want %+v", got, want)
 	}
 	c.startController(10, 11)
-	released(inbox,
+	released(inbox, []string{"committed", "accepted or committed", "accepted or committed"},
 		[]string{"AcceptInput OK", "AcceptNonStartingInput OK", "ApplyRuntimeConfig OK", "AcceptInput OK"},
 		configStanding{sessionGeneration: 6, bindingGeneration: 6})
-	if state := c.inputs(session); state != "inbox=accepted,accepted,accepted owed=0 errors=0 messages=3" {
-		t.Fatalf("after both rounds: %s", state)
+	history = append(history, "session.updated", "user.message a message before the change", "session.updated", "user.message a message after the change")
+	history = append(history, answered("", "a reply to the message before the change")[1:]...)
+	if held := provider.reached("before", "arrived", 30*time.Second).asked(t).history; !slices.Contains(held, "user: a message after the change") {
+		provider.answers("after", "a message after the change", "a reply to the message after the change")
+		history = append(history, answered("", "a reply to the message after the change")[1:]...)
+	}
+	provider.release("before")
+	c.awaitTranscript(key, session, 30*time.Second, history...)
+	provider.answers("last", "a last message", "a reply to the last message")
+	c.sendMessage(key, session, "a last message")
+	c.awaitTranscript(key, session, 30*time.Second, append(history, answered("a last message", "a reply to the last message")...)...)
+	for _, row := range c.inbox(session) {
+		if row.status != "committed" {
+			t.Fatalf("after every turn the stored inputs are %+v; want each committed", c.inbox(session))
+		}
+	}
+	arrivals := provider.arrivals()
+	first, last := arrivals[0].asked(t), arrivals[len(arrivals)-1].asked(t)
+	if !reflect.DeepEqual(last.system, first.system) {
+		t.Fatalf("after the Session's drive, computers and tools changed the model was told %q; want the first turn's %q", last.system, first.system)
+	}
+	told := slices.DeleteFunc(slices.Clone(last.history), func(line string) bool { return strings.HasPrefix(line, "assistant: ") })
+	addedLast := "user: Computer added: " + computers[1] + ": cloud computer, working directory /srv"
+	place := slices.Index(told, addedLast)
+	if place < 0 {
+		t.Fatalf("the last turn asked the model with %q; want the computer added between the two messages told", last.history)
+	}
+	if told, want := slices.Delete(told, place, place+1), []string{
+		"user: the first message",
+		"user: Computer added: " + computers[0] + ": cloud computer, working directory /srv",
+		"user: Computer removed: " + computers[0] + ". It is no longer available; do not use it.",
+		"user: Your drives changed. Access changed: $TETRAL_DRIVES/" + drive + " is now read-write.",
+		"user: a message before the change",
+		"user: a message after the change",
+		"user: a last message",
+	}; !reflect.DeepEqual(told, want) {
+		t.Fatalf("the last turn asked the model with %q; want, beside the computer added between the two messages, %q in this order, each once", last.history, want)
 	}
 }

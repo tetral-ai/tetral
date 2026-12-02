@@ -18,14 +18,32 @@ import (
 )
 
 type runtimeProcess struct {
-	cmd  *exec.Cmd
-	grpc string
+	c     *engineChain
+	cmd   *exec.Cmd
+	grpc  string
+	ended chan struct{}
 }
 
-func (c *engineChain) startRuntime(id string, grpcOffset, httpOffset, capacity int) *runtimeProcess {
+func (p *runtimeProcess) signal(signal syscall.Signal) {
+	p.c.t.Helper()
+	if err := p.cmd.Process.Signal(signal); err != nil {
+		p.c.t.Fatalf("signal the Runtime at %s: %v", p.grpc, err)
+	}
+}
+
+func (p *runtimeProcess) awaitExit(limit time.Duration) {
+	p.c.t.Helper()
+	select {
+	case <-p.ended:
+	case <-time.After(limit):
+		p.c.t.Fatalf("the Runtime at %s has not ended within %s", p.grpc, limit)
+	}
+}
+
+func (c *engineChain) startRuntime(id string, grpcOffset, httpOffset, capacity int, settings ...string) *runtimeProcess {
 	c.t.Helper()
 	home := launcher.Home{Dir: c.home}
-	settings, err := home.ReadSettings()
+	stored, err := home.ReadSettings()
 	if err != nil {
 		c.t.Fatal(err)
 	}
@@ -43,26 +61,29 @@ func (c *engineChain) startRuntime(id string, grpcOffset, httpOffset, capacity i
 		c.t.Fatal(err)
 	}
 	cmd := exec.Command(filepath.Join(c.bin, "tetral-agent-runtime")) //nolint:gosec
-	cmd.Env = []string{
+	cmd.Env = append([]string{
 		"PATH=" + os.Getenv("PATH"), "TETRAL_DEPLOYMENT_ENVIRONMENT=local", "TETRAL_SERVICE_VERSION=dev",
-		"TETRAL_DATABASE_URL=" + settings.DatabaseURL, roletoken.EnvPublicKey + "=" + secrets.RolePublicKey, roletoken.EnvToken + "=" + token,
+		"TETRAL_DATABASE_URL=" + stored.DatabaseURL, roletoken.EnvPublicKey + "=" + secrets.RolePublicKey, roletoken.EnvToken + "=" + token,
 		"TETRAL_BLOB_DIRECTORY=" + filepath.Join(c.home, "objects"),
 		"TETRAL_RUNTIME_ID=" + id, "TETRAL_RUNTIME_GRPC_ADDR=" + address(grpcOffset), "TETRAL_RUNTIME_HTTP_ADDR=" + address(httpOffset),
 		"TETRAL_RUNTIME_CAPACITY=" + strconv.Itoa(capacity), "TETRAL_AGENT_CONTROLLER_GRPC_ADDR=" + address(10), "TETRAL_PROVIDER_GATEWAY_GRPC_ADDR=" + address(12),
-	}
+	}, settings...)
 	cmd.Stdout, cmd.Stderr = log, log
 	if err := cmd.Start(); err != nil {
 		c.t.Fatal(err)
 	}
-	p := &runtimeProcess{cmd: cmd, grpc: address(grpcOffset)}
+	p := &runtimeProcess{c: c, cmd: cmd, grpc: address(grpcOffset), ended: make(chan struct{})}
+	go func() {
+		_ = cmd.Wait()
+		close(p.ended)
+	}()
 	c.t.Cleanup(func() {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
-		done := make(chan struct{})
-		go func() { _ = cmd.Wait(); close(done) }()
 		select {
-		case <-done:
+		case <-p.ended:
 		case <-time.After(30 * time.Second):
 			_ = cmd.Process.Kill()
+			<-p.ended
 		}
 		_ = log.Close()
 	})
@@ -99,86 +120,15 @@ func (c *engineChain) messageEvents(session string) string {
 	return events
 }
 
-func TestEngineChainK5ARuntimeStartedAgainTakesItsOwedInputsOnce(t *testing.T) {
+func TestEngineChainAMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime(t *testing.T) {
 	c := newEngineChain(t)
 	c.init()
-	key := c.createWorkspace("first")
-	c.start()
-	session := c.createSession(key, c.createAgent(key, "agent"))
-	c.sendMessage(key, session, "one")
-	c.sendMessage(key, session, "two")
-	before := c.awaitAccepted(session, 2, "runtime-1")
-	events := c.messageEvents(session)
-	_, _, firstOrder := c.currentProcess("runtime-1")
-	c.kill("runtime-1")
-	c.eventually("the killed incarnation retired", 40*time.Second, func() (bool, string) { return c.processRetired(before.processID), "" })
-	c.startRuntime("runtime-1", 40, 41, 4)
-	after := c.awaitAccepted(session, 2, "runtime-1")
-	nextID, address, order := c.currentProcess("runtime-1")
-	if after.processID != nextID || nextID == before.processID || order <= firstOrder || address != net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+40)) {
-		t.Fatalf("after A started again: bound to %s, current %s at %s order %d (was %s order %d)", after.processID, nextID, address, order, before.processID, firstOrder)
-	}
-	if got := c.messageEvents(session); got != events || c.inputs(session) != "inbox=accepted,accepted owed=0 errors=0 messages=2" {
-		t.Fatalf("after the new incarnation took the inputs: events %s (were %s), %s; want each event and row once", got, events, c.inputs(session))
-	}
-	t.Logf("new incarnation %s, registration %d after %d, took both inputs", nextID, order, firstOrder)
-}
-
-func TestEngineChainK5ANewIncarnationWhileTheOldLivesTakesTheRuntimeAtItsFirstAcceptingReport(t *testing.T) {
-	c := newEngineChain(t)
-	c.init()
-	key := c.createWorkspace("first")
-	c.start()
-	session := c.createSession(key, c.createAgent(key, "agent"))
-	c.sendMessage(key, session, "before")
-	old := c.awaitAccepted(session, 1, "runtime-1")
-	oldAddress := net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+40))
-	c.startRuntime("runtime-1", 44, 45, 4)
-	newAddress := net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+44))
-	c.eventually("the new incarnation current", 30*time.Second, func() (bool, string) {
-		_, address, _ := c.currentProcess("runtime-1")
-		return address == newAddress, address
-	})
-	if !c.processRetired(old.processID) {
-		t.Fatal("the old incarnation is not retired at the new one's promotion")
-	}
-	c.sendMessage(key, session, "after")
-	after := c.awaitAccepted(session, 2, "runtime-1")
-	newID, address, _ := c.currentProcess("runtime-1")
-	if after.processID != newID || address != newAddress || address == oldAddress {
-		t.Fatalf("after the promotion the Session is bound to %s at %s; want the new incarnation at %s", after.processID, address, newAddress)
-	}
-	oldPID := c.pid("runtime-1")
-	c.eventually("the old incarnation ended by its refused report", 30*time.Second, func() (bool, string) {
-		return !processAlive(oldPID), fmt.Sprintf("pid %d alive", oldPID)
-	})
-	if current, address, _ := c.currentProcess("runtime-1"); !c.processRetired(old.processID) || current != newID || address != newAddress {
-		t.Fatalf("after the old incarnation's report: old retired %t, current %s at %s; want the old retired and the new current", c.processRetired(old.processID), current, address)
-	}
-	if got := c.messageEvents(session); strings.Count(got, ",") != 1 {
-		t.Fatalf("events after the takeover: %s; want each message once", got)
-	}
-	t.Logf("old incarnation at %s retired and ended at its next report; new incarnation at %s holds both inputs", oldAddress, newAddress)
-}
-
-func (c *engineChain) waitingLooks(session string) int {
-	c.t.Helper()
-	n := 0
-	for _, record := range c.logRecords("agent-controller") {
-		if record["event.kind"] == "delivery_step" && record["session.id"] == session && record["finalization.disposition"] == "waiting" {
-			n++
-		}
-	}
-	return n
-}
-
-func TestEngineChainK6AMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime(t *testing.T) {
-	c := newEngineChain(t)
-	c.init()
+	provider := c.withModel()
 	c.removeRuntime("runtime-1")
 	key := c.createWorkspace("first")
 	c.start()
 	session := c.createSession(key, c.createAgent(key, "agent"))
+	provider.answers("first", "no runtime yet", "a reply from the first Runtime")
 	c.sendMessage(key, session, "no runtime yet")
 	events := c.messageEvents(session)
 	for look := 1; look <= 4; look++ {
@@ -195,15 +145,20 @@ func TestEngineChainK6AMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime(t 
 	t.Logf("%d looks with no Runtime, input owed, no try used, no error", c.waitingLooks(session))
 	c.writeRuntime("runtime-1", 40, 41, 4)
 	c.startRuntime("runtime-1", 40, 41, 4)
-	c.awaitAccepted(session, 1, "runtime-1")
+	c.awaitDelivered(session, 1, "runtime-1")
+	c.awaitAnswered(key, session, "no runtime yet", "a reply from the first Runtime")
 	if got := c.messageEvents(session); got != events {
-		t.Fatalf("the accepted input's event: %s; want the original %s", got, events)
+		t.Fatalf("the delivered input's event: %s; want the original %s", got, events)
 	}
 }
 
-func TestEngineChainK7RuntimesOfDifferentCapacitiesOnOneHost(t *testing.T) {
+func TestEngineChainRuntimesOfDifferentCapacitiesOnOneHost(t *testing.T) {
 	c := newEngineChain(t)
 	c.init()
+	provider := c.withModel()
+	for _, turn := range []string{"first placed", "second placed", "third placed"} {
+		provider.expect(providerExpectation{ID: turn, Answer: textReply("a reply to a placed Session")})
+	}
 	c.setCapacity("runtime-1", 1)
 	c.writeRuntime("runtime-2", 42, 43, 2)
 	key := c.createWorkspace("first")
@@ -219,10 +174,10 @@ func TestEngineChainK7RuntimesOfDifferentCapacitiesOnOneHost(t *testing.T) {
 		c.eventually("every Session placed or owed", time.Minute, func() (bool, string) {
 			for _, session := range sessions {
 				state := c.inputs(session)
-				if !strings.Contains(state, "accepted") && !strings.Contains(state, "queued") {
+				if !strings.Contains(state, "committed") && !strings.Contains(state, "queued") {
 					return false, state
 				}
-				if b, ok := c.binding(session); strings.Contains(state, "accepted") != ok {
+				if b, ok := c.binding(session); strings.Contains(state, "committed") != ok {
 					return false, fmt.Sprint(b, state)
 				}
 			}
@@ -242,6 +197,7 @@ func TestEngineChainK7RuntimesOfDifferentCapacitiesOnOneHost(t *testing.T) {
 	for _, session := range append(filling, contenders...) {
 		if b, ok := c.binding(session); ok {
 			bound[b.runtimeID] = append(bound[b.runtimeID], session)
+			c.awaitAnswered(key, session, "fill", "a reply to a placed Session")
 		} else {
 			owed = append(owed, session)
 		}
@@ -265,30 +221,22 @@ func TestEngineChainK7RuntimesOfDifferentCapacitiesOnOneHost(t *testing.T) {
 	if _, ok := c.binding(firstSession); ok {
 		t.Fatal("the stopped Runtime's Session is still bound")
 	}
-	if got := c.inputs(firstSession); got != "inbox=queued owed=1 errors=0 messages=1" {
-		t.Fatalf("the stopped Runtime's Session with no room: %s; want owed", got)
+	if got := c.inputs(owed[0]); got != "inbox=queued owed=1 errors=0 messages=1" {
+		t.Fatalf("the contender while the only free place is gone: %s; want owed", got)
 	}
 	for _, session := range bound["runtime-2"] {
 		if b, ok := c.binding(session); !ok || b.runtimeID != "runtime-2" {
 			t.Fatalf("runtime-2 stopped serving %s", session)
 		}
 	}
+	provider.expect(providerExpectation{ID: "placed last", Answer: textReply("a reply to the Session placed last")})
 	c.startRuntime("runtime-1", 40, 41, 1)
-	placed := 0
-	c.eventually("room again: one owed Session accepted on runtime-1", time.Minute, func() (bool, string) {
-		placed = 0
-		for _, session := range []string{owed[0], firstSession} {
-			if b, ok := c.binding(session); ok && b.runtimeID == "runtime-1" && strings.Contains(c.inputs(session), "accepted") {
-				placed++
-			}
-		}
-		return placed == 1, strconv.Itoa(placed)
-	})
-	time.Sleep(3 * time.Second)
-	for _, session := range []string{owed[0], firstSession} {
-		if b, ok := c.binding(session); ok && b.runtimeID != "runtime-1" {
-			t.Fatalf("an owed Session was placed on the full runtime-2: %s", session)
-		}
+	c.awaitDelivered(owed[0], 1, "runtime-1")
+	c.awaitAnswered(key, owed[0], "fill", "a reply to the Session placed last")
+	if b, ok := c.binding(firstSession); ok {
+		t.Fatalf("the stopped Runtime's Session, which owes nothing, was bound again: %+v", b)
 	}
-	t.Logf("bound %v; contender owed %s; after runtime-1 stopped and started again one owed Session took its place", bound, owed[0])
+	if arrivals := provider.arrivals(); len(arrivals) != 4 {
+		t.Fatalf("the model was asked %d times; want once for each of the four Sessions", len(arrivals))
+	}
 }

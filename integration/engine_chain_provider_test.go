@@ -3,6 +3,8 @@ package integration
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,12 +17,13 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"testing"
 	"time"
 )
 
 const (
-	providerPortOffset      = 46
-	providerReplyPortOffset = 47
+	providerPortOffset      = 48
+	providerReplyPortOffset = 49
 )
 
 type providerReplyEvent struct {
@@ -63,6 +66,52 @@ type providerArrival struct {
 	Body         string            `json:"body"`
 	Disconnected bool              `json:"disconnected"`
 	Finished     bool              `json:"finished"`
+}
+
+type askedModel struct {
+	system  []string
+	history []string
+}
+
+func (a providerArrival) asked(t *testing.T) askedModel {
+	t.Helper()
+	var body struct {
+		System []struct {
+			Text string `json:"text"`
+		} `json:"system"`
+		Messages []struct {
+			Role    string `json:"role"`
+			Content []struct {
+				Type   string `json:"type"`
+				Text   string `json:"text"`
+				Source struct {
+					MediaType string `json:"media_type"`
+					Data      string `json:"data"`
+				} `json:"source"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(a.Body), &body); err != nil {
+		t.Fatalf("the request of expectation %s is no JSON the Messages route takes: %v", a.Expectation, err)
+	}
+	var asked askedModel
+	for _, segment := range body.System {
+		asked.system = append(asked.system, segment.Text)
+	}
+	for _, message := range body.Messages {
+		for _, block := range message.Content {
+			if block.Type == "text" {
+				asked.history = append(asked.history, message.Role+": "+block.Text)
+				continue
+			}
+			data, err := base64.StdEncoding.DecodeString(block.Source.Data)
+			if err != nil {
+				t.Fatalf("the %s of the request of expectation %s carries no base64 data: %v", block.Type, a.Expectation, err)
+			}
+			asked.history = append(asked.history, fmt.Sprintf("%s: %s %s sha256:%x", message.Role, block.Type, block.Source.MediaType, sha256.Sum256(data)))
+		}
+	}
+	return asked
 }
 
 type providerState struct {
@@ -165,6 +214,23 @@ func (c *engineChain) withFakeProvider() *fakeProvider {
 	return p
 }
 
+func (c *engineChain) withModel() *fakeProvider {
+	c.t.Helper()
+	p := c.withFakeProvider()
+	c.addProviderKey("anthropic", "pfk_anthropic", anthropicPlatformKey)
+	return p
+}
+
+func (p *fakeProvider) answers(id, message, reply string) {
+	p.c.t.Helper()
+	p.expect(providerExpectation{ID: id, Contains: message, Answer: textReply(reply)})
+}
+
+func (p *fakeProvider) holds(id, message, reply string) {
+	p.c.t.Helper()
+	p.expect(providerExpectation{ID: id, Contains: message, Held: true, Answer: textReply(reply)})
+}
+
 func (p *fakeProvider) control(method, path string, body, into any) (int, string) {
 	p.c.t.Helper()
 	var reader io.Reader
@@ -215,7 +281,7 @@ func (p *fakeProvider) expect(expectation providerExpectation) {
 
 func (p *fakeProvider) release(id string) {
 	p.c.t.Helper()
-	if status, body := p.control(http.MethodPost, "/expectations/"+id+"/release", nil, nil); status != http.StatusOK {
+	if status, body := p.control(http.MethodPost, "/expectations/"+url.PathEscape(id)+"/release", nil, nil); status != http.StatusOK {
 		p.c.t.Fatalf("the fake provider refused the release of %s: %d %s", id, status, body)
 	}
 }
@@ -224,7 +290,7 @@ func (p *fakeProvider) reached(id, reached string, within time.Duration) provide
 	p.c.t.Helper()
 	var arrival providerArrival
 	query := url.Values{"reached": {reached}, "within_ms": {strconv.FormatInt(within.Milliseconds(), 10)}}
-	if status, body := p.control(http.MethodGet, "/expectations/"+id+"/arrival?"+query.Encode(), nil, &arrival); status != http.StatusOK {
+	if status, body := p.control(http.MethodGet, "/expectations/"+url.PathEscape(id)+"/arrival?"+query.Encode(), nil, &arrival); status != http.StatusOK {
 		p.c.t.Fatalf("the request of expectation %s has not %s within %s: %d %s", id, reached, within, status, body)
 	}
 	return arrival

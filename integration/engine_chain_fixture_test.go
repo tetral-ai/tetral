@@ -163,12 +163,38 @@ func (c *engineChain) stop() {
 }
 
 func (c *engineChain) stopAll() {
+	if c.t.Failed() {
+		c.t.Log(c.recordedFailures())
+	}
 	if _, err := os.Stat(filepath.Join(c.home, "run")); err != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	_, _ = c.command(ctx, nil, nil, "stop")
+}
+
+func (c *engineChain) recordedFailures() string {
+	const kept, width = 12, 700
+	var recorded strings.Builder
+	recorded.WriteString("what the processes of the failed test recorded as a warning or an error:")
+	logs, _ := filepath.Glob(filepath.Join(c.home, "logs", "*.log"))
+	for _, path := range logs {
+		data, err := os.ReadFile(path) //nolint:gosec
+		if err != nil {
+			continue
+		}
+		var lines []string
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.Contains(line, `"level":"ERROR"`) || strings.Contains(line, `"level":"WARN"`) || (line != "" && !strings.HasPrefix(line, "{")) {
+				lines = append(lines, line[:min(len(line), width)])
+			}
+		}
+		for _, line := range lines[max(0, len(lines)-kept):] {
+			recorded.WriteString("\n" + filepath.Base(path) + ": " + line)
+		}
+	}
+	return recorded.String()
 }
 
 func (c *engineChain) createWorkspace(name string) string {
@@ -300,23 +326,14 @@ func (c *engineChain) call(method, path string, header http.Header, body any) pu
 
 func apiKey(key string) http.Header { return http.Header{"X-Api-Key": {key}} }
 
-func (c *engineChain) firstModel(key string) string {
-	c.t.Helper()
-	answer := c.call(http.MethodGet, "/v1/models", apiKey(key), nil)
-	if answer.status != http.StatusOK {
-		c.t.Fatalf("models: %d %s", answer.status, answer.body)
-	}
-	data, _ := answer.json(c.t)["data"].([]any)
-	if len(data) == 0 {
-		c.t.Fatal("no model listed")
-	}
-	id, _ := data[0].(map[string]any)["id"].(string)
-	return id
-}
-
 func (c *engineChain) createAgent(key, name string) string {
 	c.t.Helper()
-	answer := c.call(http.MethodPost, "/v1/agents", apiKey(key), map[string]any{"name": name, "model": c.firstModel(key)})
+	return c.createAgentOf(key, name, anthropicModel)
+}
+
+func (c *engineChain) createAgentOf(key, name, model string) string {
+	c.t.Helper()
+	answer := c.call(http.MethodPost, "/v1/agents", apiKey(key), map[string]any{"name": name, "model": model})
 	if answer.status != http.StatusOK && answer.status != http.StatusCreated {
 		c.t.Fatalf("create agent: %d %s", answer.status, answer.body)
 	}

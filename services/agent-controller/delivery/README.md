@@ -173,7 +173,7 @@ Each committed decision to send is one try, counted on the row. The limit is
   `runtime_binding_not_available`, `runtime_binding_retired`) commits no
   decision, uses no try and waits; it is recorded as `waiting`. An input with
   no Runtime is kept for as long as it takes
-  (`TestEngineChainK6AMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime`).
+  (`TestEngineChainAMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime`).
 - When the limit is reached with nothing sent, the outcome is applied at the
   next look (`OwedWork.TriesUsedUp`): the input ends with its public outcome,
   an `internal error` with `retry_status`, and the cause is recorded as

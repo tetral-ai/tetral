@@ -225,7 +225,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
     idleTimeout: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname.split("/").filter((part) => part !== "");
-      if (path[0] === "_control") return control(request, path.slice(1));
+      if (path[0] === "_control") return control(request, path.slice(1).map(decodeURIComponent));
       return provider(request);
     },
     error(error) {

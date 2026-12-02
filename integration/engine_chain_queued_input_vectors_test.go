@@ -45,6 +45,8 @@ func (m sizedMessage) payload(t *testing.T) json.RawMessage {
 	return payload
 }
 
+const vectorModel = "openai/gpt-6.2-astra"
+
 type queuedInputs struct {
 	c       *engineChain
 	key     string
@@ -61,7 +63,7 @@ func newQueuedInputs(t *testing.T) *queuedInputs {
 	c.removeRuntime("runtime-1")
 	c.start()
 	runtime := c.playRuntime()
-	return &queuedInputs{c: c, key: key, session: c.createSession(key, c.createAgent(key, "agent")), runtime: runtime}
+	return &queuedInputs{c: c, key: key, session: c.createSession(key, c.createAgentOf(key, "agent", vectorModel)), runtime: runtime}
 }
 
 func (q *queuedInputs) post(messages ...sizedMessage) (events, rows []string) {

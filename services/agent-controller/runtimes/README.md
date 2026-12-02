@@ -38,8 +38,10 @@ and release time. Another Runtime's Sessions are untouched. A delivery answer
 that arrives later finds no binding and stores nothing.
 
 Proven on the whole system by
-`TestEngineChainK4ASilentRuntimeIsRetiredAndItsSessionsAndInputsHandedBack`
-and the two `TestEngineChainK5…` tests.
+`TestEngineChainASilentRuntimeIsRetiredAndItsSessionsAndInputsHandedBack`,
+`TestEngineChainARuntimeStartedAgainAsksItsOpenTurnAgainAndTakesItsOwedInputsOnce`
+and
+`TestEngineChainANewIncarnationWhileTheOldLivesTakesTheRuntimeAtItsFirstAcceptingReport`.
 
 ## The observer
 

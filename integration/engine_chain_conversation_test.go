@@ -2,9 +2,11 @@ package integration
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,33 +21,53 @@ const (
 )
 
 type conversation struct {
-	c        *engineChain
-	provider *fakeProvider
-	key      string
-	agent    string
+	c          *engineChain
+	provider   *fakeProvider
+	key        string
+	agent      string
+	controller *relay
+	gateway    *relay
+	runtime    *runtimeProcess
+}
+
+func newRelayedConversation(t *testing.T, settings ...string) *conversation {
+	t.Helper()
+	c := newEngineChain(t)
+	c.developer = enginetest.NewDeveloper(t)
+	c.init()
+	provider := c.withModel()
+	c.removeRuntime("runtime-1")
+	c.env = append(c.env, settings...)
+	key := c.createWorkspace("first")
+	c.start()
+	v := &conversation{c: c, provider: provider, key: key, agent: c.createAgent(key, "agent")}
+	v.controller = newRelay(t, c.address(10))
+	v.gateway = newRelay(t, c.address(12))
+	v.startRuntime()
+	return v
+}
+
+func (v *conversation) startRuntime(settings ...string) {
+	v.c.t.Helper()
+	v.runtime = v.c.startRuntime("runtime-1", 40, 41, 4, append([]string{
+		"TETRAL_AGENT_CONTROLLER_GRPC_ADDR=" + v.controller.address, "TETRAL_PROVIDER_GATEWAY_GRPC_ADDR=" + v.gateway.address,
+	}, settings...)...)
+}
+
+func (c *engineChain) address(offset int) string {
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+offset))
 }
 
 func newConversation(t *testing.T, settings ...string) *conversation {
 	t.Helper()
 	c := newEngineChain(t)
 	c.developer = enginetest.NewDeveloper(t)
-	provider := c.withFakeProvider()
 	c.init()
+	provider := c.withModel()
 	c.env = append(c.env, settings...)
 	key := c.createWorkspace("first")
-	c.addProviderKey("anthropic", "pfk_anthropic", anthropicPlatformKey)
 	c.start()
-	return &conversation{c: c, provider: provider, key: key, agent: c.createAgentOf(key, "agent", anthropicModel)}
-}
-
-func (c *engineChain) createAgentOf(key, name, model string) string {
-	c.t.Helper()
-	answer := c.call(http.MethodPost, "/v1/agents", apiKey(key), map[string]any{"name": name, "model": model})
-	if answer.status != http.StatusOK && answer.status != http.StatusCreated {
-		c.t.Fatalf("create agent: %d %s", answer.status, answer.body)
-	}
-	id, _ := answer.json(c.t)["id"].(string)
-	return id
+	return &conversation{c: c, provider: provider, key: key, agent: c.createAgent(key, "agent")}
 }
 
 func (c *engineChain) sessionEvents(key, session string) []map[string]any {
@@ -105,14 +127,39 @@ func transcript(events []map[string]any) []string {
 
 func (v *conversation) awaitTranscript(session string, limit time.Duration, want ...string) {
 	v.c.t.Helper()
+	v.c.awaitTranscript(v.key, session, limit, want...)
+}
+
+func (c *engineChain) awaitTranscript(key, session string, limit time.Duration, want ...string) {
+	c.t.Helper()
 	var got []string
-	v.c.eventually("the Session's events", limit, func() (bool, string) {
-		got = transcript(v.c.sessionEvents(v.key, session))
+	c.eventually("the Session's events", limit, func() (bool, string) {
+		got = transcript(c.sessionEvents(key, session))
 		return len(got) >= len(want), strings.Join(got, "\n")
 	})
 	if !reflect.DeepEqual(got, want) {
-		v.c.t.Fatalf("the Session's events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		c.t.Fatalf("the Session's events:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+}
+
+func answered(message, reply string) []string {
+	return []string{
+		"user.message " + message,
+		"session.status_running",
+		"span.model_request_start",
+		"agent.message " + reply,
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	}
+}
+
+func (c *engineChain) awaitAnswered(key, session string, turns ...string) {
+	c.t.Helper()
+	want := []string{"session.thread_created"}
+	for index := 0; index+1 < len(turns); index += 2 {
+		want = append(want, answered(turns[index], turns[index+1])...)
+	}
+	c.awaitTranscript(key, session, 30*time.Second, want...)
 }
 
 func TestAMessageIsAnsweredByTheModelThroughTheFourProcessesAndTheSessionRestsIdle(t *testing.T) {
