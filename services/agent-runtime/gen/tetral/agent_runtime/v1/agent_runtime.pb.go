@@ -2607,6 +2607,7 @@ type InterruptRequest struct {
 	Origin            InterruptOrigin        `protobuf:"varint,9,opt,name=origin,proto3,enum=tetral.agent_runtime.v1.InterruptOrigin" json:"origin,omitempty"`
 	InterruptRef      *InterruptRef          `protobuf:"bytes,10,opt,name=interrupt_ref,json=interruptRef,proto3" json:"interrupt_ref,omitempty"`
 	RuntimeProcessId  string                 `protobuf:"bytes,11,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
+	AcceptOrder       int64                  `protobuf:"varint,12,opt,name=accept_order,json=acceptOrder,proto3" json:"accept_order,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -2709,6 +2710,13 @@ func (x *InterruptRequest) GetRuntimeProcessId() string {
 		return x.RuntimeProcessId
 	}
 	return ""
+}
+
+func (x *InterruptRequest) GetAcceptOrder() int64 {
+	if x != nil {
+		return x.AcceptOrder
+	}
+	return 0
 }
 
 type InterruptRef struct {
@@ -4276,7 +4284,7 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x1fAcceptNonStartingInputDuplicate\"\x8e\x01\n" +
 	"\x1eAcceptNonStartingInputRejected\x12N\n" +
 	"\x06reason\x18\x01 \x01(\x0e26.tetral.agent_runtime.v1.AcceptNonStartingInputFailureR\x06reason\x12\x1c\n" +
-	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xf3\x03\n" +
+	"\tretryable\x18\x02 \x01(\bR\tretryable\"\x96\x04\n" +
 	"\x10InterruptRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
@@ -4290,7 +4298,8 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x06origin\x18\t \x01(\x0e2(.tetral.agent_runtime.v1.InterruptOriginR\x06origin\x12J\n" +
 	"\rinterrupt_ref\x18\n" +
 	" \x01(\v2%.tetral.agent_runtime.v1.InterruptRefR\finterruptRef\x12,\n" +
-	"\x12runtime_process_id\x18\v \x01(\tR\x10runtimeProcessIdJ\x04\b\b\x10\tR\vinput_order\"'\n" +
+	"\x12runtime_process_id\x18\v \x01(\tR\x10runtimeProcessId\x12!\n" +
+	"\faccept_order\x18\f \x01(\x03R\vacceptOrderJ\x04\b\b\x10\tR\vinput_order\"'\n" +
 	"\fInterruptRef\x12\x17\n" +
 	"\acall_id\x18\x01 \x01(\tR\x06callId\"\xff\x01\n" +
 	"\x11InterruptResponse\x12H\n" +

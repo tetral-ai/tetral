@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
-use crate::ids::{AttachmentId, ContentDigest, MediaType, RunId, RuntimeInputId};
+use crate::ids::{AttachmentId, ContentDigest, InputOrder, MediaType, RunId, RuntimeInputId};
 use crate::machine_table::MachineMessage;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,6 +30,7 @@ pub enum InputContent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcceptedInput {
     pub id: RuntimeInputId,
+    pub order: InputOrder,
     pub content: InputContent,
     pub run: Option<RunId>,
 }
@@ -67,6 +68,13 @@ pub enum Acceptance {
     Accepted,
     Duplicate,
     IdentityConflict,
+    BehindInterrupt,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterruptStanding {
+    New,
+    Settled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +89,8 @@ pub struct ThreadInputs {
     notices: Vec<QueuedNotice>,
     committed: BTreeSet<RuntimeInputId>,
     undelivered: BTreeSet<RuntimeInputId>,
+    interrupted_through: Option<InputOrder>,
+    settled_through: Option<InputOrder>,
 }
 
 impl ThreadInputs {
@@ -117,14 +127,34 @@ impl ThreadInputs {
         if self.committed.contains(&input.id) {
             return Acceptance::Duplicate;
         }
+        let behind = self
+            .interrupted_through
+            .is_some_and(|interrupt| input.order < interrupt);
         match self.accepted.iter().find(|held| held.id == input.id) {
-            Some(held) if held.content == input.content => self.first_delivery(&input.id),
-            Some(_) => Acceptance::IdentityConflict,
+            Some(held) if held.content != input.content => Acceptance::IdentityConflict,
+            Some(_) if !self.undelivered.contains(&input.id) => Acceptance::Duplicate,
+            Some(_) | None if behind => Acceptance::BehindInterrupt,
+            Some(_) => self.first_delivery(&input.id),
             None => {
                 self.accepted.push(input);
                 Acceptance::Accepted
             }
         }
+    }
+
+    pub fn interrupted(&mut self, interrupt: InputOrder) -> InterruptStanding {
+        if self
+            .settled_through
+            .is_some_and(|settled| interrupt <= settled)
+        {
+            return InterruptStanding::Settled;
+        }
+        self.interrupted_through = self.interrupted_through.max(Some(interrupt));
+        InterruptStanding::New
+    }
+
+    pub fn settle(&mut self, interrupt: InputOrder) {
+        self.settled_through = self.settled_through.max(Some(interrupt));
     }
 
     pub fn accept_notice(&mut self, notice: QueuedNotice) -> Acceptance {

@@ -15,7 +15,9 @@ use tetral_runtime_protocol::tetral::provider_gateway::v1::provider_stream_event
 use tetral_runtime_testkit::fake_agent_controller::HeldCall;
 use tetral_runtime_testkit::fake_gateway::{HeldRequest, OpenStream};
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
-use tetral_runtime_testkit::stored_thread::{BINDING_TOKEN, StoredThread, answer_stale};
+use tetral_runtime_testkit::stored_thread::{
+    BINDING_TOKEN, REPLY_CUT_TEXT, StoredThread, answer_stale,
+};
 use tetral_runtime_testkit::{TestClock, registry_settings, run};
 
 const SESSION: &str = "sesn_t";
@@ -182,6 +184,32 @@ impl Turn {
             input,
             &messages_command(&[input]),
         ))
+    }
+
+    fn deliver_at(&self, input: &str, order: i64) -> Call<agent_runtime::AcceptInputResponse> {
+        let mut request = input_request(SESSION, THREAD, input, &messages_command(&[input]));
+        request.input_order = order;
+        self.harness.accept_input(request)
+    }
+
+    async fn deliver_stored_at(
+        &mut self,
+        input: &str,
+        order: i64,
+    ) -> Answer<agent_runtime::AcceptInputResponse> {
+        let answer = self.deliver_at(input, order).answer().await;
+        self.stored.place_in_mailbox(input, order);
+        answer
+    }
+
+    fn interrupt(
+        &self,
+        interrupt: &str,
+        order: i64,
+        call: &str,
+    ) -> Call<agent_runtime::InterruptResponse> {
+        self.harness
+            .interrupt(interrupt_request(interrupt, order, call))
     }
 
     async fn deliver_loaded(
@@ -1993,5 +2021,361 @@ fn an_image_between_two_texts_is_sent_at_its_place_in_every_request_and_an_input
             )
         );
         turn.harness.root.close().await;
+    });
+}
+
+fn input_answer(
+    outcome: agent_runtime::accept_input_response::Outcome,
+) -> Answer<agent_runtime::AcceptInputResponse> {
+    Ok(agent_runtime::AcceptInputResponse {
+        outcome: Some(outcome),
+    })
+}
+
+fn duplicate() -> Answer<agent_runtime::AcceptInputResponse> {
+    input_answer(agent_runtime::accept_input_response::Outcome::Duplicate(
+        agent_runtime::AcceptInputDuplicate {},
+    ))
+}
+
+fn behind_the_interrupt() -> Answer<agent_runtime::AcceptInputResponse> {
+    input_answer(agent_runtime::accept_input_response::Outcome::Rejected(
+        agent_runtime::AcceptInputRejected {
+            reason: agent_runtime::AcceptInputFailure::SessionInterruptBarrierStale.into(),
+            retryable: false,
+        },
+    ))
+}
+
+fn interrupt_accepted() -> Answer<agent_runtime::InterruptResponse> {
+    Ok(agent_runtime::InterruptResponse {
+        outcome: Some(agent_runtime::interrupt_response::Outcome::Accepted(
+            agent_runtime::InterruptAccepted {},
+        )),
+    })
+}
+
+fn interrupt_duplicate() -> Answer<agent_runtime::InterruptResponse> {
+    Ok(agent_runtime::InterruptResponse {
+        outcome: Some(agent_runtime::interrupt_response::Outcome::Duplicate(
+            agent_runtime::InterruptDuplicate {},
+        )),
+    })
+}
+
+fn interrupt_request(interrupt: &str, order: i64, call: &str) -> agent_runtime::InterruptRequest {
+    let scope = input_request(SESSION, THREAD, interrupt, "");
+    agent_runtime::InterruptRequest {
+        workspace_id: scope.workspace_id,
+        session_id: scope.session_id,
+        session_thread_id: scope.session_thread_id,
+        binding_id: scope.binding_id,
+        binding_generation: scope.binding_generation,
+        target_runtime_id: scope.target_runtime_id,
+        runtime_input_id: scope.runtime_input_id,
+        origin: agent_runtime::InterruptOrigin::User.into(),
+        interrupt_ref: Some(agent_runtime::InterruptRef {
+            call_id: call.to_owned(),
+        }),
+        runtime_process_id: scope.runtime_process_id,
+        accept_order: order,
+    }
+}
+
+fn interrupt_commit(interrupt: &str, call: &str) -> Value {
+    json!({"commit": interrupt, "call": call})
+}
+
+async fn held_history(turn: &Turn) -> Option<(Vec<String>, Vec<i64>)> {
+    thread_state(&turn.harness, SESSION, THREAD)
+        .await
+        .map(|held| {
+            (
+                held.accepted.into_iter().map(|input| input.0).collect(),
+                held.history.into_iter().map(|entry| entry.0).collect(),
+            )
+        })
+}
+
+#[test]
+fn an_input_placed_before_an_accepted_interrupt_is_refused_at_its_late_delivery_and_one_placed_after_it_is_taken_once_the_interrupt_is_committed()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, registry_settings());
+        let mut turn = Turn::start(harness, StoredThread::default().holding("rin_a", "hello"));
+        let delivery = turn.deliver_at("rin_a", 3);
+        let load = turn.harness.agent_controller.next().await;
+        load.answer(&thread_load(THREAD, "main"));
+        let taken = delivery.answer().await;
+        turn.stored.place_in_mailbox("rin_a", 3);
+        let stream = turn.until_the_model_is_asked().await.open();
+        turn.taken();
+
+        turn.stored.place_interrupt("rin_stop", 6);
+        let interrupted = turn.interrupt("rin_stop", 6, "call_1").answer().await;
+        let commit_held = turn.until("WriteRequestEnd").await;
+        stream.dropped().await;
+        let before_the_commit = (
+            turn.deliver_at("rin_b", 5).answer().await,
+            turn.deliver_stored_at("rin_c", 7).await,
+            turn.deliver_at("rin_a", 3).answer().await,
+            turn.interrupt("rin_stop", 6, "call_1").answer().await,
+        );
+        turn.stored.answer(commit_held);
+        let next = turn.until_the_model_is_asked().await;
+        let next_asked = next.request();
+        let _next_stream = next.open();
+        let closing = turn.taken();
+        let after_the_commit = (
+            turn.deliver_at("rin_b", 5).answer().await,
+            turn.interrupt("rin_stop", 6, "call_2").answer().await,
+            turn.settled_calls().await,
+            held_history(&turn).await,
+        );
+
+        let request = "mreq_1_1_0";
+        assert_eq!(
+            (taken, interrupted, before_the_commit),
+            (
+                accepted(),
+                interrupt_accepted(),
+                (
+                    behind_the_interrupt(),
+                    accepted(),
+                    duplicate(),
+                    interrupt_duplicate(),
+                ),
+            )
+        );
+        assert_eq!(
+            (closing, next_asked, after_the_commit),
+            (
+                vec![
+                    end(
+                        request,
+                        json!({
+                            "error": "runtime_interrupted",
+                            "interrupt": ["rin_stop", "call_1"],
+                        })
+                    ),
+                    interrupt_commit("rin_stop", "call_1"),
+                    idle("evt_1", "end_turn"),
+                    run_start("rin_c"),
+                    commit("rin_c"),
+                    request_start("mreq_5_2_0", 2),
+                    json!("token"),
+                    asked("mreq_5_2_0", 0),
+                ],
+                model_request("mreq_5_2_0", "evt_6", vec![user("hello"), user("rin_c")]),
+                (
+                    behind_the_interrupt(),
+                    interrupt_duplicate(),
+                    vec![],
+                    Some((vec![], vec![1, 2])),
+                ),
+            )
+        );
+        turn.harness.root.close().await;
+    });
+}
+
+#[test]
+fn an_interrupt_that_meets_a_run_before_its_input_is_committed_commits_that_input_in_its_place_and_cancels_the_one_no_run_took_once()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, registry_settings());
+        let mut turn = Turn::start(harness, StoredThread::default().holding("rin_a", "hello"));
+        let delivery = turn.deliver_at("rin_a", 3);
+        let load = turn.harness.agent_controller.next().await;
+        load.answer(&thread_load(THREAD, "main"));
+        let taken = delivery.answer().await;
+        turn.stored.place_in_mailbox("rin_a", 3);
+        let prompt_held = turn.until("StoreThreadPrompt").await;
+        let untaken = turn.deliver_stored_at("rin_b", 4).await;
+        turn.stored.place_interrupt("rin_stop", 5);
+        turn.stored.answer(prompt_held);
+        turn.through("CommitInputs").await;
+        let refused = turn.taken();
+        let waits = turn.settled_calls().await;
+
+        let interrupted = turn.interrupt("rin_stop", 5, "call_1").answer().await;
+        turn.through("FinishIdle").await;
+        let closing = turn.taken();
+        let replayed = (
+            turn.interrupt("rin_stop", 5, "call_2").answer().await,
+            turn.settled_calls().await,
+            held_history(&turn).await,
+        );
+        let later = turn.deliver_stored_at("rin_c", 6).await;
+        let next = turn.until_the_model_is_asked().await.request();
+        let next_sent = turn.taken();
+
+        assert_eq!(
+            (
+                taken,
+                untaken,
+                refused,
+                waits,
+                interrupted,
+                closing,
+                replayed
+            ),
+            (
+                accepted(),
+                accepted(),
+                vec![run_start("rin_a"), the_prompt(), commit("rin_a")],
+                vec![],
+                interrupt_accepted(),
+                vec![
+                    interrupt_commit("rin_stop", "call_1"),
+                    idle("evt_1", "end_turn"),
+                ],
+                (interrupt_duplicate(), vec![], Some((vec![], vec![1])),),
+            )
+        );
+        assert_eq!(
+            (later, next_sent, next),
+            (
+                accepted(),
+                vec![
+                    run_start("rin_c"),
+                    commit("rin_c"),
+                    request_start("mreq_3_2_0", 2),
+                    json!("token"),
+                    asked("mreq_3_2_0", 120_000),
+                ],
+                model_request("mreq_3_2_0", "evt_4", vec![user("hello"), user("rin_c")]),
+            )
+        );
+        turn.harness.root.close().await;
+    });
+}
+
+#[test]
+fn an_interrupt_in_the_middle_of_a_reply_cancels_the_model_request_keeps_only_the_stored_block_and_closes_the_turn_once()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, registry_settings());
+        let mut turn = Turn::start(harness, StoredThread::default().holding("rin_a", "hello"));
+        let delivery = turn.deliver_at("rin_a", 3);
+        let load = turn.harness.agent_controller.next().await;
+        load.answer(&thread_load(THREAD, "main"));
+        let taken = delivery.answer().await;
+        turn.stored.place_in_mailbox("rin_a", 3);
+        let mut stream = turn.until_the_model_is_asked().await.open();
+        let untaken = turn.deliver_stored_at("rin_b", 4).await;
+        stream.send(text("evt_text", "first"));
+        let block = turn.until_the_write_of("message").await;
+        turn.stored.answer(block);
+        stream.send(reasoning("evt_think", "unfinished", ""));
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        turn.taken();
+
+        turn.stored.place_interrupt("rin_stop", 5);
+        let both = (
+            turn.interrupt("rin_stop", 5, "call_1"),
+            turn.interrupt("rin_stop", 5, "call_1"),
+        );
+        let mut interrupted = vec![both.0.answer().await, both.1.answer().await];
+        interrupted.sort_by_key(|answer| *answer == interrupt_duplicate());
+        let later = turn.deliver_stored_at("rin_c", 6).await;
+        stream.dropped().await;
+        let next = turn.until_the_model_is_asked().await.request();
+        let closing = turn.taken();
+        let held = held_history(&turn).await;
+
+        let request = "mreq_1_1_0";
+        let reply = gateway::ProviderContextEntry {
+            role: gateway::ProviderContextRole::Assistant.into(),
+            content: vec![text_item("first")],
+        };
+        assert_eq!(
+            (taken, untaken, interrupted, later, closing),
+            (
+                accepted(),
+                accepted(),
+                vec![interrupt_accepted(), interrupt_duplicate()],
+                accepted(),
+                vec![
+                    end(
+                        request,
+                        json!({
+                            "error": "runtime_interrupted",
+                            "interrupt": ["rin_stop", "call_1"],
+                        })
+                    ),
+                    interrupt_commit("rin_stop", "call_1"),
+                    idle("evt_1", "end_turn"),
+                    run_start("rin_c"),
+                    commit("rin_c"),
+                    request_start("mreq_5_4_0", 4),
+                    json!("token"),
+                    asked("mreq_5_4_0", 0),
+                ],
+            )
+        );
+        assert_eq!(
+            (next, held),
+            (
+                model_request(
+                    "mreq_5_4_0",
+                    "evt_6",
+                    vec![user("hello"), reply, user(REPLY_CUT_TEXT), user("rin_c")]
+                ),
+                Some((vec![], vec![1, 2, 3, 4])),
+            )
+        );
+        turn.harness.root.close().await;
+    });
+}
+
+#[test]
+fn an_interrupt_without_its_place_in_the_mailbox_its_origin_or_the_call_that_delivers_it_reaches_no_thread()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut harness = start_with_every_call(&recorded, registry_settings());
+        let whole = interrupt_request("rin_stop", 5, "call_1");
+        let mut answers = Vec::new();
+        for request in [
+            agent_runtime::InterruptRequest {
+                accept_order: 0,
+                ..whole.clone()
+            },
+            agent_runtime::InterruptRequest {
+                accept_order: (1 << 53),
+                ..whole.clone()
+            },
+            agent_runtime::InterruptRequest {
+                origin: agent_runtime::InterruptOrigin::Unspecified.into(),
+                ..whole.clone()
+            },
+            agent_runtime::InterruptRequest {
+                interrupt_ref: None,
+                ..whole.clone()
+            },
+            agent_runtime::InterruptRequest {
+                runtime_input_id: String::new(),
+                ..whole
+            },
+        ] {
+            answers.push(harness.interrupt(request).answer().await);
+        }
+        let invalid = Err((
+            tonic::Code::InvalidArgument,
+            "invalid internal request".to_owned(),
+        ));
+        assert_eq!(
+            (answers, harness.agent_controller.try_next().is_none()),
+            (vec![invalid; 5], true)
+        );
+        harness.root.close().await;
     });
 }

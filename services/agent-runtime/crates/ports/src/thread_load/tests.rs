@@ -5,8 +5,9 @@ use serde_json::json;
 use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
-    BindingGeneration, BindingId, ContextSequence, ModelRequestId, RunId, RuntimeInputId,
-    RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId, TokenCount, WorkspaceId,
+    BindingGeneration, BindingId, ContextSequence, InputOrder, ModelRequestId, RunId,
+    RuntimeInputId, RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId, TokenCount,
+    WorkspaceId,
 };
 use tetral_runtime_core::machine_table::parse_machine_message;
 use tetral_runtime_core::scope::{Binding, ThreadScope};
@@ -338,8 +339,13 @@ fn a_load_is_whole_only_when_every_part_and_every_range_came_in_order_at_its_sta
 }
 
 fn accepted(id: &str, content: InputContent, run: Option<&str>) -> AcceptedInput {
+    placed(id, 0, content, run)
+}
+
+fn placed(id: &str, order: i64, content: InputContent, run: Option<&str>) -> AcceptedInput {
     AcceptedInput {
         id: RuntimeInputId(id.to_owned()),
+        order: InputOrder(order),
         content,
         run: run.map(|run| RunId(run.to_owned())),
     }
@@ -490,6 +496,91 @@ fn a_held_or_committed_input_is_a_duplicate_but_at_the_first_delivery_of_a_row_a
             Acceptance::IdentityConflict,
             Acceptance::Accepted,
             Acceptance::Duplicate,
+        ]
+    );
+}
+
+#[test]
+fn a_loaded_interrupt_is_no_input_and_one_the_runtime_was_delivered_refuses_the_inputs_placed_before_it()
+ {
+    let row = |id: &str, kind: &str, status: &str, order: i64| agent_controller::LoadedInput {
+        input_kind: kind.to_owned(),
+        accept_order: order,
+        ..input(id, status, &text_message(id))
+    };
+    let message = |id: &str, order: i64| {
+        placed(
+            id,
+            order,
+            InputContent::Messages(vec![text_draft(id)]),
+            None,
+        )
+    };
+    let response = |interrupt_status: &str| agent_controller::LoadContextResponse {
+        inputs: vec![
+            row("rin_taken", "messages", "accepted", 3),
+            row("rin_late", "messages", "delivering", 4),
+            row("rin_stop", "interrupt_control", interrupt_status, 5),
+            row("rin_after", "messages", "queued", 6),
+        ],
+        ..agent_controller::LoadContextResponse::default()
+    };
+    let answers = |interrupt_status: &str| {
+        let mut inputs = inputs_of(&response(interrupt_status));
+        let held = inputs.accepted().to_vec();
+        (
+            held,
+            [
+                inputs.accept(message("rin_taken", 3)),
+                inputs.accept(message("rin_late", 4)),
+                inputs.accept(message("rin_unseen", 2)),
+                inputs.accept(message("rin_after", 6)),
+                inputs.accept(message("rin_new", 7)),
+            ],
+        )
+    };
+    let held = vec![
+        message("rin_taken", 3),
+        message("rin_late", 4),
+        message("rin_after", 6),
+    ];
+    assert_eq!(
+        [
+            answers("accepted"),
+            answers("delivering"),
+            answers("queued")
+        ],
+        [
+            (
+                held.clone(),
+                [
+                    Acceptance::Duplicate,
+                    Acceptance::BehindInterrupt,
+                    Acceptance::BehindInterrupt,
+                    Acceptance::Accepted,
+                    Acceptance::Accepted,
+                ]
+            ),
+            (
+                held.clone(),
+                [
+                    Acceptance::Duplicate,
+                    Acceptance::BehindInterrupt,
+                    Acceptance::BehindInterrupt,
+                    Acceptance::Accepted,
+                    Acceptance::Accepted,
+                ]
+            ),
+            (
+                held,
+                [
+                    Acceptance::Duplicate,
+                    Acceptance::Accepted,
+                    Acceptance::Accepted,
+                    Acceptance::Accepted,
+                    Acceptance::Accepted,
+                ]
+            ),
         ]
     );
 }

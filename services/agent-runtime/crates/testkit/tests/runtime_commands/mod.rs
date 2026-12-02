@@ -150,6 +150,15 @@ impl Harness {
         })
     }
 
+    pub fn interrupt(
+        &self,
+        message: agent_runtime::InterruptRequest,
+    ) -> Call<agent_runtime::InterruptResponse> {
+        self.served(message, |commands, request| async move {
+            commands.interrupt(request).await
+        })
+    }
+
     pub fn accept_non_starting(
         &self,
         message: agent_runtime::AcceptNonStartingInputRequest,

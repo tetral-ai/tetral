@@ -53,6 +53,34 @@ for a durable write serves the queue and is cut by nothing; the wait for the
 model and the wait before a retry also end when an interrupt is delivered or
 the stop signal fires.
 
+An input and an interrupt each carry their row's place in the mailbox, the
+`accept_order` of Agent Controller's inbox, and the thread decides at receipt
+by that one order (`thread/inputs.rs`):
+
+| Delivered | Answer |
+| --- | --- |
+| an input the thread has committed, or holds as delivered | `Duplicate` |
+| an input it holds with other content | `IdentityConflict` |
+| an input not yet delivered to it whose place is before an interrupt the thread accepted | `BehindInterrupt`: `SESSION_INTERRUPT_BARRIER_STALE`, not retryable, at every later delivery of this residency too |
+| any other input | `Accepted`; one placed after a held interrupt waits in the queue and is taken after that interrupt's closing |
+| an interrupt the thread holds | `Duplicate`; the later delivery's call replaces the held one's |
+| an interrupt whose receipt the thread has applied, or one placed before such an interrupt | `Duplicate`, and nothing more happens |
+| any other interrupt | `Accepted`; the thread holds it until its closing |
+
+A loaded row of an interrupt is no input. One that Agent Controller had sent
+(`delivering` or `accepted`) sets the same order for the inputs of its thread,
+so a thread loaded between an interrupt's acceptance and its closing refuses
+the same late inputs. A machine message and a drive report are left where
+they are by an interrupt and are never refused for one.
+
+A held interrupt closes the turn: an open model request is ended as
+interrupted with the interrupt's identity, otherwise the interrupt is
+committed alone. Its receipt is applied once: the inputs it names as
+cancelled leave the queue, the entries it committed for the inputs the run
+had taken are placed in the history, the entry that says a reply was cut is
+placed after the stored part of that reply, and a part of a reply that was
+not stored is dropped. An open run is then closed with `end_turn`.
+
 A turn starts its run and stores the prompt once per thread
 (`thread/prompt_build.rs`): the platform text, the agent's `system`, the
 bound drives with the settings read through `read_drive_settings`, and the

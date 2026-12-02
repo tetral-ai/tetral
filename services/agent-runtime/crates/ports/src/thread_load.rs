@@ -7,8 +7,8 @@ use tetral_runtime_core::context::{Context, ContextEntry, ContextPart, EntryKind
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
     AttachmentId, ComputerId, ConfigGeneration, ContextSequence, DriveId, EventId, InputKey,
-    MediaType, ModelRequestId, ModelToolCallId, NoticeKey, PromptVersion, RetryAttempt, RunId,
-    RuntimeInputId, SessionThreadId, TokenCount,
+    InputOrder, MediaType, ModelRequestId, ModelToolCallId, NoticeKey, PromptVersion, RetryAttempt,
+    RunId, RuntimeInputId, SessionThreadId, TokenCount,
 };
 use tetral_runtime_core::machine_table::{MachineChange, parse_machine_message};
 use tetral_runtime_core::ports::tool_port::ToolSpec;
@@ -459,6 +459,12 @@ fn thread_inputs(
         if inputs.has_committed(&id) {
             continue;
         }
+        if row.input_kind == "interrupt_control" {
+            if matches!(row.status.as_str(), "delivering" | "accepted") {
+                inputs.interrupted(InputOrder(row.accept_order));
+            }
+            continue;
+        }
         let content = row.content_json.as_deref().unwrap_or_default();
         if !matches!(
             row.status.as_str(),
@@ -511,6 +517,7 @@ fn thread_inputs(
         inputs.load(
             AcceptedInput {
                 id,
+                order: InputOrder(row.accept_order),
                 content,
                 run: row.run_id.clone().map(RunId),
             },

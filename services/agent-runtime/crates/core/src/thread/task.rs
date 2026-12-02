@@ -8,13 +8,15 @@ use tetral_runtime_kernel::{
     Spawner, StopSignal, bounded_queue, either, now, slots,
 };
 
-use crate::ids::{ContextSequence, RescheduleBudget, RuntimeInputId};
+use crate::ids::{ContextSequence, InputOrder, RescheduleBudget, RuntimeInputId};
 use crate::machine_table::MachineRow;
 use crate::ports::context_port::InterruptIdentity;
 use crate::ports::{ContextPort, ModelPort, TurnPort};
 use crate::scope::ThreadScope;
 use crate::session_config::SessionConfig;
-use crate::thread::inputs::{Acceptance, AcceptedInput, NoticeKind, QueuedNotice};
+use crate::thread::inputs::{
+    Acceptance, AcceptedInput, InterruptStanding, NoticeKind, QueuedNotice,
+};
 use crate::thread::notices::CatchUp;
 use crate::thread::snapshot::{ThreadRole, ThreadSnapshot, ThreadStatus};
 use crate::thread::turn::{Desk, RunEnd, run_turn};
@@ -89,6 +91,12 @@ pub enum InterruptAcceptance {
     Duplicate,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeliveredInterrupt {
+    pub identity: InterruptIdentity,
+    pub order: InputOrder,
+}
+
 pub(super) enum ThreadCommand {
     Accept {
         input: AcceptedInput,
@@ -101,7 +109,7 @@ pub(super) enum ThreadCommand {
         slot: Slot,
     },
     Interrupt {
-        interrupt: InterruptIdentity,
+        interrupt: DeliveredInterrupt,
         reply: QueueSender<InterruptAcceptance>,
     },
     LeaveIfIdle {
@@ -156,7 +164,7 @@ impl ThreadHandle {
 
     pub async fn interrupt(
         &self,
-        interrupt: InterruptIdentity,
+        interrupt: DeliveredInterrupt,
         signal: &StopSignal,
         deadline: Option<Instant>,
     ) -> Result<InterruptAcceptance, ThreadGone> {
@@ -326,7 +334,7 @@ pub(super) struct Resident {
     pub(super) machine_table: Arc<[MachineRow]>,
     pub(super) catch_up: Option<CatchUp>,
     last_activity: Instant,
-    pub(super) interrupt: Option<InterruptIdentity>,
+    pub(super) interrupt: Option<DeliveredInterrupt>,
     pub(super) activity: Activity,
 }
 
@@ -439,11 +447,21 @@ impl Resident {
                 answer(&reply, acceptance, signal).await;
             }
             ThreadCommand::Interrupt { interrupt, reply } => {
-                let acceptance = match &self.interrupt {
-                    Some(held) if held.input == interrupt.input => InterruptAcceptance::Duplicate,
-                    Some(_) | None => InterruptAcceptance::Accepted,
+                let held = self
+                    .interrupt
+                    .as_ref()
+                    .is_some_and(|held| held.identity.input == interrupt.identity.input);
+                let acceptance = match self.stored.inputs.interrupted(interrupt.order) {
+                    InterruptStanding::Settled => InterruptAcceptance::Duplicate,
+                    InterruptStanding::New => {
+                        self.interrupt = Some(interrupt);
+                        if held {
+                            InterruptAcceptance::Duplicate
+                        } else {
+                            InterruptAcceptance::Accepted
+                        }
+                    }
                 };
-                self.interrupt = Some(interrupt);
                 self.last_activity = now();
                 answer(&reply, acceptance, signal).await;
             }

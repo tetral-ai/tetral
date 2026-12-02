@@ -12,8 +12,8 @@ use crate::ids::{
     RescheduleBudget, RetryAttempt, RunId, WriteId,
 };
 use crate::ports::context_port::{
-    DriveSettingsRead, InputCommit, InterruptCommit, InterruptIdentity, InterruptReceipt,
-    NoticeAppend, NoticeCommit, PromptStore, PromptWrite,
+    DriveSettingsRead, InputCommit, InterruptCommit, InterruptReceipt, NoticeAppend, NoticeCommit,
+    PromptStore, PromptWrite,
 };
 use crate::ports::model_port::{
     FailureClass, FailureOrigin, ModelEvent, ModelFailure, ModelLimits, ModelRequest, ModelStream,
@@ -32,7 +32,9 @@ use crate::thread::snapshot::{
     EndedRequest, EstimateBase, IdleStop, OpenRequest, OpenRun, RequestOutcomeKind, RunStanding,
     ThreadRole, ThreadStatus,
 };
-use crate::thread::task::{Cut, Resident, ThreadCommand, ThreadExit, through, until_cut};
+use crate::thread::task::{
+    Cut, DeliveredInterrupt, Resident, ThreadCommand, ThreadExit, through, until_cut,
+};
 
 const INTERNAL_ERROR: &str = "internal error";
 const FIRST_RETRY_DELAY_MS: u64 = 1_000;
@@ -943,7 +945,7 @@ async fn the_interrupt(
     thread: &mut Resident,
     commands: &mut Commands,
     signal: &StopSignal,
-) -> Result<InterruptIdentity, Halt> {
+) -> Result<DeliveredInterrupt, Halt> {
     match until_cut(thread, commands, signal, pending::<()>()).await {
         Ok(()) | Err(Cut::Stopped) => {}
         Err(Cut::Interrupted) => {
@@ -976,7 +978,8 @@ where
     B: ContextPort + TurnPort,
     M: ModelPort,
 {
-    let interrupt = the_interrupt(thread, commands, &desk.signal).await?;
+    let delivered = the_interrupt(thread, commands, &desk.signal).await?;
+    let interrupt = delivered.identity.clone();
     let receipt = match thread.stored.requests.open.clone() {
         Some(open) => {
             let end = RequestEnd {
@@ -1020,17 +1023,14 @@ where
             }
         }
     };
-    if thread
-        .interrupt
-        .as_ref()
-        .is_some_and(|held| held.input == interrupt.input && held.call == interrupt.call)
-    {
+    if thread.interrupt.as_ref() == Some(&delivered) {
         thread.interrupt = None;
     }
     let Some(receipt) = receipt else {
         return Err(Halt::Leaves(ThreadExit::Reload));
     };
     receive(thread, receipt);
+    thread.stored.inputs.settle(delivered.order);
     thread.stored.facts.retry_in = None;
     let Some(run) = thread.stored.facts.run.as_mut() else {
         return Ok(());

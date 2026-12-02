@@ -311,6 +311,8 @@ pub struct InterruptRequest {
     pub interrupt_ref: ::core::option::Option<InterruptRef>,
     #[prost(string, tag="11")]
     pub runtime_process_id: ::prost::alloc::string::String,
+    #[prost(int64, tag="12")]
+    pub accept_order: i64,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct InterruptRef {

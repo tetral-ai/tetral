@@ -1444,12 +1444,6 @@ fn recovery_lease() -> Option<agent_runtime::RecoveryRef> {
     })
 }
 
-fn interrupt_lease() -> Option<agent_runtime::InterruptRef> {
-    Some(agent_runtime::InterruptRef {
-        call_id: "call_1".to_owned(),
-    })
-}
-
 #[test]
 fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answers_unimplemented()
 {
@@ -1486,16 +1480,6 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
                 |commands, request| async move { commands.accept_task_notification(request).await },
             )
         };
-        let interrupt = |origin: agent_runtime::InterruptOrigin| {
-            harness.served(
-                thread_scoped!(InterruptRequest {
-                    runtime_input_id: "rin_1".to_owned(),
-                    origin: origin as i32,
-                    interrupt_ref: interrupt_lease(),
-                }),
-                |commands, request| async move { commands.interrupt(request).await },
-            )
-        };
         let confirmation = |tool_use: &str| {
             harness.served(
                 thread_scoped!(ResolveToolConfirmationRequest {
@@ -1519,16 +1503,6 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
             status_of(mail("").answer().await),
             status_of(notification("{}").answer().await),
             status_of(notification("").answer().await),
-            status_of(
-                interrupt(agent_runtime::InterruptOrigin::User)
-                    .answer()
-                    .await,
-            ),
-            status_of(
-                interrupt(agent_runtime::InterruptOrigin::Unspecified)
-                    .answer()
-                    .await,
-            ),
             status_of(confirmation("evt_tool").answer().await),
             status_of(confirmation("").answer().await),
         ];
@@ -1542,8 +1516,6 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
             vec![
                 unimplemented.clone(),
                 invalid.clone(),
-                invalid.clone(),
-                unimplemented.clone(),
                 invalid.clone(),
                 unimplemented.clone(),
                 invalid.clone(),

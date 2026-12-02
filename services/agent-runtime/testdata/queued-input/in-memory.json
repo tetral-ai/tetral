@@ -30,7 +30,7 @@
       "command": {
         "binding_generation": "1",
         "binding_id": "bind_0000000000000007",
-        "input_order": "5",
+        "input_order": "1",
         "messages_json": {
           "bytes": 4000238,
           "runs": [
@@ -144,7 +144,7 @@
       "command": {
         "binding_generation": "1",
         "binding_id": "bind_0000000000000007",
-        "input_order": "6",
+        "input_order": "2",
         "messages_json": {
           "bytes": 1000070,
           "runs": [
@@ -169,7 +169,7 @@
       "command": {
         "binding_generation": "1",
         "binding_id": "bind_0000000000000007",
-        "input_order": "9",
+        "input_order": "3",
         "messages_json": {
           "bytes": 3540070,
           "runs": [
@@ -198,7 +198,7 @@
       "command": {
         "binding_generation": "1",
         "binding_id": "bind_0000000000000007",
-        "input_order": "12",
+        "input_order": "4",
         "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message A\",\"truncated\":false,\"type\":\"text\"}]}]}",
         "runtime_input_id": "rin_0000000000000004",
         "runtime_process_id": "process_runtime_0000000000000008",
@@ -215,7 +215,7 @@
       "command": {
         "binding_generation": "1",
         "binding_id": "bind_0000000000000007",
-        "input_order": "14",
+        "input_order": "6",
         "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message C\",\"truncated\":false,\"type\":\"text\"}]}]}",
         "runtime_input_id": "rin_0000000000000006",
         "runtime_process_id": "process_runtime_0000000000000008",

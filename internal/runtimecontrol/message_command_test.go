@@ -30,16 +30,8 @@ func draftOverhead(t *testing.T) int {
 	return len(draft)
 }
 
-func sequencesFrom(first int64, count int) []int64 {
-	sequences := make([]int64, count)
-	for index := range sequences {
-		sequences[index] = first + int64(index)
-	}
-	return sequences
-}
-
-func widestCommandBytes(sequence int64, messagesJSONBytes int) int {
-	shape := WidestUnboundMessageCommand(cutWorkspace, cutSession, cutThread, sequence)
+func widestCommandBytes(messagesJSONBytes int) int {
+	shape := WidestUnboundMessageCommand(cutWorkspace, cutSession, cutThread)
 	shape.MessagesJSONBytes = messagesJSONBytes
 	return shape.EncodedBytes()
 }
@@ -65,17 +57,16 @@ func TestTheMessagesOfACommandAreMeasuredAsAgentControllerEncodesThem(t *testing
 
 func TestARequestsMessagesAreCutSoThatEachRowsCommandFitsOneDeliveryUnderEveryBinding(t *testing.T) {
 	overhead := draftOverhead(t)
-	const first = 7
-	fill := func(sequence int64, count int) int {
+	fill := func(count int) int {
 		budget := RuntimeCommandDeliveryBytes
 		for {
-			if widestCommandBytes(sequence, emptyMessagesCommandJSON+count-1+count*overhead+budget) <= RuntimeCommandDeliveryBytes {
+			if widestCommandBytes(emptyMessagesCommandJSON+count-1+count*overhead+budget) <= RuntimeCommandDeliveryBytes {
 				return budget
 			}
 			budget--
 		}
 	}
-	exact := fill(first+1, 2)
+	exact := fill(2)
 	half := exact / 2
 	for _, c := range []struct {
 		name     string
@@ -89,16 +80,16 @@ func TestARequestsMessagesAreCutSoThatEachRowsCommandFitsOneDeliveryUnderEveryBi
 		{"a message whose own command cannot fit stands alone", []json.RawMessage{textMessage("a"), textMessage(strings.Repeat("b", RuntimeCommandDeliveryBytes)), textMessage("c")}, 512, []int{1, 2, 3}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			ends, err := MessageRowEnds(cutWorkspace, cutSession, cutThread, c.items, sequencesFrom(first, len(c.items)), c.maxItems)
+			ends, err := MessageRowEnds(cutWorkspace, cutSession, cutThread, c.items, c.maxItems)
 			if err != nil || !reflect.DeepEqual(ends, c.want) {
 				t.Fatalf("MessageRowEnds = %v, %v; want %v", ends, err, c.want)
 			}
-			assertRowsFit(t, c.items, ends, first)
+			assertRowsFit(t, c.items, ends)
 		})
 	}
 }
 
-func assertRowsFit(t *testing.T, items []json.RawMessage, ends []int, first int64) {
+func assertRowsFit(t *testing.T, items []json.RawMessage, ends []int) {
 	t.Helper()
 	start := 0
 	for _, end := range ends {
@@ -106,7 +97,7 @@ func assertRowsFit(t *testing.T, items []json.RawMessage, ends []int, first int6
 		if err != nil {
 			t.Fatal(err)
 		}
-		if size := widestCommandBytes(first+int64(end-1), len(encoded)); end-start > 1 && size > RuntimeCommandDeliveryBytes {
+		if size := widestCommandBytes(len(encoded)); end-start > 1 && size > RuntimeCommandDeliveryBytes {
 			t.Fatalf("the row of items %d..%d travels in a command of %d bytes; want at most %d", start, end, size, RuntimeCommandDeliveryBytes)
 		}
 		start = end
@@ -135,11 +126,11 @@ func TestEveryBoundaryOfTheCutByCountAloneIsABoundaryOfTheCutOfMessages(t *testi
 			for _, index := range c.large {
 				items[index] = big
 			}
-			ends, err := MessageRowEnds(cutWorkspace, cutSession, cutThread, items, sequencesFrom(1, len(items)), maxItems)
+			ends, err := MessageRowEnds(cutWorkspace, cutSession, cutThread, items, maxItems)
 			if err != nil {
 				t.Fatal(err)
 			}
-			assertRowsFit(t, items, ends, 1)
+			assertRowsFit(t, items, ends)
 			boundaries := map[int]bool{}
 			start := 0
 			for _, end := range ends {

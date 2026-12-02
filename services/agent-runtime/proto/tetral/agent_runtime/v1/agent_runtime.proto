@@ -237,6 +237,7 @@ message InterruptRequest {
   InterruptOrigin origin = 9;
   InterruptRef interrupt_ref = 10;
   string runtime_process_id = 11;
+  int64 accept_order = 12;
 }
 
 message InterruptRef {

@@ -3,11 +3,11 @@ use std::collections::BTreeSet;
 use prost::Message;
 use serde_json::Value;
 use tetral_runtime_core::context::EntryKind;
-use tetral_runtime_core::ids::RuntimeInputId;
 use tetral_runtime_core::ids::{
     BindingGeneration, BindingId, RescheduleBudget, RuntimeProcessId, SessionId, SessionThreadId,
     TargetRuntimeId, WorkspaceId,
 };
+use tetral_runtime_core::ids::{InputOrder, RuntimeInputId};
 use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::thread::inputs::{
     InputContent, MessagePart, UserMessage, delivered_messages, stored_messages,
@@ -1878,6 +1878,7 @@ async fn each_control_method(
             harness.served(
                 fenced!(InterruptRequest, generation, {
                     runtime_input_id: "rin_interrupt".to_owned(),
+                    accept_order: 9,
                     origin: agent_runtime::InterruptOrigin::User as i32,
                     interrupt_ref: interrupt,
                 }),
@@ -2370,33 +2371,33 @@ fn a_request_of_a_later_binding_that_starts_no_load_leaves_the_held_residency_an
         let mut notice =
             non_starting_request("sesn_f", "sthr_f", "drive_sync:msg_f", "drive_sync", "{}");
         notice.binding_generation = later;
-        let interrupt = Some(agent_runtime::InterruptRef {
-            call_id: "call_1".to_owned(),
-        });
-        let no_load = (
-            harness.accept_non_starting(notice).answer().await,
-            harness
-                .apply(apply_request(
-                    "sesn_f",
-                    later,
-                    2,
-                    &config(2, "Operate.", false),
-                ))
-                .answer()
-                .await,
-            harness
-                .served(
-                    fenced!(InterruptRequest, later, {
-                        runtime_input_id: "rin_interrupt".to_owned(),
-                        origin: agent_runtime::InterruptOrigin::User as i32,
-                        interrupt_ref: interrupt,
-                    }),
-                    |commands, request| async move { commands.interrupt(request).await },
-                )
-                .answer()
-                .await
-                .map(|_| ()),
-        );
+        let no_load =
+            (
+                harness.accept_non_starting(notice).answer().await,
+                harness
+                    .apply(apply_request(
+                        "sesn_f",
+                        later,
+                        2,
+                        &config(2, "Operate.", false),
+                    ))
+                    .answer()
+                    .await,
+                harness
+                    .served(
+                        fenced!(ResolveToolConfirmationRequest, later, {
+                            runtime_input_id: "rin_confirmation".to_owned(),
+                            tool_use_event_id: "evt_tool".to_owned(),
+                            decision: agent_runtime::ToolConfirmationDecision::Allow as i32,
+                        }),
+                        |commands, request| async move {
+                            commands.resolve_tool_confirmation(request).await
+                        },
+                    )
+                    .answer()
+                    .await
+                    .map(|_| ()),
+            );
         let other_session = tokio::time::timeout(
             Duration::from_secs(5),
             harness
@@ -2778,6 +2779,7 @@ fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles
         let (handle, commands, _agent_controller, _gateway) = thread_alone(&root, "sthr_q");
         let input = |index: usize| AcceptedInput {
             id: RuntimeInputId(format!("rin_{index:03}")),
+            order: InputOrder(1),
             content: InputContent::Messages(vec![UserMessage {
                 parts: vec![MessagePart::Text("queued".into())],
             }]),
@@ -3344,6 +3346,7 @@ async fn thread_steps(steps: &[ThreadStep]) -> (Vec<String>, Option<Vec<String>>
                 ThreadStep::Accept => {
                     let input = AcceptedInput {
                         id: RuntimeInputId("rin_held".to_owned()),
+                        order: InputOrder(1),
                         content: InputContent::Rejection,
                         run: None,
                     };

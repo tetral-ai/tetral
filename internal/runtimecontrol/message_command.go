@@ -11,6 +11,7 @@ const (
 	widestRuntimeIDBytes       = 128
 	widestTargetRuntimeIDBytes = 253
 	widestBindingGeneration    = 0xffffffff
+	widestInputOrder           = 1<<53 - 1
 	emptyMessagesCommandJSON   = len(`{"messages":[]}`)
 )
 
@@ -29,7 +30,7 @@ type MessageCommandShape struct {
 	MessagesJSONBytes     int
 }
 
-func WidestUnboundMessageCommand(workspaceID, sessionID, sessionThreadID string, inputOrder int64) MessageCommandShape {
+func WidestUnboundMessageCommand(workspaceID, sessionID, sessionThreadID string) MessageCommandShape {
 	return MessageCommandShape{
 		WorkspaceIDBytes:      len(workspaceID),
 		SessionIDBytes:        len(sessionID),
@@ -39,7 +40,7 @@ func WidestUnboundMessageCommand(workspaceID, sessionID, sessionThreadID string,
 		TargetRuntimeIDBytes:  widestTargetRuntimeIDBytes,
 		RuntimeProcessIDBytes: widestRuntimeIDBytes,
 		RuntimeInputIDBytes:   widestRuntimeIDBytes,
-		InputOrder:            inputOrder,
+		InputOrder:            widestInputOrder,
 	}
 }
 
@@ -98,7 +99,7 @@ func MessagesCommandJSON(items []json.RawMessage) (string, error) {
 	return MarshalDataJSON(map[string]any{"messages": drafts})
 }
 
-func MessageRowEnds(workspaceID, sessionID, sessionThreadID string, items []json.RawMessage, sequences []int64, maxItems int) ([]int, error) {
+func MessageRowEnds(workspaceID, sessionID, sessionThreadID string, items []json.RawMessage, maxItems int) ([]int, error) {
 	drafts, err := MessageDraftsJSON(items)
 	if err != nil {
 		return nil, err
@@ -107,7 +108,7 @@ func MessageRowEnds(workspaceID, sessionID, sessionThreadID string, items []json
 	count, draftBytes := 0, 0
 	for index, draft := range drafts {
 		if count > 0 {
-			candidate := WidestUnboundMessageCommand(workspaceID, sessionID, sessionThreadID, sequences[index])
+			candidate := WidestUnboundMessageCommand(workspaceID, sessionID, sessionThreadID)
 			candidate.MessagesJSONBytes = emptyMessagesCommandJSON + draftBytes + count + len(draft)
 			if index%maxItems == 0 || !candidate.FitsOneDelivery() {
 				ends = append(ends, index)

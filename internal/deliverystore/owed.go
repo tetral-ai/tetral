@@ -37,6 +37,7 @@ type OwedWork struct {
 	EventIDs              []string
 	SequenceFrom          int64
 	SequenceTo            int64
+	AcceptOrder           int64
 	InputKind             string
 	RejectionReasonCode   string
 	RecoveryID            string
@@ -253,9 +254,8 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 		input.Kind, input.MaxTries = KindRuntimeInput, runtimeinput.MaxDeliveryTries
 		var status, eventIDsJSON, change string
 		var refused bool
-		var acceptOrder int64
 		if err := inputRows.Scan(&input.SessionThreadID, &input.RuntimeInputID, &input.InputKind, &status, &eventIDsJSON,
-			&input.SequenceFrom, &input.SequenceTo, &input.RejectionReasonCode, &input.Tries, &refused, &input.HeldByRun, &acceptOrder, &change); err != nil {
+			&input.SequenceFrom, &input.SequenceTo, &input.RejectionReasonCode, &input.Tries, &refused, &input.HeldByRun, &input.AcceptOrder, &change); err != nil {
 			return nil, errors.Join(err, inputRows.Close())
 		}
 		if err := json.Unmarshal([]byte(eventIDsJSON), &input.EventIDs); err != nil {
@@ -284,7 +284,7 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 			input.StartsAgain = true
 		}
 		if configOwed && input.InputKind != "interrupt_control" {
-			if configSent.Bool || acceptOrder > configAfterAcceptOrder {
+			if configSent.Bool || input.AcceptOrder > configAfterAcceptOrder {
 				continue
 			}
 			acceptedBeforeConfig = true

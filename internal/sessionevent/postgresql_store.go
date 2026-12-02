@@ -478,12 +478,10 @@ func runtimeInputRowEnds(workspaceID workspace.ID, sessionID string, segment run
 		return runtimecontrol.CountRowEnds(len(segment.events), runtimeinput.MaxEventRefs), nil
 	}
 	items := make([]json.RawMessage, 0, len(segment.events))
-	sequences := make([]int64, 0, len(segment.events))
 	for _, event := range segment.events {
 		items = append(items, event.Payload)
-		sequences = append(sequences, event.Sequence)
 	}
-	return runtimecontrol.MessageRowEnds(string(workspaceID), sessionID, segment.events[0].ThreadID, items, sequences, runtimeinput.MaxEventRefs)
+	return runtimecontrol.MessageRowEnds(string(workspaceID), sessionID, segment.events[0].ThreadID, items, runtimeinput.MaxEventRefs)
 }
 
 func runtimeInputSegments(events []*Event) []runtimeInputSegment {

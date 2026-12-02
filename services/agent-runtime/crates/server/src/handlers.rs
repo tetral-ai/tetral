@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -7,11 +8,11 @@ use ring::digest::{SHA256, digest};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
     BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest,
-    RequestIdentity, RuntimeInputId, RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId,
-    WorkspaceId,
+    DeliveryCallId, InputOrder, RequestIdentity, RuntimeInputId, RuntimeProcessId, SessionId,
+    SessionThreadId, TargetRuntimeId, WorkspaceId,
 };
 use tetral_runtime_core::machine_table::parse_machine_message;
-use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
+use tetral_runtime_core::ports::context_port::{InterruptIdentity, LoadCause, ThreadLoad};
 use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::session::{
     Admission, BindingFence, CleanupAnswer, CleanupReason, CleanupRequest, ConfigAnswer,
@@ -21,7 +22,9 @@ use tetral_runtime_core::session::{
 use tetral_runtime_core::thread::inputs::{
     Acceptance, AcceptedInput, InputContent, delivered_messages,
 };
-use tetral_runtime_core::thread::task::ThreadGone;
+use tetral_runtime_core::thread::task::{
+    DeliveredInterrupt, InterruptAcceptance, ThreadGone, ThreadHandle,
+};
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Instant, StopSignal, Stopped, now, within};
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
@@ -68,6 +71,12 @@ struct ControlScope<'a> {
 enum Checked {
     Passed(SessionKey, BindingFence),
     SelectedRuntimeMismatch,
+}
+
+enum ThreadRefusal {
+    SelectedRuntimeMismatch,
+    BindingMismatch,
+    ContextLoadFailed { retryable: bool },
 }
 
 trait ControlRequest: Message + Sized {
@@ -185,6 +194,86 @@ impl RuntimeCommands {
             FenceCheck::Holds => Err(Status::unimplemented(UNIMPLEMENTED)),
         }
     }
+
+    async fn delivered_to_its_thread<R, A, C, F>(
+        &self,
+        request: &Request<R>,
+        valid: fn(&R) -> bool,
+        command: C,
+    ) -> Result<Result<A, ThreadRefusal>, Status>
+    where
+        R: ControlRequest + Sync,
+        A: Send,
+        C: Fn(&R, ThreadHandle, StopSignal, Option<Instant>) -> F + Send + Sync,
+        F: Future<Output = Result<A, ThreadGone>> + Send,
+    {
+        const DELETED_WHILE_WAITING: ThreadRefusal =
+            ThreadRefusal::ContextLoadFailed { retryable: true };
+        let signal = request_signal(request)?;
+        let deadline = request_deadline(request);
+        let message = request.get_ref();
+        let (key, fence) = match self.check(message, valid(message))? {
+            Checked::SelectedRuntimeMismatch => {
+                return Ok(Err(ThreadRefusal::SelectedRuntimeMismatch));
+            }
+            Checked::Passed(key, fence) => (key, fence),
+        };
+        let load = ThreadLoad {
+            scope: thread_scope(&message.scope()),
+            cause: LoadCause::Delivery,
+        };
+        loop {
+            let ready = self
+                .registry
+                .ready(key.clone(), fence.clone(), load.clone(), deadline, &signal)
+                .await;
+            let session = match ready {
+                Ok(session) => session,
+                Err(ReadinessFailure::BindingMismatch) => {
+                    return Ok(Err(ThreadRefusal::BindingMismatch));
+                }
+                Err(ReadinessFailure::Failed(failure)) => {
+                    return Ok(Err(ThreadRefusal::ContextLoadFailed {
+                        retryable: retryable_load(&failure),
+                    }));
+                }
+                Err(ReadinessFailure::CapacityExceeded) => {
+                    return Err(Status::resource_exhausted(CAPACITY_EXCEEDED));
+                }
+                Err(ReadinessFailure::DeadlinePassed) => {
+                    return Err(Status::deadline_exceeded(LOAD_OUTLASTED_DEADLINE));
+                }
+                Err(ReadinessFailure::Aborted) => return Err(stopped(Stopped)),
+            };
+            let thread = match session.thread(load.clone(), &signal).await {
+                Ok(ThreadReadiness::Ready(thread)) => thread,
+                Ok(ThreadReadiness::Failed(failure)) => {
+                    return Ok(Err(ThreadRefusal::ContextLoadFailed {
+                        retryable: retryable_load(&failure),
+                    }));
+                }
+                Err(SessionGone) => match session.ended() {
+                    SessionEnd::Deleted => return Ok(Err(DELETED_WHILE_WAITING)),
+                    SessionEnd::Released => continue,
+                },
+            };
+            match command(message, thread, signal.clone(), deadline).await {
+                Ok(answer) => return Ok(Ok(answer)),
+                Err(ThreadGone::QueueFull) => {
+                    return Err(Status::deadline_exceeded(QUEUE_FULL));
+                }
+                Err(ThreadGone::Gone) if signal.is_stopped() => return Err(stopped(Stopped)),
+                Err(ThreadGone::Gone) => match session.ended() {
+                    SessionEnd::Deleted => return Ok(Err(DELETED_WHILE_WAITING)),
+                    SessionEnd::Released => continue,
+                },
+                Err(ThreadGone::Ended) => match session.ended() {
+                    SessionEnd::Deleted => return Ok(Err(DELETED_WHILE_WAITING)),
+                    SessionEnd::Released => return Err(Status::internal(DEFECT_MESSAGE)),
+                },
+            }
+        }
+    }
 }
 
 fn valid_scope(scope: &ControlScope<'_>) -> bool {
@@ -264,8 +353,22 @@ fn accepted_input(request: &agent_runtime::AcceptInputRequest) -> AcceptedInput 
     };
     AcceptedInput {
         id: RuntimeInputId(request.runtime_input_id.clone()),
+        order: InputOrder(request.input_order),
         content,
         run: None,
+    }
+}
+
+fn delivered_interrupt(request: &agent_runtime::InterruptRequest) -> DeliveredInterrupt {
+    let Some(delivery) = &request.interrupt_ref else {
+        panic!("a validated interrupt holds the call that delivers it");
+    };
+    DeliveredInterrupt {
+        identity: InterruptIdentity {
+            input: RuntimeInputId(request.runtime_input_id.clone()),
+            call: DeliveryCallId(delivery.call_id.clone()),
+        },
+        order: InputOrder(request.accept_order),
     }
 }
 
@@ -303,10 +406,6 @@ fn thread_scope(scope: &ControlScope<'_>) -> ThreadScope {
     }
 }
 
-fn deleted_while_waiting() -> agent_runtime::AcceptInputResponse {
-    input_rejected(agent_runtime::AcceptInputFailure::ContextLoadFailed, true)
-}
-
 fn retryable_load(failure: &RuntimeFailure) -> bool {
     !matches!(
         failure,
@@ -339,6 +438,12 @@ fn input_answer(acceptance: Acceptance) -> agent_runtime::AcceptInputResponse {
         Acceptance::IdentityConflict => {
             return input_rejected(agent_runtime::AcceptInputFailure::IdentityConflict, false);
         }
+        Acceptance::BehindInterrupt => {
+            return input_rejected(
+                agent_runtime::AcceptInputFailure::SessionInterruptBarrierStale,
+                false,
+            );
+        }
     };
     agent_runtime::AcceptInputResponse {
         outcome: Some(outcome),
@@ -359,6 +464,32 @@ fn input_rejected(
     }
 }
 
+fn interrupt_answer(acceptance: InterruptAcceptance) -> agent_runtime::InterruptResponse {
+    use agent_runtime::interrupt_response::Outcome;
+    agent_runtime::InterruptResponse {
+        outcome: Some(match acceptance {
+            InterruptAcceptance::Accepted => Outcome::Accepted(agent_runtime::InterruptAccepted {}),
+            InterruptAcceptance::Duplicate => {
+                Outcome::Duplicate(agent_runtime::InterruptDuplicate {})
+            }
+        }),
+    }
+}
+
+fn interrupt_rejected(
+    reason: agent_runtime::InterruptFailure,
+    retryable: bool,
+) -> agent_runtime::InterruptResponse {
+    agent_runtime::InterruptResponse {
+        outcome: Some(agent_runtime::interrupt_response::Outcome::Rejected(
+            agent_runtime::InterruptRejected {
+                reason: reason as i32,
+                retryable,
+            },
+        )),
+    }
+}
+
 fn non_starting_answer(acceptance: Acceptance) -> agent_runtime::AcceptNonStartingInputResponse {
     use agent_runtime::accept_non_starting_input_response::Outcome;
     let outcome = match acceptance {
@@ -371,6 +502,9 @@ fn non_starting_answer(acceptance: Acceptance) -> agent_runtime::AcceptNonStarti
                 agent_runtime::AcceptNonStartingInputFailure::IdentityConflict,
                 false,
             );
+        }
+        Acceptance::BehindInterrupt => {
+            panic!("an interrupt leaves a machine message and a drive report in their places")
         }
     };
     agent_runtime::AcceptNonStartingInputResponse {
@@ -396,6 +530,7 @@ fn non_starting_rejected(
 
 fn valid_interrupt(request: &agent_runtime::InterruptRequest) -> bool {
     valid_id(&request.runtime_input_id)
+        && (1..=INPUT_ORDER_LIMIT).contains(&request.accept_order)
         && request
             .interrupt_ref
             .as_ref()
@@ -565,81 +700,26 @@ impl AgentRuntimeService for RuntimeCommands {
         request: Request<agent_runtime::AcceptInputRequest>,
     ) -> Result<Response<agent_runtime::AcceptInputResponse>, Status> {
         use agent_runtime::AcceptInputFailure as Failure;
-        let signal = request_signal(&request)?;
-        let deadline = request_deadline(&request);
-        let message = request.get_ref();
-        let (key, fence) = match self.check(message, valid_accept_input(message))? {
-            Checked::SelectedRuntimeMismatch => {
-                return Ok(Response::new(input_rejected(
-                    Failure::SelectedRuntimeMismatch,
-                    true,
-                )));
+        let answered = self
+            .delivered_to_its_thread(
+                &request,
+                valid_accept_input,
+                |message, thread, signal, deadline| {
+                    let input = accepted_input(message);
+                    async move { thread.accept(input, &signal, deadline).await }
+                },
+            )
+            .await?;
+        Ok(Response::new(match answered {
+            Ok(acceptance) => input_answer(acceptance),
+            Err(ThreadRefusal::SelectedRuntimeMismatch) => {
+                input_rejected(Failure::SelectedRuntimeMismatch, true)
             }
-            Checked::Passed(key, fence) => (key, fence),
-        };
-        let load = ThreadLoad {
-            scope: thread_scope(&message.scope()),
-            cause: LoadCause::Delivery,
-        };
-        let input = accepted_input(message);
-        loop {
-            let ready = self
-                .registry
-                .ready(key.clone(), fence.clone(), load.clone(), deadline, &signal)
-                .await;
-            let session = match ready {
-                Ok(session) => session,
-                Err(ReadinessFailure::BindingMismatch) => {
-                    return Ok(Response::new(input_rejected(
-                        Failure::BindingMismatch,
-                        true,
-                    )));
-                }
-                Err(ReadinessFailure::Failed(failure)) => {
-                    let retryable = retryable_load(&failure);
-                    return Ok(Response::new(input_rejected(
-                        Failure::ContextLoadFailed,
-                        retryable,
-                    )));
-                }
-                Err(ReadinessFailure::CapacityExceeded) => {
-                    return Err(Status::resource_exhausted(CAPACITY_EXCEEDED));
-                }
-                Err(ReadinessFailure::DeadlinePassed) => {
-                    return Err(Status::deadline_exceeded(LOAD_OUTLASTED_DEADLINE));
-                }
-                Err(ReadinessFailure::Aborted) => return Err(stopped(Stopped)),
-            };
-            let thread = match session.thread(load.clone(), &signal).await {
-                Ok(ThreadReadiness::Ready(thread)) => thread,
-                Ok(ThreadReadiness::Failed(failure)) => {
-                    let retryable = retryable_load(&failure);
-                    return Ok(Response::new(input_rejected(
-                        Failure::ContextLoadFailed,
-                        retryable,
-                    )));
-                }
-                Err(SessionGone) => match session.ended() {
-                    SessionEnd::Deleted => return Ok(Response::new(deleted_while_waiting())),
-                    SessionEnd::Released => continue,
-                },
-            };
-            match thread.accept(input.clone(), &signal, deadline).await {
-                Ok(acceptance) => return Ok(Response::new(input_answer(acceptance))),
-                Err(ThreadGone::QueueFull) => {
-                    return Err(Status::deadline_exceeded(QUEUE_FULL));
-                }
-                Err(ThreadGone::Gone) if signal.is_stopped() => return Err(stopped(Stopped)),
-                Err(ThreadGone::Gone) => match session.ended() {
-                    SessionEnd::Deleted => return Ok(Response::new(deleted_while_waiting())),
-                    SessionEnd::Released => continue,
-                },
-                Err(ThreadGone::Ended) => match session.ended() {
-                    SessionEnd::Deleted => return Ok(Response::new(deleted_while_waiting())),
-                    SessionEnd::Released => return Err(Status::internal(DEFECT_MESSAGE)),
-                },
+            Err(ThreadRefusal::BindingMismatch) => input_rejected(Failure::BindingMismatch, true),
+            Err(ThreadRefusal::ContextLoadFailed { retryable }) => {
+                input_rejected(Failure::ContextLoadFailed, retryable)
             }
-        }
+        }))
     }
 
     async fn accept_agent_mail(
@@ -734,12 +814,29 @@ impl AgentRuntimeService for RuntimeCommands {
         &self,
         request: Request<agent_runtime::InterruptRequest>,
     ) -> Result<Response<agent_runtime::InterruptResponse>, Status> {
-        self.unserved(
-            request,
-            valid_interrupt,
-            rejected_with!(InterruptResponse, interrupt_response, InterruptRejected),
-        )
-        .await
+        use agent_runtime::InterruptFailure as Failure;
+        let answered = self
+            .delivered_to_its_thread(
+                &request,
+                valid_interrupt,
+                |message, thread, signal, deadline| {
+                    let interrupt = delivered_interrupt(message);
+                    async move { thread.interrupt(interrupt, &signal, deadline).await }
+                },
+            )
+            .await?;
+        Ok(Response::new(match answered {
+            Ok(acceptance) => interrupt_answer(acceptance),
+            Err(ThreadRefusal::SelectedRuntimeMismatch) => {
+                interrupt_rejected(Failure::SelectedRuntimeMismatch, true)
+            }
+            Err(ThreadRefusal::BindingMismatch) => {
+                interrupt_rejected(Failure::BindingMismatch, true)
+            }
+            Err(ThreadRefusal::ContextLoadFailed { retryable }) => {
+                interrupt_rejected(Failure::ContextLoadFailed, retryable)
+            }
+        }))
     }
 
     async fn resolve_tool_confirmation(

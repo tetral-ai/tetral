@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use tetral_runtime_kernel::{Either, Spawner, Task, either};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
@@ -13,6 +13,8 @@ use crate::fake_agent_controller::{FakeAgentController, HeldCall, held_calls};
 use crate::fake_gateway::{FakeGateway, HeldRequest};
 
 pub const BINDING_TOKEN: &str = "binding-token";
+pub const REPLY_CUT_TEXT: &str =
+    "The previous response was interrupted by the user before it was complete.";
 
 #[derive(Default)]
 pub struct StoredThread {
@@ -23,6 +25,11 @@ pub struct StoredThread {
     parts: BTreeMap<String, Vec<String>>,
     prompt_version: i64,
     drives: BTreeMap<String, agent_controller::DriveSettings>,
+    mailbox: BTreeMap<i64, String>,
+    claimed: Vec<String>,
+    settled: BTreeSet<String>,
+    active_interrupt: Option<String>,
+    receipts: BTreeMap<String, agent_controller::CommitInputsInterruptApplication>,
 }
 
 impl StoredThread {
@@ -70,6 +77,92 @@ impl StoredThread {
         self
     }
 
+    pub fn place_in_mailbox(&mut self, input: &str, order: i64) {
+        self.mailbox.insert(order, input.to_owned());
+    }
+
+    pub fn place_interrupt(&mut self, interrupt: &str, order: i64) {
+        self.mailbox.insert(order, interrupt.to_owned());
+        self.active_interrupt = Some(interrupt.to_owned());
+    }
+
+    fn refuses_for_its_interrupt(&self, held: &HeldCall) -> bool {
+        let Some(active) = &self.active_interrupt else {
+            return false;
+        };
+        match held.method {
+            "WriteEvent" | "FinishIdle" => true,
+            "CommitInputs" => held
+                .request::<agent_controller::CommitInputsRequest>()
+                .interrupt_ref
+                .is_none(),
+            "WriteRequestEnd" => held
+                .request::<agent_controller::WriteRequestEndRequest>()
+                .interrupt_settlement
+                .is_none_or(|settled| settled.runtime_input_id != *active),
+            _ => false,
+        }
+    }
+
+    fn input_entry(&mut self, input: &str) -> agent_controller::LoadedEntry {
+        let sequence = self.place();
+        let parts_json = match self.parts.get(input) {
+            Some(parts) => parts.clone(),
+            None => {
+                let text = self.texts.get(input).map_or(input, String::as_str);
+                vec![serde_json::json!({"type": "text", "text": text}).to_string()]
+            }
+        };
+        self.settled.insert(input.to_owned());
+        agent_controller::LoadedEntry {
+            sequence,
+            kind: "user".to_owned(),
+            input_key: Some(format!("{input}:0")),
+            parts_json,
+            ..Default::default()
+        }
+    }
+
+    fn interrupt_receipt(
+        &mut self,
+        interrupt: &str,
+    ) -> agent_controller::CommitInputsInterruptApplication {
+        if let Some(receipt) = self.receipts.get(interrupt) {
+            return receipt.clone();
+        }
+        let Some(barrier) = self
+            .mailbox
+            .iter()
+            .find_map(|(order, input)| (input == interrupt).then_some(*order))
+        else {
+            panic!("the interrupt {interrupt} has no place in the stored thread's mailbox");
+        };
+        let taken: Vec<String> = std::mem::take(&mut self.claimed)
+            .into_iter()
+            .filter(|input| !self.settled.contains(input))
+            .collect();
+        let committed_entries = taken.iter().map(|input| self.input_entry(input)).collect();
+        let cancelled_runtime_input_ids: Vec<String> = self
+            .mailbox
+            .range(..barrier)
+            .map(|(_, input)| input.clone())
+            .filter(|input| !self.settled.contains(input))
+            .collect();
+        self.settled
+            .extend(cancelled_runtime_input_ids.iter().cloned());
+        self.settled.insert(interrupt.to_owned());
+        if self.active_interrupt.as_deref() == Some(interrupt) {
+            self.active_interrupt = None;
+        }
+        let receipt = agent_controller::CommitInputsInterruptApplication {
+            interrupt_tool_results: vec![],
+            cancelled_runtime_input_ids,
+            committed_entries,
+        };
+        self.receipts.insert(interrupt.to_owned(), receipt.clone());
+        receipt
+    }
+
     fn event(&mut self) -> String {
         self.events += 1;
         format!("evt_{}", self.events)
@@ -81,9 +174,14 @@ impl StoredThread {
     }
 
     pub fn answer(&mut self, held: HeldCall) {
+        if self.refuses_for_its_interrupt(&held) {
+            answer_refused_by_its_interrupt(held);
+            return;
+        }
         let _ = match held.method {
             "WriteEvent" => {
                 let asked = held.request::<agent_controller::WriteEventRequest>();
+                self.claimed.extend(asked.run_input_ids);
                 let sequence = asked.assistant_context_delta.map(|_| match self.reply {
                     Some(sequence) => sequence,
                     None => {
@@ -104,34 +202,25 @@ impl StoredThread {
             }
             "CommitInputs" => {
                 let asked = held.request::<agent_controller::CommitInputsRequest>();
-                let sequence = self.place();
-                let parts_json = match self.parts.get(&asked.runtime_input_id) {
-                    Some(parts) => parts.clone(),
+                let application = match asked.interrupt_ref {
+                    Some(_) => commit_inputs_committed::Application::Interrupt(
+                        self.interrupt_receipt(&asked.runtime_input_id),
+                    ),
                     None => {
-                        let text = self
-                            .texts
-                            .get(&asked.runtime_input_id)
-                            .unwrap_or(&asked.runtime_input_id);
-                        vec![serde_json::json!({"type": "text", "text": text}).to_string()]
+                        let entry = self.input_entry(&asked.runtime_input_id);
+                        commit_inputs_committed::Application::Context(
+                            agent_controller::CommitInputsContextApplication {
+                                assigned_context_sequences: vec![entry.sequence],
+                                committed_entries: vec![entry],
+                                ..Default::default()
+                            },
+                        )
                     }
-                };
-                let entry = agent_controller::LoadedEntry {
-                    sequence,
-                    kind: "user".to_owned(),
-                    input_key: Some(format!("{}:0", asked.runtime_input_id)),
-                    parts_json,
-                    ..Default::default()
                 };
                 held.answer(&agent_controller::CommitInputsResponse {
                     outcome: Some(commit_inputs_response::Outcome::Committed(
                         agent_controller::CommitInputsCommitted {
-                            application: Some(commit_inputs_committed::Application::Context(
-                                agent_controller::CommitInputsContextApplication {
-                                    assigned_context_sequences: vec![sequence],
-                                    committed_entries: vec![entry],
-                                    ..Default::default()
-                                },
-                            )),
+                            application: Some(application),
                         },
                     )),
                 })
@@ -208,6 +297,28 @@ impl StoredThread {
                     }
                 };
                 self.reply = None;
+                let cut_reply_entry = match (&asked.interrupt_settlement, &disposition) {
+                    (
+                        Some(_),
+                        write_request_end_committed::Disposition::Ordinary(
+                            agent_controller::RequestEndOrdinary {
+                                sealed_message_sequence: Some(_),
+                            },
+                        ),
+                    ) => Some(agent_controller::LoadedEntry {
+                        sequence: self.place(),
+                        kind: "runtime_notification".to_owned(),
+                        input_key: Some(format!("reply_cut:{}", asked.model_request_id)),
+                        parts_json: vec![
+                            serde_json::json!({"type": "text", "text": REPLY_CUT_TEXT}).to_string(),
+                        ],
+                        ..Default::default()
+                    }),
+                    _ => None,
+                };
+                if let Some(settled) = &asked.interrupt_settlement {
+                    self.interrupt_receipt(&settled.runtime_input_id);
+                }
                 let request_end_event_id = self.event();
                 held.answer(&agent_controller::WriteRequestEndResponse {
                     outcome: Some(write_request_end_response::Outcome::Committed(
@@ -215,7 +326,7 @@ impl StoredThread {
                             request_end_event_id,
                             disposition: Some(disposition),
                             interrupt_tool_results: vec![],
-                            cut_reply_entry: None,
+                            cut_reply_entry,
                         },
                     )),
                 })
@@ -305,6 +416,29 @@ pub fn answer_stale(held: HeldCall) {
             })
         }
         other => panic!("{other} has no answer that says the binding is stale"),
+    };
+}
+
+fn answer_refused_by_its_interrupt(held: HeldCall) {
+    let refused = agent_controller::WriteRefusedByInterrupt::default();
+    let _ = match held.method {
+        "WriteEvent" => held.answer(&agent_controller::WriteEventResponse {
+            outcome: Some(write_event_response::Outcome::RefusedByInterrupt(refused)),
+        }),
+        "CommitInputs" => held.answer(&agent_controller::CommitInputsResponse {
+            outcome: Some(commit_inputs_response::Outcome::BarrierStale(
+                agent_controller::CommitInputsBarrierStale::default(),
+            )),
+        }),
+        "WriteRequestEnd" => held.answer(&agent_controller::WriteRequestEndResponse {
+            outcome: Some(write_request_end_response::Outcome::RefusedByInterrupt(
+                refused,
+            )),
+        }),
+        "FinishIdle" => held.answer(&agent_controller::FinishIdleResponse {
+            outcome: Some(finish_idle_response::Outcome::RefusedByInterrupt(refused)),
+        }),
+        other => panic!("an interrupt refuses no {other}"),
     };
 }
 

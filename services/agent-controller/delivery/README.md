@@ -140,6 +140,15 @@ ends it); an input that starts no run while the Session has no binding and
 none of its tries is spent (a Session is not placed for a notice, except a
 computer's addition or removal).
 
+A delivered input carries its row's `accept_order` as `input_order`, and an
+interrupt carries its own as `accept_order`: the Runtime orders both by the
+order the interrupt's commit cancels by. An input whose delivery reaches the
+Runtime after it accepted a later-placed interrupt of the same thread is
+answered `SESSION_INTERRUPT_BARRIER_STALE`; its row goes back to `queued`
+with its try given back and is cancelled with the interrupt's commit. A
+request's messages are cut into rows with the command measured at the widest
+order, since a row's order is not known before the row is written.
+
 ## A deletion's cleanup
 
 The Runtime that holds the deleted Session is told (`CleanupSession`); then

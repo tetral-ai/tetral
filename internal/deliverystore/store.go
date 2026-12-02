@@ -306,7 +306,7 @@ func (s *PostgreSQLStore) prepareNonStartingInputTx(ctx context.Context, tx *dbc
 		AcceptNonStarting: &agentruntimev1.AcceptNonStartingInputRequest{
 			WorkspaceId: owed.WorkspaceID, SessionId: owed.SessionID, SessionThreadId: owed.SessionThreadID,
 			BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: binding.RuntimeID,
-			RuntimeInputId: owed.RuntimeInputID, InputOrder: owed.SequenceTo, InputKind: owed.InputKind, PayloadJson: payloadJSON,
+			RuntimeInputId: owed.RuntimeInputID, InputOrder: owed.AcceptOrder, InputKind: owed.InputKind, PayloadJson: payloadJSON,
 		},
 	}, nil
 }
@@ -1502,7 +1502,7 @@ func runtimeCommandPlanForPayload(owed OwedWork, sessionThreadID, runtimeInputID
 	}
 	switch owed.InputKind {
 	case "messages", "rejection":
-		request := &agentruntimev1.AcceptInputRequest{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: runtimeID, RuntimeInputId: runtimeInputID, InputOrder: owed.SequenceTo}
+		request := &agentruntimev1.AcceptInputRequest{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: runtimeID, RuntimeInputId: runtimeInputID, InputOrder: owed.AcceptOrder}
 		if owed.InputKind == "messages" {
 			request.Content = &agentruntimev1.AcceptInputRequest_MessagesJson{MessagesJson: contentJSON}
 		} else {
@@ -1527,7 +1527,7 @@ func runtimeCommandPlanForPayload(owed OwedWork, sessionThreadID, runtimeInputID
 		plan.Interrupt = &agentruntimev1.InterruptRequest{
 			WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID,
 			BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: runtimeID,
-			RuntimeInputId: runtimeInputID, Origin: origin,
+			RuntimeInputId: runtimeInputID, AcceptOrder: owed.AcceptOrder, Origin: origin,
 			InterruptRef: &agentruntimev1.InterruptRef{CallId: owed.CallID},
 		}
 	case "tool_confirmation":
@@ -2001,7 +2001,7 @@ func (s *PostgreSQLStore) prepareTaskNotificationCommandTx(ctx context.Context, 
 		AcceptTask: &agentruntimev1.AcceptTaskNotificationRequest{
 			WorkspaceId: owed.WorkspaceID, SessionId: owed.SessionID, SessionThreadId: owed.SessionThreadID,
 			BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: binding.RuntimeID,
-			RuntimeInputId: owed.RuntimeInputID, InputOrder: owed.SequenceTo, NotificationJson: payloadJSON,
+			RuntimeInputId: owed.RuntimeInputID, InputOrder: owed.AcceptOrder, NotificationJson: payloadJSON,
 		},
 	}, nil
 }
