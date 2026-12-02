@@ -199,3 +199,75 @@ fn each_gateway_status_takes_the_class_of_its_failure_and_a_request_above_the_bo
         );
     });
 }
+
+#[derive(Debug, Default)]
+struct CountedRequest {
+    request: gateway::ProviderRequest,
+    encodings: std::sync::atomic::AtomicUsize,
+}
+
+impl prost::Message for CountedRequest {
+    fn encode_raw(&self, buffer: &mut impl bytes::BufMut) {
+        self.encodings
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.request.encode_raw(buffer);
+    }
+
+    fn merge_field(
+        &mut self,
+        tag: u32,
+        wire_type: prost::encoding::WireType,
+        buffer: &mut impl bytes::Buf,
+        context: prost::encoding::DecodeContext,
+    ) -> Result<(), prost::DecodeError> {
+        self.request.merge_field(tag, wire_type, buffer, context)
+    }
+
+    fn encoded_len(&self) -> usize {
+        self.request.encoded_len()
+    }
+
+    fn clear(&mut self) {
+        self.request.clear();
+    }
+}
+
+#[test]
+fn a_model_request_is_encoded_once_and_those_bytes_are_what_the_gateway_receives() {
+    run(TestClock::RealOnOneThread, async {
+        let scope = Scope::root();
+        let gateway = AnsweringGateway::default();
+        let address = serve(gateway.clone(), &scope).await;
+        let client = GrpcGatewayClient::new(
+            internal_channel(&format!("dns:///{address}")).expect("the test address is a target"),
+            shared_keys().runtime_tokens(),
+        );
+        let counted = CountedRequest {
+            request: request("counted"),
+            ..Default::default()
+        };
+        let encoded = EncodedProviderRequest::of(&counted).expect("a small request is in bound");
+        let bytes = encoded.bytes().to_vec();
+        let mut events = client
+            .stream_provider_request(encoded)
+            .await
+            .expect("the test Gateway takes the request");
+        while let Some(event) = events.next().await {
+            event.expect("the test Gateway's stream ends clean");
+        }
+        let received = gateway
+            .received
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        scope.close().await;
+        assert_eq!(
+            (
+                counted.encodings.load(std::sync::atomic::Ordering::SeqCst),
+                bytes == prost::Message::encode_to_vec(&request("counted")),
+                received,
+            ),
+            (1, true, vec!["counted".to_owned()])
+        );
+    });
+}
