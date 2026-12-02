@@ -480,10 +480,14 @@ changes provider-context eligibility while retaining the original audit events.
   appended one; the caller reads the rest of the interrupt's receipt with a
   `CommitInputs` under the same interrupt identity, which answers the stored
   receipt.
-  `WriteEvent`, `WriteRequestEnd` and `FinishIdle` of a thread whose interrupt
-  is accepted and not committed answer `refused_by_interrupt`, with nothing
-  written, in place of a status: the caller stops writing and closes its run
-  with that interrupt. A `CommitInputs` that commits context answers the
+  A write that the thread's interrupt refuses answers `refused_by_interrupt`,
+  with nothing written, in place of a status, and the caller stops writing and
+  closes its run with that interrupt. `WriteEvent`, `WriteRequestEnd` and
+  `FinishIdle` hold that answer. The writes refused are the start of a model
+  request while the interrupt is delivered and not committed, and a request
+  end that settles an interrupt which is no longer the thread's barrier
+  ([interrupt custody](../../../internal/runtimecontrol/README.md#interrupt-custody-interruptgo));
+  an event, a request end and an idle of the run are otherwise committed. A `CommitInputs` that commits context answers the
   entries it stored (`committed_entries`), on the commit, on its repeat and
   in a paged receipt, read from the context rows in the answering transaction
   and stored nowhere a second time.

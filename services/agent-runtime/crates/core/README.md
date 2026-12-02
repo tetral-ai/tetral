@@ -30,6 +30,13 @@ assembly of the same thread, asks for its own load. A thread is loaded as a
 `ThreadSnapshot`: its facts, its requests, its
 history as shared `ContextEntry` values, its stored prompt and its inputs.
 
+A thread that a delivery loaded takes its first turn after an input, an
+interrupt or a recovery has reached it (`FirstTurn::AfterItsDelivery`), so an
+interrupt that loads a thread closes the stored run and its open request
+itself, and the thread does not first end that request as lost and count a
+retry. A thread that its Session loads again by itself, after a write whose
+outcome stayed unknown, takes its turn at once (`FirstTurn::Unheld`).
+
 A write of `TurnPort` runs as an attempt of a durable write on the Spawner it
 takes as its owner, so that a stop does not cut the attempt. It answers
 `Committed`, `Duplicate`, `BarrierStale` or `Stale`. A commit of an input and

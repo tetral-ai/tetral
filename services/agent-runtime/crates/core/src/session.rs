@@ -27,7 +27,8 @@ use crate::session_config::{ConfigParseFailure, SessionConfig, parse_session_con
 use crate::thread::inputs::{Acceptance, NoticeBody, QueuedNotice};
 use crate::thread::snapshot::ThreadRole;
 use crate::thread::task::{
-    Departure, NoticeReach, ThreadExit, ThreadHandle, ThreadSetup, notice_reach, start_thread,
+    Departure, FirstTurn, NoticeReach, ThreadExit, ThreadHandle, ThreadSetup, notice_reach,
+    start_thread,
 };
 
 const COMPONENT: &str = "agent-runtime";
@@ -1581,7 +1582,7 @@ fn install<B: ContextPort + TurnPort, M: ModelPort>(
         next_attempt: 0,
         machine_messages: BTreeMap::new(),
     };
-    drop(state.load_of_a_thread(load, Some(first)));
+    drop(state.load_of_a_thread(load, Some(first), FirstTurn::AfterItsDelivery));
     let task = session.spawn(state.run(receiver));
     Ok(LoadedSession {
         handle: SessionHandle { commands, deleted },
@@ -1645,7 +1646,7 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
                     answer(&reply, context, &signal).await;
                 }
                 SessionCommand::Thread { load, reply } => {
-                    let slot = self.thread_slot(load);
+                    let slot = self.thread_slot(load, FirstTurn::AfterItsDelivery);
                     answer(&reply, slot, &signal).await;
                 }
                 SessionCommand::ThreadLoaded {
@@ -1679,10 +1680,13 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
                     {
                         self.drop_thread(&scope.thread);
                         if exit == Some(ThreadExit::Reload) {
-                            drop(self.thread_slot(ThreadLoad {
-                                scope,
-                                cause: LoadCause::Delivery,
-                            }));
+                            drop(self.thread_slot(
+                                ThreadLoad {
+                                    scope,
+                                    cause: LoadCause::Delivery,
+                                },
+                                FirstTurn::Unheld,
+                            ));
                         }
                     }
                 }
@@ -1717,7 +1721,7 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
         }));
     }
 
-    fn thread_slot(&mut self, load: ThreadLoad) -> ThreadSlotAnswer {
+    fn thread_slot(&mut self, load: ThreadLoad, first_turn: FirstTurn) -> ThreadSlotAnswer {
         let thread = load.scope.thread.clone();
         match self.threads.get(&thread).map(|slot| &slot.state) {
             Some(ThreadSlotState::Resident(handle)) => {
@@ -1729,13 +1733,14 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
         if self.standing == SessionStanding::Yielding {
             return ThreadSlotAnswer::Yielding;
         }
-        ThreadSlotAnswer::Loading(self.load_of_a_thread(load, None))
+        ThreadSlotAnswer::Loading(self.load_of_a_thread(load, None, first_turn))
     }
 
     fn load_of_a_thread(
         &mut self,
         load: ThreadLoad,
         first: Option<B::First>,
+        first_turn: FirstTurn,
     ) -> SharedWork<Result<ThreadHandle, RuntimeFailure>> {
         let thread = load.scope.thread.clone();
         self.next_attempt += 1;
@@ -1748,6 +1753,7 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
                 ThreadStart {
                     load,
                     first,
+                    first_turn,
                     config: Arc::clone(&self.held.config),
                     machine_table: Arc::clone(&self.held.machine_table),
                     provider_retries: self.held.retry_budgets.provider_reschedule,
@@ -1901,6 +1907,7 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
 struct ThreadStart<First> {
     load: ThreadLoad,
     first: Option<First>,
+    first_turn: FirstTurn,
     config: Arc<SessionConfig>,
     machine_table: Arc<[MachineRow]>,
     provider_retries: RescheduleBudget,
@@ -1917,6 +1924,7 @@ async fn load_thread<B: ContextPort + TurnPort, M: ModelPort>(
     let ThreadStart {
         load,
         first,
+        first_turn,
         config,
         machine_table,
         provider_retries,
@@ -1935,6 +1943,7 @@ async fn load_thread<B: ContextPort + TurnPort, M: ModelPort>(
         stored,
         config,
         machine_table,
+        first_turn,
         provider_retries,
         stream_limit,
         calls,

@@ -409,7 +409,9 @@ use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server
 
 use tetral_runtime_core::session::{RegistrySettings, SessionCapacity, ThreadReadiness};
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
-use tetral_runtime_core::thread::task::{ThreadExit, ThreadHandle, ThreadSetup, start_thread};
+use tetral_runtime_core::thread::task::{
+    FirstTurn, ThreadExit, ThreadHandle, ThreadSetup, start_thread,
+};
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_server::config::agent_controller_method_policies;
 use tetral_runtime_testkit::fake_agent_controller::{
@@ -487,6 +489,7 @@ fn thread_alone(
         stored: decoded(thread_load(thread, "main")),
         config: session_config(),
         machine_table: Vec::new().into(),
+        first_turn: FirstTurn::Unheld,
         provider_retries: RescheduleBudget(3),
         stream_limit: Duration::from_millis(1_800_000),
         calls,

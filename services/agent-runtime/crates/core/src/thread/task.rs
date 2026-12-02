@@ -67,6 +67,12 @@ pub enum ThreadExit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstTurn {
+    AfterItsDelivery,
+    Unheld,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThreadAgent {
     Main,
 }
@@ -288,6 +294,7 @@ pub struct ThreadSetup<B, M> {
     pub stored: ThreadSnapshot,
     pub config: Arc<SessionConfig>,
     pub machine_table: Arc<[MachineRow]>,
+    pub first_turn: FirstTurn,
     pub provider_retries: RescheduleBudget,
     pub stream_limit: Duration,
     pub calls: B,
@@ -331,6 +338,7 @@ where
         machine_table: setup.machine_table,
         catch_up,
         last_activity: now(),
+        first_turn: setup.first_turn,
         interrupt: None,
         recovered: None,
         yielding: None,
@@ -365,6 +373,7 @@ pub(super) struct Resident {
     pub(super) machine_table: Arc<[MachineRow]>,
     pub(super) catch_up: Option<CatchUp>,
     last_activity: Instant,
+    first_turn: FirstTurn,
     pub(super) interrupt: Option<DeliveredInterrupt>,
     recovered: Option<RecoveryId>,
     yielding: Option<Vec<QueueSender<()>>>,
@@ -505,6 +514,9 @@ impl Resident {
     }
 
     fn has_a_turn_to_take(&self) -> bool {
+        if self.first_turn == FirstTurn::AfterItsDelivery {
+            return false;
+        }
         match self.stored.facts.status {
             ThreadStatus::Closed | ThreadStatus::Ended => false,
             ThreadStatus::Idle | ThreadStatus::Running | ThreadStatus::Rescheduling => {
@@ -518,6 +530,7 @@ impl Resident {
     async fn handle(&mut self, command: ThreadCommand, signal: &StopSignal) -> Step {
         match command {
             ThreadCommand::Accept { input, reply, slot } => {
+                self.first_turn = FirstTurn::Unheld;
                 let acceptance = self.stored.inputs.accept(input);
                 self.admitted(acceptance);
                 drop(slot);
@@ -534,6 +547,7 @@ impl Resident {
                 answer(&reply, acceptance, signal).await;
             }
             ThreadCommand::Interrupt { interrupt, reply } => {
+                self.first_turn = FirstTurn::Unheld;
                 let held = self
                     .interrupt
                     .as_ref()
@@ -553,6 +567,7 @@ impl Resident {
                 answer(&reply, acceptance, signal).await;
             }
             ThreadCommand::Recover { recovery, reply } => {
+                self.first_turn = FirstTurn::Unheld;
                 let acceptance = if self.recovered.as_ref() == Some(&recovery) {
                     RecoveryAcceptance::Duplicate
                 } else {
