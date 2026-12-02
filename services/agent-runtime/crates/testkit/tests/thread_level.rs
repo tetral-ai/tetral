@@ -1779,9 +1779,30 @@ fn the_load_that_brings_a_session_into_memory_is_the_only_load_of_its_thread_and
         let assembly_ended = (first, next, asked);
         harness.root.close().await;
 
+        let mut harness = start(&recorded);
+        let first = deliver(&harness, "sthr_a", "rin_1");
+        let held = harness.agent_controller.next().await;
+        let mut asked = vec![loaded_thread(&held)];
+        let mut paged = thread_load("sthr_a", "main");
+        paged.continuation = "the next page".to_owned();
+        held.answer(&paged);
+        let held = harness.agent_controller.next().await;
+        asked.push(loaded_thread(&held));
+        held.answer(&agent_controller::ReadInputContentResponse {
+            outcome: Some(
+                agent_controller::read_input_content_response::Outcome::Stale(
+                    agent_controller::InputContentStale {},
+                ),
+            ),
+        });
+        let first = first.answer().await;
+        asked.extend(pending_calls(&mut harness).iter().map(loaded_thread));
+        let custody_lost = (first, asked);
+        harness.root.close().await;
+
         let load = |thread: &str| ("LoadContext", thread.to_owned());
         assert_eq!(
-            (its_own, another_first, assembly_ended),
+            (its_own, another_first, assembly_ended, custody_lost),
             (
                 (accepted(), accepted(), vec![load("sthr_a")]),
                 (accepted(), accepted(), vec![load("sthr_a"), load("sthr_b")]),
@@ -1793,6 +1814,10 @@ fn the_load_that_brings_a_session_into_memory_is_the_only_load_of_its_thread_and
                         ("ReadInputContent", String::new()),
                         load("sthr_a"),
                     ]
+                ),
+                (
+                    input_rejected(agent_runtime::AcceptInputFailure::ContextLoadFailed, true),
+                    vec![load("sthr_a"), ("ReadInputContent", String::new())]
                 ),
             )
         );

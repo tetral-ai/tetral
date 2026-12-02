@@ -14,7 +14,9 @@ use tetral_runtime_ports::agent_controller_calls::AgentControllerCalls;
 use tetral_runtime_ports::agent_controller_calls::GrpcAgentControllerCalls;
 use tetral_runtime_ports::agent_controller_methods::WriteEvent;
 use tetral_runtime_ports::token::RoleTokens;
-use tetral_runtime_ports::transport::internal_channel;
+use tetral_runtime_ports::transport::{
+    internal_channel, runtime_command_message_bytes, runtime_config_message_bytes,
+};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_server::SERVICE;
@@ -27,6 +29,7 @@ use tetral_runtime_testkit::role_keys::{RoleKeys, shared_keys};
 use tetral_runtime_testkit::runtime_harness::{
     FLUSH_BUDGET, Recorded, ready_runtime_state, recorded_telemetry, shaped,
 };
+use tetral_runtime_testkit::sized_messages::padded;
 use tetral_runtime_testkit::{TestClock, run};
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, mpsc};
@@ -853,6 +856,66 @@ fn an_authorized_call_that_names_another_caller_in_its_metadata_is_recorded_unde
                 true,
                 vec!["cleanup_session"],
                 vec![json!("agent-controller")]
+            )
+        );
+    });
+}
+
+#[test]
+fn a_command_and_a_configuration_reach_their_handlers_at_their_own_sizes_and_one_byte_over_reaches_none()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let scope = Scope::root();
+        let handlers = Recording::default();
+        let ran = handlers.ran.clone();
+        let address = serve(runtime_handlers(handlers), verifier(), &recorded, &scope).await;
+        let mut client = client(address).await;
+        let token = agent_controller_token();
+        let command = runtime_command_message_bytes();
+        let config = runtime_config_message_bytes();
+        let mut seen = Vec::new();
+        for bytes in [command, command + 1] {
+            let request = padded(bytes, |text| agent_runtime::AcceptInputRequest {
+                session_id: text,
+                ..Default::default()
+            });
+            seen.push((
+                client
+                    .accept_input(bearer(request, &[&token]))
+                    .await
+                    .map(|_| ())
+                    .map_err(|status| status.code()),
+                ran.take(),
+            ));
+        }
+        for bytes in [command + 1, config, config + 1] {
+            let request = padded(bytes, |text| agent_runtime::ApplyRuntimeConfigRequest {
+                session_id: text,
+                ..Default::default()
+            });
+            seen.push((
+                client
+                    .apply_runtime_config(bearer(request, &[&token]))
+                    .await
+                    .map(|_| ())
+                    .map_err(|status| status.code()),
+                ran.take(),
+            ));
+        }
+        scope.close().await;
+        assert_eq!(
+            ((command, config), seen),
+            (
+                (4 << 20, 64 << 20),
+                vec![
+                    (Ok(()), vec!["accept_input"]),
+                    (Err(Code::OutOfRange), vec![]),
+                    (Ok(()), vec!["apply_runtime_config"]),
+                    (Ok(()), vec!["apply_runtime_config"]),
+                    (Err(Code::OutOfRange), vec![]),
+                ]
             )
         );
     });

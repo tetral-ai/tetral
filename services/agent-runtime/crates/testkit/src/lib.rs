@@ -3,6 +3,7 @@ pub mod fake_gateway;
 pub mod held_server;
 pub mod role_keys;
 pub mod runtime_harness;
+pub mod sized_messages;
 pub mod stored_thread;
 pub mod vectors;
 

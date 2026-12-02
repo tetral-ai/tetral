@@ -2,6 +2,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use prost::Message;
 use tetral_runtime_grpc::tetral::provider_gateway::v1::provider_gateway_service_server::{
     ProviderGatewayService, ProviderGatewayServiceServer,
 };
@@ -14,6 +15,7 @@ use tetral_runtime_ports::transport::{gateway_message_bounds, internal_channel};
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_protocol::tetral::provider_gateway::v1::provider_stream_event;
 use tetral_runtime_testkit::role_keys::shared_keys;
+use tetral_runtime_testkit::sized_messages::padded;
 use tetral_runtime_testkit::{TestClock, run};
 use tokio::net::TcpListener;
 use tonic::codegen::tokio_stream::{self, Stream};
@@ -24,6 +26,7 @@ type Events = Pin<Box<dyn Stream<Item = Result<gateway::ProviderStreamEvent, Sta
 #[derive(Clone, Default)]
 struct AnsweringGateway {
     received: Arc<Mutex<Vec<String>>>,
+    sized: Arc<Mutex<Vec<usize>>>,
 }
 
 fn status_of(request_id: &str) -> Option<Status> {
@@ -41,7 +44,14 @@ impl ProviderGatewayService for AnsweringGateway {
         &self,
         request: Request<gateway::ProviderRequest>,
     ) -> Result<Response<Events>, Status> {
-        let request_id = request.into_inner().request_id;
+        let request = request.into_inner();
+        if request.request_id == "sized" {
+            self.sized
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(request.encoded_len());
+        }
+        let request_id = request.request_id;
         self.received
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -50,18 +60,20 @@ impl ProviderGatewayService for AnsweringGateway {
         if request_id.starts_with("refuse:") {
             return Err(status.unwrap_or_else(|| Status::unknown("the test's Gateway status")));
         }
-        let first = Ok(if request_id == "oversize-event" {
-            gateway::ProviderStreamEvent {
+        let event_of = request_id
+            .strip_prefix("event-of:")
+            .and_then(|bytes| bytes.parse::<usize>().ok());
+        let first = Ok(match event_of {
+            Some(bytes) => padded(bytes, |text| gateway::ProviderStreamEvent {
                 payload: Some(provider_stream_event::Payload::TextComplete(
                     gateway::ProviderTextCompletePayload {
-                        text: "x".repeat(gateway_message_bounds().receive),
+                        text,
                         ..Default::default()
                     },
                 )),
                 ..Default::default()
-            }
-        } else {
-            gateway::ProviderStreamEvent::default()
+            }),
+            None => gateway::ProviderStreamEvent::default(),
         });
         let events: Vec<Result<gateway::ProviderStreamEvent, Status>> = match status {
             Some(status) => vec![first, Err(status)],
@@ -85,7 +97,7 @@ async fn serve(gateway: AnsweringGateway, scope: &Scope) -> SocketAddr {
         };
         let _ = tonic::transport::Server::builder()
             .serve_with_incoming_shutdown(
-                ProviderGatewayServiceServer::new(gateway),
+                ProviderGatewayServiceServer::new(gateway).max_decoding_message_size(usize::MAX),
                 tonic::transport::server::TcpIncoming::from(listener),
                 stopped,
             )
@@ -120,7 +132,7 @@ fn classes(error: GatewayClientError) -> (&'static str, bool, bool) {
 }
 
 #[test]
-fn each_gateway_status_takes_the_class_of_its_failure_and_a_request_above_the_bound_is_a_protocol_error_that_never_leaves()
+fn each_gateway_status_takes_the_class_of_its_failure_and_a_request_or_an_event_passes_at_its_bound_and_is_a_protocol_error_one_byte_over()
  {
     run(TestClock::RealOnOneThread, async {
         let scope = Scope::root();
@@ -130,14 +142,28 @@ fn each_gateway_status_takes_the_class_of_its_failure_and_a_request_above_the_bo
             internal_channel(&format!("dns:///{address}")).expect("the test address is a target"),
             shared_keys().runtime_tokens(),
         );
-        let oversize = gateway::ProviderRequest {
-            request_id: "oversize".to_owned(),
-            model_request_id: "x".repeat(gateway_message_bounds().send),
-            ..Default::default()
+        let bounds = gateway_message_bounds();
+        let sized = |bytes: usize| {
+            padded(bytes, |text| gateway::ProviderRequest {
+                request_id: "sized".to_owned(),
+                model_request_id: text,
+                ..Default::default()
+            })
         };
         let refused = |code: Code| format!("refuse:{}", code as i32);
         let midstream = |code: Code| format!("midstream:{}", code as i32);
-        let mut seen = vec![("oversize", ended(&client, oversize).await.map_err(classes))];
+        let mut seen = vec![
+            (
+                "a request of the bound",
+                ended(&client, sized(bounds.send)).await.map_err(classes),
+            ),
+            (
+                "a request one byte above the bound",
+                ended(&client, sized(bounds.send + 1))
+                    .await
+                    .map_err(classes),
+            ),
+        ];
         for (name, request_id) in [
             ("a legal request", "legal".to_owned()),
             ("invalid argument", refused(Code::InvalidArgument)),
@@ -149,7 +175,14 @@ fn each_gateway_status_takes_the_class_of_its_failure_and_a_request_above_the_bo
             ("permission denied", refused(Code::PermissionDenied)),
             ("internal in the stream", midstream(Code::Internal)),
             ("unavailable in the stream", midstream(Code::Unavailable)),
-            ("an event above the bound", "oversize-event".to_owned()),
+            (
+                "an event of the bound",
+                format!("event-of:{}", bounds.receive),
+            ),
+            (
+                "an event one byte above the bound",
+                format!("event-of:{}", bounds.receive + 1),
+            ),
             ("a legal request after them", "legal".to_owned()),
         ] {
             seen.push((
@@ -162,18 +195,21 @@ fn each_gateway_status_takes_the_class_of_its_failure_and_a_request_above_the_bo
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
+        let sized = gateway
+            .sized
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         scope.close().await;
         let protocol = Err(("gateway_protocol_error", false, true));
         let unavailable = Err(("gateway_unavailable", true, false));
         assert_eq!(
+            ((bounds.send, bounds.receive), seen, sized, received.len()),
             (
-                seen,
-                received.contains(&"oversize".to_owned()),
-                received.len()
-            ),
-            (
+                (64 << 20, 32 << 20),
                 vec![
-                    ("oversize", protocol),
+                    ("a request of the bound", Ok(1)),
+                    ("a request one byte above the bound", protocol),
                     ("a legal request", Ok(1)),
                     ("invalid argument", protocol),
                     ("capacity", unavailable),
@@ -190,11 +226,12 @@ fn each_gateway_status_takes_the_class_of_its_failure_and_a_request_above_the_bo
                         Err(("gateway_stream_error", false, true))
                     ),
                     ("unavailable in the stream", unavailable),
-                    ("an event above the bound", protocol),
+                    ("an event of the bound", Ok(1)),
+                    ("an event one byte above the bound", protocol),
                     ("a legal request after them", Ok(1)),
                 ],
-                false,
-                12,
+                vec![bounds.send],
+                14,
             )
         );
     });

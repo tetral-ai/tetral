@@ -1,23 +1,27 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use prost::Message;
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_kernel::{Scope, Stopped, TaskFailure, race};
 use tetral_runtime_ports::agent_controller_calls::{
     AgentControllerCalls, GrpcAgentControllerCalls,
 };
-use tetral_runtime_ports::agent_controller_methods::{LoadContext, ReadInputContent};
+use tetral_runtime_ports::agent_controller_methods::{
+    AppendRuntimeNotification, LoadContext, ReadInputContent,
+};
 use tetral_runtime_ports::gateway_client::{
     EncodedProviderRequest, GrpcGatewayClient, ProviderStreams,
 };
-use tetral_runtime_ports::transport::internal_channel;
+use tetral_runtime_ports::transport::{agent_controller_message_bounds, internal_channel};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_server::config::{agent_controller_method_policies, parse_config};
 use tetral_runtime_testkit::held_server::HeldGrpcServer;
 use tetral_runtime_testkit::role_keys::shared_keys;
 use tetral_runtime_testkit::runtime_harness::runtime_settings;
+use tetral_runtime_testkit::sized_messages::{SizedAnswers, padded};
 use tetral_runtime_testkit::{TestClock, run};
 
 fn environment(
@@ -163,4 +167,111 @@ fn the_drop_of_a_session_scope_cancels_its_open_agent_controller_call_and_gatewa
         open_calls_end_with_their_session_scope(End::Drop),
         (Err(TaskFailure::Aborted), Err(TaskFailure::Aborted))
     );
+}
+
+#[test]
+fn a_read_of_what_is_stored_and_an_ordinary_write_pass_at_their_own_sizes_and_fail_one_byte_over() {
+    run(TestClock::Real, async {
+        let read = agent_controller_message_bounds("LoadContext");
+        let continued = agent_controller_message_bounds("ReadInputContent");
+        let write = agent_controller_message_bounds("AppendRuntimeNotification");
+        let answer = std::sync::Arc::new(std::sync::Mutex::new(0_usize));
+        let sized = std::sync::Arc::clone(&answer);
+        let server = SizedAnswers::start(move |method| {
+            let bytes = *sized
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match method {
+                "LoadContext" => padded(bytes, |text| agent_controller::LoadContextResponse {
+                    continuation: text,
+                    ..Default::default()
+                })
+                .encode_to_vec(),
+                "ReadInputContent" => {
+                    padded(bytes, |text| agent_controller::ReadInputContentResponse {
+                        outcome: Some(
+                            agent_controller::read_input_content_response::Outcome::Page(
+                                agent_controller::InputContentPage {
+                                    continuation: text,
+                                    ..Default::default()
+                                },
+                            ),
+                        ),
+                    })
+                    .encode_to_vec()
+                }
+                _ => Vec::new(),
+            }
+        })
+        .await;
+        let calls = GrpcAgentControllerCalls::new(
+            internal_channel(&server.address.to_string()).unwrap(),
+            agent_controller_method_policies(),
+            shared_keys().runtime_tokens(),
+        );
+        let answers_with = |bytes: usize| {
+            *answer
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = bytes;
+        };
+        let mut received = Vec::new();
+        for bytes in [read.receive, read.receive + 1] {
+            answers_with(bytes);
+            received.push(
+                calls
+                    .call::<LoadContext>(agent_controller::LoadContextRequest::default(), None)
+                    .await
+                    .map(|loaded| loaded.encoded_len()),
+            );
+        }
+        for bytes in [continued.receive, continued.receive + 1] {
+            answers_with(bytes);
+            received.push(
+                calls
+                    .call::<ReadInputContent>(
+                        agent_controller::ReadInputContentRequest::default(),
+                        None,
+                    )
+                    .await
+                    .map(|page| page.encoded_len()),
+            );
+        }
+        answers_with(0);
+        let before = server.received().len();
+        let mut sent = Vec::new();
+        for bytes in [write.send, write.send + 1] {
+            let notice = padded(bytes, |text| {
+                agent_controller::AppendRuntimeNotificationRequest {
+                    text,
+                    ..Default::default()
+                }
+            });
+            sent.push(
+                calls
+                    .call::<AppendRuntimeNotification>(notice, None)
+                    .await
+                    .map(|stored| stored.encoded_len()),
+            );
+        }
+        let refused = |code| Err(RuntimeFailure::AgentControllerCall(code));
+        assert_eq!(
+            (
+                (read.receive, continued.receive, write.send),
+                received,
+                sent,
+                server.received()[before..].to_vec()
+            ),
+            (
+                (64 << 20, 64 << 20, 4 << 20),
+                vec![
+                    Ok(read.receive),
+                    refused(GrpcCode::OutOfRange),
+                    Ok(continued.receive),
+                    refused(GrpcCode::OutOfRange),
+                ],
+                vec![Ok(0), refused(GrpcCode::Internal)],
+                vec![("AppendRuntimeNotification".to_owned(), write.send)],
+            )
+        );
+    });
 }
