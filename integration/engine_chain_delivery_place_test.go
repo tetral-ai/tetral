@@ -1,0 +1,122 @@
+package integration
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"reflect"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+const postingOrderSeed = 20261202
+
+func TestOfTwoSessionsOnOneDeliveryPlaceTheWaitingOneGoesBeforeTheLaterWorkOfTheOneThatHeldIt(t *testing.T) {
+	v := newRelayedConversation(t, "TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS=1")
+	c := v.c
+	holder, waiter := c.createSession(v.key, v.agent), c.createSession(v.key, v.agent)
+	v.provider.answers("first", "the holder's first message", "the holder's first reply")
+	c.sendMessage(v.key, holder, "the holder's first message")
+	holderEvents := append([]string{"session.thread_created"}, answered("the holder's first message", "the holder's first reply")...)
+	c.awaitTranscript(v.key, holder, 30*time.Second, holderEvents...)
+	first := c.inbox(holder)[0].acceptOrder
+
+	v.runtime.signal(syscall.SIGSTOP)
+	t.Cleanup(func() { v.runtime.signal(syscall.SIGCONT) })
+	changed := c.call(http.MethodPost, "/v1/sessions/"+holder, apiKey(v.key), map[string]any{"agent": map[string]any{"tools": []any{
+		map[string]any{"type": "tetral_agent_toolset", "configs": []any{map[string]any{"name": "view_image", "enabled": false}}},
+	}}})
+	if changed.status != http.StatusOK {
+		t.Fatalf("change the holder's tools: %d %s", changed.status, changed.body)
+	}
+	holderEvents = append(holderEvents, "session.updated")
+	order := rand.New(rand.NewPCG(postingOrderSeed, postingOrderSeed)) //nolint:gosec
+	overtaken := 1 + order.IntN(2)
+	waiterBefore := order.IntN(overtaken + 1)
+	held := []string{"messages committed"}
+	for index := range overtaken + 1 {
+		if index == waiterBefore {
+			c.sendMessage(v.key, waiter, "the waiter's message")
+		}
+		if index < overtaken {
+			text := fmt.Sprintf("an overtaken message %d", index)
+			c.sendMessage(v.key, holder, text)
+			holderEvents = append(holderEvents, "user.message "+text)
+			held = append(held, "messages cancelled")
+		}
+	}
+	c.interrupt(v.key, holder)
+	c.sendMessage(v.key, holder, "the holder's later message")
+	holderEvents = append(holderEvents, "user.interrupt")
+
+	type standing struct {
+		holder  []string
+		config  configStanding
+		waiter  []string
+		placed  bool
+		arrived int
+	}
+	stands := func() standing {
+		_, placed := c.binding(waiter)
+		return standing{holder: statuses(c.inbox(holder)), config: c.configStanding(holder), waiter: statuses(c.inbox(waiter)), placed: placed, arrived: len(v.provider.arrivals())}
+	}
+	waits := standing{
+		holder: append(append([]string{}, held...), "interrupt_control delivering", "messages queued"),
+		config: configStanding{sessionGeneration: 2, bindingGeneration: 1, afterAcceptOrder: first, sent: true},
+		waiter: []string{"messages queued"}, arrived: 1,
+	}
+	schedule := fmt.Sprintf("seed %d: %d overtaken, the waiter's message posted before the holder's item %d", postingOrderSeed, overtaken, waiterBefore)
+	c.eventually("the interrupt is sent beside the configuration call that is out while the waiter is given no place ("+schedule+")", 8*time.Second, func() (bool, string) {
+		got := stands()
+		return reflect.DeepEqual(got, waits), fmt.Sprintf("%+v; want %+v", got, waits)
+	})
+	for until := time.Now().Add(2500 * time.Millisecond); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+		if got := stands(); !reflect.DeepEqual(got, waits) {
+			t.Fatalf("while the holder's calls are out the Sessions stand as %+v; want %+v through a whole scan, with room for four Sessions on the Runtime (%s)", got, waits, schedule)
+		}
+	}
+
+	v.provider.answers("waiter", "the waiter's message", "the waiter's reply")
+	v.provider.answers("later", "the holder's later message", "the holder's later reply")
+	placed := v.controller.hold("LoadContext", beforeTheCall, of(waiter))
+	v.runtime.signal(syscall.SIGCONT)
+	placed.await(30 * time.Second)
+	if got := statuses(c.inbox(holder)); got[len(got)-1] != "messages queued" {
+		t.Fatalf("with the waiter's message sent the holder's inputs are %v; want its later message still queued (%s)", got, schedule)
+	}
+	placed.release()
+	later := v.provider.reached("later", "finished", 60*time.Second).asked(t)
+	holderEvents = append(holderEvents, answered("the holder's later message", "the holder's later reply")...)
+	c.awaitTranscript(v.key, holder, 30*time.Second, holderEvents...)
+	c.awaitTranscript(v.key, waiter, 30*time.Second, append([]string{"session.thread_created"}, answered("the waiter's message", "the waiter's reply")...)...)
+	if history := []string{"user: the holder's first message", "assistant: the holder's first reply", "user: the holder's later message"}; !reflect.DeepEqual(later.history, history) {
+		t.Fatalf("the holder's later turn asked the model %q; want %q (%s)", later.history, history, schedule)
+	}
+
+	rests := standing{
+		holder: append(append([]string{}, held...), "interrupt_control committed", "messages committed"),
+		config: configStanding{sessionGeneration: 2, bindingGeneration: 2},
+		waiter: []string{"messages committed"}, placed: true, arrived: 3,
+	}
+	if got := stands(); !reflect.DeepEqual(got, rests) {
+		t.Fatalf("at rest the Sessions stand as %+v; want %+v (%s)", got, rests, schedule)
+	}
+	third := c.createSession(v.key, v.agent)
+	v.provider.answers("third", "a third Session's message", "a third Session's reply")
+	c.sendMessage(v.key, third, "a third Session's message")
+	c.awaitTranscript(v.key, third, 30*time.Second, append([]string{"session.thread_created"}, answered("a third Session's message", "a third Session's reply")...)...)
+	for _, session := range []string{holder, waiter, third} {
+		read := c.call(http.MethodGet, "/v1/sessions/"+session, apiKey(v.key), nil)
+		listed := c.call(http.MethodGet, "/v1/sessions/"+session+"/events?limit=100", apiKey(v.key), nil)
+		if read.status != http.StatusOK || listed.status != http.StatusOK || read.json(t)["status"] != "idle" {
+			t.Fatalf("the Session %s reads %d %s and lists %d; want it idle", session, read.status, read.body, listed.status)
+		}
+		for _, word := range []string{"runtime", "delivery", "cleanup", "admission", "binding", "pod"} {
+			if body := strings.ToLower(string(listed.body)); strings.Contains(body, word) {
+				t.Fatalf("the events of the Session %s hold the internal word %q: %s", session, word, body)
+			}
+		}
+	}
+}

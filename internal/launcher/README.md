@@ -53,8 +53,9 @@ secrets stay valid.
 - `start` refuses while a recorded process still runs. A process gets its
   addresses and keys from the home and, of `start`'s own environment, only
   `PATH`, `HOME`, `TMPDIR`, `LANG` and `TETRAL_LOG_LEVEL`; Agent Controller
-  also `TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL` and
-  `TETRAL_AGENT_CONTROLLER_SESSION_IDLE_CLEANUP_MS`, and each Runtime
+  also `TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL`,
+  `TETRAL_AGENT_CONTROLLER_SESSION_IDLE_CLEANUP_MS` and
+  `TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS`, and each Runtime
   `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS` and
   `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS`. It starts every program
   detached, in its own session, with its log and PID file, and waits up to

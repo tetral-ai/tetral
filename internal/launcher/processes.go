@@ -58,6 +58,7 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 		{name: "agent-controller", role: roletoken.RoleAgentController, command: p.binary("tetral-agent-controller"), ready: p.url(portAgentControllerHTTP) + "/ready", inherit: []string{
 			"TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL",
 			"TETRAL_AGENT_CONTROLLER_SESSION_IDLE_CLEANUP_MS",
+			"TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS",
 		}, env: map[string]string{
 			"TETRAL_AGENT_CONTROLLER_GRPC_ADDR":     p.addr(portAgentControllerGRPC),
 			"TETRAL_AGENT_CONTROLLER_HTTP_ADDR":     p.addr(portAgentControllerHTTP),

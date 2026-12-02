@@ -232,17 +232,24 @@ whole-system test: each needs a Runtime that serves one of the three
 commands or can be made to hold or refuse a call, or its test is not written.
 No test plays a Runtime or a controller in their place.
 
+Two decisions of the same entry are proven by
+`TestOfTwoSessionsOnOneDeliveryPlaceTheWaitingOneGoesBeforeTheLaterWorkOfTheOneThatHeldIt`,
+with Agent Controller limited to one Session with calls out and a Runtime
+that has room for four: an interrupt is sent while the Session's
+configuration call is out, whoever waits for the place; and a Session with
+more to send gives its place to the Session that waited before its later
+message is sent.
+
 | Decision | What the Runtime must do first | The check that proves it |
 | --- | --- | --- |
 | a message overtaken by an interrupt after it was read is not sent ahead of it | nothing more; the test is not written | post a message, then an interrupt of its thread before the message's decision: the interrupt arrives first |
-| an interrupt is sent while the Session's configuration call is out; a recovery is not | nothing more; the test is not written | change the configuration of a Session with a run and interrupt it: the interrupt arrives before the configuration's answer |
+| a recovery is not sent while the Session's configuration call is out | nothing more; the test is not written | lose the Runtime of a Session whose configuration call is out: the recovery is sent after the configuration's answer |
 | a thread's next input is sent while another thread's call is out | run sub-agents, so a Session has two threads | two threads of one Session each get their next message while the other's call is out |
 | a recovery, an input or an interrupt whose tries are used up is not ended while a configuration change is owed before it, or after its row was handed back | fail a delivery ten times | use up a recovery's tries during a configuration call: the Session is not terminated |
 | an earlier controller's late answer or ending changes nothing of a later controller's call | hold a call open across a controller's restart | start a second controller while the first one's call is out: the row keeps the later call's identity |
 | mail's decision names its call and can be decided again | serve `AcceptAgentMail` | the mail row of the table above |
 | an unbound notice with spent tries starts its count again at the scan and keeps it when its Session is bound first | refuse a delivery, so a notice has tries spent | a notice refused nine times, then handed back, is delivered after its Session is bound again |
 | a deletion's cleanup stays owed when its call never reached the Runtime, and is finished only with the binding and the image gone | refuse `CleanupSession`, or be unreachable for one call | delete a bound Session whose Runtime is unreachable for one call: the cleanup is sent again |
-| a Session whose messages keep coming goes behind the Sessions that waited for a place; an interrupt reaches a Session with a call out whoever waits | nothing more; the test is not written | with one place and two Sessions, each gets a turn in the order it asked |
 | an outcome whose transaction rolls back leaves no record and no count | fail at the commit of an ending | none planned: the record is written by `RecordInternalErrorTx` only after commit |
 
 Configuration changes queue in the order they arrived among the Session's
