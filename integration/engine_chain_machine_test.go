@@ -20,11 +20,18 @@ type connectedMachine struct {
 	prepared  map[string]string
 	served    sync.WaitGroup
 	withholds bool
+	fails     *protocol.PreparationError
+	failed    int
 	withheld  []enginetest.Event
 	tools     chan enginetest.Event
 }
 
 func (c *engineChain) connectMachine(key, name string) *connectedMachine {
+	c.t.Helper()
+	return c.connectMachineThatRuns(key, name, "exec_command", "edit", "view_image")
+}
+
+func (c *engineChain) connectMachineThatRuns(key, name string, tools ...string) *connectedMachine {
 	c.t.Helper()
 	header := apiKey(key)
 	header.Set("Idempotency-Key", "instance-"+name)
@@ -36,11 +43,14 @@ func (c *engineChain) connectMachine(key, name string) *connectedMachine {
 	instance, _ := credential["instance_id"].(string)
 	id, _ := credential["id"].(string)
 	connectionKey, _ := credential["connection_key"].(string)
-	return c.connectMachineAs(name, instance, id, connectionKey)
+	return c.connectMachineAs(name, instance, id, connectionKey, tools...)
 }
 
-func (c *engineChain) connectMachineAs(name, instance, credential, connectionKey string) *connectedMachine {
+func (c *engineChain) connectMachineAs(name, instance, credential, connectionKey string, tools ...string) *connectedMachine {
 	c.t.Helper()
+	if len(tools) == 0 {
+		tools = []string{"exec_command", "edit", "view_image"}
+	}
 	cli := enginetest.NewCLI(c.t)
 	cli.BaseURL = c.entry
 	cli.InstanceID = instance
@@ -50,7 +60,7 @@ func (c *engineChain) connectMachineAs(name, instance, credential, connectionKey
 	m := &connectedMachine{c: c, instance: cli.InstanceID, ctx: ctx, prepared: map[string]string{}, tools: make(chan enginetest.Event, 256),
 		machine: enginetest.NewMachine(cli, protocol.Capabilities{Drives: protocol.DriveCapability{Mount: true},
 			ToolExecution: protocol.Some(protocol.ToolExecutionCapability{
-				Tools: []string{"exec_command", "edit", "view_image"}, Controls: []string{"stdin", "cancel"},
+				Tools: tools, Controls: []string{"stdin", "cancel"},
 				SandboxPolicyVersions: []int64{1}, NetworkModes: []string{"disabled", "direct"},
 			})})}
 	if err := m.machine.Connect(ctx); err != nil {
@@ -78,7 +88,12 @@ func (m *connectedMachine) serves() {
 					m.mu.Unlock()
 					continue
 				}
+				failure := m.fails
 				m.mu.Unlock()
+				if failure != nil {
+					m.reportsAFailedPreparation(instruction, *failure)
+					continue
+				}
 				m.reportsPrepared(instruction, payload)
 			case protocol.SessionClosePayload, protocol.SessionDrivesPayload:
 				if _, err := m.machine.Report(instruction); err != nil && m.ctx.Err() == nil {
@@ -108,6 +123,34 @@ func (m *connectedMachine) reportsPrepared(instruction enginetest.Event, payload
 	m.mu.Lock()
 	m.prepared[payload.SessionID] = payload.BindingID
 	m.mu.Unlock()
+}
+
+func (m *connectedMachine) reportsAFailedPreparation(instruction enginetest.Event, failure protocol.PreparationError) {
+	report := enginetest.SessionReport(m.machine.ConnectionID, instruction, "failed")
+	report.Cwd = protocol.Optional[string]{}
+	report.Error = protocol.Some(failure)
+	answers, err := m.machine.React(enginetest.CasePrepareFailed, instruction, protocol.Encode(report))
+	if err == nil {
+		_, err = answers[0].Acknowledgement()
+	}
+	if err != nil && m.ctx.Err() == nil {
+		m.c.t.Errorf("the machine's report of a failed preparation: %v", err)
+	}
+	m.mu.Lock()
+	m.failed++
+	m.mu.Unlock()
+}
+
+func (m *connectedMachine) failsPreparations(code, message string) {
+	m.mu.Lock()
+	m.fails = &protocol.PreparationError{Code: code, Message: message}
+	m.mu.Unlock()
+}
+
+func (m *connectedMachine) failedPreparations() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.failed
 }
 
 func (m *connectedMachine) withholdsPreparation() {

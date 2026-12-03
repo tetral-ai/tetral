@@ -113,11 +113,15 @@ func (s *callLoss) theServerEndsAndItsThreadIsTold() {
 }
 
 func (i toolInstruction) rejection(connection string) []byte {
+	return i.rejectionOf(connection, "binding_unavailable", "the binding is not prepared")
+}
+
+func (i toolInstruction) rejectionOf(connection, code, message string) []byte {
 	data, err := json.Marshal(map[string]any{
 		"protocol_version": 1, "connection_id": connection, "message_id": "report_" + i.message + "_rejected",
 		"request_message_id": i.message, "session_id": i.payload["session_id"], "binding_id": i.payload["binding_id"],
 		"tool_use_event_id": i.payload["tool_use_event_id"], "task_id": i.payload["task_id"],
-		"kind": "execution", "phase": "rejected", "error": map[string]any{"code": "binding_unavailable", "message": "the binding is not prepared"},
+		"kind": "execution", "phase": "rejected", "error": map[string]any{"code": code, "message": message},
 	})
 	if err != nil {
 		panic(err)

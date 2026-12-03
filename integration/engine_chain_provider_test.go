@@ -77,6 +77,31 @@ type askedModel struct {
 	tools   []string
 }
 
+func resultContent(content json.RawMessage) string {
+	var parts []struct {
+		Type   string `json:"type"`
+		Text   string `json:"text"`
+		Source struct {
+			MediaType string `json:"media_type"`
+			Data      string `json:"data"`
+		} `json:"source"`
+	}
+	if json.Unmarshal(content, &parts) != nil {
+		return string(content)
+	}
+	rendered := make([]string, len(parts))
+	for i, part := range parts {
+		if part.Type == "text" {
+			text, _ := json.Marshal(part.Text)
+			rendered[i] = string(text)
+			continue
+		}
+		data, _ := base64.StdEncoding.DecodeString(part.Source.Data)
+		rendered[i] = fmt.Sprintf("%s %s sha256:%x", part.Type, part.Source.MediaType, sha256.Sum256(data))
+	}
+	return strings.Join(rendered, " + ")
+}
+
 func (a providerArrival) asked(t *testing.T) askedModel {
 	t.Helper()
 	var body struct {
@@ -128,7 +153,7 @@ func (a providerArrival) asked(t *testing.T) askedModel {
 				if block.IsError {
 					failed = " failed"
 				}
-				asked.history = append(asked.history, fmt.Sprintf("%s: result of %s%s %s", message.Role, called[block.ToolUseID], failed, block.Content))
+				asked.history = append(asked.history, fmt.Sprintf("%s: result of %s%s %s", message.Role, called[block.ToolUseID], failed, resultContent(block.Content)))
 				continue
 			}
 			if block.Type == "text" {

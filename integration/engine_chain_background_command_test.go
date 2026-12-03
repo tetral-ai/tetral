@@ -606,3 +606,124 @@ func TestACommandsInstructionIsDeliveredAgainUnderItsIdentityWhenItsMachinesStre
 	}
 	laptop.wasSentNoOtherTool()
 }
+
+func TestAReadOfARunningCommandWaitsAtLeastFiveSecondsAndItsReplyTellsTheModelWhatIsStillUploading(t *testing.T) {
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	v.provider.expect(providerExpectation{ID: "starts two", Contains: "start both", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
+		callOf("exec_command", map[string]any{"cmd": "serve a", "computer_id": computers[0]}),
+		callOf("exec_command", map[string]any{"cmd": "serve b", "computer_id": computers[0]}),
+	}}})
+	v.provider.expect(providerExpectation{ID: "both run", Contains: "b is up", Answer: textReply("Both run.")})
+	c.sendMessage(v.key, session, "start both")
+	sent := laptop.nextTools(2, 30*time.Second)
+	a := laptop.plays(enginetest.CaseOutputRead, theOne(t, sent, "the command serve a", commandOf("serve a")))
+	b := laptop.plays(enginetest.CaseOutputRead, theOne(t, sent, "the command serve b", commandOf("serve b")))
+	a.keepsRunning("a is up\n")
+	c.awaitResults(v.key, session, 1)
+	b.keepsRunning("b is up\n")
+	v.provider.reached("both run", "finished", 30*time.Second)
+	c.awaitIdle(v.key, session, 1)
+
+	v.provider.expect(providerExpectation{ID: "reads", Contains: "read them", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
+		callOf("write_stdin", map[string]any{"session_id": 1000, "chars": "", "yield_time_ms": 250}),
+		callOf("write_stdin", map[string]any{"session_id": 1001, "yield_time_ms": 60000}),
+	}}})
+	v.provider.expect(providerExpectation{ID: "read", Contains: "still uploading", Answer: textReply("Read.")})
+	c.sendMessage(v.key, session, "read them")
+	sent = laptop.nextTools(2, 30*time.Second)
+	ofA := theOne(t, sent, "a read of serve a", inputTo(a))
+	ofB := theOne(t, sent, "a read of serve b", inputTo(b))
+	if got, want := []any{stdinOf(ofA), stdinOf(ofB)}, []any{
+		map[string]any{"chars": "", "wait_ms": float64(5000)},
+		map[string]any{"chars": "", "wait_ms": float64(60000)},
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the reads that asked to wait 250 ms and 60,000 ms were sent as %v; want %v", got, want)
+	}
+	uploading := commandState("stdin", "running", a.started.payload["task_id"], nil, "", nil)
+	uploading["drive_sync"] = map[string]any{"committed": 0, "deleted": 0, "rejected": []any{},
+		"not_synced": []any{map[string]any{"path": "/home/dev/project/f", "reason": "uploading"}}}
+	a.replies(ofA, uploading, nil)
+	b.answers(ofB, "running", "b goes on\n", nil, nil)
+	asked := v.provider.reached("read", "finished", 30*time.Second).asked(t)
+	c.awaitIdle(v.key, session, 2)
+	history := timeless(asked.history)
+	if got, want := history[len(history)-2:], []string{
+		"user: result of write_stdin " + quoted("Wall time: N seconds\nProcess running with session ID 1000\nStdout:\n\n"+
+			"Drive sync on computer "+computers[0]+": saved 0 written and 0 deleted files to the drives\nNot synced to the drives:\n"+
+			"/home/dev/project/f: still uploading; it is saved when its upload ends, and a later drive sync report tells you if the drive rejects it"),
+		"user: result of write_stdin " + quoted("Wall time: N seconds\nProcess running with session ID 1001\nStdout:\nb goes on\n"),
+	}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the model was told the two reads as %q; want %q", got, want)
+	}
+
+	v.provider.expect(providerExpectation{ID: "told a", Contains: "a is done", Answer: textReply("A ended.")})
+	a.ends(2, 0, "a is done\n")
+	v.provider.reached("told a", "finished", 30*time.Second)
+	c.awaitIdle(v.key, session, 3)
+	v.provider.expect(providerExpectation{ID: "told b", Contains: "b is done", Answer: textReply("B ended.")})
+	b.ends(2, 0, "b is done\n")
+	v.provider.reached("told b", "finished", 30*time.Second)
+	c.awaitIdle(v.key, session, 4)
+	laptop.wasSentNoOtherTool()
+}
+
+func TestAnInterruptCancelsTheCommandThatHasReportedNothingAndLeavesTheCommandThatWasWrittenToRunning(t *testing.T) {
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
+		callOf("exec_command", map[string]any{"cmd": "serve", "computer_id": computers[0]}),
+	}}})
+	v.provider.expect(providerExpectation{ID: "runs", Contains: "is up", Answer: textReply("It runs.")})
+	c.sendMessage(v.key, session, "start it")
+	server := laptop.plays(enginetest.CaseTookInput, laptop.nextTool(30*time.Second))
+	server.keepsRunning("it is up\n")
+	v.provider.reached("runs", "finished", 30*time.Second)
+	c.awaitIdle(v.key, session, 1)
+
+	v.provider.expect(providerExpectation{ID: "both", Contains: "feed it and build", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
+		callOf("write_stdin", map[string]any{"session_id": 1000, "chars": "go\n"}),
+		callOf("exec_command", map[string]any{"cmd": "make", "computer_id": computers[0]}),
+	}}})
+	c.sendMessage(v.key, session, "feed it and build")
+	sent := laptop.nextTools(2, 30*time.Second)
+	input := theOne(t, sent, "the input to serve", inputTo(server))
+	build := theOne(t, sent, "the command make", commandOf("make"))
+	uses := c.toolUses(v.key, session)
+
+	c.interrupt(v.key, session)
+	cancel := laptop.nextTool(30 * time.Second)
+	if cancel.kind != "tool.cancel" || cancel.payload["task_id"] != build.payload["task_id"] {
+		t.Fatalf("the interrupt sent the machine %s for the task %v; want a cancel of the command that had reported nothing, %v", cancel.kind, cancel.payload["task_id"], build.payload["task_id"])
+	}
+	c.awaitIdle(v.key, session, 2)
+	laptop.wasSentNoOtherTool()
+	results := c.results(v.key, session)
+	if got, want := results[1:], []string{"error " + interruptedUnknown, "error " + interruptedUnknown}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the interrupt gave the write and the command the results %q; want %q", got, want)
+	}
+	if got, want := c.callState(session, uses[0]), "call resolved allow, machine consumed, instruction tool.execute ready, command running 1000"; got != want {
+		t.Fatalf("after the interrupt the command that was written to stands as %q; want %q", got, want)
+	}
+
+	server.answers(input, "running", "it took go\n", map[string]any{"written_bytes": 3}, nil)
+	laptop.plays(enginetest.CaseCancelledEarly, build).isCancelled(cancel, 1)
+	v.provider.expect(providerExpectation{ID: "told", Contains: "it is done", Answer: textReply("It ended.")})
+	server.ends(2, 0, "it is done\n")
+	asked := v.provider.reached("told", "finished", 30*time.Second).asked(t)
+	c.awaitIdle(v.key, session, 3)
+	history := timeless(asked.history)
+	if got, want := history[len(history)-1], "user: Process with session ID 1000 has ended.\nWall time: N seconds\nProcess exited with code 0\nStdout:\nit is done\n"; got != want {
+		t.Errorf("the turn of the command's end asked the model with the last entry %q; want %q", got, want)
+	}
+	if got := c.results(v.key, session); !reflect.DeepEqual(got, results) {
+		t.Errorf("after the machine's late reply and reports the results are %q; want them unchanged, %q", got, results)
+	}
+	laptop.wasSentNoOtherTool()
+}

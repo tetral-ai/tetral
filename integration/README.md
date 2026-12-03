@@ -141,6 +141,12 @@ yourself.
 | `TestACloudComputersFirstCommandAsksForAMachineAndACommandAfterItsLeaseRanOutWakesIt` | `engine_chain_cloud_computer_test.go` | the first command of a cloud computer with no machine waits and asks for a new one through the public instance requests; the claim gives the instance's bootstrap, its connection key once, and the machine that connects with it is sent the command with the open sandbox of a cloud computer; after that machine's lease ran out the next command asks to wake the same instance, and the machine that connects under the new credential runs it |
 | `TestACommandWhoseCloudMachineCannotBeProvidedOrStartedIsToldSoAndIsNotRun` | `engine_chain_cloud_computer_test.go` | a claimed request for a new machine and one for a wake are each ended as failed: each waiting call gets its own result, that no machine could be provided or that the machine could not be started, no machine is sent an instruction and the Session shows no error |
 | `TestAnInterruptWhileACommandWaitsForItsCloudMachineCancelsItAndTheMachineThatConnectsLaterIsSentNothingOfIt` | `engine_chain_cloud_computer_test.go` | a call that waits for a claimed machine is interrupted: it ends cancelled before it started, and the machine that connects afterwards is sent only the next turn's command |
+| `TestAReadOfARunningCommandWaitsAtLeastFiveSecondsAndItsReplyTellsTheModelWhatIsStillUploading` | `engine_chain_background_command_test.go` | a read of a running command that asks to wait a quarter of a second is sent to the machine as a wait of five seconds and one that asks for a minute as a minute; the read's reply that names a file still uploading reaches the model as the output's text with the drive sync lines after it |
+| `TestAnInterruptCancelsTheCommandThatHasReportedNothingAndLeavesTheCommandThatWasWrittenToRunning` | `engine_chain_background_command_test.go` | a turn that writes to a running command and starts another is interrupted: the machine is sent one cancel, for the command that had reported nothing; both calls get the interrupt's result, the command written to stays running, and its end is told to the thread once |
+| `TestOneTurnOfACommandAnEditAndTwoImagesOnAUsersAndACloudComputerGivesTheModelEachResultInItsPlace` | `engine_chain_tool_mix_test.go` | one reply calls a command, an edit and a view of an image on a user's computer and a view on a cloud computer: each machine is sent its tool's input with its computer's working directory and sandbox, and the next request carries each call's result in the reply's order, the long output cut at the default budget, the edit's lines, each image with the drive's conflict lines beside the one that has them; the listed and the streamed tool results are the same and the Session shows no error |
+| `TestAMachinesFirstIsolationFailureAndAFirstFailedPreparationAreEachShownOnceAsTheSessionsError` | `engine_chain_tool_errors_test.go` | a machine rejects two commands because it cannot isolate them, and another fails each preparation of its Session for one cause: every call gets its result, and the Session shows the first failure of each kind once as its error |
+| `TestCallsRefusedBeforeTheirMachineOrByItGetTheirOwnResultsAndTheSessionShowsNoError` | `engine_chain_tool_errors_test.go` | one reply calls a computer the Session has not, no computer, a cloud computer with escalated permissions, a tool its machine does not provide, a tool the agent disabled, a write larger than the limit and a command its machine rejects: each call is told its own refusal, no machine is asked for and the Session shows no error |
+| `TestAModelThatTakesNoImageIsRefusedItsViewOfAnImageAndNoMachineIsAsked` | `engine_chain_tool_errors_test.go` | a model that takes no image input calls the view of an image: the call is denied with the refusal as its result, the machine is sent nothing and the Session shows no error |
 
 ## A test that talks to a model
 
@@ -247,6 +253,17 @@ instance's bootstrap, `c.connectMachineAs(name, instance, credential,
 connectionKey)` connects a machine under it, `c.endInstanceRequest(key,
 request, "fail")` ends a claimed request, and `machine.losesItsLease()` closes
 the machine's stream and waits until its connection has ended.
+
+`c.connectMachineThatRuns(key, name, tools…)` connects a machine whose CLI
+provides only the named tools. `machine.failsPreparations(code, message)`
+makes the machine report each preparation as failed, and
+`machine.failedPreparations()` counts those reports;
+`machine.cannotIsolate(instruction, message)` rejects a command as the CLI
+does when it cannot provide its isolation. `machine.views(instruction, image,
+driveSync)` reports the image a `view_image` read, and `picture(t, shade)`
+makes one. `c.follow(key, session)` opens the Session's event stream, which
+gives the events after it was opened, and `followed.await(kind, count)` waits
+for that many events of a kind.
 
 The paths no test drives yet, and the check that would prove each, are listed
 in [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).
