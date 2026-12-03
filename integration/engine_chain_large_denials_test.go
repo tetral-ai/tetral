@@ -1,0 +1,171 @@
+package integration
+
+import (
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+
+	"github.com/tetral-ai/tetral/internal/sessionrpc"
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
+)
+
+type relayedAnswer struct {
+	method string
+	bytes  int
+	code   codes.Code
+}
+
+func (v *conversation) loadAnswersOf(session string) []relayedAnswer {
+	v.c.t.Helper()
+	var answers []relayedAnswer
+	for _, call := range v.controller.callsOf("LoadContext") {
+		if decoded(v.c.t, call.request, &agentcontrollerv1.LoadContextRequest{}).GetScope().GetSessionId() != session {
+			continue
+		}
+		answers = append(answers, relayedAnswer{method: "LoadContext", code: call.code})
+		for _, answer := range call.answers {
+			answers[len(answers)-1].bytes += len(answer)
+		}
+	}
+	for _, call := range v.controller.callsOf("ReadInputContent") {
+		if decoded(v.c.t, call.request, &agentcontrollerv1.ReadInputContentRequest{}).GetScope().GetSessionId() != session {
+			continue
+		}
+		answers = append(answers, relayedAnswer{method: "ReadInputContent", code: call.code})
+		for _, answer := range call.answers {
+			answers[len(answers)-1].bytes += len(answer)
+		}
+	}
+	return answers
+}
+
+func TestAThreadWith129LargeDenialsIsLoadedWholeByARuntimeInAnswersOfBoundedSizeAndEndsItsTurnWithoutAskingTheModel(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	const count = 129
+	calls := make([]providerReplyEvent, count)
+	for i := range calls {
+		calls[i] = callOf("exec_command", map[string]any{"cmd": fmt.Sprintf("make target-%03d", i), "computer_id": computers[0]})
+	}
+	v.provider.expect(providerExpectation{ID: "calls", Contains: "build everything", Answer: providerAnswer{Kind: "reply", Events: calls}})
+
+	c.sendMessage(v.key, session, "build everything")
+	c.eventually("the thread waits for the developer's answers", 60*time.Second, func() (bool, string) {
+		rests := c.threadRests(session)
+		return strings.Contains(rests, "stop=requires_action"), rests
+	})
+	uses := c.toolUses(v.key, session)
+	if len(uses) != count {
+		t.Fatalf("the reply declared %d calls; want %d", len(uses), count)
+	}
+	v.killRuntime()
+	words := map[string]string{}
+	total := 0
+	for i, use := range uses {
+		words[use] = fmt.Sprintf("Denial %03d of %s: \"no\"\n\t", i, use) + strings.Repeat("never ", 87_340)
+		total += len(words[use])
+		if answer := c.answerCall(v.key, session, use, "deny", new(words[use])); answer.status != http.StatusOK {
+			t.Fatalf("the denial of %s = %d %.300s", use, answer.status, answer.body)
+		}
+	}
+	if total <= sessionrpc.MaxAgentControllerGRPCMessageBytes {
+		t.Fatalf("the denials are %d bytes together; the test wants more than one answer of %d bytes holds", total, sessionrpc.MaxAgentControllerGRPCMessageBytes)
+	}
+	before := len(v.loadAnswersOf(session))
+	laptop.wasSentNoOtherTool()
+
+	v.startRuntime()
+	c.eventually("every answer is committed and the turn has ended", 120*time.Second, func() (bool, string) {
+		loads := 0
+		for _, answer := range v.loadAnswersOf(session)[before:] {
+			if answer.code != codes.OK {
+				t.Fatalf("the load of the thread was answered %v by %s; want every answer of the load given", answer.code, answer.method)
+			}
+			if answer.method == "LoadContext" {
+				loads++
+			}
+		}
+		if loads > 1 {
+			t.Fatalf("the Runtime loaded the thread %d times; want once", loads)
+		}
+		open := 0
+		for _, status := range statuses(c.inbox(session)) {
+			if !strings.HasSuffix(status, " committed") {
+				open++
+			}
+		}
+		rests := c.threadRests(session)
+		return open == 0 && strings.HasPrefix(rests, "idle stop=end_turn run=false"), fmt.Sprint(open, " answers not committed; the thread is ", rests)
+	})
+
+	answers := v.loadAnswersOf(session)[before:]
+	methods := make([]string, len(answers))
+	for i, answer := range answers {
+		methods[i] = answer.method
+		if answer.bytes > sessionrpc.MaxAgentControllerGRPCMessageBytes {
+			t.Fatalf("the answer %d of the load, of %s, is %d bytes; want at most %d", i, answer.method, answer.bytes, sessionrpc.MaxAgentControllerGRPCMessageBytes)
+		}
+	}
+	if len(methods) < 2 || methods[0] != "LoadContext" || slices.Contains(methods[1:], "LoadContext") {
+		t.Fatalf("the Runtime read the thread by %v; want one load and its continuations", methods)
+	}
+
+	events := c.sessionEvents(v.key, session)
+	results := map[string]string{}
+	for _, event := range events {
+		kind, _ := event["type"].(string)
+		if kind != "agent.tool_result" {
+			continue
+		}
+		use, _ := event["tool_use_id"].(string)
+		content, _ := event["content"].([]any)
+		block, _ := content[0].(map[string]any)
+		text, _ := block["text"].(string)
+		if _, twice := results[use]; twice || len(content) != 1 || event["is_error"] != true {
+			t.Fatalf("the result of %s is given twice (%v), in %d parts or as no error (%v)", use, twice, len(content), event["is_error"])
+		}
+		results[use] = text
+	}
+	if len(results) != count {
+		t.Fatalf("%d calls have a result; want %d", len(results), count)
+	}
+	for use, want := range words {
+		if results[use] != want {
+			t.Fatalf("the result of %s is %d bytes beginning %.60q; want its denial of %d bytes beginning %.60q", use, len(results[use]), results[use], len(want), want)
+		}
+	}
+	lines := timeless(transcript(events))
+	after := lines[slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "agent.tool_result ") })+count:]
+	ending := []string{"span.model_request_start", "span.model_request_end is_error=true", "session.error unknown_error: internal error", "session.status_idle end_turn"}
+	endings := 0
+	for rest := after; len(rest) > 0; endings++ {
+		if endings > 0 {
+			if rest[0] != "session.status_running" {
+				t.Fatalf("after the results the events are %q; want runs that each end as %q", after, ending)
+			}
+			rest = rest[1:]
+		}
+		if len(rest) < len(ending) || !slices.Equal(rest[:len(ending)], ending) {
+			t.Fatalf("after the results the events are %q; want runs that each end as %q", after, ending)
+		}
+		rest = rest[len(ending):]
+	}
+	if endings < 1 || endings > count {
+		t.Fatalf("after the results the turn ended %d times; want once, and at most once more for each answer committed after an end", endings)
+	}
+	if arrivals := v.provider.arrivals(); len(arrivals) != 1 {
+		t.Fatalf("the model was asked %d times; want once, for the reply that declared the calls", len(arrivals))
+	}
+	if requests := v.gateway.callsOf("StreamProviderRequest"); len(requests) != 1 {
+		t.Fatalf("the Runtime asked the Gateway %d times; want once, for the reply that declared the calls", len(requests))
+	}
+	laptop.wasSentNoOtherTool()
+}
