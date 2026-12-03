@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -150,20 +151,30 @@ func TestEngineChainAnIdleSessionIsArchivedWhileARuntimeHoldsItsMessageAndTheRun
 	v.awaitTranscript(session, 10*time.Second, "session.thread_created", "user.message a message the Runtime holds")
 }
 
-func (c *engineChain) waitingForALockOf(holder int) []int {
+type lockWaiter struct {
+	backend   int
+	Statement string
+	Read      string
+}
+
+func (c *engineChain) waitingForALockOf(holder int) []lockWaiter {
 	c.t.Helper()
-	rows, err := c.admin.Query(`SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND $1 = ANY(pg_blocking_pids(pid)) ORDER BY pid`, holder)
+	rows, err := c.admin.Query(`SELECT waiter.pid, regexp_replace(btrim(waiter.query), '\s+', ' ', 'g'),
+		coalesce((SELECT string_agg(DISTINCT read.relname, ' ' ORDER BY read.relname) FROM pg_locks held JOIN pg_class read ON read.oid=held.relation
+			WHERE held.pid=waiter.pid AND held.granted AND held.locktype='relation' AND read.relkind='r'), '')
+		FROM pg_stat_activity waiter
+		WHERE waiter.datname=current_database() AND waiter.wait_event_type='Lock' AND $1 = ANY(pg_blocking_pids(waiter.pid)) ORDER BY waiter.pid`, holder)
 	if err != nil {
 		c.t.Fatal(err)
 	}
 	defer func() { _ = rows.Close() }()
-	var waiting []int
+	var waiting []lockWaiter
 	for rows.Next() {
-		var backend int
-		if err := rows.Scan(&backend); err != nil {
+		var waiter lockWaiter
+		if err := rows.Scan(&waiter.backend, &waiter.Statement, &waiter.Read); err != nil {
 			c.t.Fatal(err)
 		}
-		waiting = append(waiting, backend)
+		waiting = append(waiting, waiter)
 	}
 	if err := rows.Err(); err != nil {
 		c.t.Fatal(err)
@@ -201,31 +212,46 @@ func TestEngineChainAThreadArchiveAndARuntimesStartOfARunAtTheSameTimeBothEndWit
 		}
 		return starts
 	}
-	theOneWaitingFor := func(what string, ahead int) int {
+	theOneWaitingFor := func(what string, ahead int, is func(lockWaiter) bool) int {
 		t.Helper()
-		var waiting []int
+		var found []lockWaiter
 		c.eventually(what+", with the Runtime's one start of the run not yet answered", 10*time.Second, func() (bool, string) {
 			starts := startsOfTheRun()
-			waiting = c.waitingForALockOf(ahead)
-			return slices.Equal(starts, []string{"not yet answered"}) && len(waiting) == 1,
-				fmt.Sprintf("starts of the run %q, statements waiting for a lock of backend %d: %v", starts, ahead, waiting)
+			waiting := c.waitingForALockOf(ahead)
+			found = nil
+			for _, waiter := range waiting {
+				if is(waiter) {
+					found = append(found, waiter)
+				}
+			}
+			return slices.Equal(starts, []string{"not yet answered"}) && len(found) == 1,
+				fmt.Sprintf("starts of the run %q, statements waiting for a lock of backend %d: %+v", starts, ahead, waiting)
 		})
-		return waiting[0]
+		return found[0].backend
 	}
+	const (
+		lockOfTheRuntimesBinding = "SELECT runtime_id, runtime_process_id FROM session_runtime_bindings WHERE workspace_id=$1 AND session_id=$2 AND binding_id=$3 AND binding_generation=$4 FOR UPDATE"
+		lockOfTheSession         = "SELECT pg_advisory_xact_lock($1, $2)"
+	)
 
 	runStart := v.controller.hold("WriteEvent", beforeTheCall, startsTheRun)
 	c.sendMessage(v.key, session, "a message the Runtime holds")
 	runStart.await(30 * time.Second)
+	c.awaitDelivered(session, 1, "runtime-1")
 	if _, err := holder.Exec(`SELECT 1 FROM session_runtime_bindings WHERE session_id=$1 FOR UPDATE`, session); err != nil {
 		t.Fatal(err)
 	}
 	runStart.release()
-	starting := theOneWaitingFor("the start of the run waits for the binding the test holds", holding)
+	starting := theOneWaitingFor("the start of the run waits for the binding the test holds", holding, func(waiter lockWaiter) bool {
+		return waiter.Statement == lockOfTheRuntimesBinding
+	})
 	archived := make(chan publicAnswer, 1)
 	go func() {
 		archived <- c.call(http.MethodPost, "/v1/sessions/"+session+"/threads/"+thread+"/archive", apiKey(v.key), nil)
 	}()
-	theOneWaitingFor("the archive waits behind the start of the run", starting)
+	theOneWaitingFor("the archive waits behind the start of the run", starting, func(waiter lockWaiter) bool {
+		return waiter.Statement == lockOfTheSession && slices.Contains(strings.Fields(waiter.Read), "session_threads")
+	})
 
 	if err := holder.Rollback(); err != nil {
 		t.Fatal(err)
