@@ -151,6 +151,7 @@ yourself.
 | `TestFourSessionsOnOneMachineRunTheirToolsApartAndWhatOneOfThemDoesReachesNoOther` | `engine_chain_session_isolation_test.go` | four Sessions on one machine each start a command that gets the process number 1000; while one waits for the developer's answer and then holds an edit open, the others write to their own process 1000, view their own image and edit; that one's rejected command, interrupt and archive send the machine a cancel and a close for it alone, the others' commands run on and end, each model is asked with nothing of another Session, and each instruction went under its own Session's preparation |
 | `TestASessionIsRefusedTheMachineTheComputerAndTheImageOfAnotherWorkspaceAndTheImageOfAnotherSession` | `engine_chain_session_isolation_test.go` | a Session of a second workspace cannot be created on the first workspace's machine and its model's call of the first's computer is refused; a model request handed to the Gateway with another Session's image in place of its own, in the same workspace and in the other, asks the model with the notice that the image is no longer visible, and the next request shows the Session's own image again |
 | `TestWithOneDeliveryPlaceAndTwoPlacesOnTheRuntimeAnAnswerAnInterruptAndAWaitingSessionAllGetThroughAndNothingStaysHeld` | `engine_chain_session_isolation_test.go` | with one delivery place and a Runtime that holds two Sessions, a third Session's message waits; the developer's answer to the first and the interrupt of the second go through meanwhile, the archive of the first gives the third its place and its command runs, and after all three are archived no Session is placed, the Runtime holds no thread and the machine was told to close each |
+| `TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEveryCallWithOneResultAndNothingHeld` | `engine_chain_storm_test.go` | four Sessions on one machine, each with its own tool policy, are sent a seeded order of messages, answers, interrupts, refused requests, machine reports, a machine's stream opened again and Runtimes killed and stopped, while the fake provider's model answers by the same seed; when the order is through, what waits is answered and what runs is ended, and then every call the Sessions show has one result, every message is shown, no Session shows an error, the model recorded no violation, no call reached the machine twice, no edit reached it beside an open command of its Session, nothing is left stored as open and the Runtime holds no thread |
 
 ## A test that talks to a model
 
@@ -182,6 +183,27 @@ each answered once.
 The Gateway gives a provider 30 seconds to its first byte, so a held request is
 released, or its caller ended, before that; a request held longer fails as a
 provider's timeout would and is asked again.
+
+A test of many turns tells the fake provider a model instead of scripting each
+request: see "The model" in the [fake provider](fakeprovider/README.md). The
+storm does so. Its order of steps comes from `TETRAL_CHAOS_SEED`, a whole
+number, and from a seed of its own where that is not set:
+
+```bash
+TETRAL_CHAOS_SEED=918273645 go test ./integration -count=1 -timeout 8m -v \
+  -run 'TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEveryCallWithOneResultAndNothingHeld'
+```
+
+It logs its trace whether it passes or fails: each step with its target, each
+instruction in the order the machine received it, where the Sessions and the
+machine stood when a Runtime was lost, and at the end how often each kind of
+step happened and what the model decided for each Session's requests in the
+order they arrived, with the requests it limited or cut. A seed that fails is kept: add it as a test of its own beside
+the storm.
+
+A request a test means to be refused goes through
+`c.callMeantToBeRefused(…)`: the developer client then accepts a body outside
+the API file and fails the test if the request is not refused.
 
 A test that needs a call between the Runtime and Agent Controller or the
 gateway held, lost or read calls `newRelayedConversation(t)`: the launcher

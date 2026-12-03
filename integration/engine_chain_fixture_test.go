@@ -283,6 +283,16 @@ func (a publicAnswer) json(t *testing.T) map[string]any {
 
 func (c *engineChain) call(method, path string, header http.Header, body any) publicAnswer {
 	c.t.Helper()
+	return c.callMarked(false, method, path, header, body)
+}
+
+func (c *engineChain) callMeantToBeRefused(method, path string, header http.Header, body any) publicAnswer {
+	c.t.Helper()
+	return c.callMarked(true, method, path, header, body)
+}
+
+func (c *engineChain) callMarked(invalid bool, method, path string, header http.Header, body any) publicAnswer {
+	c.t.Helper()
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -307,6 +317,9 @@ func (c *engineChain) call(method, path string, header http.Header, body any) pu
 	}
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
+	}
+	if invalid {
+		request = enginetest.InvalidRequest(request)
 	}
 	transport := http.DefaultTransport
 	if c.developer != nil {
