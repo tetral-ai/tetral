@@ -210,6 +210,7 @@ fn loaded_thread(value: &Value) -> agent_controller::LoadedThread {
             .unwrap_or_else(|_| panic!("compaction_attempts is an int32")),
         retry_at: fields.optional_string("retry_at"),
         stop_reason: fields.message("stop_reason", stop_reason),
+        settled_interrupt_order: fields.integer("settled_interrupt_order"),
     };
     fields.done();
     thread

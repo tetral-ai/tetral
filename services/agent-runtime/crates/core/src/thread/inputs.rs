@@ -150,6 +150,7 @@ impl ThreadInputs {
     }
 
     pub fn settle(&mut self, interrupt: InputOrder) {
+        self.interrupted_through = self.interrupted_through.max(Some(interrupt));
         self.settled_through = self.settled_through.max(Some(interrupt));
     }
 

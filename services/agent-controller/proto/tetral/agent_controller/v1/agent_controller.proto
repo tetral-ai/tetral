@@ -233,6 +233,7 @@ message LoadedThread {
   int32 compaction_attempts = 13;
   optional string retry_at = 14;
   IdleStopReason stop_reason = 15;
+  int64 settled_interrupt_order = 16;
 }
 
 message IdleStopReason {

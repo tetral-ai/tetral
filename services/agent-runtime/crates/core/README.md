@@ -119,6 +119,12 @@ had taken are placed in the history, the entry that says a reply was cut is
 placed after the stored part of that reply, and a part of a reply that was
 not stored is dropped. An open run is then closed with `end_turn`.
 
+An interrupt belongs to the run it was accepted in. A load names the order of
+the thread's latest committed interrupt (`settled_interrupt_order`), and the
+loaded thread holds it as already applied: that interrupt, or an earlier one,
+delivered again is a `duplicate` that reaches no run, and an input placed
+before it is refused as behind the interrupt.
+
 A turn starts its run and stores the prompt once per thread
 (`thread/prompt_build.rs`): the platform text, the agent's `system`, the
 bound drives with the settings read through `read_drive_settings`, and the

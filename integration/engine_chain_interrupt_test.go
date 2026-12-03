@@ -98,11 +98,11 @@ func (v *conversation) interruptCommits(session string) []relayedCall {
 	return commits
 }
 
-func (v *conversation) restartRuntime() {
+func (v *conversation) restartRuntime(settings ...string) {
 	v.c.t.Helper()
 	v.runtime.signal(syscall.SIGTERM)
 	v.runtime.awaitExit(30 * time.Second)
-	v.startRuntime()
+	v.startRuntime(settings...)
 }
 
 func statuses(inbox []inboxRow) []string {
@@ -357,5 +357,74 @@ func TestAnInterruptAfterAFinishedThoughtAndBeforeItsWordsLeavesNoThoughtInTheHi
 	c.sendMessage(v.key, session, "the last message")
 	if read := v.provider.reached("read", "finished", 30*time.Second).asked(t); !reflect.DeepEqual(read.history, history) {
 		t.Fatalf("the Runtime that read the thread from what is stored asked the model %q; want %q", read.history, history)
+	}
+}
+
+func TestAnInterruptDeliveredAgainAfterItsThreadLeftMemoryAndWasReadAgainEndsNoLaterRun(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	v.restartRuntime("TETRAL_RUNTIME_THREAD_IDLE_MS=300", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=200")
+	session := c.createSession(v.key, v.agent)
+	v.provider.holds("interrupted", "the interrupted message", "a reply nobody reads")
+	c.sendMessage(v.key, session, "the interrupted message")
+	v.provider.reached("interrupted", "arrived", 30*time.Second)
+	c.interrupt(v.key, session)
+	v.provider.reached("interrupted", "disconnected", 30*time.Second)
+	shown := []string{"session.thread_created", "user.message the interrupted message", "session.status_running", "span.model_request_start",
+		"user.interrupt", "span.model_request_end is_error=true", "session.status_idle end_turn"}
+	c.awaitTranscript(v.key, session, 30*time.Second, shown...)
+	c.eventually("the interrupt committed", 30*time.Second, func() (bool, string) {
+		got := statuses(c.inbox(session))
+		return reflect.DeepEqual(got, []string{"messages committed", "interrupt_control committed"}), strings.Join(got, ", ")
+	})
+	commits := v.interruptCommits(session)
+	if len(commits) != 1 {
+		t.Fatalf("the interrupt was committed by %d calls; want one", len(commits))
+	}
+	settled := c.inbox(session)[1]
+	call := decoded(t, commits[0].request, &agentcontrollerv1.CommitInputsRequest{}).GetInterruptRef().GetCallId()
+	bound, _ := c.binding(session)
+
+	time.Sleep(3 * time.Second)
+	v.provider.expect(providerExpectation{ID: "limited", Contains: "the next message", Answer: providerAnswer{Kind: "error", Status: 429, Message: "slow down", Headers: map[string]string{"retry-after": "8"}}})
+	v.provider.answers("after", "the next message", "the reply after")
+	c.sendMessage(v.key, session, "the next message")
+	v.provider.reached("limited", "finished", 30*time.Second)
+	shown = append(append(append(shown, "user.message the next message", "session.status_running"), failedRequest()...), "session.status_rescheduled")
+	c.awaitTranscript(v.key, session, 30*time.Second, shown...)
+	if loads, again := v.loadsOf(session), c.inbox(session); len(loads) != 2 || loads[1].GetRecoveryRef() != nil {
+		t.Fatalf("before the next message the thread was read %d times; want it out of memory at its idle time and read again for that message, with inputs %+v", len(loads), again)
+	}
+	if now, _ := c.binding(session); now != bound {
+		t.Fatalf("the Session is bound as %+v; want the binding of the interrupted turn, %+v", now, bound)
+	}
+
+	runtime, ctx := c.deliveryTo(v.runtime.grpc)
+	answer, err := runtime.Interrupt(ctx, &agentruntimev1.InterruptRequest{
+		WorkspaceId: c.workspaceOf(session), SessionId: session, SessionThreadId: c.mainThread(session),
+		BindingId: bound.bindingID, BindingGeneration: bound.generation, TargetRuntimeId: bound.runtimeID, RuntimeProcessId: bound.processID,
+		RuntimeInputId: settled.id, AcceptOrder: settled.acceptOrder, Origin: agentruntimev1.InterruptOrigin_INTERRUPT_ORIGIN_USER,
+		InterruptRef: &agentruntimev1.InterruptRef{CallId: call},
+	})
+	if err != nil {
+		t.Fatalf("the interrupt delivered again: %v", err)
+	}
+	if duplicate := (&agentruntimev1.InterruptResponse{Outcome: &agentruntimev1.InterruptResponse_Duplicate{Duplicate: &agentruntimev1.InterruptDuplicate{}}}); !proto.Equal(answer, duplicate) {
+		t.Fatalf("the interrupt of the earlier turn, delivered again while the next run waits to ask again, was answered %v; want %v", answer, duplicate)
+	}
+
+	after := v.provider.reached("after", "finished", 30*time.Second).asked(t)
+	if history := []string{"user: the interrupted message", "user: the next message"}; !reflect.DeepEqual(after.history, history) {
+		t.Fatalf("the run asked the model again with %q; want %q", after.history, history)
+	}
+	c.awaitTranscript(v.key, session, 30*time.Second, append(shown, "span.model_request_start", "agent.message the reply after", "span.model_request_end is_error=false", "session.status_idle end_turn")...)
+	if got, want := statuses(c.inbox(session)), []string{"messages committed", "interrupt_control committed", "messages committed"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("at the end the stored inputs are %q; want %q", got, want)
+	}
+	if commits := v.interruptCommits(session); len(commits) != 1 {
+		t.Fatalf("the interrupt was committed by %d calls; want the one of the turn it interrupted", len(commits))
+	}
+	if arrivals := v.provider.arrivals(); len(arrivals) != 3 {
+		t.Fatalf("the model was asked %d times; want the interrupted request, the refused one and the one asked again", len(arrivals))
 	}
 }

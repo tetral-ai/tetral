@@ -1979,24 +1979,25 @@ func (x *RetryBudgets) GetCompactionReschedule() int64 {
 }
 
 type LoadedThread struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	SessionThreadId    string                 `protobuf:"bytes,1,opt,name=session_thread_id,json=sessionThreadId,proto3" json:"session_thread_id,omitempty"`
-	Role               string                 `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
-	Visibility         string                 `protobuf:"bytes,3,opt,name=visibility,proto3" json:"visibility,omitempty"`
-	AgentType          string                 `protobuf:"bytes,4,opt,name=agent_type,json=agentType,proto3" json:"agent_type,omitempty"`
-	ParentThreadId     *string                `protobuf:"bytes,5,opt,name=parent_thread_id,json=parentThreadId,proto3,oneof" json:"parent_thread_id,omitempty"`
-	TaskName           *string                `protobuf:"bytes,6,opt,name=task_name,json=taskName,proto3,oneof" json:"task_name,omitempty"`
-	ParentTaskName     *string                `protobuf:"bytes,7,opt,name=parent_task_name,json=parentTaskName,proto3,oneof" json:"parent_task_name,omitempty"`
-	Status             string                 `protobuf:"bytes,8,opt,name=status,proto3" json:"status,omitempty"`
-	RunId              *string                `protobuf:"bytes,9,opt,name=run_id,json=runId,proto3,oneof" json:"run_id,omitempty"`
-	RunInterrupted     bool                   `protobuf:"varint,10,opt,name=run_interrupted,json=runInterrupted,proto3" json:"run_interrupted,omitempty"`
-	TurnError          *TurnError             `protobuf:"bytes,11,opt,name=turn_error,json=turnError,proto3" json:"turn_error,omitempty"`
-	ProviderAttempts   int32                  `protobuf:"varint,12,opt,name=provider_attempts,json=providerAttempts,proto3" json:"provider_attempts,omitempty"`
-	CompactionAttempts int32                  `protobuf:"varint,13,opt,name=compaction_attempts,json=compactionAttempts,proto3" json:"compaction_attempts,omitempty"`
-	RetryAt            *string                `protobuf:"bytes,14,opt,name=retry_at,json=retryAt,proto3,oneof" json:"retry_at,omitempty"`
-	StopReason         *IdleStopReason        `protobuf:"bytes,15,opt,name=stop_reason,json=stopReason,proto3" json:"stop_reason,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	SessionThreadId       string                 `protobuf:"bytes,1,opt,name=session_thread_id,json=sessionThreadId,proto3" json:"session_thread_id,omitempty"`
+	Role                  string                 `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`
+	Visibility            string                 `protobuf:"bytes,3,opt,name=visibility,proto3" json:"visibility,omitempty"`
+	AgentType             string                 `protobuf:"bytes,4,opt,name=agent_type,json=agentType,proto3" json:"agent_type,omitempty"`
+	ParentThreadId        *string                `protobuf:"bytes,5,opt,name=parent_thread_id,json=parentThreadId,proto3,oneof" json:"parent_thread_id,omitempty"`
+	TaskName              *string                `protobuf:"bytes,6,opt,name=task_name,json=taskName,proto3,oneof" json:"task_name,omitempty"`
+	ParentTaskName        *string                `protobuf:"bytes,7,opt,name=parent_task_name,json=parentTaskName,proto3,oneof" json:"parent_task_name,omitempty"`
+	Status                string                 `protobuf:"bytes,8,opt,name=status,proto3" json:"status,omitempty"`
+	RunId                 *string                `protobuf:"bytes,9,opt,name=run_id,json=runId,proto3,oneof" json:"run_id,omitempty"`
+	RunInterrupted        bool                   `protobuf:"varint,10,opt,name=run_interrupted,json=runInterrupted,proto3" json:"run_interrupted,omitempty"`
+	TurnError             *TurnError             `protobuf:"bytes,11,opt,name=turn_error,json=turnError,proto3" json:"turn_error,omitempty"`
+	ProviderAttempts      int32                  `protobuf:"varint,12,opt,name=provider_attempts,json=providerAttempts,proto3" json:"provider_attempts,omitempty"`
+	CompactionAttempts    int32                  `protobuf:"varint,13,opt,name=compaction_attempts,json=compactionAttempts,proto3" json:"compaction_attempts,omitempty"`
+	RetryAt               *string                `protobuf:"bytes,14,opt,name=retry_at,json=retryAt,proto3,oneof" json:"retry_at,omitempty"`
+	StopReason            *IdleStopReason        `protobuf:"bytes,15,opt,name=stop_reason,json=stopReason,proto3" json:"stop_reason,omitempty"`
+	SettledInterruptOrder int64                  `protobuf:"varint,16,opt,name=settled_interrupt_order,json=settledInterruptOrder,proto3" json:"settled_interrupt_order,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *LoadedThread) Reset() {
@@ -2132,6 +2133,13 @@ func (x *LoadedThread) GetStopReason() *IdleStopReason {
 		return x.StopReason
 	}
 	return nil
+}
+
+func (x *LoadedThread) GetSettledInterruptOrder() int64 {
+	if x != nil {
+		return x.SettledInterruptOrder
+	}
+	return 0
 }
 
 type IdleStopReason struct {
@@ -14477,7 +14485,7 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\x14announced_state_json\x18\x04 \x01(\tR\x12announcedStateJson\"t\n" +
 	"\fRetryBudgets\x12/\n" +
 	"\x13provider_reschedule\x18\x01 \x01(\x03R\x12providerReschedule\x123\n" +
-	"\x15compaction_reschedule\x18\x02 \x01(\x03R\x14compactionReschedule\"\xcb\x05\n" +
+	"\x15compaction_reschedule\x18\x02 \x01(\x03R\x14compactionReschedule\"\x83\x06\n" +
 	"\fLoadedThread\x12*\n" +
 	"\x11session_thread_id\x18\x01 \x01(\tR\x0fsessionThreadId\x12\x12\n" +
 	"\x04role\x18\x02 \x01(\tR\x04role\x12\x1e\n" +
@@ -14499,7 +14507,8 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\x13compaction_attempts\x18\r \x01(\x05R\x12compactionAttempts\x12\x1e\n" +
 	"\bretry_at\x18\x0e \x01(\tH\x04R\aretryAt\x88\x01\x01\x12K\n" +
 	"\vstop_reason\x18\x0f \x01(\v2*.tetral.agent_controller.v1.IdleStopReasonR\n" +
-	"stopReasonB\x13\n" +
+	"stopReason\x126\n" +
+	"\x17settled_interrupt_order\x18\x10 \x01(\x03R\x15settledInterruptOrderB\x13\n" +
 	"\x11_parent_thread_idB\f\n" +
 	"\n" +
 	"_task_nameB\x13\n" +

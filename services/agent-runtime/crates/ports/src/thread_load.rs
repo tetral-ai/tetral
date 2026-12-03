@@ -69,13 +69,11 @@ pub fn thread_snapshot(
         .transpose()?;
     let own = context_entries(&response.entries)?;
     let whole = Context::of(own);
-    let inputs = thread_inputs(
-        &response.inputs,
-        role,
-        ThreadInputs::holding(whole.committed_inputs()),
-        scope,
-        delivery,
-    )?;
+    let mut held = ThreadInputs::holding(whole.committed_inputs());
+    if thread.settled_interrupt_order > 0 {
+        held.settle(InputOrder(thread.settled_interrupt_order));
+    }
+    let inputs = thread_inputs(&response.inputs, role, held, scope, delivery)?;
     let mut own = whole.view().to_vec();
     let compaction = own
         .iter()

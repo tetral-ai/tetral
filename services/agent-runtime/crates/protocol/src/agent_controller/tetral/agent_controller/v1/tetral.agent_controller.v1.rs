@@ -250,6 +250,8 @@ pub struct LoadedThread {
     pub retry_at: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(message, optional, tag="15")]
     pub stop_reason: ::core::option::Option<IdleStopReason>,
+    #[prost(int64, tag="16")]
+    pub settled_interrupt_order: i64,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct IdleStopReason {

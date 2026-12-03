@@ -2532,6 +2532,61 @@ fn an_interrupt_in_the_middle_of_a_reply_cancels_the_model_request_keeps_only_th
 }
 
 #[test]
+fn an_interrupt_committed_before_a_thread_was_loaded_is_a_duplicate_when_delivered_again_and_leaves_the_run_of_the_loaded_thread_to_its_retry()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, registry_settings());
+        let mut turn = Turn::start(harness, StoredThread::after(2));
+        let mut load = thread_load(THREAD, "main");
+        if let Some(thread) = load.thread.as_mut() {
+            thread.settled_interrupt_order = 5;
+        }
+        let request = input_request(SESSION, THREAD, "rin_3", &messages_command(&["rin_3"]));
+        let delivery = turn
+            .harness
+            .accept_input(agent_runtime::AcceptInputRequest {
+                input_order: 7,
+                ..request
+            });
+        let held = turn.harness.agent_controller.next().await;
+        held.answer(&load);
+        let delivered = delivery.answer().await;
+        let mut stream = turn.until_the_model_is_asked().await.open();
+        stream.send(provider_error("provider_rate_limited", true, false, 5_000));
+        let _ = turn.until_the_write_of("end").await;
+        let settled_again = turn.interrupt("rin_stop", 5, "call_again").answer().await;
+        let placed_before_it = turn.deliver_at("rin_1", 3).answer().await;
+        assert_eq!(
+            (delivered, settled_again, placed_before_it),
+            (accepted(), interrupt_duplicate(), behind_the_interrupt()),
+            "an interrupt the store holds as committed, and an input placed before it, reach no run of the loaded thread"
+        );
+        let mut stream = turn.until_the_model_is_asked().await.open();
+        stream.send(text("evt_text", "hi"));
+        stream.send(finish(11, 7));
+        turn.through("FinishIdle").await;
+        let sent = turn.taken();
+        assert_eq!(
+            sent.iter()
+                .filter_map(|call| call
+                    .get("model")
+                    .or_else(|| call.get("idle"))
+                    .or_else(|| call.get("commit")))
+                .collect::<Vec<_>>(),
+            vec![
+                &json!("rin_3"),
+                &json!("mreq_1_3_0"),
+                &json!("mreq_1_3_1"),
+                &json!({"run": "evt_1", "stop": "end_turn"}),
+            ]
+        );
+        turn.harness.root.close().await;
+    });
+}
+
+#[test]
 fn an_interrupt_without_its_place_in_the_mailbox_its_origin_or_the_call_that_delivers_it_reaches_no_thread()
  {
     let recorded = recorded_telemetry();

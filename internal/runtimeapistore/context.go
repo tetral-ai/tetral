@@ -350,6 +350,14 @@ func loadThreadForContextTx(ctx context.Context, tx *dbconnect.Tx, scope *agentc
 	if row.StopReason != "" {
 		thread.StopReason = &agentcontrollerv1.IdleStopReason{Type: row.StopReason, EventIds: append([]string(nil), row.StopReasonEventIDs...)}
 	}
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(MAX(accept_order), 0) FROM session_runtime_inbox
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
+		    AND input_kind = 'interrupt_control' AND status = 'committed'`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
+	).Scan(&thread.SettledInterruptOrder); err != nil {
+		return nil, err
+	}
 	return thread, nil
 }
 

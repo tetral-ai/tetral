@@ -623,6 +623,7 @@ export interface LoadedThread {
   compactionAttempts: number;
   retryAt?: string | undefined;
   stopReason: IdleStopReason | undefined;
+  settledInterruptOrder: number;
 }
 
 export interface IdleStopReason {
@@ -3941,6 +3942,7 @@ function createBaseLoadedThread(): LoadedThread {
     compactionAttempts: 0,
     retryAt: undefined,
     stopReason: undefined,
+    settledInterruptOrder: 0,
   };
 }
 
@@ -3990,6 +3992,9 @@ export const LoadedThread: MessageFns<LoadedThread> = {
     }
     if (message.stopReason !== undefined) {
       IdleStopReason.encode(message.stopReason, writer.uint32(122).fork()).join();
+    }
+    if (message.settledInterruptOrder !== 0) {
+      writer.uint32(128).int64(message.settledInterruptOrder);
     }
     return writer;
   },
@@ -4121,6 +4126,14 @@ export const LoadedThread: MessageFns<LoadedThread> = {
           message.stopReason = IdleStopReason.decode(reader, reader.uint32());
           continue;
         }
+        case 16: {
+          if (tag !== 128) {
+            break;
+          }
+
+          message.settledInterruptOrder = longToNumber(reader.int64());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4195,6 +4208,11 @@ export const LoadedThread: MessageFns<LoadedThread> = {
         : isSet(object.stop_reason)
         ? IdleStopReason.fromJSON(object.stop_reason)
         : undefined,
+      settledInterruptOrder: isSet(object.settledInterruptOrder)
+        ? globalThis.Number(object.settledInterruptOrder)
+        : isSet(object.settled_interrupt_order)
+        ? globalThis.Number(object.settled_interrupt_order)
+        : 0,
     };
   },
 
@@ -4245,6 +4263,9 @@ export const LoadedThread: MessageFns<LoadedThread> = {
     if (message.stopReason !== undefined) {
       obj.stopReason = IdleStopReason.toJSON(message.stopReason);
     }
+    if (message.settledInterruptOrder !== 0) {
+      obj.settledInterruptOrder = Math.round(message.settledInterruptOrder);
+    }
     return obj;
   },
 
@@ -4272,6 +4293,7 @@ export const LoadedThread: MessageFns<LoadedThread> = {
     message.stopReason = (object.stopReason !== undefined && object.stopReason !== null)
       ? IdleStopReason.fromPartial(object.stopReason)
       : undefined;
+    message.settledInterruptOrder = object.settledInterruptOrder ?? 0;
     return message;
   },
 };
