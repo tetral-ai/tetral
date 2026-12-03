@@ -18,6 +18,7 @@ type connectedMachine struct {
 
 	mu        sync.Mutex
 	prepared  map[string]string
+	served    sync.WaitGroup
 	withholds bool
 	withheld  []enginetest.Event
 	tools     chan enginetest.Event
@@ -32,11 +33,19 @@ func (c *engineChain) connectMachine(key, name string) *connectedMachine {
 		c.t.Fatalf("create the instance %s: %d %s", name, created.status, created.body)
 	}
 	credential, _ := created.json(c.t)["credential"].(map[string]any)
+	instance, _ := credential["instance_id"].(string)
+	id, _ := credential["id"].(string)
+	connectionKey, _ := credential["connection_key"].(string)
+	return c.connectMachineAs(name, instance, id, connectionKey)
+}
+
+func (c *engineChain) connectMachineAs(name, instance, credential, connectionKey string) *connectedMachine {
+	c.t.Helper()
 	cli := enginetest.NewCLI(c.t)
 	cli.BaseURL = c.entry
-	cli.InstanceID, _ = credential["instance_id"].(string)
-	cli.CredentialID, _ = credential["id"].(string)
-	cli.Key, _ = credential["connection_key"].(string)
+	cli.InstanceID = instance
+	cli.CredentialID = credential
+	cli.Key = connectionKey
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &connectedMachine{c: c, instance: cli.InstanceID, ctx: ctx, prepared: map[string]string{}, tools: make(chan enginetest.Event, 256),
 		machine: enginetest.NewMachine(cli, protocol.Capabilities{Drives: protocol.DriveCapability{Mount: true},
@@ -48,10 +57,19 @@ func (c *engineChain) connectMachine(key, name string) *connectedMachine {
 		cancel()
 		c.t.Fatalf("connect the machine %s: %v", name, err)
 	}
-	served := make(chan struct{})
-	go func() {
-		defer close(served)
-		for instruction := range m.machine.Events {
+	m.serves()
+	c.t.Cleanup(func() {
+		cancel()
+		m.machine.Close()
+		m.served.Wait()
+	})
+	return m
+}
+
+func (m *connectedMachine) serves() {
+	events := m.machine.Events
+	m.served.Go(func() {
+		for instruction := range events {
 			switch payload := instruction.Envelope.Payload.(type) {
 			case protocol.SessionPreparePayload:
 				m.mu.Lock()
@@ -63,20 +81,24 @@ func (c *engineChain) connectMachine(key, name string) *connectedMachine {
 				m.mu.Unlock()
 				m.reportsPrepared(instruction, payload)
 			case protocol.SessionClosePayload, protocol.SessionDrivesPayload:
-				if _, err := m.machine.Report(instruction); err != nil && ctx.Err() == nil {
-					c.t.Errorf("the machine's report of a Session instruction: %v", err)
+				if _, err := m.machine.Report(instruction); err != nil && m.ctx.Err() == nil {
+					m.c.t.Errorf("the machine's report of a Session instruction: %v", err)
 				}
 			case protocol.ExecutePayload, protocol.StdinPayload, protocol.CancelPayload:
 				m.tools <- instruction
 			}
 		}
-	}()
-	c.t.Cleanup(func() {
-		cancel()
-		m.machine.Close()
-		<-served
 	})
-	return m
+}
+
+func (m *connectedMachine) resumesItsStream() {
+	m.c.t.Helper()
+	m.machine.Close()
+	m.served.Wait()
+	if err := m.machine.Resume(m.ctx); err != nil {
+		m.c.t.Fatalf("the machine's stream, opened again: %v", err)
+	}
+	m.serves()
 }
 
 func (m *connectedMachine) reportsPrepared(instruction enginetest.Event, payload protocol.SessionPreparePayload) {

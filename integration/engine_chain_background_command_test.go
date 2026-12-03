@@ -561,3 +561,48 @@ func TestACommandThatEndsBeforeItsCallHasAResultIsToldByThatResultAndByNoNotific
 		t.Fatalf("the model was asked %d times; want twice", len(arrivals))
 	}
 }
+
+func TestACommandsInstructionIsDeliveredAgainUnderItsIdentityWhenItsMachinesStreamBrokeAndItsEndIsToldOnce(t *testing.T) {
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
+		callOf("exec_command", map[string]any{"cmd": "serve", "computer_id": computers[0]}),
+	}}})
+	v.provider.expect(providerExpectation{ID: "runs", Contains: "is up", Answer: textReply("It runs.")})
+	c.sendMessage(v.key, session, "start it")
+	first := laptop.nextTool(30 * time.Second)
+	command := laptop.plays(enginetest.CaseDeliveredAgain, first)
+	command.keepsRunning("it is up\n")
+	v.provider.reached("runs", "finished", 30*time.Second)
+	c.awaitIdle(v.key, session, 1)
+
+	laptop.resumesItsStream()
+	again := laptop.nextTool(30 * time.Second)
+	if again.message != first.message || !reflect.DeepEqual(again.payload, first.payload) {
+		t.Fatalf("after its stream was opened again the machine was sent the instruction %s %v; want the first one again, %s %v", again.message, again.payload, first.message, first.payload)
+	}
+	if err := command.reaction.Event(again.event); err != nil {
+		t.Fatal(err)
+	}
+	v.provider.expect(providerExpectation{ID: "told", Contains: "it is done", Answer: textReply("It ended.")})
+	command.ends(2, 0, "it is done\n")
+	asked := v.provider.reached("told", "finished", 30*time.Second).asked(t)
+	c.awaitIdle(v.key, session, 2)
+	if got, want := timeless(asked.history)[3:], []string{
+		"assistant: It runs.",
+		"user: Process with session ID 1000 has ended.\nWall time: N seconds\nProcess exited with code 0\nStdout:\nit is done\n",
+	}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the turn of the command's end asked the model with the history's end %q; want %q", got, want)
+	}
+	use := c.toolUses(v.key, session)[0]
+	if got, want := c.callState(session, use), "call resolved allow, machine consumed, instruction tool.execute reported, command completed 1000"; got != want {
+		t.Errorf("at the end the call stands as %q; want %q", got, want)
+	}
+	if got := c.notifications(session); !reflect.DeepEqual(got, []string{"committed"}) {
+		t.Errorf("the thread's notifications are %v; want the one of the command's end, committed", got)
+	}
+	laptop.wasSentNoOtherTool()
+}

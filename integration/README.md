@@ -137,6 +137,10 @@ yourself.
 | `TestAnInterruptCancelsTheCallThatRunsAndStartsNoCallThatWaitedBehindIt` | `engine_chain_tool_gates_test.go` | an interrupt sends one cancel for the command that runs, gives it an unknown outcome and the edit behind it a result of no effect, and the next turn's command starts at once |
 | `TestACallInEachOfItsStatesOutlivesItsRuntimeAndGetsItsOneResult` | `engine_chain_tool_call_loss_test.go` | a call is held in each of its thirteen stored states (by a held call to Agent Controller, a machine that withholds its report, or a machine that keeps or loses the instruction) and its Runtime is killed, told to stop, or killed with an interrupt posted before the next Runtime starts: the stored rows stay as they were, the next Runtime reads the thread and takes the state's one step, the call gets one result and its machine at most one instruction; after the interrupt each state ends with the result its row gives, no step is taken for it and the next turn's history holds it once |
 | `TestAReplyCutAfterItsCallWasDeclaredIsAskedAgainWithTheCallsOneResult` | `engine_chain_tool_call_loss_test.go` | a reply is cut after its call was sent to the machine, with the Runtime kept and with the Runtime killed before the cut: the command's own result is stored once, the provider is asked once more, and both Runtimes ask with one history: the call, its result and the line that the reply stopped |
+| `TestACommandsInstructionIsDeliveredAgainUnderItsIdentityWhenItsMachinesStreamBrokeAndItsEndIsToldOnce` | `engine_chain_background_command_test.go` | a machine that reported its command running opens its stream again: it is sent the same instruction again, under the same message and payload, the command's end reported after it is told to the thread once and one command is stored |
+| `TestACloudComputersFirstCommandAsksForAMachineAndACommandAfterItsLeaseRanOutWakesIt` | `engine_chain_cloud_computer_test.go` | the first command of a cloud computer with no machine waits and asks for a new one through the public instance requests; the claim gives the instance's bootstrap, its connection key once, and the machine that connects with it is sent the command with the open sandbox of a cloud computer; after that machine's lease ran out the next command asks to wake the same instance, and the machine that connects under the new credential runs it |
+| `TestACommandWhoseCloudMachineCannotBeProvidedOrStartedIsToldSoAndIsNotRun` | `engine_chain_cloud_computer_test.go` | a claimed request for a new machine and one for a wake are each ended as failed: each waiting call gets its own result, that no machine could be provided or that the machine could not be started, no machine is sent an instruction and the Session shows no error |
+| `TestAnInterruptWhileACommandWaitsForItsCloudMachineCancelsItAndTheMachineThatConnectsLaterIsSentNothingOfIt` | `engine_chain_cloud_computer_test.go` | a call that waits for a claimed machine is interrupted: it ends cancelled before it started, and the machine that connects afterwards is sent only the next turn's command |
 
 ## A test that talks to a model
 
@@ -233,7 +237,16 @@ and `machine.edits(instruction)` reports an edit as the real CLI does.
 Sessions back until `machine.prepares()`, `machine.disconnects()` ends its
 connection at once, and `c.callState(session, toolUse)` reads one call's
 stored rows in one line: the call, its machine row, its instructions and its
-command.
+command. `machine.resumesItsStream()` closes the machine's stream and opens it
+again as the same connection.
+
+A test that needs a cloud computer's machine plays the service that provides
+machines through the public API: `c.awaitInstanceRequest(key)` gives the one
+request that waits, `c.claim(key, request, worker)` claims it and returns the
+instance's bootstrap, `c.connectMachineAs(name, instance, credential,
+connectionKey)` connects a machine under it, `c.endInstanceRequest(key,
+request, "fail")` ends a claimed request, and `machine.losesItsLease()` closes
+the machine's stream and waits until its connection has ended.
 
 The paths no test drives yet, and the check that would prove each, are listed
 in [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).
