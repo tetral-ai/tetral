@@ -128,7 +128,9 @@ the answer names the handoffs that committed.
 A held interrupt closes the turn: an open model request is ended as
 interrupted with the interrupt's identity, otherwise the interrupt is
 committed alone. Its receipt is applied once: the inputs it names as
-cancelled leave the queue, the entries it committed for the inputs the run
+cancelled leave the queue and are not held as committed, so one of them
+delivered again is refused as behind the interrupt by the thread that applied
+the receipt as by a thread loaded later; the entries it committed for the inputs the run
 had taken are placed in the history, the entry that says a reply was cut is
 placed after the stored part of that reply, and a part of a reply that was
 not stored is dropped. An open run is then closed with `end_turn`.

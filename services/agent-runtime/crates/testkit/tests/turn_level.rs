@@ -2378,7 +2378,7 @@ fn an_input_placed_before_an_accepted_interrupt_is_refused_at_its_late_delivery_
 }
 
 #[test]
-fn an_interrupt_that_meets_a_run_before_its_input_is_committed_commits_that_input_in_its_place_and_cancels_the_one_no_run_took_once()
+fn an_interrupt_that_meets_a_run_before_its_input_is_committed_commits_that_input_in_its_place_and_cancels_the_one_no_run_took_which_is_refused_as_behind_it_when_delivered_again()
  {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
@@ -2403,6 +2403,8 @@ fn an_interrupt_that_meets_a_run_before_its_input_is_committed_commits_that_inpu
         let closing = turn.taken();
         let replayed = (
             turn.interrupt("rin_stop", 5, "call_2").answer().await,
+            turn.deliver_stored_at("rin_b", 4).await,
+            turn.deliver_at("rin_a", 3).answer().await,
             turn.settled_calls().await,
             held_history(&turn).await,
         );
@@ -2430,7 +2432,13 @@ fn an_interrupt_that_meets_a_run_before_its_input_is_committed_commits_that_inpu
                     interrupt_commit("rin_stop", "call_1"),
                     idle("evt_1", "end_turn"),
                 ],
-                (interrupt_duplicate(), vec![], Some((vec![], vec![1])),),
+                (
+                    interrupt_duplicate(),
+                    behind_the_interrupt(),
+                    duplicate(),
+                    vec![],
+                    Some((vec![], vec![1])),
+                ),
             )
         );
         assert_eq!(

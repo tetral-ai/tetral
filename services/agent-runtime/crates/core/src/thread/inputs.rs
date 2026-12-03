@@ -218,7 +218,6 @@ impl ThreadInputs {
     pub fn cancel(&mut self, id: &RuntimeInputId) {
         self.accepted.retain(|held| held.id != *id);
         self.undelivered.remove(id);
-        self.committed.insert(id.clone());
     }
 
     pub fn claim(&mut self, ids: &[RuntimeInputId], run: &RunId) {
