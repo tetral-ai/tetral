@@ -232,6 +232,9 @@ func TestAnInterruptBeforeARunCommittedItsMessageCommitsThatMessageOnceAndCancel
 	c.awaitTranscript(v.key, session, 30*time.Second, append([]string{
 		"session.thread_created", "user.message the taken message", "session.status_running", "user.message the waiting message", "user.interrupt", "session.status_idle end_turn",
 	}, answered("the next message", "the next reply")...)...)
+	if loads, named := v.loadsOf(session), v.controller.callsNaming(inbox[1].id); len(loads) != 1 || len(named) != 0 {
+		t.Fatalf("the Runtime that kept the thread read it %d times and named the cancelled message in its calls %q; want one read and no such call: the message the interrupt's answer cancelled starts no run", len(loads), named)
+	}
 	v.restartRuntime()
 	history = append(history, "assistant: the next reply", "user: the last message")
 	v.provider.answers("read", "the last message", "the last reply")

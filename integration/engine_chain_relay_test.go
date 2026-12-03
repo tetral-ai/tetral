@@ -91,9 +91,19 @@ type relay struct {
 	address string
 	conn    *grpc.ClientConn
 
-	mu    sync.Mutex
-	calls []*relayedCall
-	holds []*heldCall
+	mu       sync.Mutex
+	calls    []*relayedCall
+	holds    []*heldCall
+	rewrites map[string]func(request []byte) []byte
+}
+
+func (r *relay) rewrite(method string, change func(request []byte) []byte) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.rewrites == nil {
+		r.rewrites = map[string]func(request []byte) []byte{}
+	}
+	r.rewrites[method] = change
 }
 
 func newRelay(t *testing.T, target string) *relay {
@@ -174,6 +184,12 @@ func (r *relay) serve(_ any, stream grpc.ServerStream) error {
 	if err := stream.RecvMsg(request); err != nil {
 		return err
 	}
+	r.mu.Lock()
+	change := r.rewrites[method]
+	r.mu.Unlock()
+	if change != nil {
+		request.data = change(request.data)
+	}
 	call, hold := r.begin(method, request.data)
 	end := func(err error) error {
 		r.mu.Lock()
@@ -232,6 +248,18 @@ func (r *relay) callsOf(method string) []relayedCall {
 		}
 	}
 	return calls
+}
+
+func (r *relay) callsNaming(text string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var methods []string
+	for _, call := range r.calls {
+		if strings.Contains(string(call.request), text) {
+			methods = append(methods, call.method)
+		}
+	}
+	return methods
 }
 
 func decoded[M proto.Message](t *testing.T, data []byte, message M) M {
