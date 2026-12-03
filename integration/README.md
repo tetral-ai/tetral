@@ -192,7 +192,10 @@ instruction)` starts the case with the `tool.execute` the machine was sent,
 `command.keepsRunning(stdout)` sends its running report,
 `command.answers(control, status, stdout, more, fault)` takes a `tool.stdin`
 and sends its reply, and `command.ends(seq, exitCode, stdout)` sends its
-terminal report and ends the case. `machine.nextTools(count, limit)` gives the
+terminal report and ends the case, and `command.isCancelled(control, seq)`
+takes a `tool.cancel`, sends its reply and the cancelled command's terminal
+report. `c.awaitAtTheGates(running, waiting)` waits until the Runtime's gates
+hold that many running and waiting calls. `machine.nextTools(count, limit)` gives the
 instructions of calls that run side by side, and `theOne` picks one of them
 by what it is. `c.awaitNoThreadInMemory()` waits until the Runtime's
 `runtime_active_threads` is zero and `c.contextLoads()` counts the loads that

@@ -95,17 +95,15 @@ func (r *runningCommand) keepsRunning(stdout string) {
 	r.sends("a command that keeps running", r.started.report(r.m.machine.ConnectionID, "running", 1, commandState("exec_command", "running", task, nil, stdout, nil)))
 }
 
-func (r *runningCommand) answers(control toolInstruction, status, stdout string, more map[string]any, fault map[string]any) {
+func (r *runningCommand) replies(control toolInstruction, result, fault map[string]any) {
 	r.m.c.t.Helper()
 	if err := r.reaction.Event(control.event); err != nil {
 		r.m.c.t.Fatal(err)
 	}
-	task := r.started.payload["task_id"]
-	result := commandState("stdin", status, task, nil, stdout, more)
 	body := map[string]any{
 		"protocol_version": 1, "connection_id": r.m.machine.ConnectionID, "message_id": "reply_" + control.message,
 		"request_message_id": control.message, "session_id": control.payload["session_id"], "binding_id": control.payload["binding_id"],
-		"tool_use_event_id": control.payload["tool_use_event_id"], "task_id": task, "kind": "control", "result": result,
+		"tool_use_event_id": control.payload["tool_use_event_id"], "task_id": r.started.payload["task_id"], "kind": "control", "result": result,
 	}
 	if fault != nil {
 		result["error"] = map[string]any{"kind": fault["code"], "message": fault["message"]}
@@ -116,6 +114,23 @@ func (r *runningCommand) answers(control toolInstruction, status, stdout string,
 		r.m.c.t.Fatal(err)
 	}
 	r.sends("an answered control", report)
+}
+
+func (r *runningCommand) answers(control toolInstruction, status, stdout string, more map[string]any, fault map[string]any) {
+	r.m.c.t.Helper()
+	r.replies(control, commandState("stdin", status, r.started.payload["task_id"], nil, stdout, more), fault)
+}
+
+func (r *runningCommand) isCancelled(control toolInstruction, seq int) {
+	r.m.c.t.Helper()
+	task := r.started.payload["task_id"]
+	r.replies(control, commandState("cancel", "success", task, nil, "", map[string]any{"cancelled": true, "was_running": true}), nil)
+	killed := commandState("exec_command", "success", task, nil, "", map[string]any{"cancelled": true, "signal": "killed"})
+	killed["metrics"] = map[string]any{"wall_time_ms": 2000, "queued_ms": 0, "drive_wait_ms": 0, "run_ms": 2000, "sync_ms": 0}
+	r.sends("a cancelled command's end", r.started.report(r.m.machine.ConnectionID, "terminal", seq, killed))
+	if err := r.reaction.End(); err != nil {
+		r.m.c.t.Fatal(err)
+	}
 }
 
 func (r *runningCommand) ends(seq, exitCode int, stdout string) []byte {
