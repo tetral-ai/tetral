@@ -48,6 +48,51 @@ describe("the media of one provider request", () => {
     ]);
   });
 
+  test("counts the images of tool results with a user's and replaces the oldest wherever each stands", async () => {
+    const stored = {
+      att_sent: png(10, 10),
+      att_viewed_first: png(20, 20),
+      att_viewed_then: png(30, 30),
+      att_sent_last: png(40, 40),
+    };
+    const viewed = (modelToolCallId: string, ...parts: ({ text: string } | { attachmentRef: string })[]): ProviderContextItem => ({
+      toolResult: {
+        modelToolCallId,
+        isError: false,
+        text: undefined,
+        parts: parts.map((part) => "text" in part
+          ? { text: part.text, media: undefined }
+          : { text: undefined, media: { attachmentRef: part.attachmentRef, mime: "image/png" } }),
+      },
+    });
+    const call = (modelToolCallId: string): ProviderContextItem => ({ toolCall: { modelToolCallId, name: "view_image", inputJson: "{}" } });
+
+    const settled = await settleContext(
+      [
+        { role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content: [image("att_sent")] },
+        {
+          role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
+          content: [
+            call("call_first"),
+            call("call_then"),
+            viewed("call_first", { attachmentRef: "att_viewed_first" }),
+            viewed("call_then", { text: "here" }, { attachmentRef: "att_viewed_then" }),
+          ],
+        },
+        { role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content: [image("att_sent_last")] },
+      ],
+      stored,
+      { imageCountLimit: 2 },
+    );
+
+    expect(settled).toEqual([
+      { kind: "text", text: RemovedImageNote },
+      { kind: "text", text: RemovedImageNote },
+      { kind: "image", mediaType: "image/png", data: stored.att_viewed_then },
+      { kind: "image", mediaType: "image/png", data: stored.att_sent_last },
+    ]);
+  });
+
   test("under a pixel rule, replaces the oldest images while more than the allowed count remain and one is over the edge", async () => {
     const rule = { imagePixelRule: { aboveImageCount: 2, maxEdgePx: 2000 } };
     const small = png(2000, 2000);
@@ -363,9 +408,15 @@ function settle(
   stored: Record<string, Uint8Array | StoredPdf>,
   overrides: Partial<RequestMediaPolicy>,
 ) {
-  const request: ProviderRequest = validProviderRequest({
-    context: entries.map((content) => ({ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content })),
-  });
+  return settleContext(entries.map((content) => ({ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content })), stored, overrides);
+}
+
+function settleContext(
+  context: ProviderRequest["context"],
+  stored: Record<string, Uint8Array | StoredPdf>,
+  overrides: Partial<RequestMediaPolicy>,
+) {
+  const request: ProviderRequest = validProviderRequest({ context });
   return settleRequestMedia(
     request,
     {

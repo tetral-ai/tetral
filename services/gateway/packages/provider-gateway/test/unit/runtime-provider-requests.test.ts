@@ -175,6 +175,7 @@ describe("Runtime ProviderRequest vectors", () => {
 describe("a tool result of parts", () => {
 	const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 	const second = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01]);
+	const third = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x02]);
 	const base64 = (data: Uint8Array) => Buffer.from(data).toString("base64");
 	const note = "[This image is no longer visible. Do not make claims about its contents from memory. If needed, retrieve it again with an available tool or ask the user to attach it again.]";
 	const call = (id: string, name: string) => ({ toolCall: { modelToolCallId: id, name, inputJson: "{}" } });
@@ -189,9 +190,11 @@ describe("a tool result of parts", () => {
 				content: [
 					call("call_seen", "view_image"),
 					call("call_failed", "exec_command"),
+					call("call_also", "view_image"),
 					call("call_gone", "view_image"),
 					{ toolResult: { modelToolCallId: "call_seen", isError: false, text: undefined, parts: [text("first"), media("att_seen"), text("tail")] } },
 					{ toolResult: { modelToolCallId: "call_failed", isError: true, text: "boom", parts: [] } },
+					{ toolResult: { modelToolCallId: "call_also", isError: false, text: undefined, parts: [media("att_also"), text("beside")] } },
 					{ toolResult: { modelToolCallId: "call_gone", isError: false, text: undefined, parts: [media("att_gone")] } },
 				],
 			},
@@ -212,6 +215,7 @@ describe("a tool result of parts", () => {
 	});
 	const settled: readonly ResolvedRequestMedia[] = [
 		{ kind: "image", mediaType: "image/png", data: png },
+		{ kind: "image", mediaType: "image/png", data: third },
 		{ kind: "text", text: note },
 		{ kind: "image", mediaType: "image/png", data: second },
 	];
@@ -241,10 +245,13 @@ describe("a tool result of parts", () => {
 							? { type: "text", value: "first\ntail" }
 							: { type: "content", value: [{ type: "text", text: "first" }, imageOf(png), { type: "text", text: "tail" }] }],
 						["call_failed", { type: "error-text", value: "boom" }],
+						["call_also", joined
+							? { type: "text", value: "beside" }
+							: { type: "content", value: [imageOf(third), { type: "text", text: "beside" }] }],
 						["call_gone", joined ? { type: "text", value: note } : { type: "content", value: [{ type: "text", text: note }] }],
 					],
 				},
-				...(joined ? [{ role: "user", content: [imageOf(png)] }] : []),
+				...(joined ? [{ role: "user", content: [imageOf(png), imageOf(third)] }] : []),
 				{ role: "assistant" },
 				{
 					role: "tool",
@@ -267,6 +274,7 @@ describe("a tool result of parts", () => {
 		expect(results).toEqual([
 			{ id: "call_seen", content: [{ type: "text", text: "first" }, image(png), { type: "text", text: "tail" }], isError: undefined },
 			{ id: "call_failed", content: "boom", isError: true },
+			{ id: "call_also", content: [image(third), { type: "text", text: "beside" }], isError: undefined },
 			{ id: "call_gone", content: [{ type: "text", text: note }], isError: undefined },
 			{ id: "call_again", content: [image(second)], isError: undefined },
 		]);
@@ -282,6 +290,7 @@ describe("a tool result of parts", () => {
 		expect(results).toEqual([
 			["call_seen", [{ type: "input_text", text: "first" }, image(png), { type: "input_text", text: "tail" }]],
 			["call_failed", "boom"],
+			["call_also", [image(third), { type: "input_text", text: "beside" }]],
 			["call_gone", [{ type: "input_text", text: note }]],
 			["call_again", [image(second)]],
 		]);
@@ -301,8 +310,9 @@ describe("a tool result of parts", () => {
 			["assistant"],
 			["tool", "call_seen", "first\ntail"],
 			["tool", "call_failed", "boom"],
+			["tool", "call_also", "beside"],
 			["tool", "call_gone", note],
-			["user", [image(png)]],
+			["user", [image(png), image(third)]],
 			["assistant"],
 			["tool", "call_again", ""],
 			["user", [image(second)]],
