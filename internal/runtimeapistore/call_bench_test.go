@@ -258,17 +258,21 @@ type declared struct {
 	Route      string
 	Refusal    string
 	Provider   string
+	Evaluation string
 }
 
 func (d declared) message(request string) *agentcontrollerv1.WriteEventRequest {
 	declaration := &agentcontrollerv1.RuntimeToolDeclaration{EventKind: agentcontrollerv1.RuntimeToolEventKind_RUNTIME_TOOL_EVENT_KIND_TOOL,
 		ModelToolCallId: d.Model, ToolName: d.Tool, PublicExecutionInputJson: d.Input, EvaluatedPermission: d.Permission, RouteCapability: d.Route}
-	switch d.Permission {
-	case "allow":
+	switch {
+	case d.Evaluation != "":
+		declaration.EvaluationJson = new(d.Evaluation)
+	case d.Permission == "allow":
 		declaration.EvaluationJson = new(`{"type":"always_allow"}`)
-	case "ask":
+	case d.Permission == "ask":
 		declaration.EvaluationJson = new(`{"type":"always_ask"}`)
-	case "deny":
+	}
+	if d.Permission == "deny" {
 		declaration.DenyMessage = new(d.Refusal)
 	}
 	if d.Provider != "" {
