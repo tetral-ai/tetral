@@ -279,6 +279,12 @@ fn ended_by_its_reply(thread: &Resident, run: &RunId) -> bool {
             .history
             .reply_of(&ended.id)
             .is_some_and(|reply| reply.calls_a_tool())
+        && !thread
+            .stored
+            .history
+            .view()
+            .iter()
+            .any(|entry| entry.sequence > ended.through && entry.kind != EntryKind::Assistant)
 }
 
 pub(super) fn applied<T>(result: WriteResult<T>, refusal: Refusal) -> Result<T, Halt> {
@@ -958,6 +964,7 @@ fn settle(thread: &mut Resident, outcome: RequestOutcomeKind, ended: &RequestEnd
         id: open.id,
         outcome,
         run: thread.stored.facts.run.as_ref().map(|run| run.id.clone()),
+        through: open.through,
     });
 }
 

@@ -810,6 +810,7 @@ fn a_loaded_thread_keeps_each_requests_identity_and_counts_and_not_the_providers
                 id: ModelRequestId("mreq_ended".to_owned()),
                 outcome: RequestOutcomeKind::Failed,
                 run: Some(RunId("evt_run".to_owned())),
+                through: ContextSequence(4),
             }),
             estimate_base: Some(EstimateBase {
                 input: TokenCount(45),

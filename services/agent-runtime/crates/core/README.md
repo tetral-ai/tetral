@@ -296,7 +296,12 @@ announced it, and a `write_stdin` reaches the command by it. The command's end
 is delivered as an input and committed through `commit_task_notification`,
 whose answer is the entry that tells the model and the task that ended; the
 number then names nothing, and a later `write_stdin` to it is denied. An end
-that owes the model nothing is dropped.
+that owes the model nothing is dropped. An end that arrives while a model
+request of the thread is open is kept until that request has ended, so its
+entry stands after the reply and not before it. A reply that calls no tool
+ends its turn only when nothing but that reply was placed after the entries
+its request was built from; an end committed after it makes the turn ask the
+model again, in the same run.
 
 ## Errors and retries
 

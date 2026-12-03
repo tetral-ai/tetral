@@ -283,6 +283,7 @@ fn request_facts(
                     _ => return Err(MALFORMED),
                 },
                 run: request.run_id.clone().map(RunId),
+                through: ContextSequence(request.context_through_message_sequence),
             })
         })
         .transpose()?;

@@ -565,7 +565,12 @@ async fn paused<W: Future>(
         if yielding == Yielding::EndsTheWait && thread.yields() {
             return Err(Pause::Yielded);
         }
-        if stirring == Stirring::EndsTheWait && thread.stored.inputs.first_about_a_call().is_some()
+        if stirring == Stirring::EndsTheWait
+            && thread
+                .stored
+                .inputs
+                .first_about_a_call(thread.stored.requests.open.is_some())
+                .is_some()
         {
             return Err(Pause::Stirred);
         }

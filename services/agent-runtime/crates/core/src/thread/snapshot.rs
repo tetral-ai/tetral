@@ -75,6 +75,7 @@ pub struct EndedRequest {
     pub id: ModelRequestId,
     pub outcome: RequestOutcomeKind,
     pub run: Option<RunId>,
+    pub through: ContextSequence,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

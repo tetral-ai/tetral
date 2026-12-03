@@ -529,7 +529,13 @@ where
     R: ReviewerPort,
 {
     while thread.interrupt.is_none() {
-        if let Some(input) = thread.stored.inputs.first_about_a_call().cloned() {
+        let a_request_is_open = thread.stored.requests.open.is_some();
+        if let Some(input) = thread
+            .stored
+            .inputs
+            .first_about_a_call(a_request_is_open)
+            .cloned()
+        {
             commit(desk, thread, commands, &input).await?;
             continue;
         }

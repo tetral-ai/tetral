@@ -203,13 +203,16 @@ impl ThreadInputs {
             .collect()
     }
 
-    pub fn first_about_a_call(&self) -> Option<&AcceptedInput> {
+    pub fn first_about_a_call(&self, a_request_is_open: bool) -> Option<&AcceptedInput> {
         self.accepted.iter().find(|held| {
             !self.undelivered.contains(&held.id)
-                && matches!(
-                    held.content,
-                    InputContent::Confirmation { .. } | InputContent::TaskNotification
-                )
+                && match held.content {
+                    InputContent::Confirmation { .. } => true,
+                    InputContent::TaskNotification => !a_request_is_open,
+                    InputContent::Messages(_)
+                    | InputContent::Rejection
+                    | InputContent::Stored { .. } => false,
+                }
         })
     }
 

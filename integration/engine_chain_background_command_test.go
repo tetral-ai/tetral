@@ -100,10 +100,14 @@ func (r *runningCommand) replies(control toolInstruction, result, fault map[stri
 	if err := r.reaction.Event(control.event); err != nil {
 		r.m.c.t.Fatal(err)
 	}
+	r.sends("an answered control", controlReply(r.m.machine.ConnectionID, r.started, control, result, fault))
+}
+
+func controlReply(connection string, started, control toolInstruction, result, fault map[string]any) []byte {
 	body := map[string]any{
-		"protocol_version": 1, "connection_id": r.m.machine.ConnectionID, "message_id": "reply_" + control.message,
+		"protocol_version": 1, "connection_id": connection, "message_id": "reply_" + control.message,
 		"request_message_id": control.message, "session_id": control.payload["session_id"], "binding_id": control.payload["binding_id"],
-		"tool_use_event_id": control.payload["tool_use_event_id"], "task_id": r.started.payload["task_id"], "kind": "control", "result": result,
+		"tool_use_event_id": control.payload["tool_use_event_id"], "task_id": started.payload["task_id"], "kind": "control", "result": result,
 	}
 	if fault != nil {
 		result["error"] = map[string]any{"kind": fault["code"], "message": fault["message"]}
@@ -111,9 +115,9 @@ func (r *runningCommand) replies(control toolInstruction, result, fault map[stri
 	}
 	report, err := json.Marshal(body)
 	if err != nil {
-		r.m.c.t.Fatal(err)
+		panic(err)
 	}
-	r.sends("an answered control", report)
+	return report
 }
 
 func (r *runningCommand) answers(control toolInstruction, status, stdout string, more map[string]any, fault map[string]any) {
@@ -502,6 +506,63 @@ func TestTheEndOfACommandThatKeptRunningStartsATurnThatReadsItOnce(t *testing.T)
 	laptop.wasSentNoOtherTool()
 	if err := a.reaction.End(); err == nil || !strings.Contains(err.Error(), "has 3 steps; the test played 2") {
 		t.Fatalf("the case of serve a, whose machine went away while it ran = %v; want its end left unplayed", err)
+	}
+}
+
+func TestTheEndOfACommandWhileItsThreadsModelRequestIsOpenIsReadOnceByTheNextRequestOfThatTurn(t *testing.T) {
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	serve := map[string]any{"cmd": "serve", "computer_id": computers[0]}
+	v.provider.expect(providerExpectation{ID: "serves", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", serve)}}})
+	v.provider.holds("started", "session ID 1000", "Started.")
+	c.sendMessage(v.key, session, "start it")
+	server := laptop.plays(enginetest.CaseRanThenEnded, laptop.nextTool(30*time.Second))
+	server.keepsRunning("up\n")
+	held := v.provider.reached("started", "arrived", 30*time.Second)
+	v.provider.answers("told", "has ended", "Noted.")
+	server.ends(2, 0, "bye\n")
+	c.eventually("the Runtime that holds the open request took the notification of the end", 30*time.Second, func() (bool, string) {
+		got := c.notifications(session)
+		return len(got) == 1 && (got[0] == "accepted" || got[0] == "committed"), fmt.Sprint(got)
+	})
+	if strings.Contains(held.Body, "has ended") {
+		t.Fatalf("the request that was open when the command ended asked the model with its end\n%s", held.Body)
+	}
+	v.provider.release("started")
+	told := v.provider.reached("told", "finished", 30*time.Second).asked(t)
+	if got, want := timeless(told.history), []string{
+		"user: start it",
+		"assistant: calls exec_command " + quoted(serve),
+		"user: result of exec_command " + quoted(servesUp),
+		"assistant: Started.",
+		"user: Process with session ID 1000 has ended.\nWall time: N seconds\nProcess exited with code 0\nStdout:\nbye\n",
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the reply of the request that was open the model was asked with\n%s\nwant the end of the command once, after that reply\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second,
+		"session.thread_created",
+		"user.message start it",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use exec_command allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_result ok "+servesUp,
+		"span.model_request_start",
+		"agent.message Started.",
+		"span.model_request_end is_error=false",
+		"span.model_request_start",
+		"agent.message Noted.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	)
+	if got := c.notifications(session); !reflect.DeepEqual(got, []string{"committed"}) {
+		t.Fatalf("the thread's notifications are %v; want the one, committed", got)
+	}
+	if arrivals := v.provider.arrivals(); len(arrivals) != 3 {
+		t.Fatalf("the model was asked %d times; want 3", len(arrivals))
 	}
 }
 
