@@ -16,9 +16,11 @@ type connectedMachine struct {
 	instance string
 	ctx      context.Context
 
-	mu       sync.Mutex
-	prepared map[string]string
-	tools    chan enginetest.Event
+	mu        sync.Mutex
+	prepared  map[string]string
+	withholds bool
+	withheld  []enginetest.Event
+	tools     chan enginetest.Event
 }
 
 func (c *engineChain) connectMachine(key, name string) *connectedMachine {
@@ -52,12 +54,14 @@ func (c *engineChain) connectMachine(key, name string) *connectedMachine {
 		for instruction := range m.machine.Events {
 			switch payload := instruction.Envelope.Payload.(type) {
 			case protocol.SessionPreparePayload:
-				if _, err := m.machine.Report(instruction); err != nil && ctx.Err() == nil {
-					c.t.Errorf("the machine's report of a prepared Session: %v", err)
-				}
 				m.mu.Lock()
-				m.prepared[payload.SessionID] = payload.BindingID
+				if m.withholds {
+					m.withheld = append(m.withheld, instruction)
+					m.mu.Unlock()
+					continue
+				}
 				m.mu.Unlock()
+				m.reportsPrepared(instruction, payload)
 			case protocol.SessionClosePayload, protocol.SessionDrivesPayload:
 				if _, err := m.machine.Report(instruction); err != nil && ctx.Err() == nil {
 					c.t.Errorf("the machine's report of a Session instruction: %v", err)
@@ -73,6 +77,47 @@ func (c *engineChain) connectMachine(key, name string) *connectedMachine {
 		<-served
 	})
 	return m
+}
+
+func (m *connectedMachine) reportsPrepared(instruction enginetest.Event, payload protocol.SessionPreparePayload) {
+	if _, err := m.machine.Report(instruction); err != nil && m.ctx.Err() == nil {
+		m.c.t.Errorf("the machine's report of a prepared Session: %v", err)
+	}
+	m.mu.Lock()
+	m.prepared[payload.SessionID] = payload.BindingID
+	m.mu.Unlock()
+}
+
+func (m *connectedMachine) withholdsPreparation() {
+	m.mu.Lock()
+	m.withholds = true
+	m.mu.Unlock()
+}
+
+func (m *connectedMachine) prepares() {
+	m.c.t.Helper()
+	m.mu.Lock()
+	m.withholds = false
+	withheld := m.withheld
+	m.withheld = nil
+	m.mu.Unlock()
+	if len(withheld) == 0 {
+		m.c.t.Fatal("the machine was asked to prepare no Session while it withheld its reports")
+	}
+	for _, instruction := range withheld {
+		m.reportsPrepared(instruction, instruction.Envelope.Payload.(protocol.SessionPreparePayload))
+	}
+}
+
+func (m *connectedMachine) disconnects() {
+	m.c.t.Helper()
+	answer, err := m.machine.CLI.Disconnect(m.ctx, protocol.DisconnectRequest{ConnectionID: m.machine.ConnectionID, MessageID: "disconnect_1"})
+	if err != nil {
+		m.c.t.Fatalf("the machine's disconnect: %v", err)
+	}
+	if _, err := answer.Acknowledgement(); err != nil {
+		m.c.t.Fatalf("the machine's disconnect = %d %s: %v", answer.Status, answer.Body, err)
+	}
 }
 
 func (m *connectedMachine) preparedFor(session string) string {

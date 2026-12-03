@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,6 +29,7 @@ type conversation struct {
 	controller *relay
 	gateway    *relay
 	runtime    *runtimeProcess
+	settings   []string
 }
 
 func newRelayedConversation(t *testing.T, settings ...string) *conversation {
@@ -40,7 +42,7 @@ func newRelayedConversation(t *testing.T, settings ...string) *conversation {
 	c.env = append(c.env, settings...)
 	key := c.createWorkspace("first")
 	c.start()
-	v := &conversation{c: c, provider: provider, key: key, agent: c.createAgent(key, "agent")}
+	v := &conversation{c: c, provider: provider, key: key, agent: c.createAgent(key, "agent"), settings: settings}
 	v.controller = newRelay(t, c.address(10))
 	v.gateway = newRelay(t, c.address(12))
 	v.startRuntime()
@@ -51,7 +53,7 @@ func (v *conversation) startRuntime(settings ...string) {
 	v.c.t.Helper()
 	v.runtime = v.c.startRuntime("runtime-1", 40, 41, 4, append([]string{
 		"TETRAL_AGENT_CONTROLLER_GRPC_ADDR=" + v.controller.address, "TETRAL_PROVIDER_GATEWAY_GRPC_ADDR=" + v.gateway.address,
-	}, settings...)...)
+	}, append(slices.Clone(v.settings), settings...)...)...)
 }
 
 func (c *engineChain) address(offset int) string {

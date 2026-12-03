@@ -124,6 +124,19 @@ yourself.
 | `TestADriveSyncReportWhoseStoredAnswerIsLostIsReadFromWhatIsStoredAndToldToTheModelOnce` | `engine_chain_lost_answer_test.go` | a computer's drive sync report is stored for the model and the answer of that write is lost: the Runtime sends the same write again and is answered a duplicate that carries no text, reads the thread again from what is stored, and the next model request holds the report once in the stored words; the turn after it holds it once and reads the thread no more |
 | `TestOfTwoSessionsOnOneDeliveryPlaceTheWaitingOneGoesBeforeTheLaterWorkOfTheOneThatHeldIt` | `engine_chain_delivery_place_test.go` | Agent Controller is started with one Session allowed to have calls out and the Runtime with room for four. One Session's configuration is changed with the call that carries the change to the Runtime held on its way, the Runtime itself running, and messages of both Sessions, an interrupt and a later message are posted in an order drawn from a fixed seed: the Runtime answers the interrupt accepted and commits it beside the configuration call that is out, and through a whole scan that call stays out and the other Session is given no Runtime. Once the configuration call is let through the waiting Session's message is sent while the first Session's later message is still stored unsent; at rest the configuration is the new one, every input is at its end, each Session's events and the model's history hold each message once, a third Session is served, and no event holds an internal word |
 | `TestEngineChainOneGatewayProcessServesItsTwoPartsAndStopsClean` | `engine_chain_gateway_test.go` | one gateway process serves each part at its own address to a Runtime's token only, gives one metrics text, and stops at once while a caller still holds its channels |
+| `TestACommandTheModelCallsRunsOnceOnTheUsersComputerInItsSandboxAndItsResultIsTheNextRequestsHistory` | `engine_chain_tool_calls_test.go` | a command the model calls is sent once to the user's machine with the sandbox of the computer's working directory, the machine's report becomes the call's one result, and the next model request holds the call and that result |
+| `TestCallsThatWaitForTheDevelopersAnswerRunOnceWhenAllowedAndGetTheDevelopersWordsWhenDenied` | `engine_chain_tool_calls_test.go` | under `always_ask` the Session rests `requires_action` with no instruction sent; an allowed call runs once and a denied call gets the developer's words as its result, each told to the model |
+| `TestCommandsThatKeepRunningAreHeldByTheirNumbersAcrossAColdLoadAndTakeInput` | `engine_chain_background_command_test.go` | commands that outlive their calls get the numbers the model names them by, keep those numbers after their thread left memory and was loaded again, take input by number, and a number no command has is answered `Unknown process id` |
+| `TestTheEndOfACommandThatKeptRunningStartsATurnThatReadsItOnce` | `engine_chain_background_command_test.go` | the end of a command that kept running starts a turn of its own whose request holds the end once, also when the machine's connection ended first |
+| `TestACommandThatEndsBeforeItsCallHasAResultIsToldByThatResultAndByNoNotification` | `engine_chain_background_command_test.go` | a command that ends while its call has no result yet is told by that result, and the notification stored for its end is cancelled and starts no turn |
+| `TestACallThatMayRunStartsWhileAnEarlierCallOfItsReplyWaitsForTheDevelopersAnswer` | `engine_chain_tool_confirmation_test.go` | of two calls of one reply the one that may run is sent to the machine while the earlier one waits for the developer's answer |
+| `TestCallsAllowedWhileNoRuntimeHoldsTheirThreadRunInTheModelsOrderWhenARuntimeLoadsIt` | `engine_chain_tool_confirmation_test.go` | two calls are allowed in the reverse of the model's order while no Runtime holds their thread, with the commit of the second answer held: the Runtime that loads the thread starts them in the model's order, from the stored decisions |
+| `TestACallThatWaitedWhileItsToolWasDisabledRunsOnceWhenAllowedAndTheNextCallOfTheToolIsRefused` | `engine_chain_tool_confirmation_test.go` | a call that waits keeps the decision it was declared under when its tool is disabled: allowed, it runs once, in memory and after a load, and the model's next call of the tool is answered `tool not available` |
+| `TestAnArchiveGivesEachCallThatWaitsOrWasAnsweredAndNotStartedItsResultAndNoMachineAnInstruction` | `engine_chain_tool_confirmation_test.go` | with the Runtime stopped, an archive gives a call that waits, one that was allowed and one that was denied its one result each, and no machine is sent an instruction |
+| `TestCallsOfOneReplyThatShareRunTogetherAnEditRunsAloneAndEachCallRunsOnce` | `engine_chain_tool_gates_test.go` | of four calls of one reply the two commands before the edit run together, the edit runs alone after them and the last command after the edit; each call is sent once and the gates' three measures show it |
+| `TestAnInterruptCancelsTheCallThatRunsAndStartsNoCallThatWaitedBehindIt` | `engine_chain_tool_gates_test.go` | an interrupt sends one cancel for the command that runs, gives it an unknown outcome and the edit behind it a result of no effect, and the next turn's command starts at once |
+| `TestACallInEachOfItsStatesOutlivesItsRuntimeAndGetsItsOneResult` | `engine_chain_tool_call_loss_test.go` | a call is held in each of its thirteen stored states (by a held call to Agent Controller, a machine that withholds its report, or a machine that keeps or loses the instruction) and its Runtime is killed, told to stop, or killed with an interrupt posted before the next Runtime starts: the stored rows stay as they were, the next Runtime reads the thread and takes the state's one step, the call gets one result and its machine at most one instruction; after the interrupt each state ends with the result its row gives, no step is taken for it and the next turn's history holds it once |
+| `TestAReplyCutAfterItsCallWasDeclaredIsAskedAgainWithTheCallsOneResult` | `engine_chain_tool_call_loss_test.go` | a reply is cut after its call was sent to the machine, with the Runtime kept and with the Runtime killed before the cut: the command's own result is stored once, the provider is asked once more, and both Runtimes ask with one history: the call, its result and the line that the reply stopped |
 
 ## A test that talks to a model
 
@@ -164,6 +177,8 @@ beforeItsAnswer, matches)` keeps the first such call until the test releases or
 loses it, and `relay.callsOf(method)` returns each call's request, answers and
 status, decoded with `decoded(t, bytes, &message)`.
 `relay.callsNaming(text)` lists the calls whose request holds a text.
+`relay.holdEvery(method, matches)` keeps every such call, also the ones a
+later Runtime sends, until the test releases the hold.
 
 A test that needs a call from Agent Controller to the Runtime held calls
 `v.reachTheRuntimeThroughARelay()`: a third relay stands before the Runtime,
@@ -214,6 +229,11 @@ toolUses)` reads each call's stored state, decision and whether it has a
 result, `machine.isSent(instruction, toolUse, input)` holds an instruction to
 the call, the input and the sandbox of a user computer's working directory,
 and `machine.edits(instruction)` reports an edit as the real CLI does.
+`machine.withholdsPreparation()` keeps the machine's reports of prepared
+Sessions back until `machine.prepares()`, `machine.disconnects()` ends its
+connection at once, and `c.callState(session, toolUse)` reads one call's
+stored rows in one line: the call, its machine row, its instructions and its
+command.
 
 The paths no test drives yet, and the check that would prove each, are listed
 in [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).

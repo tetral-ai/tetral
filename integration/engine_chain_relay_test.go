@@ -68,6 +68,8 @@ type heldCall struct {
 	matches  func(request []byte) bool
 	arrived  chan struct{}
 	verdict  chan bool
+	every    bool
+	opened   chan struct{}
 	taken    bool
 	decided  sync.Once
 	arriving sync.Once
@@ -82,7 +84,12 @@ func (h *heldCall) await(limit time.Duration) {
 	}
 }
 
-func (h *heldCall) release() { h.decided.Do(func() { h.verdict <- true }) }
+func (h *heldCall) release() {
+	h.decided.Do(func() {
+		h.verdict <- true
+		close(h.opened)
+	})
+}
 
 func (h *heldCall) lose() { h.decided.Do(func() { h.verdict <- false }) }
 
@@ -136,9 +143,18 @@ func newRelay(t *testing.T, target string) *relay {
 
 func (r *relay) hold(method string, point holdPoint, matches func(request []byte) bool) *heldCall {
 	r.t.Helper()
-	hold := &heldCall{t: r.t, method: method, point: point, matches: matches, arrived: make(chan struct{}), verdict: make(chan bool, 1)}
+	hold := &heldCall{t: r.t, method: method, point: point, matches: matches, arrived: make(chan struct{}), verdict: make(chan bool, 1), opened: make(chan struct{})}
 	r.mu.Lock()
 	r.holds = append(r.holds, hold)
+	r.mu.Unlock()
+	return hold
+}
+
+func (r *relay) holdEvery(method string, matches func(request []byte) bool) *heldCall {
+	r.t.Helper()
+	hold := r.hold(method, beforeTheCall, matches)
+	r.mu.Lock()
+	hold.every = true
 	r.mu.Unlock()
 	return hold
 }
@@ -149,7 +165,7 @@ func (r *relay) begin(method string, request []byte) (*relayedCall, *heldCall) {
 	call := &relayedCall{method: method, request: request}
 	r.calls = append(r.calls, call)
 	for _, hold := range r.holds {
-		if !hold.taken && hold.method == method && (hold.matches == nil || hold.matches(request)) {
+		if (!hold.taken || hold.every) && hold.method == method && (hold.matches == nil || hold.matches(request)) {
 			hold.taken = true
 			return call, hold
 		}
@@ -167,6 +183,8 @@ func (r *relay) held(ctx context.Context, hold *heldCall, point holdPoint) error
 		if !forwarded {
 			return status.Error(codes.Unavailable, "the relay lost this call")
 		}
+		return nil
+	case <-hold.opened:
 		return nil
 	case <-ctx.Done():
 		return status.FromContextError(ctx.Err()).Err()
