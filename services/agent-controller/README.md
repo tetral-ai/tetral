@@ -101,7 +101,7 @@ that describes a thing is also the record that it is owed.
 | Owed work (`deliverystore.OwedWork.Kind`) | Read from | Is owed while |
 | --- | --- | --- |
 | `runtime_input`: a message, an interrupt, a tool confirmation, mail, a task notification, a notice | `session_runtime_inbox` | its status is `queued` or `delivering`, it is not marked refused, and (when a run holds it) its tries are below the limit; an interrupt also while it is `accepted`, or committed and still the mark of an open run |
-| `runtime_recovery`: a thread whose Runtime was lost or released with work unfinished | `session_threads.recovery_id` | the column is set |
+| `runtime_recovery`: a thread whose Runtime was lost or released with work that a Runtime must still do; a thread whose turn the loss repair itself ended owes none | `session_threads.recovery_id` | the column is set |
 | `runtime_config_update` | `sessions.config_generation` against `session_runtime_bindings.config_generation` | the Session is bound and its generation is the later one |
 | `session_delete_cleanup` | `sessions.delete_cleanup_id` | the Session is deleted and `delete_cleanup_finished_at` is empty |
 

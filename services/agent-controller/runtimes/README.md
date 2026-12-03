@@ -102,7 +102,10 @@ provider reschedule, where repair retires only the lost residency row and
 preserves the accepted retry facts, and an interrupted-then-lost scope, which
 settles quietly as `end_turn` with no error because the user's own processed
 `user.interrupt` (the thread's highest-sequence committed input) is the
-durable proof the stop was requested; the retry budget resets. The
+durable proof the stop was requested; the retry budget resets. A recovery is
+owed only for the work a thread still owes a Runtime once its repair is
+written: a thread whose turn the repair ended rests idle with no recovery, so
+nothing is delivered for it that could fail and end an idle Session. The
 `session.error` a developer reads says `internal error`; the cause
 `runtime_lost` is in the operator's record.
 

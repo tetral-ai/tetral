@@ -44,6 +44,27 @@ func (c *engineChain) threadRests(session string) string {
 	return state
 }
 
+func (c *engineChain) restsWithNothingOwedToARuntime(v *conversation, session, rests string) {
+	c.t.Helper()
+	if got := c.threadRests(session); got != rests {
+		c.t.Fatalf("after the repair the thread is %q; want %q, the repair having ended the turn and owing no Runtime a recovery", got, rests)
+	}
+	if loads := v.loadsOf(session); len(loads) != 1 {
+		c.t.Fatalf("the thread was read %d times; want only the killed Runtime's read, the repair having left nothing for the next Runtime", len(loads))
+	}
+	if status, _ := c.sessionShows(v.key, session); status != "idle" {
+		c.t.Fatalf("after the repair the Session reads %q; want idle", status)
+	}
+}
+
+func (v *conversation) readForTheNextMessageUnderNoRecovery(session string) {
+	v.c.t.Helper()
+	loads := v.loadsOf(session)
+	if len(loads) != 2 || loads[1].GetRecoveryRef() != nil || loads[1].GetSourceEventId() != "" || loads[1].GetHandoffId() != "" {
+		v.c.t.Fatalf("the thread was read by %v; want the second Runtime to read it once, for the next message and under no recovery", loads)
+	}
+}
+
 func sourceOfTheLoss(lost sessionBinding, thread string) string {
 	return runtimecontrol.StableRuntimeID("runtime_lost", lost.bindingID, strconv.FormatInt(lost.generation, 10), thread)
 }
@@ -153,7 +174,6 @@ func TestAThreadWhoseRuntimeIsKilledDuringItsLastRetryEndsItsTurnWithAnErrorAndI
 	v.provider.holds("the last retry", "the lost message", "a reply nobody reads")
 	c.sendMessage(v.key, session, "the lost message")
 	v.provider.reached("the last retry", "arrived", 60*time.Second)
-	lost, _ := c.binding(session)
 	v.killRuntime()
 	v.startRuntime()
 
@@ -163,12 +183,7 @@ func TestAThreadWhoseRuntimeIsKilledDuringItsLastRetryEndsItsTurnWithAnErrorAndI
 	}
 	want = append(append(want, failedRequest()...), "session.error unknown_error: internal error", "session.status_idle retries_exhausted")
 	c.awaitTranscript(v.key, session, 60*time.Second, want...)
-	if got, rests := c.threadRests(session), "idle stop=retries_exhausted run=false attempts=0 recovery=false"; got != rests {
-		t.Fatalf("after the repair the thread is %q; want %q", got, rests)
-	}
-	if loads := v.loadsOf(session); len(loads) != 2 || loads[1].GetSourceEventId() != sourceOfTheLoss(lost, c.mainThread(session)) {
-		t.Fatalf("the thread was read by %v; want the second Runtime to read it once, as the recovery named after the lost binding %+v", loads, lost)
-	}
+	c.restsWithNothingOwedToARuntime(v, session, "idle stop=retries_exhausted run=false attempts=0 recovery=false")
 
 	v.provider.answers("next", "the next message", "the next reply")
 	c.sendMessage(v.key, session, "the next message")
@@ -176,6 +191,7 @@ func TestAThreadWhoseRuntimeIsKilledDuringItsLastRetryEndsItsTurnWithAnErrorAndI
 	if history := []string{"user: the lost message", "user: the next message"}; !reflect.DeepEqual(next.history, history) {
 		t.Fatalf("the next turn asked the model %q; want %q", next.history, history)
 	}
+	v.readForTheNextMessageUnderNoRecovery(session)
 	c.awaitTranscript(v.key, session, 30*time.Second, append(want, answered("the next message", "the next reply")...)...)
 	if arrivals := v.provider.arrivals(); len(arrivals) != 5 {
 		t.Fatalf("the model was asked %d times; want four for the lost message, none after the repair, and one for the next message", len(arrivals))
@@ -241,17 +257,11 @@ func TestARuntimeKilledAfterAnInterruptWasCommittedAndBeforeItsRunEndedHasTheRun
 	end := v.controller.hold("FinishIdle", beforeTheCall, of(session))
 	c.interrupt(v.key, session)
 	end.await(30 * time.Second)
-	lost, _ := c.binding(session)
 	v.killRuntime()
 	v.startRuntime()
 
 	c.awaitTranscript(v.key, session, 60*time.Second, interruptedOnce("the interrupted message")...)
-	if got, rests := c.threadRests(session), "idle stop=end_turn run=false attempts=0 recovery=false"; got != rests {
-		t.Fatalf("after the repair the thread is %q; want %q", got, rests)
-	}
-	if loads := v.loadsOf(session); len(loads) != 2 || loads[1].GetSourceEventId() != sourceOfTheLoss(lost, c.mainThread(session)) {
-		t.Fatalf("the thread was read by %v; want the second Runtime to read it once, as the recovery named after the lost binding %+v", loads, lost)
-	}
+	c.restsWithNothingOwedToARuntime(v, session, "idle stop=end_turn run=false attempts=0 recovery=false")
 	if ends := v.controller.callsOf("FinishIdle"); len(ends) != 1 || ends[0].code != codes.Canceled {
 		t.Fatalf("a Runtime asked to end the run %d times; want only the killed Runtime's unanswered call, the repair having ended the run", len(ends))
 	}
@@ -261,6 +271,7 @@ func TestARuntimeKilledAfterAnInterruptWasCommittedAndBeforeItsRunEndedHasTheRun
 	if history := []string{"user: the interrupted message", "user: the next message"}; !reflect.DeepEqual(next.history, history) {
 		t.Fatalf("the next turn asked the model %q; want %q", next.history, history)
 	}
+	v.readForTheNextMessageUnderNoRecovery(session)
 	c.awaitTranscript(v.key, session, 30*time.Second, append(interruptedOnce("the interrupted message"), answered("the next message", "the next reply")...)...)
 	if arrivals := v.provider.arrivals(); len(arrivals) != 2 {
 		t.Fatalf("the model was asked %d times; want the interrupted request and the next message's", len(arrivals))

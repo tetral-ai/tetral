@@ -99,27 +99,40 @@ func repairLostThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 	}
 	switch state {
 	case ThreadRunRequestOpen:
-		return true, repairLostOpenRequestTx(ctx, tx, scope, thread, facts, budgets, sessionIdle, now)
+		if err := repairLostOpenRequestTx(ctx, tx, scope, thread, facts, budgets, sessionIdle, now); err != nil {
+			return false, err
+		}
 	case ThreadRunErrorOwed:
 		if !facts.RunCallWithoutResult {
 			if _, err := WriteTurnClosingTx(ctx, tx, scope, "", sessionIdle, now); err != nil {
 				return false, err
 			}
 		}
-		return true, nil
 	case ThreadClosingDue:
 		if _, err := WriteTurnClosingTx(ctx, tx, scope, "", sessionIdle, now); err != nil {
 			return false, err
 		}
-		return true, nil
 	case ThreadRunInterrupted:
 		if _, err := WriteThreadIdleTx(ctx, tx, ThreadIdle{
 			Scope: scope, Thread: thread, StopReason: StopReasonEndTurn, SessionIdle: sessionIdle, Now: now,
 		}); err != nil {
 			return false, err
 		}
-		return true, nil
-	case ThreadRescheduling, ThreadRunCallsOut, ThreadContinuationDue:
+	}
+	return lostThreadStillOwesARuntimeTx(ctx, tx, scope)
+}
+
+func lostThreadStillOwesARuntimeTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (bool, error) {
+	thread, err := LockThreadRowTx(ctx, tx, scope)
+	if err != nil {
+		return false, err
+	}
+	facts, err := ThreadFactsTx(ctx, tx, scope, thread)
+	if err != nil {
+		return false, err
+	}
+	switch facts.State() {
+	case ThreadRunRequestOpen, ThreadRescheduling, ThreadRunErrorOwed, ThreadRunCallsOut, ThreadContinuationDue, ThreadClosingDue, ThreadRunInterrupted:
 		return true, nil
 	case ThreadIdleDone:
 		return facts.OpenRequest, nil
