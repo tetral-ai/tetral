@@ -186,7 +186,18 @@ machine declares the three tools it runs and both controls;
 `machine.nextTool(limit)` gives the next tool instruction it was sent, with
 its payload, `machine.ends(instruction, exitCode, stdout, stderr)` reports a
 command that ended as the real CLI does, and `machine.wasSentNoOtherTool()`
-fails when a further instruction arrived. `c.createAgentWithTools(key, name,
+fails when a further instruction arrived. A command that outlives its call
+is played step by step against its behaviour case: `machine.plays(caseName,
+instruction)` starts the case with the `tool.execute` the machine was sent,
+`command.keepsRunning(stdout)` sends its running report,
+`command.answers(control, status, stdout, more, fault)` takes a `tool.stdin`
+and sends its reply, and `command.ends(seq, exitCode, stdout)` sends its
+terminal report and ends the case. `machine.nextTools(count, limit)` gives the
+instructions of calls that run side by side, and `theOne` picks one of them
+by what it is. `c.awaitNoThreadInMemory()` waits until the Runtime's
+`runtime_active_threads` is zero and `c.contextLoads()` counts the loads that
+Agent Controller served, so a test proves that a turn began with a thread
+loaded again. `c.createAgentWithTools(key, name,
 policy)` makes an agent with the built-in tools under one permission policy,
 and `c.createSessionOn(key, agent, computers…)` a Session on those computers.
 `c.toolUses(key, session)` lists the Session's tool calls in order,

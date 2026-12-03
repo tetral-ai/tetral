@@ -200,10 +200,9 @@ The control side of every path is written. A path is **proven** when one test
 on the whole-system fixture ([integration](../../integration/README.md))
 drives it through the four real processes and reads the rows. The Runtime
 today runs a turn with its tool calls, accepts an input, an interrupt, a
-recovery, a configuration and a tool confirmation's answer and releases a
-Session; it answers `unimplemented` to one command, mail between agents, so
-that path cannot be proven yet, and the path of a task notification, which
-it serves, has no whole-system test yet.
+recovery, a configuration, a tool confirmation's answer and a task
+notification and releases a Session; it answers `unimplemented` to one
+command, mail between agents, so that path cannot be proven yet.
 
 `delivery/paths-not-yet-proven.json` is the table of those paths, and
 `integration/static/delivery_paths_not_yet_proven_test.go` compares it with
@@ -224,7 +223,7 @@ leaves the table, which is done together with the test that proves the path.
 | an interrupt of a running thread | `Interrupt` | proven | `TestAnInterruptInTheMiddleOfAReplyKeepsItsFinishedPartEndsTheRequestOnceAndTheNextMessageGoesOn`: two interrupts at once end the open request once and cancel the message that waited. `TestAnInterruptBeforeARunCommittedItsMessageCommitsThatMessageOnceAndCancelsTheMessageThatWaited`: the interrupt's commit, asked again after its answer was lost, answers the same receipt. `TestAnInputDeliveredLateToARuntimeThatAcceptedAnInterruptIsRefusedWhenItCameBeforeTheInterruptAndTakenWhenItCameAfter`. `TestARuntimeKilledWithAnInterruptNotYetCommittedLeavesTheRequestToTheInterruptDeliveredAgain`: the interrupt handed back from a killed Runtime is delivered to the next one, which ends the request with it |
 | the recovery of a thread | `RecoverThread` | proven | `TestAThreadWhoseRuntimeIsKilledWithAModelRequestOpenIsAskedAgainOnceUnderTheIdentityOfTheLoss`: the recovery reaches the next Runtime under its own identity and the lost binding's, the request is asked again once, and the same recovery delivered again is a duplicate. `TestAThreadWhoseRuntimeIsKilledDuringItsLastRetryEndsItsTurnWithAnErrorAndIsNotAskedAgain`, `TestARuntimeKilledAfterAnInterruptWasCommittedAndBeforeItsRunEndedHasTheRunEndedByTheRepair`, `TestARuntimeKilledAfterAReplyWasStoredGetsOnlyTheRunsEndAndARunWithNoRequestOfItsOwnIsAsked`, and under a handoff `TestARuntimeToldToStopHandsAThreadThatWaitsToAskAgainToTheNextRuntimeUnderItsHandoff`. A later recovery that replaces an earlier one has no whole-system test |
 | mail between agents | `AcceptAgentMail` | in the table | a sub-agent's mail reaches its target thread once; at the limit the sender gets its own outcome |
-| a task notification | `AcceptTaskNotification` | in the table | a finished task's notice reaches the thread that started it once; one for a closing thread is parked |
+| a task notification | `AcceptTaskNotification` | proven for a thread that is not closing | `TestTheEndOfACommandThatKeptRunningStartsATurnThatReadsItOnce`: the end of a command whose thread has left memory loads the thread and starts a turn whose first model request holds the end's entry, a second report of the end adds no notification, the command's number is then unknown to `write_stdin`, and the end of the machine's connection tells the thread of the command still running there that its outcome is unknown. `TestACommandThatEndsBeforeItsCallHasAResultIsToldByThatResultAndByNoNotification`: a command that ends before its call has a result is told by that result, and its notification is cancelled undelivered. A notification for a closing thread is parked; no thread closes before sub-agents exist, so no whole-system test parks one |
 | a tool confirmation | `ResolveToolConfirmation` | proven | `TestCallsThatWaitForTheDevelopersAnswerRunOnceWhenAllowedAndGetTheDevelopersWordsWhenDenied`: of three calls that wait, the allowed one reaches the computer once under the sandbox its escalation asked for and gets its result, each denied one gets the developer's words or the fixed text and reaches no computer, the Session waits for exactly the calls not yet answered, and the next model request holds the three results and the three answers |
 | the calls of `runtimeapi` nobody calls yet (sub-agents, child control, approval review, the results of MCP tools) | | moved unchanged | with the units that make the Runtime call them |
 
