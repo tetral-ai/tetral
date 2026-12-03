@@ -90,6 +90,7 @@ func (s storedAs) tableRows(rows [][tableRowBytes]byte) []byte {
 	}
 	pixel := max(settings["Colors"], 1)
 	var data []byte
+	var above [tableRowBytes]byte
 	for index, row := range rows {
 		kind := -1
 		switch settings["Predictor"] {
@@ -102,16 +103,12 @@ func (s storedAs) tableRows(rows [][tableRowBytes]byte) []byte {
 			data = append(data, byte(kind))
 		}
 		for column, value := range row {
-			var left, up, corner byte
+			var left, corner byte
 			if column >= pixel {
 				left = row[column-pixel]
+				corner = above[column-pixel]
 			}
-			if index > 0 {
-				up = rows[index-1][column]
-				if column >= pixel {
-					corner = rows[index-1][column-pixel]
-				}
-			}
+			up := above[column]
 			switch {
 			case settings["Predictor"] == tiffPredictor, kind == 1:
 				value -= left
@@ -124,6 +121,7 @@ func (s storedAs) tableRows(rows [][tableRowBytes]byte) []byte {
 			}
 			data = append(data, value)
 		}
+		above = row
 	}
 	return data
 }
