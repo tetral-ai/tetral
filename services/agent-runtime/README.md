@@ -70,8 +70,8 @@ order of deliveries is Agent Controller's (`delivery`).
 
 A thread task runs one turn at a time (`crates/core/README.md`, Thread
 level): it starts the run, stores the prompt once, tells the model what
-changed since the prompt was stored, commits its delivered inputs, asks the
-model through the Gateway and stores the reply as it arrives, ends the request
+changed since the prompt was stored, commits the inputs that started the run,
+asks the model through the Gateway and stores the reply as it arrives, ends the request
 and goes idle. Each of those steps is a durable write that
 Agent Controller answers before the task changes what it holds, and each
 write's identity is derived from stored facts, so the same turn run again
@@ -533,7 +533,9 @@ freshness. Session capacity defaults to 256.
 Runtime sweeps its threads from memory and checks its bindings with Agent
 Controller, and `TETRAL_RUNTIME_THREAD_IDLE_MS`
 (default 1,800,000) how long a thread with nothing pending stays after its
-last activity; a swept thread is loaded again by its next input.
+last activity; a swept thread is loaded again by its next input. A row that a
+load brought and no delivery has yet handed to the thread is not pending in
+it.
 
 The exhaustive method policy in `agent-controller-method-policy.json` owns actual unary
 deadlines: reads 30 seconds, durable waits 35 seconds, ordinary writes and

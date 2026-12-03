@@ -29,6 +29,7 @@ pub struct StoredThread {
     claimed: Vec<String>,
     settled: BTreeSet<String>,
     active_interrupt: Option<String>,
+    owes_a_turn_error: bool,
     receipts: BTreeMap<String, agent_controller::CommitInputsInterruptApplication>,
 }
 
@@ -277,6 +278,7 @@ impl StoredThread {
             }
             "WriteRequestEnd" => {
                 let asked = held.request::<agent_controller::WriteRequestEndRequest>();
+                self.owes_a_turn_error = asked.turn_error.is_some();
                 let disposition = match asked.reschedule {
                     Some(reschedule) => write_request_end_committed::Disposition::Rescheduled(
                         agent_controller::RequestEndRescheduled {
@@ -332,6 +334,15 @@ impl StoredThread {
                 })
             }
             "FinishIdle" => {
+                if std::mem::take(&mut self.owes_a_turn_error) {
+                    let left: Vec<String> = std::mem::take(&mut self.claimed)
+                        .into_iter()
+                        .filter(|input| !self.settled.contains(input))
+                        .collect();
+                    for input in left {
+                        self.input_entry(&input);
+                    }
+                }
                 let idle_event_id = self.event();
                 held.answer(&agent_controller::FinishIdleResponse {
                     outcome: Some(finish_idle_response::Outcome::Committed(

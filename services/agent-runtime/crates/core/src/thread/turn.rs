@@ -186,7 +186,7 @@ where
                     }
                 }
                 None => {
-                    let readiness = prepare(desk, thread, commands).await?;
+                    let readiness = prepare(desk, thread, commands, &run).await?;
                     request(desk, thread, commands, &run, readiness).await?
                 }
             },
@@ -303,12 +303,13 @@ async fn commit_inputs<B, M>(
     desk: &Desk<B, M>,
     thread: &mut Resident,
     commands: &mut Commands,
+    run: &RunId,
 ) -> Result<(), Halt>
 where
     B: ContextPort + TurnPort,
     M: ModelPort,
 {
-    while let Some(input) = thread.stored.inputs.delivered().into_iter().next() {
+    while let Some(input) = thread.stored.inputs.claimed_by(run).into_iter().next() {
         let committed = through(
             thread,
             commands,
@@ -335,13 +336,14 @@ async fn prepare<B, M>(
     desk: &Desk<B, M>,
     thread: &mut Resident,
     commands: &mut Commands,
+    run: &RunId,
 ) -> Result<Readiness, Halt>
 where
     B: ContextPort + TurnPort,
     M: ModelPort,
 {
     if thread.stored.facts.role == ThreadRole::Reviewer {
-        commit_inputs(desk, thread, commands).await?;
+        commit_inputs(desk, thread, commands, run).await?;
         return Ok(Readiness::Ready);
     }
     if let Readiness::Unready(failure) = store_prompt(desk, thread, commands).await? {
@@ -378,7 +380,7 @@ where
             };
             tell(desk, thread, commands, telling).await?;
         }
-        commit_inputs(desk, thread, commands).await?;
+        commit_inputs(desk, thread, commands, run).await?;
         if owed(thread).is_none() {
             return Ok(Readiness::Ready);
         }
@@ -939,6 +941,9 @@ where
     )
     .await;
     applied(idle, Refusal::OfATurnWrite)?;
+    if !thread.stored.inputs.claimed_by(run).is_empty() {
+        return Err(Halt::Leaves(ThreadExit::Reload));
+    }
     let facts = &mut thread.stored.facts;
     facts.run = None;
     facts.owed_error = None;

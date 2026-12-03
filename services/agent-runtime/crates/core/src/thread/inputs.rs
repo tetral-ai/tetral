@@ -189,6 +189,14 @@ impl ThreadInputs {
             .collect()
     }
 
+    pub fn claimed_by(&self, run: &RunId) -> Vec<RuntimeInputId> {
+        self.accepted
+            .iter()
+            .filter(|held| held.run.as_ref() == Some(run))
+            .map(|held| held.id.clone())
+            .collect()
+    }
+
     pub fn has_a_delivered_input(&self) -> bool {
         self.accepted
             .iter()

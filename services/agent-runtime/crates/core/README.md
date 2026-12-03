@@ -35,7 +35,10 @@ interrupt or a recovery has reached it (`FirstTurn::AfterItsDelivery`), so an
 interrupt that loads a thread closes the stored run and its open request
 itself, and the thread does not first end that request as lost and count a
 retry. A thread that its Session loads again by itself, after a write whose
-outcome stayed unknown, takes its turn at once (`FirstTurn::Unheld`).
+outcome stayed unknown, takes its turn at once (`FirstTurn::Unheld`). A
+thread that waits for its delivery and holds only rows no delivery has handed
+to it leaves memory at its idle time like any thread with nothing pending;
+the delivery, when it comes, loads it again.
 
 A write of `TurnPort` runs as an attempt of a durable write on the Spawner it
 takes as its owner, so that a stop does not cut the attempt. It answers
@@ -130,9 +133,14 @@ at load (computers removed, computers added, drives, under
 `notice:<generation>:drives`. A committed append places its entry, advances
 the version and replaces the announced state; `duplicate` or `conflict` means
 the store is ahead of the thread, which leaves memory and is loaded again.
-Then the turn commits each delivered input in order and places the entries
-that the commit answers, so a notice stands ahead of the input that started
-the run. Drive settings that cannot be read, or an answer that lacks an asked
+Then the turn commits, in order, the inputs its run took at its start and
+places the entries that the commit answers, so a notice stands ahead of the
+input that started the run. An input delivered after the run's start is not
+the run's: it stays queued and starts the next run. A run that closes while
+an input it took is still uncommitted in memory, as a turn that failed before
+its commit does, has had that input committed by Agent Controller's closing
+write; the thread leaves memory and is loaded again, so the next run is
+named after its own first input and reads the history that is stored. Drive settings that cannot be read, or an answer that lacks an asked
 drive, fail the model request as `runtime_persistence_error` without a call to
 the Gateway; the request is retried within the provider retry budget. The
 turn then starts a model request and reads its stream. A
