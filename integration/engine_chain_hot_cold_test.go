@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/tetral-ai/tetral/integration/enginetest"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
 )
@@ -233,5 +235,210 @@ func TestTheSameTurnAskedFromOneStoredCheckpointByTheRuntimeThatHeldItsSessionAn
 	}
 	if arrivals := v.provider.arrivals(); len(arrivals) != 3 {
 		t.Fatalf("the model was asked %d times; want the first turn and the compared turn once from each Runtime", len(arrivals))
+	}
+}
+
+type comparedPoint struct {
+	v          *conversation
+	laptop     *connectedMachine
+	session    string
+	checkpoint heldCheckpoint
+	rows       string
+	loads      int
+	requests   int
+}
+
+func (v *conversation) holdsThePoint(laptop *connectedMachine, session string) *comparedPoint {
+	v.c.t.Helper()
+	return &comparedPoint{v: v, laptop: laptop, session: session, rows: v.c.rowsOf(session), checkpoint: v.c.holdCheckpoint(),
+		loads: len(v.loadsOf(session)), requests: len(v.gateway.callsOf("StreamProviderRequest"))}
+}
+
+func (p *comparedPoint) wasContinuedInMemory() {
+	p.v.c.t.Helper()
+	if loads := len(p.v.loadsOf(p.session)); loads != p.loads {
+		p.v.c.t.Fatalf("the Runtime that held the thread read it %d times after the point; want none", loads-p.loads)
+	}
+}
+
+func (p *comparedPoint) isReturnedToAndMetByANewRuntime() {
+	c := p.v.c
+	c.t.Helper()
+	p.v.killRuntime()
+	c.stop()
+	c.returnTo(p.checkpoint)
+	if again := c.rowsOf(p.session); again != p.rows {
+		c.t.Fatalf("returned to the point, the Session's stored rows are\n%s\nwant those the point held\n%s", again, p.rows)
+	}
+	c.start()
+	p.laptop.resumesItsStream()
+	p.v.startRuntime()
+}
+
+func (p *comparedPoint) isSentAgain(open toolInstruction) {
+	p.v.c.t.Helper()
+	if again := p.laptop.nextTool(30 * time.Second); again.kind != open.kind || again.message != open.message {
+		p.v.c.t.Fatalf("on its stream opened again the machine was sent %s %s; want the instruction that was open at the point again, %s %s", again.kind, again.message, open.kind, open.message)
+	}
+}
+
+func (p *comparedPoint) wasAskedTheSame(hot, cold providerArrival) {
+	t := p.v.c.t
+	t.Helper()
+	if hot.Expectation != "held in memory" || cold.Expectation != "loaded" || hot.Sequence == cold.Sequence || hot.Body == "" {
+		t.Fatalf("the compared requests are %d for %q and %d for %q; want one request of each Runtime", hot.Sequence, hot.Expectation, cold.Sequence, cold.Expectation)
+	}
+	if loads := len(p.v.loadsOf(p.session)); loads <= p.loads {
+		t.Fatalf("the thread was read %d times, as often as before the point; want the new Runtime to have read it", loads)
+	}
+	if hot.Body != cold.Body || hot.Method != cold.Method || hot.URL != cold.URL {
+		t.Fatalf("the provider received from the Runtime that loaded the Session\n%s %s\n%.3000s\nwant what the Runtime that held it sent, byte for byte\n%s %s\n%.3000s", cold.Method, cold.URL, cold.Body, hot.Method, hot.URL, hot.Body)
+	}
+	handed := p.v.gateway.callsOf("StreamProviderRequest")
+	if len(handed) != p.requests+2 {
+		t.Fatalf("the Runtimes made %d model requests after the point; want one each", len(handed)-p.requests)
+	}
+	if held, loaded := p.v.handedOver(p.requests), p.v.handedOver(p.requests+1); !proto.Equal(held, loaded) {
+		t.Fatalf("the Runtime that loaded the Session handed Gateway\n%v\nwant what the Runtime that held it handed\n%v", loaded, held)
+	}
+}
+
+func TestACallAllowedAfterItWaitedIsFollowedByTheSameModelRequestFromTheRuntimeThatHeldItsThreadAndFromOneThatLoadsIt(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithToolset(v.key, "asks before an edit", toolset("always_allow", map[string]map[string]any{
+		"edit": {"permission_policy": map[string]any{"type": "always_ask"}},
+	}))
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	edit := map[string]any{"path": "a.txt", "old_string": "x", "new_string": "y", "computer_id": computers[0]}
+	v.provider.expect(providerExpectation{ID: "calls", Contains: "fix it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("edit", edit)}}})
+	c.sendMessage(v.key, session, "fix it")
+	waiting := []string{"session.thread_created", "user.message fix it", "session.status_running", "span.model_request_start",
+		"agent.tool_use edit ask", "span.model_request_end is_error=false", "session.status_idle requires_action"}
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, waiting...)
+	c.eventually("the thread rests and waits for the answer", 30*time.Second, func() (bool, string) {
+		rests := c.threadRests(session)
+		return strings.HasPrefix(rests, "idle stop=requires_action run=false"), rests
+	})
+	uses := c.toolUses(v.key, session)
+	point := v.holdsThePoint(laptop, session)
+
+	allowed := func(expectation string) providerArrival {
+		t.Helper()
+		v.provider.expect(providerExpectation{ID: expectation, Contains: "Edited a.txt", Answer: textReply("Fixed.")})
+		c.allow(v.key, session, uses[0])
+		sent := laptop.nextTool(30 * time.Second)
+		laptop.isSent(sent, uses[0], theEditSent)
+		laptop.edits(sent)
+		arrival := v.provider.reached(expectation, "finished", 60*time.Second)
+		c.awaitTimelessTranscript(v.key, session, 30*time.Second, append(slices.Clone(waiting), "user.tool_confirmation allow", "session.status_running",
+			"agent.tool_result ok "+edited, "span.model_request_start", "agent.message Fixed.", "span.model_request_end is_error=false", "session.status_idle end_turn")...)
+		return arrival
+	}
+	hot := allowed("held in memory")
+	point.wasContinuedInMemory()
+	point.isReturnedToAndMetByANewRuntime()
+	cold := allowed("loaded")
+	point.wasAskedTheSame(hot, cold)
+	if got, want := timeless(hot.asked(t).history), []string{"user: fix it", "assistant: calls edit " + quoted(edit), "user: result of edit " + quoted(edited), "user: Approval allowed"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the allowed edit the model was asked with the history %q; want %q", got, want)
+	}
+}
+
+func TestAMessageWhileACommandRunsInTheBackgroundIsFollowedByTheSameModelRequestFromTheRuntimeThatHeldItsThreadAndFromOneThatLoadsIt(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "runs what it is asked", "always_allow")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	serve := map[string]any{"cmd": "serve", "computer_id": computers[0]}
+	v.provider.expect(providerExpectation{ID: "serves", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", serve)}}})
+	v.provider.expect(providerExpectation{ID: "started", Contains: "session ID 1000", Answer: textReply("Started.")})
+	c.sendMessage(v.key, session, "start it")
+	started := laptop.nextTool(30 * time.Second)
+	server := laptop.plays(enginetest.CaseRanThenEnded, started)
+	server.keepsRunning("up\n")
+	v.provider.reached("started", "finished", 30*time.Second)
+	c.eventually("the thread rests with its command running", 30*time.Second, func() (bool, string) {
+		rests := c.threadRests(session)
+		return strings.HasPrefix(rests, "idle stop=end_turn run=false"), rests
+	})
+	point := v.holdsThePoint(laptop, session)
+
+	asked := func(expectation string) providerArrival {
+		t.Helper()
+		v.provider.answers(expectation, "the compared message", "It still runs.")
+		c.sendMessage(v.key, session, "the compared message")
+		return v.provider.reached(expectation, "finished", 60*time.Second)
+	}
+	hot := asked("held in memory")
+	point.wasContinuedInMemory()
+	point.isReturnedToAndMetByANewRuntime()
+	point.isSentAgain(started)
+	cold := asked("loaded")
+	point.wasAskedTheSame(hot, cold)
+	if got, want := timeless(hot.asked(t).history), []string{"user: start it", "assistant: calls exec_command " + quoted(serve),
+		"user: result of exec_command " + quoted(servesUp), "assistant: Started.", "user: the compared message"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("while the command ran the model was asked with the history %q; want %q", got, want)
+	}
+	v.provider.expect(providerExpectation{ID: "ended", Contains: "has ended", Answer: textReply("Noted.")})
+	server.ends(2, 0, "bye\n")
+	v.provider.reached("ended", "finished", 30*time.Second)
+	laptop.wasSentNoOtherTool()
+}
+
+func TestTheLastEditsOfAReplyAreFollowedByTheSameModelRequestFromTheRuntimeThatHeldItsThreadAndFromOneThatLoadsItWithTheFirstResultStored(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "runs what it is asked", "always_allow")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	edit := func(path string) map[string]any {
+		return map[string]any{"path": path, "old_string": "x", "new_string": "y", "computer_id": computers[0]}
+	}
+	command := map[string]any{"cmd": "make", "computer_id": computers[0]}
+	v.provider.expect(providerExpectation{ID: "calls", Contains: "fix all", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
+		callOf("exec_command", command), callOf("edit", edit("b.txt")), callOf("edit", edit("c.txt")),
+	}}})
+	c.sendMessage(v.key, session, "fix all")
+	laptop.ends(laptop.nextTool(30*time.Second), 0, "built\n", "")
+	second := laptop.nextTool(30 * time.Second)
+	uses := c.toolUses(v.key, session)
+	if len(uses) != 3 || len(c.results(v.key, session)) != 1 {
+		t.Fatalf("with the second call at the machine the Session shows the calls %v and the results %v; want three calls and the command's result alone", uses, c.results(v.key, session))
+	}
+	laptop.isSent(second, uses[1], map[string]any{"path": "b.txt", "old_string": "x", "new_string": "y"})
+	laptop.wasSentNoOtherTool()
+	point := v.holdsThePoint(laptop, session)
+
+	finished := func(expectation string) providerArrival {
+		t.Helper()
+		v.provider.expect(providerExpectation{ID: expectation, Contains: "Edited c.txt", Answer: textReply("Fixed.")})
+		laptop.edits(second)
+		third := laptop.nextTool(30 * time.Second)
+		laptop.isSent(third, uses[2], map[string]any{"path": "c.txt", "old_string": "x", "new_string": "y"})
+		laptop.edits(third)
+		arrival := v.provider.reached(expectation, "finished", 90*time.Second)
+		c.awaitIdle(v.key, session, 1)
+		laptop.wasSentNoOtherTool()
+		return arrival
+	}
+	hot := finished("held in memory")
+	point.wasContinuedInMemory()
+	point.isReturnedToAndMetByANewRuntime()
+	point.isSentAgain(second)
+	cold := finished("loaded")
+	point.wasAskedTheSame(hot, cold)
+	if got, want := timeless(hot.asked(t).history), []string{
+		"user: fix all",
+		"assistant: calls exec_command " + quoted(command),
+		"assistant: calls edit " + quoted(edit("b.txt")),
+		"assistant: calls edit " + quoted(edit("c.txt")),
+		"user: result of exec_command " + quoted(built),
+		"user: result of edit " + quoted(strings.Replace(edited, "a.txt", "b.txt", 1)),
+		"user: result of edit " + quoted(strings.Replace(edited, "a.txt", "c.txt", 1)),
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the last edits the model was asked with the history %q; want %q", got, want)
 	}
 }
