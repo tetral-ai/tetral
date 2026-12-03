@@ -22,6 +22,8 @@ const (
 	CaseEdited         = "the_cli_reports_an_edit_it_made"
 	CaseViewed         = "the_cli_reports_an_image_it_viewed"
 	CaseTookInput      = "the_cli_answers_input_to_a_running_command_then_reports_its_end"
+	CaseOutputRead     = "the_cli_answers_a_read_of_a_running_commands_output_then_reports_its_end"
+	CaseTookInPart     = "the_cli_answers_a_write_its_command_took_in_part_then_reports_its_end"
 	CaseCancelled      = "the_cli_answers_a_cancel_of_a_running_command_then_reports_its_end"
 	CaseRejected       = "the_cli_rejects_a_command_of_a_binding_it_has_not_prepared"
 	CaseDeliveredAgain = "the_cli_starts_nothing_for_a_command_delivered_again"

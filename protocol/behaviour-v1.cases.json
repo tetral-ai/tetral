@@ -1184,6 +1184,44 @@
       ]
     },
     {
+      "name": "the_cli_answers_a_read_of_a_running_commands_output_then_reports_its_end",
+      "direction": "cli",
+      "section": "Controls",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": false, "tools": true}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": []}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "running", "report_seq": 1, "result": {"schema_version": 1, "tool": "exec_command", "status": "running"}}}}},
+        {"expect": {"event": {"type": "tool.stdin", "message_id": {"$capture": "control"}, "connection_id": "${connection}", "payload": {"session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": {"$capture": "control_use"}, "task_id": "${task}", "chars": "", "write_seq": {"$absent": true}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${control}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${control_use}", "task_id": "${task}", "kind": "control", "phase": {"$absent": true}, "report_seq": {"$absent": true}, "result": {"schema_version": 1, "tool": "stdin", "status": "running", "result": {"task_id": "${task}", "written_bytes": {"$absent": true}}}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "terminal", "report_seq": 2, "result": {"schema_version": 1, "tool": "exec_command"}}}}}
+      ]
+    },
+    {
+      "name": "the_cli_answers_a_write_its_command_took_in_part_then_reports_its_end",
+      "direction": "cli",
+      "section": "Controls",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": false, "tools": true}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": []}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "running", "report_seq": 1, "result": {"schema_version": 1, "tool": "exec_command", "status": "running"}}}}},
+        {"expect": {"event": {"type": "tool.stdin", "message_id": {"$capture": "control_1"}, "connection_id": "${connection}", "payload": {"session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": {"$capture": "control_use_1"}, "task_id": "${task}", "chars": {"$capture": "chars_1"}, "write_seq": {"$capture": "write_seq_1"}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${control_1}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${control_use_1}", "task_id": "${task}", "kind": "control", "phase": {"$absent": true}, "report_seq": {"$absent": true}, "result": {"schema_version": 1, "tool": "stdin", "status": "running", "result": {"task_id": "${task}", "written_bytes": {"$capture": "written_bytes_1"}}}, "error": {"$absent": true}}}}},
+        {"expect": {"event": {"type": "tool.stdin", "message_id": {"$capture": "control_2"}, "connection_id": "${connection}", "payload": {"session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": {"$capture": "control_use_2"}, "task_id": "${task}", "chars": {"$capture": "chars_2"}, "write_seq": {"$capture": "write_seq_2"}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${control_2}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${control_use_2}", "task_id": "${task}", "kind": "control", "phase": {"$absent": true}, "report_seq": {"$absent": true}, "result": {"schema_version": 1, "tool": "stdin", "status": "running", "result": {"task_id": "${task}", "written_bytes": {"$capture": "written_bytes_2"}}}, "error": {"$absent": true}}}}},
+        {"expect": {"event": {"type": "tool.stdin", "message_id": {"$capture": "control_3"}, "connection_id": "${connection}", "payload": {"session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": {"$capture": "control_use_3"}, "task_id": "${task}", "chars": {"$capture": "chars_3"}, "write_seq": {"$capture": "write_seq_3"}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${control_3}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${control_use_3}", "task_id": "${task}", "kind": "control", "phase": {"$absent": true}, "report_seq": {"$absent": true}, "result": {"schema_version": 1, "tool": "stdin", "status": "error", "result": {"task_id": "${task}", "written_bytes": {"$capture": "written_bytes_3"}}}, "error": {"code": "stdin_closed"}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "terminal", "report_seq": 2, "result": {"schema_version": 1, "tool": "exec_command"}}}}}
+      ]
+    },
+    {
       "name": "the_cli_answers_a_cancel_of_a_running_command_then_reports_its_end",
       "direction": "cli",
       "section": "Controls",
