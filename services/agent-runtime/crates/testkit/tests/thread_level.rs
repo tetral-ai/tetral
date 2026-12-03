@@ -3467,6 +3467,69 @@ fn a_non_starting_input_that_its_session_has_not_taken_by_its_deadline_is_refuse
 }
 
 #[test]
+fn a_drive_sync_report_and_a_machine_message_accepted_while_a_thread_is_read_are_held_by_that_thread_from_its_start()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut harness = start(&recorded);
+        let report = r#"{"task_id":null,"computer_id":"comp_laptop","drive_sync":{"committed":1,"deleted":0,"rejected":[],"not_synced":[]}}"#;
+        let _ = idle_thread_in_memory(&mut harness, "sesn_n", "sthr_n_main", "main").await;
+        let delivery = harness.accept_input(input_request(
+            "sesn_n",
+            "sthr_n_child",
+            "rin_done",
+            &messages_command(&["done"]),
+        ));
+        let read = harness.agent_controller.next().await;
+        let method = read.method;
+        let reported = harness
+            .accept_non_starting(non_starting_request(
+                "sesn_n",
+                "sthr_n_child",
+                "drive_sync:dsr_1",
+                "drive_sync",
+                report,
+            ))
+            .answer()
+            .await;
+        let told = harness
+            .accept_non_starting(non_starting_request(
+                "sesn_n",
+                "sthr_n_main",
+                "msg_1",
+                "machine_message",
+                &machine_message("added", "comp_new"),
+            ))
+            .answer()
+            .await;
+        read.answer(&committed_load("sthr_n_child", "subagent", "rin_done"));
+        let delivered = delivery.answer().await;
+        assert_eq!(
+            (
+                method,
+                reported,
+                told,
+                delivered,
+                notices(&harness, "sesn_n", "sthr_n_child").await,
+                notices(&harness, "sesn_n", "sthr_n_main").await,
+                pending_calls(&mut harness).len(),
+            ),
+            (
+                "LoadContext",
+                non_starting_accepted(),
+                non_starting_accepted(),
+                duplicate(),
+                vec!["drive_sync:dsr_1".to_owned(), "msg_1".to_owned()],
+                vec!["msg_1".to_owned()],
+                0,
+            )
+        );
+        harness.root.close().await;
+    });
+}
+
+#[test]
 fn a_drive_sync_report_a_load_took_is_accepted_at_its_first_hot_delivery_and_duplicate_after_and_another_payload_conflicts()
  {
     let recorded = recorded_telemetry();

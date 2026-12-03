@@ -61,23 +61,42 @@ func TestAStoredReplyWhoseAnswerIsLostIsWrittenAgainUnderItsOwnIdentityAndStored
 	}
 }
 
-func TestADriveSyncReportWhoseStoredAnswerIsLostIsReadFromWhatIsStoredAndToldToTheModelOnce(t *testing.T) {
-	v := newRelayedConversation(t)
-	c := v.c
-	laptop := c.connectMachine(v.key, "laptop")
-	created := c.call(http.MethodPost, "/v1/sessions", apiKey(v.key), map[string]any{
+func (v *conversation) sessionOnAConnectedComputer() (laptop *connectedMachine, session, computer string) {
+	v.c.t.Helper()
+	laptop = v.c.connectMachine(v.key, "laptop")
+	created := v.c.call(http.MethodPost, "/v1/sessions", apiKey(v.key), map[string]any{
 		"agent": v.agent, "vault_ids": []any{},
 		"computers": []any{map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/Users/me/project"}},
 	})
 	if created.status != http.StatusOK {
-		t.Fatalf("create the Session: %d %s", created.status, created.body)
+		v.c.t.Fatalf("create the Session: %d %s", created.status, created.body)
 	}
-	session, _ := created.json(t)["id"].(string)
-	computers, _ := created.json(t)["computers"].([]any)
+	session, _ = created.json(v.c.t)["id"].(string)
+	computers, _ := created.json(v.c.t)["computers"].([]any)
 	if len(computers) != 1 {
-		t.Fatalf("the created Session holds computers %v; want one", computers)
+		v.c.t.Fatalf("the created Session holds computers %v; want one", computers)
 	}
-	onTheLaptop, _ := computers[0].(map[string]any)["id"].(string)
+	computer, _ = computers[0].(map[string]any)["id"].(string)
+	return laptop, session, computer
+}
+
+func (c *engineChain) awaitReportHeldByTheRuntime(session string, reports int) {
+	c.t.Helper()
+	c.eventually(fmt.Sprintf("%d drive sync reports of %s held by the Runtime", reports, session), 30*time.Second, func() (bool, string) {
+		held := 0
+		for _, row := range c.inbox(session) {
+			if row.kind == "drive_sync" && row.status == "accepted" {
+				held++
+			}
+		}
+		return held == reports, c.rowsOf(session)
+	})
+}
+
+func TestADriveSyncReportWhoseStoredAnswerIsLostIsReadFromWhatIsStoredAndToldToTheModelOnce(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop, session, onTheLaptop := v.sessionOnAConnectedComputer()
 	turn := func(id, message, reply string) askedModel {
 		t.Helper()
 		v.provider.answers(id, message, reply)
@@ -89,10 +108,7 @@ func TestADriveSyncReportWhoseStoredAnswerIsLostIsReadFromWhatIsStoredAndToldToT
 	c.awaitTranscript(v.key, session, 30*time.Second, events...)
 
 	laptop.reportDriveSync(session, "sync_1", protocol.DriveSyncOutcome{Committed: 2, Deleted: 1, Rejected: []protocol.DriveRejection{}, NotSynced: []protocol.DriveNotSynced{}})
-	c.eventually("the drive sync report held by the Runtime", 30*time.Second, func() (bool, string) {
-		inbox := c.inbox(session)
-		return len(inbox) == 2 && inbox[1].kind == "drive_sync" && inbox[1].status == "accepted", c.rowsOf(session)
-	})
+	c.awaitReportHeldByTheRuntime(session, 1)
 	stored := v.controller.hold("AppendRuntimeNotification", beforeItsAnswer, of(session))
 	v.provider.answers("second", "the second message", "the second reply")
 	c.sendMessage(v.key, session, "the second message")
@@ -137,6 +153,62 @@ func TestADriveSyncReportWhoseStoredAnswerIsLostIsReadFromWhatIsStoredAndToldToT
 	third := turn("third", "the third message", "the third reply")
 	if history = append(history, "assistant: the second reply", "user: the third message"); !reflect.DeepEqual(third.history, history) {
 		t.Fatalf("the next turn asked the model %q; want %q", third.history, history)
+	}
+	c.awaitTranscript(v.key, session, 30*time.Second, append(events, answered("the third message", "the third reply")...)...)
+	if arrivals, reads := len(v.provider.arrivals()), len(v.loadsOf(session)); arrivals != 3 || reads != 2 {
+		t.Fatalf("the model was asked %d times and the thread read %d times; want 3 and 2", arrivals, reads)
+	}
+	for _, row := range c.inbox(session) {
+		if row.status != "committed" {
+			t.Fatalf("after every turn the stored inputs are %+v; want each committed", c.inbox(session))
+		}
+	}
+}
+
+func TestADriveSyncReportAcceptedWhileItsThreadIsReadAgainIsToldToTheModelOnceInTheTurnThatReadIt(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop, session, onTheLaptop := v.sessionOnAConnectedComputer()
+	v.provider.answers("first", "the first message", "the first reply")
+	c.sendMessage(v.key, session, "the first message")
+	v.provider.reached("first", "finished", 30*time.Second)
+	events := append([]string{"session.thread_created"}, answered("the first message", "the first reply")...)
+	c.awaitTranscript(v.key, session, 30*time.Second, events...)
+
+	none := protocol.DriveSyncOutcome{Rejected: []protocol.DriveRejection{}, NotSynced: []protocol.DriveNotSynced{}}
+	earlier, later := none, none
+	earlier.Committed, earlier.Deleted = 2, 1
+	later.Committed, later.Deleted = 5, 3
+	laptop.reportDriveSync(session, "sync_1", earlier)
+	c.awaitReportHeldByTheRuntime(session, 1)
+	stored := v.controller.hold("AppendRuntimeNotification", beforeItsAnswer, of(session))
+	read := v.controller.hold("LoadContext", beforeItsAnswer, of(session))
+	v.provider.answers("second", "the second message", "the second reply")
+	c.sendMessage(v.key, session, "the second message")
+	stored.await(30 * time.Second)
+	stored.lose()
+	read.await(30 * time.Second)
+	laptop.reportDriveSync(session, "sync_2", later)
+	c.awaitReportHeldByTheRuntime(session, 1)
+	if got, want := statuses(c.inbox(session)), []string{"messages committed", "drive_sync committed", "messages accepted", "drive_sync accepted"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("with the thread's read held the stored inputs are %q; want %q: the later report accepted by the Runtime after the read left the database", got, want)
+	}
+	read.release()
+
+	report := func(written, deleted int) string {
+		return fmt.Sprintf("user: Drive sync of earlier writes on computer %s: saved %d written and %d deleted files to the drives", onTheLaptop, written, deleted)
+	}
+	history := []string{"user: the first message", "assistant: the first reply", report(2, 1), report(5, 3), "user: the second message"}
+	if second := v.provider.reached("second", "finished", 30*time.Second).asked(t); !reflect.DeepEqual(second.history, history) {
+		t.Fatalf("the turn whose thread was read again asked the model %q; want %q, with the report that reached the Runtime during the read", second.history, history)
+	}
+	events = append(events, answered("the second message", "the second reply")...)
+	c.awaitTranscript(v.key, session, 30*time.Second, events...)
+	v.provider.answers("third", "the third message", "the third reply")
+	c.sendMessage(v.key, session, "the third message")
+	history = append(history, "assistant: the second reply", "user: the third message")
+	if third := v.provider.reached("third", "finished", 30*time.Second).asked(t); !reflect.DeepEqual(third.history, history) {
+		t.Fatalf("the next turn asked the model %q; want %q, each report once", third.history, history)
 	}
 	c.awaitTranscript(v.key, session, 30*time.Second, append(events, answered("the third message", "the third reply")...)...)
 	if arrivals, reads := len(v.provider.arrivals()), len(v.loadsOf(session)); arrivals != 3 || reads != 2 {

@@ -30,6 +30,13 @@ assembly of the same thread, asks for its own load. A thread is loaded as a
 `ThreadSnapshot`: its facts, its requests, its
 history as shared `ContextEntry` values, its stored prompt and its inputs.
 
+The assembly only reads. It hands the snapshot to the Session, and the
+Session starts the thread: with the configuration and the machine table it
+holds at that moment, and with every notice it accepted for that thread while
+the read was open added to the snapshot's inputs. A thread therefore takes
+its first step with all that reached its Session during its load, and an
+assembly that is no longer the one its slot waits for starts nothing.
+
 A thread that a delivery loaded takes its first turn after an input, an
 interrupt or a recovery has reached it (`FirstTurn::AfterItsDelivery`), so an
 interrupt that loads a thread closes the stored run and its open request

@@ -25,7 +25,7 @@ use crate::ports::{ContextPort, ModelPort, ProcessPort, TurnPort};
 use crate::scope::ThreadScope;
 use crate::session_config::{ConfigParseFailure, SessionConfig, parse_session_config};
 use crate::thread::inputs::{Acceptance, NoticeBody, QueuedNotice};
-use crate::thread::snapshot::ThreadRole;
+use crate::thread::snapshot::{ThreadRole, ThreadSnapshot};
 use crate::thread::task::{
     Departure, FirstTurn, NoticeReach, ThreadExit, ThreadHandle, ThreadSetup, notice_reach,
     start_thread,
@@ -230,11 +230,16 @@ enum SessionCommand {
         load: ThreadLoad,
         reply: QueueSender<ThreadSlotAnswer>,
     },
-    ThreadLoaded {
+    ThreadRead {
+        scope: ThreadScope,
+        attempt: u64,
+        stored: Box<ThreadSnapshot>,
+        first_turn: FirstTurn,
+        reply: QueueSender<Option<ThreadHandle>>,
+    },
+    ThreadLoadFailed {
         thread: SessionThreadId,
         attempt: u64,
-        outcome: Result<ThreadHandle, RuntimeFailure>,
-        published: Option<QueueSender<()>>,
     },
     ThreadEnded {
         scope: ThreadScope,
@@ -1603,7 +1608,10 @@ struct ThreadSlot {
 }
 
 enum ThreadSlotState {
-    Loading(SharedWork<Result<ThreadHandle, RuntimeFailure>>),
+    Loading {
+        load: SharedWork<Result<ThreadHandle, RuntimeFailure>>,
+        reached: Vec<QueuedNotice>,
+    },
     Resident(ThreadHandle),
 }
 
@@ -1649,23 +1657,23 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
                     let slot = self.thread_slot(load, FirstTurn::AfterItsDelivery);
                     answer(&reply, slot, &signal).await;
                 }
-                SessionCommand::ThreadLoaded {
-                    thread,
+                SessionCommand::ThreadRead {
+                    scope,
                     attempt,
-                    outcome,
-                    published,
+                    stored,
+                    first_turn,
+                    reply,
                 } => {
-                    if let Some(handle) = self.thread_loaded(thread, attempt, outcome) {
-                        let _ = handle
-                            .configure(
-                                Arc::clone(&self.held.config),
-                                Arc::clone(&self.held.machine_table),
-                                &signal,
-                            )
-                            .await;
-                    }
-                    if let Some(reply) = published {
-                        answer(&reply, (), &signal).await;
+                    let started = self.start_read_thread(scope, attempt, *stored, first_turn);
+                    answer(&reply, started, &signal).await;
+                }
+                SessionCommand::ThreadLoadFailed { thread, attempt } => {
+                    if self
+                        .threads
+                        .get(&thread)
+                        .is_some_and(|slot| slot.attempt == attempt)
+                    {
+                        self.drop_thread(&thread);
                     }
                 }
                 SessionCommand::ThreadEnded {
@@ -1705,7 +1713,7 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
         let loading: Vec<SessionThreadId> = self
             .threads
             .iter()
-            .filter(|(_, slot)| matches!(slot.state, ThreadSlotState::Loading(_)))
+            .filter(|(_, slot)| matches!(slot.state, ThreadSlotState::Loading { .. }))
             .map(|(thread, _)| thread.clone())
             .collect();
         for thread in loading {
@@ -1727,7 +1735,9 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
             Some(ThreadSlotState::Resident(handle)) => {
                 return ThreadSlotAnswer::Resident(handle.clone());
             }
-            Some(ThreadSlotState::Loading(load)) => return ThreadSlotAnswer::Loading(load.clone()),
+            Some(ThreadSlotState::Loading { load, .. }) => {
+                return ThreadSlotAnswer::Loading(load.clone());
+            }
             None => {}
         }
         if self.standing == SessionStanding::Yielding {
@@ -1749,17 +1759,13 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
         let load = SharedWork::start(
             &thread_scope,
             load_thread(
-                (self.calls.clone(), self.model.clone()),
+                self.calls.clone(),
                 ThreadStart {
                     load,
                     first,
                     first_turn,
-                    config: Arc::clone(&self.held.config),
-                    machine_table: Arc::clone(&self.held.machine_table),
-                    provider_retries: self.held.retry_budgets.provider_reschedule,
-                    stream_limit: self.settings.provider_stream_limit,
                 },
-                thread_scope.spawner(),
+                thread_scope.signal(),
                 self.commands.clone(),
                 attempt,
             ),
@@ -1776,32 +1782,61 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
             ThreadSlot {
                 attempt,
                 scope: thread_scope,
-                state: ThreadSlotState::Loading(load.clone()),
+                state: ThreadSlotState::Loading {
+                    load: load.clone(),
+                    reached: Vec::new(),
+                },
             },
         );
         load
     }
 
-    fn thread_loaded(
+    fn start_read_thread(
         &mut self,
-        thread: SessionThreadId,
+        scope: ThreadScope,
         attempt: u64,
-        outcome: Result<ThreadHandle, RuntimeFailure>,
+        mut stored: ThreadSnapshot,
+        first_turn: FirstTurn,
     ) -> Option<ThreadHandle> {
         let slot = self
             .threads
-            .get_mut(&thread)
+            .get_mut(&scope.thread)
             .filter(|slot| slot.attempt == attempt)?;
-        match outcome {
-            Ok(handle) => {
-                slot.state = ThreadSlotState::Resident(handle.clone());
-                Some(handle)
-            }
-            Err(_) => {
-                self.drop_thread(&thread);
-                None
+        let ThreadSlotState::Loading { reached, .. } = &mut slot.state else {
+            return None;
+        };
+        for notice in std::mem::take(reached) {
+            let reaches = match notice.body {
+                NoticeBody::DriveSync => NoticeReach::Reaches,
+                NoticeBody::MachineMessage(_) => notice_reach(stored.facts.role, &notice),
+            };
+            if reaches == NoticeReach::Reaches {
+                let _ = stored.inputs.accept_notice(notice);
             }
         }
+        let owner = slot.scope.spawner();
+        let (handle, run) = start_thread(ThreadSetup {
+            scope: scope.clone(),
+            stored,
+            config: Arc::clone(&self.held.config),
+            machine_table: Arc::clone(&self.held.machine_table),
+            first_turn,
+            provider_retries: self.held.retry_budgets.provider_reschedule,
+            stream_limit: self.settings.provider_stream_limit,
+            calls: self.calls.clone(),
+            model: self.model.clone(),
+            owner: owner.clone(),
+        });
+        slot.state = ThreadSlotState::Resident(handle.clone());
+        let task = owner.spawn(run);
+        drop(owner.spawn(watch_thread_end(
+            task,
+            scope,
+            attempt,
+            self.commands.clone(),
+            owner.signal(),
+        )));
+        Some(handle)
     }
 
     fn drop_thread(&mut self, thread: &SessionThreadId) {
@@ -1832,7 +1867,7 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
             .iter()
             .filter_map(|(thread, slot)| match &slot.state {
                 ThreadSlotState::Resident(handle) => Some((thread.clone(), handle.clone())),
-                ThreadSlotState::Loading(_) => None,
+                ThreadSlotState::Loading { .. } => None,
             })
             .collect()
     }
@@ -1871,23 +1906,30 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
                         answer = acceptance;
                     }
                 }
+                for slot in self.threads.values_mut() {
+                    if let ThreadSlotState::Loading { reached, .. } = &mut slot.state {
+                        reached.push(notice.clone());
+                    }
+                }
                 answer
             }
             NonStartingInput::DriveSync { id, thread, digest } => {
-                let Some(ThreadSlotState::Resident(handle)) =
-                    self.threads.get(&thread).map(|slot| &slot.state)
-                else {
-                    return Acceptance::Accepted;
-                };
                 let notice = QueuedNotice {
                     id,
                     digest,
                     body: NoticeBody::DriveSync,
                 };
-                handle
-                    .accept_notice(notice, signal, None)
-                    .await
-                    .unwrap_or(Acceptance::Accepted)
+                match self.threads.get_mut(&thread).map(|slot| &mut slot.state) {
+                    Some(ThreadSlotState::Resident(handle)) => handle
+                        .accept_notice(notice, signal, None)
+                        .await
+                        .unwrap_or(Acceptance::Accepted),
+                    Some(ThreadSlotState::Loading { reached, .. }) => {
+                        reached.push(notice);
+                        Acceptance::Accepted
+                    }
+                    None => Acceptance::Accepted,
+                }
             }
         }
     }
@@ -1908,16 +1950,12 @@ struct ThreadStart<First> {
     load: ThreadLoad,
     first: Option<First>,
     first_turn: FirstTurn,
-    config: Arc<SessionConfig>,
-    machine_table: Arc<[MachineRow]>,
-    provider_retries: RescheduleBudget,
-    stream_limit: Duration,
 }
 
-async fn load_thread<B: ContextPort + TurnPort, M: ModelPort>(
-    ports: (B, M),
+async fn load_thread<B: ContextPort>(
+    calls: B,
     start: ThreadStart<B::First>,
-    thread: Spawner,
+    signal: StopSignal,
     session: QueueSender<SessionCommand>,
     attempt: u64,
 ) -> Result<ThreadHandle, RuntimeFailure> {
@@ -1925,66 +1963,55 @@ async fn load_thread<B: ContextPort + TurnPort, M: ModelPort>(
         load,
         first,
         first_turn,
-        config,
-        machine_table,
-        provider_retries,
-        stream_limit,
     } = start;
-    let (calls, model) = ports;
-    let signal = thread.signal();
+    let cancelled = || RuntimeFailure::AgentControllerCall(GrpcCode::Cancelled);
     let scope = load.scope.clone();
     let stored = race(&signal, calls.load_thread(load, first))
         .await
-        .unwrap_or(Err(RuntimeFailure::AgentControllerCall(
-            GrpcCode::Cancelled,
-        )))?;
-    let (handle, run) = start_thread(ThreadSetup {
-        scope: scope.clone(),
-        stored,
-        config,
-        machine_table,
-        first_turn,
-        provider_retries,
-        stream_limit,
-        calls,
-        model,
-        owner: thread.clone(),
-    });
-    let task = thread.spawn(run);
-    let thread_id = scope.thread.clone();
-    let _ = session
+        .unwrap_or_else(|_| Err(cancelled()))?;
+    session
         .ask_before(
-            |reply| SessionCommand::ThreadLoaded {
-                thread: thread_id.clone(),
+            |reply| SessionCommand::ThreadRead {
+                scope,
                 attempt,
-                outcome: Ok(handle.clone()),
-                published: Some(reply),
+                stored: Box::new(stored),
+                first_turn,
+                reply,
             },
             &signal,
             None,
         )
-        .await;
-    let key = SessionKey {
-        workspace: scope.workspace.clone(),
-        session: scope.session.clone(),
+        .await
+        .ok()
+        .flatten()
+        .ok_or_else(cancelled)
+}
+
+async fn watch_thread_end(
+    task: Task<ThreadExit>,
+    scope: ThreadScope,
+    attempt: u64,
+    session: QueueSender<SessionCommand>,
+    signal: StopSignal,
+) {
+    let exit = match race(&signal, task.join()).await {
+        Ok(Ok(exit)) => Some(exit),
+        Ok(Err(TaskFailure::Defect(defect))) => {
+            let key = SessionKey {
+                workspace: scope.workspace.clone(),
+                session: scope.session.clone(),
+            };
+            record_session_defect(&key, &defect);
+            None
+        }
+        Ok(Err(TaskFailure::Aborted)) | Err(Stopped) => return,
     };
-    drop(thread.spawn(async move {
-        let exit = match race(&signal, task.join()).await {
-            Ok(Ok(exit)) => Some(exit),
-            Ok(Err(TaskFailure::Defect(defect))) => {
-                record_session_defect(&key, &defect);
-                None
-            }
-            Ok(Err(TaskFailure::Aborted)) | Err(Stopped) => return,
-        };
-        let ended = SessionCommand::ThreadEnded {
-            scope,
-            attempt,
-            exit,
-        };
-        drop(session.send(ended, &signal, None).await);
-    }));
-    Ok(handle)
+    let ended = SessionCommand::ThreadEnded {
+        scope,
+        attempt,
+        exit,
+    };
+    drop(session.send(ended, &signal, None).await);
 }
 
 async fn watch_thread_load(
@@ -1994,18 +2021,11 @@ async fn watch_thread_load(
     session: QueueSender<SessionCommand>,
     signal: StopSignal,
 ) {
-    let failure = match load.wait(&signal).await {
-        Ok(Ok(Ok(_))) | Err(Stopped) => return,
-        Ok(Ok(Err(failure))) => failure,
-        Ok(Err(_)) => RuntimeFailure::MalformedAgentControllerAnswer,
-    };
-    let loaded = SessionCommand::ThreadLoaded {
-        thread,
-        attempt,
-        outcome: Err(failure),
-        published: None,
-    };
-    drop(session.send(loaded, &signal, None).await);
+    if let Ok(Ok(Ok(_))) | Err(Stopped) = load.wait(&signal).await {
+        return;
+    }
+    let failed = SessionCommand::ThreadLoadFailed { thread, attempt };
+    drop(session.send(failed, &signal, None).await);
 }
 
 async fn apply_config(

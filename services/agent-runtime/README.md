@@ -408,6 +408,9 @@ read answers the commit stale.
 AcceptNonStartingInput loads nothing. A machine message changes the machine
 table of a Session in memory and queues one notice in each main and sub-agent
 thread in memory; a drive sync report reaches its thread when it is in memory.
+A notice accepted while its thread is being read is held by the Session and
+is in that thread when it starts, whether or not the read saw its row; when
+the read fails the row stays `accepted` for the next read.
 A queued notice starts no run. The next turn of its thread appends it to the
 history, ahead of the input that started the run: a machine message in the
 Runtime's words when it changes what the thread was told (and with no text
