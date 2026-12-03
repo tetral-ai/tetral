@@ -80,6 +80,7 @@ type heldThread struct {
 	closed   []*agentcontrollerv1.RuntimeInterruptToolResult
 	endsRun  func()
 	binding  runtimecontrol.Binding
+	keeps    bool
 }
 
 func (b *engineBench) threadOf(name string) *heldThread {
@@ -114,6 +115,9 @@ func (playedRuntime) AcceptNonStartingInput(context.Context, runtimecontrol.Runt
 
 func (r playedRuntime) Interrupt(_ context.Context, _ runtimecontrol.RuntimeTarget, request *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error) {
 	h := r.thread
+	if h.keeps {
+		return &agentruntimev1.InterruptResponse{Outcome: &agentruntimev1.InterruptResponse_Accepted{Accepted: &agentruntimev1.InterruptAccepted{}}}, nil
+	}
 	committed, err := h.store.CommitInputs(h.caller, &agentcontrollerv1.CommitInputsRequest{Scope: h.scope, RuntimeInputId: request.GetRuntimeInputId(),
 		InterruptRef: &agentcontrollerv1.InterruptRef{CallId: request.GetInterruptRef().GetCallId()}})
 	if err != nil {
@@ -148,37 +152,47 @@ func (h *heldThread) post(events ...sessionevent.IncomingEvent) error {
 	return err
 }
 
+func (h *heldThread) owed() []deliverystore.OwedWork {
+	h.t.Helper()
+	all, err := h.deliveries.ReadOwedWork(h.ctx, "default", h.session)
+	if err != nil {
+		h.t.Fatalf("read what is owed to %s: %v", h.session, err)
+	}
+	var inputs []deliverystore.OwedWork
+	for _, one := range all {
+		if one.Kind == deliverystore.KindRuntimeInput {
+			inputs = append(inputs, one)
+		}
+	}
+	return inputs
+}
+
+func (h *heldThread) carry(owed deliverystore.OwedWork) deliverystore.RuntimeDeliveryResult {
+	h.t.Helper()
+	owed.CallID = id.New("call_")
+	result, err := delivery.RuntimeDirectDeliverer{Store: h.deliveries, Sender: playedRuntime{h}}.Deliver(h.ctx, owed)
+	if err != nil {
+		h.t.Fatalf("deliver the %s %s: %v", owed.InputKind, owed.RuntimeInputID, err)
+	}
+	if !result.Settled && (result.Status == deliverystore.RuntimeDeliveryAccepted || result.Status == deliverystore.RuntimeDeliveryDuplicate) {
+		if err := h.deliveries.SettleOwedWork(h.ctx, owed); err != nil {
+			h.t.Fatalf("settle the delivery of %s: %v", owed.RuntimeInputID, err)
+		}
+	}
+	return result
+}
+
 func (h *heldThread) deliver() []string {
 	h.t.Helper()
-	deliverer := delivery.RuntimeDirectDeliverer{Store: h.deliveries, Sender: playedRuntime{h}}
 	var delivered []string
 	for range 16 {
-		owed, err := h.deliveries.ReadOwedWork(h.ctx, "default", h.session)
-		if err != nil {
-			h.t.Fatalf("read what is owed to %s: %v", h.session, err)
-		}
-		var next *deliverystore.OwedWork
-		for i := range owed {
-			if owed[i].Kind == deliverystore.KindRuntimeInput {
-				next = &owed[i]
-				break
-			}
-		}
-		if next == nil {
+		owed := h.owed()
+		if len(owed) == 0 {
 			return delivered
 		}
-		next.CallID = id.New("call_")
-		result, err := deliverer.Deliver(h.ctx, *next)
-		if err != nil {
-			h.t.Fatalf("deliver the %s %s: %v", next.InputKind, next.RuntimeInputID, err)
-		}
-		switch {
-		case result.Settled, result.Status == deliverystore.RuntimeDeliveryAuthorityLost:
-		case result.Status == deliverystore.RuntimeDeliveryAccepted, result.Status == deliverystore.RuntimeDeliveryDuplicate:
-			if err := h.deliveries.SettleOwedWork(h.ctx, *next); err != nil {
-				h.t.Fatalf("settle the delivery of %s: %v", next.RuntimeInputID, err)
-			}
-		default:
+		next := owed[0]
+		if result := h.carry(next); !result.Settled && result.Status != deliverystore.RuntimeDeliveryAuthorityLost &&
+			result.Status != deliverystore.RuntimeDeliveryAccepted && result.Status != deliverystore.RuntimeDeliveryDuplicate {
 			h.t.Fatalf("the delivery of the %s %s ended %+v", next.InputKind, next.RuntimeInputID, result)
 		}
 		delivered = append(delivered, next.InputKind+" "+next.RuntimeInputID)
@@ -302,6 +316,13 @@ func (h *heldThread) askedWith(calls ...declared) []string {
 	}
 	h.endRequest("tool_calls")
 	return uses
+}
+
+func (h *heldThread) answer(toolUse, result, words string) {
+	h.t.Helper()
+	if err := h.post(sessionevent.IncomingEvent{Type: "user.tool_confirmation", ToolUseID: toolUse, Result: result, DenyMessage: words}); err != nil {
+		h.t.Fatalf("the answer %s for %s: %v", result, toolUse, err)
+	}
 }
 
 func commandOn(computer, model, cmd, permission string) declared {
