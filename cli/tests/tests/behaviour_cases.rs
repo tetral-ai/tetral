@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -15,7 +16,8 @@ use tetral_tests::reference::ReferenceServer;
 use tetral_tests::seams::WAIT_LIMIT;
 use tetral_tests::socket_directory;
 use tetral_tests::tasks::{
-    BINDING, HEARTBEAT_INTERVAL, REPLY_WAITING, SESSION, TaskMachine, WAIT_CHECKED, policy,
+    BINDING, HEARTBEAT_INTERVAL, REPLY_WAITING, SESSION, TaskMachine, WAIT_CHECKED, WRITE_STARTED,
+    policy,
 };
 
 const TASK: &str = "task_case";
@@ -149,6 +151,7 @@ struct Plan {
     writes_a_drive_file: bool,
     upload_is_refused: bool,
     preparation_fails: bool,
+    last_write_is_taken_in_part: bool,
 }
 
 fn plan(case: &Value) -> Plan {
@@ -163,6 +166,7 @@ fn plan(case: &Value) -> Plan {
         plan.reports_running |= body["phase"] == "running";
         plan.writes_a_drive_file |= !body["result"]["drive_sync"].is_null();
         plan.upload_is_refused |= !body["result"]["drive_sync"]["not_synced"].is_null();
+        plan.last_write_is_taken_in_part |= body["error"]["code"] == "stdin_closed";
         plan.preparation_fails |= body["status"] == "failed";
     }
     plan
@@ -179,6 +183,7 @@ struct Run {
     launches: u64,
     wait_checks: u64,
     routed: u64,
+    writes: u64,
     instruction: String,
 }
 
@@ -239,6 +244,7 @@ fn start(record: &mut Case, case: &Value, directory: PathBuf) -> Run {
         launches: 0,
         wait_checks: 0,
         routed: 0,
+        writes: 0,
         instruction: String::new(),
     };
     if given.live {
@@ -255,6 +261,20 @@ fn start(record: &mut Case, case: &Value, directory: PathBuf) -> Run {
         run.launches = machine.seams.count(COMMAND_STARTED);
     }
     run
+}
+
+fn pipe_holds() -> usize {
+    let (_reader, mut writer) = std::io::pipe().unwrap();
+    let flags = rustix::fs::fcntl_getfl(&writer).unwrap();
+    rustix::fs::fcntl_setfl(&writer, flags | rustix::fs::OFlags::NONBLOCK).unwrap();
+    let mut held = 0;
+    loop {
+        match writer.write(&[0; 32_768]) {
+            Ok(written) => held += written,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return held,
+            Err(error) => panic!("fill a pipe: {error}"),
+        }
+    }
 }
 
 fn is_heartbeat(message: &Value) -> bool {
@@ -433,7 +453,9 @@ impl Run {
         );
     }
 
-    fn cause(&mut self, record: &mut Case, kind: &str, again: bool) {
+    fn cause(&mut self, record: &mut Case, event: &Value) {
+        let kind = text(event, "type");
+        let again = event["message_id"].is_string();
         if let Subject::Offline { engine, machine } = &mut self.subject {
             assert!(
                 kind == "connected" && machine.is_none(),
@@ -497,11 +519,24 @@ impl Run {
             }
             ("tool.execute", _) if again => self.deliver_again(),
             ("tool.execute", _) => self.execute(),
+            ("tool.stdin", Some(tasks)) if event["payload"]["chars"] == "" => {
+                tasks.stdin(TASK, json!({"chars": "", "wait_ms": 0}));
+            }
             ("tool.stdin", Some(tasks)) => {
                 let seams = &tasks.machine().seams;
-                let waiting = seams.count(REPLY_WAITING);
-                tasks.stdin(TASK, json!({"chars": "x", "write_seq": 1}));
-                seams.wait_for_count(REPLY_WAITING, waiting + 1);
+                self.writes += 1;
+                let (chars, taken) = match (self.plan.last_write_is_taken_in_part, self.writes) {
+                    (false, _) => ("x".to_owned(), REPLY_WAITING),
+                    (true, 1) => ("a".repeat(pipe_holds() / 2), REPLY_WAITING),
+                    (true, 2) => ("b".repeat(pipe_holds() / 4), REPLY_WAITING),
+                    (true, 3) => ("c".repeat(32_768), WRITE_STARTED),
+                    (true, more) => {
+                        panic!("a write {more} after the one taken in part is not implemented")
+                    }
+                };
+                let before = seams.count(taken);
+                tasks.stdin(TASK, json!({"chars": chars, "write_seq": self.writes}));
+                seams.wait_for_count(taken, before + 1);
             }
             ("tool.cancel", Some(tasks)) => {
                 tasks.cancel(TASK, json!({}));
@@ -512,8 +547,7 @@ impl Run {
 
     fn event(&mut self, record: &mut Case, at: &str, event: &Value) -> Value {
         let kind = text(event, "type");
-        let again = event["message_id"].is_string();
-        self.cause(record, kind, again);
+        self.cause(record, event);
         let engine = self.subject.engine();
         let state = engine.state();
         let events = state["events"].as_array().expect("the server's events");
