@@ -147,6 +147,9 @@ yourself.
 | `TestAMachinesFirstIsolationFailureAndAFirstFailedPreparationAreEachShownOnceAsTheSessionsError` | `engine_chain_tool_errors_test.go` | a machine rejects two commands because it cannot isolate them, and another fails each preparation of its Session for one cause: every call gets its result, and the Session shows the first failure of each kind once as its error |
 | `TestCallsRefusedBeforeTheirMachineOrByItGetTheirOwnResultsAndTheSessionShowsNoError` | `engine_chain_tool_errors_test.go` | one reply calls a computer the Session has not, no computer, a cloud computer with escalated permissions, a tool its machine does not provide, a tool the agent disabled, a write larger than the limit and a command its machine rejects: each call is told its own refusal, no machine is asked for and the Session shows no error |
 | `TestAModelThatTakesNoImageIsRefusedItsViewOfAnImageAndNoMachineIsAsked` | `engine_chain_tool_errors_test.go` | a model that takes no image input calls the view of an image: the call is denied with the refusal as its result, the machine is sent nothing and the Session shows no error |
+| `TestFourSessionsOnOneMachineRunTheirToolsApartAndWhatOneOfThemDoesReachesNoOther` | `engine_chain_session_isolation_test.go` | four Sessions on one machine each start a command that gets the process number 1000; while one waits for the developer's answer and then holds an edit open, the others write to their own process 1000, view their own image and edit; that one's rejected command, interrupt and archive send the machine a cancel and a close for it alone, the others' commands run on and end, each model is asked with nothing of another Session, and each instruction went under its own Session's preparation |
+| `TestASessionIsRefusedTheMachineTheComputerAndTheImageOfAnotherWorkspaceAndTheImageOfAnotherSession` | `engine_chain_session_isolation_test.go` | a Session of a second workspace cannot be created on the first workspace's machine and its model's call of the first's computer is refused; a model request handed to the Gateway with another Session's image in place of its own, in the same workspace and in the other, asks the model with the notice that the image is no longer visible, and the next request shows the Session's own image again |
+| `TestWithOneDeliveryPlaceAndTwoPlacesOnTheRuntimeAnAnswerAnInterruptAndAWaitingSessionAllGetThroughAndNothingStaysHeld` | `engine_chain_session_isolation_test.go` | with one delivery place and a Runtime that holds two Sessions, a third Session's message waits; the developer's answer to the first and the interrupt of the second go through meanwhile, the archive of the first gives the third its place and its command runs, and after all three are archived no Session is placed, the Runtime holds no thread and the machine was told to close each |
 
 ## A test that talks to a model
 
@@ -264,6 +267,15 @@ driveSync)` reports the image a `view_image` read, and `picture(t, shade)`
 makes one. `c.follow(key, session)` opens the Session's event stream, which
 gives the events after it was opened, and `followed.await(kind, count)` waits
 for that many events of a kind.
+
+`machine.closedSessions()` lists the Sessions the machine was told to close.
+A `sharedMachine` keeps every tool instruction a machine was sent:
+`shared.next(count)` takes the next ones, `shared.theOneOf(sent, session,
+kind)` picks one Session's, and `shared.sentTo(session)` lists what went to a
+Session and marks an instruction that went under another Session's
+preparation. `c.attachmentOf(session)` reads a Session's stored attachment,
+and an `attachmentSwap` given to `relay.rewrite` hands the Gateway a model
+request that names another attachment in its place.
 
 The paths no test drives yet, and the check that would prove each, are listed
 in [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).
