@@ -1,6 +1,7 @@
 import { createEmulator } from "emulate";
 
 import { AskedURLHeader } from "./asked-url.ts";
+import { decide, nothingRemembered, type Model } from "./model.ts";
 
 export type Route = "anthropic-messages" | "openai-responses" | "openai-chat";
 
@@ -10,7 +11,7 @@ export type ReplyEvent =
   | { readonly type: "tool_call"; readonly name: string; readonly arguments: Readonly<Record<string, unknown>> };
 
 export type Answer =
-  | { readonly kind: "reply"; readonly events: readonly ReplyEvent[]; readonly cut?: { readonly kind: "disconnect" | "stall"; readonly after_chunks: number }; readonly pause_after_tool_calls?: number }
+  | { readonly kind: "reply"; readonly events: readonly ReplyEvent[]; readonly cut?: { readonly kind: "disconnect" | "stall"; readonly after_chunks: number }; readonly pause_after_tool_calls?: number; readonly usage?: { readonly input_tokens: number; readonly output_tokens: number } }
   | { readonly kind: "error"; readonly status: number; readonly message: string; readonly headers?: Readonly<Record<string, string>> }
   | { readonly kind: "redirect"; readonly status: number; readonly location: string };
 
@@ -27,6 +28,8 @@ export type Reached = "arrived" | "disconnected" | "finished";
 
 export interface Arrival {
   readonly expectation: string;
+  readonly session: string;
+  readonly decision: string;
   readonly sequence: number;
   readonly url: string;
   readonly method: string;
@@ -66,6 +69,8 @@ export async function startFakeProvider(options: { readonly port: number; readon
   const scripted: Scripted[] = [];
   const arrivals: Arrival[] = [];
   const violations: string[] = [];
+  let remembered = nothingRemembered();
+  let model: Model | undefined;
   let changed: (() => void)[] = [];
   let replyTurn: Promise<unknown> = Promise.resolve();
 
@@ -105,9 +110,23 @@ export async function startFakeProvider(options: { readonly port: number; readon
     const asked = new URL(request.url);
     const route = routeOf(asked.pathname);
     const credential = credentialOf(request.headers);
-    const entry = scripted.find((candidate) => candidate.arrival === undefined && matches(candidate.expectation, route, credential, body));
+    let entry = scripted.find((candidate) => candidate.arrival === undefined && matches(candidate.expectation, route, credential, body));
+    let decided: { session: string; decision: string } = { session: "", decision: "" };
+    let refused: string | undefined;
+    if (entry === undefined && model !== undefined && route === "anthropic-messages") {
+      const made = decide(model, body, credential, remembered);
+      if ("violation" in made) {
+        decided = { session: made.session, decision: "" };
+        refused = made.violation;
+      } else {
+        decided = { session: made.session, decision: made.decision };
+        entry = { expectation: { id: `model ${arrivals.length + 1}`, answer: made.answer }, arrival: undefined, release: undefined, released: false, cut: undefined, resume: undefined, wasCut: false };
+      }
+    }
     const arrival: Arrival = {
       expectation: entry?.expectation.id ?? "",
+      session: decided.session,
+      decision: decided.decision,
       sequence: arrivals.length + 1,
       url: request.headers.get(AskedURLHeader) ?? "",
       method: request.method,
@@ -120,7 +139,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
     };
     arrivals.push(arrival);
     if (entry === undefined) {
-      violations.push(`request ${arrival.sequence} (${request.method} ${arrival.url}) arrived with no expectation left that it matches`);
+      violations.push(refused ?? `request ${arrival.sequence} (${request.method} ${arrival.url}) arrived with no expectation left that it matches`);
       arrival.finished = true;
       notify();
       return Response.json({ error: "the fake provider holds no expectation for this request" }, { status: 599 });
@@ -166,6 +185,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
     }
     const reader = answered.body.getReader();
     const pauseAfter = answer.kind === "reply" ? answer.pause_after_tool_calls : undefined;
+    const usage = answer.kind === "reply" ? answer.usage : undefined;
     const sent = toolCallsSent(route);
     const frames: Uint8Array[] = [];
     let carry = new Uint8Array(0);
@@ -182,7 +202,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
             const frame = frames.shift();
             if (frame !== undefined) {
               sent.read(frame);
-              controller.enqueue(frame);
+              controller.enqueue(usage === undefined ? frame : withUsage(frame, usage));
               return;
             }
             const part = await reader.read();
@@ -192,7 +212,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
               controller.close();
               return;
             }
-            if (pauseAfter === undefined) {
+            if (pauseAfter === undefined && usage === undefined) {
               controller.enqueue(part.value);
               return;
             }
@@ -224,8 +244,16 @@ export async function startFakeProvider(options: { readonly port: number; readon
 
   const control = async (request: Request, path: string[]): Promise<Response> => {
     if (request.method === "GET" && path.length === 1 && path[0] === "state") return Response.json(state());
+    if (request.method === "POST" && path.length === 1 && path[0] === "model") {
+      model = await request.json() as Model;
+      remembered = nothingRemembered();
+      return Response.json({});
+    }
     if (request.method === "POST" && path.length === 1 && path[0] === "expectations") {
       const expectation = await request.json() as Expectation;
+      if (expectation.answer.kind === "reply" && expectation.answer.usage !== undefined && expectation.route !== "anthropic-messages") {
+        return Response.json({ error: "a reply states its usage only on the route anthropic-messages" }, { status: 400 });
+      }
       if (expectation.answer.kind === "reply" && expectation.answer.pause_after_tool_calls !== undefined && expectation.route !== "anthropic-messages" && expectation.route !== "openai-responses") {
         return Response.json({ error: "a reply pauses after a tool call only on a route whose stream marks the call's end: anthropic-messages or openai-responses" }, { status: 400 });
       }
@@ -310,6 +338,28 @@ function matches(expectation: Expectation, route: Route | "", credential: string
   return (expectation.route === undefined || expectation.route === route) &&
     (expectation.credential === undefined || expectation.credential === credential) &&
     (expectation.contains === undefined || body.includes(expectation.contains));
+}
+
+function withUsage(frame: Uint8Array, usage: { readonly input_tokens: number; readonly output_tokens: number }): Uint8Array {
+  const lines = new TextDecoder().decode(frame).split("\n").map((line) => {
+    if (!line.startsWith("data:")) return line;
+    let data: { type?: string; message?: { usage?: Record<string, unknown> }; usage?: Record<string, unknown> };
+    try {
+      data = JSON.parse(line.slice(5)) as typeof data;
+    } catch {
+      return line;
+    }
+    if (data.type === "message_start" && data.message?.usage !== undefined) {
+      data.message.usage["input_tokens"] = usage.input_tokens;
+      return "data: " + JSON.stringify(data);
+    }
+    if (data.type === "message_delta" && data.usage !== undefined) {
+      data.usage["output_tokens"] = usage.output_tokens;
+      return "data: " + JSON.stringify(data);
+    }
+    return line;
+  });
+  return new TextEncoder().encode(lines.join("\n"));
 }
 
 function toolCallsSent(route: Route | ""): { readonly read: (part: Uint8Array) => void; readonly count: () => number } {

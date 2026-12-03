@@ -55,6 +55,7 @@ A test scripts it through `/_control`:
 | `POST /_control/expectations/<id>/cut` | ends the reply of the expectation's request where it stands, as a connection that broke |
 | `GET /_control/expectations/<id>/arrival?reached=<state>&within_ms=<n>` | waits until the expectation's request has `arrived`, has `finished`, or its caller has `disconnected`; answers 408 at the limit and 409 at once when a violation is recorded |
 | `GET /_control/state` | every request that arrived, the expectations no request met, and the violations |
+| `POST /_control/model` | tells it the model that answers the requests no expectation matches: see "The model" below |
 
 A request takes the first expectation it matches that no request took before.
 An answer is one of:
@@ -65,7 +66,9 @@ An answer is one of:
   that never goes on; with `pause_after_tool_calls: n` the stream stays open
   once `n` whole tool calls were sent, with nothing after them, until the
   test releases or cuts it. The pause needs a route whose stream marks a
-  call's end, the Messages or the Responses route;
+  call's end, the Messages or the Responses route; with `usage`
+  (`input_tokens`, `output_tokens`) the stream states that usage, on the
+  Messages route only;
 - `error`: a status, a message and headers, in the route's own error envelope;
 - `redirect`: a status and a `Location`.
 
@@ -75,6 +78,47 @@ A wait for a request that does not arrive fails at its limit. A test's cleanup
 fails the test when a violation is recorded or an expectation was never met.
 Requests are held and answered apart, so two Sessions' requests can be open at
 the same time, and a caller that goes away is recorded on its request.
+
+## The model
+
+A test that sends many Sessions through many turns does not script each
+request. It tells the fake provider a model once:
+
+```json
+{"seed": 7, "max_tool_rounds": 3, "rate_limit_percent": 6, "cut_percent": 6,
+ "usage": {"input_tokens": 1200, "output_tokens": 34},
+ "sessions": [{"marker": "storm-session-1", "tools": ["edit", "exec_command"], "credential": "the-session's-key"}]}
+```
+
+A request on the Messages route that matches no expectation is then answered
+by the model. The model reads the request itself:
+
+- the Session is the one whose `marker` the body holds, so a test puts the
+  marker into every message it sends; a body that holds no marker, or two, is
+  a violation;
+- the tools the request declares must be the Session's `tools`, and its key
+  the Session's `credential` when one is told; anything else is a violation
+  and is answered 599;
+- the computers a call names are the `comp_…` IDs in the request's `system`;
+- a turn that has had `max_tool_rounds` replies with calls since its last
+  message is finished with a text, or with an object made from the schema
+  where the request asks for one.
+
+What the model decides depends on the seed, the Session's marker, the number
+of messages in the request, how often that request came before and whether
+the Session's turn has had a failed request, and on nothing else: one seed
+decides the same requests of a Session the same way in every run, whatever
+arrives between them. A decision is a text that ends the turn, one to three
+tool calls, a 429 with `retry-after: 0`, or a reply cut by a disconnect. The
+last two are decided only the first time a request comes, and for one request
+of a Session at most until the model has finished that Session's turn: the
+engine counts every failed request of a turn against one budget, and a turn
+that the model failed more often would end with an error of the test's own
+making. About three calls in ten are out of bounds on purpose:
+a computer the Session has not, no computer, a process that is not, an
+escalated command, a required input left out, a tool the request did not
+declare. Each arrival in `/_control/state` holds its `session` and the
+`decision` in words.
 
 ## Run its tests
 

@@ -60,6 +60,8 @@ type providerExpectation struct {
 
 type providerArrival struct {
 	Expectation  string            `json:"expectation"`
+	Session      string            `json:"session"`
+	Decision     string            `json:"decision"`
 	Sequence     int               `json:"sequence"`
 	URL          string            `json:"url"`
 	Method       string            `json:"method"`
