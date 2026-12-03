@@ -657,6 +657,9 @@ func runtimeToolEventPayloadJSON(projection runtimecontrol.ToolProjection) (stri
 		"name":                 projection.ToolName,
 		"type":                 projection.EventType,
 	}
+	if len(projection.Evaluation) > 0 {
+		payload["evaluation"] = projection.Evaluation
+	}
 	if projection.EventType == "agent.mcp_tool_use" {
 		payload["mcp_server_name"] = projection.MCPServerName
 	}
@@ -693,6 +696,10 @@ func normalizeRuntimeToolDeclaration(declaration *agentcontrollerv1.RuntimeToolD
 	if declaration.GetEvaluatedPermission() != "allow" && declaration.GetEvaluatedPermission() != "ask" && declaration.GetEvaluatedPermission() != "deny" {
 		return preparedRuntimeToolDeclaration{}, status.Error(codes.InvalidArgument, "Tool declaration permission is invalid")
 	}
+	evaluation, denyMessage, err := runtimecontrol.DeclaredToolDecision(declaration.GetEvaluatedPermission(), declaration.EvaluationJson, declaration.DenyMessage)
+	if err != nil {
+		return preparedRuntimeToolDeclaration{}, err
+	}
 	eventType := "agent.tool_use"
 	mcpServerName := ""
 	switch declaration.GetEventKind() {
@@ -718,7 +725,8 @@ func normalizeRuntimeToolDeclaration(declaration *agentcontrollerv1.RuntimeToolD
 		ProviderInput:           json.RawMessage(providerInputJSON),
 		RouteCapability:         declaration.GetRouteCapability(),
 		CanonicalExecutionInput: json.RawMessage(inputJSON),
-		State:                   "running",
+		Evaluation:              evaluation,
+		DenyMessage:             denyMessage,
 		LeadingReasoning:        declaration.GetLeadingReasoning(),
 	}
 	parts, err := canonicalRuntimeContextParts(runtimeToolContextDelta(projection))
@@ -759,24 +767,6 @@ func applyToolUseBookkeepingTx(
 	default:
 		return status.Error(codes.FailedPrecondition, "tool use permission is invalid")
 	}
-}
-
-func applyToolResultBookkeepingTx(
-	ctx context.Context,
-	tx *dbconnect.Tx,
-	scope *agentcontrollerv1.RuntimeScope,
-	resultEventID string,
-	toolUseEventID string,
-	projection runtimecontrol.ToolProjection,
-	now time.Time,
-) error {
-	if projection.ModelToolCallID == "" {
-		return status.Error(codes.FailedPrecondition, "tool result declaration is incomplete")
-	}
-	if projection.State != "completed" && projection.State != "error" && projection.State != "cancelled" {
-		return status.Error(codes.FailedPrecondition, "tool result declaration state is not terminal")
-	}
-	return runtimecontrol.ResolveSettledToolRouteTx(ctx, tx, scope, toolUseEventID, resultEventID, now)
 }
 
 func insertToolCallRowTx(

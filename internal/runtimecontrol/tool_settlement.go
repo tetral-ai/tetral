@@ -98,21 +98,28 @@ func settleNotExecutedTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey,
 	return err
 }
 
-// ConsumeToolCallTx moves key's settled machine_tool or machine_control row
-// to consumed by terminalEventID, the result event written for the call, so no
-// later writer delivers the call again.
-func ConsumeToolCallTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, terminalEventID, reason string) error {
-	result, err := tx.Exec(ctx,
-		`UPDATE session_runtime_tool_results
-		    SET execution_state='consumed', consumed_by_terminal_event_id=$5, consumption_reason=$6, updated_at=clock_timestamp()
+func consumeMachineCallTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, resultEventID string) error {
+	var state string
+	err := tx.QueryRow(ctx,
+		`SELECT execution_state FROM session_runtime_tool_results
 		  WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4
-		    AND tool_kind IN ('machine_tool','machine_control') AND execution_state='terminal_unconsumed'`,
-		string(key.WorkspaceID), key.SessionID, key.SessionThreadID, key.ToolUseEventID, terminalEventID, reason)
+		    AND tool_kind IN ('machine_tool','machine_control')
+		  FOR UPDATE`,
+		string(key.WorkspaceID), key.SessionID, key.SessionThreadID, key.ToolUseEventID).Scan(&state)
+	if dbconnect.IsNoRows(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	if !RowsAffected(result) {
+	if state != "terminal_unconsumed" {
 		return status.Error(codes.FailedPrecondition, "machine tool call is not settled")
 	}
-	return nil
+	_, err = tx.Exec(ctx,
+		`UPDATE session_runtime_tool_results
+		    SET execution_state='consumed', consumed_by_terminal_event_id=$5, consumption_reason='conversation_tool_result',
+		        result_json=NULL, updated_at=clock_timestamp()
+		  WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4`,
+		string(key.WorkspaceID), key.SessionID, key.SessionThreadID, key.ToolUseEventID, resultEventID)
+	return err
 }

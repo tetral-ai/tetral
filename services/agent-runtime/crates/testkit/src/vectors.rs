@@ -177,6 +177,7 @@ pub fn load_context_response(value: &Value) -> agent_controller::LoadContextResp
         latest_completed_request: fields.message("latest_completed_request", model_request),
         waiting_calls: fields.list("waiting_calls", tool_call),
         machine_calls: fields.list("machine_calls", machine_call),
+        background_tasks: fields.list("background_tasks", background_task),
         entries: fields.list("entries", entry),
         fork_copy: fields.message("fork_copy", fork_copy),
         inputs: fields.list("inputs", input),
@@ -283,14 +284,21 @@ fn tool_call(value: &Value) -> agent_controller::LoadedToolCall {
         route_capability: fields.string("route_capability"),
         evaluated_permission: fields.string("evaluated_permission"),
         decision: fields.optional_string("decision"),
-        deny_message: fields.optional_string("deny_message"),
         status: fields.string("status"),
-        canonical_execution_input_json: fields.string("canonical_execution_input_json"),
-        provider_input_json: fields.optional_string("provider_input_json"),
         mcp_server_name: fields.optional_string("mcp_server_name"),
     };
     fields.done();
     call
+}
+
+fn background_task(value: &Value) -> agent_controller::LoadedBackgroundTask {
+    let mut fields = Fields::of(object(value));
+    let task = agent_controller::LoadedBackgroundTask {
+        model_session_id: fields.integer("model_session_id"),
+        task_id: fields.string("task_id"),
+    };
+    fields.done();
+    task
 }
 
 fn machine_call(value: &Value) -> agent_controller::LoadedMachineCall {

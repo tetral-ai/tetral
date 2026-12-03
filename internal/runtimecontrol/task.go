@@ -72,6 +72,14 @@ func canonicalTaskNotificationPayloadValue(taskID string, sourceToolUseEventID s
 	if canonical["status"] == "" {
 		return nil, errors.New("task notification result status is invalid")
 	}
+	if terminalStatus == "unknown_outcome" {
+		var message string
+		if err := json.Unmarshal(object["message"], &message); err != nil {
+			return nil, errors.New("task notification unknown outcome holds no message")
+		}
+		canonical["message"] = message
+		return canonical, nil
+	}
 	if raw, ok := factObject["exit_code"]; ok {
 		value, err := nullableSafeIntegerRaw(raw, "task notification result exit_code", false)
 		if err != nil {

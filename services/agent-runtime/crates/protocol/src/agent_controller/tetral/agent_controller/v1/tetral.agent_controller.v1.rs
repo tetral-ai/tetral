@@ -58,67 +58,19 @@ pub struct RuntimeContextToolCall {
 pub struct RuntimeContextToolResult {
     #[prost(string, tag="1")]
     pub model_tool_call_id: ::prost::alloc::string::String,
-    #[prost(oneof="runtime_context_tool_result::Outcome", tags="2, 3, 4")]
-    pub outcome: ::core::option::Option<runtime_context_tool_result::Outcome>,
-}
-/// Nested message and enum types in `RuntimeContextToolResult`.
-pub mod runtime_context_tool_result {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Outcome {
-        #[prost(message, tag="2")]
-        Completed(super::RuntimeContextToolCompleted),
-        #[prost(message, tag="3")]
-        Error(super::RuntimeContextToolError),
-        #[prost(message, tag="4")]
-        Cancelled(super::RuntimeContextToolCancelled),
-    }
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RuntimeContextToolCompleted {
-    #[prost(string, tag="1")]
+    #[prost(string, tag="5")]
     pub output_json: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RuntimeContextToolError {
-    #[prost(string, tag="1")]
-    pub error_json: ::prost::alloc::string::String,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RuntimeContextToolCancelled {
+    #[prost(bool, tag="6")]
+    pub is_error: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RuntimeToolSettlement {
     #[prost(string, tag="1")]
     pub tool_use_event_id: ::prost::alloc::string::String,
-    #[prost(oneof="runtime_tool_settlement::Outcome", tags="2, 3, 4")]
-    pub outcome: ::core::option::Option<runtime_tool_settlement::Outcome>,
-}
-/// Nested message and enum types in `RuntimeToolSettlement`.
-pub mod runtime_tool_settlement {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Outcome {
-        #[prost(message, tag="2")]
-        Completed(super::RuntimeToolCompleted),
-        #[prost(message, tag="3")]
-        Error(super::RuntimeToolError),
-        #[prost(message, tag="4")]
-        Cancelled(super::RuntimeToolCancelled),
-    }
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RuntimeToolCompleted {
-    #[prost(string, tag="1")]
-    pub output_json: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RuntimeToolError {
-    #[prost(string, tag="1")]
-    pub error_json: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RuntimeToolCancelled {
-    #[prost(string, optional, tag="1")]
-    pub error_json: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="5")]
+    pub output_json: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(bool, tag="6")]
+    pub is_error: bool,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct PrefixConsumptionDraft {
@@ -199,6 +151,8 @@ pub struct LoadContextResponse {
     pub machine_table_json: ::prost::alloc::string::String,
     #[prost(message, optional, tag="16")]
     pub thread_prompt: ::core::option::Option<LoadedThreadPrompt>,
+    #[prost(message, repeated, tag="17")]
+    pub background_tasks: ::prost::alloc::vec::Vec<LoadedBackgroundTask>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct LoadedThreadPrompt {
@@ -320,16 +274,17 @@ pub struct LoadedToolCall {
     pub evaluated_permission: ::prost::alloc::string::String,
     #[prost(string, optional, tag="7")]
     pub decision: ::core::option::Option<::prost::alloc::string::String>,
-    #[prost(string, optional, tag="8")]
-    pub deny_message: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(string, tag="9")]
     pub status: ::prost::alloc::string::String,
-    #[prost(string, tag="10")]
-    pub canonical_execution_input_json: ::prost::alloc::string::String,
-    #[prost(string, optional, tag="11")]
-    pub provider_input_json: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(string, optional, tag="12")]
     pub mcp_server_name: ::core::option::Option<::prost::alloc::string::String>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LoadedBackgroundTask {
+    #[prost(int64, tag="1")]
+    pub model_session_id: i64,
+    #[prost(string, tag="2")]
+    pub task_id: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct LoadedMachineCall {
@@ -507,31 +462,11 @@ pub mod commit_inputs_response {
 pub struct CommitInputsBarrierStale {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RuntimeInterruptToolFailed {
-    #[prost(string, tag="1")]
-    pub error_json: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RuntimeInterruptToolCancelled {
-    #[prost(string, optional, tag="1")]
-    pub error_json: ::core::option::Option<::prost::alloc::string::String>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RuntimeInterruptToolResult {
     #[prost(string, tag="1")]
     pub tool_use_event_id: ::prost::alloc::string::String,
-    #[prost(oneof="runtime_interrupt_tool_result::Outcome", tags="2, 3")]
-    pub outcome: ::core::option::Option<runtime_interrupt_tool_result::Outcome>,
-}
-/// Nested message and enum types in `RuntimeInterruptToolResult`.
-pub mod runtime_interrupt_tool_result {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Outcome {
-        #[prost(message, tag="2")]
-        Error(super::RuntimeInterruptToolFailed),
-        #[prost(message, tag="3")]
-        Cancelled(super::RuntimeInterruptToolCancelled),
-    }
+    #[prost(message, optional, tag="4")]
+    pub result: ::core::option::Option<RuntimeContextToolResult>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CommitInputsContextApplication {
@@ -601,8 +536,8 @@ pub mod commit_task_notification_result_response {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CommitTaskNotificationResultCommitted {
-    #[prost(int64, repeated, tag="2")]
-    pub assigned_context_sequences: ::prost::alloc::vec::Vec<i64>,
+    #[prost(message, optional, tag="3")]
+    pub committed_entry: ::core::option::Option<LoadedEntry>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CommitTaskNotificationResultStale {
@@ -943,6 +878,10 @@ pub struct RuntimeToolDeclaration {
     pub mcp_server_name: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(message, repeated, tag="9")]
     pub leading_reasoning: ::prost::alloc::vec::Vec<RuntimeContextReasoning>,
+    #[prost(string, optional, tag="10")]
+    pub evaluation_json: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="11")]
+    pub deny_message: ::core::option::Option<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WriteEventResponse {
@@ -990,14 +929,14 @@ pub struct SettleToolResultRequest {
     #[prost(message, optional, tag="2")]
     pub settlement: ::core::option::Option<RuntimeToolSettlement>,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SettleToolResultResponse {
     #[prost(oneof="settle_tool_result_response::Outcome", tags="1, 2, 3")]
     pub outcome: ::core::option::Option<settle_tool_result_response::Outcome>,
 }
 /// Nested message and enum types in `SettleToolResultResponse`.
 pub mod settle_tool_result_response {
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum Outcome {
         #[prost(message, tag="1")]
         Committed(super::ToolResultCommitted),
@@ -1007,11 +946,15 @@ pub mod settle_tool_result_response {
         Stale(super::ToolResultStale),
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ToolResultCommitted {
+    #[prost(message, optional, tag="1")]
+    pub result: ::core::option::Option<RuntimeContextToolResult>,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ToolResultDuplicate {
+    #[prost(message, optional, tag="1")]
+    pub result: ::core::option::Option<RuntimeContextToolResult>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ToolResultStale {
@@ -1826,14 +1769,14 @@ pub struct AwaitToolCallRequest {
     #[prost(string, tag="2")]
     pub tool_use_event_id: ::prost::alloc::string::String,
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AwaitToolCallResponse {
     #[prost(oneof="await_tool_call_response::Outcome", tags="1, 2")]
     pub outcome: ::core::option::Option<await_tool_call_response::Outcome>,
 }
 /// Nested message and enum types in `AwaitToolCallResponse`.
 pub mod await_tool_call_response {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum Outcome {
         #[prost(message, tag="1")]
         Settled(super::ToolCallSettled),
@@ -1841,10 +1784,37 @@ pub mod await_tool_call_response {
         Stale(super::ToolCallStale),
     }
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ToolCallSettled {
-    #[prost(string, tag="1")]
-    pub settlement_json: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SettleMachineCallResultRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, tag="2")]
+    pub tool_use_event_id: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SettleMachineCallResultResponse {
+    #[prost(oneof="settle_machine_call_result_response::Outcome", tags="1, 2")]
+    pub outcome: ::core::option::Option<settle_machine_call_result_response::Outcome>,
+}
+/// Nested message and enum types in `SettleMachineCallResultResponse`.
+pub mod settle_machine_call_result_response {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Settled(super::MachineCallResultSettled),
+        #[prost(message, tag="2")]
+        Stale(super::ToolCallStale),
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct MachineCallResultSettled {
+    #[prost(message, optional, tag="1")]
+    pub result: ::core::option::Option<RuntimeContextToolResult>,
+    #[prost(int64, optional, tag="2")]
+    pub model_session_id: ::core::option::Option<i64>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RegisterRuntimeProcessRequest {

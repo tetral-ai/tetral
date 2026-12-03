@@ -43,9 +43,7 @@
       "tool_name": "Read",
       "route_capability": "machine_tool",
       "evaluated_permission": "ask",
-      "status": "pending",
-      "canonical_execution_input_json": "{\"path\":\"a\"}",
-      "provider_input_json": "{\"path\":\"a\"}"
+      "status": "pending"
     }
   ],
   "entries": [

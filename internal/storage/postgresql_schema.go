@@ -312,6 +312,7 @@ const (
 		tool_name TEXT NOT NULL,
 		route_capability TEXT NOT NULL,
 		evaluated_permission TEXT NOT NULL,
+		evaluation_json TEXT,
 		decision TEXT,
 		deny_message TEXT,
 		status TEXT NOT NULL,
@@ -390,8 +391,11 @@ const (
 		created_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL,
 		terminal_at TIMESTAMPTZ,
+		model_session_id BIGINT,
 		PRIMARY KEY (workspace_id, session_id, task_id),
 		UNIQUE (workspace_id, session_id, source_tool_use_event_id),
+		CONSTRAINT session_background_tasks_model_session_key UNIQUE (workspace_id, session_id, session_thread_id, model_session_id),
+		CONSTRAINT session_background_tasks_model_session_shape CHECK (model_session_id IS NULL OR model_session_id >= 1000),
 		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
 		CONSTRAINT session_background_tasks_owner_shape CHECK (
 			computer_id IS NOT NULL AND connection_id IS NOT NULL AND dispatch_message_id IS NOT NULL
@@ -649,8 +653,7 @@ const (
 				AND model_tool_call_id IS NOT NULL AND model_tool_call_id <> ''
 				AND execution_state IN ('pending', 'terminal_unconsumed', 'consumed')
 				AND task_id IS NOT NULL AND task_id <> ''
-				AND ((execution_state = 'pending' AND result_json IS NULL)
-					OR (execution_state <> 'pending' AND result_json IS NOT NULL))
+				AND ((execution_state = 'terminal_unconsumed') = (result_json IS NOT NULL))
 				AND ((execution_state = 'consumed') = (consumed_by_terminal_event_id IS NOT NULL))
 				AND ((execution_state = 'consumed') = (consumption_reason IS NOT NULL)))
 			OR (tool_kind = 'mcp'

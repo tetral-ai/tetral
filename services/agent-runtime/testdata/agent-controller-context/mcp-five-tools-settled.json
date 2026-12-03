@@ -43,13 +43,13 @@
         "{\"canonicalInput\":{\"mode\":\"oauth-success\"},\"modelToolCallId\":\"call_mcp_oauth_success\",\"toolName\":\"create_issue\",\"type\":\"tool_call\"}",
         "{\"canonicalInput\":{\"mode\":\"oauth-failure\"},\"modelToolCallId\":\"call_mcp_oauth_failure\",\"toolName\":\"create_issue\",\"type\":\"tool_call\"}",
         "{\"canonicalInput\":{\"mode\":\"cleanup\"},\"modelToolCallId\":\"call_mcp_production_cleanup\",\"toolName\":\"create_issue\",\"type\":\"tool_call\"}",
-        "{\"modelToolCallId\":\"call_mcp_production_cancelled\",\"result\":{\"type\":\"cancelled\"},\"type\":\"tool_result\"}",
-        "{\"modelToolCallId\":\"call_mcp_durable_claim\",\"result\":{\"output\":{\"text\":\"takeover claimant\"},\"type\":\"completed\"},\"type\":\"tool_result\"}",
-        "{\"modelToolCallId\":\"call_mcp_oauth_success\",\"result\":{\"output\":{\"text\":\"oauth refreshed\"},\"type\":\"completed\"},\"type\":\"tool_result\"}",
-        "{\"modelToolCallId\":\"call_mcp_oauth_failure\",\"result\":{\"error\":{\"message\":\"MCP tool execution is unavailable.\",\"type\":\"tool_error\"},\"type\":\"error\"},\"type\":\"tool_result\"}",
-        "{\"modelToolCallId\":\"call_mcp_production_cleanup\",\"result\":{\"output\":{\"text\":\"reacquired claimant\"},\"type\":\"completed\"},\"type\":\"tool_result\"}"
+        "{\"isError\":true,\"modelToolCallId\":\"call_mcp_production_cancelled\",\"output\":\"Tool execution outcome is unknown because the Thread was interrupted: the call may have run; check effects before retrying.\",\"type\":\"tool_result\"}",
+        "{\"modelToolCallId\":\"call_mcp_durable_claim\",\"output\":\"takeover claimant\",\"type\":\"tool_result\"}",
+        "{\"modelToolCallId\":\"call_mcp_oauth_success\",\"output\":\"oauth refreshed\",\"type\":\"tool_result\"}",
+        "{\"isError\":true,\"modelToolCallId\":\"call_mcp_oauth_failure\",\"output\":\"MCP tool execution is unavailable.\",\"type\":\"tool_result\"}",
+        "{\"modelToolCallId\":\"call_mcp_production_cleanup\",\"output\":\"reacquired claimant\",\"type\":\"tool_result\"}"
       ],
-      "content_bytes": "1344"
+      "content_bytes": "1305"
     }
   ],
   "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[{\"type\":\"tetral_agent_toolset\"}],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",

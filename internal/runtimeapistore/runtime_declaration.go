@@ -114,7 +114,9 @@ func writeToolDeclarationDigest(request *agentcontrollerv1.WriteEventRequest, pr
 	contextDelta := map[string]any{"parts": prepared.contextParts}
 	raw, err := marshalPreparedRuntimeToolDeclarationObject(map[string]any{
 		"assistant_context_delta": contextDelta,
+		"deny_message":            nullableDeclarationString(declaration.DenyMessage),
 		"evaluated_permission":    declaration.EvaluatedPermission,
+		"evaluation":              nullableDeclarationJSON(declaration.Evaluation),
 		"event_type":              declaration.EventType,
 		"mcp_server_name":         nullableDeclarationString(declaration.MCPServerName),
 		"model_request_id":        request.GetModelRequestId(),
@@ -368,42 +370,11 @@ func mcpToolRelinquishDeclarationDigest(request *agentcontrollerv1.RelinquishMcp
 	return runtimecontrol.Sha256Hex(canonical), nil
 }
 
-func canonicalRuntimeToolSettlement(settlement *agentcontrollerv1.RuntimeToolSettlement) (any, error) {
-	if settlement == nil {
-		return nil, nil
+func nullableDeclarationJSON(raw json.RawMessage) any {
+	if len(raw) == 0 {
+		return nil
 	}
-	value := map[string]any{"tool_use_event_id": settlement.GetToolUseEventId()}
-	switch outcome := settlement.GetOutcome().(type) {
-	case *agentcontrollerv1.RuntimeToolSettlement_Completed:
-		output, err := runtimecontrol.DecodeRuntimeDeclarationValue(outcome.Completed.GetOutputJson())
-		if err != nil || runtimecontrol.ValidateRuntimeBoundedText(output) != nil {
-			return nil, status.Error(codes.InvalidArgument, "runtime tool completion is invalid")
-		}
-		canonical, err := canonicalRuntimeDeclarationJSON(outcome.Completed.GetOutputJson())
-		if err != nil {
-			return nil, status.Error(codes.InvalidArgument, "runtime tool completion is invalid")
-		}
-		value["completed"] = map[string]any{"output": json.RawMessage(canonical)}
-	case *agentcontrollerv1.RuntimeToolSettlement_Error:
-		toolError, err := runtimecontrol.DecodeRuntimeToolErrorJSON(outcome.Error.GetErrorJson())
-		if err != nil {
-			return nil, status.Error(codes.InvalidArgument, "runtime tool error is invalid")
-		}
-		value["error"] = map[string]any{"error": toolError}
-	case *agentcontrollerv1.RuntimeToolSettlement_Cancelled:
-		var errorValue any
-		if outcome.Cancelled.ErrorJson != nil {
-			toolError, err := runtimecontrol.DecodeRuntimeToolErrorJSON(outcome.Cancelled.GetErrorJson())
-			if err != nil {
-				return nil, status.Error(codes.InvalidArgument, "runtime tool cancellation is invalid")
-			}
-			errorValue = toolError
-		}
-		value["cancelled"] = errorValue
-	default:
-		return nil, status.Error(codes.InvalidArgument, "runtime tool settlement outcome is missing")
-	}
-	return value, nil
+	return raw
 }
 
 func canonicalRuntimeDeclarationJSON(raw string) (string, error) {
@@ -946,7 +917,7 @@ func marshalPreparedRuntimeToolDeclarationObject(value map[string]any, prepared 
 	if !prepared.rawInputsNormalized {
 		return marshalRuntimeDeclarationObject(value)
 	}
-	keys := []string{"assistant_context_delta", "evaluated_permission", "event_type", "mcp_server_name", "model_request_id", "model_tool_call_id", "operation_kind", "provider_input", "public_execution_input", "route_capability", "runtime_write_id", "session_thread_id", "tool_name"}
+	keys := []string{"assistant_context_delta", "deny_message", "evaluated_permission", "evaluation", "event_type", "mcp_server_name", "model_request_id", "model_tool_call_id", "operation_kind", "provider_input", "public_execution_input", "route_capability", "runtime_write_id", "session_thread_id", "tool_name"}
 	if len(value) != len(keys) {
 		return marshalRuntimeDeclarationObject(value)
 	}

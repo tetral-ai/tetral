@@ -34,6 +34,7 @@ service AgentControllerService {
   rpc AdmitToolControl(AdmitToolControlRequest) returns (AdmitToolControlResponse);
   rpc CancelToolCall(CancelToolCallRequest) returns (CancelToolCallResponse);
   rpc AwaitToolCall(AwaitToolCallRequest) returns (AwaitToolCallResponse);
+  rpc SettleMachineCallResult(SettleMachineCallResultRequest) returns (SettleMachineCallResultResponse);
   rpc ResolveTransientAttachment(ResolveTransientAttachmentRequest) returns (ResolveTransientAttachmentResponse);
   rpc ResolveAttachment(ResolveAttachmentRequest) returns (ResolveAttachmentResponse);
   rpc ClaimMcpToolResult(ClaimMcpToolResultRequest) returns (ClaimMcpToolResultResponse);
@@ -114,42 +115,18 @@ message RuntimeContextToolCall {
 }
 message RuntimeContextToolResult {
   string model_tool_call_id = 1;
-  oneof outcome {
-    RuntimeContextToolCompleted completed = 2;
-    RuntimeContextToolError error = 3;
-    RuntimeContextToolCancelled cancelled = 4;
-  }
+  reserved 2, 3, 4;
+  reserved "completed", "error", "cancelled";
+  string output_json = 5;
+  bool is_error = 6;
 }
-
-message RuntimeContextToolCompleted {
-  string output_json = 1;
-}
-
-message RuntimeContextToolError {
-  string error_json = 1;
-}
-
-message RuntimeContextToolCancelled {}
 
 message RuntimeToolSettlement {
   string tool_use_event_id = 1;
-  oneof outcome {
-    RuntimeToolCompleted completed = 2;
-    RuntimeToolError error = 3;
-    RuntimeToolCancelled cancelled = 4;
-  }
-}
-
-message RuntimeToolCompleted {
-  string output_json = 1;
-}
-
-message RuntimeToolError {
-  string error_json = 1;
-}
-
-message RuntimeToolCancelled {
-  optional string error_json = 1;
+  reserved 2, 3, 4;
+  reserved "completed", "error", "cancelled";
+  optional string output_json = 5;
+  bool is_error = 6;
 }
 
 message PrefixConsumptionDraft {
@@ -203,6 +180,7 @@ message LoadContextResponse {
   RetryBudgets retry_budgets = 14;
   string machine_table_json = 15;
   LoadedThreadPrompt thread_prompt = 16;
+  repeated LoadedBackgroundTask background_tasks = 17;
 }
 
 message LoadedThreadPrompt {
@@ -274,11 +252,15 @@ message LoadedToolCall {
   string route_capability = 5;
   string evaluated_permission = 6;
   optional string decision = 7;
-  optional string deny_message = 8;
+  reserved 8, 10, 11;
+  reserved "deny_message", "canonical_execution_input_json", "provider_input_json";
   string status = 9;
-  string canonical_execution_input_json = 10;
-  optional string provider_input_json = 11;
   optional string mcp_server_name = 12;
+}
+
+message LoadedBackgroundTask {
+  int64 model_session_id = 1;
+  string task_id = 2;
 }
 
 message LoadedMachineCall {
@@ -392,19 +374,11 @@ message CommitInputsResponse {
 
 message CommitInputsBarrierStale {}
 
-message RuntimeInterruptToolFailed {
-  string error_json = 1;
-}
-message RuntimeInterruptToolCancelled {
-  optional string error_json = 1;
-}
-
 message RuntimeInterruptToolResult {
   string tool_use_event_id = 1;
-  oneof outcome {
-    RuntimeInterruptToolFailed error = 2;
-    RuntimeInterruptToolCancelled cancelled = 3;
-  }
+  reserved 2, 3;
+  reserved "error", "cancelled";
+  RuntimeContextToolResult result = 4;
 }
 
 message CommitInputsContextApplication {
@@ -450,9 +424,9 @@ message CommitTaskNotificationResultResponse {
 }
 
 message CommitTaskNotificationResultCommitted {
-  reserved 1;
-  reserved "context_delta";
-  repeated int64 assigned_context_sequences = 2;
+  reserved 1, 2;
+  reserved "context_delta", "assigned_context_sequences";
+  LoadedEntry committed_entry = 3;
 }
 message CommitTaskNotificationResultStale {}
 message CommitTaskNotificationResultBarrierStale {}
@@ -682,6 +656,8 @@ message RuntimeToolDeclaration {
   string route_capability = 7;
   optional string mcp_server_name = 8;
   repeated RuntimeContextReasoning leading_reasoning = 9;
+  optional string evaluation_json = 10;
+  optional string deny_message = 11;
 }
 
 message WriteEventResponse {
@@ -725,8 +701,12 @@ message SettleToolResultResponse {
   }
 }
 
-message ToolResultCommitted {}
-message ToolResultDuplicate {}
+message ToolResultCommitted {
+  RuntimeContextToolResult result = 1;
+}
+message ToolResultDuplicate {
+  RuntimeContextToolResult result = 1;
+}
 message ToolResultStale {}
 
 message WriteRequestEndRequest {
@@ -1201,7 +1181,25 @@ message AwaitToolCallResponse {
 }
 
 message ToolCallSettled {
-  string settlement_json = 1;
+  reserved 1;
+  reserved "settlement_json";
+}
+
+message SettleMachineCallResultRequest {
+  RuntimeScope scope = 1;
+  string tool_use_event_id = 2;
+}
+
+message SettleMachineCallResultResponse {
+  oneof outcome {
+    MachineCallResultSettled settled = 1;
+    ToolCallStale stale = 2;
+  }
+}
+
+message MachineCallResultSettled {
+  RuntimeContextToolResult result = 1;
+  optional int64 model_session_id = 2;
 }
 
 enum RuntimeProcessPhase {

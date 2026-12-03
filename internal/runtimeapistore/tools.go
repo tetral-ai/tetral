@@ -84,27 +84,33 @@ func lockSettleableToolRouteTx(
 	tx *dbconnect.Tx,
 	scope *agentcontrollerv1.RuntimeScope,
 	toolUseEventID string,
-) error {
+) (*runtimecontrol.ToolResult, error) {
 	var statusValue string
-	var decision sql.NullString
-	var resultEventID sql.NullString
+	var decision, denyMessage, resultEventID sql.NullString
 	err := tx.QueryRow(ctx,
-		`SELECT status, decision, result_event_id
+		`SELECT status, decision, deny_message, result_event_id
 		   FROM session_tool_calls
 		  WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3
 		    AND tool_use_event_id=$4
 		  FOR UPDATE`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), toolUseEventID,
-	).Scan(&statusValue, &decision, &resultEventID)
+	).Scan(&statusValue, &decision, &denyMessage, &resultEventID)
 	if dbconnect.IsNoRows(err) {
-		return status.Error(codes.FailedPrecondition, "durable Tool settlement route is missing")
+		return nil, status.Error(codes.FailedPrecondition, "durable Tool settlement route is missing")
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if statusValue != "resolving" || !decision.Valid ||
 		(decision.String != "allow" && decision.String != "deny") || resultEventID.Valid {
-		return status.Error(codes.FailedPrecondition, "durable Tool route is not settleable")
+		return nil, status.Error(codes.FailedPrecondition, "durable Tool route is not settleable")
 	}
-	return nil
+	if decision.String != "deny" {
+		return nil, nil
+	}
+	denial := runtimecontrol.ErrorToolResult(runtimecontrol.MessageClientDenied)
+	if denyMessage.String != "" {
+		denial = runtimecontrol.ErrorToolResult(denyMessage.String)
+	}
+	return &denial, nil
 }

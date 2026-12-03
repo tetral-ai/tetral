@@ -22,12 +22,9 @@ var runtimeAPITextFields = map[string]string{
 	"RuntimeContextToolCall.tool_name":                             "identifier",
 	"RuntimeContextToolCall.provider_input_json":                   "content:model",
 	"RuntimeContextToolResult.model_tool_call_id":                  "identifier",
-	"RuntimeContextToolCompleted.output_json":                      "content:model",
-	"RuntimeContextToolError.error_json":                           "removed:RS-19",
+	"RuntimeContextToolResult.output_json":                         "content:model",
 	"RuntimeToolSettlement.tool_use_event_id":                      "identifier",
-	"RuntimeToolCompleted.output_json":                             "content:model",
-	"RuntimeToolError.error_json":                                  "removed:RS-19",
-	"RuntimeToolCancelled.error_json":                              "removed:RS-19",
+	"RuntimeToolSettlement.output_json":                            "content:model",
 	"PrefixConsumptionDraft.child_thread_id":                       "identifier",
 	"PrefixConsumptionDraft.parent_boundary_event_id":              "identifier",
 	"RuntimeBindingRef.binding_id":                                 "identifier",
@@ -70,11 +67,9 @@ var runtimeAPITextFields = map[string]string{
 	"LoadedToolCall.route_capability":                              "identifier",
 	"LoadedToolCall.evaluated_permission":                          "identifier",
 	"LoadedToolCall.decision":                                      "identifier",
-	"LoadedToolCall.deny_message":                                  "text",
 	"LoadedToolCall.status":                                        "identifier",
-	"LoadedToolCall.canonical_execution_input_json":                "content:model",
-	"LoadedToolCall.provider_input_json":                           "content:model",
 	"LoadedToolCall.mcp_server_name":                               "identifier",
+	"LoadedBackgroundTask.task_id":                                 "identifier",
 	"LoadedMachineCall.tool_use_event_id":                          "identifier",
 	"LoadedMachineCall.tool_kind":                                  "identifier",
 	"LoadedMachineCall.tool_name":                                  "identifier",
@@ -105,8 +100,6 @@ var runtimeAPITextFields = map[string]string{
 	"RefreshRuntimeBindingTokenResponse.runtime_binding_token":     "identifier",
 	"CommitInputsRequest.runtime_input_id":                         "identifier",
 	"CommitInputsRequest.approval_review_text":                     "content:model",
-	"RuntimeInterruptToolFailed.error_json":                        "removed:RS-19",
-	"RuntimeInterruptToolCancelled.error_json":                     "removed:RS-19",
 	"RuntimeInterruptToolResult.tool_use_event_id":                 "identifier",
 	"CommitInputsContextApplication.pending_attachment_json":       "content:model",
 	"CommitInputsInterruptApplication.cancelled_runtime_input_ids": "identifier",
@@ -167,6 +160,8 @@ var runtimeAPITextFields = map[string]string{
 	"RuntimeToolDeclaration.evaluated_permission":                  "identifier",
 	"RuntimeToolDeclaration.route_capability":                      "identifier",
 	"RuntimeToolDeclaration.mcp_server_name":                       "identifier",
+	"RuntimeToolDeclaration.evaluation_json":                       "content:record",
+	"RuntimeToolDeclaration.deny_message":                          "text",
 	"WriteEventCommitted.event_id":                                 "identifier",
 	"WriteEventDuplicate.event_id":                                 "identifier",
 	"WriteRequestEndRequest.runtime_write_id":                      "identifier",
@@ -250,7 +245,7 @@ var runtimeAPITextFields = map[string]string{
 	"AdmitToolControlRequest.chars":                                "content:model",
 	"CancelToolCallRequest.tool_use_event_id":                      "identifier",
 	"AwaitToolCallRequest.tool_use_event_id":                       "identifier",
-	"ToolCallSettled.settlement_json":                              "removed:RS-20",
+	"SettleMachineCallResultRequest.tool_use_event_id":             "identifier",
 	"RegisterRuntimeProcessRequest.runtime_process_id":             "identifier",
 	"RegisterRuntimeProcessRequest.address":                        "identifier",
 	"RegisterRuntimeProcessResponse.runtime_process_id":            "identifier",
@@ -336,7 +331,6 @@ func TestEveryRuntimeAPITextFieldIsAnIdentifierATextOrContent(t *testing.T) {
 		switch {
 		case class == "identifier", class == "text":
 		case strings.HasPrefix(class, "content:"):
-		case strings.HasPrefix(class, "removed:"):
 		default:
 			t.Fatalf("field %s has the class %q", field, class)
 		}

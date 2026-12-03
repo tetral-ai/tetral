@@ -52,7 +52,7 @@ func TestStateRowsNeedTheirRequestAndOutliveTheirEvents(t *testing.T) {
 		   tool_name, input_json, ack_status, model_tool_call_id, execution_state, task_id, result_json,
 		   consumed_by_terminal_event_id, consumption_reason, created_at, updated_at)
 		 VALUES ('workspace_state_rows', 'sesn_state_rows', 'thr_state_rows', '` + eventID + `', 'machine_tool', 'hash',
-		   'exec_command', '{}', 'committed', 'call_state_rows', 'consumed', 'task_state_rows', '{}',
+		   'exec_command', '{}', 'committed', 'call_state_rows', 'consumed', 'task_state_rows', NULL,
 		   '` + eventID + `', 'conversation_tool_result', now(), now())`,
 		`INSERT INTO session_thread_context_prefixes (workspace_id, session_id, child_thread_id, parent_thread_id, parent_boundary_event_id, entries_json, created_at)
 		 VALUES ('workspace_state_rows', 'sesn_state_rows', 'thr_state_rows_child', 'thr_state_rows', '` + eventID + `', '[]', now())`,

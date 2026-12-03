@@ -9,7 +9,7 @@ import (
 )
 
 func RuntimeAPIToolDeclarationForTest(modelToolCallID, toolName, inputJSON, permission, routeCapability string) *agentcontrollerv1.RuntimeToolDeclaration {
-	return &agentcontrollerv1.RuntimeToolDeclaration{
+	declaration := &agentcontrollerv1.RuntimeToolDeclaration{
 		EventKind:                agentcontrollerv1.RuntimeToolEventKind_RUNTIME_TOOL_EVENT_KIND_TOOL,
 		ModelToolCallId:          modelToolCallID,
 		ToolName:                 toolName,
@@ -17,6 +17,18 @@ func RuntimeAPIToolDeclarationForTest(modelToolCallID, toolName, inputJSON, perm
 		EvaluatedPermission:      permission,
 		RouteCapability:          routeCapability,
 	}
+	switch permission {
+	case "allow":
+		evaluation := `{"type":"always_allow"}`
+		declaration.EvaluationJson = &evaluation
+	case "ask":
+		evaluation := `{"type":"always_ask"}`
+		declaration.EvaluationJson = &evaluation
+	case "deny":
+		denyMessage := "The tool call was refused."
+		declaration.DenyMessage = &denyMessage
+	}
+	return declaration
 }
 
 func SeedRuntimeAPISession(t testing.TB, db *sql.DB, workspaceID string, sessionID string, threadID string) {

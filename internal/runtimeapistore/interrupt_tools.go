@@ -6,9 +6,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
@@ -35,19 +32,7 @@ func settleInterruptedThreadToolsTx(
 		if err != nil {
 			return nil, err
 		}
-		projection := &agentcontrollerv1.RuntimeInterruptToolResult{ToolUseEventId: call.ToolUseEventID}
-		switch outcome := closed.Settlement.GetOutcome().(type) {
-		case *agentcontrollerv1.RuntimeToolSettlement_Error:
-			projection.Outcome = &agentcontrollerv1.RuntimeInterruptToolResult_Error{
-				Error: &agentcontrollerv1.RuntimeInterruptToolFailed{ErrorJson: outcome.Error.GetErrorJson()},
-			}
-		case *agentcontrollerv1.RuntimeToolSettlement_Cancelled:
-			projection.Outcome = &agentcontrollerv1.RuntimeInterruptToolResult_Cancelled{
-				Cancelled: &agentcontrollerv1.RuntimeInterruptToolCancelled{ErrorJson: outcome.Cancelled.ErrorJson},
-			}
-		default:
-			return nil, status.Error(codes.Internal, "interrupt Tool outcome is not terminal")
-		}
+		projection := &agentcontrollerv1.RuntimeInterruptToolResult{ToolUseEventId: call.ToolUseEventID, Result: closed.Result}
 		projections = append(projections, projection)
 	}
 	return projections, nil

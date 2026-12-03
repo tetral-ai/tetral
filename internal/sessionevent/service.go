@@ -199,7 +199,7 @@ func prepareIncomingEvents(request AppendRequest, limits Limits) ([]preparedEven
 			if event.Result == ToolConfirmationResultAllow && event.DenyMessage != "" {
 				return nil, &ValidationError{Message: "deny_message is only valid with deny"}
 			}
-			if event.Result == ToolConfirmationResultDeny && !runtimecontrol.StoredToolErrorWithinBound(map[string]any{"type": "tool_denied", "message": event.DenyMessage}) {
+			if event.Result == ToolConfirmationResultDeny && !runtimecontrol.DenyMessageWithinBound(event.DenyMessage) {
 				return nil, &ValidationError{Message: "deny_message is too long; shorten the denial reason"}
 			}
 			payload, err := json.Marshal(toolConfirmationPayload{

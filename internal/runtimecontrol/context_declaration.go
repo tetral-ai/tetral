@@ -11,8 +11,6 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-
-	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
 const RuntimeProviderMetadataMaxBytes = 16 * 1024
@@ -43,36 +41,6 @@ var runtimeSensitiveTextPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)\btool output\b`),
 	regexp.MustCompile(`(?i)\bstack trace\b`),
 	regexp.MustCompile(`(?i)\bcause value\b`),
-}
-
-func CanonicalRuntimeToolResultOutcome(result *agentcontrollerv1.RuntimeContextToolResult) (map[string]any, error) {
-	switch value := result.GetOutcome().(type) {
-	case *agentcontrollerv1.RuntimeContextToolResult_Completed:
-		if value.Completed == nil {
-			return nil, status.Error(codes.InvalidArgument, "runtime tool completion is invalid")
-		}
-		output, err := DecodeRuntimeDeclarationValue(value.Completed.GetOutputJson())
-		if err != nil || validateRuntimeContextToolOutput(output) != nil {
-			return nil, status.Error(codes.InvalidArgument, "runtime tool completion is invalid")
-		}
-		return map[string]any{"type": "completed", "output": output}, nil
-	case *agentcontrollerv1.RuntimeContextToolResult_Error:
-		if value.Error == nil {
-			return nil, status.Error(codes.InvalidArgument, "runtime tool error is invalid")
-		}
-		failure, err := DecodeRuntimeToolErrorJSON(value.Error.GetErrorJson())
-		if err != nil {
-			return nil, status.Error(codes.InvalidArgument, "runtime tool error is invalid")
-		}
-		return map[string]any{"type": "error", "error": failure}, nil
-	case *agentcontrollerv1.RuntimeContextToolResult_Cancelled:
-		if value.Cancelled == nil {
-			return nil, status.Error(codes.InvalidArgument, "runtime tool cancellation is invalid")
-		}
-		return map[string]any{"type": "cancelled"}, nil
-	default:
-		return nil, status.Error(codes.InvalidArgument, "runtime tool result outcome is missing")
-	}
 }
 
 func DecodeStoredRuntimeContextParts(raw string) ([]json.RawMessage, error) {
@@ -134,96 +102,11 @@ func ValidateStoredRuntimeContextPart(part map[string]any) error {
 			return fmt.Errorf("invalid media")
 		}
 	case "tool_result":
-		if RequireRuntimeObjectFields(part,
-			[]string{"type", "modelToolCallId", "result"},
-			[]string{"type", "modelToolCallId", "result"},
-		) != nil || !RuntimeAlreadyCanonicalIdentifier(part["modelToolCallId"]) {
-			return fmt.Errorf("invalid tool result")
-		}
-		result, ok := part["result"].(map[string]any)
-		if !ok || validateStoredRuntimeToolResult(result) != nil {
+		if validateStoredToolResultPart(part) != nil {
 			return fmt.Errorf("invalid tool result")
 		}
 	default:
 		return fmt.Errorf("invalid context part kind")
-	}
-	return nil
-}
-
-func validateStoredRuntimeToolResult(result map[string]any) error {
-	statusValue, _ := result["type"].(string)
-	switch statusValue {
-	case "completed":
-		if RequireRuntimeObjectFields(result, []string{"type", "output"}, []string{"type", "output"}) != nil || validateRuntimeContextToolOutput(result["output"]) != nil {
-			return fmt.Errorf("invalid completion")
-		}
-	case "error":
-		if RequireRuntimeObjectFields(result, []string{"type", "error"}, []string{"type", "error"}) != nil || validateStoredToolError(result["error"]) != nil {
-			return fmt.Errorf("invalid error")
-		}
-	case "cancelled":
-		if RequireRuntimeObjectFields(result, []string{"type"}, []string{"type"}) != nil {
-			return fmt.Errorf("invalid cancellation")
-		}
-	default:
-		return fmt.Errorf("invalid result status")
-	}
-	return nil
-}
-
-func ValidateRuntimeBoundedText(value any) error {
-	output, ok := value.(map[string]any)
-	if !ok || RequireRuntimeObjectFields(output, []string{"text", "truncated"}, []string{"text", "truncated"}) != nil {
-		return fmt.Errorf("invalid bounded text")
-	}
-	if _, ok := output["text"].(string); !ok {
-		return fmt.Errorf("invalid bounded text")
-	}
-	if _, ok := output["truncated"].(bool); !ok || RuntimeJSONBytes(map[string]any{"text": output["text"]}) > RuntimeToolOutputJSONMaxBytes {
-		return fmt.Errorf("invalid bounded text")
-	}
-	return nil
-}
-
-func validateRuntimeContextToolOutput(value any) error {
-	output, ok := value.(map[string]any)
-	if !ok || RequireRuntimeObjectFields(output, []string{"text"}, []string{"text"}) != nil {
-		return fmt.Errorf("invalid context Tool output")
-	}
-	if _, ok := output["text"].(string); !ok || RuntimeJSONBytes(output) > RuntimeToolOutputJSONMaxBytes {
-		return fmt.Errorf("invalid context Tool output")
-	}
-	return nil
-}
-
-func StoredToolErrorWithinBound(toolError map[string]any) bool {
-	return RuntimeJSONBytes(map[string]any{"error": toolError}) <= RuntimeToolOutputJSONMaxBytes
-}
-
-func validateRuntimeToolError(value any) error {
-	if err := validateStoredToolError(value); err != nil {
-		return err
-	}
-	toolError := value.(map[string]any)
-	if !runtimeAlreadyCanonicalText(toolError["message"]) || !StoredToolErrorWithinBound(toolError) {
-		return fmt.Errorf("invalid Tool error")
-	}
-	return nil
-}
-
-func validateStoredToolError(value any) error {
-	toolError, ok := value.(map[string]any)
-	if !ok || RequireRuntimeObjectFields(toolError, []string{"type", "message"}, []string{"type", "message", "retryable"}) != nil ||
-		!RuntimeAlreadyCanonicalIdentifier(toolError["type"]) {
-		return fmt.Errorf("invalid Tool error")
-	}
-	if _, ok := toolError["message"].(string); !ok {
-		return fmt.Errorf("invalid Tool error")
-	}
-	if retryable, exists := toolError["retryable"]; exists {
-		if _, ok := retryable.(bool); !ok {
-			return fmt.Errorf("invalid Tool error retryability")
-		}
 	}
 	return nil
 }

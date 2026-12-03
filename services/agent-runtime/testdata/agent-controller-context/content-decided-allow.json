@@ -44,9 +44,7 @@
       "route_capability": "machine_tool",
       "evaluated_permission": "ask",
       "decision": "allow",
-      "status": "resolving",
-      "canonical_execution_input_json": "{\"path\":\"a\"}",
-      "provider_input_json": "{\"path\":\"a\"}"
+      "status": "resolving"
     }
   ],
   "entries": [

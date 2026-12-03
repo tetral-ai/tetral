@@ -35,8 +35,24 @@ pub enum ContextPart {
     },
     ToolResult {
         call: ModelToolCallId,
-        result: Arc<str>,
+        output: Arc<[ToolResultItem]>,
+        kind: ToolResultKind,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToolResultItem {
+    Text(Arc<str>),
+    Media {
+        attachment: AttachmentId,
+        media_type: MediaType,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolResultKind {
+    Success,
+    Error,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

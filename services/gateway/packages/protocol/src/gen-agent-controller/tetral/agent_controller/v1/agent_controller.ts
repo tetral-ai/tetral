@@ -511,39 +511,14 @@ export interface RuntimeContextToolCall {
 
 export interface RuntimeContextToolResult {
   modelToolCallId: string;
-  completed?: RuntimeContextToolCompleted | undefined;
-  error?: RuntimeContextToolError | undefined;
-  cancelled?: RuntimeContextToolCancelled | undefined;
-}
-
-export interface RuntimeContextToolCompleted {
   outputJson: string;
-}
-
-export interface RuntimeContextToolError {
-  errorJson: string;
-}
-
-export interface RuntimeContextToolCancelled {
+  isError: boolean;
 }
 
 export interface RuntimeToolSettlement {
   toolUseEventId: string;
-  completed?: RuntimeToolCompleted | undefined;
-  error?: RuntimeToolError | undefined;
-  cancelled?: RuntimeToolCancelled | undefined;
-}
-
-export interface RuntimeToolCompleted {
-  outputJson: string;
-}
-
-export interface RuntimeToolError {
-  errorJson: string;
-}
-
-export interface RuntimeToolCancelled {
-  errorJson?: string | undefined;
+  outputJson?: string | undefined;
+  isError: boolean;
 }
 
 export interface PrefixConsumptionDraft {
@@ -593,6 +568,7 @@ export interface LoadContextResponse {
   retryBudgets: RetryBudgets | undefined;
   machineTableJson: string;
   threadPrompt: LoadedThreadPrompt | undefined;
+  backgroundTasks: LoadedBackgroundTask[];
 }
 
 export interface LoadedThreadPrompt {
@@ -664,11 +640,13 @@ export interface LoadedToolCall {
   routeCapability: string;
   evaluatedPermission: string;
   decision?: string | undefined;
-  denyMessage?: string | undefined;
   status: string;
-  canonicalExecutionInputJson: string;
-  providerInputJson?: string | undefined;
   mcpServerName?: string | undefined;
+}
+
+export interface LoadedBackgroundTask {
+  modelSessionId: number;
+  taskId: string;
 }
 
 export interface LoadedMachineCall {
@@ -776,18 +754,9 @@ export interface CommitInputsResponse {
 export interface CommitInputsBarrierStale {
 }
 
-export interface RuntimeInterruptToolFailed {
-  errorJson: string;
-}
-
-export interface RuntimeInterruptToolCancelled {
-  errorJson?: string | undefined;
-}
-
 export interface RuntimeInterruptToolResult {
   toolUseEventId: string;
-  error?: RuntimeInterruptToolFailed | undefined;
-  cancelled?: RuntimeInterruptToolCancelled | undefined;
+  result: RuntimeContextToolResult | undefined;
 }
 
 export interface CommitInputsContextApplication {
@@ -825,7 +794,7 @@ export interface CommitTaskNotificationResultResponse {
 }
 
 export interface CommitTaskNotificationResultCommitted {
-  assignedContextSequences: number[];
+  committedEntry: LoadedEntry | undefined;
 }
 
 export interface CommitTaskNotificationResultStale {
@@ -1029,6 +998,8 @@ export interface RuntimeToolDeclaration {
   routeCapability: string;
   mcpServerName?: string | undefined;
   leadingReasoning: RuntimeContextReasoning[];
+  evaluationJson?: string | undefined;
+  denyMessage?: string | undefined;
 }
 
 export interface WriteEventResponse {
@@ -1066,9 +1037,11 @@ export interface SettleToolResultResponse {
 }
 
 export interface ToolResultCommitted {
+  result: RuntimeContextToolResult | undefined;
 }
 
 export interface ToolResultDuplicate {
+  result: RuntimeContextToolResult | undefined;
 }
 
 export interface ToolResultStale {
@@ -1537,7 +1510,21 @@ export interface AwaitToolCallResponse {
 }
 
 export interface ToolCallSettled {
-  settlementJson: string;
+}
+
+export interface SettleMachineCallResultRequest {
+  scope: RuntimeScope | undefined;
+  toolUseEventId: string;
+}
+
+export interface SettleMachineCallResultResponse {
+  settled?: MachineCallResultSettled | undefined;
+  stale?: ToolCallStale | undefined;
+}
+
+export interface MachineCallResultSettled {
+  result: RuntimeContextToolResult | undefined;
+  modelSessionId?: number | undefined;
 }
 
 export interface RegisterRuntimeProcessRequest {
@@ -2221,7 +2208,7 @@ export const RuntimeContextToolCall: MessageFns<RuntimeContextToolCall> = {
 };
 
 function createBaseRuntimeContextToolResult(): RuntimeContextToolResult {
-  return { modelToolCallId: "", completed: undefined, error: undefined, cancelled: undefined };
+  return { modelToolCallId: "", outputJson: "", isError: false };
 }
 
 export const RuntimeContextToolResult: MessageFns<RuntimeContextToolResult> = {
@@ -2229,14 +2216,11 @@ export const RuntimeContextToolResult: MessageFns<RuntimeContextToolResult> = {
     if (message.modelToolCallId !== "") {
       writer.uint32(10).string(message.modelToolCallId);
     }
-    if (message.completed !== undefined) {
-      RuntimeContextToolCompleted.encode(message.completed, writer.uint32(18).fork()).join();
+    if (message.outputJson !== "") {
+      writer.uint32(42).string(message.outputJson);
     }
-    if (message.error !== undefined) {
-      RuntimeContextToolError.encode(message.error, writer.uint32(26).fork()).join();
-    }
-    if (message.cancelled !== undefined) {
-      RuntimeContextToolCancelled.encode(message.cancelled, writer.uint32(34).fork()).join();
+    if (message.isError !== false) {
+      writer.uint32(48).bool(message.isError);
     }
     return writer;
   },
@@ -2256,28 +2240,20 @@ export const RuntimeContextToolResult: MessageFns<RuntimeContextToolResult> = {
           message.modelToolCallId = reader.string();
           continue;
         }
-        case 2: {
-          if (tag !== 18) {
+        case 5: {
+          if (tag !== 42) {
             break;
           }
 
-          message.completed = RuntimeContextToolCompleted.decode(reader, reader.uint32());
+          message.outputJson = reader.string();
           continue;
         }
-        case 3: {
-          if (tag !== 26) {
+        case 6: {
+          if (tag !== 48) {
             break;
           }
 
-          message.error = RuntimeContextToolError.decode(reader, reader.uint32());
-          continue;
-        }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.cancelled = RuntimeContextToolCancelled.decode(reader, reader.uint32());
+          message.isError = reader.bool();
           continue;
         }
       }
@@ -2296,9 +2272,16 @@ export const RuntimeContextToolResult: MessageFns<RuntimeContextToolResult> = {
         : isSet(object.model_tool_call_id)
         ? globalThis.String(object.model_tool_call_id)
         : "",
-      completed: isSet(object.completed) ? RuntimeContextToolCompleted.fromJSON(object.completed) : undefined,
-      error: isSet(object.error) ? RuntimeContextToolError.fromJSON(object.error) : undefined,
-      cancelled: isSet(object.cancelled) ? RuntimeContextToolCancelled.fromJSON(object.cancelled) : undefined,
+      outputJson: isSet(object.outputJson)
+        ? globalThis.String(object.outputJson)
+        : isSet(object.output_json)
+        ? globalThis.String(object.output_json)
+        : "",
+      isError: isSet(object.isError)
+        ? globalThis.Boolean(object.isError)
+        : isSet(object.is_error)
+        ? globalThis.Boolean(object.is_error)
+        : false,
     };
   },
 
@@ -2307,14 +2290,11 @@ export const RuntimeContextToolResult: MessageFns<RuntimeContextToolResult> = {
     if (message.modelToolCallId !== "") {
       obj.modelToolCallId = message.modelToolCallId;
     }
-    if (message.completed !== undefined) {
-      obj.completed = RuntimeContextToolCompleted.toJSON(message.completed);
+    if (message.outputJson !== "") {
+      obj.outputJson = message.outputJson;
     }
-    if (message.error !== undefined) {
-      obj.error = RuntimeContextToolError.toJSON(message.error);
-    }
-    if (message.cancelled !== undefined) {
-      obj.cancelled = RuntimeContextToolCancelled.toJSON(message.cancelled);
+    if (message.isError !== false) {
+      obj.isError = message.isError;
     }
     return obj;
   },
@@ -2325,192 +2305,14 @@ export const RuntimeContextToolResult: MessageFns<RuntimeContextToolResult> = {
   fromPartial<I extends Exact<DeepPartial<RuntimeContextToolResult>, I>>(object: I): RuntimeContextToolResult {
     const message = createBaseRuntimeContextToolResult();
     message.modelToolCallId = object.modelToolCallId ?? "";
-    message.completed = (object.completed !== undefined && object.completed !== null)
-      ? RuntimeContextToolCompleted.fromPartial(object.completed)
-      : undefined;
-    message.error = (object.error !== undefined && object.error !== null)
-      ? RuntimeContextToolError.fromPartial(object.error)
-      : undefined;
-    message.cancelled = (object.cancelled !== undefined && object.cancelled !== null)
-      ? RuntimeContextToolCancelled.fromPartial(object.cancelled)
-      : undefined;
-    return message;
-  },
-};
-
-function createBaseRuntimeContextToolCompleted(): RuntimeContextToolCompleted {
-  return { outputJson: "" };
-}
-
-export const RuntimeContextToolCompleted: MessageFns<RuntimeContextToolCompleted> = {
-  encode(message: RuntimeContextToolCompleted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.outputJson !== "") {
-      writer.uint32(10).string(message.outputJson);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): RuntimeContextToolCompleted {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseRuntimeContextToolCompleted();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.outputJson = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): RuntimeContextToolCompleted {
-    return {
-      outputJson: isSet(object.outputJson)
-        ? globalThis.String(object.outputJson)
-        : isSet(object.output_json)
-        ? globalThis.String(object.output_json)
-        : "",
-    };
-  },
-
-  toJSON(message: RuntimeContextToolCompleted): unknown {
-    const obj: any = {};
-    if (message.outputJson !== "") {
-      obj.outputJson = message.outputJson;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<RuntimeContextToolCompleted>, I>>(base?: I): RuntimeContextToolCompleted {
-    return RuntimeContextToolCompleted.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<RuntimeContextToolCompleted>, I>>(object: I): RuntimeContextToolCompleted {
-    const message = createBaseRuntimeContextToolCompleted();
     message.outputJson = object.outputJson ?? "";
-    return message;
-  },
-};
-
-function createBaseRuntimeContextToolError(): RuntimeContextToolError {
-  return { errorJson: "" };
-}
-
-export const RuntimeContextToolError: MessageFns<RuntimeContextToolError> = {
-  encode(message: RuntimeContextToolError, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.errorJson !== "") {
-      writer.uint32(10).string(message.errorJson);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): RuntimeContextToolError {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseRuntimeContextToolError();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.errorJson = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): RuntimeContextToolError {
-    return {
-      errorJson: isSet(object.errorJson)
-        ? globalThis.String(object.errorJson)
-        : isSet(object.error_json)
-        ? globalThis.String(object.error_json)
-        : "",
-    };
-  },
-
-  toJSON(message: RuntimeContextToolError): unknown {
-    const obj: any = {};
-    if (message.errorJson !== "") {
-      obj.errorJson = message.errorJson;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<RuntimeContextToolError>, I>>(base?: I): RuntimeContextToolError {
-    return RuntimeContextToolError.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<RuntimeContextToolError>, I>>(object: I): RuntimeContextToolError {
-    const message = createBaseRuntimeContextToolError();
-    message.errorJson = object.errorJson ?? "";
-    return message;
-  },
-};
-
-function createBaseRuntimeContextToolCancelled(): RuntimeContextToolCancelled {
-  return {};
-}
-
-export const RuntimeContextToolCancelled: MessageFns<RuntimeContextToolCancelled> = {
-  encode(_: RuntimeContextToolCancelled, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): RuntimeContextToolCancelled {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseRuntimeContextToolCancelled();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(_: any): RuntimeContextToolCancelled {
-    return {};
-  },
-
-  toJSON(_: RuntimeContextToolCancelled): unknown {
-    const obj: any = {};
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<RuntimeContextToolCancelled>, I>>(base?: I): RuntimeContextToolCancelled {
-    return RuntimeContextToolCancelled.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<RuntimeContextToolCancelled>, I>>(_: I): RuntimeContextToolCancelled {
-    const message = createBaseRuntimeContextToolCancelled();
+    message.isError = object.isError ?? false;
     return message;
   },
 };
 
 function createBaseRuntimeToolSettlement(): RuntimeToolSettlement {
-  return { toolUseEventId: "", completed: undefined, error: undefined, cancelled: undefined };
+  return { toolUseEventId: "", outputJson: undefined, isError: false };
 }
 
 export const RuntimeToolSettlement: MessageFns<RuntimeToolSettlement> = {
@@ -2518,14 +2320,11 @@ export const RuntimeToolSettlement: MessageFns<RuntimeToolSettlement> = {
     if (message.toolUseEventId !== "") {
       writer.uint32(10).string(message.toolUseEventId);
     }
-    if (message.completed !== undefined) {
-      RuntimeToolCompleted.encode(message.completed, writer.uint32(18).fork()).join();
+    if (message.outputJson !== undefined) {
+      writer.uint32(42).string(message.outputJson);
     }
-    if (message.error !== undefined) {
-      RuntimeToolError.encode(message.error, writer.uint32(26).fork()).join();
-    }
-    if (message.cancelled !== undefined) {
-      RuntimeToolCancelled.encode(message.cancelled, writer.uint32(34).fork()).join();
+    if (message.isError !== false) {
+      writer.uint32(48).bool(message.isError);
     }
     return writer;
   },
@@ -2545,28 +2344,20 @@ export const RuntimeToolSettlement: MessageFns<RuntimeToolSettlement> = {
           message.toolUseEventId = reader.string();
           continue;
         }
-        case 2: {
-          if (tag !== 18) {
+        case 5: {
+          if (tag !== 42) {
             break;
           }
 
-          message.completed = RuntimeToolCompleted.decode(reader, reader.uint32());
+          message.outputJson = reader.string();
           continue;
         }
-        case 3: {
-          if (tag !== 26) {
+        case 6: {
+          if (tag !== 48) {
             break;
           }
 
-          message.error = RuntimeToolError.decode(reader, reader.uint32());
-          continue;
-        }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.cancelled = RuntimeToolCancelled.decode(reader, reader.uint32());
+          message.isError = reader.bool();
           continue;
         }
       }
@@ -2585,9 +2376,16 @@ export const RuntimeToolSettlement: MessageFns<RuntimeToolSettlement> = {
         : isSet(object.tool_use_event_id)
         ? globalThis.String(object.tool_use_event_id)
         : "",
-      completed: isSet(object.completed) ? RuntimeToolCompleted.fromJSON(object.completed) : undefined,
-      error: isSet(object.error) ? RuntimeToolError.fromJSON(object.error) : undefined,
-      cancelled: isSet(object.cancelled) ? RuntimeToolCancelled.fromJSON(object.cancelled) : undefined,
+      outputJson: isSet(object.outputJson)
+        ? globalThis.String(object.outputJson)
+        : isSet(object.output_json)
+        ? globalThis.String(object.output_json)
+        : undefined,
+      isError: isSet(object.isError)
+        ? globalThis.Boolean(object.isError)
+        : isSet(object.is_error)
+        ? globalThis.Boolean(object.is_error)
+        : false,
     };
   },
 
@@ -2596,14 +2394,11 @@ export const RuntimeToolSettlement: MessageFns<RuntimeToolSettlement> = {
     if (message.toolUseEventId !== "") {
       obj.toolUseEventId = message.toolUseEventId;
     }
-    if (message.completed !== undefined) {
-      obj.completed = RuntimeToolCompleted.toJSON(message.completed);
+    if (message.outputJson !== undefined) {
+      obj.outputJson = message.outputJson;
     }
-    if (message.error !== undefined) {
-      obj.error = RuntimeToolError.toJSON(message.error);
-    }
-    if (message.cancelled !== undefined) {
-      obj.cancelled = RuntimeToolCancelled.toJSON(message.cancelled);
+    if (message.isError !== false) {
+      obj.isError = message.isError;
     }
     return obj;
   },
@@ -2614,207 +2409,8 @@ export const RuntimeToolSettlement: MessageFns<RuntimeToolSettlement> = {
   fromPartial<I extends Exact<DeepPartial<RuntimeToolSettlement>, I>>(object: I): RuntimeToolSettlement {
     const message = createBaseRuntimeToolSettlement();
     message.toolUseEventId = object.toolUseEventId ?? "";
-    message.completed = (object.completed !== undefined && object.completed !== null)
-      ? RuntimeToolCompleted.fromPartial(object.completed)
-      : undefined;
-    message.error = (object.error !== undefined && object.error !== null)
-      ? RuntimeToolError.fromPartial(object.error)
-      : undefined;
-    message.cancelled = (object.cancelled !== undefined && object.cancelled !== null)
-      ? RuntimeToolCancelled.fromPartial(object.cancelled)
-      : undefined;
-    return message;
-  },
-};
-
-function createBaseRuntimeToolCompleted(): RuntimeToolCompleted {
-  return { outputJson: "" };
-}
-
-export const RuntimeToolCompleted: MessageFns<RuntimeToolCompleted> = {
-  encode(message: RuntimeToolCompleted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.outputJson !== "") {
-      writer.uint32(10).string(message.outputJson);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): RuntimeToolCompleted {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseRuntimeToolCompleted();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.outputJson = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): RuntimeToolCompleted {
-    return {
-      outputJson: isSet(object.outputJson)
-        ? globalThis.String(object.outputJson)
-        : isSet(object.output_json)
-        ? globalThis.String(object.output_json)
-        : "",
-    };
-  },
-
-  toJSON(message: RuntimeToolCompleted): unknown {
-    const obj: any = {};
-    if (message.outputJson !== "") {
-      obj.outputJson = message.outputJson;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<RuntimeToolCompleted>, I>>(base?: I): RuntimeToolCompleted {
-    return RuntimeToolCompleted.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<RuntimeToolCompleted>, I>>(object: I): RuntimeToolCompleted {
-    const message = createBaseRuntimeToolCompleted();
-    message.outputJson = object.outputJson ?? "";
-    return message;
-  },
-};
-
-function createBaseRuntimeToolError(): RuntimeToolError {
-  return { errorJson: "" };
-}
-
-export const RuntimeToolError: MessageFns<RuntimeToolError> = {
-  encode(message: RuntimeToolError, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.errorJson !== "") {
-      writer.uint32(10).string(message.errorJson);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): RuntimeToolError {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseRuntimeToolError();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.errorJson = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): RuntimeToolError {
-    return {
-      errorJson: isSet(object.errorJson)
-        ? globalThis.String(object.errorJson)
-        : isSet(object.error_json)
-        ? globalThis.String(object.error_json)
-        : "",
-    };
-  },
-
-  toJSON(message: RuntimeToolError): unknown {
-    const obj: any = {};
-    if (message.errorJson !== "") {
-      obj.errorJson = message.errorJson;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<RuntimeToolError>, I>>(base?: I): RuntimeToolError {
-    return RuntimeToolError.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<RuntimeToolError>, I>>(object: I): RuntimeToolError {
-    const message = createBaseRuntimeToolError();
-    message.errorJson = object.errorJson ?? "";
-    return message;
-  },
-};
-
-function createBaseRuntimeToolCancelled(): RuntimeToolCancelled {
-  return { errorJson: undefined };
-}
-
-export const RuntimeToolCancelled: MessageFns<RuntimeToolCancelled> = {
-  encode(message: RuntimeToolCancelled, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.errorJson !== undefined) {
-      writer.uint32(10).string(message.errorJson);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): RuntimeToolCancelled {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseRuntimeToolCancelled();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.errorJson = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): RuntimeToolCancelled {
-    return {
-      errorJson: isSet(object.errorJson)
-        ? globalThis.String(object.errorJson)
-        : isSet(object.error_json)
-        ? globalThis.String(object.error_json)
-        : undefined,
-    };
-  },
-
-  toJSON(message: RuntimeToolCancelled): unknown {
-    const obj: any = {};
-    if (message.errorJson !== undefined) {
-      obj.errorJson = message.errorJson;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<RuntimeToolCancelled>, I>>(base?: I): RuntimeToolCancelled {
-    return RuntimeToolCancelled.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<RuntimeToolCancelled>, I>>(object: I): RuntimeToolCancelled {
-    const message = createBaseRuntimeToolCancelled();
-    message.errorJson = object.errorJson ?? undefined;
+    message.outputJson = object.outputJson ?? undefined;
+    message.isError = object.isError ?? false;
     return message;
   },
 };
@@ -3374,6 +2970,7 @@ function createBaseLoadContextResponse(): LoadContextResponse {
     retryBudgets: undefined,
     machineTableJson: "",
     threadPrompt: undefined,
+    backgroundTasks: [],
   };
 }
 
@@ -3423,6 +3020,9 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     }
     if (message.threadPrompt !== undefined) {
       LoadedThreadPrompt.encode(message.threadPrompt, writer.uint32(130).fork()).join();
+    }
+    for (const v of message.backgroundTasks) {
+      LoadedBackgroundTask.encode(v!, writer.uint32(138).fork()).join();
     }
     return writer;
   },
@@ -3554,6 +3154,14 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
           message.threadPrompt = LoadedThreadPrompt.decode(reader, reader.uint32());
           continue;
         }
+        case 17: {
+          if (tag !== 138) {
+            break;
+          }
+
+          message.backgroundTasks.push(LoadedBackgroundTask.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3628,6 +3236,11 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
         : isSet(object.thread_prompt)
         ? LoadedThreadPrompt.fromJSON(object.thread_prompt)
         : undefined,
+      backgroundTasks: globalThis.Array.isArray(object?.backgroundTasks)
+        ? object.backgroundTasks.map((e: any) => LoadedBackgroundTask.fromJSON(e))
+        : globalThis.Array.isArray(object?.background_tasks)
+        ? object.background_tasks.map((e: any) => LoadedBackgroundTask.fromJSON(e))
+        : [],
     };
   },
 
@@ -3678,6 +3291,9 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     if (message.threadPrompt !== undefined) {
       obj.threadPrompt = LoadedThreadPrompt.toJSON(message.threadPrompt);
     }
+    if (message.backgroundTasks?.length) {
+      obj.backgroundTasks = message.backgroundTasks.map((e) => LoadedBackgroundTask.toJSON(e));
+    }
     return obj;
   },
 
@@ -3714,6 +3330,7 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     message.threadPrompt = (object.threadPrompt !== undefined && object.threadPrompt !== null)
       ? LoadedThreadPrompt.fromPartial(object.threadPrompt)
       : undefined;
+    message.backgroundTasks = object.backgroundTasks?.map((e) => LoadedBackgroundTask.fromPartial(e)) || [];
     return message;
   },
 };
@@ -4871,10 +4488,7 @@ function createBaseLoadedToolCall(): LoadedToolCall {
     routeCapability: "",
     evaluatedPermission: "",
     decision: undefined,
-    denyMessage: undefined,
     status: "",
-    canonicalExecutionInputJson: "",
-    providerInputJson: undefined,
     mcpServerName: undefined,
   };
 }
@@ -4902,17 +4516,8 @@ export const LoadedToolCall: MessageFns<LoadedToolCall> = {
     if (message.decision !== undefined) {
       writer.uint32(58).string(message.decision);
     }
-    if (message.denyMessage !== undefined) {
-      writer.uint32(66).string(message.denyMessage);
-    }
     if (message.status !== "") {
       writer.uint32(74).string(message.status);
-    }
-    if (message.canonicalExecutionInputJson !== "") {
-      writer.uint32(82).string(message.canonicalExecutionInputJson);
-    }
-    if (message.providerInputJson !== undefined) {
-      writer.uint32(90).string(message.providerInputJson);
     }
     if (message.mcpServerName !== undefined) {
       writer.uint32(98).string(message.mcpServerName);
@@ -4983,36 +4588,12 @@ export const LoadedToolCall: MessageFns<LoadedToolCall> = {
           message.decision = reader.string();
           continue;
         }
-        case 8: {
-          if (tag !== 66) {
-            break;
-          }
-
-          message.denyMessage = reader.string();
-          continue;
-        }
         case 9: {
           if (tag !== 74) {
             break;
           }
 
           message.status = reader.string();
-          continue;
-        }
-        case 10: {
-          if (tag !== 82) {
-            break;
-          }
-
-          message.canonicalExecutionInputJson = reader.string();
-          continue;
-        }
-        case 11: {
-          if (tag !== 90) {
-            break;
-          }
-
-          message.providerInputJson = reader.string();
           continue;
         }
         case 12: {
@@ -5065,22 +4646,7 @@ export const LoadedToolCall: MessageFns<LoadedToolCall> = {
         ? globalThis.String(object.evaluated_permission)
         : "",
       decision: isSet(object.decision) ? globalThis.String(object.decision) : undefined,
-      denyMessage: isSet(object.denyMessage)
-        ? globalThis.String(object.denyMessage)
-        : isSet(object.deny_message)
-        ? globalThis.String(object.deny_message)
-        : undefined,
       status: isSet(object.status) ? globalThis.String(object.status) : "",
-      canonicalExecutionInputJson: isSet(object.canonicalExecutionInputJson)
-        ? globalThis.String(object.canonicalExecutionInputJson)
-        : isSet(object.canonical_execution_input_json)
-        ? globalThis.String(object.canonical_execution_input_json)
-        : "",
-      providerInputJson: isSet(object.providerInputJson)
-        ? globalThis.String(object.providerInputJson)
-        : isSet(object.provider_input_json)
-        ? globalThis.String(object.provider_input_json)
-        : undefined,
       mcpServerName: isSet(object.mcpServerName)
         ? globalThis.String(object.mcpServerName)
         : isSet(object.mcp_server_name)
@@ -5112,17 +4678,8 @@ export const LoadedToolCall: MessageFns<LoadedToolCall> = {
     if (message.decision !== undefined) {
       obj.decision = message.decision;
     }
-    if (message.denyMessage !== undefined) {
-      obj.denyMessage = message.denyMessage;
-    }
     if (message.status !== "") {
       obj.status = message.status;
-    }
-    if (message.canonicalExecutionInputJson !== "") {
-      obj.canonicalExecutionInputJson = message.canonicalExecutionInputJson;
-    }
-    if (message.providerInputJson !== undefined) {
-      obj.providerInputJson = message.providerInputJson;
     }
     if (message.mcpServerName !== undefined) {
       obj.mcpServerName = message.mcpServerName;
@@ -5142,11 +4699,92 @@ export const LoadedToolCall: MessageFns<LoadedToolCall> = {
     message.routeCapability = object.routeCapability ?? "";
     message.evaluatedPermission = object.evaluatedPermission ?? "";
     message.decision = object.decision ?? undefined;
-    message.denyMessage = object.denyMessage ?? undefined;
     message.status = object.status ?? "";
-    message.canonicalExecutionInputJson = object.canonicalExecutionInputJson ?? "";
-    message.providerInputJson = object.providerInputJson ?? undefined;
     message.mcpServerName = object.mcpServerName ?? undefined;
+    return message;
+  },
+};
+
+function createBaseLoadedBackgroundTask(): LoadedBackgroundTask {
+  return { modelSessionId: 0, taskId: "" };
+}
+
+export const LoadedBackgroundTask: MessageFns<LoadedBackgroundTask> = {
+  encode(message: LoadedBackgroundTask, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.modelSessionId !== 0) {
+      writer.uint32(8).int64(message.modelSessionId);
+    }
+    if (message.taskId !== "") {
+      writer.uint32(18).string(message.taskId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LoadedBackgroundTask {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseLoadedBackgroundTask();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.modelSessionId = longToNumber(reader.int64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.taskId = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): LoadedBackgroundTask {
+    return {
+      modelSessionId: isSet(object.modelSessionId)
+        ? globalThis.Number(object.modelSessionId)
+        : isSet(object.model_session_id)
+        ? globalThis.Number(object.model_session_id)
+        : 0,
+      taskId: isSet(object.taskId)
+        ? globalThis.String(object.taskId)
+        : isSet(object.task_id)
+        ? globalThis.String(object.task_id)
+        : "",
+    };
+  },
+
+  toJSON(message: LoadedBackgroundTask): unknown {
+    const obj: any = {};
+    if (message.modelSessionId !== 0) {
+      obj.modelSessionId = Math.round(message.modelSessionId);
+    }
+    if (message.taskId !== "") {
+      obj.taskId = message.taskId;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<LoadedBackgroundTask>, I>>(base?: I): LoadedBackgroundTask {
+    return LoadedBackgroundTask.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LoadedBackgroundTask>, I>>(object: I): LoadedBackgroundTask {
+    const message = createBaseLoadedBackgroundTask();
+    message.modelSessionId = object.modelSessionId ?? 0;
+    message.taskId = object.taskId ?? "";
     return message;
   },
 };
@@ -6948,138 +6586,8 @@ export const CommitInputsBarrierStale: MessageFns<CommitInputsBarrierStale> = {
   },
 };
 
-function createBaseRuntimeInterruptToolFailed(): RuntimeInterruptToolFailed {
-  return { errorJson: "" };
-}
-
-export const RuntimeInterruptToolFailed: MessageFns<RuntimeInterruptToolFailed> = {
-  encode(message: RuntimeInterruptToolFailed, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.errorJson !== "") {
-      writer.uint32(10).string(message.errorJson);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): RuntimeInterruptToolFailed {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseRuntimeInterruptToolFailed();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.errorJson = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): RuntimeInterruptToolFailed {
-    return {
-      errorJson: isSet(object.errorJson)
-        ? globalThis.String(object.errorJson)
-        : isSet(object.error_json)
-        ? globalThis.String(object.error_json)
-        : "",
-    };
-  },
-
-  toJSON(message: RuntimeInterruptToolFailed): unknown {
-    const obj: any = {};
-    if (message.errorJson !== "") {
-      obj.errorJson = message.errorJson;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<RuntimeInterruptToolFailed>, I>>(base?: I): RuntimeInterruptToolFailed {
-    return RuntimeInterruptToolFailed.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<RuntimeInterruptToolFailed>, I>>(object: I): RuntimeInterruptToolFailed {
-    const message = createBaseRuntimeInterruptToolFailed();
-    message.errorJson = object.errorJson ?? "";
-    return message;
-  },
-};
-
-function createBaseRuntimeInterruptToolCancelled(): RuntimeInterruptToolCancelled {
-  return { errorJson: undefined };
-}
-
-export const RuntimeInterruptToolCancelled: MessageFns<RuntimeInterruptToolCancelled> = {
-  encode(message: RuntimeInterruptToolCancelled, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.errorJson !== undefined) {
-      writer.uint32(10).string(message.errorJson);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): RuntimeInterruptToolCancelled {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseRuntimeInterruptToolCancelled();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.errorJson = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): RuntimeInterruptToolCancelled {
-    return {
-      errorJson: isSet(object.errorJson)
-        ? globalThis.String(object.errorJson)
-        : isSet(object.error_json)
-        ? globalThis.String(object.error_json)
-        : undefined,
-    };
-  },
-
-  toJSON(message: RuntimeInterruptToolCancelled): unknown {
-    const obj: any = {};
-    if (message.errorJson !== undefined) {
-      obj.errorJson = message.errorJson;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<RuntimeInterruptToolCancelled>, I>>(base?: I): RuntimeInterruptToolCancelled {
-    return RuntimeInterruptToolCancelled.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<RuntimeInterruptToolCancelled>, I>>(
-    object: I,
-  ): RuntimeInterruptToolCancelled {
-    const message = createBaseRuntimeInterruptToolCancelled();
-    message.errorJson = object.errorJson ?? undefined;
-    return message;
-  },
-};
-
 function createBaseRuntimeInterruptToolResult(): RuntimeInterruptToolResult {
-  return { toolUseEventId: "", error: undefined, cancelled: undefined };
+  return { toolUseEventId: "", result: undefined };
 }
 
 export const RuntimeInterruptToolResult: MessageFns<RuntimeInterruptToolResult> = {
@@ -7087,11 +6595,8 @@ export const RuntimeInterruptToolResult: MessageFns<RuntimeInterruptToolResult> 
     if (message.toolUseEventId !== "") {
       writer.uint32(10).string(message.toolUseEventId);
     }
-    if (message.error !== undefined) {
-      RuntimeInterruptToolFailed.encode(message.error, writer.uint32(18).fork()).join();
-    }
-    if (message.cancelled !== undefined) {
-      RuntimeInterruptToolCancelled.encode(message.cancelled, writer.uint32(26).fork()).join();
+    if (message.result !== undefined) {
+      RuntimeContextToolResult.encode(message.result, writer.uint32(34).fork()).join();
     }
     return writer;
   },
@@ -7111,20 +6616,12 @@ export const RuntimeInterruptToolResult: MessageFns<RuntimeInterruptToolResult> 
           message.toolUseEventId = reader.string();
           continue;
         }
-        case 2: {
-          if (tag !== 18) {
+        case 4: {
+          if (tag !== 34) {
             break;
           }
 
-          message.error = RuntimeInterruptToolFailed.decode(reader, reader.uint32());
-          continue;
-        }
-        case 3: {
-          if (tag !== 26) {
-            break;
-          }
-
-          message.cancelled = RuntimeInterruptToolCancelled.decode(reader, reader.uint32());
+          message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
           continue;
         }
       }
@@ -7143,8 +6640,7 @@ export const RuntimeInterruptToolResult: MessageFns<RuntimeInterruptToolResult> 
         : isSet(object.tool_use_event_id)
         ? globalThis.String(object.tool_use_event_id)
         : "",
-      error: isSet(object.error) ? RuntimeInterruptToolFailed.fromJSON(object.error) : undefined,
-      cancelled: isSet(object.cancelled) ? RuntimeInterruptToolCancelled.fromJSON(object.cancelled) : undefined,
+      result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined,
     };
   },
 
@@ -7153,11 +6649,8 @@ export const RuntimeInterruptToolResult: MessageFns<RuntimeInterruptToolResult> 
     if (message.toolUseEventId !== "") {
       obj.toolUseEventId = message.toolUseEventId;
     }
-    if (message.error !== undefined) {
-      obj.error = RuntimeInterruptToolFailed.toJSON(message.error);
-    }
-    if (message.cancelled !== undefined) {
-      obj.cancelled = RuntimeInterruptToolCancelled.toJSON(message.cancelled);
+    if (message.result !== undefined) {
+      obj.result = RuntimeContextToolResult.toJSON(message.result);
     }
     return obj;
   },
@@ -7168,11 +6661,8 @@ export const RuntimeInterruptToolResult: MessageFns<RuntimeInterruptToolResult> 
   fromPartial<I extends Exact<DeepPartial<RuntimeInterruptToolResult>, I>>(object: I): RuntimeInterruptToolResult {
     const message = createBaseRuntimeInterruptToolResult();
     message.toolUseEventId = object.toolUseEventId ?? "";
-    message.error = (object.error !== undefined && object.error !== null)
-      ? RuntimeInterruptToolFailed.fromPartial(object.error)
-      : undefined;
-    message.cancelled = (object.cancelled !== undefined && object.cancelled !== null)
-      ? RuntimeInterruptToolCancelled.fromPartial(object.cancelled)
+    message.result = (object.result !== undefined && object.result !== null)
+      ? RuntimeContextToolResult.fromPartial(object.result)
       : undefined;
     return message;
   },
@@ -7777,16 +7267,14 @@ export const CommitTaskNotificationResultResponse: MessageFns<CommitTaskNotifica
 };
 
 function createBaseCommitTaskNotificationResultCommitted(): CommitTaskNotificationResultCommitted {
-  return { assignedContextSequences: [] };
+  return { committedEntry: undefined };
 }
 
 export const CommitTaskNotificationResultCommitted: MessageFns<CommitTaskNotificationResultCommitted> = {
   encode(message: CommitTaskNotificationResultCommitted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    writer.uint32(18).fork();
-    for (const v of message.assignedContextSequences) {
-      writer.int64(v);
+    if (message.committedEntry !== undefined) {
+      LoadedEntry.encode(message.committedEntry, writer.uint32(26).fork()).join();
     }
-    writer.join();
     return writer;
   },
 
@@ -7797,23 +7285,13 @@ export const CommitTaskNotificationResultCommitted: MessageFns<CommitTaskNotific
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
-        case 2: {
-          if (tag === 16) {
-            message.assignedContextSequences.push(longToNumber(reader.int64()));
-
-            continue;
+        case 3: {
+          if (tag !== 26) {
+            break;
           }
 
-          if (tag === 18) {
-            const end2 = reader.uint32() + reader.pos;
-            while (reader.pos < end2) {
-              message.assignedContextSequences.push(longToNumber(reader.int64()));
-            }
-
-            continue;
-          }
-
-          break;
+          message.committedEntry = LoadedEntry.decode(reader, reader.uint32());
+          continue;
         }
       }
       if ((tag & 7) === 4 || tag === 0) {
@@ -7826,18 +7304,18 @@ export const CommitTaskNotificationResultCommitted: MessageFns<CommitTaskNotific
 
   fromJSON(object: any): CommitTaskNotificationResultCommitted {
     return {
-      assignedContextSequences: globalThis.Array.isArray(object?.assignedContextSequences)
-        ? object.assignedContextSequences.map((e: any) => globalThis.Number(e))
-        : globalThis.Array.isArray(object?.assigned_context_sequences)
-        ? object.assigned_context_sequences.map((e: any) => globalThis.Number(e))
-        : [],
+      committedEntry: isSet(object.committedEntry)
+        ? LoadedEntry.fromJSON(object.committedEntry)
+        : isSet(object.committed_entry)
+        ? LoadedEntry.fromJSON(object.committed_entry)
+        : undefined,
     };
   },
 
   toJSON(message: CommitTaskNotificationResultCommitted): unknown {
     const obj: any = {};
-    if (message.assignedContextSequences?.length) {
-      obj.assignedContextSequences = message.assignedContextSequences.map((e) => Math.round(e));
+    if (message.committedEntry !== undefined) {
+      obj.committedEntry = LoadedEntry.toJSON(message.committedEntry);
     }
     return obj;
   },
@@ -7851,7 +7329,9 @@ export const CommitTaskNotificationResultCommitted: MessageFns<CommitTaskNotific
     object: I,
   ): CommitTaskNotificationResultCommitted {
     const message = createBaseCommitTaskNotificationResultCommitted();
-    message.assignedContextSequences = object.assignedContextSequences?.map((e) => e) || [];
+    message.committedEntry = (object.committedEntry !== undefined && object.committedEntry !== null)
+      ? LoadedEntry.fromPartial(object.committedEntry)
+      : undefined;
     return message;
   },
 };
@@ -11040,6 +10520,8 @@ function createBaseRuntimeToolDeclaration(): RuntimeToolDeclaration {
     routeCapability: "",
     mcpServerName: undefined,
     leadingReasoning: [],
+    evaluationJson: undefined,
+    denyMessage: undefined,
   };
 }
 
@@ -11071,6 +10553,12 @@ export const RuntimeToolDeclaration: MessageFns<RuntimeToolDeclaration> = {
     }
     for (const v of message.leadingReasoning) {
       RuntimeContextReasoning.encode(v!, writer.uint32(74).fork()).join();
+    }
+    if (message.evaluationJson !== undefined) {
+      writer.uint32(82).string(message.evaluationJson);
+    }
+    if (message.denyMessage !== undefined) {
+      writer.uint32(90).string(message.denyMessage);
     }
     return writer;
   },
@@ -11154,6 +10642,22 @@ export const RuntimeToolDeclaration: MessageFns<RuntimeToolDeclaration> = {
           message.leadingReasoning.push(RuntimeContextReasoning.decode(reader, reader.uint32()));
           continue;
         }
+        case 10: {
+          if (tag !== 82) {
+            break;
+          }
+
+          message.evaluationJson = reader.string();
+          continue;
+        }
+        case 11: {
+          if (tag !== 90) {
+            break;
+          }
+
+          message.denyMessage = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -11210,6 +10714,16 @@ export const RuntimeToolDeclaration: MessageFns<RuntimeToolDeclaration> = {
         : globalThis.Array.isArray(object?.leading_reasoning)
         ? object.leading_reasoning.map((e: any) => RuntimeContextReasoning.fromJSON(e))
         : [],
+      evaluationJson: isSet(object.evaluationJson)
+        ? globalThis.String(object.evaluationJson)
+        : isSet(object.evaluation_json)
+        ? globalThis.String(object.evaluation_json)
+        : undefined,
+      denyMessage: isSet(object.denyMessage)
+        ? globalThis.String(object.denyMessage)
+        : isSet(object.deny_message)
+        ? globalThis.String(object.deny_message)
+        : undefined,
     };
   },
 
@@ -11242,6 +10756,12 @@ export const RuntimeToolDeclaration: MessageFns<RuntimeToolDeclaration> = {
     if (message.leadingReasoning?.length) {
       obj.leadingReasoning = message.leadingReasoning.map((e) => RuntimeContextReasoning.toJSON(e));
     }
+    if (message.evaluationJson !== undefined) {
+      obj.evaluationJson = message.evaluationJson;
+    }
+    if (message.denyMessage !== undefined) {
+      obj.denyMessage = message.denyMessage;
+    }
     return obj;
   },
 
@@ -11259,6 +10779,8 @@ export const RuntimeToolDeclaration: MessageFns<RuntimeToolDeclaration> = {
     message.routeCapability = object.routeCapability ?? "";
     message.mcpServerName = object.mcpServerName ?? undefined;
     message.leadingReasoning = object.leadingReasoning?.map((e) => RuntimeContextReasoning.fromPartial(e)) || [];
+    message.evaluationJson = object.evaluationJson ?? undefined;
+    message.denyMessage = object.denyMessage ?? undefined;
     return message;
   },
 };
@@ -11816,11 +11338,14 @@ export const SettleToolResultResponse: MessageFns<SettleToolResultResponse> = {
 };
 
 function createBaseToolResultCommitted(): ToolResultCommitted {
-  return {};
+  return { result: undefined };
 }
 
 export const ToolResultCommitted: MessageFns<ToolResultCommitted> = {
-  encode(_: ToolResultCommitted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: ToolResultCommitted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.result !== undefined) {
+      RuntimeContextToolResult.encode(message.result, writer.uint32(10).fork()).join();
+    }
     return writer;
   },
 
@@ -11831,6 +11356,14 @@ export const ToolResultCommitted: MessageFns<ToolResultCommitted> = {
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -11840,30 +11373,39 @@ export const ToolResultCommitted: MessageFns<ToolResultCommitted> = {
     return message;
   },
 
-  fromJSON(_: any): ToolResultCommitted {
-    return {};
+  fromJSON(object: any): ToolResultCommitted {
+    return { result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined };
   },
 
-  toJSON(_: ToolResultCommitted): unknown {
+  toJSON(message: ToolResultCommitted): unknown {
     const obj: any = {};
+    if (message.result !== undefined) {
+      obj.result = RuntimeContextToolResult.toJSON(message.result);
+    }
     return obj;
   },
 
   create<I extends Exact<DeepPartial<ToolResultCommitted>, I>>(base?: I): ToolResultCommitted {
     return ToolResultCommitted.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<ToolResultCommitted>, I>>(_: I): ToolResultCommitted {
+  fromPartial<I extends Exact<DeepPartial<ToolResultCommitted>, I>>(object: I): ToolResultCommitted {
     const message = createBaseToolResultCommitted();
+    message.result = (object.result !== undefined && object.result !== null)
+      ? RuntimeContextToolResult.fromPartial(object.result)
+      : undefined;
     return message;
   },
 };
 
 function createBaseToolResultDuplicate(): ToolResultDuplicate {
-  return {};
+  return { result: undefined };
 }
 
 export const ToolResultDuplicate: MessageFns<ToolResultDuplicate> = {
-  encode(_: ToolResultDuplicate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: ToolResultDuplicate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.result !== undefined) {
+      RuntimeContextToolResult.encode(message.result, writer.uint32(10).fork()).join();
+    }
     return writer;
   },
 
@@ -11874,6 +11416,14 @@ export const ToolResultDuplicate: MessageFns<ToolResultDuplicate> = {
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -11883,20 +11433,26 @@ export const ToolResultDuplicate: MessageFns<ToolResultDuplicate> = {
     return message;
   },
 
-  fromJSON(_: any): ToolResultDuplicate {
-    return {};
+  fromJSON(object: any): ToolResultDuplicate {
+    return { result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined };
   },
 
-  toJSON(_: ToolResultDuplicate): unknown {
+  toJSON(message: ToolResultDuplicate): unknown {
     const obj: any = {};
+    if (message.result !== undefined) {
+      obj.result = RuntimeContextToolResult.toJSON(message.result);
+    }
     return obj;
   },
 
   create<I extends Exact<DeepPartial<ToolResultDuplicate>, I>>(base?: I): ToolResultDuplicate {
     return ToolResultDuplicate.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<ToolResultDuplicate>, I>>(_: I): ToolResultDuplicate {
+  fromPartial<I extends Exact<DeepPartial<ToolResultDuplicate>, I>>(object: I): ToolResultDuplicate {
     const message = createBaseToolResultDuplicate();
+    message.result = (object.result !== undefined && object.result !== null)
+      ? RuntimeContextToolResult.fromPartial(object.result)
+      : undefined;
     return message;
   },
 };
@@ -19681,14 +19237,11 @@ export const AwaitToolCallResponse: MessageFns<AwaitToolCallResponse> = {
 };
 
 function createBaseToolCallSettled(): ToolCallSettled {
-  return { settlementJson: "" };
+  return {};
 }
 
 export const ToolCallSettled: MessageFns<ToolCallSettled> = {
-  encode(message: ToolCallSettled, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.settlementJson !== "") {
-      writer.uint32(10).string(message.settlementJson);
-    }
+  encode(_: ToolCallSettled, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     return writer;
   },
 
@@ -19699,12 +19252,69 @@ export const ToolCallSettled: MessageFns<ToolCallSettled> = {
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): ToolCallSettled {
+    return {};
+  },
+
+  toJSON(_: ToolCallSettled): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ToolCallSettled>, I>>(base?: I): ToolCallSettled {
+    return ToolCallSettled.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ToolCallSettled>, I>>(_: I): ToolCallSettled {
+    const message = createBaseToolCallSettled();
+    return message;
+  },
+};
+
+function createBaseSettleMachineCallResultRequest(): SettleMachineCallResultRequest {
+  return { scope: undefined, toolUseEventId: "" };
+}
+
+export const SettleMachineCallResultRequest: MessageFns<SettleMachineCallResultRequest> = {
+  encode(message: SettleMachineCallResultRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.toolUseEventId !== "") {
+      writer.uint32(18).string(message.toolUseEventId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SettleMachineCallResultRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSettleMachineCallResultRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
         case 1: {
           if (tag !== 10) {
             break;
           }
 
-          message.settlementJson = reader.string();
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.toolUseEventId = reader.string();
           continue;
         }
       }
@@ -19716,30 +19326,203 @@ export const ToolCallSettled: MessageFns<ToolCallSettled> = {
     return message;
   },
 
-  fromJSON(object: any): ToolCallSettled {
+  fromJSON(object: any): SettleMachineCallResultRequest {
     return {
-      settlementJson: isSet(object.settlementJson)
-        ? globalThis.String(object.settlementJson)
-        : isSet(object.settlement_json)
-        ? globalThis.String(object.settlement_json)
+      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
+      toolUseEventId: isSet(object.toolUseEventId)
+        ? globalThis.String(object.toolUseEventId)
+        : isSet(object.tool_use_event_id)
+        ? globalThis.String(object.tool_use_event_id)
         : "",
     };
   },
 
-  toJSON(message: ToolCallSettled): unknown {
+  toJSON(message: SettleMachineCallResultRequest): unknown {
     const obj: any = {};
-    if (message.settlementJson !== "") {
-      obj.settlementJson = message.settlementJson;
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    if (message.toolUseEventId !== "") {
+      obj.toolUseEventId = message.toolUseEventId;
     }
     return obj;
   },
 
-  create<I extends Exact<DeepPartial<ToolCallSettled>, I>>(base?: I): ToolCallSettled {
-    return ToolCallSettled.fromPartial(base ?? ({} as any));
+  create<I extends Exact<DeepPartial<SettleMachineCallResultRequest>, I>>(base?: I): SettleMachineCallResultRequest {
+    return SettleMachineCallResultRequest.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<ToolCallSettled>, I>>(object: I): ToolCallSettled {
-    const message = createBaseToolCallSettled();
-    message.settlementJson = object.settlementJson ?? "";
+  fromPartial<I extends Exact<DeepPartial<SettleMachineCallResultRequest>, I>>(
+    object: I,
+  ): SettleMachineCallResultRequest {
+    const message = createBaseSettleMachineCallResultRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    message.toolUseEventId = object.toolUseEventId ?? "";
+    return message;
+  },
+};
+
+function createBaseSettleMachineCallResultResponse(): SettleMachineCallResultResponse {
+  return { settled: undefined, stale: undefined };
+}
+
+export const SettleMachineCallResultResponse: MessageFns<SettleMachineCallResultResponse> = {
+  encode(message: SettleMachineCallResultResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.settled !== undefined) {
+      MachineCallResultSettled.encode(message.settled, writer.uint32(10).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      ToolCallStale.encode(message.stale, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SettleMachineCallResultResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSettleMachineCallResultResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.settled = MachineCallResultSettled.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.stale = ToolCallStale.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SettleMachineCallResultResponse {
+    return {
+      settled: isSet(object.settled) ? MachineCallResultSettled.fromJSON(object.settled) : undefined,
+      stale: isSet(object.stale) ? ToolCallStale.fromJSON(object.stale) : undefined,
+    };
+  },
+
+  toJSON(message: SettleMachineCallResultResponse): unknown {
+    const obj: any = {};
+    if (message.settled !== undefined) {
+      obj.settled = MachineCallResultSettled.toJSON(message.settled);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = ToolCallStale.toJSON(message.stale);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SettleMachineCallResultResponse>, I>>(base?: I): SettleMachineCallResultResponse {
+    return SettleMachineCallResultResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SettleMachineCallResultResponse>, I>>(
+    object: I,
+  ): SettleMachineCallResultResponse {
+    const message = createBaseSettleMachineCallResultResponse();
+    message.settled = (object.settled !== undefined && object.settled !== null)
+      ? MachineCallResultSettled.fromPartial(object.settled)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? ToolCallStale.fromPartial(object.stale)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseMachineCallResultSettled(): MachineCallResultSettled {
+  return { result: undefined, modelSessionId: undefined };
+}
+
+export const MachineCallResultSettled: MessageFns<MachineCallResultSettled> = {
+  encode(message: MachineCallResultSettled, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.result !== undefined) {
+      RuntimeContextToolResult.encode(message.result, writer.uint32(10).fork()).join();
+    }
+    if (message.modelSessionId !== undefined) {
+      writer.uint32(16).int64(message.modelSessionId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): MachineCallResultSettled {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseMachineCallResultSettled();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.modelSessionId = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): MachineCallResultSettled {
+    return {
+      result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined,
+      modelSessionId: isSet(object.modelSessionId)
+        ? globalThis.Number(object.modelSessionId)
+        : isSet(object.model_session_id)
+        ? globalThis.Number(object.model_session_id)
+        : undefined,
+    };
+  },
+
+  toJSON(message: MachineCallResultSettled): unknown {
+    const obj: any = {};
+    if (message.result !== undefined) {
+      obj.result = RuntimeContextToolResult.toJSON(message.result);
+    }
+    if (message.modelSessionId !== undefined) {
+      obj.modelSessionId = Math.round(message.modelSessionId);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<MachineCallResultSettled>, I>>(base?: I): MachineCallResultSettled {
+    return MachineCallResultSettled.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<MachineCallResultSettled>, I>>(object: I): MachineCallResultSettled {
+    const message = createBaseMachineCallResultSettled();
+    message.result = (object.result !== undefined && object.result !== null)
+      ? RuntimeContextToolResult.fromPartial(object.result)
+      : undefined;
+    message.modelSessionId = object.modelSessionId ?? undefined;
     return message;
   },
 };
@@ -22572,6 +22355,18 @@ export const AgentControllerServiceService = {
       Buffer.from(AwaitToolCallResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): AwaitToolCallResponse => AwaitToolCallResponse.decode(value),
   },
+  settleMachineCallResult: {
+    path: "/tetral.agent_controller.v1.AgentControllerService/SettleMachineCallResult" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SettleMachineCallResultRequest): Buffer =>
+      Buffer.from(SettleMachineCallResultRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SettleMachineCallResultRequest => SettleMachineCallResultRequest.decode(value),
+    responseSerialize: (value: SettleMachineCallResultResponse): Buffer =>
+      Buffer.from(SettleMachineCallResultResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SettleMachineCallResultResponse =>
+      SettleMachineCallResultResponse.decode(value),
+  },
   resolveTransientAttachment: {
     path: "/tetral.agent_controller.v1.AgentControllerService/ResolveTransientAttachment" as const,
     requestStream: false as const,
@@ -22727,6 +22522,7 @@ export interface AgentControllerServiceServer extends UntypedServiceImplementati
   admitToolControl: handleUnaryCall<AdmitToolControlRequest, AdmitToolControlResponse>;
   cancelToolCall: handleUnaryCall<CancelToolCallRequest, CancelToolCallResponse>;
   awaitToolCall: handleUnaryCall<AwaitToolCallRequest, AwaitToolCallResponse>;
+  settleMachineCallResult: handleUnaryCall<SettleMachineCallResultRequest, SettleMachineCallResultResponse>;
   resolveTransientAttachment: handleUnaryCall<ResolveTransientAttachmentRequest, ResolveTransientAttachmentResponse>;
   resolveAttachment: handleUnaryCall<ResolveAttachmentRequest, ResolveAttachmentResponse>;
   claimMcpToolResult: handleUnaryCall<ClaimMcpToolResultRequest, ClaimMcpToolResultResponse>;
@@ -23174,6 +22970,21 @@ export interface AgentControllerServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: AwaitToolCallResponse) => void,
+  ): ClientUnaryCall;
+  settleMachineCallResult(
+    request: SettleMachineCallResultRequest,
+    callback: (error: ServiceError | null, response: SettleMachineCallResultResponse) => void,
+  ): ClientUnaryCall;
+  settleMachineCallResult(
+    request: SettleMachineCallResultRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SettleMachineCallResultResponse) => void,
+  ): ClientUnaryCall;
+  settleMachineCallResult(
+    request: SettleMachineCallResultRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SettleMachineCallResultResponse) => void,
   ): ClientUnaryCall;
   resolveTransientAttachment(
     request: ResolveTransientAttachmentRequest,

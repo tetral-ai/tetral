@@ -114,20 +114,26 @@ func ConsumeStoredMCPToolResultTx(ctx context.Context, tx *dbconnect.Tx, scope *
 
 func InsertToolCallTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID, modelRequestID string, projection ToolProjection, now time.Time) error {
 	statusValue := "pending"
-	var decision any
+	var decision, denyMessage, evaluation any
 	if projection.EvaluatedPermission != "ask" {
 		statusValue = "resolving"
 		decision = projection.EvaluatedPermission
 	}
+	if projection.EvaluatedPermission == "deny" {
+		denyMessage = projection.DenyMessage
+	}
+	if len(projection.Evaluation) > 0 {
+		evaluation = string(projection.Evaluation)
+	}
 	_, err := tx.Exec(ctx,
 		`INSERT INTO session_tool_calls (
 			workspace_id, session_id, session_thread_id, tool_use_event_id, model_request_id, model_tool_call_id,
-			tool_name, route_capability, evaluated_permission, decision, status,
+			tool_name, route_capability, evaluated_permission, evaluation_json, decision, deny_message, status,
 			canonical_execution_input, provider_input, mcp_server_name, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, ''), $15, $15)`,
+		) VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NULLIF($16, ''), $17, $17)`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), toolUseEventID, modelRequestID,
 		projection.ModelToolCallID, projection.ToolName, projection.RouteCapability, projection.EvaluatedPermission,
-		decision, statusValue, string(projection.CanonicalExecutionInput), string(projection.ProviderInput),
+		evaluation, decision, denyMessage, statusValue, string(projection.CanonicalExecutionInput), string(projection.ProviderInput),
 		projection.MCPServerName, now,
 	)
 	return ToolRelationInsertError(err)

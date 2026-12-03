@@ -48,6 +48,7 @@ const (
 	AgentControllerService_AdmitToolControl_FullMethodName              = "/tetral.agent_controller.v1.AgentControllerService/AdmitToolControl"
 	AgentControllerService_CancelToolCall_FullMethodName                = "/tetral.agent_controller.v1.AgentControllerService/CancelToolCall"
 	AgentControllerService_AwaitToolCall_FullMethodName                 = "/tetral.agent_controller.v1.AgentControllerService/AwaitToolCall"
+	AgentControllerService_SettleMachineCallResult_FullMethodName       = "/tetral.agent_controller.v1.AgentControllerService/SettleMachineCallResult"
 	AgentControllerService_ResolveTransientAttachment_FullMethodName    = "/tetral.agent_controller.v1.AgentControllerService/ResolveTransientAttachment"
 	AgentControllerService_ResolveAttachment_FullMethodName             = "/tetral.agent_controller.v1.AgentControllerService/ResolveAttachment"
 	AgentControllerService_ClaimMcpToolResult_FullMethodName            = "/tetral.agent_controller.v1.AgentControllerService/ClaimMcpToolResult"
@@ -93,6 +94,7 @@ type AgentControllerServiceClient interface {
 	AdmitToolControl(ctx context.Context, in *AdmitToolControlRequest, opts ...grpc.CallOption) (*AdmitToolControlResponse, error)
 	CancelToolCall(ctx context.Context, in *CancelToolCallRequest, opts ...grpc.CallOption) (*CancelToolCallResponse, error)
 	AwaitToolCall(ctx context.Context, in *AwaitToolCallRequest, opts ...grpc.CallOption) (*AwaitToolCallResponse, error)
+	SettleMachineCallResult(ctx context.Context, in *SettleMachineCallResultRequest, opts ...grpc.CallOption) (*SettleMachineCallResultResponse, error)
 	ResolveTransientAttachment(ctx context.Context, in *ResolveTransientAttachmentRequest, opts ...grpc.CallOption) (*ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(ctx context.Context, in *ResolveAttachmentRequest, opts ...grpc.CallOption) (*ResolveAttachmentResponse, error)
 	ClaimMcpToolResult(ctx context.Context, in *ClaimMcpToolResultRequest, opts ...grpc.CallOption) (*ClaimMcpToolResultResponse, error)
@@ -403,6 +405,16 @@ func (c *agentControllerServiceClient) AwaitToolCall(ctx context.Context, in *Aw
 	return out, nil
 }
 
+func (c *agentControllerServiceClient) SettleMachineCallResult(ctx context.Context, in *SettleMachineCallResultRequest, opts ...grpc.CallOption) (*SettleMachineCallResultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SettleMachineCallResultResponse)
+	err := c.cc.Invoke(ctx, AgentControllerService_SettleMachineCallResult_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *agentControllerServiceClient) ResolveTransientAttachment(ctx context.Context, in *ResolveTransientAttachmentRequest, opts ...grpc.CallOption) (*ResolveTransientAttachmentResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ResolveTransientAttachmentResponse)
@@ -536,6 +548,7 @@ type AgentControllerServiceServer interface {
 	AdmitToolControl(context.Context, *AdmitToolControlRequest) (*AdmitToolControlResponse, error)
 	CancelToolCall(context.Context, *CancelToolCallRequest) (*CancelToolCallResponse, error)
 	AwaitToolCall(context.Context, *AwaitToolCallRequest) (*AwaitToolCallResponse, error)
+	SettleMachineCallResult(context.Context, *SettleMachineCallResultRequest) (*SettleMachineCallResultResponse, error)
 	ResolveTransientAttachment(context.Context, *ResolveTransientAttachmentRequest) (*ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(context.Context, *ResolveAttachmentRequest) (*ResolveAttachmentResponse, error)
 	ClaimMcpToolResult(context.Context, *ClaimMcpToolResultRequest) (*ClaimMcpToolResultResponse, error)
@@ -642,6 +655,9 @@ func (UnimplementedAgentControllerServiceServer) CancelToolCall(context.Context,
 }
 func (UnimplementedAgentControllerServiceServer) AwaitToolCall(context.Context, *AwaitToolCallRequest) (*AwaitToolCallResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AwaitToolCall not implemented")
+}
+func (UnimplementedAgentControllerServiceServer) SettleMachineCallResult(context.Context, *SettleMachineCallResultRequest) (*SettleMachineCallResultResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SettleMachineCallResult not implemented")
 }
 func (UnimplementedAgentControllerServiceServer) ResolveTransientAttachment(context.Context, *ResolveTransientAttachmentRequest) (*ResolveTransientAttachmentResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveTransientAttachment not implemented")
@@ -1217,6 +1233,24 @@ func _AgentControllerService_AwaitToolCall_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentControllerService_SettleMachineCallResult_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SettleMachineCallResultRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentControllerServiceServer).SettleMachineCallResult(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentControllerService_SettleMachineCallResult_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentControllerServiceServer).SettleMachineCallResult(ctx, req.(*SettleMachineCallResultRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AgentControllerService_ResolveTransientAttachment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ResolveTransientAttachmentRequest)
 	if err := dec(in); err != nil {
@@ -1519,6 +1553,10 @@ var AgentControllerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AwaitToolCall",
 			Handler:    _AgentControllerService_AwaitToolCall_Handler,
+		},
+		{
+			MethodName: "SettleMachineCallResult",
+			Handler:    _AgentControllerService_SettleMachineCallResult_Handler,
 		},
 		{
 			MethodName: "ResolveTransientAttachment",

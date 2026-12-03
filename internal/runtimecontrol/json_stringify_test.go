@@ -64,9 +64,6 @@ func TestStoredRuntimeContextSeparatorByteBounds(t *testing.T) {
 		{"metadata", RuntimeProviderMetadataMaxBytes, `{"x":"`, `"}`, func(text string) map[string]any {
 			return map[string]any{"type": "reasoning", "text": "reason", "providerMetadata": map[string]any{"x": text}}
 		}},
-		{"output", RuntimeToolOutputJSONMaxBytes, `{"text":"`, `"}`, func(text string) map[string]any {
-			return map[string]any{"type": "tool_result", "modelToolCallId": "call", "result": map[string]any{"type": "completed", "output": map[string]any{"text": text}}}
-		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bodySize := tc.limit - len(tc.prefix) - len(tc.suffix)

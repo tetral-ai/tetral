@@ -110,7 +110,7 @@ func TestRuntimeContextDeltaAcceptsOnlyNarrowProviderParts(t *testing.T) {
 		{Content: &agentcontrollerv1.RuntimeContextPart_Text{Text: &agentcontrollerv1.RuntimeContextText{Text: "done"}}},
 		{Content: &agentcontrollerv1.RuntimeContextPart_Reasoning{Reasoning: &agentcontrollerv1.RuntimeContextReasoning{Text: "why", ProviderMetadataJson: runtimeAPIString(`{"provider":"x"}`)}}},
 		{Content: &agentcontrollerv1.RuntimeContextPart_ToolCall{ToolCall: &agentcontrollerv1.RuntimeContextToolCall{ModelToolCallId: "call_1", ToolName: "read", ProviderInputJson: `{"path":"a"}`}}},
-		{Content: &agentcontrollerv1.RuntimeContextPart_ToolResult{ToolResult: &agentcontrollerv1.RuntimeContextToolResult{ModelToolCallId: "call_1", Outcome: &agentcontrollerv1.RuntimeContextToolResult_Error{Error: &agentcontrollerv1.RuntimeContextToolError{ErrorJson: `{"type":"tool_failure","message":"safe","retryable":false}`}}}}},
+		{Content: &agentcontrollerv1.RuntimeContextPart_ToolResult{ToolResult: &agentcontrollerv1.RuntimeContextToolResult{ModelToolCallId: "call_1", OutputJson: `"safe"`, IsError: true}}},
 	}}
 	parts, err := canonicalRuntimeContextParts(delta)
 	if err != nil {
@@ -165,16 +165,9 @@ func TestRuntimeContextDeltaEnforcesExactJSONByteBounds(t *testing.T) {
 			},
 		},
 		{
-			name: "Tool output", maxBytes: runtimecontrol.RuntimeToolOutputJSONMaxBytes, emptyJSON: `{"text":""}`,
+			name: "Tool output", maxBytes: runtimecontrol.RuntimeToolOutputJSONMaxBytes + len(`""`), emptyJSON: `""`,
 			delta: func(raw string) *agentcontrollerv1.RuntimeContextDelta {
-				return &agentcontrollerv1.RuntimeContextDelta{Parts: []*agentcontrollerv1.RuntimeContextPart{{Content: &agentcontrollerv1.RuntimeContextPart_ToolResult{ToolResult: &agentcontrollerv1.RuntimeContextToolResult{ModelToolCallId: "call", Outcome: &agentcontrollerv1.RuntimeContextToolResult_Completed{Completed: &agentcontrollerv1.RuntimeContextToolCompleted{OutputJson: raw}}}}}}}
-			},
-		},
-		{
-			name: "Tool error", maxBytes: runtimecontrol.RuntimeToolOutputJSONMaxBytes, emptyJSON: `{"error":{"type":"tool_failure","message":"","retryable":false}}`,
-			delta: func(raw string) *agentcontrollerv1.RuntimeContextDelta {
-				errorJSON := strings.TrimPrefix(strings.TrimSuffix(raw, "}"), `{"error":`)
-				return &agentcontrollerv1.RuntimeContextDelta{Parts: []*agentcontrollerv1.RuntimeContextPart{{Content: &agentcontrollerv1.RuntimeContextPart_ToolResult{ToolResult: &agentcontrollerv1.RuntimeContextToolResult{ModelToolCallId: "call", Outcome: &agentcontrollerv1.RuntimeContextToolResult_Error{Error: &agentcontrollerv1.RuntimeContextToolError{ErrorJson: errorJSON}}}}}}}
+				return &agentcontrollerv1.RuntimeContextDelta{Parts: []*agentcontrollerv1.RuntimeContextPart{{Content: &agentcontrollerv1.RuntimeContextPart_ToolResult{ToolResult: &agentcontrollerv1.RuntimeContextToolResult{ModelToolCallId: "call", OutputJson: raw}}}}}
 			},
 		},
 	}
@@ -257,7 +250,7 @@ func TestRuntimeContextTextAndIdentifiersMatchGatewayByteBounds(t *testing.T) {
 }
 
 func TestStoredRuntimeContextAcceptsProviderIdentifiersWithoutSensitiveTextClassification(t *testing.T) {
-	parts, err := runtimecontrol.DecodeStoredRuntimeContextParts(`{"parts":[{"type":"tool_call","modelToolCallId":"dummy-call-1","toolName":"Read","canonicalInput":{}},{"type":"tool_result","modelToolCallId":"dummy-call-1","result":{"type":"completed","output":{"text":"ok"}}}]}`)
+	parts, err := runtimecontrol.DecodeStoredRuntimeContextParts(`{"parts":[{"type":"tool_call","modelToolCallId":"dummy-call-1","toolName":"Read","canonicalInput":{}},{"type":"tool_result","modelToolCallId":"dummy-call-1","output":"ok"}]}`)
 	if err != nil {
 		t.Fatalf("decode durable provider identifiers: %v", err)
 	}
@@ -335,11 +328,7 @@ func TestRuntimeContextDeltaRejectsUnpairedUnicodeSurrogates(t *testing.T) {
 		},
 		{
 			name:  "output",
-			delta: &agentcontrollerv1.RuntimeContextDelta{Parts: []*agentcontrollerv1.RuntimeContextPart{{Content: &agentcontrollerv1.RuntimeContextPart_ToolResult{ToolResult: &agentcontrollerv1.RuntimeContextToolResult{ModelToolCallId: "call", Outcome: &agentcontrollerv1.RuntimeContextToolResult_Completed{Completed: &agentcontrollerv1.RuntimeContextToolCompleted{OutputJson: `{"text":"\ud800"}`}}}}}}},
-		},
-		{
-			name:  "error",
-			delta: &agentcontrollerv1.RuntimeContextDelta{Parts: []*agentcontrollerv1.RuntimeContextPart{{Content: &agentcontrollerv1.RuntimeContextPart_ToolResult{ToolResult: &agentcontrollerv1.RuntimeContextToolResult{ModelToolCallId: "call", Outcome: &agentcontrollerv1.RuntimeContextToolResult_Error{Error: &agentcontrollerv1.RuntimeContextToolError{ErrorJson: `{"type":"tool_failure","message":"\udc00","retryable":false}`}}}}}}},
+			delta: &agentcontrollerv1.RuntimeContextDelta{Parts: []*agentcontrollerv1.RuntimeContextPart{{Content: &agentcontrollerv1.RuntimeContextPart_ToolResult{ToolResult: &agentcontrollerv1.RuntimeContextToolResult{ModelToolCallId: "call", OutputJson: `"\ud800"`}}}}},
 		},
 	}
 	for _, test := range invalid {
@@ -410,7 +399,7 @@ func TestPreparedToolDeclarationPreservesRawIdentityAndDecodedContext(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if digest != "5e5f1ef42da301fb5c2fd36b4c9cfc3f0856ae6e56aaadbebe17b5094e6cb96e" {
+	if digest != "ac7179d9db981df233c2f21f8aea331f62dddc48bfd578402812659dc52b71d8" {
 		t.Fatalf("digest = %s; want independently fixed custody identity", digest)
 	}
 }
@@ -439,7 +428,9 @@ func toolDeclarationDigestObjectForTest(request *agentcontrollerv1.WriteEventReq
 	contextDelta := map[string]any{"parts": prepared.contextParts}
 	return map[string]any{
 		"assistant_context_delta": contextDelta,
+		"deny_message":            nullableDeclarationString(declaration.DenyMessage),
 		"evaluated_permission":    declaration.EvaluatedPermission,
+		"evaluation":              nullableDeclarationJSON(declaration.Evaluation),
 		"event_type":              declaration.EventType,
 		"mcp_server_name":         nullableDeclarationString(declaration.MCPServerName),
 		"model_request_id":        request.GetModelRequestId(),
@@ -459,7 +450,9 @@ func referenceWriteToolDeclarationDigest(request *agentcontrollerv1.WriteEventRe
 	contextDelta := map[string]any{"parts": prepared.contextParts}
 	raw, err := marshalRuntimeDeclarationObject(map[string]any{
 		"assistant_context_delta": contextDelta,
+		"deny_message":            nullableDeclarationString(declaration.DenyMessage),
 		"evaluated_permission":    declaration.EvaluatedPermission,
+		"evaluation":              nullableDeclarationJSON(declaration.Evaluation),
 		"event_type":              declaration.EventType,
 		"mcp_server_name":         nullableDeclarationString(declaration.MCPServerName),
 		"model_request_id":        request.GetModelRequestId(),
@@ -582,8 +575,8 @@ func TestPreparedToolDeclarationDigestEncodingEquivalence(t *testing.T) {
 				t.Fatal("outer digest must preserve nesting-bound rejection")
 			}
 			if v.name == "independent_raw_number_literal" {
-				const want = `{"assistant_context_delta":{"parts":[{"canonicalInput":{"a":2,"e":1e+00,"large":9007199254740993,"n":-0},"modelToolCallId":"call","toolName":"read","type":"tool_call"}]},"evaluated_permission":"allow","event_type":"agent.tool_use","mcp_server_name":null,"model_request_id":"request","model_tool_call_id":"call","operation_kind":"write_event","provider_input":{"\u0061":1.00,"a":2,"e":1e+00,"large":9007199254740993,"n":-0},"public_execution_input":{"\u0061":1.00,"a":2,"e":1e+00,"large":9007199254740993,"n":-0},"route_capability":"machine_tool","runtime_write_id":"write","session_thread_id":"thread","tool_name":"read"}`
-				if string(candidate) != want || newDigest != "5e5f1ef42da301fb5c2fd36b4c9cfc3f0856ae6e56aaadbebe17b5094e6cb96e" {
+				const want = `{"assistant_context_delta":{"parts":[{"canonicalInput":{"a":2,"e":1e+00,"large":9007199254740993,"n":-0},"modelToolCallId":"call","toolName":"read","type":"tool_call"}]},"deny_message":null,"evaluated_permission":"allow","evaluation":{"type":"always_allow"},"event_type":"agent.tool_use","mcp_server_name":null,"model_request_id":"request","model_tool_call_id":"call","operation_kind":"write_event","provider_input":{"\u0061":1.00,"a":2,"e":1e+00,"large":9007199254740993,"n":-0},"public_execution_input":{"\u0061":1.00,"a":2,"e":1e+00,"large":9007199254740993,"n":-0},"route_capability":"machine_tool","runtime_write_id":"write","session_thread_id":"thread","tool_name":"read"}`
+				if string(candidate) != want || newDigest != "ac7179d9db981df233c2f21f8aea331f62dddc48bfd578402812659dc52b71d8" {
 					t.Fatal("independent byte/digest literal differs")
 				}
 			}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/workload"
 	tetralapi "github.com/tetral-ai/tetral/services/entry/api"
 	tetralauth "github.com/tetral-ai/tetral/services/entry/auth"
@@ -95,6 +96,7 @@ func Run(ctx context.Context, env Env, stderr io.Writer) error {
 	collectors := []workload.HealthRouterOption{
 		workload.WithMetricsCollector("diagnostics", workload.DiagnosticMetrics(logger)),
 		workload.WithMetricsCollector("internal_errors", workload.InternalErrorMetrics()),
+		workload.WithMetricsCollector("machine_call_results", runtimecontrol.MachineCallResultMetrics()),
 		workload.WithMetricsCollector("http", httpMetrics.Collector()),
 		workload.WithMetricsCollector("service", serviceMetrics.Collector()),
 		workload.WithMetricsCollector("database", workload.DBStatsMetrics("runtime", opened.Client)),

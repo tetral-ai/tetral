@@ -249,11 +249,12 @@ func run(ctx context.Context, env runtimeapi.Env) error {
 			grpc.MaxRecvMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes),
 			grpc.MaxSendMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes),
 		}, runtimeapi.AuthorityServerOptions(authority)...),
-		DBStatsProvider:   database.Client,
-		MetricsCollectors: map[string]workload.MetricsCollector{"upkeep": metrics.Collector(), "delivery": controller.Metrics.Collector()},
-		RunWorkload:       runWorkload,
-		RunInternalGRPC:   runInternalGRPC,
-		Listen:            listenTCP,
+		DBStatsProvider: database.Client,
+		MetricsCollectors: map[string]workload.MetricsCollector{"upkeep": metrics.Collector(), "delivery": controller.Metrics.Collector(),
+			"machine_call_results": runtimecontrol.MachineCallResultMetrics()},
+		RunWorkload:     runWorkload,
+		RunInternalGRPC: runInternalGRPC,
+		Listen:          listenTCP,
 	})
 	if cause := context.Cause(ctx); errors.Is(cause, incharge.ErrReplaced) {
 		return cause

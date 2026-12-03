@@ -550,7 +550,7 @@ func validateRequestEndDurableFacts(facts requestEndDurableFacts) error {
 		return status.Error(codes.FailedPrecondition, "stored request end result is invalid")
 	}
 	for _, toolResult := range facts.InterruptToolResults {
-		if toolResult == nil || toolResult.GetToolUseEventId() == "" || toolResult.GetOutcome() == nil {
+		if toolResult == nil || toolResult.GetToolUseEventId() == "" || toolResult.GetResult() == nil {
 			return status.Error(codes.FailedPrecondition, "stored request end result is invalid")
 		}
 	}

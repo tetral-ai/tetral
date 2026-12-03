@@ -28,8 +28,8 @@ use tetral_runtime_ports::turn_adapter::WrittenEvent;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::{
     commit_inputs_committed, commit_inputs_response, commit_runtime_termination_response,
-    finish_idle_response, runtime_interrupt_tool_result, write_event_response,
-    write_request_end_committed, write_request_end_duplicate, write_request_end_response,
+    finish_idle_response, write_event_response, write_request_end_committed,
+    write_request_end_duplicate, write_request_end_response,
 };
 use tetral_runtime_server::config::agent_controller_method_policies;
 use tetral_runtime_testkit::fake_agent_controller::{
@@ -453,12 +453,10 @@ fn interrupt_application(
 }
 
 fn cancelled_tool(tool_use_event_id: &str) -> agent_controller::RuntimeInterruptToolResult {
-    agent_controller::RuntimeInterruptToolResult {
-        tool_use_event_id: tool_use_event_id.to_owned(),
-        outcome: Some(runtime_interrupt_tool_result::Outcome::Cancelled(
-            agent_controller::RuntimeInterruptToolCancelled { error_json: None },
-        )),
-    }
+    tool_with_output(
+        tool_use_event_id,
+        r#""Tool execution was cancelled; the call took no effect.""#,
+    )
 }
 
 fn interrupt() -> InterruptIdentity {
@@ -1203,31 +1201,22 @@ fn a_request_end_answer_without_its_event_id_or_the_disposition_its_request_admi
     });
 }
 
-fn tool_with_error(
+fn tool_with_output(
     tool_use_event_id: &str,
-    failed: bool,
-    error_json: &str,
+    output_json: &str,
 ) -> agent_controller::RuntimeInterruptToolResult {
     agent_controller::RuntimeInterruptToolResult {
         tool_use_event_id: tool_use_event_id.to_owned(),
-        outcome: Some(if failed {
-            runtime_interrupt_tool_result::Outcome::Error(
-                agent_controller::RuntimeInterruptToolFailed {
-                    error_json: error_json.to_owned(),
-                },
-            )
-        } else {
-            runtime_interrupt_tool_result::Outcome::Cancelled(
-                agent_controller::RuntimeInterruptToolCancelled {
-                    error_json: Some(error_json.to_owned()),
-                },
-            )
+        result: Some(agent_controller::RuntimeContextToolResult {
+            model_tool_call_id: "call-1".to_owned(),
+            output_json: output_json.to_owned(),
+            is_error: true,
         }),
     }
 }
 
 #[test]
-fn a_reschedule_deadline_is_read_as_an_rfc_3339_time_and_an_interrupt_tool_error_as_a_runtime_tool_error()
+fn a_reschedule_deadline_is_read_as_an_rfc_3339_time_and_an_interrupt_tool_result_as_a_stored_tool_result()
  {
     run(TestClock::Paused, async {
         let mut seen = Vec::new();
@@ -1251,32 +1240,17 @@ fn a_reschedule_deadline_is_read_as_an_rfc_3339_time_and_an_interrupt_tool_error
                     .map(|ended| ended.committed == committed && ended.retries),
                 );
             }
-            for (failed, error_json) in [
-                (true, "{}"),
-                (true, r#"{"type":5,"message":null}"#),
-                (true, r#"{"type":"","message":"the tool failed"}"#),
-                (
-                    true,
-                    r#"{"type":"tool_failed","message":"the tool failed","retryable":null}"#,
-                ),
-                (
-                    true,
-                    r#"{"type":"tool_failed","message":"the tool failed","code":7}"#,
-                ),
-                (true, r#"{"type":"tool_failed"}"#),
-                (false, "{}"),
-                (
-                    true,
-                    r#"{"type":"tool_failed","message":"the tool failed"}"#,
-                ),
-                (
-                    true,
-                    r#"{"type":"tool_failed","message":"","retryable":true}"#,
-                ),
-                (
-                    false,
-                    r#"{"type":"cancelled","message":"stopped","retryable":false}"#,
-                ),
+            for output_json in [
+                "{}",
+                "5",
+                "[]",
+                r#"[{"type":"text"}]"#,
+                r#"[{"type":"text","text":"the tool failed","code":7}]"#,
+                r#"[{"type":"image","attachmentRef":"att_1","mimeType":"image/png"}]"#,
+                "",
+                r#""the tool failed""#,
+                r#""""#,
+                r#"[{"type":"text","text":"seen"},{"type":"media","attachmentRef":"att_1","mimeType":"image/png"}]"#,
             ] {
                 answers.push(
                     request_end_answer(
@@ -1286,7 +1260,7 @@ fn a_reschedule_deadline_is_read_as_an_rfc_3339_time_and_an_interrupt_tool_error
                             "evt-end",
                             ordinary(None),
                             vec![
-                                tool_with_error("evt-tool", failed, error_json),
+                                tool_with_output("evt-tool", output_json),
                                 cancelled_tool("evt-other-tool"),
                             ],
                         ),

@@ -248,7 +248,7 @@ func (s *PostgreSQLStore) AwaitToolCall(ctx context.Context, request *agentcontr
 		switch call.ExecutionState.String {
 		case "terminal_unconsumed":
 			return &agentcontrollerv1.AwaitToolCallResponse{Outcome: &agentcontrollerv1.AwaitToolCallResponse_Settled{
-				Settled: &agentcontrollerv1.ToolCallSettled{SettlementJson: call.ResultJSON}}}, nil
+				Settled: &agentcontrollerv1.ToolCallSettled{}}}, nil
 		case "consumed":
 			return nil, status.Error(codes.FailedPrecondition, "the tool call's result is already consumed")
 		}

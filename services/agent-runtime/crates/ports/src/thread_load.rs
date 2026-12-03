@@ -33,6 +33,7 @@ use time::format_description::well_known::Rfc3339;
 use crate::agent_controller_policy::EncodedBytes;
 use crate::command_measure::{CommandFit, fit_under_load};
 use crate::scope_wire::content_digest;
+use crate::tool_results::{tool_output, tool_result_kind};
 
 const MALFORMED: RuntimeFailure = RuntimeFailure::MalformedAgentControllerAnswer;
 pub(crate) const MACHINE_MESSAGE: &str = "machine_message";
@@ -337,7 +338,9 @@ enum WirePart {
     #[serde(rename_all = "camelCase")]
     ToolResult {
         model_tool_call_id: String,
-        result: Value,
+        output: Value,
+        #[serde(default)]
+        is_error: bool,
     },
     #[serde(rename_all = "camelCase")]
     Media {
@@ -368,10 +371,12 @@ fn context_part(part_json: &str) -> Result<ContextPart, RuntimeFailure> {
         },
         WirePart::ToolResult {
             model_tool_call_id,
-            result,
+            output,
+            is_error,
         } => ContextPart::ToolResult {
             call: ModelToolCallId(model_tool_call_id),
-            result: result.to_string().into(),
+            output: tool_output(&output).ok_or(MALFORMED)?,
+            kind: tool_result_kind(is_error),
         },
         WirePart::Media {
             attachment_ref,

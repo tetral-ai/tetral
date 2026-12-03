@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 
@@ -12,8 +11,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/id"
-	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
@@ -33,13 +30,24 @@ func (s *PostgreSQLStore) SettleToolResult(
 		return nil, status.Error(codes.InvalidArgument, "Tool settlement target is required")
 	}
 	evidence.Kind = "schema"
-	canonicalSettlement, err := canonicalRuntimeToolSettlement(settlement)
-	if err != nil {
-		return nil, err
+	var declared *runtimecontrol.ToolResult
+	var canonicalOutput any
+	if settlement.OutputJson != nil {
+		result, err := runtimecontrol.DeclaredToolResult(settlement.GetOutputJson(), settlement.GetIsError())
+		if err != nil {
+			return nil, err
+		}
+		canonical, err := runtimecontrol.CanonicalRunToolJSON(settlement.GetOutputJson())
+		if err != nil {
+			return nil, status.Error(codes.InvalidArgument, "runtime tool result is invalid")
+		}
+		declared, canonicalOutput = &result, json.RawMessage(canonical)
 	}
 	requestJSON, err := json.Marshal(map[string]any{
-		"operation_kind": runtimeAPIOpSettleToolResult,
-		"settlement":     canonicalSettlement,
+		"operation_kind":    runtimeAPIOpSettleToolResult,
+		"tool_use_event_id": settlement.GetToolUseEventId(),
+		"output":            canonicalOutput,
+		"is_error":          settlement.GetIsError(),
 	})
 	if err != nil {
 		return nil, err
@@ -48,6 +56,7 @@ func (s *PostgreSQLStore) SettleToolResult(
 	toolUseEventID := settlement.GetToolUseEventId()
 	now := s.now()
 	var outcome string
+	var stored *agentcontrollerv1.RuntimeContextToolResult
 	var stagedMCPResult stagedMCPResultIdentity
 	var stagedMCPResultUsed bool
 	if err := s.withScopeTx(ctx, request.GetScope(), "runtimeapi.settle_tool_result", func(tx *dbconnect.Tx) error {
@@ -70,7 +79,8 @@ func (s *PostgreSQLStore) SettleToolResult(
 				return status.Error(codes.AlreadyExists, "Tool settlement idempotency conflict")
 			}
 			outcome = "duplicate"
-			return nil
+			stored, err = storedToolResultTx(ctx, tx, request.GetScope(), toolUseEventID)
+			return err
 		}
 		if err := proof.requireCurrent(tx); err != nil {
 			return err
@@ -81,57 +91,45 @@ func (s *PostgreSQLStore) SettleToolResult(
 		}
 		evidence.ThreadRole = threadScope.Role
 
-		toolEventType, tool, err := loadDurableToolSettlementTargetTx(ctx, tx, request.GetScope(), toolUseEventID)
+		toolEventType, _, err := loadDurableToolSettlementTargetTx(ctx, tx, request.GetScope(), toolUseEventID)
 		if err != nil {
 			return err
+		}
+		if machine, found, err := readRuntimeToolResultTx(ctx, tx, request.GetScope(), toolUseEventID); err != nil {
+			return err
+		} else if found && (machine.ToolKind == runtimeAPIToolKindMachineTool || machine.ToolKind == runtimeAPIToolKindMachineControl) {
+			return status.Error(codes.FailedPrecondition, "a machine call's result is written from its settlement")
 		}
 		alreadySettled, err := durableToolResultExistsTx(ctx, tx, request.GetScope(), toolUseEventID)
 		if err != nil {
 			return err
 		}
 		if alreadySettled {
-			outcome = "stale"
-			return nil
-		}
-		if err := lockSettleableToolRouteTx(ctx, tx, request.GetScope(), toolUseEventID); err != nil {
+			outcome = "duplicate"
+			stored, err = storedToolResultTx(ctx, tx, request.GetScope(), toolUseEventID)
 			return err
 		}
-		resultEventType := "agent.tool_result"
-		if toolEventType == "agent.mcp_tool_use" {
-			resultEventType = "agent.mcp_tool_result"
-		}
-
-		projection, err := runtimecontrol.SettleRuntimeToolPartTx(ctx, tx, request.GetScope(), tool.ModelRequestID, settlement, now)
-		if err != nil {
-			if status.Code(err) == codes.AlreadyExists {
-				outcome = "stale"
-				return nil
-			}
-			return err
-		}
-		payloadJSON, err := durableToolResultPayloadJSON(resultEventType, toolUseEventID, settlement)
+		denial, err := lockSettleableToolRouteTx(ctx, tx, request.GetScope(), toolUseEventID)
 		if err != nil {
 			return err
 		}
-		eventID := id.New("evt_")
-		sequence, err := runtimecontrol.NextSessionEventSequenceTx(ctx, tx, request.GetScope())
+		if (denial != nil) != (declared == nil) {
+			return status.Error(codes.FailedPrecondition, "Tool settlement does not fit the call's decision")
+		}
+		result := denial
+		if declared != nil {
+			result = declared
+		}
+		written, err := runtimecontrol.WriteToolResultTx(ctx, tx, runtimecontrol.ToolResultWrite{
+			Scope: request.GetScope(), Thread: threadScope, ToolUseEventID: toolUseEventID, Result: *result,
+			CallStatus: runtimecontrol.ToolCallResolved, Now: now,
+		})
 		if err != nil {
 			return err
 		}
-		visibility, sessionVisible := threadScope.PublicProjection(resultEventType)
-		if _, err := sessioneventwrite.InsertInitialTx(ctx, tx, sessioneventwrite.InitialEvent{
-			WorkspaceID: request.GetScope().GetWorkspaceId(), SessionID: request.GetScope().GetSessionId(),
-			SessionThreadID: request.GetScope().GetSessionThreadId(), EventID: eventID, Sequence: sequence, Type: resultEventType,
-			PayloadJSON: payloadJSON, Visibility: visibility, SessionVisible: sessionVisible,
-			ModelRequestID: tool.ModelRequestID, ToolUseEventID: toolUseEventID, CreatedAt: now, ProcessedAt: &now,
-		}); err != nil {
-			return runtimecontrol.ToolRelationInsertError(err)
-		}
-		if err := applyToolResultBookkeepingTx(ctx, tx, request.GetScope(), eventID, toolUseEventID, projection, now); err != nil {
-			return err
-		}
-		if resultEventType == "agent.mcp_tool_result" && settlement.GetCompleted() != nil {
-			stagedMCPResult, err = consumeStagedMCPResultTx(ctx, tx, request.GetScope(), resultEventType, toolUseEventID, now)
+		stored = written.Result
+		if toolEventType == "agent.mcp_tool_use" && !result.IsError {
+			stagedMCPResult, err = consumeStagedMCPResultTx(ctx, tx, request.GetScope(), "agent.mcp_tool_result", toolUseEventID, now)
 			if err != nil {
 				return err
 			}
@@ -157,14 +155,69 @@ func (s *PostgreSQLStore) SettleToolResult(
 	}
 	switch outcome {
 	case "committed":
-		return &agentcontrollerv1.SettleToolResultResponse{Outcome: &agentcontrollerv1.SettleToolResultResponse_Committed{Committed: &agentcontrollerv1.ToolResultCommitted{}}}, nil
+		return &agentcontrollerv1.SettleToolResultResponse{Outcome: &agentcontrollerv1.SettleToolResultResponse_Committed{Committed: &agentcontrollerv1.ToolResultCommitted{Result: stored}}}, nil
 	case "duplicate":
-		return &agentcontrollerv1.SettleToolResultResponse{Outcome: &agentcontrollerv1.SettleToolResultResponse_Duplicate{Duplicate: &agentcontrollerv1.ToolResultDuplicate{}}}, nil
-	case "stale":
-		return toolSettlementStaleResponse(), nil
+		return &agentcontrollerv1.SettleToolResultResponse{Outcome: &agentcontrollerv1.SettleToolResultResponse_Duplicate{Duplicate: &agentcontrollerv1.ToolResultDuplicate{Result: stored}}}, nil
 	default:
 		return nil, status.Error(codes.FailedPrecondition, "Tool settlement outcome is missing")
 	}
+}
+
+func storedToolResultTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID string) (*agentcontrollerv1.RuntimeContextToolResult, error) {
+	stored, found, err := runtimecontrol.StoredToolResultTx(ctx, tx, scope, toolUseEventID)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, status.Error(codes.FailedPrecondition, "durable tool result is missing")
+	}
+	return stored, nil
+}
+
+func (s *PostgreSQLStore) SettleMachineCallResult(
+	ctx context.Context,
+	request *agentcontrollerv1.SettleMachineCallResultRequest,
+) (*agentcontrollerv1.SettleMachineCallResultResponse, error) {
+	scope := request.GetScope()
+	if err := validateDurableToolTarget(scope, request.GetToolUseEventId()); err != nil {
+		return nil, err
+	}
+	now := s.now()
+	var settled runtimecontrol.MachineCallResult
+	if err := s.withScopeTx(ctx, scope, "runtimeapi.settle_machine_call_result", func(tx *dbconnect.Tx) error {
+		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId()); err != nil {
+			return err
+		}
+		if err := verifyRuntimeDeclarationCaller(ctx, scope); err != nil {
+			return err
+		}
+		proof, err := lockRuntimeReceiptScopeTx(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		if err := proof.requireCurrent(tx); err != nil {
+			return err
+		}
+		threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		settled, err = runtimecontrol.SettleMachineCallResultTx(ctx, tx, runtimecontrol.MachineCallResultWrite{
+			Scope: scope, Thread: threadScope, ToolUseEventID: request.GetToolUseEventId(),
+			CallStatus: runtimecontrol.ToolCallResolved, Now: now,
+		})
+		return err
+	}); err != nil {
+		if runtimecontrol.IsScopeSupersededError(err) {
+			return &agentcontrollerv1.SettleMachineCallResultResponse{Outcome: &agentcontrollerv1.SettleMachineCallResultResponse_Stale{Stale: &agentcontrollerv1.ToolCallStale{}}}, nil
+		}
+		return nil, err
+	}
+	answer := &agentcontrollerv1.MachineCallResultSettled{Result: settled.Result}
+	if settled.ModelSessionID != 0 {
+		answer.ModelSessionId = &settled.ModelSessionID
+	}
+	return &agentcontrollerv1.SettleMachineCallResultResponse{Outcome: &agentcontrollerv1.SettleMachineCallResultResponse_Settled{Settled: answer}}, nil
 }
 
 func durableToolResultExistsTx(
@@ -210,40 +263,4 @@ func loadDurableToolSettlementTargetTx(
 	eventType := runtimecontrol.ToolUseEventType(mcpServerName)
 	tool, err := runtimecontrol.LoadDurableToolExecutionTx(ctx, tx, scope, toolUseEventID, eventType, false)
 	return eventType, tool, err
-}
-
-func durableToolResultPayloadJSON(eventType string, toolUseEventID string, settlement *agentcontrollerv1.RuntimeToolSettlement) (string, error) {
-	payload := map[string]any{}
-	if eventType == "agent.mcp_tool_result" {
-		payload["mcp_tool_use_id"] = toolUseEventID
-	} else {
-		payload["tool_use_id"] = toolUseEventID
-	}
-	switch outcome := settlement.GetOutcome().(type) {
-	case *agentcontrollerv1.RuntimeToolSettlement_Completed:
-		decoded, err := runtimecontrol.DecodeRuntimeDeclarationValue(outcome.Completed.GetOutputJson())
-		output, ok := decoded.(map[string]any)
-		if err != nil || !ok || runtimecontrol.ValidateRuntimeBoundedText(output) != nil {
-			return "", status.Error(codes.InvalidArgument, "Tool completion output is invalid")
-		}
-		text, _ := output["text"].(string)
-		payload["content"] = []map[string]string{{"type": "text", "text": text}}
-	case *agentcontrollerv1.RuntimeToolSettlement_Error:
-		declaredError, err := runtimecontrol.DecodeRuntimeToolErrorJSON(outcome.Error.GetErrorJson())
-		if err != nil {
-			return "", status.Error(codes.InvalidArgument, "Tool error is invalid")
-		}
-		message, _ := declaredError["message"].(string)
-		payload["content"] = []map[string]string{{"type": "text", "text": message}}
-		payload["is_error"] = true
-	case *agentcontrollerv1.RuntimeToolSettlement_Cancelled:
-		payload["is_error"] = true
-	default:
-		return "", status.Error(codes.InvalidArgument, "Tool settlement outcome is missing")
-	}
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		return "", fmt.Errorf("marshal Tool Result payload: %w", err)
-	}
-	return string(encoded), nil
 }

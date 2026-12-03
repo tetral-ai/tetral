@@ -266,6 +266,9 @@ func (s *PostgreSQLStore) loadThreadRowsTx(ctx context.Context, tx *dbconnect.Tx
 	if response.MachineCalls, err = loadThreadMachineCallsTx(ctx, tx, scope); err != nil {
 		return nil, nil, err
 	}
+	if response.BackgroundTasks, err = loadThreadBackgroundTasksTx(ctx, tx, scope); err != nil {
+		return nil, nil, err
+	}
 	if response.Entries, err = loadThreadEntriesTx(ctx, tx, scope, nil); err != nil {
 		return nil, nil, err
 	}
@@ -399,12 +402,14 @@ func loadedModelRequest(row runtimecontrol.ModelRequestRow) *agentcontrollerv1.L
 
 func loadThreadWaitingCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) ([]*agentcontrollerv1.LoadedToolCall, error) {
 	rows, err := tx.Query(ctx,
-		`SELECT tool_use_event_id, model_request_id, model_tool_call_id, tool_name, route_capability, evaluated_permission,
-		        decision, deny_message, status, canonical_execution_input, provider_input, mcp_server_name
-		   FROM session_tool_calls
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		    AND status IN ('pending', 'resolving') AND model_request_id IS NOT NULL
-		  ORDER BY created_at, tool_use_event_id`,
+		`SELECT call.tool_use_event_id, call.model_request_id, call.model_tool_call_id, call.tool_name, call.route_capability,
+		        call.evaluated_permission, call.decision, call.status, call.mcp_server_name
+		   FROM session_tool_calls call
+		   JOIN session_events declared
+		     ON declared.workspace_id = call.workspace_id AND declared.session_id = call.session_id AND declared.event_id = call.tool_use_event_id
+		  WHERE call.workspace_id = $1 AND call.session_id = $2 AND call.session_thread_id = $3
+		    AND call.status IN ('pending', 'resolving') AND call.model_request_id IS NOT NULL
+		  ORDER BY declared.sequence`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
 	)
 	if err != nil {
@@ -414,18 +419,39 @@ func loadThreadWaitingCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *agen
 	calls := make([]*agentcontrollerv1.LoadedToolCall, 0)
 	for rows.Next() {
 		call := &agentcontrollerv1.LoadedToolCall{}
-		var decision, denyMessage, providerInput, mcpServerName sql.NullString
+		var decision, mcpServerName sql.NullString
 		if err := rows.Scan(&call.ToolUseEventId, &call.ModelRequestId, &call.ModelToolCallId, &call.ToolName, &call.RouteCapability,
-			&call.EvaluatedPermission, &decision, &denyMessage, &call.Status, &call.CanonicalExecutionInputJson, &providerInput, &mcpServerName); err != nil {
+			&call.EvaluatedPermission, &decision, &call.Status, &mcpServerName); err != nil {
 			return nil, err
 		}
 		call.Decision = nullStringPointer(decision)
-		call.DenyMessage = nullStringPointer(denyMessage)
-		call.ProviderInputJson = nullStringPointer(providerInput)
 		call.McpServerName = nullStringPointer(mcpServerName)
 		calls = append(calls, call)
 	}
 	return calls, rows.Err()
+}
+
+func loadThreadBackgroundTasksTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) ([]*agentcontrollerv1.LoadedBackgroundTask, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT model_session_id, task_id FROM session_background_tasks
+		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
+		    AND model_session_id IS NOT NULL AND terminal_event_id IS NULL
+		  ORDER BY model_session_id`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	tasks := make([]*agentcontrollerv1.LoadedBackgroundTask, 0)
+	for rows.Next() {
+		task := &agentcontrollerv1.LoadedBackgroundTask{}
+		if err := rows.Scan(&task.ModelSessionId, &task.TaskId); err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, task)
+	}
+	return tasks, rows.Err()
 }
 
 func loadThreadMachineCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) ([]*agentcontrollerv1.LoadedMachineCall, error) {

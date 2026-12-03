@@ -6,7 +6,7 @@ the other side's tests without running the two together.
 | Vectors | Written by | Read by |
 |---|---|---|
 | `installed-builtin-policy.json` | by hand | Agent Controller `content_context_test.go` |
-| `agent-controller-context/*.json` | Agent Controller's tests: each is the envelope `LoadContext` returned for one stored state | the Runtime's `crates/testkit/tests/thread_level.rs`: each decodes into the thread it states |
+| `agent-controller-context/*.json` | by hand: each is the envelope `LoadContext` returns for one stored state | the Runtime's `crates/testkit/tests/thread_level.rs`: each decodes into the thread it states |
 | `machine-table/*.json` | `integration`'s machine table test: for each of two Sessions created through the public API, the cold machine table Agent Controller would load and the machine messages the additions and removals wrote | the Runtime's `crates/testkit/tests/session_level.rs`: each Session's rows and the table after its messages |
 | `queued-input/*.json` | `integration`'s undeliverable-message test: each lists a Session's runtime inputs by role and, step by step, the `AcceptInput` command Agent Controller sent with the `LoadContext` and `ReadInputContent` answers Agent Controller gave a Runtime that loaded while answering it, or the input whose delivery Agent Controller ended with no command | the Runtime's `crates/testkit/tests/thread_level.rs`: the draft and the widest measure of each loaded message row against the command Agent Controller sent |
 

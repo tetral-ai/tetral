@@ -3,12 +3,12 @@ package runtimeapistore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/tetral-ai/tetral/internal/childcontrol"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
@@ -35,7 +35,8 @@ func (s *PostgreSQLStore) CommitTaskNotificationResult(ctx context.Context, requ
 	var duplicate bool
 	var outcome string
 	var assignedContextSequences []int64
-	if err := s.withScopeTx(ctx, request.GetScope(), "runtimeapi.commit_task_notification_result", func(tx *dbconnect.Tx) error {
+	var committedEntry *agentcontrollerv1.LoadedEntry
+	settle := func(tx *dbconnect.Tx) error {
 		if err := verifyRuntimeDeclarationCaller(ctx, request.GetScope()); err != nil {
 			return err
 		}
@@ -172,6 +173,20 @@ func (s *PostgreSQLStore) CommitTaskNotificationResult(ctx context.Context, requ
 			return err
 		}
 		return storeCommitted(committed.Sequences)
+	}
+	if err := s.withScopeTx(ctx, request.GetScope(), "runtimeapi.commit_task_notification_result", func(tx *dbconnect.Tx) error {
+		if err := settle(tx); err != nil || len(assignedContextSequences) == 0 {
+			return err
+		}
+		entries, err := loadThreadEntriesTx(ctx, tx, request.GetScope(), assignedContextSequences)
+		if err != nil {
+			return err
+		}
+		if len(entries) != 1 {
+			return status.Error(codes.FailedPrecondition, "task notification entry is missing")
+		}
+		committedEntry = entries[0]
+		return nil
 	}); err != nil {
 		if runtimecontrol.IsThreadInterruptBarrierStaleError(err) {
 			return &agentcontrollerv1.CommitTaskNotificationResultResponse{Outcome: &agentcontrollerv1.CommitTaskNotificationResultResponse_BarrierStale{BarrierStale: &agentcontrollerv1.CommitTaskNotificationResultBarrierStale{}}}, nil
@@ -186,7 +201,7 @@ func (s *PostgreSQLStore) CommitTaskNotificationResult(ctx context.Context, requ
 			Reason: agentcontrollerv1.TaskNotificationRejectionReason_TASK_NOTIFICATION_REJECTION_REASON_DURABLE_RESULT_INVALID,
 		}}}, nil
 	}
-	if len(assignedContextSequences) == 0 {
+	if committedEntry == nil {
 		return nil, status.Error(codes.Internal, "task notification result is unavailable")
 	}
 	logRuntimeDeclaration(
@@ -199,7 +214,7 @@ func (s *PostgreSQLStore) CommitTaskNotificationResult(ctx context.Context, requ
 		duplicate,
 		heldBindingObservation(request.GetScope()),
 	)
-	return &agentcontrollerv1.CommitTaskNotificationResultResponse{Outcome: &agentcontrollerv1.CommitTaskNotificationResultResponse_Committed{Committed: &agentcontrollerv1.CommitTaskNotificationResultCommitted{AssignedContextSequences: assignedContextSequences}}}, nil
+	return &agentcontrollerv1.CommitTaskNotificationResultResponse{Outcome: &agentcontrollerv1.CommitTaskNotificationResultResponse_Committed{Committed: &agentcontrollerv1.CommitTaskNotificationResultCommitted{CommittedEntry: committedEntry}}}, nil
 }
 
 type taskNotificationSettlementFacts struct {
@@ -345,25 +360,18 @@ func insertTaskNotificationDeclarationOperationTx(
 	})
 }
 
+type taskNotificationReplay struct {
+	Sequences []int64 `json:"sequences"`
+}
+
 func marshalTaskNotificationReplay(assignedContextSequences []int64) (string, error) {
-	encoded, err := protojson.Marshal(&agentcontrollerv1.CommitTaskNotificationResultCommitted{
-		AssignedContextSequences: assignedContextSequences,
-	})
-	if err != nil {
-		return "", err
-	}
-	return string(encoded), nil
+	return runtimecontrol.MarshalJSON(taskNotificationReplay{Sequences: assignedContextSequences})
 }
 
 func unmarshalTaskNotificationReplay(raw string) ([]int64, error) {
-	committed := &agentcontrollerv1.CommitTaskNotificationResultCommitted{}
-	if raw == "" || protojson.Unmarshal([]byte(raw), committed) != nil || len(committed.GetAssignedContextSequences()) == 0 {
+	var replay taskNotificationReplay
+	if raw == "" || json.Unmarshal([]byte(raw), &replay) != nil || len(replay.Sequences) != 1 || replay.Sequences[0] <= 0 {
 		return nil, status.Error(codes.FailedPrecondition, "task notification replay facts are invalid")
 	}
-	for _, sequence := range committed.GetAssignedContextSequences() {
-		if sequence <= 0 {
-			return nil, status.Error(codes.FailedPrecondition, "task notification replay facts are invalid")
-		}
-	}
-	return append([]int64(nil), committed.GetAssignedContextSequences()...), nil
+	return replay.Sequences, nil
 }

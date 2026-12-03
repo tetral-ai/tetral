@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -129,17 +130,68 @@ type ToolProjection struct {
 	ProviderInput           json.RawMessage                              `json:"provider_input"`
 	RouteCapability         string                                       `json:"route_capability"`
 	CanonicalExecutionInput json.RawMessage                              `json:"canonical_execution_input"`
-	State                   string                                       `json:"state"`
+	Evaluation              json.RawMessage                              `json:"evaluation"`
+	DenyMessage             string                                       `json:"deny_message"`
 	LeadingReasoning        []*agentcontrollerv1.RuntimeContextReasoning `json:"-"`
-	Output                  *struct {
-		Text      string `json:"text"`
-		Truncated bool   `json:"truncated"`
-	} `json:"output"`
-	Error *struct {
-		Type      string `json:"type"`
-		Message   string `json:"message"`
-		Retryable bool   `json:"retryable"`
-	} `json:"error"`
+}
+
+func DeclaredToolDecision(evaluatedPermission string, evaluationJSON *string, denyMessage *string) (json.RawMessage, string, error) {
+	invalid := status.Error(codes.InvalidArgument, "Tool declaration decision is invalid")
+	if (evaluatedPermission == "deny") != (denyMessage != nil) {
+		return nil, "", invalid
+	}
+	if denyMessage != nil && (!runtimeAlreadyCanonicalText(*denyMessage) || !DenyMessageWithinBound(*denyMessage)) {
+		return nil, "", invalid
+	}
+	if evaluationJSON == nil {
+		if evaluatedPermission != "deny" {
+			return nil, "", invalid
+		}
+		return nil, *denyMessage, nil
+	}
+	var evaluation struct {
+		Type                string `json:"type"`
+		EvaluatedPermission *struct {
+			Type       string  `json:"type"`
+			ReasonCode *string `json:"reason_code"`
+		} `json:"evaluated_permission"`
+	}
+	decoder := json.NewDecoder(strings.NewReader(*evaluationJSON))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&evaluation) != nil {
+		return nil, "", invalid
+	}
+	judged := evaluation.EvaluatedPermission
+	valid := false
+	switch evaluation.Type {
+	case "always_allow":
+		valid = judged == nil && evaluatedPermission == "allow"
+	case "always_ask":
+		valid = judged == nil && evaluatedPermission == "ask"
+	case "auto":
+		switch {
+		case judged == nil:
+		case judged.Type == "allow":
+			valid = judged.ReasonCode == nil && evaluatedPermission == "allow"
+		case judged.Type == "deny":
+			valid = judged.ReasonCode != nil && (*judged.ReasonCode == "indeterminate" || *judged.ReasonCode == "high_risk") && evaluatedPermission == "deny"
+		}
+	}
+	if !valid {
+		return nil, "", invalid
+	}
+	canonical, err := CanonicalRunToolJSON(*evaluationJSON)
+	if err != nil {
+		return nil, "", invalid
+	}
+	if denyMessage != nil {
+		return json.RawMessage(canonical), *denyMessage, nil
+	}
+	return json.RawMessage(canonical), "", nil
+}
+
+func DenyMessageWithinBound(denyMessage string) bool {
+	return RuntimeJSONBytes(map[string]any{"error": map[string]any{"type": "tool_denied", "message": denyMessage}}) <= RuntimeToolOutputJSONMaxBytes
 }
 
 func RuntimeToolRouteCapabilityAllowed(value string) bool {

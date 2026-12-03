@@ -57,17 +57,11 @@ func canonicalRuntimeContextParts(delta *agentcontrollerv1.RuntimeContextDelta) 
 				"toolName": call.GetToolName(), "canonicalInput": input,
 			}
 		case *agentcontrollerv1.RuntimeContextPart_ToolResult:
-			result := content.ToolResult
-			if result == nil || !runtimecontrol.RuntimeAlreadyCanonicalIdentifier(result.GetModelToolCallId()) {
-				return nil, status.Error(codes.InvalidArgument, "runtime tool result context is invalid")
-			}
-			outcome, err := runtimecontrol.CanonicalRuntimeToolResultOutcome(result)
+			stored, err := runtimecontrol.CanonicalToolResultPart(content.ToolResult)
 			if err != nil {
 				return nil, err
 			}
-			part = map[string]any{
-				"type": "tool_result", "modelToolCallId": result.GetModelToolCallId(), "result": outcome,
-			}
+			part = stored
 		default:
 			return nil, status.Error(codes.InvalidArgument, "runtime context part is invalid")
 		}

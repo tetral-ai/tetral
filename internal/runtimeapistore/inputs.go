@@ -413,16 +413,7 @@ func unmarshalCommitInputsReplay(inputKind string, raw string) (*commitInputsTyp
 			if toolResult == nil || toolResult.GetToolUseEventId() == "" {
 				return nil, status.Error(codes.FailedPrecondition, "commit inputs replay facts are invalid")
 			}
-			switch outcome := toolResult.GetOutcome().(type) {
-			case *agentcontrollerv1.RuntimeInterruptToolResult_Error:
-				if outcome.Error == nil || outcome.Error.GetErrorJson() == "" {
-					return nil, status.Error(codes.FailedPrecondition, "commit inputs replay facts are invalid")
-				}
-			case *agentcontrollerv1.RuntimeInterruptToolResult_Cancelled:
-				if outcome.Cancelled == nil {
-					return nil, status.Error(codes.FailedPrecondition, "commit inputs replay facts are invalid")
-				}
-			default:
+			if toolResult.GetResult().GetModelToolCallId() == "" || toolResult.GetResult().GetOutputJson() == "" {
 				return nil, status.Error(codes.FailedPrecondition, "commit inputs replay facts are invalid")
 			}
 		}

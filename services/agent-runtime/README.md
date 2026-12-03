@@ -198,9 +198,9 @@ Invariants a replacement must preserve:
   before provider projection while retaining safe text and reasoning siblings.
   A local in-progress request may retain its pending Tool Call; a terminal Tool
   Result remains paired only by `modelToolCallId`.
-- Runtime applies a terminal cancellation to hot conversation context as exactly
-  `{type:"cancelled"}`. Provider-facing context never carries its internal
-  cancellation error or diagnostic.
+- Runtime places a tool result in hot conversation context from the stored
+  result the Agent Controller answers, for a settlement and for an interrupt's
+  closed calls alike, so the hot context and a later load hold the same result.
 - Gateway output contract v2 carries RPC-scoped identity and consecutive frame
   sequences. Runtime accepts ThinkingStarted, TextComplete, ReasoningComplete,
   ToolCallComplete, and the existing terminal/attachment events. Retired fragment

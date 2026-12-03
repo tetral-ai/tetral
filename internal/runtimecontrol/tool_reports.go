@@ -129,7 +129,7 @@ func StoreToolReportTx(ctx context.Context, tx *dbconnect.Tx, report ToolReport,
 	if final && d.State == DispatchReported {
 		return stored, nil
 	}
-	record, err := settlementOf(f, d, report.Result)
+	record, err := settlementOf(f, d, report.Result, now)
 	if err != nil {
 		return StoredReport{}, err
 	}
@@ -156,7 +156,8 @@ func StoreToolReportTx(ctx context.Context, tx *dbconnect.Tx, report ToolReport,
 	return stored, nil
 }
 
-func settlementOf(f reportFields, d Dispatch, result string) (string, error) {
+func settlementOf(f reportFields, d Dispatch, result string, now time.Time) (string, error) {
+	reportedAt := now.UTC().Format(time.RFC3339Nano)
 	switch {
 	case f.phase == "rejected":
 		return MarshalDataJSON(struct {
@@ -169,7 +170,8 @@ func settlementOf(f reportFields, d Dispatch, result string) (string, error) {
 			Settlement string          `json:"settlement"`
 			Phase      string          `json:"phase"`
 			Result     json.RawMessage `json:"result"`
-		}{"report", f.phase, json.RawMessage(result)})
+			ReportedAt string          `json:"reported_at"`
+		}{"report", f.phase, json.RawMessage(result), reportedAt})
 	case d.Type == DispatchStdin:
 		type replyError struct {
 			Code    string `json:"code"`
@@ -179,7 +181,8 @@ func settlementOf(f reportFields, d Dispatch, result string) (string, error) {
 			Settlement string          `json:"settlement"`
 			Result     json.RawMessage `json:"result"`
 			Error      *replyError     `json:"error"`
-		}{Settlement: "reply", Result: json.RawMessage("null")}
+			ReportedAt string          `json:"reported_at"`
+		}{Settlement: "reply", Result: json.RawMessage("null"), ReportedAt: reportedAt}
 		if result != "" {
 			reply.Result = json.RawMessage(result)
 		}

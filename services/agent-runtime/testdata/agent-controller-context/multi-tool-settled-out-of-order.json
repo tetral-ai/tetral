@@ -40,10 +40,10 @@
       "parts_json": [
         "{\"canonicalInput\":{},\"modelToolCallId\":\"call_multi_a\",\"toolName\":\"Read\",\"type\":\"tool_call\"}",
         "{\"canonicalInput\":{},\"modelToolCallId\":\"call_multi_b\",\"toolName\":\"Glob\",\"type\":\"tool_call\"}",
-        "{\"modelToolCallId\":\"call_multi_b\",\"result\":{\"output\":{\"text\":\"B complete\"},\"type\":\"completed\"},\"type\":\"tool_result\"}",
-        "{\"modelToolCallId\":\"call_multi_a\",\"result\":{\"output\":{\"text\":\"A complete\"},\"type\":\"completed\"},\"type\":\"tool_result\"}"
+        "{\"modelToolCallId\":\"call_multi_b\",\"output\":\"B complete\",\"type\":\"tool_result\"}",
+        "{\"modelToolCallId\":\"call_multi_a\",\"output\":\"A complete\",\"type\":\"tool_result\"}"
       ],
-      "content_bytes": "414"
+      "content_bytes": "336"
     }
   ],
   "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[{\"type\":\"tetral_agent_toolset\"}],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",

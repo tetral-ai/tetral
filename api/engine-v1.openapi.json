@@ -13527,6 +13527,9 @@
                 "$ref": "#/components/schemas/BetaManagedAgentsAgentEvaluatedPermission"
               }
             ]
+          },
+          "evaluation": {
+            "$ref": "#/components/schemas/ToolUseEvaluation"
           }
         }
       },
@@ -13801,6 +13804,9 @@
                 "$ref": "#/components/schemas/BetaManagedAgentsAgentEvaluatedPermission"
               }
             ]
+          },
+          "evaluation": {
+            "$ref": "#/components/schemas/ToolUseEvaluation"
           }
         }
       },
@@ -21132,6 +21138,99 @@
             }
           }
         }
+      },
+      "ToolUseEvaluation": {
+        "description": "How the permission of a tool call was decided. Absent on a call that was refused before any policy applied.",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "always_allow"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "always_ask"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "evaluated_permission"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "auto"
+                ]
+              },
+              "evaluated_permission": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "allow"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "reason_code"
+                    ],
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "deny"
+                        ]
+                      },
+                      "reason_code": {
+                        "type": "string",
+                        "enum": [
+                          "indeterminate",
+                          "high_risk"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
       }
     },
     "securitySchemes": {

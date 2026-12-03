@@ -658,8 +658,12 @@ func CancelToolCallTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, ca
 		unknown = MessageOutcomeUnknownInterrupt
 	}
 	call, found, err := readMachineCallTx(ctx, tx, key, false)
-	if err != nil || !found || call.ExecutionState != "pending" {
+	if err != nil || !found {
 		return false, err
+	}
+	reportedRunning := call.ExecutionState == "terminal_unconsumed" && call.Kind == ToolKindMachineTool && MachineSettlementRunning(call.ResultJSON)
+	if call.ExecutionState != "pending" && !reportedRunning {
+		return false, nil
 	}
 	if call.Kind == ToolKindMachineControl {
 		return settleUnknownOutcomeIfPendingTx(ctx, tx, key, unknown)
@@ -673,18 +677,27 @@ func CancelToolCallTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, ca
 		return false, err
 	}
 	if len(executes) != 1 {
-		return false, errors.New("a pending machine tool call has no dispatch record")
+		return false, errors.New("an unfinished machine tool call has no dispatch record")
 	}
 	computer, attached, err := lockComputerTx(ctx, tx, key.WorkspaceID, key.SessionID, executes[0].ComputerID)
 	if err != nil {
 		return false, err
 	}
-	if call, _, err = readMachineCallTx(ctx, tx, key, true); err != nil || call.ExecutionState != "pending" {
+	if call, _, err = readMachineCallTx(ctx, tx, key, true); err != nil {
 		return false, err
 	}
 	execute, err := lockDispatchTx(ctx, tx, executes[0].MessageID)
 	if err != nil {
 		return false, err
+	}
+	if call.ExecutionState == "terminal_unconsumed" {
+		if !MachineSettlementRunning(call.ResultJSON) {
+			return false, nil
+		}
+		return cancelReportedCommandTx(ctx, tx, key, execute, computer, attached, unknown)
+	}
+	if call.ExecutionState != "pending" {
+		return false, nil
 	}
 	switch execute.State {
 	case DispatchWaitingInstance, DispatchWaitingPreparation:
@@ -700,29 +713,32 @@ func CancelToolCallTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, ca
 	return settleUnknownOutcomeIfPendingTx(ctx, tx, key, unknown)
 }
 
+func cancelReportedCommandTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, execute Dispatch, computer lockedComputer, attached bool, unknown string) (bool, error) {
+	cancelled, err := tx.Exec(ctx, `UPDATE session_background_tasks SET status='cancelled',terminal_at=clock_timestamp(),updated_at=clock_timestamp()
+		WHERE workspace_id=$1 AND session_id=$2 AND task_id=$3 AND source_tool_use_event_id=$4 AND status='running'`,
+		string(key.WorkspaceID), key.SessionID, execute.TaskID, key.ToolUseEventID)
+	if err != nil || !RowsAffected(cancelled) {
+		return false, err
+	}
+	if err := cancelTaskTx(ctx, tx, execute, computer, attached); err != nil {
+		return false, err
+	}
+	record, err := UnknownOutcomeSettlement(unknown)
+	if err != nil {
+		return false, err
+	}
+	_, err = tx.Exec(ctx, `UPDATE session_runtime_tool_results SET result_json=$5,updated_at=clock_timestamp()
+		WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4 AND execution_state='terminal_unconsumed'`,
+		string(key.WorkspaceID), key.SessionID, key.SessionThreadID, key.ToolUseEventID, record)
+	return err == nil, err
+}
+
 func settleUnknownOutcomeIfPendingTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey, message string) (bool, error) {
 	record, err := UnknownOutcomeSettlement(message)
 	if err != nil {
 		return false, err
 	}
 	return SettleToolCallTx(ctx, tx, key, record)
-}
-
-func CancelRunningTaskTx(ctx context.Context, tx *dbconnect.Tx, key ToolCallKey) error {
-	executes, err := queryDispatches(ctx, tx, `WHERE workspace_id=$1 AND session_id=$2 AND session_thread_id=$3 AND tool_use_event_id=$4
-		AND type='tool.execute'`, string(key.WorkspaceID), key.SessionID, key.SessionThreadID, key.ToolUseEventID)
-	if err != nil || len(executes) != 1 {
-		return err
-	}
-	computer, attached, err := lockComputerTx(ctx, tx, key.WorkspaceID, key.SessionID, executes[0].ComputerID)
-	if err != nil {
-		return err
-	}
-	execute, err := lockDispatchTx(ctx, tx, executes[0].MessageID)
-	if err != nil {
-		return err
-	}
-	return cancelTaskTx(ctx, tx, execute, computer, attached)
 }
 
 func cancelTaskTx(ctx context.Context, tx *dbconnect.Tx, execute Dispatch, computer lockedComputer, attached bool) error {

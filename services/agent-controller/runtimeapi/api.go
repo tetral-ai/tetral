@@ -42,6 +42,7 @@ type Store interface {
 	AdmitToolControl(context.Context, *agentcontrollerv1.AdmitToolControlRequest) (*agentcontrollerv1.AdmitToolControlResponse, error)
 	CancelToolCall(context.Context, *agentcontrollerv1.CancelToolCallRequest) (*agentcontrollerv1.CancelToolCallResponse, error)
 	AwaitToolCall(context.Context, *agentcontrollerv1.AwaitToolCallRequest) (*agentcontrollerv1.AwaitToolCallResponse, error)
+	SettleMachineCallResult(context.Context, *agentcontrollerv1.SettleMachineCallResultRequest) (*agentcontrollerv1.SettleMachineCallResultResponse, error)
 	ResolveTransientAttachment(context.Context, *agentcontrollerv1.ResolveTransientAttachmentRequest) (*agentcontrollerv1.ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(context.Context, *agentcontrollerv1.ResolveAttachmentRequest) (*agentcontrollerv1.ResolveAttachmentResponse, error)
 	ClaimMcpToolResult(context.Context, *agentcontrollerv1.ClaimMcpToolResultRequest) (*agentcontrollerv1.ClaimMcpToolResultResponse, error)
@@ -373,6 +374,14 @@ func (s Server) AwaitToolCall(ctx context.Context, request *agentcontrollerv1.Aw
 		return nil, err
 	}
 	return store.AwaitToolCall(ctx, request)
+}
+
+func (s Server) SettleMachineCallResult(ctx context.Context, request *agentcontrollerv1.SettleMachineCallResultRequest) (*agentcontrollerv1.SettleMachineCallResultResponse, error) {
+	store, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	return store.SettleMachineCallResult(ctx, request)
 }
 
 func (s Server) ResolveTransientAttachment(ctx context.Context, request *agentcontrollerv1.ResolveTransientAttachmentRequest) (*agentcontrollerv1.ResolveTransientAttachmentResponse, error) {

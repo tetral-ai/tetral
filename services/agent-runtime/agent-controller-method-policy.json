@@ -158,6 +158,12 @@
     "kind": "no_deadline"
   },
   {
+    "method": "SettleMachineCallResult",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/SettleMachineCallResult",
+    "timeoutMs": 3000,
+    "kind": "fixed"
+  },
+  {
     "method": "ResolveTransientAttachment",
     "path": "/tetral.agent_controller.v1.AgentControllerService/ResolveTransientAttachment",
     "timeoutMs": null,

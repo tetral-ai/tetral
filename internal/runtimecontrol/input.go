@@ -186,8 +186,10 @@ func RuntimeTaskNotificationStatus(terminalStatus string) string {
 	switch terminalStatus {
 	case "completed":
 		return "completed"
-	case "failed", "unknown_outcome":
+	case "failed":
 		return "failed"
+	case "unknown_outcome":
+		return "unknown_outcome"
 	case "cancelled":
 		return "cancelled"
 	case "expired":
