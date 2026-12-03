@@ -1239,6 +1239,22 @@
       ]
     },
     {
+      "name": "the_cli_answers_a_cancel_of_a_command_that_has_reported_nothing_then_reports_its_end",
+      "direction": "cli",
+      "section": "Controls",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": false, "tools": true}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": []}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
+        {"expect": {"event": {"type": "tool.cancel", "message_id": {"$capture": "control"}, "connection_id": "${connection}", "payload": {"session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": {"$capture": "control_use"}, "task_id": "${task}"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${control}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${control_use}", "task_id": "${task}", "kind": "control", "phase": {"$absent": true}, "report_seq": {"$absent": true}, "result": {"schema_version": 1, "tool": "cancel", "result": {"task_id": "${task}", "cancelled": true, "was_running": true}}}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "terminal", "report_seq": 1, "result": {"schema_version": 1, "tool": "exec_command", "result": {"cancelled": true}}}}}}
+      ]
+    },
+    {
       "name": "the_cli_rejects_a_command_of_a_binding_it_has_not_prepared",
       "direction": "cli",
       "section": "Reports",

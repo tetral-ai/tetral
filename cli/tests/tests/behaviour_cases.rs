@@ -315,7 +315,12 @@ impl Run {
     fn command(&self) -> Value {
         let project = self.project();
         if self.plan.is_cancelled {
-            return json!({"cmd": "echo run >> runs; trap '' TERM; cat > sink", "wait_ms": 250, "on_wait_expiry": "detach"});
+            let wait_ms = if self.plan.reports_running {
+                250
+            } else {
+                50_000
+            };
+            return json!({"cmd": "echo run >> runs; trap '' TERM; cat > sink", "wait_ms": wait_ms, "on_wait_expiry": "detach"});
         }
         if self.plan.reports_running {
             return json!({
@@ -539,6 +544,9 @@ impl Run {
                 seams.wait_for_count(taken, before + 1);
             }
             ("tool.cancel", Some(tasks)) => {
+                if !self.plan.reports_running {
+                    tasks.wait_for_start(self.wait_checks);
+                }
                 tasks.cancel(TASK, json!({}));
             }
             _ => panic!("the event {kind} in this state is not implemented"),
