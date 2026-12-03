@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::fmt::Debug;
 use std::sync::Arc;
 
 use crate::ids::{
@@ -48,40 +49,32 @@ pub struct ContextEntry {
     pub parts: Vec<ContextPart>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Context {
-    entries: Vec<Arc<ContextEntry>>,
-}
+pub trait Context: Debug + Send + 'static {
+    fn view(&self) -> &[Arc<ContextEntry>];
 
-impl Context {
-    pub fn of(entries: Vec<Arc<ContextEntry>>) -> Context {
-        Context { entries }
-    }
+    fn place(&mut self, entry: Arc<ContextEntry>);
 
-    pub fn view(&self) -> &[Arc<ContextEntry>] {
-        &self.entries
-    }
-
-    pub fn place(&mut self, entry: Arc<ContextEntry>) {
-        match self
-            .entries
-            .binary_search_by_key(&entry.sequence, |held| held.sequence)
-        {
-            Ok(held) => self.entries[held] = entry,
-            Err(position) => self.entries.insert(position, entry),
-        }
-    }
-
-    pub fn through(&self) -> ContextSequence {
-        self.entries
+    fn through(&self) -> ContextSequence {
+        self.view()
             .last()
             .map_or(ContextSequence(0), |entry| entry.sequence)
     }
 
-    pub fn holds_notice(&self, key: &NoticeKey) -> bool {
-        self.entries
+    fn holds_notice(&self, key: &NoticeKey) -> bool {
+        self.view()
             .iter()
             .any(|entry| entry.notice.as_ref() == Some(key))
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemoryContext {
+    entries: Vec<Arc<ContextEntry>>,
+}
+
+impl MemoryContext {
+    pub fn of(entries: Vec<Arc<ContextEntry>>) -> MemoryContext {
+        MemoryContext { entries }
     }
 
     pub fn committed_inputs(&self) -> BTreeSet<RuntimeInputId> {
@@ -89,6 +82,22 @@ impl Context {
             .iter()
             .flat_map(|entry| entry.committed_inputs())
             .collect()
+    }
+}
+
+impl Context for MemoryContext {
+    fn view(&self) -> &[Arc<ContextEntry>] {
+        &self.entries
+    }
+
+    fn place(&mut self, entry: Arc<ContextEntry>) {
+        match self
+            .entries
+            .binary_search_by_key(&entry.sequence, |held| held.sequence)
+        {
+            Ok(held) => self.entries[held] = entry,
+            Err(position) => self.entries.insert(position, entry),
+        }
     }
 }
 

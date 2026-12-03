@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tetral_runtime_core::context::{Context, ContextEntry, ContextPart, EntryKind};
+use tetral_runtime_core::context::{Context, ContextEntry, ContextPart, EntryKind, MemoryContext};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
     AttachmentId, ComputerId, ConfigGeneration, ContextSequence, DriveId, EventId, InputKey,
@@ -68,7 +68,7 @@ pub fn thread_snapshot(
         .map(stored_prompt)
         .transpose()?;
     let own = context_entries(&response.entries)?;
-    let whole = Context::of(own);
+    let whole = MemoryContext::of(own);
     let mut held = ThreadInputs::holding(whole.committed_inputs());
     if thread.settled_interrupt_order > 0 {
         held.settle(InputOrder(thread.settled_interrupt_order));
@@ -90,7 +90,7 @@ pub fn thread_snapshot(
         facts,
         requests,
         inherited,
-        history: Context::of(own),
+        history: Box::new(MemoryContext::of(own)),
         prompt,
         inputs,
     })

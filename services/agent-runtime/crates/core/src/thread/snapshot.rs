@@ -91,12 +91,12 @@ pub struct RequestFacts {
     pub estimate_base: Option<EstimateBase>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub struct ThreadSnapshot {
     pub facts: ThreadFacts,
     pub requests: RequestFacts,
     pub inherited: Vec<Arc<ContextEntry>>,
-    pub history: Context,
+    pub history: Box<dyn Context>,
     pub prompt: Option<StoredPrompt>,
     pub inputs: ThreadInputs,
 }

@@ -28,7 +28,14 @@ answer lives only inside that one assembly, which drops it when it ends or is
 cancelled; the Session keeps none of it, and every other thread, and a later
 assembly of the same thread, asks for its own load. A thread is loaded as a
 `ThreadSnapshot`: its facts, its requests, its
-history as shared `ContextEntry` values, its stored prompt and its inputs.
+history, its stored prompt and its inputs.
+
+The history is a `Context`, a trait the thread reaches through two calls:
+`view` gives the entries a request reads, each a shared `Arc<ContextEntry>`
+that is never changed, and `place` puts in an entry whose write Agent
+Controller has answered, at its sequence. The turn names no implementation.
+The port that loads a thread chooses it, and `MemoryContext`, the entries in
+one vector ordered by sequence, is the one in use.
 
 The assembly only reads. It hands the snapshot to the Session, and the
 Session starts the thread: with the configuration and the machine table it
