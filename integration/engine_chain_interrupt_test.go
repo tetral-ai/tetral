@@ -106,6 +106,12 @@ func (v *conversation) restartRuntime(settings ...string) {
 	v.startRuntime(settings...)
 }
 
+func (v *conversation) loseEveryTryToStartTheNextRun(session string) {
+	for range 3 {
+		v.controller.hold("WriteEvent", beforeTheCall, writes(session, "session.status_running")).lose()
+	}
+}
+
 func statuses(inbox []inboxRow) []string {
 	rows := make([]string, 0, len(inbox))
 	for _, row := range inbox {
@@ -404,7 +410,6 @@ func TestAnInterruptAfterTheRuntimeTookAFinishedThoughtAndBeforeItsWordsLeavesNo
 func TestAnInterruptDeliveredAgainAfterItsThreadLeftMemoryAndWasReadAgainEndsNoLaterRun(t *testing.T) {
 	v := newRelayedConversation(t)
 	c := v.c
-	v.restartRuntime("TETRAL_RUNTIME_THREAD_IDLE_MS=300", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=200")
 	session := c.createSession(v.key, v.agent)
 	v.provider.holds("interrupted", "the interrupted message", "a reply nobody reads")
 	c.sendMessage(v.key, session, "the interrupted message")
@@ -426,7 +431,7 @@ func TestAnInterruptDeliveredAgainAfterItsThreadLeftMemoryAndWasReadAgainEndsNoL
 	call := decoded(t, commits[0].request, &agentcontrollerv1.CommitInputsRequest{}).GetInterruptRef().GetCallId()
 	bound, _ := c.binding(session)
 
-	time.Sleep(3 * time.Second)
+	v.loseEveryTryToStartTheNextRun(session)
 	v.provider.expect(providerExpectation{ID: "limited", Contains: "the next message", Answer: providerAnswer{Kind: "error", Status: 429, Message: "slow down", Headers: map[string]string{"retry-after": "8"}}})
 	v.provider.answers("after", "the next message", "the reply after")
 	c.sendMessage(v.key, session, "the next message")
@@ -434,7 +439,7 @@ func TestAnInterruptDeliveredAgainAfterItsThreadLeftMemoryAndWasReadAgainEndsNoL
 	shown = append(append(append(shown, "user.message the next message", "session.status_running"), failedRequest()...), "session.status_rescheduled")
 	c.awaitTranscript(v.key, session, 30*time.Second, shown...)
 	if loads, again := v.loadsOf(session), c.inbox(session); len(loads) != 2 || loads[1].GetRecoveryRef() != nil {
-		t.Fatalf("before the next message the thread was read %d times; want it out of memory at its idle time and read again for that message, with inputs %+v", len(loads), again)
+		t.Fatalf("for the next message the thread was read %d times; want it out of memory once no try to start that message's run was answered, and read again, with inputs %+v", len(loads), again)
 	}
 	if now, _ := c.binding(session); now != bound {
 		t.Fatalf("the Session is bound as %+v; want the binding of the interrupted turn, %+v", now, bound)
