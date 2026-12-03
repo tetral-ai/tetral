@@ -9,24 +9,39 @@ import (
 	"github.com/tetral-ai/tetral/internal/protocol"
 )
 
-// The CLI-direction cases the default script and the Session reports play.
+// The CLI-direction cases of the case file.
 const (
-	CaseReady        = "the_cli_sends_ready_on_a_new_connection"
-	CaseHeartbeat    = "the_cli_answers_each_heartbeat"
-	CasePrepared     = "the_cli_reports_a_preparation_it_completed"
-	CaseClosed       = "the_cli_reports_a_close"
-	CaseApplied      = "the_cli_reports_a_drive_set_it_applied"
-	CaseEnded        = "the_cli_reports_a_command_that_ended"
-	CaseRanThenEnded = "the_cli_reports_a_command_that_runs_then_ends"
+	CaseReady          = "the_cli_sends_ready_on_a_new_connection"
+	CaseHeartbeat      = "the_cli_answers_each_heartbeat"
+	CasePrepared       = "the_cli_reports_a_preparation_it_completed"
+	CasePrepareFailed  = "the_cli_reports_a_preparation_that_failed"
+	CaseClosed         = "the_cli_reports_a_close"
+	CaseApplied        = "the_cli_reports_a_drive_set_it_applied"
+	CaseEnded          = "the_cli_reports_a_command_that_ended"
+	CaseRanThenEnded   = "the_cli_reports_a_command_that_runs_then_ends"
+	CaseEdited         = "the_cli_reports_an_edit_it_made"
+	CaseViewed         = "the_cli_reports_an_image_it_viewed"
+	CaseTookInput      = "the_cli_answers_input_to_a_running_command_then_reports_its_end"
+	CaseCancelled      = "the_cli_answers_a_cancel_of_a_running_command_then_reports_its_end"
+	CaseRejected       = "the_cli_rejects_a_command_of_a_binding_it_has_not_prepared"
+	CaseDeliveredAgain = "the_cli_starts_nothing_for_a_command_delivered_again"
+	CaseDriveChanges   = "the_cli_reports_the_drive_changes_of_a_command"
+	CaseDriveRejection = "the_cli_reports_a_drive_change_rejected_after_its_commands_result"
 )
 
 var behaviourCases = sync.OnceValues(LoadBehaviourCases)
 
-// HoldReaction holds reports, the request bodies a test sends as the CLI's
-// reaction to trigger on connectionID, to the CLI-direction case name: the
-// trigger is the case's event, and the reports are its requests, one each
-// and in its order. It returns the path of each request.
-func HoldReaction(name, connectionID string, trigger Event, reports ...[]byte) ([]string, error) {
+type Reaction struct {
+	Deliveries []Event
+
+	machine  *Machine
+	name     string
+	steps    []Step
+	bindings *Bindings
+	next     int
+}
+
+func (m *Machine) Play(name string) (*Reaction, error) {
 	file, err := behaviourCases()
 	if err != nil {
 		return nil, err
@@ -35,48 +50,85 @@ func HoldReaction(name, connectionID string, trigger Event, reports ...[]byte) (
 		if c.Name != name || c.Direction != "cli" {
 			continue
 		}
-		bindings := NewBindings(file.Contents)
-		bindings.Connection = connectionID
-		var paths []string
 		for i, step := range c.Steps {
-			switch {
-			case step.Expect == nil || (i == 0) != (step.Expect.Event != nil) || (i > 0 && step.Expect.Request == nil):
-				return nil, fmt.Errorf("case %s: step %d is not a trigger followed by requests", name, i+1)
-			case i == 0:
-				event, err := DecodeJSON(trigger.Data)
-				if err != nil {
-					return nil, err
-				}
-				if err := bindings.Match(step.Expect.Event, event); err != nil {
-					return nil, fmt.Errorf("case %s: the event %s is not its trigger: %w", name, abbreviate(trigger.Data), err)
-				}
-			case i > len(reports):
-				return nil, fmt.Errorf("case %s has %d requests; the test sends %d", name, len(c.Steps)-1, len(reports))
-			default:
-				report, err := DecodeJSON(reports[i-1])
-				if err != nil {
-					return nil, err
-				}
-				if err := bindings.Match(step.Expect.Request.Body, report); err != nil {
-					return nil, fmt.Errorf("case %s: request %d, %s, is not the case's: %w", name, i, abbreviate(reports[i-1]), err)
-				}
-				paths = append(paths, step.Expect.Request.Path)
+			if step.Expect == nil || (step.Expect.Event == nil) == (step.Expect.Request == nil) {
+				return nil, fmt.Errorf("case %s: step %d is neither an event nor a request", name, i+1)
 			}
 		}
-		if len(reports) != len(paths) {
-			return nil, fmt.Errorf("case %s has %d requests; the test sends %d", name, len(paths), len(reports))
-		}
-		return paths, nil
+		bindings := NewBindings(file.Contents)
+		bindings.Connection = m.ConnectionID
+		return &Reaction{machine: m, name: name, steps: c.Steps, bindings: bindings}, nil
 	}
 	return nil, fmt.Errorf("no CLI-direction case %s", name)
 }
 
+func (r *Reaction) Event(event Event) error {
+	if r.next == len(r.steps) {
+		return fmt.Errorf("case %s has no step left for the event %s", r.name, abbreviate(event.Data))
+	}
+	step := r.steps[r.next].Expect
+	if step.Event == nil {
+		return fmt.Errorf("case %s: step %d is a request to %s; the event %s is out of the case's order",
+			r.name, r.next+1, step.Request.Path, abbreviate(event.Data))
+	}
+	got, err := DecodeJSON(event.Data)
+	if err != nil {
+		return err
+	}
+	trial := r.bindings.fork()
+	if err := trial.Match(step.Event, got); err != nil {
+		return fmt.Errorf("case %s: the event %s is not step %d: %w", r.name, abbreviate(event.Data), r.next+1, err)
+	}
+	r.bindings, r.next, r.Deliveries = trial, r.next+1, append(r.Deliveries, event)
+	return nil
+}
+
+func (r *Reaction) Report(report []byte) (Response, error) {
+	r.machine.CLI.t().Helper()
+	path, err := r.hold(report)
+	if err != nil {
+		return Response{}, err
+	}
+	return r.machine.CLI.Post(r.machine.ctx, path, report)
+}
+
+func (r *Reaction) End() error {
+	if r.next != len(r.steps) {
+		return fmt.Errorf("case %s has %d steps; the test played %d", r.name, len(r.steps), r.next)
+	}
+	return nil
+}
+
+func (r *Reaction) hold(report []byte) (string, error) {
+	got, err := DecodeJSON(report)
+	if err != nil {
+		return "", err
+	}
+	var differs error
+	if r.next < len(r.steps) && r.steps[r.next].Expect.Request != nil {
+		request, trial := r.steps[r.next].Expect.Request, r.bindings.fork()
+		if differs = trial.Match(request.Body, got); differs == nil {
+			r.bindings, r.next = trial, r.next+1
+			return request.Path, nil
+		}
+	}
+	for i, step := range r.steps {
+		if i != r.next && step.Expect.Request != nil && r.bindings.fork().Match(step.Expect.Request.Body, got) == nil {
+			return "", fmt.Errorf("case %s: the report %s is step %d, out of the case's order at step %d", r.name, abbreviate(report), i+1, r.next+1)
+		}
+	}
+	if differs != nil {
+		return "", fmt.Errorf("case %s: the report %s is not step %d: %w", r.name, abbreviate(report), r.next+1, differs)
+	}
+	return "", fmt.Errorf("case %s does not state the report %s at step %d", r.name, abbreviate(report), r.next+1)
+}
+
 // Machine is a scripted machine on top of a CLI. Its default script opens
 // the stream, sends ready and answers each heartbeat; a test sends every
-// other report itself, through React, which holds the report to the
-// CLI-direction case that states it as the real CLI's behaviour. A test
-// that needs a step late, twice, changed or missing replaces Ready or
-// Heartbeat, or sends through CLI directly.
+// other report itself, through React or Play, which hold each event and
+// report to the step of the CLI-direction case that states it as the real
+// CLI's behaviour. A test that needs a step late, twice, changed or missing
+// replaces Ready or Heartbeat, or sends through CLI directly.
 type Machine struct {
 	CLI          *CLI
 	Capabilities protocol.Capabilities
@@ -108,6 +160,21 @@ func (m *Machine) Connect(ctx context.Context) error {
 	m.ConnectionID = connected.Envelope.ConnectionID
 	if err := m.Ready(m, connected); err != nil {
 		return err
+	}
+	m.pump()
+	return nil
+}
+
+func (m *Machine) Resume(ctx context.Context) error {
+	m.CLI.t().Helper()
+	m.Close()
+	resume := true
+	connected, err := m.open(ctx, m.CLI.EventsQuery(m.ConnectionID, &resume))
+	if err != nil {
+		return err
+	}
+	if payload := connected.Envelope.Payload.(protocol.ConnectedPayload); !payload.Resumed || connected.Envelope.ConnectionID != m.ConnectionID {
+		return fmt.Errorf("event %s; want the connection %s resumed", connected.Data, m.ConnectionID)
 	}
 	m.pump()
 	return nil
@@ -161,12 +228,26 @@ func (m *Machine) pump() {
 	}()
 }
 
-// React sends reports as the CLI's reaction to trigger, held to the
-// CLI-direction case name, and returns their answers.
+// React plays the whole of the CLI-direction case name at once: trigger is
+// its one event and reports are its requests, one each and in its order. No
+// report is sent unless the case states every one. A case of more steps is
+// played through Play. It returns the reports' answers.
 func (m *Machine) React(name string, trigger Event, reports ...[]byte) ([]Response, error) {
 	m.CLI.t().Helper()
-	paths, err := HoldReaction(name, m.ConnectionID, trigger, reports...)
+	reaction, err := m.Play(name)
 	if err != nil {
+		return nil, err
+	}
+	if err := reaction.Event(trigger); err != nil {
+		return nil, err
+	}
+	paths := make([]string, len(reports))
+	for i, report := range reports {
+		if paths[i], err = reaction.hold(report); err != nil {
+			return nil, err
+		}
+	}
+	if err := reaction.End(); err != nil {
 		return nil, err
 	}
 	answers := make([]Response, len(reports))

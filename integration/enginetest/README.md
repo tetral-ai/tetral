@@ -80,12 +80,23 @@ expected value.
 A `Machine` (`machine.go`) is a `CLI` with the connection's default script:
 `Connect` opens the stream and sends ready, and each heartbeat is answered. A
 test sends every other report itself. What a test sends as the real CLI's
-behaviour goes through `React`, or is checked with `HoldReaction`, against the
-CLI-direction behaviour case that states it: the instruction is the case's
-trigger and the reports are its requests, one each and in its order, so the
-sequence is read from the case file and a report the case does not state is
-refused before it is sent. The CLI's own tests run the same cases against the
-real CLI.
+behaviour is held to the CLI-direction behaviour case that states it, and the
+CLI's own tests run the same cases against the real CLI.
+
+`Play(name)` gives a `Reaction`, one run of the case, which a test plays in
+the order of the case's steps: `Event` hands it the event Engine sent, which
+must be the case's next step in every field the step states, `Report` sends
+a report, which must be the case's next step, and `End` fails while a step is
+left. Between two steps the test does what its scenario needs, so Engine can
+act between two reports of one command, and a report that no instruction
+asked for is sent where its case states it, with no event before it. A report the case does not state, a report
+or an event out of the case's order and an event that differs from its step
+are refused, with the step and the field named, and a refused report is not
+sent. `Reaction.Deliveries` holds each event the case took, an instruction
+delivered again twice. `React(name, trigger, reports…)` plays at once a case
+that is one event and its reports, and sends none of them unless the case
+states every one. `Resume` closes the stream and opens the next one of the
+same connection, on which Engine delivers an open instruction again.
 
 A test that needs a step late, twice, changed or missing replaces `Ready` or
 `Heartbeat`, or sends through the `CLI` directly; such a step needs no case.

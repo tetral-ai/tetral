@@ -209,6 +209,10 @@ func NewBindings(contents map[string]Content) *Bindings {
 	return &Bindings{contents: contents, symbols: map[string]string{}, values: map[string]any{}}
 }
 
+func (b *Bindings) fork() *Bindings {
+	return &Bindings{contents: b.contents, symbols: maps.Clone(b.symbols), values: maps.Clone(b.values), Connection: b.Connection}
+}
+
 // Content returns content name.
 func (b *Bindings) Content(name string) ([]byte, error) {
 	content, found := b.contents[name]

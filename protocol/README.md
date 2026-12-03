@@ -2821,7 +2821,8 @@ rules](#permissions-sandbox_policy)):
 
 `behaviour-v1.cases.json` holds the behaviour of this README that one message
 cannot show: what Engine answers in a given state, and which reports the CLI
-sends for an instruction, in order. Each product is run against the cases, and
+sends, in order, for the instructions it is sent and for what happens on the
+machine. Each product is run against the cases, and
 so is the stand-in each product's tests use for the other: an Engine-direction
 case runs against Engine and against the CLI's reference control server; a
 CLI-direction case runs against the CLI, and is the sequence Engine's test
@@ -2875,9 +2876,22 @@ The file is `{version, states, stimuli, contents, cases}`.
   `{"$absent": true}` as a member's value requires that the member is absent;
   `{"$between": [low, high]}` matches a number, or a header's decimal value,
   from `low` to `high`. A case states only what the contract fixes.
-- A CLI-direction case is a trigger and its reaction: an `expect` with
-  `event`, the instruction Engine sent, followed by each `expect` with
-  `request` that the CLI sends for it, in order.
+- A CLI-direction case is the list of what passes between Engine and the
+  CLI from its given states on, in the order it passes: each `expect` with
+  `event` is the next event Engine sends, and each `expect` with `request` is
+  the CLI's next message, which is a request that carries a `message_id`,
+  where an answer to a `heartbeat` is passed over unless the case expects
+  one. So a case may hold several events, with the CLI's reports between
+  them: a command that reports `running`, is sent a `tool.stdin` or a
+  `tool.cancel`, answers it and then ends. A request need not answer an
+  event: a report that no instruction asked for, such as a
+  [drive sync report](#drive-sync-report), stands where the CLI sends it. An
+  event whose
+  `message_id` is a reference already bound is the same instruction delivered
+  again, on the next stream of its connection. A case states every message
+  the CLI sends from its first step to its last, and it ends with every call
+  it started ended: its runner fails on a message the case does not state,
+  on one out of the case's order, and on a call the case leaves open.
 - A runner fails on a case, state, stimulus, step or matcher it does not
   implement, and lists the cases it ran; the list equals the file's cases of
   its direction.
