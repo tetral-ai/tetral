@@ -43,6 +43,18 @@ const ACTIVE_SESSIONS: (&str, &str) = (
     "runtime_active_sessions",
     "Runtime hot-state sessions currently resident.",
 );
+const ACTIVE_THREADS: (&str, &str) = (
+    "runtime_active_threads",
+    "Threads that the sessions of this process hold in memory, loading or loaded.",
+);
+
+fn active_threads(metrics: &tetral_observability::Metrics) -> Gauge {
+    let threads = metrics
+        .registry()
+        .gauge(ACTIVE_THREADS.0, ACTIVE_THREADS.1, &[]);
+    threads.add(0.0, &[]);
+    threads
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SessionKey {
@@ -681,16 +693,32 @@ impl SessionRegistry {
 }
 
 #[derive(Clone)]
-struct Tools {
+struct Shared {
     toolbox: Arc<Toolbox>,
     pressure: ToolPressure,
+    active_threads: Gauge,
+}
+
+struct InMemory(Gauge);
+
+impl InMemory {
+    fn of(threads: &Gauge) -> InMemory {
+        threads.add(1.0, &[]);
+        InMemory(threads.clone())
+    }
+}
+
+impl Drop for InMemory {
+    fn drop(&mut self) {
+        self.0.add(-1.0, &[]);
+    }
 }
 
 struct Registry<B, M, R> {
     calls: B,
     model: M,
     reviewer: R,
-    tools: Tools,
+    shared: Shared,
     root: Spawner,
     messages: QueueSender<RegistryMessage>,
     settings: RegistrySettings,
@@ -724,9 +752,10 @@ where
             calls: ports.0,
             model: ports.1,
             reviewer: ports.2,
-            tools: Tools {
+            shared: Shared {
                 toolbox: Arc::new(Toolbox::embedded()),
                 pressure: ToolPressure::of(metrics),
+                active_threads: active_threads(metrics),
             },
             root: root.clone(),
             messages,
@@ -1200,7 +1229,7 @@ where
                 self.model.clone(),
                 self.reviewer.clone(),
             ),
-            self.tools.clone(),
+            self.shared.clone(),
             key.clone(),
             load,
             scope.spawner(),
@@ -1566,7 +1595,7 @@ async fn watch_session(
 
 async fn load_session<B, M, R>(
     ports: (B, M, R),
-    tools: Tools,
+    shared: Shared,
     key: SessionKey,
     load: ThreadLoad,
     session: Spawner,
@@ -1585,7 +1614,7 @@ where
                 key: &key,
                 settings,
             };
-            install(ports, tools, residence, load, loaded).map_err(ReadinessFailure::Failed)
+            install(ports, shared, residence, load, loaded).map_err(ReadinessFailure::Failed)
         }
         Ok(Err(failure)) => Err(ReadinessFailure::Failed(failure)),
         Err(Stopped) => Err(ReadinessFailure::Aborted),
@@ -1600,7 +1629,7 @@ struct Residence<'a> {
 
 fn install<B, M, R>(
     ports: (B, M, R),
-    tools: Tools,
+    shared: Shared,
     residence: Residence<'_>,
     load: ThreadLoad,
     loaded: SessionLoad<B::First>,
@@ -1643,7 +1672,7 @@ where
         calls: ports.0,
         model: ports.1,
         reviewer: ports.2,
-        tools,
+        shared,
         spawner: session.clone(),
         commands: commands.clone(),
         settings,
@@ -1672,6 +1701,7 @@ struct ThreadSlot {
     attempt: u64,
     scope: Scope,
     state: ThreadSlotState,
+    _in_memory: InMemory,
 }
 
 enum ThreadSlotState {
@@ -1692,7 +1722,7 @@ struct Session<B: ContextPort, M, R> {
     calls: B,
     model: M,
     reviewer: R,
-    tools: Tools,
+    shared: Shared,
     spawner: Spawner,
     commands: QueueSender<SessionCommand>,
     settings: RegistrySettings,
@@ -1935,6 +1965,7 @@ where
                     load: load.clone(),
                     reached: Vec::new(),
                 },
+                _in_memory: InMemory::of(&self.shared.active_threads),
             },
         );
         load
@@ -1976,8 +2007,8 @@ where
             calls: self.calls.clone(),
             model: self.model.clone(),
             reviewer: self.reviewer.clone(),
-            toolbox: Arc::clone(&self.tools.toolbox),
-            pressure: self.tools.pressure.clone(),
+            toolbox: Arc::clone(&self.shared.toolbox),
+            pressure: self.shared.pressure.clone(),
             owner: owner.clone(),
         });
         slot.state = ThreadSlotState::Resident(handle.clone());

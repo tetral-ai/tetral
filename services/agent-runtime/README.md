@@ -698,6 +698,9 @@ latency buckets. `runtime_approval_wait_started_total` and
 `runtime_approval_wait_outstanding` retain incomplete hot observations.
 `runtime_active_sessions`, `runtime_session_capacity`, active Thread/fiber/
 tool gauges and command-in-flight gauges retain their existing ownership.
+`runtime_active_threads` counts the threads that the sessions of this
+process hold in memory, loading or loaded; a thread that leaves memory after
+its idle time lowers it, and the next input for that thread loads it again.
 
 Tool calls that wait for a place at one of their thread's gates are the
 pressure point `runtime_tools`: `runtime_tools_in_progress` counts the calls
