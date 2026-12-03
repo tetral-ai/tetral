@@ -642,7 +642,7 @@ impl Resident {
 
     fn occupancy(&self) -> Occupancy {
         if self.activity == Activity::Resting
-            && self.stored.inputs.accepted().is_empty()
+            && !self.stored.inputs.has_a_delivered_input()
             && self.stored.facts.run.is_none()
             && self.interrupt.is_none()
         {

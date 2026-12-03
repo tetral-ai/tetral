@@ -406,6 +406,7 @@ use runtime_commands::*;
 use std::time::Duration;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
+use tetral_runtime_kernel::{Either, either};
 
 use tetral_runtime_core::session::{RegistrySettings, SessionCapacity, ThreadReadiness};
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
@@ -1884,6 +1885,99 @@ fn a_thread_with_nothing_pending_leaves_memory_after_its_idle_time_and_its_next_
             )
         );
         harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_thread_loaded_for_a_delivery_that_was_cancelled_takes_no_turn_before_a_delivery_reaches_it_and_leaves_memory_at_its_idle_time_when_it_holds_only_rows_not_yet_delivered()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let settings = RegistrySettings {
+            thread_sweep_interval: Duration::from_millis(1000),
+            thread_idle: Duration::from_millis(5000),
+            ..registry_settings()
+        };
+        let delivery = || {
+            input_request(
+                "sesn_c",
+                "sthr_c_child",
+                "rin_1",
+                &messages_command(&["one"]),
+            )
+        };
+        let mut not_yet_delivered = thread_load("sthr_c_child", "subagent");
+        not_yet_delivered.inputs = vec![loaded_row(
+            "rin_1",
+            "delivering",
+            None,
+            &stored_message("one"),
+            true,
+            1,
+        )];
+        let mut in_a_run = thread_load("sthr_c_child", "subagent");
+        if let Some(thread) = in_a_run.thread.as_mut() {
+            thread.status = "running".to_owned();
+            thread.run_id = Some("evt_run".to_owned());
+        }
+        in_a_run.inputs = vec![loaded_row(
+            "rin_1",
+            "accepted",
+            Some("evt_run"),
+            &stored_message("one"),
+            true,
+            1,
+        )];
+        let mut seen = Vec::new();
+        for (load, delivered_again_after) in [
+            (&not_yet_delivered, Duration::from_millis(3000)),
+            (&not_yet_delivered, Duration::from_millis(9000)),
+            (&in_a_run, Duration::from_millis(9000)),
+        ] {
+            let mut harness = start_storing_turns(&recorded, settings);
+            let _ = idle_thread_in_memory(&mut harness, "sesn_c", "sthr_c_main", "main").await;
+            let cancelled = harness.accept_input(delivery());
+            let held = harness.agent_controller.next().await;
+            cancelled.scope.close().await;
+            held.answer(load);
+            tokio::time::sleep(delivered_again_after).await;
+            let before_the_delivery = (
+                methods_of(&pending_calls(&mut harness)),
+                harness.gateway.try_next().is_some(),
+            );
+            let again = harness.accept_input(delivery());
+            let (read_again, asked) =
+                match either(harness.agent_controller.next(), harness.gateway.next()).await {
+                    Either::First(held) => {
+                        let method = held.method;
+                        held.answer(load);
+                        (Some(method), harness.gateway.next().await)
+                    }
+                    Either::Second(asked) => (None, asked),
+                };
+            seen.push((
+                before_the_delivery,
+                read_again,
+                again.answer().await,
+                model_context(&asked),
+            ));
+            harness.root.close().await;
+        }
+        let asked_with_it = || vec!["rin_1".to_owned()];
+        assert_eq!(
+            seen,
+            vec![
+                ((vec![], false), None, accepted(), asked_with_it()),
+                (
+                    (vec![], false),
+                    Some("LoadContext"),
+                    accepted(),
+                    asked_with_it()
+                ),
+                ((vec![], false), None, duplicate(), asked_with_it()),
+            ]
+        );
     });
 }
 
