@@ -1,6 +1,8 @@
 package integration
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"reflect"
 	"strings"
@@ -25,7 +27,119 @@ func (v *conversation) handedOver(request int) *providergatewayv1.ProviderReques
 	return handed
 }
 
-func TestTheSameTurnAskedByTheRuntimeThatHeldItsSessionAndByOneThatLoadsItIsTheSameRequestAtEveryBoundary(t *testing.T) {
+const heldCheckpointSchema = "held_checkpoint"
+
+type heldCheckpoint struct {
+	tables    []string
+	sequences map[string]sql.NullInt64
+}
+
+func (c *engineChain) inOneTransaction(isolation sql.IsolationLevel, work func(tx *sql.Tx) error) {
+	c.t.Helper()
+	tx, err := c.admin.BeginTx(context.Background(), &sql.TxOptions{Isolation: isolation})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if err := work(tx); err != nil {
+		_ = tx.Rollback()
+		c.t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+func listed(tx *sql.Tx, query string, row func(rows *sql.Rows) error) error {
+	rows, err := tx.Query(query)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		if err := row(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (c *engineChain) holdCheckpoint() heldCheckpoint {
+	c.t.Helper()
+	held := heldCheckpoint{sequences: map[string]sql.NullInt64{}}
+	c.inOneTransaction(sql.LevelRepeatableRead, func(tx *sql.Tx) error {
+		if err := listed(tx, `SELECT tablename FROM pg_tables WHERE schemaname = current_schema() ORDER BY tablename`, func(rows *sql.Rows) error {
+			var table string
+			err := rows.Scan(&table)
+			held.tables = append(held.tables, table)
+			return err
+		}); err != nil {
+			return err
+		}
+		if err := listed(tx, `SELECT sequencename, last_value FROM pg_sequences WHERE schemaname = current_schema()`, func(rows *sql.Rows) error {
+			var name string
+			var last sql.NullInt64
+			err := rows.Scan(&name, &last)
+			held.sequences[name] = last
+			return err
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`CREATE SCHEMA ` + heldCheckpointSchema); err != nil {
+			return err
+		}
+		for _, table := range held.tables {
+			if _, err := tx.Exec(fmt.Sprintf(`CREATE TABLE %s.%q AS TABLE %q`, heldCheckpointSchema, table, table)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return held
+}
+
+func (c *engineChain) returnTo(held heldCheckpoint) {
+	c.t.Helper()
+	c.inOneTransaction(sql.LevelDefault, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`SET LOCAL session_replication_role = replica`); err != nil {
+			return err
+		}
+		quoted := make([]string, 0, len(held.tables))
+		for _, table := range held.tables {
+			quoted = append(quoted, fmt.Sprintf("%q", table))
+		}
+		if _, err := tx.Exec(`TRUNCATE ` + strings.Join(quoted, ", ")); err != nil {
+			return err
+		}
+		for _, table := range held.tables {
+			var columns []string
+			if err := listed(tx, fmt.Sprintf(`SELECT quote_ident(attname) FROM pg_attribute
+				WHERE attrelid = '%q'::regclass AND attnum > 0 AND NOT attisdropped AND attgenerated = '' ORDER BY attnum`, table), func(rows *sql.Rows) error {
+				var column string
+				err := rows.Scan(&column)
+				columns = append(columns, column)
+				return err
+			}); err != nil {
+				return err
+			}
+			list := strings.Join(columns, ", ")
+			if _, err := tx.Exec(fmt.Sprintf(`INSERT INTO %q (%s) OVERRIDING SYSTEM VALUE SELECT %s FROM %s.%q`, table, list, list, heldCheckpointSchema, table)); err != nil {
+				return fmt.Errorf("return %s to the checkpoint: %w", table, err)
+			}
+		}
+		for name, last := range held.sequences {
+			restart := fmt.Sprintf(`SELECT setval('%q', %d, true)`, name, last.Int64)
+			if !last.Valid {
+				restart = fmt.Sprintf(`ALTER SEQUENCE %q RESTART`, name)
+			}
+			if _, err := tx.Exec(restart); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func TestTheSameTurnAskedFromOneStoredCheckpointByTheRuntimeThatHeldItsSessionAndByOneThatLoadsItIsTheSameRequestAtEveryBoundary(t *testing.T) {
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -36,25 +150,37 @@ func TestTheSameTurnAskedByTheRuntimeThatHeldItsSessionAndByOneThatLoadsItIsTheS
 	v.provider.reached("first", "finished", 30*time.Second)
 	firstTurn := append([]string{"session.thread_created"}, answered("the first words|<image>|the last words|<document>", "the first reply")...)
 	c.awaitTranscript(v.key, session, 30*time.Second, firstTurn...)
+	c.eventually("the first turn at rest", 30*time.Second, func() (bool, string) {
+		rests := c.threadRests(session)
+		return strings.HasPrefix(rests, "idle stop=end_turn run=false"), rests
+	})
+	rested := c.rowsOf(session)
+	checkpoint := c.holdCheckpoint()
 
-	v.provider.expect(providerExpectation{ID: "held in memory", Contains: "the compared message", Answer: providerAnswer{
-		Kind: "error", Status: 429, Message: "slow down", Headers: map[string]string{"retry-after": "5"},
-	}})
-	c.sendMessage(v.key, session, "the compared message")
-	hot := v.provider.reached("held in memory", "finished", 30*time.Second)
-	refused := append(append([]string{}, firstTurn...), "user.message the compared message", "session.status_running",
-		"span.model_request_start", "span.model_request_end is_error=true", "session.status_rescheduled")
-	c.awaitTranscript(v.key, session, 30*time.Second, refused...)
+	bothTurns := append(append([]string{}, firstTurn...), answered("the compared message", "the second reply")...)
+	ask := func(expectation string) providerArrival {
+		t.Helper()
+		v.provider.answers(expectation, "the compared message", "the second reply")
+		c.sendMessage(v.key, session, "the compared message")
+		arrival := v.provider.reached(expectation, "finished", 60*time.Second)
+		c.awaitTranscript(v.key, session, 30*time.Second, bothTurns...)
+		return arrival
+	}
+	hot := ask("held in memory")
 	if loads := v.loadsOf(session); len(loads) != 1 {
-		t.Fatalf("the thread was read %d times before its second turn was asked; want the one read that brought it into memory", len(loads))
+		t.Fatalf("the thread was read %d times by the Runtime that held it; want the one read of its first turn and none for the compared turn", len(loads))
 	}
 
 	v.killRuntime()
-	v.provider.answers("loaded", "the compared message", "the second reply")
+	c.stop()
+	c.returnTo(checkpoint)
+	if again := c.rowsOf(session); again != rested {
+		t.Fatalf("returned to the checkpoint, the Session's stored rows are\n%s\nwant those the checkpoint held\n%s", again, rested)
+	}
+	c.start()
+	c.awaitTranscript(v.key, session, 30*time.Second, firstTurn...)
 	v.startRuntime()
-	cold := v.provider.reached("loaded", "finished", 60*time.Second)
-	c.awaitTranscript(v.key, session, 30*time.Second, append(refused,
-		"span.model_request_start", "agent.message the second reply", "span.model_request_end is_error=false", "session.status_idle end_turn")...)
+	cold := ask("loaded")
 
 	history := []string{"user: the first words", "user: " + pictureAsked, "user: the last words", "user: " + paperAsked, "assistant: the first reply", "user: the compared message"}
 	if asked := hot.asked(t); !reflect.DeepEqual(asked.history, history) || len(asked.system) == 0 {
@@ -85,18 +211,25 @@ func TestTheSameTurnAskedByTheRuntimeThatHeldItsSessionAndByOneThatLoadsItIsTheS
 		t.Fatalf("the thread was read %d times; want one read by each Runtime", len(loads))
 	}
 	first, second := decoded(t, loads[0].request, &agentcontrollerv1.LoadContextRequest{}), decoded(t, loads[1].request, &agentcontrollerv1.LoadContextRequest{})
-	if thread := c.mainThread(session); first.GetScope().GetSessionThreadId() != thread || second.GetScope().GetSessionThreadId() != thread || second.GetRecoveryRef().GetRecoveryId() == "" {
-		t.Fatalf("the reads were %v and %v; want both of the thread %s, the second as its recovery", first, second, thread)
+	if thread := c.mainThread(session); first.GetScope().GetSessionThreadId() != thread || second.GetScope().GetSessionThreadId() != thread || second.GetRecoveryRef() != nil {
+		t.Fatalf("the reads were %v and %v; want both of the thread %s, the second for the compared message and of no recovery", first, second, thread)
 	}
 	answer := decoded(t, loads[1].answers[0], &agentcontrollerv1.LoadContextResponse{})
-	var entries []string
+	var entries, inputs []string
 	for _, entry := range answer.GetEntries() {
 		entries = append(entries, fmt.Sprintf("%d %s %d parts", entry.GetSequence(), entry.GetKind(), len(entry.GetPartsJson())))
 	}
-	if stored := []string{"1 user 4 parts", "2 assistant 1 parts", "3 user 1 parts"}; !reflect.DeepEqual(entries, stored) || len(answer.GetInputs()) != 0 {
-		t.Fatalf("the load of the second Runtime answered the entries %q and %d inputs; want %q and no input, a committed message being read from its entry alone", entries, len(answer.GetInputs()), stored)
+	for _, input := range answer.GetInputs() {
+		inputs = append(inputs, fmt.Sprintf("%s %s %s", input.GetRuntimeInputId(), input.GetInputKind(), input.GetStatus()))
+	}
+	inbox := c.inbox(session)
+	if len(inbox) != 2 {
+		t.Fatalf("the Session's stored inputs are %+v; want the two messages", inbox)
+	}
+	if stored, compared := []string{"1 user 4 parts", "2 assistant 1 parts"}, []string{inbox[1].id + " messages delivering"}; !reflect.DeepEqual(entries, stored) || !reflect.DeepEqual(inputs, compared) {
+		t.Fatalf("the load of the second Runtime answered the entries %q and the inputs %q; want %q and %q: the committed first message read from its entry alone, the compared message as the one input", entries, inputs, stored, compared)
 	}
 	if arrivals := v.provider.arrivals(); len(arrivals) != 3 {
-		t.Fatalf("the model was asked %d times; want the first turn, the refused request and the one after the load", len(arrivals))
+		t.Fatalf("the model was asked %d times; want the first turn and the compared turn once from each Runtime", len(arrivals))
 	}
 }
