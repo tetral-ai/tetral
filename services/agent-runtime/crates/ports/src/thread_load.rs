@@ -139,13 +139,6 @@ fn decision(name: &str) -> Result<Decision, RuntimeFailure> {
 fn call_table(
     response: &agent_controller::LoadContextResponse,
 ) -> Result<CallTable, RuntimeFailure> {
-    let mut unanswered = Vec::new();
-    for input in &response.inputs {
-        if input.input_kind == CONFIRMATION && input.status != "committed" {
-            let content = input.content_json.as_deref().ok_or(MALFORMED)?;
-            unanswered.push(confirmation(content)?.0);
-        }
-    }
     let mut open = Vec::with_capacity(response.waiting_calls.len());
     for call in &response.waiting_calls {
         if call.tool_use_event_id.is_empty()
@@ -160,11 +153,11 @@ fn call_table(
             .iter()
             .find(|machine| machine.tool_use_event_id == call.tool_use_event_id);
         let judged = match call.decision.as_deref() {
-            Some(answer) if !unanswered.contains(&event) => match decision(answer)? {
+            Some(answer) => match decision(answer)? {
                 Decision::Allow => Standing::Runnable,
                 Decision::Deny => Standing::Denied,
             },
-            Some(_) | None => Standing::AwaitsAnswer,
+            None => Standing::AwaitsAnswer,
         };
         let (standing, task) = match (machine, call.evaluated_permission.as_str()) {
             (Some(machine), _) => (

@@ -257,6 +257,13 @@ An open call stands as `AwaitsAnswer`, `Denied`, `Runnable` or `Admitted`
 So calls that become free to run in one pass start in the model's order, and
 a call that waits for its answer holds back no call behind it.
 
+A thread that is loaded takes each open call's standing from the call's
+stored row. An answer that Agent Controller holds makes the call `Runnable`
+or `Denied` at the load, whether or not the input that carries the answer is
+committed yet, so calls that were answered while no process held their thread
+start in the model's order and not in the order of their answers. The input
+of such an answer is committed when it is delivered and changes no standing.
+
 A started call is a task of its own. It sends the admission (`admit`, or
 `control` for a `write_stdin`), waits for the call's end (`await_call`), and
 reports to the thread, which settles it (`settle`): Agent Controller stores
