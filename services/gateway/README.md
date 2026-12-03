@@ -688,8 +688,18 @@ it preserves the stated invariants and passes the named suites.
      syntax of PDF: objects are parsed as dictionaries, arrays, names, numbers
      and references, so a comment, any white space, an escaped name, a number
      held by reference and a nested dictionary's own `/Count` are each read
-     as what they are. A PDF whose page tree this reader cannot follow counts
-     as no pages.
+     as what they are. A cross-reference stream or an object stream is read
+     through every filter its `/Filter` names, in the order named, each with
+     the entry of `/DecodeParms` at its place: `FlateDecode`, `LZWDecode`
+     with its `EarlyChange`, `ASCIIHexDecode`, `ASCII85Decode` and
+     `RunLengthDecode`, under these names or `Fl`, `LZW`, `AHx`, `A85` and
+     `RL`, with the TIFF predictor and the PNG row filters undone after
+     `FlateDecode` and `LZWDecode`. A stream's `/Length` is read as a number
+     or through a reference to one, and an object written again in a later
+     section of the file replaces the earlier one. `testdata/admitted-pdfs/`
+     holds one PDF the public API admits for each of these forms with the
+     pages the entry counted, and `media.test.ts` counts each as the entry
+     did. A PDF whose page tree this reader cannot follow counts as no pages.
 - **Lifecycle.** Read per provider request and held for that request only; the
   Gateway stores and deletes nothing.
 - **Invariants.** A replaced reference keeps its place in its message. Any
@@ -740,7 +750,7 @@ it preserves the stated invariants and passes the named suites.
 | `service.test.ts`, `grpc-server.test.ts` | End-to-end streaming turn, drain backpressure, cancellation, header/inter-chunk and semantic-progress timeouts, admission cap and its refusal episode, and the Bun/grpc-js tripwire (many private records → complete frames + trailers + clean status) |
 | `provider-stream-observations.test.ts` | Stage durations on independent clocks, model speed and tokens once per stream, no record per fragment, provider `429`/`503`/`529` refusal counts |
 | `packages/gateway/test/unit/http-server.test.ts` | Ops-route responses and readiness-first graceful shutdown |
-| `media.test.ts` | Replacement of the oldest images and PDFs over each limit, image sizes and PDF pages, the largest PDF in one Agent Controller answer, failed reads, and the media budget settings |
+| `media.test.ts` | Replacement of the oldest images and PDFs over each limit, image sizes and PDF pages, the pages of every admitted PDF in `testdata/admitted-pdfs/` under each stream filter and its short name, the largest PDF in one Agent Controller answer, failed reads, and the media budget settings |
 | `ai-sdk-pins.test.ts` | The exact AI SDK versions the workspace and the package both declare |
 | `preview-protocol.test.ts`, `preview-publisher.test.ts`, `preview-metrics.test.ts` | Strict cross-language preview fixture, UTF-8/scalar boundaries, charged bounded batches/queues, uncertain flush/reconnect/shutdown, request eligibility and safe local instruments |
 

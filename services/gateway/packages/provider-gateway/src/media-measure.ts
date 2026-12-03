@@ -1,4 +1,5 @@
-import { inflateSync } from "node:zlib";
+import { streamDecoded } from "./pdf-stream-filters.js";
+import type { StreamFilter } from "./pdf-stream-filters.js";
 
 export interface ImageSize {
   readonly width: number;
@@ -332,27 +333,35 @@ class PdfFile {
     if (this.text[start] === "\n") {
       start += 1;
     }
-    const length = integerOf(dictionary.get("Length"));
+    const length = this.streamLength(dictionary.get("Length"));
     const end = length !== undefined ? start + length : this.text.indexOf("endstream", start);
     if (end < start || end > this.bytes.length) {
       throw Unreadable;
     }
-    const raw = this.bytes.subarray(start, end);
-    const filter = dictionary.get("Filter");
-    const filters = filter === undefined ? [] : filter.kind === "array" ? filter.items : [filter];
-    if (filters.length === 0) {
-      return { dictionary, data: raw };
+    return { dictionary, data: streamDecoded(this.bytes.subarray(start, end), this.filters(dictionary)) };
+  }
+
+  private streamLength(stated: PdfValue | undefined): number | undefined {
+    if (stated?.kind !== "reference") {
+      return integerOf(stated);
     }
-    if (filters.length !== 1 || filters[0]!.kind !== "name" || filters[0]!.value !== "FlateDecode") {
-      throw Unreadable;
-    }
-    const inflated = new Uint8Array(inflateSync(raw));
-    const stated = dictionary.get("DecodeParms");
-    const first = stated?.kind === "array" ? stated.items[0] : stated;
-    const settings: PdfDictionary = first?.kind === "dictionary" ? first.entries : new Map();
-    const predictor = integerOf(settings.get("Predictor")) ?? 1;
-    const data = predictor >= 10 ? unfiltered(inflated, integerOf(settings.get("Columns")) ?? 1) : inflated;
-    return { dictionary, data };
+    const entry = this.entries.get(stated.object);
+    return entry?.kind === "offset" ? integerOf(new PdfSyntax(this.text, entry.offset).object()) : undefined;
+  }
+
+  private filters(dictionary: PdfDictionary): StreamFilter[] {
+    const stated = this.resolved(dictionary.get("Filter"));
+    const names = stated === undefined ? [] : stated.kind === "array" ? stated.items : [stated];
+    const parameters = this.resolved(dictionary.get("DecodeParms"));
+    return names.map((item, index) => {
+      const name = this.resolved(item);
+      if (name?.kind !== "name") {
+        throw Unreadable;
+      }
+      const own = this.resolved(parameters?.kind === "array" ? parameters.items[index] : index === 0 ? parameters : undefined);
+      const settings: PdfDictionary = own?.kind === "dictionary" ? own.entries : new Map();
+      return { name: name.value, setting: (key: string) => integerOf(this.resolved(settings.get(key))) };
+    });
   }
 
   private value(id: number): PdfValue {
@@ -478,43 +487,4 @@ function field(data: Uint8Array, offset: number, width: number): number {
     value = value * 256 + data[offset + index]!;
   }
   return value;
-}
-
-function unfiltered(data: Uint8Array, columns: number): Uint8Array {
-  const row = columns + 1;
-  const rows = Math.floor(data.length / row);
-  const out = new Uint8Array(rows * columns);
-  for (let line = 0; line < rows; line += 1) {
-    const filter = data[line * row]!;
-    for (let column = 0; column < columns; column += 1) {
-      const raw = data[line * row + 1 + column]!;
-      const left = column === 0 ? 0 : out[line * columns + column - 1]!;
-      const up = line === 0 ? 0 : out[(line - 1) * columns + column]!;
-      const corner = line === 0 || column === 0 ? 0 : out[(line - 1) * columns + column - 1]!;
-      out[line * columns + column] = (raw + predicted(filter, left, up, corner)) & 0xff;
-    }
-  }
-  return out;
-}
-
-function predicted(filter: number, left: number, up: number, corner: number): number {
-  switch (filter) {
-    case 0:
-      return 0;
-    case 1:
-      return left;
-    case 2:
-      return up;
-    case 3:
-      return (left + up) >> 1;
-    case 4: {
-      const estimate = left + up - corner;
-      const toLeft = Math.abs(estimate - left);
-      const toUp = Math.abs(estimate - up);
-      const toCorner = Math.abs(estimate - corner);
-      return toLeft <= toUp && toLeft <= toCorner ? left : toUp <= toCorner ? up : corner;
-    }
-    default:
-      throw Unreadable;
-  }
 }

@@ -10,6 +10,8 @@ import (
 	"image/color"
 	"image/png"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/integration/enginetest"
+	"github.com/tetral-ai/tetral/internal/testvector"
 	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
 )
 
@@ -227,20 +230,8 @@ func TestAModelThatTakesNoImageIsToldSoWhereTheImageStoodAndReadsThePlainTextDoc
 	c.awaitAnswered(key, session, "before both|<image>|<document>|after both", "the reply")
 }
 
-func TestTwoPDFsOfSixtyPagesReachAModelThatReadsAHundredWithTheOlderOneReplacedWhereItStood(t *testing.T) {
-	c := newEngineChain(t)
-	c.developer = enginetest.NewDeveloper(t)
-	c.init()
-	provider := c.withFakeProvider()
-	c.addProviderKey("openai", "pfk_openai", openaiPlatformKey)
-	key := c.createWorkspace("first")
-	c.start()
-	session := c.createSession(key, c.createAgentOf(key, "agent", modelThatReadsAHundredPages))
-	older, _ := paperBlock(60)
-	later, laterAsked := paperBlockCounted(60, "% the pages of this tree\n60")
-	provider.expect(providerExpectation{ID: "papers", Route: "openai-responses", Credential: openaiPlatformKey, Contains: "after the papers", Answer: textReply("the reply")})
-	c.sendContent(key, session, textBlock("before the papers"), older, textBlock("between the papers"), later, textBlock("after the papers"))
-	arrival := provider.reached("papers", "finished", 30*time.Second)
+func userContentAsked(t *testing.T, arrival providerArrival) []string {
+	t.Helper()
 	var body struct {
 		Input []struct {
 			Role    string          `json:"role"`
@@ -276,9 +267,73 @@ func TestTwoPDFsOfSixtyPagesReachAModelThatReadsAHundredWithTheOlderOneReplacedW
 			asked = append(asked, fmt.Sprintf("document application/pdf sha256:%x", sha256.Sum256(data)))
 		}
 	}
+	return asked
+}
+
+func admittedPDFBlock(t *testing.T, stored string) (map[string]any, string) {
+	t.Helper()
+	vector, err := os.ReadFile(filepath.Join(testvector.RepositoryRoot(t), "testdata", "admitted-pdfs", stored+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var admitted struct {
+		Pages int    `json:"pages"`
+		PDF   string `json:"pdf_base64"`
+	}
+	if err := json.Unmarshal(vector, &admitted); err != nil {
+		t.Fatal(err)
+	}
+	data, err := base64.StdEncoding.DecodeString(admitted.PDF)
+	if err != nil || admitted.Pages != 60 {
+		t.Fatalf("the admitted PDF stored as %s holds %d pages, %v; want 60 pages in base64", stored, admitted.Pages, err)
+	}
+	return map[string]any{"type": "document", "source": map[string]any{
+		"type": "base64", "media_type": "application/pdf", "data": admitted.PDF,
+	}}, fmt.Sprintf("document application/pdf sha256:%x", sha256.Sum256(data))
+}
+
+func TestTwoPDFsOfSixtyPagesReachAModelThatReadsAHundredWithTheOlderOneReplacedWhereItStood(t *testing.T) {
+	c := newEngineChain(t)
+	c.developer = enginetest.NewDeveloper(t)
+	c.init()
+	provider := c.withFakeProvider()
+	c.addProviderKey("openai", "pfk_openai", openaiPlatformKey)
+	key := c.createWorkspace("first")
+	c.start()
+	session := c.createSession(key, c.createAgentOf(key, "agent", modelThatReadsAHundredPages))
+	older, _ := paperBlock(60)
+	later, laterAsked := paperBlockCounted(60, "% the pages of this tree\n60")
+	provider.expect(providerExpectation{ID: "papers", Route: "openai-responses", Credential: openaiPlatformKey, Contains: "after the papers", Answer: textReply("the reply")})
+	c.sendContent(key, session, textBlock("before the papers"), older, textBlock("between the papers"), later, textBlock("after the papers"))
+	asked := userContentAsked(t, provider.reached("papers", "finished", 30*time.Second))
 	want := []string{"input_text: before the papers", "input_text: " + removedDocument, "input_text: between the papers", laterAsked, "input_text: after the papers"}
 	if !reflect.DeepEqual(asked, want) {
 		t.Fatalf("the model that reads 100 pages was asked %q; want %q: both documents taken by the public API, 120 pages between them, the older one replaced where it stood", asked, want)
 	}
 	c.awaitAnswered(key, session, "before the papers|<document>|between the papers|<document>|after the papers", "the reply")
+}
+
+func TestAPDFOfSixtyPagesCountsAgainstTheHundredAModelReadsHoweverItsCrossReferenceAndObjectStreamsAreStored(t *testing.T) {
+	c := newEngineChain(t)
+	c.developer = enginetest.NewDeveloper(t)
+	c.init()
+	provider := c.withFakeProvider()
+	c.addProviderKey("openai", "pfk_openai", openaiPlatformKey)
+	key := c.createWorkspace("first")
+	c.start()
+	agent := c.createAgentOf(key, "agent", modelThatReadsAHundredPages)
+	older, _ := paperBlock(60)
+	for _, stored := range []string{"unfiltered", "flate", "ascii-hex", "ascii-hex-over-flate"} {
+		session := c.createSession(key, agent)
+		later, laterAsked := admittedPDFBlock(t, stored)
+		last := "after the paper stored as " + stored
+		provider.expect(providerExpectation{ID: stored, Route: "openai-responses", Credential: openaiPlatformKey, Contains: last, Answer: textReply("the reply")})
+		c.sendContent(key, session, textBlock("before the papers"), older, textBlock("between the papers"), later, textBlock(last))
+		asked := userContentAsked(t, provider.reached(stored, "finished", 30*time.Second))
+		want := []string{"input_text: before the papers", "input_text: " + removedDocument, "input_text: between the papers", laterAsked, "input_text: " + last}
+		if !reflect.DeepEqual(asked, want) {
+			t.Fatalf("with the later PDF stored as %s the model that reads 100 pages was asked %q; want %q: 120 pages between the two documents, the older one replaced where it stood", stored, asked, want)
+		}
+		c.awaitAnswered(key, session, "before the papers|<document>|between the papers|<document>|"+last, "the reply")
+	}
 }

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import { Server, ServerCredentials, status } from "@grpc/grpc-js";
 import type { sendUnaryData, ServerUnaryCall } from "@grpc/grpc-js";
@@ -26,6 +27,20 @@ import type { ResolvedRequestMedia } from "@tetral/gateway-lowering/src/request.
 import { validProviderRequest } from "./fixtures.js";
 
 const LargestPdfBytes = 10_485_760;
+const admittedPdfs = new URL("../../../../../../testdata/admitted-pdfs/", import.meta.url);
+
+function admittedPdf(name: string): { readonly pages: number; readonly pdf: Uint8Array } {
+  const vector = JSON.parse(readFileSync(new URL(`${name}.json`, admittedPdfs), "utf8")) as { pages: number; pdf_base64: string };
+  return { pages: vector.pages, pdf: new Uint8Array(Buffer.from(vector.pdf_base64, "base64")) };
+}
+
+function withFilterNames(pdf: Uint8Array, names: Readonly<Record<string, string>>): Uint8Array {
+  let text = Buffer.from(pdf).toString("latin1");
+  for (const [long, other] of Object.entries(names)) {
+    text = text.replaceAll(`/${long}`, `/${other}`.padEnd(long.length + 1));
+  }
+  return new Uint8Array(Buffer.from(text, "latin1"));
+}
 
 describe("the media of one provider request", () => {
   test("replaces the oldest images over the model's image count and never counts a plain text document", async () => {
@@ -176,6 +191,38 @@ describe("the media of one provider request", () => {
       pdfOfPageTree("<< /Type /Pages /Count 60 /Kids [] "),
     ];
     expect(uncounted.map(pdfPageCount)).toEqual([0, 0, 0, 0]);
+  });
+
+  test("counts the pages the entry counted in every PDF it admitted, however the PDF stores its cross-reference and object streams", () => {
+    const stored = [
+      "ascii-85",
+      "ascii-85-over-lzw",
+      "ascii-hex",
+      "ascii-hex-over-flate",
+      "flate",
+      "flate-with-a-filter-of-each-row",
+      "flate-with-the-tiff-predictor",
+      "length-in-an-object-of-its-own",
+      "lzw",
+      "lzw-without-early-change",
+      "page-added-in-a-later-section",
+      "run-length",
+      "unfiltered",
+    ];
+    expect(readdirSync(admittedPdfs).map((file) => file.replace(/\.json$/, "")).sort()).toEqual(stored);
+    const counted = (read: (pdf: Uint8Array) => Uint8Array) =>
+      Object.fromEntries(stored.map((name) => [name, pdfPageCount(read(admittedPdf(name).pdf))]));
+    const admitted = Object.fromEntries(stored.map((name) => [name, admittedPdf(name).pages]));
+    expect(admitted).toEqual(Object.fromEntries(stored.map((name) => [name, 60])));
+    expect(counted((pdf) => pdf)).toEqual(admitted);
+
+    const abbreviated = { ASCIIHexDecode: "AHx", ASCII85Decode: "A85", FlateDecode: "Fl", LZWDecode: "LZW", RunLengthDecode: "RL" };
+    expect(counted((pdf) => withFilterNames(pdf, abbreviated))).toEqual(admitted);
+    const unknown = { ASCIIHexDecode: "Hex", ASCII85Decode: "Base85", FlateDecode: "Deflate", LZWDecode: "Welch", RunLengthDecode: "Runs" };
+    expect(counted((pdf) => withFilterNames(pdf, unknown))).toEqual({
+      ...Object.fromEntries(stored.map((name) => [name, 0])),
+      unfiltered: 60,
+    });
   });
 
   test("reads an image's width and height from its header and a PDF's pages from its page tree", () => {
