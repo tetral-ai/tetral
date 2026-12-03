@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
@@ -8,10 +9,12 @@ use tetral_runtime_kernel::{
     Spawner, StopSignal, bounded_queue, either, now, slots,
 };
 
-use crate::ids::{ContextSequence, InputOrder, RecoveryId, RescheduleBudget, RuntimeInputId};
+use crate::ids::{
+    ContextSequence, EventId, InputOrder, RecoveryId, RescheduleBudget, RuntimeInputId,
+};
 use crate::machine_table::MachineRow;
 use crate::ports::context_port::InterruptIdentity;
-use crate::ports::{ContextPort, ModelPort, TurnPort};
+use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, TurnPort};
 use crate::scope::ThreadScope;
 use crate::session_config::SessionConfig;
 use crate::thread::inputs::{
@@ -20,6 +23,8 @@ use crate::thread::inputs::{
 use crate::thread::notices::CatchUp;
 use crate::thread::snapshot::{ThreadRole, ThreadSnapshot, ThreadStatus};
 use crate::thread::turn::{Desk, RunEnd, run_turn};
+use crate::tools::catalog::Toolbox;
+use crate::tools::gate::ToolPressure;
 
 pub const THREAD_QUEUE_BOUND: usize = DEFAULT_QUEUE_BOUND;
 const THREAD_CONTROL_BOUND: usize = 8;
@@ -295,7 +300,7 @@ pub fn notice_reach(role: ThreadRole, notice: &QueuedNotice) -> NoticeReach {
     }
 }
 
-pub struct ThreadSetup<B, M> {
+pub struct ThreadSetup<B, M, R> {
     pub scope: ThreadScope,
     pub stored: ThreadSnapshot,
     pub config: Arc<SessionConfig>,
@@ -305,18 +310,22 @@ pub struct ThreadSetup<B, M> {
     pub stream_limit: Duration,
     pub calls: B,
     pub model: M,
+    pub reviewer: R,
+    pub toolbox: Arc<Toolbox>,
+    pub pressure: ToolPressure,
     pub owner: Spawner,
 }
 
-pub fn start_thread<B, M>(
-    setup: ThreadSetup<B, M>,
+pub fn start_thread<B, M, R>(
+    setup: ThreadSetup<B, M, R>,
 ) -> (
     ThreadHandle,
     impl Future<Output = ThreadEnd> + Send + 'static,
 )
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
     let (commands, receiver) = bounded_queue(THREAD_QUEUE_BOUND + THREAD_CONTROL_BOUND);
     let role = setup.stored.facts.role;
@@ -326,6 +335,8 @@ where
         scope: setup.scope,
         calls: setup.calls,
         model: setup.model,
+        reviewer: setup.reviewer,
+        pressure: setup.pressure,
         owner: setup.owner,
         signal,
         provider_retries: setup.provider_retries,
@@ -337,11 +348,19 @@ where
         config: Arc::clone(&config),
         machine_table: Arc::clone(&setup.machine_table),
     });
+    let held_since = setup
+        .stored
+        .calls
+        .open()
+        .iter()
+        .map(|call| (call.event.clone(), now()))
+        .collect();
     let thread = Resident {
         stored: setup.stored,
         agent,
         config,
         machine_table: setup.machine_table,
+        toolbox: setup.toolbox,
         catch_up,
         last_activity: now(),
         first_turn: setup.first_turn,
@@ -349,6 +368,7 @@ where
         recovered: None,
         yielding: None,
         activity: Activity::Resting,
+        held_since,
     };
     (
         ThreadHandle {
@@ -377,6 +397,7 @@ pub(super) struct Resident {
     agent: ThreadAgent,
     pub(super) config: Arc<SessionConfig>,
     pub(super) machine_table: Arc<[MachineRow]>,
+    pub(super) toolbox: Arc<Toolbox>,
     pub(super) catch_up: Option<CatchUp>,
     last_activity: Instant,
     first_turn: FirstTurn,
@@ -384,6 +405,7 @@ pub(super) struct Resident {
     recovered: Option<RecoveryId>,
     yielding: Option<Vec<QueueSender<()>>>,
     pub(super) activity: Activity,
+    pub(super) held_since: BTreeMap<EventId, Instant>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -396,22 +418,30 @@ pub(super) enum Cut {
 pub(super) enum Pause {
     Cut(Cut),
     Yielded,
+    Stirred,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Yielding {
+pub(super) enum Yielding {
     EndsTheWait,
     WaitsItOut,
 }
 
-async fn run_thread<B, M>(
-    desk: Desk<B, M>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stirring {
+    EndsTheWait,
+    WaitsItOut,
+}
+
+async fn run_thread<B, M, R>(
+    desk: Desk<B, M, R>,
     mut thread: Resident,
     mut commands: QueueReceiver<ThreadCommand>,
 ) -> ThreadEnd
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
     let exit = loop {
         if thread.yields() {
@@ -466,10 +496,21 @@ pub(super) async fn until_cut<W: Future>(
     signal: &StopSignal,
     wait: W,
 ) -> Result<W::Output, Cut> {
-    match paused(thread, commands, signal, wait, Yielding::WaitsItOut).await {
+    match paused(
+        thread,
+        commands,
+        signal,
+        wait,
+        Yielding::WaitsItOut,
+        Stirring::WaitsItOut,
+    )
+    .await
+    {
         Ok(output) => Ok(output),
         Err(Pause::Cut(cut)) => Err(cut),
-        Err(Pause::Yielded) => panic!("a wait that a yield leaves alone ends for no yield"),
+        Err(Pause::Yielded | Pause::Stirred) => {
+            panic!("a wait that only a cut ends has ended for another cause")
+        }
     }
 }
 
@@ -479,7 +520,33 @@ pub(super) async fn until_cut_or_yielded<W: Future>(
     signal: &StopSignal,
     wait: W,
 ) -> Result<W::Output, Pause> {
-    paused(thread, commands, signal, wait, Yielding::EndsTheWait).await
+    paused(
+        thread,
+        commands,
+        signal,
+        wait,
+        Yielding::EndsTheWait,
+        Stirring::WaitsItOut,
+    )
+    .await
+}
+
+pub(super) async fn until_stirred<W: Future>(
+    thread: &mut Resident,
+    commands: &mut QueueReceiver<ThreadCommand>,
+    signal: &StopSignal,
+    wait: W,
+    yielding: Yielding,
+) -> Result<W::Output, Pause> {
+    paused(
+        thread,
+        commands,
+        signal,
+        wait,
+        yielding,
+        Stirring::EndsTheWait,
+    )
+    .await
 }
 
 async fn paused<W: Future>(
@@ -488,6 +555,7 @@ async fn paused<W: Future>(
     signal: &StopSignal,
     wait: W,
     yielding: Yielding,
+    stirring: Stirring,
 ) -> Result<W::Output, Pause> {
     let mut wait = pin!(wait);
     loop {
@@ -496,6 +564,10 @@ async fn paused<W: Future>(
         }
         if yielding == Yielding::EndsTheWait && thread.yields() {
             return Err(Pause::Yielded);
+        }
+        if stirring == Stirring::EndsTheWait && thread.stored.inputs.first_about_a_call().is_some()
+        {
+            return Err(Pause::Stirred);
         }
         match either(wait.as_mut(), commands.receive(signal)).await {
             Either::First(output) => return Ok(output),
@@ -590,7 +662,7 @@ impl Resident {
             ThreadCommand::LeaveIfIdle { idle, reply } => {
                 let departure = match self.occupancy() {
                     Occupancy::Free
-                        if self.stored.facts.waiting_calls == 0
+                        if self.stored.calls.open().is_empty()
                             && now().duration_since(self.last_activity) >= idle =>
                     {
                         Departure::Left

@@ -2,7 +2,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use crate::context::ContextEntry;
-use crate::ids::{EventId, Milliseconds, ModelRequestId, TokenCount};
+use crate::ids::{EventId, Milliseconds, ModelRequestId, ModelToolCallId, TokenCount};
 use crate::ports::turn_port::{ReasoningBlock, RequestErrorKind, Usage};
 use crate::prompt::FrozenPrompt;
 use crate::scope::ThreadScope;
@@ -37,6 +37,11 @@ pub enum ModelEvent {
     Text {
         event: EventId,
         text: Arc<str>,
+    },
+    ToolUse {
+        call: ModelToolCallId,
+        tool: Arc<str>,
+        input: Arc<str>,
     },
     Finished {
         reason: Arc<str>,

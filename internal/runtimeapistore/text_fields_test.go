@@ -104,6 +104,7 @@ var runtimeAPITextFields = map[string]string{
 	"CommitInputsContextApplication.pending_attachment_json":       "content:model",
 	"CommitInputsInterruptApplication.cancelled_runtime_input_ids": "identifier",
 	"CommitTaskNotificationResultRequest.runtime_input_id":         "identifier",
+	"CommitTaskNotificationResultCommitted.task_id":                "identifier",
 	"ClaimMcpToolResultRequest.tool_use_event_id":                  "identifier",
 	"ClaimMcpToolResultRequest.claim_id":                           "identifier",
 	"McpToolClaimAcquired.mcp_server_name":                         "identifier",

@@ -427,6 +427,7 @@ message CommitTaskNotificationResultCommitted {
   reserved 1, 2;
   reserved "context_delta", "assigned_context_sequences";
   LoadedEntry committed_entry = 3;
+  string task_id = 4;
 }
 message CommitTaskNotificationResultStale {}
 message CommitTaskNotificationResultBarrierStale {}

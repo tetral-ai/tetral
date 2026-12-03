@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use prost::Message;
 use serde_json::json;
-use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind};
+use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind, UserSource};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
     BindingGeneration, BindingId, ContextSequence, InputOrder, ModelRequestId, RunId,
@@ -178,6 +178,7 @@ fn entry(sequence: i64, parts: &[&str], kind: &str) -> agent_controller::LoadedE
     agent_controller::LoadedEntry {
         sequence,
         kind: kind.to_owned(),
+        source: (kind == "user").then(|| "user".to_owned()),
         parts_json: parts.iter().map(|part| (*part).to_owned()).collect(),
         content_bytes: parts.iter().map(|part| part.len() as i64).sum(),
         ..agent_controller::LoadedEntry::default()
@@ -694,6 +695,7 @@ fn text_entry(sequence: i64, kind: EntryKind) -> Arc<ContextEntry> {
     Arc::new(ContextEntry {
         sequence: ContextSequence(sequence),
         kind,
+        source: (kind == EntryKind::User).then_some(UserSource::User),
         input: None,
         notice: None,
         request: None,

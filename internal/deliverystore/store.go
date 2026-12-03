@@ -1543,7 +1543,7 @@ func runtimeCommandPlanForPayload(owed OwedWork, sessionThreadID, runtimeInputID
 		if content.Decision == "deny" {
 			decision = agentruntimev1.ToolConfirmationDecision_TOOL_CONFIRMATION_DECISION_DENY
 		}
-		request := &agentruntimev1.ResolveToolConfirmationRequest{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: runtimeID, RuntimeInputId: runtimeInputID, ToolUseEventId: content.ToolUseEventID, Decision: decision}
+		request := &agentruntimev1.ResolveToolConfirmationRequest{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: runtimeID, RuntimeInputId: runtimeInputID, InputOrder: owed.AcceptOrder, ToolUseEventId: content.ToolUseEventID, Decision: decision}
 		if content.DenyMessage != nil {
 			request.DenyMessage = content.DenyMessage
 		}

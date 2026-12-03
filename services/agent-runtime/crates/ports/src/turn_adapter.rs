@@ -1,13 +1,14 @@
 use serde_json::json;
+use tetral_runtime_core::context::ContextPart;
 use tetral_runtime_core::failures::{RuntimeFailure, TurnWriteError};
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{ContextSequence, EventId, RunId};
 use tetral_runtime_core::ports::context_port::InterruptCommit;
 use tetral_runtime_core::ports::turn_port::{
-    BlockWrite, BlockWritten, CompletedBlock, ErrorType, IdleWritten, ReasoningBlock, RequestEnd,
-    RequestEnded, RequestErrorKind, RequestOutcome, RequestStart, RequestStarted, RunStart,
-    RunStarted, Terminated, Termination, TerminationCause, TurnStop, Usage, WriteAnswer,
-    WriteResult,
+    BlockWrite, BlockWritten, CompletedBlock, ErrorType, IdleWritten, OwnResult, Permission,
+    ReasoningBlock, RequestEnd, RequestEnded, RequestErrorKind, RequestOutcome, RequestStart,
+    RequestStarted, Route, RunStart, RunStarted, Terminated, Termination, TerminationCause,
+    ToolDeclaration, ToolResultWrite, TurnStop, Usage, WriteAnswer, WriteResult,
 };
 use tetral_runtime_core::ports::{ContextPort, TurnPort};
 use tetral_runtime_core::retry_policies::session_event_writer_retry_policy;
@@ -16,8 +17,8 @@ use tetral_runtime_kernel::{AttemptEnd, Spawner, retry, wall_now};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::{
     commit_runtime_termination_response, finish_idle_response, runtime_context_part,
-    write_event_response, write_request_end_committed, write_request_end_duplicate,
-    write_request_end_response,
+    settle_tool_result_response, write_event_response, write_request_end_committed,
+    write_request_end_duplicate, write_request_end_response,
 };
 use time::format_description::well_known::Rfc3339;
 use time::{Duration as WallDuration, OffsetDateTime};
@@ -25,12 +26,13 @@ use time::{Duration as WallDuration, OffsetDateTime};
 use crate::agent_controller_adapter::AgentControllerAdapter;
 use crate::agent_controller_calls::AgentControllerCalls;
 use crate::agent_controller_methods::{
-    AgentControllerMethod, CommitRuntimeTermination, FinishIdle, WriteEvent, WriteRequestEnd,
+    AgentControllerMethod, CommitRuntimeTermination, FinishIdle, SettleToolResult, WriteEvent,
+    WriteRequestEnd,
 };
 use crate::context_adapter::is_sequence;
 use crate::scope_wire::wire_scope;
 use crate::thread_load::{context_entry, time_until};
-use crate::tool_results::are_well_formed;
+use crate::tool_results::{closed_calls, stored_tool_result};
 
 const WRITER_COMPONENT: &str = "session-event-writer";
 const RUN_STARTED: &str = "session.status_running";
@@ -70,18 +72,54 @@ fn type_only(event_type: &str) -> String {
     json!({ "type": event_type }).to_string()
 }
 
+fn reasoning(block: &ReasoningBlock) -> agent_controller::RuntimeContextReasoning {
+    agent_controller::RuntimeContextReasoning {
+        text: block.text.to_string(),
+        provider_metadata_json: block
+            .provider_metadata
+            .as_ref()
+            .map(|metadata| metadata.to_string()),
+    }
+}
+
 fn reasoning_part(block: &ReasoningBlock) -> agent_controller::RuntimeContextPart {
     agent_controller::RuntimeContextPart {
-        content: Some(runtime_context_part::Content::Reasoning(
-            agent_controller::RuntimeContextReasoning {
-                text: block.text.to_string(),
-                provider_metadata_json: block
-                    .provider_metadata
-                    .as_ref()
-                    .map(|metadata| metadata.to_string()),
-            },
-        )),
+        content: Some(runtime_context_part::Content::Reasoning(reasoning(block))),
     }
+}
+
+fn tool_declaration(declared: ToolDeclaration) -> agent_controller::RuntimeToolDeclaration {
+    agent_controller::RuntimeToolDeclaration {
+        event_kind: agent_controller::RuntimeToolEventKind::Tool.into(),
+        model_tool_call_id: declared.call.0,
+        tool_name: declared.tool.to_string(),
+        public_execution_input_json: declared.input.to_string(),
+        distinct_provider_input_json: declared.provider_input.map(|input| input.to_string()),
+        evaluated_permission: match declared.permission {
+            Permission::Allow => "allow",
+            Permission::Ask => "ask",
+            Permission::Deny => "deny",
+        }
+        .to_owned(),
+        route_capability: match declared.route {
+            Route::MachineTool => "machine_tool",
+            Route::MachineControl => "machine_control",
+        }
+        .to_owned(),
+        mcp_server_name: None,
+        leading_reasoning: declared.reasoning.iter().map(reasoning).collect(),
+        evaluation_json: declared.evaluation.map(|evaluation| evaluation.to_string()),
+        deny_message: declared.deny_message.map(|message| message.to_string()),
+    }
+}
+
+fn tool_result_answer(
+    result: Option<agent_controller::RuntimeContextToolResult>,
+) -> Result<ContextPart, TurnWriteError> {
+    result
+        .as_ref()
+        .and_then(stored_tool_result)
+        .ok_or_else(TurnWriteError::of_malformed_answer)
 }
 
 fn wire_usage(usage: &Usage) -> agent_controller::RequestUsage {
@@ -114,16 +152,17 @@ fn error_type(error: ErrorType) -> &'static str {
     }
 }
 
-fn stop_name(stop: TurnStop) -> &'static str {
+fn stop_name(stop: &TurnStop) -> &'static str {
     match stop {
         TurnStop::EndTurn => "end_turn",
         TurnStop::RetriesExhausted => "retries_exhausted",
+        TurnStop::RequiresAction { .. } => "requires_action",
     }
 }
 
-fn retry_status(stop: TurnStop) -> &'static str {
+fn retry_status(stop: &TurnStop) -> &'static str {
     match stop {
-        TurnStop::EndTurn => "terminal",
+        TurnStop::EndTurn | TurnStop::RequiresAction { .. } => "terminal",
         TurnStop::RetriesExhausted => "exhausted",
     }
 }
@@ -242,7 +281,7 @@ fn request_ended(asked: Asked, answer: EndAnswer) -> Result<RequestEnded, TurnWr
         interrupt_tool_results,
         cut_reply_entry,
     } = answer;
-    if !are_well_formed(&interrupt_tool_results) {
+    if closed_calls(&interrupt_tool_results).is_none() {
         return Err(TurnWriteError::of_malformed_answer());
     }
     let cut_notice = cut_reply_entry
@@ -403,8 +442,14 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
                 request.preallocated_event_id = Some(event.0);
                 request
             }
+            CompletedBlock::ToolUse(declared) => {
+                let mut request = event_request(scope, write.write.0, "", String::new());
+                request.tool_declaration = Some(tool_declaration(declared));
+                request
+            }
         };
-        let carries_context = request.assistant_context_delta.is_some();
+        let carries_context =
+            request.assistant_context_delta.is_some() || request.tool_declaration.is_some();
         let mut request = request;
         request.model_request_id = write.request.0;
         mapped(self.write_event(owner, request).await?, |answer| {
@@ -479,8 +524,8 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
                 request.turn_error = Some(agent_controller::TurnError {
                     error_type: error_type(turn_error.error_type).to_owned(),
                     message: turn_error.message.to_string(),
-                    retry_status: retry_status(turn_error.stop).to_owned(),
-                    stop_reason: stop_name(turn_error.stop).to_owned(),
+                    retry_status: retry_status(&turn_error.stop).to_owned(),
+                    stop_reason: stop_name(&turn_error.stop).to_owned(),
                 });
             }
             RequestOutcome::Interrupted { interrupt } => {
@@ -583,8 +628,13 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
             scope: Some(wire_scope(scope)),
             run_id: run.0.clone(),
             stop_reason: Some(agent_controller::IdleStopReason {
-                r#type: stop_name(stop).to_owned(),
-                event_ids: Vec::new(),
+                r#type: stop_name(&stop).to_owned(),
+                event_ids: match stop {
+                    TurnStop::RequiresAction { event_ids } => {
+                        event_ids.into_iter().map(|event| event.0).collect()
+                    }
+                    TurnStop::EndTurn | TurnStop::RetriesExhausted => Vec::new(),
+                },
             }),
             ..agent_controller::FinishIdleRequest::default()
         };
@@ -604,6 +654,39 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
                 Ok(WriteAnswer::BarrierStale)
             }
             None => Err(TurnWriteError::of_malformed_answer()),
+        })
+        .await
+    }
+
+    async fn write_tool_result(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        write: ToolResultWrite,
+    ) -> WriteResult<ContextPart> {
+        let (output_json, is_error) = match write.result {
+            OwnResult::OfItsDenial => (None, false),
+            OwnResult::Error(text) => (Some(json!(&*text).to_string()), true),
+        };
+        let request = agent_controller::SettleToolResultRequest {
+            scope: Some(wire_scope(scope)),
+            settlement: Some(agent_controller::RuntimeToolSettlement {
+                tool_use_event_id: write.call.0,
+                output_json,
+                is_error,
+            }),
+        };
+        self.durable::<SettleToolResult, _>(owner, request, general, |response| {
+            match response.outcome {
+                Some(settle_tool_result_response::Outcome::Committed(committed)) => Ok(
+                    WriteAnswer::Committed(tool_result_answer(committed.result)?),
+                ),
+                Some(settle_tool_result_response::Outcome::Duplicate(duplicate)) => Ok(
+                    WriteAnswer::Duplicate(tool_result_answer(duplicate.result)?),
+                ),
+                Some(settle_tool_result_response::Outcome::Stale(_)) => Ok(WriteAnswer::Stale),
+                None => Err(TurnWriteError::of_malformed_answer()),
+            }
         })
         .await
     }

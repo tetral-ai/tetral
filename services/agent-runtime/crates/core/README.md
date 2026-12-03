@@ -13,10 +13,11 @@ names a gRPC method, a proto message or a field of one.
 
 | Trait | Operations | Error |
 | --- | --- | --- |
-| `ContextPort` | `load_session`, `load_thread`, `commit_input`, `commit_interrupt`, `store_prompt`, `append_notice`, `read_drive_settings` | `RuntimeFailure` |
-| `TurnPort` | `start_run`, `start_request`, `write_block`, `end_request`, `finish_idle`, `terminate` | `TurnWriteError` |
+| `ContextPort` | `load_session`, `load_thread`, `commit_input`, `commit_task_notification`, `commit_interrupt`, `store_prompt`, `append_notice`, `read_drive_settings` | `RuntimeFailure` |
+| `TurnPort` | `start_run`, `start_request`, `write_block`, `end_request`, `finish_idle`, `write_tool_result`, `terminate` | `TurnWriteError` |
 | `ModelPort` | `request`, which answers a `ModelStream` whose `next` gives one `ModelEvent` at a time | `ModelFailure` |
-| `ToolPort` | `specs`, `execute`, `cancel` | none: a call answers a `ToolOutcome` |
+| `MachineToolPort` | `admit`, `control`, `await_call`, `settle`, `cancel` | `RuntimeFailure` |
+| `ReviewerPort` | `review` | none: a review answers `Allow`, or `Deny` with a reason code and the message the model reads |
 | `ProcessPort` | `register`, `report`, `check_bindings`, `release_binding` | `RuntimeFailure` |
 | `TokenPort` | `outbound_token`, `runtime_id`, `role_of` | none: `role_of` answers the role a token verifies with, or none |
 
@@ -28,7 +29,8 @@ answer lives only inside that one assembly, which drops it when it ends or is
 cancelled; the Session keeps none of it, and every other thread, and a later
 assembly of the same thread, asks for its own load. A thread is loaded as a
 `ThreadSnapshot`: its facts, its requests, its
-history, its stored prompt and its inputs.
+history, its stored prompt, its inputs, its open tool calls and the commands
+it left running.
 
 The history is a `Context`, a trait the thread reaches through two calls:
 `view` gives the entries a request reads, each a shared `Arc<ContextEntry>`
@@ -145,14 +147,20 @@ A turn starts its run and stores the prompt once per thread
 (`thread/prompt_build.rs`): the platform text, the agent's `system`, the
 bound drives with the settings read through `read_drive_settings`, and the
 computers. With the prompt it stores the announced state: the configuration
-generation, the drives and the computers the model has been told. Before each
+generation, the drives, the computers and the built-in tools the model has
+been told. Before each
 model request the turn appends what the thread still owes the model
 (`thread/notices.rs`), one notice at a time under the prompt version it
 expects: first what changed between the stored announced state and the state
-at load (computers removed, computers added, drives, under
+at load (computers removed, computers added, tools, drives, under
 `notice:catchup:<prompt version>:<kind>`), then each queued notice under
-`input:<runtime input>`, then a change of the installed drives under
-`notice:<generation>:drives`. A committed append places its entry, advances
+`input:<runtime input>`, then a change of the enabled tools under
+`notice:<generation>:tools` and of the installed drives under
+`notice:<generation>:drives`. The tools are read from the config in force
+when the notice is written, after a load as on a config change: tools that
+left are named once (`Your tools changed. Built-in tools removed: <names>; do
+not call them.`), and a tool that came back writes no entry and only replaces
+the announced state. A committed append places its entry, advances
 the version and replaces the announced state; `duplicate` or `conflict` means
 the store is ahead of the thread, which leaves memory and is loaded again.
 Then the turn commits, in order, the inputs its run took at its start and
@@ -180,7 +188,7 @@ again after a reload names the same writes: `run:<first input>` for a run,
 
 | A request ends | The turn |
 | --- | --- |
-| with its last event | ends the request as completed and goes idle `end_turn` |
+| with its last event | ends the request as completed; a reply that named no tool goes idle `end_turn`, and one that named a tool goes on as [Tool calls](#tool-calls) says |
 | `Retryable`, attempts left | ends the request with a retry, waits the time that the answer gives, and asks again with the next attempt; the wait is the provider's retry-after, or 1 s doubled per earlier attempt up to 64 s, and never more than 120 s |
 | `Retryable`, no attempt left | ends the request as failed with one error and goes idle `retries_exhausted` |
 | `EndsTurn` | ends the request as failed with one error after the one attempt and goes idle `end_turn`; the next input runs its own turn |
@@ -197,6 +205,92 @@ failure and `internal error` for every other.
 | with an outcome that stays unknown | leaves memory and is loaded again from what is stored |
 | with a refusal | commits one termination that names an input commit that was exhausted, or an invalid sequence for every other write, and leaves memory; a termination that cannot be stored is not tried again |
 
+## Tool calls
+
+The built-in tools are `exec_command`, `write_stdin`, `edit` and `view_image`
+(`tools/catalog.rs`). Their names, descriptions and input properties are read
+from `assets/tool-definitions.json`, and which models take an image from the
+Gateway's `model-media.json`; both files are compiled in. A model request
+offers the tools that the installed config enables.
+
+A tool call that a reply names is judged once, when the turn declares it
+(`tools/permission.rs`), and the tool-use event stores the judgement. No later
+config and no load judges a declared call again.
+
+| The call | Judgement |
+| --- | --- |
+| names no built-in tool, or one the config disables | denied: `tool not available` |
+| names no computer, or one that is not in the machine table (`write_stdin` names none) | denied |
+| is a `view_image` under a model that takes no image | denied |
+| holds an input that does not fit the tool's properties | denied: `Invalid input for <tool>: <the first misfit>` |
+| is a `write_stdin` whose `session_id` is no running command of the thread | denied: `Unknown process id <id>` |
+| stays within its sandbox | `always_allow` and `auto` run it; `always_ask` waits for the developer's answer |
+| asks to leave its sandbox (`sandbox_permissions: "require_escalated"`) on a cloud computer, or under `always_allow` | denied |
+| asks to leave its sandbox on a user computer under `always_ask` | waits for the developer's answer |
+| asks the same under `auto` | is reviewed through `ReviewerPort`, and runs or is denied with the review's message |
+
+A call that runs on a computer carries one `SandboxPolicy` (`tools/sandbox.rs`):
+a cloud computer's, a user computer's baseline (its working directory
+writable, the network as the computer's networking says), a user computer's
+after an approved escalation, or the reviewer's read-only one, which no call
+of a model carries yet. `assets/sandbox-policies.json` lists the JSON of each,
+and the tests of this crate and of Agent Controller read that one file. A
+`write_stdin` carries none: it runs under the policy of its command.
+
+An open call stands as `AwaitsAnswer`, `Denied`, `Runnable` or `Admitted`
+(`tools/calls.rs`). Each pass of the thread over its calls
+(`thread/tool_calls.rs`) takes these steps in order:
+
+1. It commits every delivered answer and every delivered end of a command.
+   An allow makes its call `Runnable`, a deny `Denied`.
+2. It writes the result of every denied call: the stored message of its
+   denial.
+3. It joins every open call that stands at no gate to a gate: first the calls
+   that already run on a computer, then the calls that may run, each group in
+   the order the model named them. A call of the request that is open joins
+   the gate of that reply, and every other call the gate of resumed calls.
+4. It starts calls in the order of each gate's queue, the reply's gate first.
+   The first waiting call starts when it is shared and no exclusive call runs
+   at its gate, or when it is exclusive and nothing runs there. `edit` is
+   exclusive; the other tools are shared.
+
+So calls that become free to run in one pass start in the model's order, and
+a call that waits for its answer holds back no call behind it.
+
+A started call is a task of its own. It sends the admission (`admit`, or
+`control` for a `write_stdin`), waits for the call's end (`await_call`), and
+reports to the thread, which settles it (`settle`): Agent Controller stores
+the result and answers the part that enters the history. A call that was
+`Admitted` at a load is only awaited and is never admitted again.
+
+| The admission is answered | The call |
+| --- | --- |
+| admitted, or a duplicate | waits for its end |
+| too large in its input, chars or stdin message | gets an error result that names the part and its limit |
+| too large in its metadata | gets `The tool call was not executed.` and one `tool.dispatch_fault` record |
+| computer not attached | gets `Unknown computer_id <id>: it is not one of this session's computers.` |
+| `INVALID_ARGUMENT` | gets `The tool call was not executed.` and one `tool.dispatch_fault` record |
+| `ALREADY_EXISTS` | waits for the end of the stored call, with one `tool.dispatch_fault` record |
+| stale | makes the thread leave memory with nothing written |
+| with an outcome that stays unknown | makes the thread leave memory; the loaded thread takes each open call from its stored state |
+
+A reply's calls run while the reply still arrives. After the reply's end the
+turn waits until no call stands at a gate. Calls that still wait for an
+answer then close the run as `requires_action` with their events; otherwise
+the turn asks the model again with the results. A request that failed after
+it named a call is asked again, or ends its run, only after that call has its
+result. An interrupt's receipt names the calls it closed with their results,
+and the thread places them; a call the receipt left open makes the thread
+leave memory and be loaded again.
+
+A command that outlives its call is known to the model by a session number.
+The thread keeps the task of each such number from the settlement that
+announced it, and a `write_stdin` reaches the command by it. The command's end
+is delivered as an input and committed through `commit_task_notification`,
+whose answer is the entry that tells the model and the task that ended; the
+number then names nothing, and a later `write_stdin` to it is denied. An end
+that owes the model nothing is dropped.
+
 ## Errors and retries
 
 `TurnWriteError` has the codes `unavailable`, `timeout`, `unknown`,
@@ -212,7 +306,9 @@ error and `Refused` for every other.
 `session_event_writer_retry_policy` makes 3 attempts, 100 ms before the second
 and 300 ms before the third, of a retryable error. `input_commit_retry_policy`
 has the same attempts and spacing, for a `RuntimeFailure` whose outcome is
-unknown in the same sense.
+unknown in the same sense. `machine_call_retry_policy` has the same attempts
+and spacing for an admission, a control, a settlement, a cancellation and
+the wait for a call, of `UNAVAILABLE` and `DEADLINE_EXCEEDED` only.
 
 ## Values
 

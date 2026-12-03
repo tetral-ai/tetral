@@ -1,18 +1,20 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tetral_runtime_core::context::{Context, ContextEntry, ContextPart, EntryKind, MemoryContext};
+use tetral_runtime_core::context::{
+    Context, ContextEntry, ContextPart, EntryKind, MemoryContext, UserSource,
+};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
     AttachmentId, ComputerId, ConfigGeneration, ContextSequence, DriveId, EventId, InputKey,
-    InputOrder, MediaType, ModelRequestId, ModelToolCallId, NoticeKey, PromptVersion, RetryAttempt,
-    RunId, RuntimeInputId, SessionThreadId, TokenCount,
+    InputOrder, MediaType, ModelRequestId, ModelSessionId, ModelToolCallId, NoticeKey,
+    PromptVersion, RetryAttempt, RunId, RuntimeInputId, SessionThreadId, TaskId, TokenCount,
 };
 use tetral_runtime_core::machine_table::{MachineChange, parse_machine_message};
 use tetral_runtime_core::ports::context_port::ThreadLoad;
-use tetral_runtime_core::ports::tool_port::ToolSpec;
 use tetral_runtime_core::prompt::{
     Announced, CacheHint, FrozenPrompt, SegmentKind, StoredPrompt, SystemSegment,
 };
@@ -25,19 +27,25 @@ use tetral_runtime_core::thread::snapshot::{
     EndedRequest, EstimateBase, IdleStop, OpenRequest, OpenRun, RequestFacts, RequestOutcomeKind,
     RunStanding, ThreadFacts, ThreadRole, ThreadSnapshot, ThreadStatus,
 };
+use tetral_runtime_core::tools::calls::{CallTable, Decision, OpenCall, Standing};
+use tetral_runtime_core::tools::catalog::{Tool, ToolSpec};
 use tetral_runtime_kernel::wall_now;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::agent_controller_policy::EncodedBytes;
+use crate::canonical_json::canonical;
 use crate::command_measure::{CommandFit, fit_under_load};
 use crate::scope_wire::content_digest;
-use crate::tool_results::{tool_output, tool_result_kind};
+use crate::tool_results::tool_output;
 
 const MALFORMED: RuntimeFailure = RuntimeFailure::MalformedAgentControllerAnswer;
 pub(crate) const MACHINE_MESSAGE: &str = "machine_message";
 pub(crate) const DRIVE_SYNC: &str = "drive_sync";
+const CONFIRMATION: &str = "tool_confirmation";
+const TASK_NOTIFICATION: &str = "task_notification";
+const MACHINE_TOOL: &str = "machine_tool";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Selection {
@@ -62,7 +70,8 @@ pub fn thread_snapshot(
         "approval_reviewer" => ThreadRole::Reviewer,
         _ => return Err(MALFORMED),
     };
-    let facts = thread_facts(thread, role, response.waiting_calls.len())?;
+    let facts = thread_facts(thread, role)?;
+    let calls = call_table(&response)?;
     let requests = request_facts(&response)?;
     let prompt = response
         .thread_prompt
@@ -95,13 +104,110 @@ pub fn thread_snapshot(
         history: Box::new(MemoryContext::of(own)),
         prompt,
         inputs,
+        calls,
     })
+}
+
+#[derive(Deserialize)]
+struct WireConfirmation {
+    tool_use_id: String,
+    result: String,
+}
+
+fn confirmation(content: &str) -> Result<(EventId, Decision), RuntimeFailure> {
+    let items: Vec<WireConfirmation> = serde_json::from_str(content).map_err(|_| MALFORMED)?;
+    let [answer] = items.as_slice() else {
+        return Err(MALFORMED);
+    };
+    if answer.tool_use_id.is_empty() {
+        return Err(MALFORMED);
+    }
+    Ok((
+        EventId(answer.tool_use_id.clone()),
+        decision(&answer.result)?,
+    ))
+}
+
+fn decision(name: &str) -> Result<Decision, RuntimeFailure> {
+    match name {
+        "allow" => Ok(Decision::Allow),
+        "deny" => Ok(Decision::Deny),
+        _ => Err(MALFORMED),
+    }
+}
+
+fn call_table(
+    response: &agent_controller::LoadContextResponse,
+) -> Result<CallTable, RuntimeFailure> {
+    let mut unanswered = Vec::new();
+    for input in &response.inputs {
+        if input.input_kind == CONFIRMATION && input.status != "committed" {
+            let content = input.content_json.as_deref().ok_or(MALFORMED)?;
+            unanswered.push(confirmation(content)?.0);
+        }
+    }
+    let mut open = Vec::with_capacity(response.waiting_calls.len());
+    for call in &response.waiting_calls {
+        if call.tool_use_event_id.is_empty()
+            || call.model_request_id.is_empty()
+            || call.model_tool_call_id.is_empty()
+        {
+            return Err(MALFORMED);
+        }
+        let event = EventId(call.tool_use_event_id.clone());
+        let machine = response
+            .machine_calls
+            .iter()
+            .find(|machine| machine.tool_use_event_id == call.tool_use_event_id);
+        let judged = match call.decision.as_deref() {
+            Some(answer) if !unanswered.contains(&event) => match decision(answer)? {
+                Decision::Allow => Standing::Runnable,
+                Decision::Deny => Standing::Denied,
+            },
+            Some(_) | None => Standing::AwaitsAnswer,
+        };
+        let (standing, task) = match (machine, call.evaluated_permission.as_str()) {
+            (Some(machine), _) => (
+                Standing::Admitted,
+                machine
+                    .task_id
+                    .clone()
+                    .filter(|_| machine.tool_kind == MACHINE_TOOL)
+                    .map(TaskId),
+            ),
+            (None, "allow") => (Standing::Runnable, None),
+            (None, "deny") => (Standing::Denied, None),
+            (None, "ask") => (judged, None),
+            (None, _) => return Err(MALFORMED),
+        };
+        open.push(OpenCall {
+            event,
+            request: ModelRequestId(call.model_request_id.clone()),
+            call: ModelToolCallId(call.model_tool_call_id.clone()),
+            tool: call.tool_name.as_str().into(),
+            standing,
+            task,
+        });
+    }
+    let mut processes = BTreeMap::new();
+    for task in &response.background_tasks {
+        if task.task_id.is_empty()
+            || processes
+                .insert(
+                    ModelSessionId(task.model_session_id),
+                    TaskId(task.task_id.clone()),
+                )
+                .is_some()
+        {
+            return Err(MALFORMED);
+        }
+    }
+    Ok(CallTable::of(open, processes))
 }
 
 fn thread_facts(
     thread: &agent_controller::LoadedThread,
     role: ThreadRole,
-    waiting_calls: usize,
 ) -> Result<ThreadFacts, RuntimeFailure> {
     let status = match thread.status.as_str() {
         "idle" => ThreadStatus::Idle,
@@ -141,7 +247,6 @@ fn thread_facts(
         ),
         retry_in,
         stop,
-        waiting_calls,
     })
 }
 
@@ -232,6 +337,8 @@ struct WireAnnounced {
     generation: i64,
     drives: Vec<WireAnnouncedDrive>,
     computers: Vec<String>,
+    #[serde(default)]
+    tools: Vec<String>,
 }
 
 pub(crate) fn announced_json(announced: &Announced) -> String {
@@ -249,6 +356,11 @@ pub(crate) fn announced_json(announced: &Announced) -> String {
             .computers
             .iter()
             .map(|computer| computer.0.clone())
+            .collect(),
+        tools: announced
+            .tools
+            .iter()
+            .map(|tool| tool.name().to_owned())
             .collect(),
     };
     match serde_json::to_string(&wire) {
@@ -270,6 +382,11 @@ fn announced_state(text: &str) -> Result<Announced, RuntimeFailure> {
         generation: ConfigGeneration(wire.generation),
         drives,
         computers: wire.computers.into_iter().map(ComputerId).collect(),
+        tools: wire
+            .tools
+            .iter()
+            .map(|name| Tool::named(name).ok_or(MALFORMED))
+            .collect::<Result<Vec<_>, RuntimeFailure>>()?,
     })
 }
 
@@ -367,7 +484,7 @@ fn context_part(part_json: &str) -> Result<ContextPart, RuntimeFailure> {
         } => ContextPart::ToolCall {
             call: ModelToolCallId(model_tool_call_id),
             tool: tool_name.into(),
-            input: canonical_input.to_string().into(),
+            input: canonical(canonical_input).into(),
         },
         WirePart::ToolResult {
             model_tool_call_id,
@@ -376,7 +493,7 @@ fn context_part(part_json: &str) -> Result<ContextPart, RuntimeFailure> {
         } => ContextPart::ToolResult {
             call: ModelToolCallId(model_tool_call_id),
             output: tool_output(&output).ok_or(MALFORMED)?,
-            kind: tool_result_kind(is_error),
+            is_error,
         },
         WirePart::Media {
             attachment_ref,
@@ -398,6 +515,14 @@ pub(crate) fn context_entry(
         "compaction" => EntryKind::Compaction,
         _ => return Err(MALFORMED),
     };
+    let source = match (kind, entry.source.as_deref()) {
+        (EntryKind::User, Some("user")) => Some(UserSource::User),
+        (EntryKind::User, Some("agent_message")) => Some(UserSource::AgentMessage),
+        (EntryKind::User, Some("tool_confirmation")) => Some(UserSource::ToolConfirmation),
+        (EntryKind::User, Some("approval_review")) => Some(UserSource::ApprovalReview),
+        (EntryKind::Assistant | EntryKind::Notification | EntryKind::Compaction, None) => None,
+        _ => return Err(MALFORMED),
+    };
     let parts = entry
         .parts_json
         .iter()
@@ -406,6 +531,7 @@ pub(crate) fn context_entry(
     Ok(Arc::new(ContextEntry {
         sequence: ContextSequence(entry.sequence),
         kind,
+        source,
         input: entry.input_key.clone().map(InputKey),
         notice: entry.notice_key.clone().map(NoticeKey),
         request: entry.model_request_id.clone().map(ModelRequestId),
@@ -517,6 +643,11 @@ fn thread_inputs(
                 }
             },
             "rejection" => InputContent::Rejection,
+            CONFIRMATION => {
+                let (call, decision) = confirmation(content)?;
+                InputContent::Confirmation { call, decision }
+            }
+            TASK_NOTIFICATION => InputContent::TaskNotification,
             kind => InputContent::Stored { kind: kind.into() },
         };
         inputs.load(

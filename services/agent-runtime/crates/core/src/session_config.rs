@@ -68,6 +68,42 @@ pub struct ToolConfig {
     pub permission_policy: Option<Value>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PermissionPolicy {
+    AlwaysAllow,
+    AlwaysAsk,
+    Auto,
+}
+
+impl ToolPolicy {
+    pub fn enables(&self, tool: &str) -> bool {
+        self.builtin.as_ref().is_none_or(|toolset| {
+            toolset
+                .configs
+                .get(tool)
+                .and_then(|config| config.enabled)
+                .or(toolset.default_config.enabled)
+                .unwrap_or(true)
+        })
+    }
+
+    pub fn permission(&self, tool: &str) -> PermissionPolicy {
+        let stated = self.builtin.as_ref().and_then(|toolset| {
+            toolset
+                .configs
+                .get(tool)
+                .and_then(|config| config.permission_policy.as_ref())
+                .or(toolset.default_config.permission_policy.as_ref())
+        });
+        match stated.map(|policy| policy.get("type").and_then(Value::as_str)) {
+            None => PermissionPolicy::Auto,
+            Some(Some("auto")) => PermissionPolicy::Auto,
+            Some(Some("always_allow")) => PermissionPolicy::AlwaysAllow,
+            Some(_) => PermissionPolicy::AlwaysAsk,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListedAgent {
     Version {

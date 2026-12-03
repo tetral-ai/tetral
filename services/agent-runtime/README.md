@@ -19,12 +19,15 @@ The binary `tetral-agent-runtime` of the Rust workspace (`Cargo.toml`,
 servers, registers its incarnation with Agent Controller and reports it; each command
 method answers `FAILED_PRECONDITION` while the Runtime is not ready.
 `ApplyRuntimeConfig`, `CleanupSession`, `AcceptInput`,
-`AcceptNonStartingInput`, `Interrupt` and `RecoverThread` are served; every
-other command method passes the checks of its request and then answers `UNIMPLEMENTED`,
+`AcceptNonStartingInput`, `Interrupt`, `RecoverThread`,
+`ResolveToolConfirmation` and `AcceptTaskNotification` are served;
+`AcceptAgentMail` passes the checks of its request and then answers `UNIMPLEMENTED`,
 until the unit that builds its handler. The files other services read stand beside the workspace: the
 observability table `observability.json`, the Agent Controller method policy
 `agent-controller-method-policy.json`, the shared test vectors under `testdata/` and the
-reviewer's prompt assets under `assets/`.
+built-in tools' definitions (`assets/tool-definitions.json`), the JSON of
+each sandbox policy (`assets/sandbox-policies.json`) and the reviewer's
+prompt assets under `assets/`.
 
 What a crate of the Rust workspace may reach is what it depends on, so the
 compiler holds the layers:
@@ -237,48 +240,40 @@ Invariants a replacement must preserve:
   applies no media limit; the Gateway reads the bytes and applies the model's
   limits.
 
-### Tool route table
+### Built-in tools
 
-Which builtin tools exist is decided by the session's pinned toolset family —
-exactly one family (`claude` or `gpt`), delivered cold with the runtime config,
-materialized family-exact, failing closed rather than falling back to any full
-catalog. Materialization, gating, scheduling, and dispatch are separate stages.
-
-`ToolRoute` (execution-only, never provider-visible):
-
-| Route kind | Operation | Target |
-| --- | --- | --- |
-| `gateway` | `RunMcpTool` | independent MCP Connector Service (`mcp-connector`) |
-| `subagent` | `spawn_agent` … `list_agents` | in-process child thread |
-
-`evaluateToolGate` separates availability from approval: `full_access` skips approval
-for enabled tools; `ask_for_approval` defaults to asking (a per-tool
-`always_allow` policy short-circuits it); `approve_for_me` routes
-review-required decisions to an internal reviewer thread — the same loop under
-an internal thread id, a find-or-create trunk plus ephemeral sidecars when the
-trunk is busy, each decision keyed to the exact target tool call and committed
-durably before the gate returns. Any reviewer failure falls back to a public ask,
-never a silent allow. The reviewer toolset is fixed (`Read`, `Grep`, `Glob`,
-each `always_allow`) and its model is platform runtime configuration.
+The Runtime offers the model four tools, `exec_command`, `write_stdin`,
+`edit` and `view_image`, each when the Session's config enables it. It runs
+none of them itself: a call is admitted to Agent Controller, which sends it
+to the computer the call names, and the Runtime waits for the call's end and
+settles its result. How a call is judged, which sandbox policy it carries,
+in which order calls start and how a command left running is reached and
+ended is written in [the core's README](crates/core/README.md#tool-calls);
+the calls to Agent Controller are in
+[the ports' README](crates/ports/README.md#agent-controller).
 
 Invariants a replacement must preserve:
 
-- Route kind is execution-only and never provider-visible.
-- Family materialization fails closed; there is no full-catalog fallback and no
-  hot family transition.
-- The per-family builtin tool-NAME set is a closed set. A new capability that is not family-specific must be platform-owned and
-  family-independent (as the subagent tools are), not
-  appended to a family list. Extending a family's set is a code change to a
-  compatibility surface.
-- `runPolicy`: `exclusive` jobs with the same `conflictKey` serialize (same-path
-  `Write`/`Edit`/`apply_patch`; `write_stdin` by `task_id`); `parallel_safe` runs bounded by `maxConcurrentTools`
-  (default 8). Results reach the next request in model order regardless of
-  completion order.
-- No route executes until the required `agent.tool_use` event has ACKed; a fiber
-  updates hot state only after the matching `WriteEvent` ACK.
-- A call to a disabled or unknown tool produces no public events: it settles
-  through the event-less internal repair, committed via Agent Controller before the next
-  request may start.
+- A call is judged once, at its declaration, and the stored judgement holds
+  through every config change and every load.
+- Every declared call ends with exactly one result, and the model is asked
+  again only when no declared call lacks one.
+- A call is admitted under its tool-use event, so an admission sent twice
+  runs once, and a call found admitted at a load is only awaited.
+- An `edit` runs alone at its gate; calls that become free to run together
+  start in the order the model named them.
+- No call leaves the sandbox of a cloud computer's policy, and a call leaves
+  a user computer's baseline only with a developer's allow or an automatic
+  review's allow.
+- A fault of the engine gives its call the result `The tool call was not
+  executed.`; the fault's cause is only in the `tool.dispatch_fault` record.
+
+`crates/testkit/tests/tool_call_mixes.rs` runs seeded mixes of calls,
+answers, ends, faults, interrupts, config changes and restarts against these
+invariants on a paused clock. `TETRAL_CHAOS_SEED` sets the seed,
+`TETRAL_TOOL_MIX_GROUPS` the number of mixes and `TETRAL_TOOL_MIX_GROUP`
+replays one; a failure prints all three. Each run writes the states it
+reached to `target/tmp/tool-call-mix-cells.json`.
 
 ### Sub-agent host
 
@@ -704,14 +699,17 @@ latency buckets. `runtime_approval_wait_started_total` and
 `runtime_active_sessions`, `runtime_session_capacity`, active Thread/fiber/
 tool gauges and command-in-flight gauges retain their existing ownership.
 
-Tool calls that wait for one of their Session's permits are the pressure point
-`runtime_tools`: `runtime_tools_in_progress` counts the calls holding a
-permit and `runtime_tools_queued` those waiting for one,
+Tool calls that wait for a place at one of their thread's gates are the
+pressure point `runtime_tools`: `runtime_tools_in_progress` counts the calls
+holding a place and `runtime_tools_queued` those waiting for one,
 `runtime_tools_oldest_queued_seconds` is the longest current wait (0 when
 none waits) and `runtime_tools_queue_wait_seconds`, with the long-operation
-buckets, observes each call's wait from queued to holding a permit. The limit
-is per Session, so the point has no limit gauge, and it refuses nothing, so it
-has no rejection counter. Waits are timed on the metrics registry's own
+buckets, observes each call's wait from joining a queue to holding a place.
+A gate has no limit, so the point has no limit gauge, and it refuses nothing,
+so it has no rejection counter. `runtime_tool_calls_total{tool,outcome}`
+counts the calls whose result entered their thread's history, `success` or
+`error`, and `runtime_tool_call_duration_seconds{tool}` observes each from
+the thread holding the call to its result. Waits are timed on the metrics registry's own
 monotonic clock; each call's queue time, or that it runs, lives in one value
 that only these series read and that controls no tool call.
 

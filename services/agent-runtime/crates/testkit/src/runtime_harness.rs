@@ -68,6 +68,14 @@ pub struct Recorded {
 }
 
 pub fn recorded_telemetry() -> Recorded {
+    recorded_with_a_burst_of(DiagnosticConfig::default().burst)
+}
+
+pub fn recorded_telemetry_keeping_repeats() -> Recorded {
+    recorded_with_a_burst_of(1_000)
+}
+
+fn recorded_with_a_burst_of(burst: u32) -> Recorded {
     let mut options = TelemetryOptions::new(SERVICE);
     options.environment = TEST_ENVIRONMENT.to_owned();
     options.version = TEST_VERSION.to_owned();
@@ -75,6 +83,7 @@ pub fn recorded_telemetry() -> Recorded {
     options.undeclared = UndeclaredPolicy::Panic;
     options.config = DiagnosticConfig {
         level: Level::Debug,
+        burst,
         ..DiagnosticConfig::default()
     };
     let (sink, lines) = RecordSink::lines();

@@ -4,11 +4,11 @@ use std::time::Duration;
 
 use tetral_runtime_kernel::Spawner;
 
-use crate::context::ContextEntry;
+use crate::context::{ContextEntry, ContextPart};
 use crate::failures::TurnWriteError;
 use crate::ids::{
-    ContextSequence, EventId, Milliseconds, ModelRequestId, RetryAttempt, RunId, RuntimeInputId,
-    TokenCount, WriteId,
+    ContextSequence, EventId, Milliseconds, ModelRequestId, ModelToolCallId, RetryAttempt, RunId,
+    RuntimeInputId, TokenCount, WriteId,
 };
 use crate::ports::context_port::{InterruptIdentity, InterruptReceipt};
 use crate::scope::ThreadScope;
@@ -60,6 +60,45 @@ pub enum CompletedBlock {
         reasoning: Vec<ReasoningBlock>,
         text: Arc<str>,
     },
+    ToolUse(ToolDeclaration),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+    Allow,
+    Ask,
+    Deny,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    MachineTool,
+    MachineControl,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolDeclaration {
+    pub call: ModelToolCallId,
+    pub tool: Arc<str>,
+    pub input: Arc<str>,
+    pub provider_input: Option<Arc<str>>,
+    pub permission: Permission,
+    pub evaluation: Option<Arc<str>>,
+    pub deny_message: Option<Arc<str>>,
+    pub route: Route,
+    pub reasoning: Vec<ReasoningBlock>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OwnResult {
+    OfItsDenial,
+    Error(Arc<str>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolResultWrite {
+    pub call: EventId,
+    pub result: OwnResult,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,10 +135,11 @@ pub enum RequestErrorKind {
     RuntimeLost,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TurnStop {
     EndTurn,
     RetriesExhausted,
+    RequiresAction { event_ids: Vec<EventId> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,6 +254,13 @@ pub trait TurnPort: Clone + Send + Sync + 'static {
         run: &RunId,
         stop: TurnStop,
     ) -> impl Future<Output = WriteResult<IdleWritten>> + Send;
+
+    fn write_tool_result(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        write: ToolResultWrite,
+    ) -> impl Future<Output = WriteResult<ContextPart>> + Send;
 
     fn terminate(
         &self,

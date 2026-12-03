@@ -9,6 +9,7 @@ use tetral_runtime_core::ids::{
     HandoffId, RegistrationReceipt, ReleaseOperationId, RuntimeProcessId,
 };
 use tetral_runtime_core::session::{Handoff, Registration, RegistrySettings};
+use tetral_runtime_core::tools::catalog::{Tool, Toolbox};
 use tetral_runtime_kernel::{Either, Instant, Task, either, now};
 use tetral_runtime_ports::gateway_client::GatewayClientError;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
@@ -31,6 +32,37 @@ const PLATFORM_TEXT: &str = "You are Tetral Agent. You work through your tools o
 
 const COMPUTERS_TEXT: &str =
     "Computers of this session:\n- comp_laptop: cloud computer, working directory /workspace";
+
+const TOOL_NAMES: [&str; 4] = ["exec_command", "write_stdin", "edit", "view_image"];
+
+fn stored_tools() -> Value {
+    Toolbox::embedded()
+        .specs(&Tool::ALL)
+        .iter()
+        .map(|tool| {
+            json!({
+                "name": &*tool.name,
+                "description": &*tool.description,
+                "inputSchema": parsed(&tool.input_schema),
+            })
+        })
+        .collect()
+}
+
+fn sent_tools() -> Vec<gateway::RuntimeToolDefinition> {
+    Toolbox::embedded()
+        .specs(&Tool::ALL)
+        .iter()
+        .map(|tool| gateway::RuntimeToolDefinition {
+            name: tool.name.to_string(),
+            description: tool.description.to_string(),
+            function: Some(gateway::RuntimeFunctionToolDefinition {
+                input_schema_json: tool.input_schema.to_string(),
+                output_schema_json: None,
+            }),
+        })
+        .collect()
+}
 
 fn parsed(text: &str) -> Value {
     serde_json::from_str(text).expect("the Runtime sends JSON")
@@ -449,7 +481,7 @@ fn model_request_under(
         }),
         system,
         context,
-        tools: vec![],
+        tools: sent_tools(),
         limits: Some(gateway::ProviderRequestLimits {
             max_output_tokens: 0,
             timeout_ms: 1_800_000,
@@ -521,8 +553,8 @@ fn the_prompt() -> Value {
             {"kind": "agent", "cache": "session", "text": "Operate."},
             {"kind": "computers", "cache": "session", "text": COMPUTERS_TEXT},
         ],
-        "tools": [],
-        "announced": {"generation": 1, "drives": [], "computers": ["comp_laptop"]},
+        "tools": stored_tools(),
+        "announced": announced(1, json!([]), &["comp_laptop"]),
         "replaces": null,
     }})
 }
@@ -1285,7 +1317,12 @@ fn with_both_drives(stored: StoredThread) -> StoredThread {
 }
 
 fn announced(generation: i64, drives: Value, computers: &[&str]) -> Value {
-    json!({"generation": generation, "drives": drives, "computers": computers})
+    json!({
+        "generation": generation,
+        "drives": drives,
+        "computers": computers,
+        "tools": TOOL_NAMES,
+    })
 }
 
 fn notice(key: &str, text: &str, announced: Value, expects: i64) -> Value {
@@ -1427,7 +1464,7 @@ fn the_first_turn_stores_a_prompt_of_the_agent_the_drives_with_their_settings_an
                             {"kind": "drives", "cache": "session", "text": drives_text},
                             {"kind": "computers", "cache": "session", "text": CLOUD_AND_MAC_TEXT},
                         ],
-                        "tools": [],
+                        "tools": stored_tools(),
                         "announced": announced(1, drives, &["comp_laptop", "comp_mac"]),
                         "replaces": null,
                     }}),
@@ -1515,7 +1552,7 @@ fn drive_settings_that_cannot_be_read_fail_the_model_request_retryably_and_no_mo
                         {"kind": "drives", "cache": "session", "text": drives_text},
                         {"kind": "computers", "cache": "session", "text": COMPUTERS_TEXT},
                     ],
-                    "tools": [],
+                    "tools": stored_tools(),
                     "announced": announced(1, json!([scratch()]), &["comp_laptop"]),
                     "replaces": null,
                 }}),
@@ -1790,7 +1827,7 @@ fn stored_prompt(version: i64, announced: Value) -> agent_controller::LoadedThre
     agent_controller::LoadedThreadPrompt {
         prompt_version: version,
         system_segments_json: the_prompt()["prompt"]["segments"].to_string(),
-        tool_definitions_json: "[]".to_owned(),
+        tool_definitions_json: stored_tools().to_string(),
         announced_state_json: announced.to_string(),
     }
 }
@@ -1930,6 +1967,7 @@ fn a_notice_that_meets_a_newer_stored_prompt_drops_the_thread_which_is_loaded_ag
                 agent_controller::LoadedEntry {
                     sequence,
                     kind: kind.to_owned(),
+                    source: (kind == "user").then(|| "user".to_owned()),
                     notice_key: key.map(str::to_owned),
                     content_bytes: part.len() as i64,
                     parts_json: vec![part],
@@ -2136,6 +2174,7 @@ fn loaded_entry(sequence: i64, kind: &str, parts: &[Value]) -> agent_controller:
     agent_controller::LoadedEntry {
         sequence,
         kind: kind.to_owned(),
+        source: (kind == "user").then(|| "user".to_owned()),
         content_bytes: parts_json.iter().map(String::len).sum::<usize>() as i64,
         parts_json,
         ..Default::default()

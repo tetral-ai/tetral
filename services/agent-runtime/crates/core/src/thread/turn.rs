@@ -1,29 +1,32 @@
 use std::future::pending;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde_json::Value;
 use tetral_runtime_kernel::{QueueReceiver, Spawner, StopSignal, now, sleep, within};
 
 use crate::context::{ContextEntry, ContextPart, EntryKind};
 use crate::failures::{RuntimeFailure, TurnWriteError, WriteFailureClass};
 use crate::grpc_code::GrpcCode;
 use crate::ids::{
-    ContextSequence, DriveId, EventId, Milliseconds, ModelRequestId, PromptVersion,
+    ContextSequence, DriveId, Milliseconds, ModelRequestId, ModelToolCallId, PromptVersion,
     RescheduleBudget, RetryAttempt, RunId, WriteId,
 };
 use crate::ports::context_port::{
-    DriveSettingsRead, InputCommit, InterruptCommit, InterruptReceipt, NoticeAppend, NoticeCommit,
-    PromptStore, PromptWrite,
+    DriveSettingsRead, InterruptCommit, InterruptReceipt, NoticeAppend, NoticeCommit, PromptStore,
+    PromptWrite,
 };
 use crate::ports::model_port::{
     FailureClass, FailureOrigin, ModelEvent, ModelFailure, ModelLimits, ModelRequest, ModelStream,
 };
+use crate::ports::reviewer_port::Review;
 use crate::ports::turn_port::{
-    BlockWrite, CompletedBlock, ErrorType, ReasoningBlock, RequestEnd, RequestEnded,
-    RequestOutcome, RequestStart, RunStart, Termination, TerminationCause, TurnError, TurnStop,
-    Usage, WriteAnswer, WriteResult,
+    BlockWrite, CompletedBlock, ErrorType, Permission, ReasoningBlock, RequestEnd, RequestEnded,
+    RequestOutcome, RequestStart, Route, RunStart, Termination, TerminationCause, ToolDeclaration,
+    TurnError, TurnStop, Usage, WriteAnswer, WriteResult,
 };
-use crate::ports::{ContextPort, ModelPort, TurnPort};
+use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, TurnPort};
 use crate::prompt::{Announced, DriveSettings, StoredPrompt};
 use crate::scope::ThreadScope;
 use crate::thread::notices::{Owed, Telling, owed};
@@ -33,19 +36,26 @@ use crate::thread::snapshot::{
     ThreadRole, ThreadStatus,
 };
 use crate::thread::task::{
-    Cut, DeliveredInterrupt, Pause, Resident, ThreadCommand, ThreadExit, through, until_cut,
-    until_cut_or_yielded,
+    Cut, DeliveredInterrupt, Pause, Resident, ThreadCommand, ThreadExit, Yielding, through,
+    until_cut, until_cut_or_yielded,
 };
+use crate::thread::tool_calls::{Woke, Work, attend, commit, give_result, tend};
+use crate::tools::calls::{OpenCall, Standing};
+use crate::tools::catalog::Tool;
+use crate::tools::gate::ToolPressure;
+use crate::tools::permission::{GateInput, Judgement, judge};
 
 const INTERNAL_ERROR: &str = "internal error";
 const FIRST_RETRY_DELAY_MS: u64 = 1_000;
 const RETRY_DELAY_DOUBLINGS: u32 = 6;
 const LONGEST_RETRY_DELAY_MS: u64 = 120_000;
 
-pub(super) struct Desk<B, M> {
+pub(super) struct Desk<B, M, R> {
     pub(super) scope: ThreadScope,
     pub(super) calls: B,
     pub(super) model: M,
+    pub(super) reviewer: R,
+    pub(super) pressure: ToolPressure,
     pub(super) owner: Spawner,
     pub(super) signal: StopSignal,
     pub(super) provider_retries: RescheduleBudget,
@@ -58,20 +68,23 @@ pub(super) enum RunEnd {
     Leaves(ThreadExit),
 }
 
-enum Halt {
+pub(super) enum Halt {
     Leaves(ThreadExit),
     Barrier,
     Terminates(TerminationCause),
     Yields,
 }
 
-type Commands = QueueReceiver<ThreadCommand>;
+pub(super) type Commands = QueueReceiver<ThreadCommand>;
 
-#[derive(Default)]
-struct Draft {
-    sequence: Option<ContextSequence>,
-    persisted: Vec<ContextPart>,
-    tail: Vec<ReasoningBlock>,
+enum Turn {
+    Closed,
+    Interrupted,
+}
+
+enum Declared {
+    Stored,
+    Cut,
 }
 
 enum StreamEnd {
@@ -83,7 +96,7 @@ enum StreamEnd {
 enum Reply {
     Completed,
     RetryIn(Duration),
-    Failed(TurnStop),
+    Failed,
     Interrupted,
 }
 
@@ -93,19 +106,20 @@ enum Readiness {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Refusal {
+pub(super) enum Refusal {
     OfAnInputCommit,
     OfATurnWrite,
 }
 
-pub(super) async fn run_turn<B, M>(
-    desk: &Desk<B, M>,
+pub(super) async fn run_turn<B, M, R>(
+    desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
 ) -> RunEnd
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
     let mut halt = match take_turn(desk, thread, commands).await {
         Ok(()) => return RunEnd::Settled,
@@ -126,14 +140,15 @@ where
     }
 }
 
-async fn take_turn<B, M>(
-    desk: &Desk<B, M>,
+async fn take_turn<B, M, R>(
+    desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
     if thread.interrupt.is_some() {
         return stopped_by_its_interrupt(desk, thread, commands).await;
@@ -148,56 +163,99 @@ where
     {
         return close(desk, thread, commands, &run, TurnStop::EndTurn).await;
     }
-    if let Some(stop) = thread.stored.facts.owed_error {
-        return close(desk, thread, commands, &run, turn_stop(stop)).await;
+    let mut work = Work::of(desk);
+    let advanced = advance(desk, thread, commands, &run, &mut work).await;
+    drop(work);
+    match advanced? {
+        Turn::Closed => Ok(()),
+        Turn::Interrupted => stopped_by_its_interrupt(desk, thread, commands).await,
     }
-    if replied_in(thread, &run) {
-        return close(desk, thread, commands, &run, TurnStop::EndTurn).await;
-    }
+}
+
+async fn advance<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    run: &RunId,
+    work: &mut Work,
+) -> Result<Turn, Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
     loop {
         if thread.interrupt.is_some() {
-            return stopped_by_its_interrupt(desk, thread, commands).await;
+            return Ok(Turn::Interrupted);
         }
-        let reply = match thread.stored.requests.open.clone() {
-            Some(left_open) => {
-                let lost = ModelFailure::of_a_lost_runtime();
-                fail_request(
-                    desk,
-                    thread,
-                    commands,
-                    &left_open.id,
-                    Draft::default(),
-                    lost,
-                )
-                .await?
+        if let Some(left_open) = thread.stored.requests.open.clone() {
+            let lost = ModelFailure::of_a_lost_runtime();
+            match fail_request(desk, thread, commands, &left_open.id, lost).await? {
+                Reply::Interrupted => return Ok(Turn::Interrupted),
+                Reply::RetryIn(wait) => thread.stored.facts.retry_in = Some(wait),
+                Reply::Completed | Reply::Failed => {}
             }
-            None if thread.yields() => return Err(Halt::Yields),
-            None => match thread.stored.facts.retry_in.take() {
-                Some(wait) => {
-                    let waited =
-                        until_cut_or_yielded(thread, commands, &desk.signal, sleep(wait)).await;
-                    match waited {
-                        Ok(()) => continue,
-                        Err(Pause::Cut(Cut::Interrupted)) => Reply::Interrupted,
-                        Err(Pause::Cut(Cut::Stopped)) => {
-                            return Err(Halt::Leaves(ThreadExit::Stopped));
-                        }
-                        Err(Pause::Yielded) => return Err(Halt::Yields),
+        }
+        tend(desk, thread, commands, work).await?;
+        while work.has_a_call_in_flight() {
+            let resting = pin!(pending::<()>());
+            let woken =
+                attend(desk, thread, commands, work, resting, Yielding::EndsTheWait).await?;
+            match woken {
+                Woke::Output(()) | Woke::Tended => {}
+                Woke::Cut(Cut::Interrupted) => return Ok(Turn::Interrupted),
+                Woke::Cut(Cut::Stopped) => return Err(Halt::Leaves(ThreadExit::Stopped)),
+                Woke::Yielded => return Err(Halt::Yields),
+            }
+        }
+        if thread.interrupt.is_some() {
+            return Ok(Turn::Interrupted);
+        }
+        let awaiting = thread.stored.calls.awaiting_answer();
+        if !awaiting.is_empty() {
+            commit_inputs(desk, thread, commands, run).await?;
+            let stop = TurnStop::RequiresAction {
+                event_ids: awaiting,
+            };
+            close(desk, thread, commands, run, stop).await?;
+            return Ok(Turn::Closed);
+        }
+        if let Some(stop) = thread.stored.facts.owed_error {
+            close(desk, thread, commands, run, turn_stop(stop)).await?;
+            return Ok(Turn::Closed);
+        }
+        if ended_by_its_reply(thread, run) {
+            close(desk, thread, commands, run, TurnStop::EndTurn).await?;
+            return Ok(Turn::Closed);
+        }
+        if thread.yields() {
+            return Err(Halt::Yields);
+        }
+        let reply = match thread.stored.facts.retry_in.take() {
+            Some(wait) => {
+                let waited =
+                    until_cut_or_yielded(thread, commands, &desk.signal, sleep(wait)).await;
+                match waited {
+                    Ok(()) => continue,
+                    Err(Pause::Cut(Cut::Interrupted)) => Reply::Interrupted,
+                    Err(Pause::Cut(Cut::Stopped)) => {
+                        return Err(Halt::Leaves(ThreadExit::Stopped));
+                    }
+                    Err(Pause::Yielded) => return Err(Halt::Yields),
+                    Err(Pause::Stirred) => {
+                        panic!("a wait for a retry ends for no input about a call")
                     }
                 }
-                None => {
-                    let readiness = prepare(desk, thread, commands, &run).await?;
-                    request(desk, thread, commands, &run, readiness).await?
-                }
-            },
+            }
+            None => {
+                let readiness = prepare(desk, thread, commands, run).await?;
+                request(desk, thread, commands, run, work, readiness).await?
+            }
         };
         match reply {
-            Reply::Completed => {
-                return close(desk, thread, commands, &run, TurnStop::EndTurn).await;
-            }
-            Reply::Failed(stop) => return close(desk, thread, commands, &run, stop).await,
+            Reply::Completed | Reply::Failed => {}
             Reply::RetryIn(wait) => thread.stored.facts.retry_in = Some(wait),
-            Reply::Interrupted => return stopped_by_its_interrupt(desk, thread, commands).await,
+            Reply::Interrupted => return Ok(Turn::Interrupted),
         }
     }
 }
@@ -209,19 +267,21 @@ fn turn_stop(stop: IdleStop) -> TurnStop {
     }
 }
 
-fn replied_in(thread: &Resident, run: &RunId) -> bool {
+fn ended_by_its_reply(thread: &Resident, run: &RunId) -> bool {
+    let Some(ended) = thread.stored.requests.latest_ended.as_ref() else {
+        return false;
+    };
     thread.stored.requests.open.is_none()
-        && thread
+        && ended.outcome == RequestOutcomeKind::Completed
+        && ended.run.as_ref() == Some(run)
+        && !thread
             .stored
-            .requests
-            .latest_ended
-            .as_ref()
-            .is_some_and(|ended| {
-                ended.outcome == RequestOutcomeKind::Completed && ended.run.as_ref() == Some(run)
-            })
+            .history
+            .reply_of(&ended.id)
+            .is_some_and(|reply| reply.calls_a_tool())
 }
 
-fn applied<T>(result: WriteResult<T>, refusal: Refusal) -> Result<T, Halt> {
+pub(super) fn applied<T>(result: WriteResult<T>, refusal: Refusal) -> Result<T, Halt> {
     match result {
         Ok(WriteAnswer::Committed(fact) | WriteAnswer::Duplicate(fact)) => Ok(fact),
         Ok(WriteAnswer::BarrierStale) => Err(Halt::Barrier),
@@ -242,7 +302,7 @@ fn refused_write(error: &TurnWriteError, refusal: Refusal) -> Halt {
     }
 }
 
-fn failed_call(failure: &RuntimeFailure, refusal: Refusal) -> Halt {
+pub(super) fn failed_call(failure: &RuntimeFailure, refusal: Refusal) -> Halt {
     match failure {
         RuntimeFailure::CustodyLost => Halt::Leaves(ThreadExit::CustodyLost),
         RuntimeFailure::AgentControllerCall(
@@ -261,14 +321,15 @@ fn failed_call(failure: &RuntimeFailure, refusal: Refusal) -> Halt {
     }
 }
 
-async fn open_run<B, M>(
-    desk: &Desk<B, M>,
+async fn open_run<B, M, R>(
+    desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
 ) -> Result<RunId, Halt>
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
     if let Some(open) = &thread.stored.facts.run {
         return Ok(open.id.clone());
@@ -299,48 +360,42 @@ where
     Ok(started.run)
 }
 
-async fn commit_inputs<B, M>(
-    desk: &Desk<B, M>,
+async fn commit_inputs<B, M, R>(
+    desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
     run: &RunId,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
-    while let Some(input) = thread.stored.inputs.claimed_by(run).into_iter().next() {
-        let committed = through(
-            thread,
-            commands,
-            &desk.signal,
-            desk.calls.commit_input(&desk.signal, &desk.scope, &input),
-        )
-        .await;
-        match committed {
-            Ok(InputCommit::Committed(entries)) => {
-                for entry in entries {
-                    thread.stored.history.place(entry);
-                }
-                thread.stored.inputs.confirm(&input);
-            }
-            Ok(InputCommit::BarrierStale) => return Err(Halt::Barrier),
-            Ok(InputCommit::Stale) => return Err(Halt::Leaves(ThreadExit::CustodyLost)),
-            Err(failure) => return Err(failed_call(&failure, Refusal::OfAnInputCommit)),
-        }
+    loop {
+        let claimed = thread
+            .stored
+            .inputs
+            .accepted()
+            .iter()
+            .find(|held| held.run.as_ref() == Some(run))
+            .cloned();
+        let Some(input) = claimed else {
+            return Ok(());
+        };
+        commit(desk, thread, commands, &input).await?;
     }
-    Ok(())
 }
 
-async fn prepare<B, M>(
-    desk: &Desk<B, M>,
+async fn prepare<B, M, R>(
+    desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
     run: &RunId,
 ) -> Result<Readiness, Halt>
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
     if thread.stored.facts.role == ThreadRole::Reviewer {
         commit_inputs(desk, thread, commands, run).await?;
@@ -373,6 +428,7 @@ where
                             generation: thread.config.generation,
                             drives: change.drives,
                             computers: announced.computers,
+                            tools: announced.tools,
                         },
                         input: None,
                     }
@@ -394,15 +450,16 @@ fn announced(thread: &Resident) -> Announced {
     }
 }
 
-async fn drive_settings<B, M>(
-    desk: &Desk<B, M>,
+async fn drive_settings<B, M, R>(
+    desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
     drives: Vec<DriveId>,
 ) -> Result<Result<Vec<DriveSettings>, ModelFailure>, Halt>
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
     if drives.is_empty() {
         return Ok(Ok(Vec::new()));
@@ -431,15 +488,16 @@ where
     }
 }
 
-async fn tell<B, M>(
-    desk: &Desk<B, M>,
+async fn tell<B, M, R>(
+    desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
     telling: Telling,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
     let Some(expected) = thread.stored.prompt.as_ref().map(|prompt| prompt.version) else {
         panic!("a thread tells a change only after its prompt is stored");
@@ -479,14 +537,15 @@ where
     }
 }
 
-async fn store_prompt<B, M>(
-    desk: &Desk<B, M>,
+async fn store_prompt<B, M, R>(
+    desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
 ) -> Result<Readiness, Halt>
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
     if thread.stored.prompt.is_some() {
         return Ok(Readiness::Ready);
@@ -502,8 +561,8 @@ where
         Ok(settings) => settings,
         Err(failure) => return Ok(Readiness::Unready(failure)),
     };
-    let frozen = build_prompt(&config, &machine_table, &settings);
-    let announced = current_state(&config, &machine_table);
+    let frozen = build_prompt(&config, &machine_table, &settings, &thread.toolbox);
+    let announced = current_state(&config, &machine_table, &thread.toolbox);
     let stored = through(
         thread,
         commands,
@@ -536,16 +595,18 @@ fn request_id(thread: &Resident, run: &RunId) -> ModelRequestId {
     ))
 }
 
-async fn request<B, M>(
-    desk: &Desk<B, M>,
+async fn request<B, M, R>(
+    desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
     run: &RunId,
+    work: &mut Work,
     readiness: Readiness,
 ) -> Result<Reply, Halt>
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
     let id = request_id(thread, run);
     let through_sequence = thread.stored.history.through();
@@ -569,7 +630,7 @@ where
     });
     thread.stored.facts.status = ThreadStatus::Running;
     if let Readiness::Unready(failure) = readiness {
-        return fail_request(desk, thread, commands, &id, Draft::default(), failure).await;
+        return fail_request(desk, thread, commands, &id, failure).await;
     }
     let Some(prompt) = thread
         .stored
@@ -588,11 +649,12 @@ where
         .collect();
     let model = thread.config.model.clone();
     let role = thread.stored.facts.role;
-    let mut draft = Draft::default();
+    let mut tail = Vec::new();
     let end = stream_reply(
         desk,
         thread,
         commands,
+        work,
         ModelRequest {
             scope: &desk.scope,
             request: &id,
@@ -608,34 +670,31 @@ where
                 )),
             },
         },
-        &mut draft,
+        &mut tail,
     )
     .await?;
     drop(history);
     match end {
         StreamEnd::Finished { reason, usage } => {
-            complete_request(desk, thread, commands, &id, draft, reason, usage).await
+            complete_request(desk, thread, commands, &id, tail, reason, usage).await
         }
-        StreamEnd::Failed(failure) => {
-            fail_request(desk, thread, commands, &id, draft, failure).await
-        }
-        StreamEnd::Cut => {
-            seal(thread, None, draft, Vec::new());
-            Ok(Reply::Interrupted)
-        }
+        StreamEnd::Failed(failure) => fail_request(desk, thread, commands, &id, failure).await,
+        StreamEnd::Cut => Ok(Reply::Interrupted),
     }
 }
 
-async fn stream_reply<B, M>(
-    desk: &Desk<B, M>,
+async fn stream_reply<B, M, R>(
+    desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
+    work: &mut Work,
     request: ModelRequest<'_>,
-    draft: &mut Draft,
+    tail: &mut Vec<ReasoningBlock>,
 ) -> Result<StreamEnd, Halt>
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
     let id = request.request.clone();
     let deadline = now() + desk.stream_limit;
@@ -648,33 +707,62 @@ where
         Err(Cut::Stopped) => return Err(Halt::Leaves(ThreadExit::Stopped)),
     };
     loop {
-        let next = within(deadline, stream.next());
-        let event = match until_cut(thread, commands, &desk.signal, next).await {
-            Ok(Ok(Some(Ok(event)))) => event,
-            Ok(Ok(Some(Err(failure)))) => return Ok(StreamEnd::Failed(failure)),
-            Ok(Ok(None) | Err(_)) => {
+        let event = {
+            let mut next = pin!(within(deadline, stream.next()));
+            loop {
+                let woken = attend(
+                    desk,
+                    thread,
+                    commands,
+                    work,
+                    next.as_mut(),
+                    Yielding::WaitsItOut,
+                )
+                .await?;
+                match woken {
+                    Woke::Output(event) => break event,
+                    Woke::Tended => {}
+                    Woke::Cut(Cut::Interrupted) => return Ok(StreamEnd::Cut),
+                    Woke::Cut(Cut::Stopped) => return Err(Halt::Leaves(ThreadExit::Stopped)),
+                    Woke::Yielded => panic!("a reply's stream ends for no yield"),
+                }
+            }
+        };
+        let event = match event {
+            Ok(Some(Ok(event))) => event,
+            Ok(Some(Err(failure))) => return Ok(StreamEnd::Failed(failure)),
+            Ok(None) | Err(_) => {
                 return Ok(StreamEnd::Failed(ModelFailure::of_a_stream_cut_short()));
             }
-            Err(Cut::Interrupted) => return Ok(StreamEnd::Cut),
-            Err(Cut::Stopped) => return Err(Halt::Leaves(ThreadExit::Stopped)),
         };
         let block = match event {
             ModelEvent::Finished { reason, usage } => {
                 return Ok(StreamEnd::Finished { reason, usage });
             }
             ModelEvent::Reasoning { block, .. } => {
-                draft.tail.push(block);
+                tail.push(block);
                 continue;
+            }
+            ModelEvent::ToolUse { call, tool, input } => {
+                let said = Said { call, tool, input };
+                match declare(desk, thread, commands, work, &id, tail, said).await? {
+                    Declared::Stored => continue,
+                    Declared::Cut => return Ok(StreamEnd::Cut),
+                }
             }
             ModelEvent::ThinkingStarted { event } => CompletedBlock::ThinkingStarted { event },
             ModelEvent::Text { event, text } => CompletedBlock::Text {
                 event,
-                reasoning: draft.tail.clone(),
+                reasoning: tail.clone(),
                 text,
             },
         };
+        let event = match &block {
+            CompletedBlock::ThinkingStarted { event } | CompletedBlock::Text { event, .. } => event,
+            CompletedBlock::ToolUse(_) => panic!("a tool use is declared by its own write"),
+        };
         let write = BlockWrite {
-            write: WriteId(format!("{}:block:{}", id.0, block_event(&block).0)),
+            write: WriteId(format!("{}:block:{}", id.0, event.0)),
             request: id.clone(),
             block: block.clone(),
         };
@@ -691,22 +779,132 @@ where
             Err(halt) => return Err(halt),
         };
         if let CompletedBlock::Text { text, .. } = block {
-            let Some(sequence) = written.sequence else {
-                panic!("a stored text block has the sequence of its reply's entry");
-            };
-            draft.sequence = Some(sequence);
-            draft
-                .persisted
-                .extend(draft.tail.drain(..).map(reasoning_part));
-            draft.persisted.push(ContextPart::Text(text));
+            let mut parts: Vec<ContextPart> = tail.drain(..).map(reasoning_part).collect();
+            parts.push(ContextPart::Text(text));
+            extend_reply(thread, &id, written.sequence, parts);
         }
     }
 }
 
-fn block_event(block: &CompletedBlock) -> &EventId {
-    match block {
-        CompletedBlock::ThinkingStarted { event } | CompletedBlock::Text { event, .. } => event,
+struct Said {
+    call: ModelToolCallId,
+    tool: Arc<str>,
+    input: Arc<str>,
+}
+
+async fn declare<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    work: &mut Work,
+    request: &ModelRequestId,
+    tail: &mut Vec<ReasoningBlock>,
+    said: Said,
+) -> Result<Declared, Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    let input = serde_json::from_str::<Value>(&said.input).unwrap_or(Value::Null);
+    let judged = |thread: &Resident, review: Option<&Review>| {
+        judge(&GateInput {
+            toolbox: &thread.toolbox,
+            policy: &thread.config.tool_policy,
+            machines: &thread.machine_table,
+            model: &thread.config.model,
+            processes: thread.stored.calls.processes(),
+            tool: &said.tool,
+            input: &input,
+            review,
+        })
+    };
+    let mut verdict = judged(thread, None);
+    if let Judgement::Review(asked) = verdict.judgement {
+        let mut reviewing = pin!(desk.reviewer.review(asked));
+        let review = loop {
+            let woken = attend(
+                desk,
+                thread,
+                commands,
+                work,
+                reviewing.as_mut(),
+                Yielding::WaitsItOut,
+            )
+            .await?;
+            match woken {
+                Woke::Output(review) => break review,
+                Woke::Tended => {}
+                Woke::Cut(Cut::Interrupted) => return Ok(Declared::Cut),
+                Woke::Cut(Cut::Stopped) => return Err(Halt::Leaves(ThreadExit::Stopped)),
+                Woke::Yielded => panic!("a review ends for no yield"),
+            }
+        };
+        verdict = judged(thread, Some(&review));
     }
+    let (permission, standing, deny_message) = match verdict.judgement {
+        Judgement::Run(_) => (Permission::Allow, Standing::Runnable, None),
+        Judgement::Ask(_) => (Permission::Ask, Standing::AwaitsAnswer, None),
+        Judgement::Deny(denial) => (Permission::Deny, Standing::Denied, Some(denial.message)),
+        Judgement::Review(_) => panic!("a call that was reviewed is judged with its review"),
+    };
+    let (public, provider_input) = if input.is_object() {
+        (Arc::clone(&said.input), None)
+    } else {
+        (Arc::from("{}"), Some(Arc::clone(&said.input)))
+    };
+    let declaration = ToolDeclaration {
+        call: said.call.clone(),
+        tool: Arc::clone(&said.tool),
+        input: public,
+        provider_input,
+        permission,
+        evaluation: verdict
+            .evaluation
+            .map(|evaluation| evaluation.json().into()),
+        deny_message,
+        route: if Tool::named(&said.tool) == Some(Tool::WriteStdin) {
+            Route::MachineControl
+        } else {
+            Route::MachineTool
+        },
+        reasoning: tail.clone(),
+    };
+    let write = BlockWrite {
+        write: WriteId(format!("{}:tool:{}", request.0, said.call.0)),
+        request: request.clone(),
+        block: CompletedBlock::ToolUse(declaration),
+    };
+    let written = through(
+        thread,
+        commands,
+        &desk.signal,
+        desk.calls.write_block(&desk.owner, &desk.scope, write),
+    )
+    .await;
+    let written = match applied(written, Refusal::OfATurnWrite) {
+        Ok(written) => written,
+        Err(Halt::Barrier) => return Ok(Declared::Cut),
+        Err(halt) => return Err(halt),
+    };
+    let mut parts: Vec<ContextPart> = tail.drain(..).map(reasoning_part).collect();
+    parts.push(ContextPart::ToolCall {
+        call: said.call.clone(),
+        tool: Arc::clone(&said.tool),
+        input: said.input,
+    });
+    extend_reply(thread, request, written.sequence, parts);
+    thread.held_since.insert(written.event.clone(), now());
+    thread.stored.calls.declare(OpenCall {
+        event: written.event,
+        request: request.clone(),
+        call: said.call,
+        tool: said.tool,
+        standing,
+        task: None,
+    });
+    tend(desk, thread, commands, work).await?;
+    Ok(Declared::Stored)
 }
 
 fn reasoning_part(block: ReasoningBlock) -> ContextPart {
@@ -716,31 +914,37 @@ fn reasoning_part(block: ReasoningBlock) -> ContextPart {
     }
 }
 
-fn seal(
+fn extend_reply(
     thread: &mut Resident,
-    sealed: Option<ContextSequence>,
-    draft: Draft,
-    trailing: Vec<ReasoningBlock>,
+    request: &ModelRequestId,
+    sequence: Option<ContextSequence>,
+    parts: Vec<ContextPart>,
 ) {
-    let Some(open) = thread.stored.requests.open.as_ref() else {
-        panic!("a reply is sealed while its request is the open one");
-    };
-    let mut parts = draft.persisted;
-    parts.extend(trailing.into_iter().map(reasoning_part));
     if parts.is_empty() {
         return;
     }
-    let Some(sequence) = sealed.or(draft.sequence) else {
-        panic!("a reply that holds a part has the sequence of its entry");
+    let entry = match thread.stored.history.reply_of(request) {
+        Some(held) => {
+            let mut entry = ContextEntry::clone(&held);
+            entry.parts.extend(parts);
+            entry
+        }
+        None => {
+            let Some(sequence) = sequence else {
+                panic!("a reply that holds a part has the sequence of its entry");
+            };
+            ContextEntry {
+                sequence,
+                kind: EntryKind::Assistant,
+                source: None,
+                input: None,
+                notice: None,
+                request: Some(request.clone()),
+                parts,
+            }
+        }
     };
-    thread.stored.history.place(Arc::new(ContextEntry {
-        sequence,
-        kind: EntryKind::Assistant,
-        input: None,
-        notice: None,
-        request: Some(open.id.clone()),
-        parts,
-    }));
+    thread.stored.history.place(Arc::new(entry));
 }
 
 fn settle(thread: &mut Resident, outcome: RequestOutcomeKind, ended: &RequestEnded) {
@@ -757,20 +961,20 @@ fn settle(thread: &mut Resident, outcome: RequestOutcomeKind, ended: &RequestEnd
     });
 }
 
-async fn complete_request<B, M>(
-    desk: &Desk<B, M>,
+async fn complete_request<B, M, R>(
+    desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
     id: &ModelRequestId,
-    mut draft: Draft,
+    trailing: Vec<ReasoningBlock>,
     reason: Arc<str>,
     usage: Usage,
 ) -> Result<Reply, Halt>
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
-    let trailing = std::mem::take(&mut draft.tail);
     let through_sequence = thread
         .stored
         .requests
@@ -800,13 +1004,11 @@ where
     .await;
     let ended = match applied(ended, Refusal::OfATurnWrite) {
         Ok(ended) => ended,
-        Err(Halt::Barrier) => {
-            seal(thread, None, draft, Vec::new());
-            return Ok(Reply::Interrupted);
-        }
+        Err(Halt::Barrier) => return Ok(Reply::Interrupted),
         Err(halt) => return Err(halt),
     };
-    seal(thread, ended.sealed, draft, trailing);
+    let trailing = trailing.into_iter().map(reasoning_part).collect();
+    extend_reply(thread, id, ended.sealed, trailing);
     settle(thread, RequestOutcomeKind::Completed, &ended);
     thread.stored.requests.estimate_base = Some(base);
     Ok(Reply::Completed)
@@ -839,17 +1041,17 @@ fn retry_delay(failure: &ModelFailure, earlier: RetryAttempt) -> Milliseconds {
     Milliseconds(delay.min(LONGEST_RETRY_DELAY_MS))
 }
 
-async fn fail_request<B, M>(
-    desk: &Desk<B, M>,
+async fn fail_request<B, M, R>(
+    desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
     id: &ModelRequestId,
-    draft: Draft,
     failure: ModelFailure,
 ) -> Result<Reply, Halt>
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
     let earlier = thread.stored.facts.provider_attempts;
     let budget_left = i64::from(earlier.0) < desk.provider_retries.0;
@@ -873,14 +1075,14 @@ where
                 error: failure.kind,
                 turn_error: turn_error(&failure, TurnStop::RetriesExhausted),
             },
-            Some(TurnStop::RetriesExhausted),
+            Some(IdleStop::RetriesExhausted),
         ),
         FailureClass::EndsTurn => (
             RequestOutcome::Failed {
                 error: failure.kind,
                 turn_error: turn_error(&failure, TurnStop::EndTurn),
             },
-            Some(TurnStop::EndTurn),
+            Some(IdleStop::EndTurn),
         ),
     };
     let end = RequestEnd {
@@ -897,21 +1099,14 @@ where
     .await;
     let ended = match applied(ended, Refusal::OfATurnWrite) {
         Ok(ended) => ended,
-        Err(Halt::Barrier) => {
-            seal(thread, None, draft, Vec::new());
-            return Ok(Reply::Interrupted);
-        }
+        Err(Halt::Barrier) => return Ok(Reply::Interrupted),
         Err(halt) => return Err(halt),
     };
-    seal(thread, None, draft, Vec::new());
     settle(thread, RequestOutcomeKind::Failed, &ended);
     match (reply, ended.retry_in) {
         (Some(stop), _) => {
-            thread.stored.facts.owed_error = Some(match stop {
-                TurnStop::EndTurn => IdleStop::EndTurn,
-                TurnStop::RetriesExhausted => IdleStop::RetriesExhausted,
-            });
-            Ok(Reply::Failed(stop))
+            thread.stored.facts.owed_error = Some(stop);
+            Ok(Reply::Failed)
         }
         (None, Some(wait)) => {
             thread.stored.facts.provider_attempts = RetryAttempt(earlier.0 + 1);
@@ -922,17 +1117,23 @@ where
     }
 }
 
-async fn close<B, M>(
-    desk: &Desk<B, M>,
+async fn close<B, M, R>(
+    desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
     run: &RunId,
     stop: TurnStop,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
+    let stopped = match &stop {
+        TurnStop::EndTurn => IdleStop::EndTurn,
+        TurnStop::RetriesExhausted => IdleStop::RetriesExhausted,
+        TurnStop::RequiresAction { .. } => IdleStop::RequiresAction,
+    };
     let idle = through(
         thread,
         commands,
@@ -946,14 +1147,13 @@ where
     }
     let facts = &mut thread.stored.facts;
     facts.run = None;
-    facts.owed_error = None;
-    facts.retry_in = None;
-    facts.provider_attempts = RetryAttempt(0);
+    if stopped != IdleStop::RequiresAction {
+        facts.owed_error = None;
+        facts.retry_in = None;
+        facts.provider_attempts = RetryAttempt(0);
+    }
     facts.status = ThreadStatus::Idle;
-    facts.stop = Some(match stop {
-        TurnStop::EndTurn => IdleStop::EndTurn,
-        TurnStop::RetriesExhausted => IdleStop::RetriesExhausted,
-    });
+    facts.stop = Some(stopped);
     Ok(())
 }
 
@@ -970,11 +1170,16 @@ async fn the_interrupt(
             }
         }
         Err(Pause::Yielded) => return Err(Halt::Yields),
+        Err(Pause::Stirred) => panic!("a wait for an interrupt ends for no input about a call"),
     }
     Err(Halt::Leaves(ThreadExit::Stopped))
 }
 
-fn receive(thread: &mut Resident, receipt: InterruptReceipt) {
+fn receive(
+    thread: &mut Resident,
+    pressure: &ToolPressure,
+    receipt: InterruptReceipt,
+) -> Result<(), Halt> {
     for cancelled in &receipt.cancelled {
         thread.stored.inputs.cancel(cancelled);
     }
@@ -984,16 +1189,25 @@ fn receive(thread: &mut Resident, receipt: InterruptReceipt) {
         }
         thread.stored.history.place(entry);
     }
+    for closed in receipt.closed {
+        give_result(thread, pressure, &closed.call, closed.part)?;
+    }
+    if thread.stored.calls.open().is_empty() {
+        Ok(())
+    } else {
+        Err(Halt::Leaves(ThreadExit::Reload))
+    }
 }
 
-async fn stopped_by_its_interrupt<B, M>(
-    desk: &Desk<B, M>,
+async fn stopped_by_its_interrupt<B, M, R>(
+    desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
     let delivered = the_interrupt(thread, commands, &desk.signal).await?;
     let interrupt = delivered.identity.clone();
@@ -1046,7 +1260,7 @@ where
     let Some(receipt) = receipt else {
         return Err(Halt::Leaves(ThreadExit::Reload));
     };
-    receive(thread, receipt);
+    receive(thread, &desk.pressure, receipt)?;
     thread.stored.inputs.settle(delivered.order);
     thread.stored.facts.retry_in = None;
     let Some(run) = thread.stored.facts.run.as_mut() else {
@@ -1057,15 +1271,16 @@ where
     close(desk, thread, commands, &run, TurnStop::EndTurn).await
 }
 
-async fn terminate<B, M>(
-    desk: &Desk<B, M>,
+async fn terminate<B, M, R>(
+    desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
     cause: TerminationCause,
 ) -> ThreadExit
 where
-    B: ContextPort + TurnPort,
+    B: ContextPort + TurnPort + MachineToolPort,
     M: ModelPort,
+    R: ReviewerPort,
 {
     let subject = match (&thread.stored.requests.open, &thread.stored.facts.run) {
         (Some(open), _) => open.id.0.clone(),

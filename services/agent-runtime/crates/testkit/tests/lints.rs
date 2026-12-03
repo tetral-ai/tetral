@@ -1027,6 +1027,8 @@ impl ProbeCopy {
             "internal/ts-observability/src/fields.json",
             "internal/sessionrpc/transport-bounds.json",
             "services/gateway/packages/protocol/src/content-limits.json",
+            "services/gateway/packages/protocol/src/model-media.json",
+            "services/agent-runtime/assets/tool-definitions.json",
         ] {
             let target = root.join(shared);
             fs::create_dir_all(target.parent().expect("a shared file has a directory"))

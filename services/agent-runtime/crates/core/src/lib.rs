@@ -13,3 +13,4 @@ pub mod scope;
 pub mod session;
 pub mod session_config;
 pub mod thread;
+pub mod tools;

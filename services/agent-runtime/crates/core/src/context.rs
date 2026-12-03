@@ -17,6 +17,14 @@ pub enum EntryKind {
     Compaction,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserSource {
+    User,
+    AgentMessage,
+    ToolConfirmation,
+    ApprovalReview,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ContextPart {
     Text(Arc<str>),
@@ -35,13 +43,19 @@ pub enum ContextPart {
     },
     ToolResult {
         call: ModelToolCallId,
-        output: Arc<[ToolResultItem]>,
-        kind: ToolResultKind,
+        output: ToolOutput,
+        is_error: bool,
     },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ToolResultItem {
+pub enum ToolOutput {
+    Text(Arc<str>),
+    Parts(Vec<ToolResultPart>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToolResultPart {
     Text(Arc<str>),
     Media {
         attachment: AttachmentId,
@@ -49,16 +63,11 @@ pub enum ToolResultItem {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToolResultKind {
-    Success,
-    Error,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContextEntry {
     pub sequence: ContextSequence,
     pub kind: EntryKind,
+    pub source: Option<UserSource>,
     pub input: Option<InputKey>,
     pub notice: Option<NoticeKey>,
     pub request: Option<ModelRequestId>,
@@ -80,6 +89,16 @@ pub trait Context: Debug + Send + 'static {
         self.view()
             .iter()
             .any(|entry| entry.notice.as_ref() == Some(key))
+    }
+
+    fn reply_of(&self, request: &ModelRequestId) -> Option<Arc<ContextEntry>> {
+        self.view()
+            .iter()
+            .rev()
+            .find(|entry| {
+                entry.kind == EntryKind::Assistant && entry.request.as_ref() == Some(request)
+            })
+            .cloned()
     }
 }
 
@@ -118,6 +137,32 @@ impl Context for MemoryContext {
 }
 
 impl ContextEntry {
+    pub fn has_developer_authority(&self) -> bool {
+        self.kind == EntryKind::User && self.source == Some(UserSource::User)
+    }
+
+    pub fn calls_a_tool(&self) -> bool {
+        self.parts
+            .iter()
+            .any(|part| matches!(part, ContextPart::ToolCall { .. }))
+    }
+
+    pub fn awaits_the_result_of(&self, call: &ModelToolCallId) -> bool {
+        self.input_of(call).is_some()
+            && !self.parts.iter().any(
+                |part| matches!(part, ContextPart::ToolResult { call: held, .. } if held == call),
+            )
+    }
+
+    pub fn input_of(&self, call: &ModelToolCallId) -> Option<&Arc<str>> {
+        self.parts.iter().find_map(|part| match part {
+            ContextPart::ToolCall {
+                call: held, input, ..
+            } if held == call => Some(input),
+            _ => None,
+        })
+    }
+
     pub fn committed_inputs(&self) -> Vec<RuntimeInputId> {
         let mut committed = Vec::new();
         if let Some(InputKey(key)) = &self.input {

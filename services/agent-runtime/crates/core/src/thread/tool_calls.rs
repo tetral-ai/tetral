@@ -1,0 +1,598 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use serde_json::Value;
+use tetral_observability::{Cause, FieldValue, observe, write_failure};
+use tetral_runtime_kernel::{
+    DEFAULT_QUEUE_BOUND, Either, QueueReceiver, QueueSender, Scope, Spawner, bounded_queue, either,
+};
+
+use crate::context::{ContextEntry, ContextPart};
+use crate::failures::RuntimeFailure;
+use crate::grpc_code::GrpcCode;
+use crate::ids::{ComputerId, EventId, ModelRequestId, TaskId};
+use crate::ports::context_port::{InputCommit, NotificationCommit};
+use crate::ports::machine_tool_port::{
+    Admission, Awaited, Control, Execution, OversizedPart, Settlement,
+};
+use crate::ports::turn_port::{OwnResult, ToolResultWrite};
+use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, TurnPort};
+use crate::scope::ThreadScope;
+use crate::thread::inputs::{AcceptedInput, InputContent};
+use crate::thread::task::{Cut, Pause, Resident, ThreadExit, Yielding, through, until_stirred};
+use crate::thread::turn::{Commands, Desk, Halt, Refusal, applied, failed_call};
+use crate::tools::calls::Standing;
+use crate::tools::catalog::{GateClass, Tool};
+use crate::tools::gate::{Gate, ToolPressure};
+use crate::tools::instruction::{WaitExpiry, execution, stdin};
+use crate::tools::permission::{
+    asks_escalation, process_of, target, unknown_computer, unknown_process,
+};
+use crate::tools::sandbox::{Escalation, SandboxPolicy};
+
+const COMPONENT: &str = "agent-runtime";
+const DISPATCH_FAULT: &str = "tool.dispatch_fault";
+const DISPATCH_FAULT_CODE: &str = "dispatch_fault";
+const GATE_WAIT: &str = "permit_wait";
+const NOT_EXECUTED: &str = "The tool call was not executed.";
+
+pub(super) struct Work {
+    reply: Gate,
+    resumption: Gate,
+    tasks: Scope,
+    reports: QueueReceiver<Report>,
+    reporter: QueueSender<Report>,
+}
+
+struct Report {
+    call: EventId,
+    end: CallEnd,
+}
+
+enum CallEnd {
+    Settled { process: Option<TaskId> },
+    NotExecuted(Arc<str>),
+    CustodyLost,
+    Unproven,
+}
+
+enum Launch {
+    Execute(Execution),
+    Control(Control),
+    Await(Option<TaskId>),
+}
+
+pub(super) enum Woke<T> {
+    Output(T),
+    Tended,
+    Cut(Cut),
+    Yielded,
+}
+
+impl Work {
+    pub(super) fn of<B, M, R>(desk: &Desk<B, M, R>) -> Work {
+        let (reporter, reports) = bounded_queue(DEFAULT_QUEUE_BOUND);
+        Work {
+            reply: Gate::of(desk.pressure.clone()),
+            resumption: Gate::of(desk.pressure.clone()),
+            tasks: desk.owner.child(),
+            reports,
+            reporter,
+        }
+    }
+
+    pub(super) fn has_a_call_in_flight(&self) -> bool {
+        !self.reply.is_empty() || !self.resumption.is_empty()
+    }
+
+    fn enqueue<B, M, R>(&mut self, desk: &Desk<B, M, R>, thread: &Resident) {
+        let open = thread.stored.requests.open.as_ref().map(|open| &open.id);
+        let begun = |standing| {
+            thread
+                .stored
+                .calls
+                .open()
+                .iter()
+                .filter(move |call| call.standing == standing)
+        };
+        for call in begun(Standing::Admitted).chain(begun(Standing::Runnable)) {
+            if self.reply.holds(&call.event) || self.resumption.holds(&call.event) {
+                continue;
+            }
+            let class = Tool::named(&call.tool).map_or(GateClass::Shared, Tool::class);
+            let wait = observe(GATE_WAIT, &call_fields(&desk.scope, &call.request));
+            let gate = if open == Some(&call.request) {
+                &mut self.reply
+            } else {
+                &mut self.resumption
+            };
+            gate.join(call.event.clone(), class, wait);
+        }
+    }
+
+    fn start_next(&mut self) -> Option<EventId> {
+        self.reply
+            .start_next()
+            .or_else(|| self.resumption.start_next())
+    }
+
+    fn release(&mut self, call: &EventId) {
+        self.reply.release(call);
+        self.resumption.release(call);
+    }
+
+    fn spawn<B, M, R>(&self, desk: &Desk<B, M, R>, call: EventId, launch: Launch)
+    where
+        B: MachineToolPort,
+    {
+        let calls = desk.calls.clone();
+        let owner = desk.owner.clone();
+        let scope = desk.scope.clone();
+        let reporter = self.reporter.clone();
+        let signal = self.tasks.signal();
+        drop(self.tasks.spawn(async move {
+            let end = run_call(&calls, &owner, &scope, &call, launch).await;
+            drop(reporter.send(Report { call, end }, &signal, None).await);
+        }));
+    }
+}
+
+fn thread_fields(scope: &ThreadScope) -> Vec<(&'static str, FieldValue)> {
+    vec![
+        ("component", FieldValue::Text(COMPONENT.to_owned())),
+        ("session.id", FieldValue::Text(scope.session.0.clone())),
+        ("thread.id", FieldValue::Text(scope.thread.0.clone())),
+        ("workspace.id", FieldValue::Text(scope.workspace.0.clone())),
+    ]
+}
+
+fn call_fields(scope: &ThreadScope, request: &ModelRequestId) -> Vec<(&'static str, FieldValue)> {
+    let mut fields = thread_fields(scope);
+    fields.push(("model_request.id", FieldValue::Text(request.0.clone())));
+    fields
+}
+
+#[derive(Debug, thiserror::Error)]
+enum Undispatchable {
+    #[error("the metadata sent with a tool call is larger than its limit")]
+    MetadataTooLarge,
+    #[error("a stored tool call names no tool of the catalogue or holds no input object")]
+    StoredCallUnreadable,
+}
+
+fn record_fault(scope: &ThreadScope, failure: &dyn std::error::Error) {
+    let mut fields = thread_fields(scope);
+    fields.push((
+        "message",
+        FieldValue::Text("a tool call was not dispatched".to_owned()),
+    ));
+    write_failure(
+        DISPATCH_FAULT,
+        DISPATCH_FAULT_CODE,
+        Cause::of(failure),
+        &fields,
+    );
+}
+
+fn record_unless_retried_out(scope: &ThreadScope, failure: &RuntimeFailure) {
+    let retried_out = matches!(
+        failure,
+        RuntimeFailure::AgentControllerCall(GrpcCode::Unavailable | GrpcCode::DeadlineExceeded)
+    );
+    if !retried_out {
+        record_fault(scope, failure);
+    }
+}
+
+fn oversized(part: OversizedPart) -> Option<&'static str> {
+    match part {
+        OversizedPart::Input => Some("the input"),
+        OversizedPart::Chars => Some("chars"),
+        OversizedPart::Stdin => Some("the stdin message"),
+        OversizedPart::Metadata => None,
+    }
+}
+
+async fn run_call<B: MachineToolPort>(
+    calls: &B,
+    owner: &Spawner,
+    scope: &ThreadScope,
+    call: &EventId,
+    launch: Launch,
+) -> CallEnd {
+    let (admission, computer): (_, Option<ComputerId>) = match launch {
+        Launch::Await(process) => return awaited(calls, owner, scope, call, process).await,
+        Launch::Execute(execution) => {
+            let computer = execution.computer.clone();
+            (calls.admit(owner, scope, execution).await, Some(computer))
+        }
+        Launch::Control(control) => (calls.control(owner, scope, control).await, None),
+    };
+    let process = match admission {
+        Ok(Admission::Admitted(task) | Admission::Duplicate(task)) => {
+            computer.is_some().then_some(task)
+        }
+        Ok(Admission::Conflict) => {
+            record_fault(
+                scope,
+                &RuntimeFailure::AgentControllerCall(GrpcCode::AlreadyExists),
+            );
+            None
+        }
+        Ok(Admission::TooLarge { part, limit }) => {
+            return CallEnd::NotExecuted(match oversized(part) {
+                Some(part) => format!(
+                    "The tool call was not executed: {part} is larger than the limit of {} bytes.",
+                    limit.0
+                )
+                .into(),
+                None => {
+                    record_fault(scope, &Undispatchable::MetadataTooLarge);
+                    NOT_EXECUTED.into()
+                }
+            });
+        }
+        Ok(Admission::ComputerNotAttached) => {
+            return CallEnd::NotExecuted(match &computer {
+                Some(computer) => unknown_computer(computer).into(),
+                None => NOT_EXECUTED.into(),
+            });
+        }
+        Ok(Admission::Refused) => {
+            record_fault(
+                scope,
+                &RuntimeFailure::AgentControllerCall(GrpcCode::InvalidArgument),
+            );
+            return CallEnd::NotExecuted(NOT_EXECUTED.into());
+        }
+        Ok(Admission::Stale) | Err(RuntimeFailure::CustodyLost) => return CallEnd::CustodyLost,
+        Err(failure) => {
+            record_unless_retried_out(scope, &failure);
+            return CallEnd::Unproven;
+        }
+    };
+    awaited(calls, owner, scope, call, process).await
+}
+
+async fn awaited<B: MachineToolPort>(
+    calls: &B,
+    owner: &Spawner,
+    scope: &ThreadScope,
+    call: &EventId,
+    process: Option<TaskId>,
+) -> CallEnd {
+    match calls.await_call(owner, scope, call).await {
+        Ok(Awaited::Settled) => CallEnd::Settled { process },
+        Ok(Awaited::Stale) | Err(RuntimeFailure::CustodyLost) => CallEnd::CustodyLost,
+        Err(failure) => {
+            record_unless_retried_out(scope, &failure);
+            CallEnd::Unproven
+        }
+    }
+}
+
+fn launch_of(thread: &Resident, scope: &ThreadScope, event: &EventId) -> Result<Launch, Arc<str>> {
+    let Some(call) = thread.stored.calls.find(event) else {
+        panic!("a call that a gate starts is in its thread's table");
+    };
+    if call.standing == Standing::Admitted {
+        return Ok(Launch::Await(call.task.clone()));
+    }
+    let stored = thread
+        .stored
+        .history
+        .reply_of(&call.request)
+        .and_then(|reply| reply.input_of(&call.call).cloned())
+        .and_then(|input| serde_json::from_str::<Value>(&input).ok());
+    let (Some(tool), Some(Value::Object(input))) = (Tool::named(&call.tool), stored) else {
+        record_fault(scope, &Undispatchable::StoredCallUnreadable);
+        return Err(NOT_EXECUTED.into());
+    };
+    if tool == Tool::WriteStdin {
+        let Some(task) = process_of(&input, thread.stored.calls.processes()) else {
+            return Err(unknown_process(&input).into());
+        };
+        let sent = stdin(&input);
+        return Ok(Launch::Control(Control {
+            call: event.clone(),
+            task: task.clone(),
+            chars: sent.chars.into(),
+            wait: sent.wait,
+        }));
+    }
+    let machine = target(&input, &thread.machine_table).map_err(Arc::<str>::from)?;
+    let escalation = if asks_escalation(&input) {
+        Escalation::Approved
+    } else {
+        Escalation::Within
+    };
+    let sandbox = SandboxPolicy::of(machine, escalation);
+    Ok(Launch::Execute(execution(
+        event.clone(),
+        tool,
+        &input,
+        machine,
+        &sandbox,
+        WaitExpiry::Detach,
+    )))
+}
+
+fn place_result(thread: &mut Resident, part: ContextPart) -> Result<(), Halt> {
+    let ContextPart::ToolResult { call, .. } = &part else {
+        panic!("the result of a tool call is a tool result part");
+    };
+    let Some(reply) = thread
+        .stored
+        .history
+        .view()
+        .iter()
+        .rev()
+        .find(|entry| entry.input_of(call).is_some())
+        .cloned()
+    else {
+        return Err(Halt::Leaves(ThreadExit::Reload));
+    };
+    if !reply.awaits_the_result_of(call) {
+        return Ok(());
+    }
+    let mut entry = ContextEntry::clone(&reply);
+    entry.parts.push(part);
+    thread.stored.history.place(Arc::new(entry));
+    Ok(())
+}
+
+pub(super) fn give_result(
+    thread: &mut Resident,
+    pressure: &ToolPressure,
+    call: &EventId,
+    part: ContextPart,
+) -> Result<(), Halt> {
+    let is_error = matches!(part, ContextPart::ToolResult { is_error: true, .. });
+    place_result(thread, part)?;
+    let since = thread.held_since.remove(call);
+    let tool = thread
+        .stored
+        .calls
+        .close(call)
+        .and_then(|closed| Tool::named(&closed.tool));
+    if let (Some(tool), Some(since)) = (tool, since) {
+        pressure.count_result(tool, is_error, since);
+    }
+    Ok(())
+}
+
+fn closed<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    work: &mut Work,
+    call: &EventId,
+    part: ContextPart,
+) -> Result<(), Halt> {
+    give_result(thread, &desk.pressure, call, part)?;
+    work.release(call);
+    Ok(())
+}
+
+async fn write_own<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    work: &mut Work,
+    call: &EventId,
+    result: OwnResult,
+) -> Result<(), Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    let write = ToolResultWrite {
+        call: call.clone(),
+        result,
+    };
+    let written = through(
+        thread,
+        commands,
+        &desk.signal,
+        desk.calls
+            .write_tool_result(&desk.owner, &desk.scope, write),
+    )
+    .await;
+    let part = applied(written, Refusal::OfATurnWrite)?;
+    closed(desk, thread, work, call, part)
+}
+
+async fn finish<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    work: &mut Work,
+    report: Report,
+) -> Result<(), Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    match report.end {
+        CallEnd::Settled { process } => {
+            let settled = through(
+                thread,
+                commands,
+                &desk.signal,
+                desk.calls.settle(&desk.owner, &desk.scope, &report.call),
+            )
+            .await;
+            match settled {
+                Ok(Settlement::Settled(result)) => {
+                    if let (Some(session), Some(task)) = (result.session, process) {
+                        thread.stored.calls.announce(session, task);
+                    }
+                    closed(desk, thread, work, &report.call, result.part)
+                }
+                Ok(Settlement::Stale) | Err(RuntimeFailure::CustodyLost) => {
+                    Err(Halt::Leaves(ThreadExit::CustodyLost))
+                }
+                Err(failure) => {
+                    record_unless_retried_out(&desk.scope, &failure);
+                    Err(Halt::Leaves(ThreadExit::Reload))
+                }
+            }
+        }
+        CallEnd::NotExecuted(text) => {
+            write_own(
+                desk,
+                thread,
+                commands,
+                work,
+                &report.call,
+                OwnResult::Error(text),
+            )
+            .await
+        }
+        CallEnd::CustodyLost => Err(Halt::Leaves(ThreadExit::CustodyLost)),
+        CallEnd::Unproven => Err(Halt::Leaves(ThreadExit::Reload)),
+    }
+}
+
+pub(super) async fn commit<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    input: &AcceptedInput,
+) -> Result<(), Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    if input.content == InputContent::TaskNotification {
+        let committed = through(
+            thread,
+            commands,
+            &desk.signal,
+            desk.calls
+                .commit_task_notification(&desk.signal, &desk.scope, &input.id),
+        )
+        .await;
+        return match committed {
+            Ok(NotificationCommit::Committed { entry, task }) => {
+                thread.stored.history.place(entry);
+                thread.stored.inputs.confirm(&input.id);
+                thread.stored.calls.end_of(&task);
+                Ok(())
+            }
+            Ok(NotificationCommit::Dropped) => {
+                thread.stored.inputs.cancel(&input.id);
+                Ok(())
+            }
+            Ok(NotificationCommit::BarrierStale) => Err(Halt::Barrier),
+            Ok(NotificationCommit::Stale) => Err(Halt::Leaves(ThreadExit::CustodyLost)),
+            Err(failure) => Err(failed_call(&failure, Refusal::OfAnInputCommit)),
+        };
+    }
+    let committed = through(
+        thread,
+        commands,
+        &desk.signal,
+        desk.calls
+            .commit_input(&desk.signal, &desk.scope, &input.id),
+    )
+    .await;
+    match committed {
+        Ok(InputCommit::Committed(entries)) => {
+            for entry in entries {
+                thread.stored.history.place(entry);
+            }
+            thread.stored.inputs.confirm(&input.id);
+            if let InputContent::Confirmation { call, decision } = &input.content {
+                thread.stored.calls.answer(call, *decision);
+            }
+            Ok(())
+        }
+        Ok(InputCommit::BarrierStale) => Err(Halt::Barrier),
+        Ok(InputCommit::Stale) => Err(Halt::Leaves(ThreadExit::CustodyLost)),
+        Err(failure) => Err(failed_call(&failure, Refusal::OfAnInputCommit)),
+    }
+}
+
+pub(super) async fn tend<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    work: &mut Work,
+) -> Result<(), Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    while thread.interrupt.is_none() {
+        if let Some(input) = thread.stored.inputs.first_about_a_call().cloned() {
+            commit(desk, thread, commands, &input).await?;
+            continue;
+        }
+        let denied = thread
+            .stored
+            .calls
+            .open()
+            .iter()
+            .find(|call| call.standing == Standing::Denied)
+            .map(|call| call.event.clone());
+        if let Some(denied) = denied {
+            write_own(
+                desk,
+                thread,
+                commands,
+                work,
+                &denied,
+                OwnResult::OfItsDenial,
+            )
+            .await?;
+            continue;
+        }
+        work.enqueue(desk, thread);
+        let Some(started) = work.start_next() else {
+            break;
+        };
+        match launch_of(thread, &desk.scope, &started) {
+            Ok(launch) => work.spawn(desk, started, launch),
+            Err(text) => {
+                let result = OwnResult::Error(text);
+                write_own(desk, thread, commands, work, &started, result).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) async fn attend<B, M, R, W>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    work: &mut Work,
+    wait: Pin<&mut W>,
+    yielding: Yielding,
+) -> Result<Woke<W::Output>, Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort,
+    M: ModelPort,
+    R: ReviewerPort,
+    W: Future,
+{
+    let reported = either(work.reports.receive(&desk.signal), wait);
+    let woken = until_stirred(thread, commands, &desk.signal, reported, yielding).await;
+    match woken {
+        Ok(Either::Second(output)) => return Ok(Woke::Output(output)),
+        Ok(Either::First(Ok(Some(report)))) => {
+            finish(desk, thread, commands, work, report).await?;
+        }
+        Ok(Either::First(Ok(None) | Err(_))) => return Ok(Woke::Cut(Cut::Stopped)),
+        Err(Pause::Cut(cut)) => return Ok(Woke::Cut(cut)),
+        Err(Pause::Yielded) => return Ok(Woke::Yielded),
+        Err(Pause::Stirred) => {}
+    }
+    tend(desk, thread, commands, work).await?;
+    Ok(Woke::Tended)
+}

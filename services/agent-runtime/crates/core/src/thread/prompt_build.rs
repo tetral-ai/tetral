@@ -4,6 +4,7 @@ use crate::prompt::{
     Announced, CacheHint, DriveSettings, FrozenPrompt, SegmentKind, SystemSegment,
 };
 use crate::session_config::{Access, DriveAccess, SessionConfig};
+use crate::tools::catalog::{Tool, Toolbox};
 
 pub(super) const PLATFORM_TEXT: &str = "You are Tetral Agent. You work through your tools on the computers of this session, which are listed below.\n\nFiles you write on a computer outside a drive stay on that computer. A cloud computer's machine can be replaced; its local files and running commands are then gone. Files in a drive are shared by every computer of this session and are kept after it ends. Save work that must last, or that the user should receive, into a drive when this session has one.\n\nMessages from the platform tell you when a computer, a drive or your tools change.";
 
@@ -90,8 +91,13 @@ fn computer_part(drives: &[DriveAccess], machine_table: &[MachineRow]) -> String
     part
 }
 
-pub(super) fn current_state(config: &SessionConfig, machine_table: &[MachineRow]) -> Announced {
+pub(super) fn current_state(
+    config: &SessionConfig,
+    machine_table: &[MachineRow],
+    toolbox: &Toolbox,
+) -> Announced {
     Announced {
+        tools: toolbox.enabled(&config.tool_policy),
         generation: config.generation,
         drives: config.drives.clone(),
         computers: machine_table
@@ -105,6 +111,7 @@ pub(super) fn build_prompt(
     config: &SessionConfig,
     machine_table: &[MachineRow],
     settings: &[DriveSettings],
+    toolbox: &Toolbox,
 ) -> FrozenPrompt {
     let mut segments = vec![SystemSegment {
         kind: SegmentKind::Base,
@@ -132,8 +139,16 @@ pub(super) fn build_prompt(
     });
     FrozenPrompt {
         segments: segments.into(),
-        tools: Vec::new().into(),
+        tools: toolbox.specs(&toolbox.enabled(&config.tool_policy)),
     }
+}
+
+pub(super) fn tools_removed(removed: &[Tool]) -> String {
+    let names: Vec<&str> = removed.iter().map(|tool| tool.name()).collect();
+    format!(
+        "Your tools changed. Built-in tools removed: {}; do not call them.",
+        names.join(", ")
+    )
 }
 
 pub(super) fn computer_added(row: &MachineRow, drives: &[DriveAccess]) -> String {

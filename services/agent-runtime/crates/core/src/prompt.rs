@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::ids::{ComputerId, ConfigGeneration, DriveId, PromptVersion};
-use crate::ports::tool_port::ToolSpec;
 use crate::session_config::DriveAccess;
+use crate::tools::catalog::{Tool, ToolSpec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SegmentKind {
@@ -43,6 +43,7 @@ pub struct Announced {
     pub generation: ConfigGeneration,
     pub drives: Vec<DriveAccess>,
     pub computers: Vec<ComputerId>,
+    pub tools: Vec<Tool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

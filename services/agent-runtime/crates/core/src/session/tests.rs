@@ -6,19 +6,24 @@ use tetral_observability::{Telemetry, TelemetryOptions};
 use tetral_runtime_kernel::{Instant, now, within};
 
 use super::*;
-use crate::ids::RunId;
+use crate::context::ContextPart;
 use crate::ids::{DriveId, HandoffId, SessionThreadId, TargetRuntimeId};
+use crate::ids::{EventId, RunId};
 use crate::ports::context_port::{
     DriveSettingsRead, InputCommit, InterruptCommit, InterruptIdentity, LoadCause, NoticeAppend,
-    NoticeCommit, PromptStore, PromptWrite,
+    NoticeCommit, NotificationCommit, PromptStore, PromptWrite,
+};
+use crate::ports::machine_tool_port::{
+    Admission as CallAdmission, Awaited, Cancellation, Control, Execution, Settlement,
 };
 use crate::ports::model_port::{ModelEvent, ModelFailure, ModelRequest, ModelStream};
 use crate::ports::process_port::{
     BindingRelease, ProcessPhase, ProcessRegistration, ProcessReport,
 };
+use crate::ports::reviewer_port::UnavailableReviewer;
 use crate::ports::turn_port::{
     BlockWrite, BlockWritten, IdleWritten, RequestEnd, RequestEnded, RequestStart, RequestStarted,
-    RunStart, RunStarted, Terminated, Termination, TurnStop, WriteResult,
+    RunStart, RunStarted, Terminated, Termination, ToolResultWrite, TurnStop, WriteResult,
 };
 use crate::prompt::{Announced, FrozenPrompt};
 use crate::scope::{Binding, ThreadScope};
@@ -62,6 +67,15 @@ impl ContextPort for CannedAgentController {
         _scope: &ThreadScope,
         _input: &RuntimeInputId,
     ) -> Result<InputCommit, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn commit_task_notification(
+        &self,
+        _signal: &StopSignal,
+        _scope: &ThreadScope,
+        _input: &RuntimeInputId,
+    ) -> Result<NotificationCommit, RuntimeFailure> {
         panic!("{ONLY_THE_COLD_LOAD}")
     }
 
@@ -149,12 +163,68 @@ impl TurnPort for CannedAgentController {
         panic!("{ONLY_THE_COLD_LOAD}")
     }
 
+    async fn write_tool_result(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _write: ToolResultWrite,
+    ) -> WriteResult<ContextPart> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
     async fn terminate(
         &self,
         _owner: &Spawner,
         _scope: &ThreadScope,
         _termination: Termination,
     ) -> WriteResult<Terminated> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+}
+
+impl MachineToolPort for CannedAgentController {
+    async fn admit(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _execution: Execution,
+    ) -> Result<CallAdmission, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn control(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _control: Control,
+    ) -> Result<CallAdmission, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn await_call(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _call: &EventId,
+    ) -> Result<Awaited, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn settle(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _call: &EventId,
+    ) -> Result<Settlement, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn cancel(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _call: &EventId,
+    ) -> Result<Cancellation, RuntimeFailure> {
         panic!("{ONLY_THE_COLD_LOAD}")
     }
 }
@@ -278,7 +348,7 @@ struct Held {
 
 struct Harness {
     root: Scope,
-    registry: Registry<CannedAgentController, CannedAgentController>,
+    registry: Registry<CannedAgentController, CannedAgentController, UnavailableReviewer>,
     inbox: QueueReceiver<RegistryMessage>,
     held: Vec<RegistryMessage>,
     signal: StopSignal,
@@ -364,7 +434,7 @@ impl Harness {
         };
         let registry = Registry::new(
             &root.spawner(),
-            (calls.clone(), calls),
+            (calls.clone(), calls, UnavailableReviewer),
             &telemetry.metrics(),
             messages,
             settings,

@@ -1438,8 +1438,8 @@ fn status_of<T>(answer: Answer<T>) -> Option<(tonic::Code, String)> {
 }
 
 #[test]
-fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answers_unimplemented()
-{
+fn a_control_method_refuses_its_own_invalid_fields_before_any_load_and_the_one_without_a_handler_then_answers_unimplemented()
+ {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
@@ -1477,9 +1477,13 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
         let answers = vec![
             status_of(mail("delivery_1").answer().await),
             status_of(mail("").answer().await),
-            status_of(notification("{}").answer().await),
             status_of(notification("").answer().await),
-            status_of(confirmation("evt_tool").answer().await),
+            status_of(notification("{}").answer().await),
+            status_of(
+                notification(r#"{"task_id":"task_1","status":"running"}"#)
+                    .answer()
+                    .await,
+            ),
             status_of(confirmation("").answer().await),
         ];
         let unimplemented = Some((tonic::Code::Unimplemented, "unimplemented".to_owned()));
@@ -1490,11 +1494,11 @@ fn each_control_method_without_a_handler_validates_its_own_fields_before_it_answ
         assert_eq!(
             answers,
             vec![
-                unimplemented.clone(),
-                invalid.clone(),
-                unimplemented.clone(),
-                invalid.clone(),
                 unimplemented,
+                invalid.clone(),
+                invalid.clone(),
+                invalid.clone(),
+                invalid.clone(),
                 invalid,
             ],
         );

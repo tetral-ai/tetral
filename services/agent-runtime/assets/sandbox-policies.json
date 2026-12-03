@@ -1,0 +1,112 @@
+[
+  {
+    "row": "cloud",
+    "policy": {
+      "schema_version": 1,
+      "filesystem": {
+        "rules": [
+          {
+            "path": "/",
+            "access": "read_write"
+          }
+        ]
+      },
+      "network": {
+        "mode": "direct"
+      }
+    }
+  },
+  {
+    "row": "user_baseline",
+    "policy": {
+      "schema_version": 1,
+      "filesystem": {
+        "rules": [
+          {
+            "path": "/",
+            "access": "read"
+          },
+          {
+            "path": "/home/dev/project",
+            "access": "read_write"
+          }
+        ]
+      },
+      "network": {
+        "mode": "disabled"
+      }
+    }
+  },
+  {
+    "row": "user_baseline_with_network",
+    "policy": {
+      "schema_version": 1,
+      "filesystem": {
+        "rules": [
+          {
+            "path": "/",
+            "access": "read"
+          },
+          {
+            "path": "/home/dev/project",
+            "access": "read_write"
+          }
+        ]
+      },
+      "network": {
+        "mode": "direct"
+      }
+    }
+  },
+  {
+    "row": "user_baseline_at_the_root",
+    "policy": {
+      "schema_version": 1,
+      "filesystem": {
+        "rules": [
+          {
+            "path": "/",
+            "access": "read_write"
+          }
+        ]
+      },
+      "network": {
+        "mode": "disabled"
+      }
+    }
+  },
+  {
+    "row": "user_escalated",
+    "policy": {
+      "schema_version": 1,
+      "filesystem": {
+        "rules": [
+          {
+            "path": "/",
+            "access": "read_write"
+          }
+        ]
+      },
+      "network": {
+        "mode": "direct"
+      }
+    }
+  },
+  {
+    "row": "reviewer_read_only",
+    "policy": {
+      "schema_version": 1,
+      "filesystem": {
+        "rules": [
+          {
+            "path": "/",
+            "access": "read"
+          }
+        ]
+      },
+      "network": {
+        "mode": "disabled"
+      }
+    }
+  }
+]

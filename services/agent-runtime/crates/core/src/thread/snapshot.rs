@@ -7,6 +7,7 @@ use crate::ids::{
 };
 use crate::prompt::StoredPrompt;
 use crate::thread::inputs::ThreadInputs;
+use crate::tools::calls::CallTable;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThreadRole {
@@ -53,7 +54,6 @@ pub struct ThreadFacts {
     pub provider_attempts: RetryAttempt,
     pub retry_in: Option<Duration>,
     pub stop: Option<IdleStop>,
-    pub waiting_calls: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,4 +99,5 @@ pub struct ThreadSnapshot {
     pub history: Box<dyn Context>,
     pub prompt: Option<StoredPrompt>,
     pub inputs: ThreadInputs,
+    pub calls: CallTable,
 }

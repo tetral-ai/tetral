@@ -26,9 +26,16 @@ agent_controller_methods! {
     ReadInputContent: ReadInputContentRequest => ReadInputContentResponse;
     RefreshRuntimeBindingToken: RefreshRuntimeBindingTokenRequest => RefreshRuntimeBindingTokenResponse;
     CommitInputs: CommitInputsRequest => CommitInputsResponse;
+    CommitTaskNotificationResult: CommitTaskNotificationResultRequest => CommitTaskNotificationResultResponse;
     WriteEvent: WriteEventRequest => WriteEventResponse;
     WriteRequestEnd: WriteRequestEndRequest => WriteRequestEndResponse;
     FinishIdle: FinishIdleRequest => FinishIdleResponse;
+    SettleToolResult: SettleToolResultRequest => SettleToolResultResponse;
+    AdmitToolCall: AdmitToolCallRequest => AdmitToolCallResponse;
+    AdmitToolControl: AdmitToolControlRequest => AdmitToolControlResponse;
+    CancelToolCall: CancelToolCallRequest => CancelToolCallResponse;
+    AwaitToolCall: AwaitToolCallRequest => AwaitToolCallResponse;
+    SettleMachineCallResult: SettleMachineCallResultRequest => SettleMachineCallResultResponse;
     CommitRuntimeTermination: CommitRuntimeTerminationRequest => CommitRuntimeTerminationResponse;
     RegisterRuntimeProcess: RegisterRuntimeProcessRequest => RegisterRuntimeProcessResponse;
     ReportRuntimeProcess: ReportRuntimeProcessRequest => ReportRuntimeProcessResponse;

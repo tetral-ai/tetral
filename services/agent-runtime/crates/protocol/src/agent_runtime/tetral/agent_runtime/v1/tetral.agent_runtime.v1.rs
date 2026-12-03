@@ -373,6 +373,8 @@ pub struct ResolveToolConfirmationRequest {
     pub deny_message: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(string, tag="11")]
     pub runtime_process_id: ::prost::alloc::string::String,
+    #[prost(int64, tag="12")]
+    pub input_order: i64,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ResolveToolConfirmationResponse {

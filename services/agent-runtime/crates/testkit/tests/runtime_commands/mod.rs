@@ -13,6 +13,7 @@ use tetral_runtime_core::ids::{
     TargetRuntimeId, WorkspaceId,
 };
 use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
+use tetral_runtime_core::ports::reviewer_port::{ReviewerPort, UnavailableReviewer};
 use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::session::{
     BindingFence, RegistrySettings, RetryBudgets, SessionHandle, SessionKey, SessionRegistry,
@@ -101,11 +102,35 @@ pub fn start_storing_turns(recorded: &Recorded, settings: RegistrySettings) -> H
     )
 }
 
+pub fn start_reviewed(
+    recorded: &Recorded,
+    settings: RegistrySettings,
+    reviewer: impl ReviewerPort,
+) -> Harness {
+    start_under(recorded, settings, (RUNTIME_ID, PROCESS), None, reviewer)
+}
+
 fn start_taking(
+    recorded: &Recorded,
+    settings: RegistrySettings,
+    identity: (&str, &str),
+    turn_writes: Option<TurnWrites>,
+) -> Harness {
+    start_under(
+        recorded,
+        settings,
+        identity,
+        turn_writes,
+        UnavailableReviewer,
+    )
+}
+
+fn start_under(
     recorded: &Recorded,
     settings: RegistrySettings,
     (runtime, process): (&str, &str),
     turn_writes: Option<TurnWrites>,
+    reviewer: impl ReviewerPort,
 ) -> Harness {
     let root = Scope::root();
     let (calls, agent_controller) = fake_agent_controller(agent_controller_method_policies());
@@ -119,9 +144,10 @@ fn start_taking(
     };
     let (streams, gateway) = fake_gateway();
     let metrics = recorded.telemetry.metrics();
+    let (agent_controller_port, model, _) = tetral_runtime_testkit::session_ports(calls, streams);
     let registry = SessionRegistry::start(
         &root.spawner(),
-        tetral_runtime_testkit::session_ports(calls, streams),
+        (agent_controller_port, model, reviewer),
         &metrics,
         settings,
     );

@@ -23,11 +23,12 @@ use tetral_runtime_core::session::{
     SessionEnd, SessionGone, SessionKey, SessionRegistry, ThreadReadiness,
 };
 use tetral_runtime_core::thread::inputs::{
-    Acceptance, AcceptedInput, InputContent, delivered_messages,
+    Acceptance, AcceptedInput, InputContent, delivered_messages, names_an_ended_task,
 };
 use tetral_runtime_core::thread::task::{
     DeliveredInterrupt, InterruptAcceptance, RecoveryAcceptance, ThreadGone, ThreadHandle,
 };
+use tetral_runtime_core::tools::calls::Decision;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Instant, StopSignal, Stopped, now, within};
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
@@ -337,6 +338,67 @@ fn valid_accept_task_notification(request: &agent_runtime::AcceptTaskNotificatio
     valid_id(&request.runtime_input_id)
         && valid_input_order(request.input_order)
         && valid_content(&request.notification_json)
+        && names_an_ended_task(&request.notification_json)
+}
+
+fn task_notification(request: &agent_runtime::AcceptTaskNotificationRequest) -> AcceptedInput {
+    AcceptedInput {
+        id: RuntimeInputId(request.runtime_input_id.clone()),
+        order: InputOrder(request.input_order),
+        content: InputContent::TaskNotification,
+        run: None,
+    }
+}
+
+fn confirmation(request: &agent_runtime::ResolveToolConfirmationRequest) -> AcceptedInput {
+    let decision = match agent_runtime::ToolConfirmationDecision::try_from(request.decision) {
+        Ok(agent_runtime::ToolConfirmationDecision::Allow) => Decision::Allow,
+        Ok(agent_runtime::ToolConfirmationDecision::Deny) => Decision::Deny,
+        Ok(agent_runtime::ToolConfirmationDecision::Unspecified) | Err(_) => {
+            panic!("a validated confirmation holds its decision")
+        }
+    };
+    AcceptedInput {
+        id: RuntimeInputId(request.runtime_input_id.clone()),
+        order: InputOrder(request.input_order),
+        content: InputContent::Confirmation {
+            call: EventId(request.tool_use_event_id.clone()),
+            decision,
+        },
+        run: None,
+    }
+}
+
+fn notification_rejected(
+    reason: agent_runtime::AcceptTaskNotificationFailure,
+    retryable: bool,
+) -> agent_runtime::AcceptTaskNotificationResponse {
+    agent_runtime::AcceptTaskNotificationResponse {
+        outcome: Some(
+            agent_runtime::accept_task_notification_response::Outcome::Rejected(
+                agent_runtime::AcceptTaskNotificationRejected {
+                    reason: reason as i32,
+                    retryable,
+                },
+            ),
+        ),
+    }
+}
+
+fn confirmation_rejected(
+    reason: agent_runtime::ResolveToolConfirmationFailure,
+    retryable: bool,
+) -> agent_runtime::ResolveToolConfirmationResponse {
+    agent_runtime::ResolveToolConfirmationResponse {
+        outcome: Some(
+            agent_runtime::resolve_tool_confirmation_response::Outcome::Rejected(
+                agent_runtime::ResolveToolConfirmationRejected {
+                    reason: reason as i32,
+                    retryable,
+                },
+            ),
+        ),
+    }
 }
 
 fn valid_accept_non_starting_input(request: &agent_runtime::AcceptNonStartingInputRequest) -> bool {
@@ -600,6 +662,7 @@ fn valid_resolve_tool_confirmation(
     request: &agent_runtime::ResolveToolConfirmationRequest,
 ) -> bool {
     valid_id(&request.runtime_input_id)
+        && valid_input_order(request.input_order)
         && valid_id(&request.tool_use_event_id)
         && matches!(
             agent_runtime::ToolConfirmationDecision::try_from(request.decision),
@@ -812,16 +875,62 @@ impl AgentRuntimeService for RuntimeCommands {
         &self,
         request: Request<agent_runtime::AcceptTaskNotificationRequest>,
     ) -> Result<Response<agent_runtime::AcceptTaskNotificationResponse>, Status> {
-        self.unserved(
-            request,
-            valid_accept_task_notification,
-            rejected_with!(
-                AcceptTaskNotificationResponse,
-                accept_task_notification_response,
-                AcceptTaskNotificationRejected
-            ),
-        )
-        .await
+        use agent_runtime::AcceptTaskNotificationFailure as Failure;
+        use agent_runtime::accept_task_notification_response::Outcome;
+        let answered = self
+            .delivered_to_its_thread(
+                &request,
+                valid_accept_task_notification,
+                |_| LoadCause::Delivery,
+                |message, thread, signal, deadline| {
+                    let input = task_notification(message);
+                    async move { thread.accept(input, &signal, deadline).await }
+                },
+            )
+            .await?;
+        let outcome = match answered {
+            Ok(Acceptance::Accepted) => {
+                Outcome::Accepted(agent_runtime::AcceptTaskNotificationAccepted {})
+            }
+            Ok(Acceptance::Duplicate) => {
+                Outcome::Duplicate(agent_runtime::AcceptTaskNotificationDuplicate {})
+            }
+            Ok(Acceptance::IdentityConflict) => {
+                return Ok(Response::new(notification_rejected(
+                    Failure::IdentityConflict,
+                    false,
+                )));
+            }
+            Ok(Acceptance::BehindInterrupt) => {
+                return Ok(Response::new(notification_rejected(
+                    Failure::SessionInterruptBarrierStale,
+                    false,
+                )));
+            }
+            Err(ThreadRefusal::SelectedRuntimeMismatch) => {
+                return Ok(Response::new(notification_rejected(
+                    Failure::SelectedRuntimeMismatch,
+                    true,
+                )));
+            }
+            Err(ThreadRefusal::BindingMismatch) => {
+                return Ok(Response::new(notification_rejected(
+                    Failure::BindingMismatch,
+                    true,
+                )));
+            }
+            Err(ThreadRefusal::ContextLoadFailed { retryable }) => {
+                return Ok(Response::new(notification_rejected(
+                    Failure::ContextLoadFailed,
+                    retryable,
+                )));
+            }
+        };
+        Ok(Response::new(
+            agent_runtime::AcceptTaskNotificationResponse {
+                outcome: Some(outcome),
+            },
+        ))
     }
 
     async fn accept_non_starting_input(
@@ -914,16 +1023,62 @@ impl AgentRuntimeService for RuntimeCommands {
         &self,
         request: Request<agent_runtime::ResolveToolConfirmationRequest>,
     ) -> Result<Response<agent_runtime::ResolveToolConfirmationResponse>, Status> {
-        self.unserved(
-            request,
-            valid_resolve_tool_confirmation,
-            rejected_with!(
-                ResolveToolConfirmationResponse,
-                resolve_tool_confirmation_response,
-                ResolveToolConfirmationRejected
-            ),
-        )
-        .await
+        use agent_runtime::ResolveToolConfirmationFailure as Failure;
+        use agent_runtime::resolve_tool_confirmation_response::Outcome;
+        let answered = self
+            .delivered_to_its_thread(
+                &request,
+                valid_resolve_tool_confirmation,
+                |_| LoadCause::Delivery,
+                |message, thread, signal, deadline| {
+                    let input = confirmation(message);
+                    async move { thread.accept(input, &signal, deadline).await }
+                },
+            )
+            .await?;
+        let outcome = match answered {
+            Ok(Acceptance::Accepted) => {
+                Outcome::Accepted(agent_runtime::ResolveToolConfirmationAccepted {})
+            }
+            Ok(Acceptance::Duplicate) => {
+                Outcome::Duplicate(agent_runtime::ResolveToolConfirmationDuplicate {})
+            }
+            Ok(Acceptance::IdentityConflict) => {
+                return Ok(Response::new(confirmation_rejected(
+                    Failure::IdentityConflict,
+                    false,
+                )));
+            }
+            Ok(Acceptance::BehindInterrupt) => {
+                return Ok(Response::new(confirmation_rejected(
+                    Failure::SessionInterruptBarrierStale,
+                    false,
+                )));
+            }
+            Err(ThreadRefusal::SelectedRuntimeMismatch) => {
+                return Ok(Response::new(confirmation_rejected(
+                    Failure::SelectedRuntimeMismatch,
+                    true,
+                )));
+            }
+            Err(ThreadRefusal::BindingMismatch) => {
+                return Ok(Response::new(confirmation_rejected(
+                    Failure::BindingMismatch,
+                    true,
+                )));
+            }
+            Err(ThreadRefusal::ContextLoadFailed { retryable }) => {
+                return Ok(Response::new(confirmation_rejected(
+                    Failure::ContextLoadFailed,
+                    retryable,
+                )));
+            }
+        };
+        Ok(Response::new(
+            agent_runtime::ResolveToolConfirmationResponse {
+                outcome: Some(outcome),
+            },
+        ))
     }
 
     async fn apply_runtime_config(

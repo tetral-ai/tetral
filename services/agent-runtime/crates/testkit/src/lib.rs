@@ -1,5 +1,6 @@
 pub mod fake_agent_controller;
 pub mod fake_gateway;
+pub mod fake_reviewer;
 pub mod held_server;
 pub mod role_keys;
 pub mod runtime_harness;
@@ -11,6 +12,7 @@ use std::future::Future;
 use std::sync::Once;
 use std::time::Duration;
 
+use tetral_runtime_core::ports::reviewer_port::UnavailableReviewer;
 use tetral_runtime_core::session::{BINDINGS_PER_CHECK, RegistrySettings, SessionCapacity};
 use tetral_runtime_ports::agent_controller_adapter::AgentControllerAdapter;
 use tetral_runtime_ports::agent_controller_calls::AgentControllerCalls;
@@ -77,9 +79,14 @@ pub fn agent_controller_adapter<B: AgentControllerCalls>(calls: B) -> AgentContr
 pub fn session_ports<B: AgentControllerCalls, G: ProviderStreams>(
     calls: B,
     gateway: G,
-) -> (AgentControllerAdapter<B>, GatewayModel<B, G>) {
+) -> (
+    AgentControllerAdapter<B>,
+    GatewayModel<B, G>,
+    UnavailableReviewer,
+) {
     (
         agent_controller_adapter(calls.clone()),
         GatewayModel::new(calls, gateway),
+        UnavailableReviewer,
     )
 }

@@ -140,7 +140,7 @@ func DeclaredToolDecision(evaluatedPermission string, evaluationJSON *string, de
 	if (evaluatedPermission == "deny") != (denyMessage != nil) {
 		return nil, "", invalid
 	}
-	if denyMessage != nil && (!runtimeAlreadyCanonicalText(*denyMessage) || !DenyMessageWithinBound(*denyMessage)) {
+	if denyMessage != nil && !DenyMessageWithinBound(*denyMessage) {
 		return nil, "", invalid
 	}
 	if evaluationJSON == nil {

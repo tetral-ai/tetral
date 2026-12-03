@@ -17,14 +17,14 @@ implements it over the generated client, and the testkit's fake implements it
 in memory.
 
 `AgentControllerAdapter` wraps that seam and implements `ContextPort`,
-`TurnPort` and `ProcessPort`. It asks `LoadContext` once for a Session and its
+`TurnPort`, `MachineToolPort` and `ProcessPort`. It asks `LoadContext` once for a Session and its
 first thread, reads the pages of `ReadInputContent` that a load or an
 interrupt's receipt still owes, and decodes the whole answer into a
 `ThreadSnapshot` (`thread_load.rs`): a history that starts at the latest
 compaction, the inputs that fit a delivery, and a 32-byte digest in place of a
 notice's payload. A row that would not fit a delivery is held back with every
 row after it (`command_measure.rs`). The stored prompt's announced state is
-decoded into its generation, drives and computers, and one that does not
+decoded into its generation, drives, computers and tools, and one that does not
 decode makes the load malformed. A notice append is sent up to three times
 under the same key; its entry holds the text that Agent Controller answers,
 or the sent text when the answer names none.
@@ -39,6 +39,23 @@ carries the entries it stored, which must be as many as its sequences and in
 their order. A request end that settles an interrupt carries the entry that
 says the reply was cut, and the adapter then reads that interrupt's receipt
 under the same identity.
+
+A tool call is sent through five methods (`machine_tool_adapter.rs`):
+`AdmitToolCall`, `AdmitToolControl`, `SettleMachineCallResult` and
+`CancelToolCall`, each an attempt of a durable write under its method's
+deadline, and `AwaitToolCall`, which has none. Each is sent up to three times
+under the same tool-use event when the answer is `UNAVAILABLE` or
+`DEADLINE_EXCEEDED`, so a call may be asked for twice and is run once. An
+admission answered `INVALID_ARGUMENT` or `ALREADY_EXISTS` is an answer of its
+own, and a wait answered `FAILED_PRECONDITION` reads as settled, since the
+call's row is already closed. A result that the Runtime writes itself, a
+denial or an error text, goes through `SettleToolResult`, and a command's end
+through `CommitTaskNotificationResult`, whose `parked` and `rejected` answers
+both read as an end that owes the model nothing.
+
+A stored tool result is a text or a list of one or more parts, each a text or
+a stored attachment with its media type (`tool_results.rs`); any other form
+makes the load or the answer malformed.
 
 A termination is sent in one of the three forms that Agent Controller admits:
 a provider failure with its code and message, `runtime_invalid_sequence` and
@@ -57,7 +74,8 @@ the bound reaches no Gateway.
 
 `GatewayModel` implements `ModelPort` over the two seams. For each request it
 asks `RefreshRuntimeBindingToken` for the thread's binding, builds the
-`ProviderRequest` from the frozen prompt and the history, and streams it.
+`ProviderRequest` from the frozen prompt, the offered tools and the history,
+and streams it. A tool result is sent as its text or as its parts.
 Each frame must carry the sequence after the one before it. A provider error
 becomes a `ModelFailure` of the provider, retryable when the Gateway says
 `retryable` and not `fatal`; an unreachable Gateway is retryable; a refusal

@@ -979,6 +979,7 @@ fn settled_load(input: &str) -> agent_controller::LoadContextResponse {
     load.entries = vec![agent_controller::LoadedEntry {
         sequence: 1,
         kind: "user".to_owned(),
+        source: Some("user".to_owned()),
         input_key: Some(format!("{input}:0")),
         parts_json: vec![part.to_owned()],
         content_bytes: part.len() as i64,

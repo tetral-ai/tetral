@@ -214,7 +214,7 @@ func (s *PostgreSQLStore) CommitTaskNotificationResult(ctx context.Context, requ
 		duplicate,
 		heldBindingObservation(request.GetScope()),
 	)
-	return &agentcontrollerv1.CommitTaskNotificationResultResponse{Outcome: &agentcontrollerv1.CommitTaskNotificationResultResponse_Committed{Committed: &agentcontrollerv1.CommitTaskNotificationResultCommitted{CommittedEntry: committedEntry}}}, nil
+	return &agentcontrollerv1.CommitTaskNotificationResultResponse{Outcome: &agentcontrollerv1.CommitTaskNotificationResultResponse_Committed{Committed: &agentcontrollerv1.CommitTaskNotificationResultCommitted{CommittedEntry: committedEntry, TaskId: taskID}}}, nil
 }
 
 type taskNotificationSettlementFacts struct {

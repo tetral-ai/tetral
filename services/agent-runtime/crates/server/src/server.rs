@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use tetral_observability::{Cause, FieldValue, Metrics, write_failure};
 use tetral_runtime_core::ids::RuntimeProcessId;
 use tetral_runtime_core::ports::process_port::ProcessPhase as ReportedPhase;
+use tetral_runtime_core::ports::reviewer_port::UnavailableReviewer;
 use tetral_runtime_core::ports::{ProcessPort, TokenPort};
 use tetral_runtime_core::session::{
     BINDINGS_PER_CHECK, Handoff, Registration, RegistrySettings, SessionCapacity, SessionRegistry,
@@ -176,7 +177,7 @@ where
     );
     let registry = SessionRegistry::start(
         &root,
-        (agent_controller.clone(), model),
+        (agent_controller.clone(), model, UnavailableReviewer),
         &start.metrics,
         settings,
     );

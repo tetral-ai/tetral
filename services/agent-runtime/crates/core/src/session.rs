@@ -21,7 +21,7 @@ use crate::machine_table::{
 };
 use crate::ports::context_port::{LoadCause, SessionFacts, SessionLoad, ThreadLoad};
 use crate::ports::process_port::{BindingAddress, BindingPresence, BindingRelease};
-use crate::ports::{ContextPort, ModelPort, ProcessPort, TurnPort};
+use crate::ports::{ContextPort, MachineToolPort, ModelPort, ProcessPort, ReviewerPort, TurnPort};
 use crate::retry_policies::{
     FailedReloads, a_thread_read_that_failed_is_asked_again, wait_before_a_thread_is_read_again,
 };
@@ -33,6 +33,8 @@ use crate::thread::task::{
     Departure, FirstTurn, NoticeReach, ThreadEnd, ThreadExit, ThreadHandle, ThreadSetup,
     notice_reach, start_thread,
 };
+use crate::tools::catalog::Toolbox;
+use crate::tools::gate::ToolPressure;
 
 const COMPONENT: &str = "agent-runtime";
 const TASK_DEFECT: &str = "task.defect";
@@ -553,12 +555,17 @@ impl SessionHandle {
 }
 
 impl SessionRegistry {
-    pub fn start<B: ContextPort + ProcessPort + TurnPort, M: ModelPort>(
+    pub fn start<B, M, R>(
         root: &Spawner,
-        ports: (B, M),
+        ports: (B, M, R),
         metrics: &tetral_observability::Metrics,
         settings: RegistrySettings,
-    ) -> SessionRegistry {
+    ) -> SessionRegistry
+    where
+        B: ContextPort + ProcessPort + TurnPort + MachineToolPort,
+        M: ModelPort,
+        R: ReviewerPort,
+    {
         let (messages, receiver) = bounded_queue(DEFAULT_QUEUE_BOUND);
         let registry = Registry::new(root, ports, metrics, messages.clone(), settings);
         drop(root.spawn(registry.run(receiver)));
@@ -673,9 +680,17 @@ impl SessionRegistry {
     }
 }
 
-struct Registry<B, M> {
+#[derive(Clone)]
+struct Tools {
+    toolbox: Arc<Toolbox>,
+    pressure: ToolPressure,
+}
+
+struct Registry<B, M, R> {
     calls: B,
     model: M,
+    reviewer: R,
+    tools: Tools,
     root: Spawner,
     messages: QueueSender<RegistryMessage>,
     settings: RegistrySettings,
@@ -692,17 +707,27 @@ struct Registry<B, M> {
     handing_over: Option<HandOver>,
 }
 
-impl<B: ContextPort + ProcessPort + TurnPort, M: ModelPort> Registry<B, M> {
+impl<B, M, R> Registry<B, M, R>
+where
+    B: ContextPort + ProcessPort + TurnPort + MachineToolPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
     fn new(
         root: &Spawner,
-        ports: (B, M),
+        ports: (B, M, R),
         metrics: &tetral_observability::Metrics,
         messages: QueueSender<RegistryMessage>,
         settings: RegistrySettings,
-    ) -> Registry<B, M> {
+    ) -> Registry<B, M, R> {
         Registry {
             calls: ports.0,
             model: ports.1,
+            reviewer: ports.2,
+            tools: Tools {
+                toolbox: Arc::new(Toolbox::embedded()),
+                pressure: ToolPressure::of(metrics),
+            },
             root: root.clone(),
             messages,
             per_check: settings.bindings_per_check,
@@ -1170,7 +1195,12 @@ impl<B: ContextPort + ProcessPort + TurnPort, M: ModelPort> Registry<B, M> {
         let residency = Residency(self.next_residency);
         let scope = self.root.child();
         let task = scope.spawn(load_session(
-            (self.calls.clone(), self.model.clone()),
+            (
+                self.calls.clone(),
+                self.model.clone(),
+                self.reviewer.clone(),
+            ),
+            self.tools.clone(),
             key.clone(),
             load,
             scope.spawner(),
@@ -1534,31 +1564,57 @@ async fn watch_session(
     }
 }
 
-async fn load_session<B: ContextPort + TurnPort, M: ModelPort>(
-    ports: (B, M),
+async fn load_session<B, M, R>(
+    ports: (B, M, R),
+    tools: Tools,
     key: SessionKey,
     load: ThreadLoad,
     session: Spawner,
     settings: RegistrySettings,
-) -> Result<LoadedSession, ReadinessFailure> {
+) -> Result<LoadedSession, ReadinessFailure>
+where
+    B: ContextPort + TurnPort + MachineToolPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
     let signal = session.signal();
     match race(&signal, ports.0.load_session(load.clone())).await {
         Ok(Ok(loaded)) => {
-            install(ports, &session, &key, load, loaded, settings).map_err(ReadinessFailure::Failed)
+            let residence = Residence {
+                session: &session,
+                key: &key,
+                settings,
+            };
+            install(ports, tools, residence, load, loaded).map_err(ReadinessFailure::Failed)
         }
         Ok(Err(failure)) => Err(ReadinessFailure::Failed(failure)),
         Err(Stopped) => Err(ReadinessFailure::Aborted),
     }
 }
 
-fn install<B: ContextPort + TurnPort, M: ModelPort>(
-    ports: (B, M),
-    session: &Spawner,
-    key: &SessionKey,
+struct Residence<'a> {
+    session: &'a Spawner,
+    key: &'a SessionKey,
+    settings: RegistrySettings,
+}
+
+fn install<B, M, R>(
+    ports: (B, M, R),
+    tools: Tools,
+    residence: Residence<'_>,
     load: ThreadLoad,
     loaded: SessionLoad<B::First>,
-    settings: RegistrySettings,
-) -> Result<LoadedSession, RuntimeFailure> {
+) -> Result<LoadedSession, RuntimeFailure>
+where
+    B: ContextPort + TurnPort + MachineToolPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    let Residence {
+        session,
+        key,
+        settings,
+    } = residence;
     let SessionLoad { facts, first } = loaded;
     let SessionFacts {
         config_json,
@@ -1586,6 +1642,8 @@ fn install<B: ContextPort + TurnPort, M: ModelPort>(
     let mut state = Session {
         calls: ports.0,
         model: ports.1,
+        reviewer: ports.2,
+        tools,
         spawner: session.clone(),
         commands: commands.clone(),
         settings,
@@ -1630,9 +1688,11 @@ struct OwedReload {
     failed: FailedReloads,
 }
 
-struct Session<B: ContextPort, M> {
+struct Session<B: ContextPort, M, R> {
     calls: B,
     model: M,
+    reviewer: R,
+    tools: Tools,
     spawner: Spawner,
     commands: QueueSender<SessionCommand>,
     settings: RegistrySettings,
@@ -1644,7 +1704,12 @@ struct Session<B: ContextPort, M> {
     machine_messages: BTreeMap<RuntimeInputId, ContentDigest>,
 }
 
-impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
+impl<B, M, R> Session<B, M, R>
+where
+    B: ContextPort + TurnPort + MachineToolPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
     async fn run(mut self, mut commands: QueueReceiver<SessionCommand>) {
         let signal = self.spawner.signal();
         while let Ok(Some(command)) = commands.receive(&signal).await {
@@ -1910,6 +1975,9 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
             stream_limit: self.settings.provider_stream_limit,
             calls: self.calls.clone(),
             model: self.model.clone(),
+            reviewer: self.reviewer.clone(),
+            toolbox: Arc::clone(&self.tools.toolbox),
+            pressure: self.tools.pressure.clone(),
             owner: owner.clone(),
         });
         slot.state = ThreadSlotState::Resident(handle.clone());
@@ -1933,7 +2001,7 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
     fn configure_residents(
         &self,
         signal: &StopSignal,
-    ) -> impl Future<Output = ()> + Send + use<B, M> {
+    ) -> impl Future<Output = ()> + Send + use<B, M, R> {
         let residents = self.resident();
         let config = Arc::clone(&self.held.config);
         let machine_table = Arc::clone(&self.held.machine_table);

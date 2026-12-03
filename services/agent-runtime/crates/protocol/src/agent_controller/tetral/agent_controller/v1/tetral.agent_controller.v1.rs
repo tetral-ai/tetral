@@ -538,6 +538,8 @@ pub mod commit_task_notification_result_response {
 pub struct CommitTaskNotificationResultCommitted {
     #[prost(message, optional, tag="3")]
     pub committed_entry: ::core::option::Option<LoadedEntry>,
+    #[prost(string, tag="4")]
+    pub task_id: ::prost::alloc::string::String,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CommitTaskNotificationResultStale {

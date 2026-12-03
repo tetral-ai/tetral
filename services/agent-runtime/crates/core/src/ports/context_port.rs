@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use tetral_runtime_kernel::StopSignal;
 
-use crate::context::ContextEntry;
+use crate::context::{ContextEntry, ContextPart};
 use crate::failures::RuntimeFailure;
 use crate::ids::{
     DeliveryCallId, DriveId, EventId, HandoffId, NoticeKey, PromptVersion, RecoveryId,
-    RescheduleBudget, RuntimeInputId,
+    RescheduleBudget, RuntimeInputId, TaskId,
 };
 use crate::prompt::{Announced, DriveSettings, FrozenPrompt};
 use crate::scope::ThreadScope;
@@ -64,9 +64,27 @@ pub enum InputCommit {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosedCall {
+    pub call: EventId,
+    pub part: ContextPart,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InterruptReceipt {
     pub cancelled: Vec<RuntimeInputId>,
     pub committed: Vec<Arc<ContextEntry>>,
+    pub closed: Vec<ClosedCall>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotificationCommit {
+    Committed {
+        entry: Arc<ContextEntry>,
+        task: TaskId,
+    },
+    Dropped,
+    BarrierStale,
+    Stale,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +150,13 @@ pub trait ContextPort: Clone + Send + Sync + 'static {
         scope: &ThreadScope,
         input: &RuntimeInputId,
     ) -> impl Future<Output = Result<InputCommit, RuntimeFailure>> + Send;
+
+    fn commit_task_notification(
+        &self,
+        signal: &StopSignal,
+        scope: &ThreadScope,
+        input: &RuntimeInputId,
+    ) -> impl Future<Output = Result<NotificationCommit, RuntimeFailure>> + Send;
 
     fn commit_interrupt(
         &self,

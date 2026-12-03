@@ -795,6 +795,7 @@ export interface CommitTaskNotificationResultResponse {
 
 export interface CommitTaskNotificationResultCommitted {
   committedEntry: LoadedEntry | undefined;
+  taskId: string;
 }
 
 export interface CommitTaskNotificationResultStale {
@@ -7267,13 +7268,16 @@ export const CommitTaskNotificationResultResponse: MessageFns<CommitTaskNotifica
 };
 
 function createBaseCommitTaskNotificationResultCommitted(): CommitTaskNotificationResultCommitted {
-  return { committedEntry: undefined };
+  return { committedEntry: undefined, taskId: "" };
 }
 
 export const CommitTaskNotificationResultCommitted: MessageFns<CommitTaskNotificationResultCommitted> = {
   encode(message: CommitTaskNotificationResultCommitted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.committedEntry !== undefined) {
       LoadedEntry.encode(message.committedEntry, writer.uint32(26).fork()).join();
+    }
+    if (message.taskId !== "") {
+      writer.uint32(34).string(message.taskId);
     }
     return writer;
   },
@@ -7293,6 +7297,14 @@ export const CommitTaskNotificationResultCommitted: MessageFns<CommitTaskNotific
           message.committedEntry = LoadedEntry.decode(reader, reader.uint32());
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.taskId = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -7309,6 +7321,11 @@ export const CommitTaskNotificationResultCommitted: MessageFns<CommitTaskNotific
         : isSet(object.committed_entry)
         ? LoadedEntry.fromJSON(object.committed_entry)
         : undefined,
+      taskId: isSet(object.taskId)
+        ? globalThis.String(object.taskId)
+        : isSet(object.task_id)
+        ? globalThis.String(object.task_id)
+        : "",
     };
   },
 
@@ -7316,6 +7333,9 @@ export const CommitTaskNotificationResultCommitted: MessageFns<CommitTaskNotific
     const obj: any = {};
     if (message.committedEntry !== undefined) {
       obj.committedEntry = LoadedEntry.toJSON(message.committedEntry);
+    }
+    if (message.taskId !== "") {
+      obj.taskId = message.taskId;
     }
     return obj;
   },
@@ -7332,6 +7352,7 @@ export const CommitTaskNotificationResultCommitted: MessageFns<CommitTaskNotific
     message.committedEntry = (object.committedEntry !== undefined && object.committedEntry !== null)
       ? LoadedEntry.fromPartial(object.committedEntry)
       : undefined;
+    message.taskId = object.taskId ?? "";
     return message;
   },
 };

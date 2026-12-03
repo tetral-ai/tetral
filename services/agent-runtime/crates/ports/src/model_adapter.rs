@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
-use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind};
+use tetral_runtime_core::context::{
+    ContextEntry, ContextPart, EntryKind, ToolOutput, ToolResultPart,
+};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ids::{EventId, Milliseconds, TokenCount};
+use tetral_runtime_core::ids::{EventId, Milliseconds, ModelToolCallId, TokenCount};
 use tetral_runtime_core::ports::ModelPort;
 use tetral_runtime_core::ports::model_port::{
     ModelEvent, ModelFailure, ModelRequest, ModelStream, ProviderFailure, Retryability,
@@ -14,11 +16,12 @@ use tetral_runtime_core::thread::snapshot::ThreadRole;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_protocol::tetral::provider_gateway::v1::{
-    provider_context_item, provider_stream_event,
+    provider_context_item, provider_stream_event, provider_tool_result_part,
 };
 
 use crate::agent_controller_calls::AgentControllerCalls;
 use crate::agent_controller_methods::RefreshRuntimeBindingToken;
+use crate::canonical_json::canonical_text;
 use crate::gateway_client::{
     EncodedProviderRequest, GatewayClientError, ProviderEvents, ProviderStreams,
 };
@@ -102,7 +105,7 @@ fn cache_hint(hint: CacheHint) -> gateway::SystemCacheHint {
     }
 }
 
-fn context_item(part: &ContextPart) -> Result<gateway::ProviderContextItem, ModelFailure> {
+fn context_item(part: &ContextPart) -> gateway::ProviderContextItem {
     let value = match part {
         ContextPart::Text(text) => {
             provider_context_item::Value::Text(gateway::ProviderContextText {
@@ -126,28 +129,59 @@ fn context_item(part: &ContextPart) -> Result<gateway::ProviderContextItem, Mode
             attachment_ref: attachment.0.clone(),
             mime: media_type.0.clone(),
         }),
-        ContextPart::ToolCall { .. } | ContextPart::ToolResult { .. } => {
-            return Err(protocol_failure());
+        ContextPart::ToolCall { call, tool, input } => {
+            provider_context_item::Value::ToolCall(gateway::ProviderToolCall {
+                model_tool_call_id: call.0.clone(),
+                name: tool.to_string(),
+                input_json: input.to_string(),
+            })
+        }
+        ContextPart::ToolResult {
+            call,
+            output,
+            is_error,
+        } => {
+            let (text, parts) = match output {
+                ToolOutput::Text(text) => (Some(text.to_string()), Vec::new()),
+                ToolOutput::Parts(parts) => (None, parts.iter().map(result_part).collect()),
+            };
+            provider_context_item::Value::ToolResult(gateway::ProviderToolResult {
+                model_tool_call_id: call.0.clone(),
+                is_error: *is_error,
+                text,
+                parts,
+            })
         }
     };
-    Ok(gateway::ProviderContextItem { value: Some(value) })
+    gateway::ProviderContextItem { value: Some(value) }
 }
 
-fn context_entry(entry: &ContextEntry) -> Result<gateway::ProviderContextEntry, ModelFailure> {
+fn result_part(part: &ToolResultPart) -> gateway::ProviderToolResultPart {
+    gateway::ProviderToolResultPart {
+        value: Some(match part {
+            ToolResultPart::Text(text) => provider_tool_result_part::Value::Text(text.to_string()),
+            ToolResultPart::Media {
+                attachment,
+                media_type,
+            } => provider_tool_result_part::Value::Media(gateway::ProviderMediaRef {
+                attachment_ref: attachment.0.clone(),
+                mime: media_type.0.clone(),
+            }),
+        }),
+    }
+}
+
+fn context_entry(entry: &ContextEntry) -> gateway::ProviderContextEntry {
     let role = match entry.kind {
         EntryKind::Assistant => gateway::ProviderContextRole::Assistant,
         EntryKind::User | EntryKind::Notification | EntryKind::Compaction => {
             gateway::ProviderContextRole::User
         }
     };
-    Ok(gateway::ProviderContextEntry {
+    gateway::ProviderContextEntry {
         role: role.into(),
-        content: entry
-            .parts
-            .iter()
-            .map(context_item)
-            .collect::<Result<Vec<_>, ModelFailure>>()?,
-    })
+        content: entry.parts.iter().map(context_item).collect(),
+    }
 }
 
 fn thread_role(
@@ -210,8 +244,20 @@ fn encoded(
             .history
             .iter()
             .map(|entry| context_entry(entry))
-            .collect::<Result<Vec<_>, ModelFailure>>()?,
-        tools: Vec::new(),
+            .collect(),
+        tools: request
+            .prompt
+            .tools
+            .iter()
+            .map(|tool| gateway::RuntimeToolDefinition {
+                name: tool.name.to_string(),
+                description: tool.description.to_string(),
+                function: Some(gateway::RuntimeFunctionToolDefinition {
+                    input_schema_json: tool.input_schema.to_string(),
+                    output_schema_json: None,
+                }),
+            })
+            .collect(),
         limits: Some(gateway::ProviderRequestLimits {
             max_output_tokens: request
                 .limits
@@ -309,7 +355,15 @@ fn model_event(event: gateway::ProviderStreamEvent) -> Result<ModelEvent, ModelF
         Some(provider_stream_event::Payload::ProviderError(failed)) => {
             Err(provider_failure(failed.error))
         }
-        Some(provider_stream_event::Payload::ToolCallComplete(_)) | None => Err(protocol_failure()),
+        Some(provider_stream_event::Payload::ToolCallComplete(called)) => {
+            let input = canonical_text(&called.input_json).ok_or_else(protocol_failure)?;
+            Ok(ModelEvent::ToolUse {
+                call: ModelToolCallId(called.model_tool_call_id),
+                tool: called.name.into(),
+                input: input.into(),
+            })
+        }
+        None => Err(protocol_failure()),
     }
 }
 
@@ -335,7 +389,8 @@ impl<E: ProviderEvents> ModelStream for GatewayModelStream<E> {
             translated,
             Ok(ModelEvent::ThinkingStarted { .. }
                 | ModelEvent::Reasoning { .. }
-                | ModelEvent::Text { .. })
+                | ModelEvent::Text { .. }
+                | ModelEvent::ToolUse { .. })
         );
         Some(translated)
     }

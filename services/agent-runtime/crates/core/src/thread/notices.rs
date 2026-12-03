@@ -5,9 +5,12 @@ use crate::machine_table::{MachineChange, MachineRow};
 use crate::prompt::Announced;
 use crate::session_config::{DriveAccess, SessionConfig};
 use crate::thread::inputs::NoticeBody;
-use crate::thread::prompt_build::{computer_added, computer_removed, computer_replaced};
+use crate::thread::prompt_build::{
+    computer_added, computer_removed, computer_replaced, tools_removed,
+};
 use crate::thread::snapshot::ThreadRole;
 use crate::thread::task::Resident;
+use crate::tools::catalog::Tool;
 
 pub(super) struct CatchUp {
     pub(super) version: PromptVersion,
@@ -60,6 +63,45 @@ fn next(thread: &Resident) -> Next {
         generation: thread.config.generation,
         drives: announced.drives.clone(),
         computers,
+        tools: announced.tools.clone(),
+    };
+    let tools_of = |key: NoticeKey| {
+        let held: Vec<Tool> = thread
+            .toolbox
+            .enabled(&thread.config.tool_policy)
+            .into_iter()
+            .filter(|tool| {
+                prompt
+                    .frozen
+                    .tools
+                    .iter()
+                    .any(|spec| spec.name.as_ref() == tool.name())
+            })
+            .collect();
+        if held == announced.tools {
+            return None;
+        }
+        let removed: Vec<Tool> = announced
+            .tools
+            .iter()
+            .copied()
+            .filter(|tool| !held.contains(tool))
+            .collect();
+        Some(Owed::Notice(Telling {
+            key,
+            text: if removed.is_empty() {
+                String::new().into()
+            } else {
+                tools_removed(&removed).into()
+            },
+            announced: Announced {
+                generation: thread.config.generation,
+                drives: announced.drives.clone(),
+                computers: announced.computers.clone(),
+                tools: held,
+            },
+            input: None,
+        }))
     };
     if let Some(catch_up) = &thread.catch_up {
         let key = |kind: &str| NoticeKey(format!("notice:catchup:{}:{kind}", catch_up.version.0));
@@ -98,6 +140,9 @@ fn next(thread: &Resident) -> Next {
                 announced: told(computers),
                 input: None,
             }));
+        }
+        if let Some(owed) = tools_of(key("tools")) {
+            return Next::Owed(owed);
         }
         if announced.drives != catch_up.config.drives {
             return Next::Owed(Owed::Drives(DriveChange {
@@ -146,6 +191,12 @@ fn next(thread: &Resident) -> Next {
             announced: told(computers),
             input: Some(notice.id.clone()),
         }));
+    }
+    if let Some(owed) = tools_of(NoticeKey(format!(
+        "notice:{}:tools",
+        thread.config.generation.0
+    ))) {
+        return Next::Owed(owed);
     }
     if announced.drives != thread.config.drives {
         return Next::Owed(Owed::Drives(DriveChange {

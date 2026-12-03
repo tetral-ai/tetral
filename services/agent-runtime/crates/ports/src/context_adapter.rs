@@ -9,13 +9,13 @@ use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{
-    ContextSequence, DriveId, PromptVersion, RescheduleBudget, RuntimeInputId,
+    ContextSequence, DriveId, PromptVersion, RescheduleBudget, RuntimeInputId, TaskId,
 };
 use tetral_runtime_core::ports::ContextPort;
 use tetral_runtime_core::ports::context_port::{
     DriveSettingsRead, InputCommit, InterruptCommit, InterruptIdentity, InterruptReceipt,
-    LoadCause, NoticeAppend, NoticeCommit, PromptStore, PromptWrite, RecoverySource, SessionFacts,
-    SessionLoad, ThreadLoad,
+    LoadCause, NoticeAppend, NoticeCommit, NotificationCommit, PromptStore, PromptWrite,
+    RecoverySource, SessionFacts, SessionLoad, ThreadLoad,
 };
 use tetral_runtime_core::prompt::{Announced, CacheHint, DriveSettings, FrozenPrompt, SegmentKind};
 use tetral_runtime_core::retry_policies::input_commit_retry_policy;
@@ -25,19 +25,20 @@ use tetral_runtime_kernel::{StopSignal, race, retry};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::{
     append_runtime_notification_response, commit_inputs_committed, commit_inputs_response,
-    read_drive_settings_response, read_input_content_response, store_thread_prompt_response,
+    commit_task_notification_result_response, read_drive_settings_response,
+    read_input_content_response, store_thread_prompt_response,
 };
 
 use crate::agent_controller_adapter::{AgentControllerAdapter, FirstThreadLoad};
 use crate::agent_controller_calls::AgentControllerCalls;
 use crate::agent_controller_methods::{
-    AppendRuntimeNotification, CommitInputs, LoadContext, ReadDriveSettings, ReadInputContent,
-    StoreThreadPrompt,
+    AppendRuntimeNotification, CommitInputs, CommitTaskNotificationResult, LoadContext,
+    ReadDriveSettings, ReadInputContent, StoreThreadPrompt,
 };
 use crate::load_assembly::LoadAssembly;
 use crate::scope_wire::wire_scope;
 use crate::thread_load::{announced_json, context_entry, thread_snapshot};
-use crate::tool_results::are_well_formed;
+use crate::tool_results::closed_calls;
 
 const MALFORMED: RuntimeFailure = RuntimeFailure::MalformedAgentControllerAnswer;
 const LARGEST_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
@@ -222,10 +223,9 @@ impl<B: AgentControllerCalls> AgentControllerAdapter<B> {
 fn interrupt_receipt(
     applied: agent_controller::CommitInputsInterruptApplication,
 ) -> Result<InterruptReceipt, RuntimeFailure> {
-    if !are_well_formed(&applied.interrupt_tool_results) {
-        return Err(MALFORMED);
-    }
+    let closed = closed_calls(&applied.interrupt_tool_results).ok_or(MALFORMED)?;
     Ok(InterruptReceipt {
+        closed,
         cancelled: applied
             .cancelled_runtime_input_ids
             .into_iter()
@@ -333,6 +333,55 @@ impl<B: AgentControllerCalls> ContextPort for AgentControllerAdapter<B> {
             Some(commit_inputs_response::Outcome::Stale(_)) => Ok(InputCommit::Stale),
             Some(commit_inputs_response::Outcome::BarrierStale(_)) => Ok(InputCommit::BarrierStale),
             Some(commit_inputs_response::Outcome::Committed(_)) | None => Err(MALFORMED),
+        }
+    }
+
+    async fn commit_task_notification(
+        &self,
+        signal: &StopSignal,
+        scope: &ThreadScope,
+        input: &RuntimeInputId,
+    ) -> Result<NotificationCommit, RuntimeFailure> {
+        let request = agent_controller::CommitTaskNotificationResultRequest {
+            scope: Some(wire_scope(scope)),
+            runtime_input_id: input.0.clone(),
+        };
+        let policy = input_commit_retry_policy();
+        let committed = retry(signal, &policy, |_| {
+            let call = self
+                .calls
+                .call::<CommitTaskNotificationResult>(request.clone(), None);
+            async move {
+                race(signal, call)
+                    .await
+                    .unwrap_or(Err(RuntimeFailure::AgentControllerCall(
+                        GrpcCode::Cancelled,
+                    )))
+            }
+        })
+        .await?;
+        match committed.outcome {
+            Some(commit_task_notification_result_response::Outcome::Committed(committed)) => {
+                let entry = committed.committed_entry.as_ref().ok_or(MALFORMED)?;
+                if committed.task_id.is_empty() {
+                    return Err(MALFORMED);
+                }
+                Ok(NotificationCommit::Committed {
+                    entry: context_entry(entry)?,
+                    task: TaskId(committed.task_id),
+                })
+            }
+            Some(
+                commit_task_notification_result_response::Outcome::Parked(_)
+                | commit_task_notification_result_response::Outcome::Rejected(_),
+            ) => Ok(NotificationCommit::Dropped),
+            Some(commit_task_notification_result_response::Outcome::BarrierStale(_)) => {
+                Ok(NotificationCommit::BarrierStale)
+            }
+            Some(commit_task_notification_result_response::Outcome::Stale(_)) => {
+                Ok(NotificationCommit::Stale)
+            }
+            None => Err(MALFORMED),
         }
     }
 
@@ -446,6 +495,7 @@ impl<B: AgentControllerCalls> ContextPort for AgentControllerAdapter<B> {
                         Ok(NoticeCommit::Committed(Some(Arc::new(ContextEntry {
                             sequence: ContextSequence(sequence),
                             kind: EntryKind::Notification,
+                            source: None,
                             input: None,
                             notice: Some(notice.key),
                             request: None,

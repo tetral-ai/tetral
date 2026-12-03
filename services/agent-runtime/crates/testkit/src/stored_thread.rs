@@ -1,13 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use prost::Message;
+use serde_json::{Value, json};
+use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_kernel::{Either, Spawner, Task, either};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::{
-    append_runtime_notification_response, commit_inputs_committed, commit_inputs_response,
-    commit_runtime_termination_response, finish_idle_response, read_drive_settings_response,
-    store_thread_prompt_response, write_event_response, write_request_end_committed,
-    write_request_end_response,
+    admit_tool_call_response, admit_tool_control_response, append_runtime_notification_response,
+    await_tool_call_response, cancel_tool_call_response, commit_inputs_committed,
+    commit_inputs_response, commit_runtime_termination_response,
+    commit_task_notification_result_response, finish_idle_response, read_drive_settings_response,
+    settle_machine_call_result_response, settle_tool_result_response, store_thread_prompt_response,
+    write_event_response, write_request_end_committed, write_request_end_response,
 };
+use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 
 use crate::fake_agent_controller::{FakeAgentController, HeldCall, held_calls};
 use crate::fake_gateway::{FakeGateway, HeldRequest};
@@ -15,6 +21,118 @@ use crate::fake_gateway::{FakeGateway, HeldRequest};
 pub const BINDING_TOKEN: &str = "binding-token";
 pub const REPLY_CUT_TEXT: &str =
     "The previous response was interrupted by the user before it was complete.";
+pub const NO_EFFECT_TEXT: &str = "Tool execution was cancelled; the call took no effect.";
+pub const UNKNOWN_OUTCOME_TEXT: &str = "The outcome of the tool call is unknown.";
+pub const REJECTED_TEXT: &str = "The computer rejected the tool call.";
+pub const NOT_EXECUTED_TEXT: &str = "The tool call was not executed: the computer is offline.";
+pub const COMMAND_ENDED_TEXT: &str = "Process exited with code 0";
+pub const CLIENT_DENIAL_TEXT: &str = "The user denied this tool call.";
+pub const FIRST_MODEL_SESSION: i64 = 1_000;
+
+const MESSAGES: &str = "messages";
+const CONFIRMATION: &str = "tool_confirmation";
+const TASK_NOTIFICATION: &str = "task_notification";
+const INTERRUPT: &str = "interrupt_control";
+const MACHINE_TOOL: &str = "machine_tool";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MachineEnd {
+    Completed { output: Value, is_error: bool },
+    Running,
+    Rejected,
+    NotExecuted,
+    UnknownOutcome,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdmissionAnswer {
+    TooLarge { limit: &'static str, bytes: i64 },
+    ComputerNotAttached,
+    Stale,
+    Fails(GrpcCode),
+    RecordedThenConflicts,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredResult {
+    pub output: Value,
+    pub is_error: bool,
+    pub session: Option<i64>,
+    pub at: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MachineCall {
+    pub task: String,
+    pub computer: Option<String>,
+    pub input: Value,
+    pub sandbox: Option<Value>,
+    pub started: u64,
+    pub requests: u32,
+    pub end: Option<MachineEnd>,
+    pub consumed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredCall {
+    pub event: String,
+    pub request: String,
+    pub call: String,
+    pub tool: String,
+    pub input: String,
+    pub permission: String,
+    pub evaluation: Option<String>,
+    pub deny_message: Option<String>,
+    pub route: String,
+    pub decision: Option<String>,
+    pub client_deny_message: Option<String>,
+    pub declared: u64,
+    pub machine: Option<MachineCall>,
+    pub result: Option<StoredResult>,
+    write: String,
+    declaration: Vec<u8>,
+    sequence: i64,
+}
+
+impl StoredCall {
+    fn is_denied(&self) -> bool {
+        self.permission == "deny" || self.decision.as_deref() == Some("deny")
+    }
+
+    fn may_run(&self) -> bool {
+        self.permission == "allow"
+            || (self.permission == "ask" && self.decision.as_deref() == Some("allow"))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackgroundCommand {
+    pub session: i64,
+    pub task: String,
+    pub ended: bool,
+    pub notified: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct InboxRow {
+    kind: &'static str,
+    content: String,
+    delivered: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct RunFacts {
+    status: Option<&'static str>,
+    run: Option<String>,
+    attempts: i32,
+    retry_at: Option<String>,
+    turn_error: Option<agent_controller::TurnError>,
+    stop: Option<agent_controller::IdleStopReason>,
+    open: Option<agent_controller::LoadedModelRequest>,
+    ended: Option<agent_controller::LoadedModelRequest>,
+    completed: Option<agent_controller::LoadedModelRequest>,
+    settled_interrupt: i64,
+}
 
 #[derive(Default)]
 pub struct StoredThread {
@@ -28,9 +146,22 @@ pub struct StoredThread {
     mailbox: BTreeMap<i64, String>,
     claimed: Vec<String>,
     settled: BTreeSet<String>,
-    active_interrupt: Option<String>,
     owes_a_turn_error: bool,
+    turn_errors: Vec<agent_controller::TurnError>,
     receipts: BTreeMap<String, agent_controller::CommitInputsInterruptApplication>,
+    tick: u64,
+    entries: Vec<agent_controller::LoadedEntry>,
+    facts: RunFacts,
+    prompt: Option<agent_controller::LoadedThreadPrompt>,
+    rows: BTreeMap<String, InboxRow>,
+    calls: Vec<StoredCall>,
+    commands: Vec<BackgroundCommand>,
+    refusals: BTreeMap<String, AdmissionAnswer>,
+    awaiting: Vec<(String, HeldCall)>,
+    notifications: BTreeMap<String, agent_controller::CommitTaskNotificationResultCommitted>,
+    conflicts: Vec<String>,
+    cancels: Vec<String>,
+    run_interrupted: bool,
 }
 
 impl StoredThread {
@@ -79,20 +210,892 @@ impl StoredThread {
     }
 
     pub fn place_in_mailbox(&mut self, input: &str, order: i64) {
-        self.mailbox.insert(order, input.to_owned());
+        let text = self.texts.get(input).map_or(input, String::as_str);
+        let content =
+            json!([{"type": "user.message", "content": [{"type": "text", "text": text}]}]);
+        self.place_row(input, order, MESSAGES, content.to_string());
     }
 
     pub fn place_interrupt(&mut self, interrupt: &str, order: i64) {
-        self.mailbox.insert(order, interrupt.to_owned());
-        self.active_interrupt = Some(interrupt.to_owned());
+        self.place_row(interrupt, order, INTERRUPT, String::new());
+    }
+
+    pub fn place_answer(
+        &mut self,
+        input: &str,
+        order: i64,
+        event: &str,
+        decision: &str,
+        deny_message: Option<&str>,
+    ) {
+        let Some(index) = self.index_of(event) else {
+            panic!("the client answers a call that is declared, and {event} is not");
+        };
+        let call = &mut self.calls[index];
+        assert!(
+            call.permission == "ask" && call.decision.is_none() && call.result.is_none(),
+            "the client answers a call that waits for its answer, and {event} does not"
+        );
+        call.decision = Some(decision.to_owned());
+        call.client_deny_message = deny_message.map(str::to_owned);
+        let mut answer = json!({"tool_use_id": event, "result": decision});
+        if let Some(message) = deny_message {
+            answer["deny_message"] = json!(message);
+        }
+        self.place_row(input, order, CONFIRMATION, json!([answer]).to_string());
+    }
+
+    fn place_row(&mut self, input: &str, order: i64, kind: &'static str, content: String) {
+        self.mailbox.insert(order, input.to_owned());
+        self.rows.insert(
+            input.to_owned(),
+            InboxRow {
+                kind,
+                content,
+                delivered: false,
+            },
+        );
+    }
+
+    pub fn deliver(&mut self, input: &str) {
+        if let Some(row) = self.rows.get_mut(input) {
+            row.delivered = true;
+        }
+    }
+
+    pub fn calls(&self) -> &[StoredCall] {
+        &self.calls
+    }
+
+    pub fn call(&self, model_call: &str) -> Option<&StoredCall> {
+        self.calls.iter().rev().find(|call| call.call == model_call)
+    }
+
+    pub fn commands(&self) -> &[BackgroundCommand] {
+        &self.commands
+    }
+
+    pub fn conflicts(&self) -> &[String] {
+        &self.conflicts
+    }
+
+    pub fn cancels(&self) -> &[String] {
+        &self.cancels
+    }
+
+    pub fn entries(&self) -> &[agent_controller::LoadedEntry] {
+        &self.entries
+    }
+
+    pub fn open_request(&self) -> Option<&str> {
+        self.facts
+            .open
+            .as_ref()
+            .map(|open| open.model_request_id.as_str())
+    }
+
+    pub fn status(&self) -> (&'static str, Option<&agent_controller::IdleStopReason>) {
+        (
+            self.facts.status.unwrap_or("idle"),
+            self.facts.stop.as_ref(),
+        )
+    }
+
+    pub fn turn_errors(&self) -> &[agent_controller::TurnError] {
+        &self.turn_errors
+    }
+
+    pub fn announced_tools(&self) -> Vec<String> {
+        let Some(prompt) = &self.prompt else {
+            return Vec::new();
+        };
+        parsed(&prompt.announced_state_json)["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|tool| tool.as_str().map(str::to_owned))
+            .collect()
+    }
+
+    pub fn notices(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.kind == "runtime_notification")
+            .flat_map(|entry| &entry.parts_json)
+            .map(|part| parsed(part)["text"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    }
+
+    pub fn unsettled_inputs(&self) -> Vec<(i64, String)> {
+        self.mailbox
+            .iter()
+            .filter(|(_, input)| !self.settled.contains(*input))
+            .map(|(order, input)| (*order, input.clone()))
+            .collect()
+    }
+
+    pub fn has_settled(&self, input: &str) -> bool {
+        self.settled.contains(input)
+    }
+
+    pub fn awaited(&self) -> Vec<String> {
+        self.awaiting
+            .iter()
+            .filter(|(_, held)| !held.is_dropped())
+            .map(|(event, _)| event.clone())
+            .collect()
+    }
+
+    pub fn refuse_admission(&mut self, model_call: &str, answer: AdmissionAnswer) {
+        self.refusals.insert(model_call.to_owned(), answer);
+    }
+
+    pub fn end_machine_call(&mut self, event: &str, end: MachineEnd) {
+        self.tick += 1;
+        let Some(index) = self.index_of(event) else {
+            panic!("a machine ends a call that is declared, and {event} is not");
+        };
+        let Some(machine) = self.calls[index].machine.as_mut() else {
+            panic!("a machine ends a call that was admitted, and {event} was not");
+        };
+        if machine.end.is_some() || machine.consumed {
+            return;
+        }
+        machine.end = Some(end);
+        let (settled, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.awaiting)
+            .into_iter()
+            .partition(|(awaited, _)| awaited == event);
+        self.awaiting = waiting;
+        for (_, held) in settled {
+            let _ = held.answer(&settled_answer());
+        }
+    }
+
+    pub fn end_command(&mut self, task: &str, order: i64) -> Option<String> {
+        self.tick += 1;
+        if let Some(command) = self
+            .commands
+            .iter_mut()
+            .find(|command| command.task == task && !command.ended)
+        {
+            command.ended = true;
+            let input = format!("task_notification:{task}");
+            let content = json!({
+                "task_id": task,
+                "source_tool_use_event_id": task.trim_start_matches("task_"),
+                "status": "completed",
+            });
+            self.place_row(&input, order, TASK_NOTIFICATION, content.to_string());
+            return Some(input);
+        }
+        let unannounced = self.calls.iter_mut().find_map(|call| {
+            call.machine
+                .as_mut()
+                .filter(|machine| machine.task == task && !machine.consumed)
+        });
+        if let Some(machine) = unannounced
+            && machine.end == Some(MachineEnd::Running)
+        {
+            machine.end = Some(MachineEnd::Completed {
+                output: json!(COMMAND_ENDED_TEXT),
+                is_error: false,
+            });
+        }
+        None
+    }
+
+    pub fn notification_payload(&self, input: &str) -> Option<String> {
+        self.rows
+            .get(input)
+            .filter(|row| row.kind == TASK_NOTIFICATION)
+            .map(|row| row.content.clone())
+    }
+
+    fn index_of(&self, event: &str) -> Option<usize> {
+        self.calls.iter().position(|call| call.event == event)
+    }
+
+    fn reply_sequence(&mut self, request: &str) -> i64 {
+        if let Some(sequence) = self.reply {
+            return sequence;
+        }
+        let sequence = self.place();
+        self.reply = Some(sequence);
+        self.entries.push(agent_controller::LoadedEntry {
+            sequence,
+            kind: "assistant".to_owned(),
+            model_request_id: Some(request.to_owned()),
+            ..Default::default()
+        });
+        sequence
+    }
+
+    fn extend_entry(&mut self, sequence: i64, parts: Vec<String>) {
+        let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.sequence == sequence)
+        else {
+            panic!(
+                "the stored thread extends an entry that it holds, and holds none at {sequence}"
+            );
+        };
+        entry.parts_json.extend(parts);
+    }
+
+    fn give_result(
+        &mut self,
+        index: usize,
+        output: Value,
+        is_error: bool,
+        session: Option<i64>,
+    ) -> agent_controller::RuntimeContextToolResult {
+        let at = self.tick;
+        let call = &mut self.calls[index];
+        assert!(
+            call.result.is_none(),
+            "a call has one result, and {} was given a second",
+            call.event
+        );
+        call.result = Some(StoredResult {
+            output: output.clone(),
+            is_error,
+            session,
+            at,
+        });
+        if let Some(machine) = call.machine.as_mut() {
+            machine.consumed = true;
+        }
+        let mut part =
+            json!({"type": "tool_result", "modelToolCallId": call.call, "output": output});
+        if is_error {
+            part["isError"] = json!(true);
+        }
+        let result = agent_controller::RuntimeContextToolResult {
+            model_tool_call_id: call.call.clone(),
+            output_json: output.to_string(),
+            is_error,
+        };
+        let sequence = call.sequence;
+        self.extend_entry(sequence, vec![part.to_string()]);
+        result
+    }
+
+    fn stored_result(&self, index: usize) -> Option<agent_controller::RuntimeContextToolResult> {
+        let call = &self.calls[index];
+        call.result
+            .as_ref()
+            .map(|result| agent_controller::RuntimeContextToolResult {
+                model_tool_call_id: call.call.clone(),
+                output_json: result.output.to_string(),
+                is_error: result.is_error,
+            })
+    }
+
+    fn close_out(&mut self) -> Vec<agent_controller::RuntimeInterruptToolResult> {
+        let mut closed = Vec::new();
+        for index in 0..self.calls.len() {
+            let call = &self.calls[index];
+            if call.result.is_some() {
+                continue;
+            }
+            let (output, is_error) = match call.machine.as_ref().map(|machine| &machine.end) {
+                None if call.is_denied() => (json!(denial_text(call)), true),
+                None => (json!(NO_EFFECT_TEXT), true),
+                Some(Some(MachineEnd::Completed { output, is_error })) => {
+                    (output.clone(), *is_error)
+                }
+                Some(Some(MachineEnd::Rejected)) => (json!(REJECTED_TEXT), true),
+                Some(Some(MachineEnd::NotExecuted)) => (json!(NOT_EXECUTED_TEXT), true),
+                Some(Some(MachineEnd::Running | MachineEnd::UnknownOutcome) | None) => {
+                    (json!(UNKNOWN_OUTCOME_TEXT), true)
+                }
+            };
+            let tool_use_event_id = call.event.clone();
+            let result = self.give_result(index, output, is_error, None);
+            closed.push(agent_controller::RuntimeInterruptToolResult {
+                tool_use_event_id,
+                result: Some(result),
+            });
+        }
+        for (_, held) in std::mem::take(&mut self.awaiting) {
+            let _ = held.fail(GrpcCode::FailedPrecondition);
+        }
+        closed
+    }
+
+    fn declare(&mut self, held: HeldCall, asked: agent_controller::WriteEventRequest) {
+        let Some(declaration) = asked.tool_declaration.clone() else {
+            panic!("a declaration carries the call that it declares");
+        };
+        let encoded = declaration.encode_to_vec();
+        let committed = |event_id: &str, sequence: i64| agent_controller::WriteEventResponse {
+            outcome: Some(write_event_response::Outcome::Committed(
+                agent_controller::WriteEventCommitted {
+                    event_id: event_id.to_owned(),
+                    assigned_message_sequence: Some(sequence),
+                },
+            )),
+        };
+        if let Some(stored) = self
+            .calls
+            .iter()
+            .find(|call| call.write == asked.runtime_write_id)
+        {
+            if stored.declaration != encoded || stored.request != asked.model_request_id {
+                self.conflicts.push(asked.runtime_write_id.clone());
+                let _ = held.fail(GrpcCode::AlreadyExists);
+                return;
+            }
+            let _ = held.answer(&committed(&stored.event, stored.sequence));
+            return;
+        }
+        assert_eq!(
+            self.open_request(),
+            Some(asked.model_request_id.as_str()),
+            "a call is declared under the open model request"
+        );
+        assert!(
+            asked.event_type.is_empty()
+                && asked.payload_json.is_empty()
+                && asked.assistant_context_delta.is_none()
+                && asked.preallocated_event_id.is_none()
+                && asked.request_kind.is_empty(),
+            "a declaration carries its call alone"
+        );
+        assert!(
+            !declaration.model_tool_call_id.is_empty()
+                && !declaration.tool_name.is_empty()
+                && declaration.event_kind == agent_controller::RuntimeToolEventKind::Tool as i32
+                && matches!(
+                    declaration.evaluated_permission.as_str(),
+                    "allow" | "ask" | "deny"
+                )
+                && matches!(
+                    declaration.route_capability.as_str(),
+                    "machine_tool" | "machine_control"
+                )
+                && (declaration.evaluated_permission == "deny")
+                    == declaration.deny_message.is_some(),
+            "a declaration is one row of the decision table: {declaration:?}"
+        );
+        assert!(
+            !self.calls.iter().any(|call| {
+                call.request == asked.model_request_id
+                    && call.call == declaration.model_tool_call_id
+            }),
+            "a call of one reply is declared once: {}",
+            declaration.model_tool_call_id
+        );
+        let provider_input = declaration
+            .distinct_provider_input_json
+            .as_deref()
+            .unwrap_or(&declaration.public_execution_input_json);
+        let mut parts: Vec<String> = declaration
+            .leading_reasoning
+            .iter()
+            .map(reasoning_part)
+            .collect();
+        parts.push(
+            json!({
+                "type": "tool_call",
+                "modelToolCallId": declaration.model_tool_call_id,
+                "toolName": declaration.tool_name,
+                "canonicalInput": parsed(provider_input),
+            })
+            .to_string(),
+        );
+        let sequence = self.reply_sequence(&asked.model_request_id);
+        self.extend_entry(sequence, parts);
+        let event = self.event();
+        let _ = held.answer(&committed(&event, sequence));
+        self.calls.push(StoredCall {
+            event,
+            request: asked.model_request_id,
+            call: declaration.model_tool_call_id,
+            tool: declaration.tool_name,
+            input: declaration.public_execution_input_json,
+            permission: declaration.evaluated_permission,
+            evaluation: declaration.evaluation_json,
+            deny_message: declaration.deny_message,
+            route: declaration.route_capability,
+            decision: None,
+            client_deny_message: None,
+            declared: self.tick,
+            machine: None,
+            result: None,
+            write: asked.runtime_write_id,
+            declaration: encoded,
+            sequence,
+        });
+    }
+
+    fn settle_own(&mut self, held: HeldCall) {
+        let asked = held.request::<agent_controller::SettleToolResultRequest>();
+        let Some(settlement) = asked.settlement else {
+            panic!("a result write carries its settlement");
+        };
+        let Some(index) = self.index_of(&settlement.tool_use_event_id) else {
+            let _ = held.fail(GrpcCode::NotFound);
+            return;
+        };
+        if self.calls[index].machine.is_some() {
+            let _ = held.fail(GrpcCode::FailedPrecondition);
+            return;
+        }
+        let answer = |outcome| agent_controller::SettleToolResultResponse {
+            outcome: Some(outcome),
+        };
+        if let Some(result) = self.stored_result(index) {
+            let _ = held.answer(&answer(settle_tool_result_response::Outcome::Duplicate(
+                agent_controller::ToolResultDuplicate {
+                    result: Some(result),
+                },
+            )));
+            return;
+        }
+        let call = &self.calls[index];
+        let output = match &settlement.output_json {
+            None => {
+                assert!(
+                    call.is_denied() && !settlement.is_error,
+                    "a result with no output is the result of a denial, and {} has none",
+                    call.event
+                );
+                json!(denial_text(call))
+            }
+            Some(output) => {
+                assert!(
+                    call.may_run() && settlement.is_error,
+                    "the Runtime's own result is the error of a call that may run: {}",
+                    call.event
+                );
+                parsed(output)
+            }
+        };
+        let result = self.give_result(index, output, true, None);
+        let _ = held.answer(&answer(settle_tool_result_response::Outcome::Committed(
+            agent_controller::ToolResultCommitted {
+                result: Some(result),
+            },
+        )));
+    }
+
+    fn admit(&mut self, held: HeldCall) {
+        let (event, tool, computer, input, sandbox) = match held.method {
+            "AdmitToolCall" => {
+                let asked = held.request::<agent_controller::AdmitToolCallRequest>();
+                (
+                    asked.tool_use_event_id,
+                    Some(asked.tool),
+                    Some(asked.computer_id),
+                    parsed(&asked.input_json),
+                    Some(parsed(&asked.sandbox_policy_json)),
+                )
+            }
+            _ => {
+                let asked = held.request::<agent_controller::AdmitToolControlRequest>();
+                (
+                    asked.tool_use_event_id,
+                    None,
+                    None,
+                    json!({"task_id": asked.task_id, "chars": asked.chars, "wait_ms": asked.wait_ms}),
+                    None,
+                )
+            }
+        };
+        let is_control = tool.is_none();
+        let admitted = |task: &str, repeated: bool| -> Vec<u8> {
+            let task = agent_controller::ToolCallAdmitted {
+                task_id: task.to_owned(),
+            };
+            match (is_control, repeated) {
+                (false, false) => agent_controller::AdmitToolCallResponse {
+                    outcome: Some(admit_tool_call_response::Outcome::Admitted(task)),
+                }
+                .encode_to_vec(),
+                (false, true) => agent_controller::AdmitToolCallResponse {
+                    outcome: Some(admit_tool_call_response::Outcome::Duplicate(task)),
+                }
+                .encode_to_vec(),
+                (true, false) => agent_controller::AdmitToolControlResponse {
+                    outcome: Some(admit_tool_control_response::Outcome::Admitted(task)),
+                }
+                .encode_to_vec(),
+                (true, true) => agent_controller::AdmitToolControlResponse {
+                    outcome: Some(admit_tool_control_response::Outcome::Duplicate(task)),
+                }
+                .encode_to_vec(),
+            }
+        };
+        let Some(index) = self.index_of(&event) else {
+            let _ = held.fail(GrpcCode::NotFound);
+            return;
+        };
+        let tick = self.tick;
+        let refusal = self.refusals.remove(&self.calls[index].call);
+        let call = &mut self.calls[index];
+        if call.result.is_some() {
+            let _ = held.fail(GrpcCode::FailedPrecondition);
+            return;
+        }
+        if let Some(machine) = call.machine.as_mut() {
+            machine.requests += 1;
+            let _ = held.answer_encoded(admitted(&machine.task, true));
+            return;
+        }
+        assert!(
+            call.may_run(),
+            "the Runtime admits a call that may run, and {event} may not"
+        );
+        assert_eq!(
+            (call.route == MACHINE_TOOL, tool.as_deref()),
+            (!is_control, (!is_control).then_some(call.tool.as_str())),
+            "the Runtime admits a call by its declared route and tool"
+        );
+        match refusal {
+            Some(AdmissionAnswer::Fails(code)) => {
+                let _ = held.fail(code);
+                return;
+            }
+            Some(AdmissionAnswer::Stale) => {
+                let stale = agent_controller::ToolCallStale {};
+                let _ = if is_control {
+                    held.answer(&agent_controller::AdmitToolControlResponse {
+                        outcome: Some(admit_tool_control_response::Outcome::Stale(stale)),
+                    })
+                } else {
+                    held.answer(&agent_controller::AdmitToolCallResponse {
+                        outcome: Some(admit_tool_call_response::Outcome::Stale(stale)),
+                    })
+                };
+                return;
+            }
+            Some(AdmissionAnswer::ComputerNotAttached) => {
+                assert!(
+                    !is_control,
+                    "only a call that names a computer is refused for its computer, and {event} names a command"
+                );
+                let _ = held.answer(&agent_controller::AdmitToolCallResponse {
+                    outcome: Some(admit_tool_call_response::Outcome::ComputerNotAttached(
+                        agent_controller::ToolCallComputerNotAttached {},
+                    )),
+                });
+                return;
+            }
+            Some(AdmissionAnswer::TooLarge { limit, bytes }) => {
+                let large = agent_controller::ToolCallTooLarge {
+                    limit: limit.to_owned(),
+                    limit_bytes: bytes,
+                };
+                let _ = if is_control {
+                    held.answer(&agent_controller::AdmitToolControlResponse {
+                        outcome: Some(admit_tool_control_response::Outcome::TooLarge(large)),
+                    })
+                } else {
+                    held.answer(&agent_controller::AdmitToolCallResponse {
+                        outcome: Some(admit_tool_call_response::Outcome::TooLarge(large)),
+                    })
+                };
+                return;
+            }
+            Some(AdmissionAnswer::RecordedThenConflicts) | None => {}
+        }
+        let task = format!("task_{event}");
+        call.machine = Some(MachineCall {
+            task: task.clone(),
+            computer,
+            input,
+            sandbox,
+            started: tick,
+            requests: 1,
+            end: None,
+            consumed: false,
+        });
+        if refusal == Some(AdmissionAnswer::RecordedThenConflicts) {
+            let _ = held.fail(GrpcCode::AlreadyExists);
+            return;
+        }
+        let _ = held.answer_encoded(admitted(&task, false));
+    }
+
+    fn await_call(&mut self, held: HeldCall) {
+        let asked = held.request::<agent_controller::AwaitToolCallRequest>();
+        let machine = self
+            .index_of(&asked.tool_use_event_id)
+            .and_then(|index| self.calls[index].machine.as_ref());
+        match machine {
+            Some(machine) if !machine.consumed && machine.end.is_some() => {
+                let _ = held.answer(&settled_answer());
+            }
+            Some(machine) if !machine.consumed => {
+                self.awaiting.push((asked.tool_use_event_id, held));
+            }
+            Some(_) | None => {
+                let _ = held.fail(GrpcCode::FailedPrecondition);
+            }
+        }
+    }
+
+    fn settle_machine_call(&mut self, held: HeldCall) {
+        let asked = held.request::<agent_controller::SettleMachineCallResultRequest>();
+        let Some(index) = self.index_of(&asked.tool_use_event_id) else {
+            let _ = held.fail(GrpcCode::NotFound);
+            return;
+        };
+        let answer = |result, session| agent_controller::SettleMachineCallResultResponse {
+            outcome: Some(settle_machine_call_result_response::Outcome::Settled(
+                agent_controller::MachineCallResultSettled {
+                    result: Some(result),
+                    model_session_id: session,
+                },
+            )),
+        };
+        if let Some(result) = self.stored_result(index) {
+            let session = self.calls[index]
+                .result
+                .as_ref()
+                .and_then(|stored| stored.session);
+            let _ = held.answer(&answer(result, session));
+            return;
+        }
+        let Some(MachineCall {
+            end: Some(end),
+            task,
+            ..
+        }) = self.calls[index].machine.clone()
+        else {
+            let _ = held.fail(GrpcCode::FailedPrecondition);
+            return;
+        };
+        let (output, is_error, session) = match end {
+            MachineEnd::Completed { output, is_error } => (output, is_error, None),
+            MachineEnd::Rejected => (json!(REJECTED_TEXT), true, None),
+            MachineEnd::NotExecuted => (json!(NOT_EXECUTED_TEXT), true, None),
+            MachineEnd::UnknownOutcome => (json!(UNKNOWN_OUTCOME_TEXT), true, None),
+            MachineEnd::Running => {
+                let session = FIRST_MODEL_SESSION + self.commands.len() as i64;
+                self.commands.push(BackgroundCommand {
+                    session,
+                    task,
+                    ended: false,
+                    notified: false,
+                });
+                (
+                    json!(format!("Process running with session ID {session}")),
+                    false,
+                    Some(session),
+                )
+            }
+        };
+        let result = self.give_result(index, output, is_error, session);
+        let _ = held.answer(&answer(result, session));
+    }
+
+    fn commit_notification(&mut self, held: HeldCall) {
+        let asked = held.request::<agent_controller::CommitTaskNotificationResultRequest>();
+        let input = asked.runtime_input_id;
+        let answer = |outcome| agent_controller::CommitTaskNotificationResultResponse {
+            outcome: Some(outcome),
+        };
+        if let Some(committed) = self.notifications.get(&input) {
+            let _ = held.answer(&answer(
+                commit_task_notification_result_response::Outcome::Committed(committed.clone()),
+            ));
+            return;
+        }
+        let task = input
+            .strip_prefix("task_notification:")
+            .unwrap_or_default()
+            .to_owned();
+        let command = self
+            .commands
+            .iter_mut()
+            .find(|command| command.task == task && command.ended && !command.notified);
+        let Some(command) = command else {
+            let _ = held.answer(&answer(
+                commit_task_notification_result_response::Outcome::Rejected(
+                    agent_controller::CommitTaskNotificationResultRejected::default(),
+                ),
+            ));
+            return;
+        };
+        command.notified = true;
+        let text = format!("The command with session ID {} ended.", command.session);
+        let entry = agent_controller::LoadedEntry {
+            sequence: self.place(),
+            kind: "runtime_notification".to_owned(),
+            input_key: Some(input.clone()),
+            parts_json: vec![json!({"type": "text", "text": text}).to_string()],
+            ..Default::default()
+        };
+        self.entries.push(entry.clone());
+        self.settled.insert(input.clone());
+        let committed = agent_controller::CommitTaskNotificationResultCommitted {
+            committed_entry: Some(entry),
+            task_id: task,
+        };
+        self.notifications.insert(input, committed.clone());
+        let _ = held.answer(&answer(
+            commit_task_notification_result_response::Outcome::Committed(committed),
+        ));
+    }
+
+    pub fn load(
+        &self,
+        thread: &str,
+        config: &str,
+        machines: &str,
+    ) -> agent_controller::LoadContextResponse {
+        let facts = &self.facts;
+        let waiting_calls = self
+            .calls
+            .iter()
+            .filter(|call| call.result.is_none())
+            .map(|call| agent_controller::LoadedToolCall {
+                tool_use_event_id: call.event.clone(),
+                model_request_id: call.request.clone(),
+                model_tool_call_id: call.call.clone(),
+                tool_name: call.tool.clone(),
+                route_capability: call.route.clone(),
+                evaluated_permission: call.permission.clone(),
+                decision: call.decision.clone(),
+                status: if call.permission == "ask" && call.decision.is_none() {
+                    "pending".to_owned()
+                } else {
+                    "resolving".to_owned()
+                },
+                mcp_server_name: None,
+            })
+            .collect();
+        let machine_calls = self
+            .calls
+            .iter()
+            .filter_map(|call| {
+                let machine = call.machine.as_ref().filter(|machine| !machine.consumed)?;
+                Some(agent_controller::LoadedMachineCall {
+                    tool_use_event_id: call.event.clone(),
+                    tool_kind: call.route.clone(),
+                    tool_name: call.tool.clone(),
+                    model_tool_call_id: Some(call.call.clone()),
+                    task_id: Some(machine.task.clone()),
+                    execution_state: if machine.end.is_some() {
+                        "terminal_unconsumed".to_owned()
+                    } else {
+                        "issued".to_owned()
+                    },
+                })
+            })
+            .collect();
+        let inputs = self
+            .mailbox
+            .iter()
+            .filter(|(_, input)| !self.settled.contains(*input))
+            .map(|(order, input)| {
+                let row = self.rows.get(input);
+                let content = row.map(|row| row.content.clone()).unwrap_or_default();
+                agent_controller::LoadedInput {
+                    runtime_input_id: input.clone(),
+                    input_kind: row.map_or(MESSAGES, |row| row.kind).to_owned(),
+                    status: if row.is_some_and(|row| row.delivered) {
+                        "accepted".to_owned()
+                    } else {
+                        "queued".to_owned()
+                    },
+                    run_id: facts.run.clone().filter(|_| self.claimed.contains(input)),
+                    content_bytes: content.len() as i64,
+                    content_json: Some(content),
+                    rejection_reason_code: None,
+                    accept_order: *order,
+                }
+            })
+            .collect();
+        agent_controller::LoadContextResponse {
+            runtime_binding_token: BINDING_TOKEN.to_owned(),
+            thread: Some(agent_controller::LoadedThread {
+                session_thread_id: thread.to_owned(),
+                role: "main".to_owned(),
+                status: facts.status.unwrap_or("idle").to_owned(),
+                run_id: facts.run.clone(),
+                run_interrupted: facts.run.is_some() && self.run_interrupted,
+                turn_error: facts.turn_error.clone(),
+                provider_attempts: facts.attempts,
+                retry_at: facts.retry_at.clone(),
+                stop_reason: facts.stop.clone(),
+                settled_interrupt_order: facts.settled_interrupt,
+                ..Default::default()
+            }),
+            open_requests: facts.open.iter().cloned().collect(),
+            latest_ended_request: facts.ended.clone(),
+            latest_completed_request: facts.completed.clone(),
+            waiting_calls,
+            machine_calls,
+            entries: self
+                .entries
+                .iter()
+                .cloned()
+                .map(|mut entry| {
+                    entry.content_bytes =
+                        entry.parts_json.iter().map(|part| part.len() as i64).sum();
+                    entry
+                })
+                .collect(),
+            inputs,
+            runtime_config_json: config.to_owned(),
+            retry_budgets: Some(agent_controller::RetryBudgets {
+                provider_reschedule: 3,
+                compaction_reschedule: 2,
+            }),
+            machine_table_json: machines.to_owned(),
+            thread_prompt: self.prompt.clone(),
+            background_tasks: self
+                .commands
+                .iter()
+                .filter(|command| !command.notified)
+                .map(|command| agent_controller::LoadedBackgroundTask {
+                    model_session_id: command.session,
+                    task_id: command.task.clone(),
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    pub fn provider_context(&self) -> Vec<gateway::ProviderContextEntry> {
+        self.entries
+            .iter()
+            .map(|entry| gateway::ProviderContextEntry {
+                role: if entry.kind == "assistant" {
+                    gateway::ProviderContextRole::Assistant
+                } else {
+                    gateway::ProviderContextRole::User
+                }
+                .into(),
+                content: entry
+                    .parts_json
+                    .iter()
+                    .map(|part| provider_item(part))
+                    .collect(),
+            })
+            .collect()
+    }
+
+    fn holds_an_interrupt(&self) -> bool {
+        self.mailbox.values().any(|input| {
+            !self.settled.contains(input)
+                && self
+                    .rows
+                    .get(input)
+                    .is_some_and(|row| row.kind == INTERRUPT)
+        })
     }
 
     fn refuses_for_its_interrupt(&self, held: &HeldCall) -> bool {
-        let Some(active) = &self.active_interrupt else {
+        if !self.holds_an_interrupt() {
             return false;
-        };
+        }
         match held.method {
-            "WriteEvent" | "FinishIdle" => true,
+            "WriteEvent" | "FinishIdle" | "CommitTaskNotificationResult" => true,
             "CommitInputs" => held
                 .request::<agent_controller::CommitInputsRequest>()
                 .interrupt_ref
@@ -100,28 +1103,60 @@ impl StoredThread {
             "WriteRequestEnd" => held
                 .request::<agent_controller::WriteRequestEndRequest>()
                 .interrupt_settlement
-                .is_none_or(|settled| settled.runtime_input_id != *active),
+                .is_none(),
             _ => false,
         }
     }
 
     fn input_entry(&mut self, input: &str) -> agent_controller::LoadedEntry {
         let sequence = self.place();
-        let parts_json = match self.parts.get(input) {
-            Some(parts) => parts.clone(),
+        self.settled.insert(input.to_owned());
+        let answer = self
+            .rows
+            .get(input)
+            .filter(|row| row.kind == CONFIRMATION)
+            .map(|row| parsed(&row.content));
+        let entry = match answer {
+            Some(answer) => {
+                let text = match (
+                    answer[0]["result"].as_str(),
+                    answer[0]["deny_message"].as_str(),
+                ) {
+                    (Some("allow"), _) => "Approval allowed".to_owned(),
+                    (_, Some(message)) if !message.is_empty() => {
+                        format!("Approval denied: {message}")
+                    }
+                    _ => "Approval denied".to_owned(),
+                };
+                agent_controller::LoadedEntry {
+                    sequence,
+                    kind: "user".to_owned(),
+                    source: Some(CONFIRMATION.to_owned()),
+                    input_key: Some(input.to_owned()),
+                    parts_json: vec![json!({"type": "text", "text": text}).to_string()],
+                    ..Default::default()
+                }
+            }
             None => {
-                let text = self.texts.get(input).map_or(input, String::as_str);
-                vec![serde_json::json!({"type": "text", "text": text}).to_string()]
+                let parts_json = match self.parts.get(input) {
+                    Some(parts) => parts.clone(),
+                    None => {
+                        let text = self.texts.get(input).map_or(input, String::as_str);
+                        vec![json!({"type": "text", "text": text}).to_string()]
+                    }
+                };
+                agent_controller::LoadedEntry {
+                    sequence,
+                    kind: "user".to_owned(),
+                    source: Some("user".to_owned()),
+                    input_key: Some(format!("{input}:0")),
+                    parts_json,
+                    ..Default::default()
+                }
             }
         };
-        self.settled.insert(input.to_owned());
-        agent_controller::LoadedEntry {
-            sequence,
-            kind: "user".to_owned(),
-            input_key: Some(format!("{input}:0")),
-            parts_json,
-            ..Default::default()
-        }
+        self.entries.push(entry.clone());
+        entry
     }
 
     fn interrupt_receipt(
@@ -148,15 +1183,20 @@ impl StoredThread {
             .range(..barrier)
             .map(|(_, input)| input.clone())
             .filter(|input| !self.settled.contains(input))
+            .filter(|input| {
+                self.rows
+                    .get(input)
+                    .is_none_or(|row| row.kind != TASK_NOTIFICATION)
+            })
             .collect();
         self.settled
             .extend(cancelled_runtime_input_ids.iter().cloned());
         self.settled.insert(interrupt.to_owned());
-        if self.active_interrupt.as_deref() == Some(interrupt) {
-            self.active_interrupt = None;
-        }
+        self.facts.settled_interrupt = self.facts.settled_interrupt.max(barrier);
+        self.run_interrupted = self.facts.run.is_some();
+        self.facts.retry_at = None;
         let receipt = agent_controller::CommitInputsInterruptApplication {
-            interrupt_tool_results: vec![],
+            interrupt_tool_results: self.close_out(),
             cancelled_runtime_input_ids,
             committed_entries,
         };
@@ -175,23 +1215,65 @@ impl StoredThread {
     }
 
     pub fn answer(&mut self, held: HeldCall) {
+        self.tick += 1;
         if self.refuses_for_its_interrupt(&held) {
             answer_refused_by_its_interrupt(held);
             return;
         }
+        match held.method {
+            "SettleToolResult" => return self.settle_own(held),
+            "AdmitToolCall" | "AdmitToolControl" => return self.admit(held),
+            "AwaitToolCall" => return self.await_call(held),
+            "SettleMachineCallResult" => return self.settle_machine_call(held),
+            "CommitTaskNotificationResult" => return self.commit_notification(held),
+            _ => {}
+        }
         let _ = match held.method {
+            "CancelToolCall" => {
+                let asked = held.request::<agent_controller::CancelToolCallRequest>();
+                self.cancels.push(asked.tool_use_event_id);
+                held.answer(&agent_controller::CancelToolCallResponse {
+                    outcome: Some(cancel_tool_call_response::Outcome::Cancelled(
+                        agent_controller::ToolCallCancelled {},
+                    )),
+                })
+            }
             "WriteEvent" => {
                 let asked = held.request::<agent_controller::WriteEventRequest>();
+                if asked.tool_declaration.is_some() {
+                    return self.declare(held, asked);
+                }
                 self.claimed.extend(asked.run_input_ids);
-                let sequence = asked.assistant_context_delta.map(|_| match self.reply {
-                    Some(sequence) => sequence,
-                    None => {
-                        let sequence = self.place();
-                        self.reply = Some(sequence);
-                        sequence
-                    }
+                let sequence = asked.assistant_context_delta.as_ref().map(|delta| {
+                    let sequence = self.reply_sequence(&asked.model_request_id);
+                    self.extend_entry(sequence, delta_parts(delta));
+                    sequence
                 });
                 let event_id = asked.preallocated_event_id.unwrap_or_else(|| self.event());
+                match asked.event_type.as_str() {
+                    "session.status_running" => {
+                        self.facts.run = Some(event_id.clone());
+                        self.facts.status = Some("running");
+                        self.facts.stop = None;
+                        self.run_interrupted = false;
+                    }
+                    "span.model_request_start" => {
+                        self.facts.status = Some("running");
+                        self.facts.retry_at = None;
+                        self.facts.open = Some(agent_controller::LoadedModelRequest {
+                            model_request_id: asked.model_request_id.clone(),
+                            request_kind: asked.request_kind.clone(),
+                            context_through_message_sequence: asked
+                                .context_through_message_sequence
+                                .unwrap_or_default(),
+                            start_event_id: event_id.clone(),
+                            state: "open".to_owned(),
+                            run_id: self.facts.run.clone(),
+                            ..Default::default()
+                        });
+                    }
+                    _ => {}
+                }
                 held.answer(&agent_controller::WriteEventResponse {
                     outcome: Some(write_event_response::Outcome::Committed(
                         agent_controller::WriteEventCommitted {
@@ -227,7 +1309,14 @@ impl StoredThread {
                 })
             }
             "StoreThreadPrompt" => {
+                let asked = held.request::<agent_controller::StoreThreadPromptRequest>();
                 self.prompt_version += 1;
+                self.prompt = Some(agent_controller::LoadedThreadPrompt {
+                    prompt_version: self.prompt_version,
+                    system_segments_json: asked.system_segments_json,
+                    tool_definitions_json: asked.tool_definitions_json,
+                    announced_state_json: asked.announced_state_json,
+                });
                 held.answer(&agent_controller::StoreThreadPromptResponse {
                     outcome: Some(store_thread_prompt_response::Outcome::Stored(
                         agent_controller::StoreThreadPromptStored {
@@ -259,9 +1348,25 @@ impl StoredThread {
                 let message_sequence = if asked.text.is_empty() && rendered.is_none() {
                     0
                 } else {
-                    self.place()
+                    let sequence = self.place();
+                    let text = rendered.as_deref().unwrap_or(&asked.text);
+                    self.entries.push(agent_controller::LoadedEntry {
+                        sequence,
+                        kind: "runtime_notification".to_owned(),
+                        notice_key: Some(asked.notice_key.clone()),
+                        parts_json: vec![json!({"type": "text", "text": text}).to_string()],
+                        ..Default::default()
+                    });
+                    sequence
                 };
+                if let Some(input) = asked.notice_key.strip_prefix("input:") {
+                    self.settled.insert(input.to_owned());
+                }
                 self.prompt_version += 1;
+                if let Some(prompt) = self.prompt.as_mut() {
+                    prompt.prompt_version = self.prompt_version;
+                    prompt.announced_state_json = asked.announced_state_json.clone();
+                }
                 held.answer(&agent_controller::AppendRuntimeNotificationResponse {
                     outcome: Some(append_runtime_notification_response::Outcome::Committed(
                         agent_controller::AppendRuntimeNotificationCommitted {
@@ -279,18 +1384,52 @@ impl StoredThread {
             "WriteRequestEnd" => {
                 let asked = held.request::<agent_controller::WriteRequestEndRequest>();
                 self.owes_a_turn_error = asked.turn_error.is_some();
+                self.facts.turn_error = asked.turn_error.clone();
+                self.turn_errors.extend(asked.turn_error.clone());
+                let ended =
+                    self.facts
+                        .open
+                        .take()
+                        .map(|open| agent_controller::LoadedModelRequest {
+                            state: match (&asked.interrupt_settlement, asked.is_error) {
+                                (Some(_), _) => "interrupted",
+                                (None, true) => "failed",
+                                (None, false) => "completed",
+                            }
+                            .to_owned(),
+                            error_kind: asked.is_error.then(|| asked.error_kind.clone()),
+                            usage: asked.usage.clone(),
+                            ..open
+                        });
+                if !asked.is_error {
+                    self.facts.completed = ended.clone();
+                }
+                self.facts.ended = ended;
                 let disposition = match asked.reschedule {
-                    Some(reschedule) => write_request_end_committed::Disposition::Rescheduled(
-                        agent_controller::RequestEndRescheduled {
-                            effective_deadline: reschedule.deadline,
-                        },
-                    ),
+                    Some(reschedule) => {
+                        self.facts.status = Some("rescheduling");
+                        self.facts.attempts = reschedule.attempt;
+                        self.facts.retry_at = Some(reschedule.deadline.clone());
+                        write_request_end_committed::Disposition::Rescheduled(
+                            agent_controller::RequestEndRescheduled {
+                                effective_deadline: reschedule.deadline,
+                            },
+                        )
+                    }
                     None => {
-                        let sealed = match (self.reply.take(), asked.trailing_context_delta) {
+                        let trailing = asked.trailing_context_delta.as_ref().map(delta_parts);
+                        let sealed = match (self.reply.take(), &trailing) {
                             (Some(sequence), _) => Some(sequence),
-                            (None, Some(_)) => Some(self.place()),
+                            (None, Some(_)) => {
+                                let sequence = self.reply_sequence(&asked.model_request_id);
+                                self.reply = None;
+                                Some(sequence)
+                            }
                             (None, None) => None,
                         };
+                        if let (Some(sequence), Some(parts)) = (sealed, trailing) {
+                            self.extend_entry(sequence, parts);
+                        }
                         write_request_end_committed::Disposition::Ordinary(
                             agent_controller::RequestEndOrdinary {
                                 sealed_message_sequence: sealed,
@@ -318,6 +1457,7 @@ impl StoredThread {
                     }),
                     _ => None,
                 };
+                self.entries.extend(cut_reply_entry.clone());
                 if let Some(settled) = &asked.interrupt_settlement {
                     self.interrupt_receipt(&settled.runtime_input_id);
                 }
@@ -334,6 +1474,20 @@ impl StoredThread {
                 })
             }
             "FinishIdle" => {
+                let asked = held.request::<agent_controller::FinishIdleRequest>();
+                let waits = asked
+                    .stop_reason
+                    .as_ref()
+                    .is_some_and(|stop| stop.r#type == "requires_action");
+                self.facts.status = Some("idle");
+                self.facts.run = None;
+                self.facts.stop = asked.stop_reason;
+                self.run_interrupted = false;
+                if !waits {
+                    self.facts.attempts = 0;
+                    self.facts.retry_at = None;
+                    self.facts.turn_error = None;
+                }
                 if std::mem::take(&mut self.owes_a_turn_error) {
                     let left: Vec<String> = std::mem::take(&mut self.claimed)
                         .into_iter()
@@ -385,6 +1539,130 @@ impl StoredThread {
 
 pub type HeldMethod = &'static str;
 
+pub fn thread_of(held: &HeldCall) -> String {
+    held.request::<Scoped>()
+        .scope
+        .map(|scope| scope.session_thread_id)
+        .unwrap_or_default()
+}
+
+fn parsed(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|_| panic!("the Runtime sends JSON, and sent {text}"))
+}
+
+fn denial_text(call: &StoredCall) -> String {
+    call.deny_message
+        .clone()
+        .or_else(|| call.client_deny_message.clone())
+        .filter(|message| !message.is_empty())
+        .unwrap_or_else(|| CLIENT_DENIAL_TEXT.to_owned())
+}
+
+fn settled_answer() -> agent_controller::AwaitToolCallResponse {
+    agent_controller::AwaitToolCallResponse {
+        outcome: Some(await_tool_call_response::Outcome::Settled(
+            agent_controller::ToolCallSettled {},
+        )),
+    }
+}
+
+fn reasoning_part(reasoning: &agent_controller::RuntimeContextReasoning) -> String {
+    let mut part = json!({"type": "reasoning", "text": reasoning.text});
+    if let Some(metadata) = &reasoning.provider_metadata_json {
+        part["providerMetadata"] = parsed(metadata);
+    }
+    part.to_string()
+}
+
+fn delta_parts(delta: &agent_controller::RuntimeContextDelta) -> Vec<String> {
+    use agent_controller::runtime_context_part::Content;
+    delta
+        .parts
+        .iter()
+        .map(|part| match &part.content {
+            Some(Content::Text(text)) => json!({"type": "text", "text": text.text}).to_string(),
+            Some(Content::Reasoning(reasoning)) => reasoning_part(reasoning),
+            other => panic!("a reply's write stores text and reasoning, and stored {other:?}"),
+        })
+        .collect()
+}
+
+fn key_sorted(value: &Value) -> Value {
+    match value {
+        Value::Object(object) => {
+            let mut keys: Vec<&String> = object.keys().collect();
+            keys.sort();
+            Value::Object(
+                keys.into_iter()
+                    .map(|key| (key.clone(), key_sorted(&object[key])))
+                    .collect(),
+            )
+        }
+        Value::Array(items) => Value::Array(items.iter().map(key_sorted).collect()),
+        other => other.clone(),
+    }
+}
+
+fn media(part: &Value) -> gateway::ProviderMediaRef {
+    gateway::ProviderMediaRef {
+        attachment_ref: part["attachmentRef"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        mime: part["mimeType"].as_str().unwrap_or_default().to_owned(),
+    }
+}
+
+fn provider_item(part_json: &str) -> gateway::ProviderContextItem {
+    use gateway::provider_context_item::Value as Item;
+    let part = parsed(part_json);
+    let text = |key: &str| part[key].as_str().unwrap_or_default().to_owned();
+    let value = match part["type"].as_str() {
+        Some("text") => Item::Text(gateway::ProviderContextText { text: text("text") }),
+        Some("reasoning") => Item::Reasoning(gateway::ProviderContextReasoning {
+            text: text("text"),
+            metadata_json: part
+                .get("providerMetadata")
+                .map(Value::to_string)
+                .unwrap_or_default(),
+        }),
+        Some("media") => Item::Media(media(&part)),
+        Some("tool_call") => Item::ToolCall(gateway::ProviderToolCall {
+            model_tool_call_id: text("modelToolCallId"),
+            name: text("toolName"),
+            input_json: key_sorted(&part["canonicalInput"]).to_string(),
+        }),
+        Some("tool_result") => {
+            let parts = part["output"]
+                .as_array()
+                .map(|parts| {
+                    parts
+                        .iter()
+                        .map(|part| gateway::ProviderToolResultPart {
+                            value: Some(match part["type"].as_str() {
+                                Some("media") => {
+                                    gateway::provider_tool_result_part::Value::Media(media(part))
+                                }
+                                _ => gateway::provider_tool_result_part::Value::Text(
+                                    part["text"].as_str().unwrap_or_default().to_owned(),
+                                ),
+                            }),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            Item::ToolResult(gateway::ProviderToolResult {
+                model_tool_call_id: text("modelToolCallId"),
+                is_error: part["isError"].as_bool().unwrap_or(false),
+                text: part["output"].as_str().map(str::to_owned),
+                parts,
+            })
+        }
+        other => panic!("the stored thread holds five kinds of part, and holds {other:?}"),
+    };
+    gateway::ProviderContextItem { value: Some(value) }
+}
+
 pub fn answer_stale(held: HeldCall) {
     let _ = match held.method {
         "WriteEvent" => held.answer(&agent_controller::WriteEventResponse {
@@ -426,6 +1704,40 @@ pub fn answer_stale(held: HeldCall) {
                 )),
             })
         }
+        "SettleToolResult" => held.answer(&agent_controller::SettleToolResultResponse {
+            outcome: Some(settle_tool_result_response::Outcome::Stale(
+                agent_controller::ToolResultStale {},
+            )),
+        }),
+        "AdmitToolCall" => held.answer(&agent_controller::AdmitToolCallResponse {
+            outcome: Some(admit_tool_call_response::Outcome::Stale(
+                agent_controller::ToolCallStale {},
+            )),
+        }),
+        "AdmitToolControl" => held.answer(&agent_controller::AdmitToolControlResponse {
+            outcome: Some(admit_tool_control_response::Outcome::Stale(
+                agent_controller::ToolCallStale {},
+            )),
+        }),
+        "AwaitToolCall" => held.answer(&agent_controller::AwaitToolCallResponse {
+            outcome: Some(await_tool_call_response::Outcome::Stale(
+                agent_controller::ToolCallStale {},
+            )),
+        }),
+        "SettleMachineCallResult" => {
+            held.answer(&agent_controller::SettleMachineCallResultResponse {
+                outcome: Some(settle_machine_call_result_response::Outcome::Stale(
+                    agent_controller::ToolCallStale {},
+                )),
+            })
+        }
+        "CommitTaskNotificationResult" => {
+            held.answer(&agent_controller::CommitTaskNotificationResultResponse {
+                outcome: Some(commit_task_notification_result_response::Outcome::Stale(
+                    agent_controller::CommitTaskNotificationResultStale {},
+                )),
+            })
+        }
         other => panic!("{other} has no answer that says the binding is stale"),
     };
 }
@@ -449,11 +1761,27 @@ fn answer_refused_by_its_interrupt(held: HeldCall) {
         "FinishIdle" => held.answer(&agent_controller::FinishIdleResponse {
             outcome: Some(finish_idle_response::Outcome::RefusedByInterrupt(refused)),
         }),
+        "CommitTaskNotificationResult" => {
+            held.answer(&agent_controller::CommitTaskNotificationResultResponse {
+                outcome: Some(
+                    commit_task_notification_result_response::Outcome::BarrierStale(
+                        agent_controller::CommitTaskNotificationResultBarrierStale {},
+                    ),
+                ),
+            })
+        }
         other => panic!("an interrupt refuses no {other}"),
     };
 }
 
-const TURN_WRITES: [HeldMethod; 9] = [
+const TURN_WRITES: [HeldMethod; 16] = [
+    "SettleToolResult",
+    "AdmitToolCall",
+    "AdmitToolControl",
+    "AwaitToolCall",
+    "SettleMachineCallResult",
+    "CommitTaskNotificationResult",
+    "CancelToolCall",
     "WriteEvent",
     "CommitInputs",
     "StoreThreadPrompt",

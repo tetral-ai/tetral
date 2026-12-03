@@ -2998,6 +2998,7 @@ type ResolveToolConfirmationRequest struct {
 	Decision          ToolConfirmationDecision `protobuf:"varint,9,opt,name=decision,proto3,enum=tetral.agent_runtime.v1.ToolConfirmationDecision" json:"decision,omitempty"`
 	DenyMessage       *string                  `protobuf:"bytes,10,opt,name=deny_message,json=denyMessage,proto3,oneof" json:"deny_message,omitempty"`
 	RuntimeProcessId  string                   `protobuf:"bytes,11,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
+	InputOrder        int64                    `protobuf:"varint,12,opt,name=input_order,json=inputOrder,proto3" json:"input_order,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -3107,6 +3108,13 @@ func (x *ResolveToolConfirmationRequest) GetRuntimeProcessId() string {
 		return x.RuntimeProcessId
 	}
 	return ""
+}
+
+func (x *ResolveToolConfirmationRequest) GetInputOrder() int64 {
+	if x != nil {
+		return x.InputOrder
+	}
+	return 0
 }
 
 type ResolveToolConfirmationResponse struct {
@@ -4311,7 +4319,7 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x12InterruptDuplicate\"t\n" +
 	"\x11InterruptRejected\x12A\n" +
 	"\x06reason\x18\x01 \x01(\x0e2).tetral.agent_runtime.v1.InterruptFailureR\x06reason\x12\x1c\n" +
-	"\tretryable\x18\x02 \x01(\bR\tretryable\"\x93\x04\n" +
+	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xb4\x04\n" +
 	"\x1eResolveToolConfirmationRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
@@ -4326,7 +4334,9 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\bdecision\x18\t \x01(\x0e21.tetral.agent_runtime.v1.ToolConfirmationDecisionR\bdecision\x12&\n" +
 	"\fdeny_message\x18\n" +
 	" \x01(\tH\x00R\vdenyMessage\x88\x01\x01\x12,\n" +
-	"\x12runtime_process_id\x18\v \x01(\tR\x10runtimeProcessIdB\x0f\n" +
+	"\x12runtime_process_id\x18\v \x01(\tR\x10runtimeProcessId\x12\x1f\n" +
+	"\vinput_order\x18\f \x01(\x03R\n" +
+	"inputOrderB\x0f\n" +
 	"\r_deny_message\"\x86\x03\n" +
 	"\x1fResolveToolConfirmationResponse\x12V\n" +
 	"\baccepted\x18\x01 \x01(\v28.tetral.agent_runtime.v1.ResolveToolConfirmationAcceptedH\x00R\baccepted\x12Y\n" +

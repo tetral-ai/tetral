@@ -3,8 +3,11 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
-use crate::ids::{AttachmentId, ContentDigest, InputOrder, MediaType, RunId, RuntimeInputId};
+use crate::ids::{
+    AttachmentId, ContentDigest, EventId, InputOrder, MediaType, RunId, RuntimeInputId,
+};
 use crate::machine_table::MachineMessage;
+use crate::tools::calls::Decision;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MessagePart {
@@ -24,6 +27,8 @@ pub struct UserMessage {
 pub enum InputContent {
     Messages(Vec<UserMessage>),
     Rejection,
+    Confirmation { call: EventId, decision: Decision },
+    TaskNotification,
     Stored { kind: Arc<str> },
 }
 
@@ -198,6 +203,16 @@ impl ThreadInputs {
             .collect()
     }
 
+    pub fn first_about_a_call(&self) -> Option<&AcceptedInput> {
+        self.accepted.iter().find(|held| {
+            !self.undelivered.contains(&held.id)
+                && matches!(
+                    held.content,
+                    InputContent::Confirmation { .. } | InputContent::TaskNotification
+                )
+        })
+    }
+
     pub fn has_a_delivered_input(&self) -> bool {
         self.accepted
             .iter()
@@ -325,6 +340,25 @@ enum DeliveredPart {
         attachment_ref: String,
         mime_type: String,
     },
+}
+
+const TASK_ENDS: [&str; 5] = [
+    "completed",
+    "failed",
+    "cancelled",
+    "expired",
+    "unknown_outcome",
+];
+
+#[derive(Deserialize)]
+struct DeliveredTaskEnd {
+    task_id: String,
+    status: String,
+}
+
+pub fn names_an_ended_task(notification_json: &str) -> bool {
+    serde_json::from_str::<DeliveredTaskEnd>(notification_json)
+        .is_ok_and(|end| !end.task_id.is_empty() && TASK_ENDS.contains(&end.status.as_str()))
 }
 
 pub fn delivered_messages(messages_json: &str) -> Option<Vec<UserMessage>> {

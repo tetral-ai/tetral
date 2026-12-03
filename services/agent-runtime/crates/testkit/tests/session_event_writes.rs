@@ -3,16 +3,16 @@ use std::time::Duration;
 
 use prost::Message;
 
-use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind};
+use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind, ToolOutput, UserSource};
 use tetral_runtime_core::failures::{RuntimeFailure, TurnWriteError, WriterErrorCode};
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{
     BindingGeneration, BindingId, ContextSequence, DeliveryCallId, EventId, InputKey, Milliseconds,
-    ModelRequestId, RetryAttempt, RunId, RuntimeInputId, RuntimeProcessId, SessionId,
-    SessionThreadId, TargetRuntimeId, WorkspaceId, WriteId,
+    ModelRequestId, ModelToolCallId, RetryAttempt, RunId, RuntimeInputId, RuntimeProcessId,
+    SessionId, SessionThreadId, TargetRuntimeId, WorkspaceId, WriteId,
 };
 use tetral_runtime_core::ports::context_port::{
-    InputCommit, InterruptCommit, InterruptIdentity, InterruptReceipt,
+    ClosedCall, InputCommit, InterruptCommit, InterruptIdentity, InterruptReceipt,
 };
 use tetral_runtime_core::ports::turn_port::{
     BlockWrite, BlockWritten, CompletedBlock, ErrorType, RequestEnd, RequestEnded,
@@ -407,6 +407,7 @@ fn stored_entry(sequence: i64) -> agent_controller::LoadedEntry {
     agent_controller::LoadedEntry {
         sequence,
         kind: "user".to_owned(),
+        source: Some("user".to_owned()),
         input_key: Some(format!("rin_01:{sequence}")),
         parts_json: vec![r#"{"type":"text","text":"hello"}"#.to_owned()],
         ..Default::default()
@@ -417,6 +418,7 @@ fn entry(sequence: i64) -> Arc<ContextEntry> {
     Arc::new(ContextEntry {
         sequence: ContextSequence(sequence),
         kind: EntryKind::User,
+        source: Some(UserSource::User),
         input: Some(InputKey(format!("rin_01:{sequence}"))),
         notice: None,
         request: None,
@@ -457,6 +459,19 @@ fn cancelled_tool(tool_use_event_id: &str) -> agent_controller::RuntimeInterrupt
         tool_use_event_id,
         r#""Tool execution was cancelled; the call took no effect.""#,
     )
+}
+
+fn closed_tool() -> ClosedCall {
+    ClosedCall {
+        call: EventId("evt-tool".to_owned()),
+        part: ContextPart::ToolResult {
+            call: ModelToolCallId("call-1".to_owned()),
+            output: ToolOutput::Text(
+                "Tool execution was cancelled; the call took no effect.".into(),
+            ),
+            is_error: true,
+        },
+    }
 }
 
 fn interrupt() -> InterruptIdentity {
@@ -612,7 +627,8 @@ fn a_commit_names_its_input_and_only_an_interrupt_names_its_call_and_each_answer
             .await,
             commit_answered(Commit::Interrupt, vec![Ok(inputs_committed(None))]).await,
         ];
-        let no_receipt = InterruptReceipt {
+        let closing_receipt = InterruptReceipt {
+            closed: vec![closed_tool()],
             cancelled: vec![],
             committed: vec![],
         };
@@ -650,7 +666,9 @@ fn a_commit_names_its_input_and_only_an_interrupt_names_its_call_and_each_answer
                     vec![interrupting()]
                 ),
                 (
-                    Ok(Committed::Interrupt(InterruptCommit::Committed(no_receipt))),
+                    Ok(Committed::Interrupt(InterruptCommit::Committed(
+                        closing_receipt
+                    ))),
                     vec![interrupting()]
                 ),
                 (malformed(), vec![interrupting()]),
@@ -1641,6 +1659,7 @@ fn receipt_of(cancelled: &[&str]) -> agent_controller::CommitInputsCommitted {
                 committed_entries: vec![agent_controller::LoadedEntry {
                     sequence: 7,
                     kind: "user".to_owned(),
+                    source: Some("user".to_owned()),
                     input_key: Some("rin_taken:0".to_owned()),
                     ..Default::default()
                 }],
@@ -1776,6 +1795,7 @@ fn an_interrupt_commit_answered_by_its_receipt_is_joined_and_applied_once_and_a_
                         ReceiptServed::Whole,
                         vec!["CommitInputs", read, read],
                         Ok(InterruptCommit::Committed(InterruptReceipt {
+                            closed: vec![closed_tool()],
                             cancelled: vec![
                                 RuntimeInputId("rin_a".to_owned()),
                                 RuntimeInputId("rin_b".to_owned())
@@ -1783,6 +1803,7 @@ fn an_interrupt_commit_answered_by_its_receipt_is_joined_and_applied_once_and_a_
                             committed: vec![Arc::new(ContextEntry {
                                 sequence: ContextSequence(7),
                                 kind: EntryKind::User,
+                                source: Some(UserSource::User),
                                 input: Some(InputKey("rin_taken:0".to_owned())),
                                 notice: None,
                                 request: None,
@@ -1951,16 +1972,19 @@ fn a_request_end_that_settles_an_interrupt_carries_the_entry_that_says_the_reply
             cut_notice: Some(Arc::new(ContextEntry {
                 sequence: ContextSequence(8),
                 kind: EntryKind::Notification,
+                source: None,
                 input: Some(InputKey("reply_cut:mreq_01".to_owned())),
                 notice: None,
                 request: None,
                 parts: vec![ContextPart::Text("cut".into())],
             })),
             interrupt: Some(InterruptReceipt {
+                closed: vec![closed_tool()],
                 cancelled: vec![RuntimeInputId("rin_b".to_owned())],
                 committed: vec![Arc::new(ContextEntry {
                     sequence: ContextSequence(7),
                     kind: EntryKind::User,
+                    source: Some(UserSource::User),
                     input: Some(InputKey("rin_taken:0".to_owned())),
                     notice: None,
                     request: None,

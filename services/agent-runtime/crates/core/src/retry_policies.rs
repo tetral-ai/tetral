@@ -22,6 +22,18 @@ pub fn input_commit_retry_policy() -> RetryPolicy<RuntimeFailure> {
     }
 }
 
+pub fn machine_call_retry_policy() -> RetryPolicy<RuntimeFailure> {
+    RetryPolicy {
+        schedule: Schedule::BeforeEach(&SESSION_EVENT_WRITE_SPACING),
+        retries: |failure| {
+            matches!(
+                failure.grpc_code(),
+                Some(GrpcCode::Unavailable | GrpcCode::DeadlineExceeded)
+            )
+        },
+    }
+}
+
 const THREAD_RELOAD_SPACING: [Duration; 5] = [
     Duration::from_millis(100),
     Duration::from_millis(300),

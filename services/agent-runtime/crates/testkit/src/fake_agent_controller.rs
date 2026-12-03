@@ -28,6 +28,7 @@ pub struct HeldCall {
     pub remaining: Option<Instant>,
     request: Vec<u8>,
     answer: oneshot::Sender<Reply>,
+    loses_its_answer: bool,
 }
 
 enum Reply {
@@ -93,7 +94,18 @@ impl HeldCall {
             .expect("the fake Agent Controller holds the request that the port encoded")
     }
 
+    pub fn losing_its_answer(mut self) -> HeldCall {
+        self.loses_its_answer = true;
+        self
+    }
+
     fn reply(self, reply: Reply) -> CallEnd {
+        let reply = match reply {
+            Reply::Answer(Ok(_)) if self.loses_its_answer => Reply::Answer(Err(
+                RuntimeFailure::AgentControllerCall(GrpcCode::Unavailable),
+            )),
+            reply => reply,
+        };
         match self.answer.send(reply) {
             Ok(()) => CallEnd::RanToItsAnswer,
             Err(_) => CallEnd::Dropped,
@@ -102,6 +114,10 @@ impl HeldCall {
 
     pub fn answer<R: Message>(self, response: &R) -> CallEnd {
         self.reply(Reply::Answer(Ok(response.encode_to_vec())))
+    }
+
+    pub fn answer_encoded(self, response: Vec<u8>) -> CallEnd {
+        self.reply(Reply::Answer(Ok(response)))
     }
 
     pub fn fail(self, code: GrpcCode) -> CallEnd {
@@ -147,6 +163,7 @@ impl AgentControllerCalls for FakeAgentControllerCalls {
                 remaining,
                 request: request.encode_to_vec(),
                 answer,
+                loses_its_answer: false,
             };
             if calls.send(held).is_err() {
                 return Err(RuntimeFailure::AgentControllerCall(GrpcCode::Unavailable));

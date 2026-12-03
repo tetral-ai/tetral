@@ -124,7 +124,7 @@ fn held(thread: &ThreadSnapshot) -> Held {
             Some(_) => Estimate::FromACompletedRequest,
             None => Estimate::None,
         },
-        waiting: thread.facts.waiting_calls,
+        waiting: thread.calls.open().len(),
         inputs: thread
             .inputs
             .accepted()
@@ -133,6 +133,8 @@ fn held(thread: &ThreadSnapshot) -> Held {
                 let kind = match &input.content {
                     InputContent::Messages(_) => "messages",
                     InputContent::Rejection => "rejection",
+                    InputContent::Confirmation { .. } => "tool_confirmation",
+                    InputContent::TaskNotification => "task_notification",
                     InputContent::Stored { kind } => text(kind),
                 };
                 (text(&input.id.0), kind)
@@ -419,6 +421,8 @@ use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
 use tetral_runtime_core::thread::task::{
     FirstTurn, ThreadEnd, ThreadHandle, ThreadSetup, start_thread,
 };
+use tetral_runtime_core::tools::catalog::Toolbox;
+use tetral_runtime_core::tools::gate::ToolPressure;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_server::config::agent_controller_method_policies;
 use tetral_runtime_testkit::fake_agent_controller::{
@@ -482,6 +486,7 @@ fn session_config() -> std::sync::Arc<SessionConfig> {
 fn thread_alone(
     root: &tetral_runtime_kernel::Scope,
     thread: &str,
+    metrics: &tetral_observability::Metrics,
 ) -> (
     ThreadHandle,
     impl Future<Output = ThreadEnd> + Send + 'static,
@@ -490,7 +495,7 @@ fn thread_alone(
 ) {
     let (calls, agent_controller) = fake_agent_controller(agent_controller_method_policies());
     let (streams, gateway) = fake_gateway();
-    let (calls, model) = tetral_runtime_testkit::session_ports(calls, streams);
+    let (calls, model, reviewer) = tetral_runtime_testkit::session_ports(calls, streams);
     let (handle, commands) = start_thread(ThreadSetup {
         scope: thread_scope("sesn_vector", thread, "bind_vector", 1),
         stored: decoded(thread_load(thread, "main")),
@@ -501,6 +506,9 @@ fn thread_alone(
         stream_limit: Duration::from_millis(1_800_000),
         calls,
         model,
+        reviewer,
+        toolbox: std::sync::Arc::new(Toolbox::embedded()),
+        pressure: ToolPressure::of(metrics),
         owner: root.spawner(),
     });
     (handle, commands, agent_controller, gateway)
@@ -681,6 +689,7 @@ fn loaded_entry(
     agent_controller::LoadedEntry {
         sequence,
         kind: kind.to_owned(),
+        source: (kind == "user").then(|| "user".to_owned()),
         input_key: input_key.map(str::to_owned),
         parts_json: if with_content {
             parts.iter().map(|part| (*part).to_owned()).collect()
@@ -2066,7 +2075,12 @@ async fn each_control_method(
             harness.served(
                 fenced!(AcceptTaskNotificationRequest, generation, {
                     runtime_input_id: "rin_task".to_owned(),
-                    notification_json: "{}".to_owned(),
+                    notification_json: serde_json::json!({
+                        "task_id": "task_1",
+                        "source_tool_use_event_id": "evt_tool",
+                        "status": "completed",
+                    })
+                    .to_string(),
                 }),
                 |commands, request| async move { commands.accept_task_notification(request).await },
             )
@@ -2572,33 +2586,30 @@ fn a_request_of_a_later_binding_that_starts_no_load_leaves_the_held_residency_an
         let mut notice =
             non_starting_request("sesn_f", "sthr_f", "drive_sync:msg_f", "drive_sync", "{}");
         notice.binding_generation = later;
-        let no_load =
-            (
-                harness.accept_non_starting(notice).answer().await,
-                harness
-                    .apply(apply_request(
-                        "sesn_f",
-                        later,
-                        2,
-                        &config(2, "Operate.", false),
-                    ))
-                    .answer()
-                    .await,
-                harness
-                    .served(
-                        fenced!(ResolveToolConfirmationRequest, later, {
-                            runtime_input_id: "rin_confirmation".to_owned(),
-                            tool_use_event_id: "evt_tool".to_owned(),
-                            decision: agent_runtime::ToolConfirmationDecision::Allow as i32,
-                        }),
-                        |commands, request| async move {
-                            commands.resolve_tool_confirmation(request).await
-                        },
-                    )
-                    .answer()
-                    .await
-                    .map(|_| ()),
-            );
+        let no_load = (
+            harness.accept_non_starting(notice).answer().await,
+            harness
+                .apply(apply_request(
+                    "sesn_f",
+                    later,
+                    2,
+                    &config(2, "Operate.", false),
+                ))
+                .answer()
+                .await,
+            harness
+                .served(
+                    fenced!(AcceptAgentMailRequest, later, {
+                        runtime_input_id: "rin_mail".to_owned(),
+                        delivery_id: "delivery_1".to_owned(),
+                        content: "{}".to_owned(),
+                    }),
+                    |commands, request| async move { commands.accept_agent_mail(request).await },
+                )
+                .answer()
+                .await
+                .map(|_| ()),
+        );
         let other_session = tokio::time::timeout(
             Duration::from_secs(5),
             harness
@@ -2977,7 +2988,9 @@ fn a_full_thread_queue_refuses_one_more_command_at_its_deadline_and_then_handles
         use tetral_runtime_core::thread::inputs::{Acceptance, AcceptedInput, InputContent};
         use tetral_runtime_core::thread::task::{THREAD_QUEUE_BOUND, ThreadGone};
         let root = tetral_runtime_kernel::Scope::root();
-        let (handle, commands, _agent_controller, _gateway) = thread_alone(&root, "sthr_q");
+        let recorded = recorded_telemetry();
+        let (handle, commands, _agent_controller, _gateway) =
+            thread_alone(&root, "sthr_q", &recorded.telemetry.metrics());
         let input = |index: usize| AcceptedInput {
             id: RuntimeInputId(format!("rin_{index:03}")),
             order: InputOrder(1),
@@ -3600,7 +3613,9 @@ enum ThreadStep {
 async fn thread_steps(steps: &[ThreadStep]) -> (Vec<String>, Option<Vec<String>>) {
     use tetral_runtime_core::thread::inputs::{AcceptedInput, InputContent};
     let root = tetral_runtime_kernel::Scope::root();
-    let (handle, commands, _agent_controller, _gateway) = thread_alone(&root, "sthr_s");
+    let recorded = recorded_telemetry();
+    let (handle, commands, _agent_controller, _gateway) =
+        thread_alone(&root, "sthr_s", &recorded.telemetry.metrics());
     let mut waiting = Vec::new();
     for step in steps.iter().copied() {
         let handle = handle.clone();

@@ -3845,6 +3845,7 @@ func (*CommitTaskNotificationResultResponse_BarrierStale) isCommitTaskNotificati
 type CommitTaskNotificationResultCommitted struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	CommittedEntry *LoadedEntry           `protobuf:"bytes,3,opt,name=committed_entry,json=committedEntry,proto3" json:"committed_entry,omitempty"`
+	TaskId         string                 `protobuf:"bytes,4,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -3884,6 +3885,13 @@ func (x *CommitTaskNotificationResultCommitted) GetCommittedEntry() *LoadedEntry
 		return x.CommittedEntry
 	}
 	return nil
+}
+
+func (x *CommitTaskNotificationResultCommitted) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
 }
 
 type CommitTaskNotificationResultStale struct {
@@ -14446,9 +14454,10 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\x06parked\x18\x04 \x01(\v2>.tetral.agent_controller.v1.CommitTaskNotificationResultParkedH\x00R\x06parked\x12^\n" +
 	"\brejected\x18\x05 \x01(\v2@.tetral.agent_controller.v1.CommitTaskNotificationResultRejectedH\x00R\brejected\x12k\n" +
 	"\rbarrier_stale\x18\x06 \x01(\v2D.tetral.agent_controller.v1.CommitTaskNotificationResultBarrierStaleH\x00R\fbarrierStaleB\t\n" +
-	"\aoutcomeJ\x04\b\x02\x10\x03R\tduplicate\"\xb0\x01\n" +
+	"\aoutcomeJ\x04\b\x02\x10\x03R\tduplicate\"\xc9\x01\n" +
 	"%CommitTaskNotificationResultCommitted\x12P\n" +
-	"\x0fcommitted_entry\x18\x03 \x01(\v2'.tetral.agent_controller.v1.LoadedEntryR\x0ecommittedEntryJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03R\rcontext_deltaR\x1aassigned_context_sequences\"#\n" +
+	"\x0fcommitted_entry\x18\x03 \x01(\v2'.tetral.agent_controller.v1.LoadedEntryR\x0ecommittedEntry\x12\x17\n" +
+	"\atask_id\x18\x04 \x01(\tR\x06taskIdJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03R\rcontext_deltaR\x1aassigned_context_sequences\"#\n" +
 	"!CommitTaskNotificationResultStale\"*\n" +
 	"(CommitTaskNotificationResultBarrierStale\"$\n" +
 	"\"CommitTaskNotificationResultParked\"{\n" +
