@@ -24,9 +24,11 @@ func IsNonStarting(inputKind string) bool {
 	return slices.Contains(NonStartingKinds(), inputKind)
 }
 
+const TaskNotificationPrefix = "task_notification:"
+
 func TaskNotificationID(taskID string) string {
 	if taskID == "" {
 		return ""
 	}
-	return "task_notification:" + taskID
+	return TaskNotificationPrefix + taskID
 }

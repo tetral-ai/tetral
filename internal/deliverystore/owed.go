@@ -235,14 +235,19 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 		        inbox.delivery_tries, inbox.delivery_refused, inbox.run_id IS NOT NULL, inbox.accept_order,
 		        COALESCE((SELECT message.change FROM session_machine_messages message
 		                   WHERE message.workspace_id = inbox.workspace_id AND message.session_id = inbox.session_id
-		                     AND message.runtime_input_id = inbox.runtime_input_id), '')
+		                     AND message.runtime_input_id = inbox.runtime_input_id), ''),
+		        inbox.input_kind = 'task_notification' AND EXISTS (
+		            SELECT 1 FROM session_background_tasks task
+		             WHERE task.workspace_id = inbox.workspace_id AND task.session_id = inbox.session_id
+		               AND task.session_thread_id = inbox.session_thread_id
+		               AND inbox.runtime_input_id = $4 || task.task_id AND task.model_session_id IS NULL)
 		   FROM session_runtime_inbox inbox
 		  WHERE inbox.workspace_id = $1 AND inbox.session_id = $2
 		    AND (inbox.status IN ('queued', 'delivering')
 		         OR (inbox.input_kind = 'interrupt_control'
 		             AND (inbox.status = 'accepted' OR inbox.runtime_input_id = ANY($3::text[]))))
 		  ORDER BY (inbox.input_kind = 'interrupt_control') DESC, inbox.accept_order`,
-		workspaceID, sessionID, mapValues(marked),
+		workspaceID, sessionID, mapValues(marked), runtimeinput.TaskNotificationPrefix,
 	)
 	if err != nil {
 		return nil, err
@@ -253,9 +258,9 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 		input := base
 		input.Kind, input.MaxTries = KindRuntimeInput, runtimeinput.MaxDeliveryTries
 		var status, eventIDsJSON, change string
-		var refused bool
+		var refused, commandUnannounced bool
 		if err := inputRows.Scan(&input.SessionThreadID, &input.RuntimeInputID, &input.InputKind, &status, &eventIDsJSON,
-			&input.SequenceFrom, &input.SequenceTo, &input.RejectionReasonCode, &input.Tries, &refused, &input.HeldByRun, &input.AcceptOrder, &change); err != nil {
+			&input.SequenceFrom, &input.SequenceTo, &input.RejectionReasonCode, &input.Tries, &refused, &input.HeldByRun, &input.AcceptOrder, &change, &commandUnannounced); err != nil {
 			return nil, errors.Join(err, inputRows.Close())
 		}
 		if err := json.Unmarshal([]byte(eventIDsJSON), &input.EventIDs); err != nil {
@@ -271,7 +276,7 @@ func ReadOwedWorkTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionI
 		if input.CommittedInterrupt && marked[input.SessionThreadID] != input.RuntimeInputID {
 			continue
 		}
-		if refused {
+		if refused || commandUnannounced {
 			continue
 		}
 		if input.InputKind != "interrupt_control" && input.HeldByRun && input.Tries >= input.MaxTries {

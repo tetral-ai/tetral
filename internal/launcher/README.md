@@ -56,7 +56,8 @@ secrets stay valid.
   also `TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL`,
   `TETRAL_AGENT_CONTROLLER_SESSION_IDLE_CLEANUP_MS` and
   `TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS`, and each Runtime
-  `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS` and
+  `TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS`,
+  `TETRAL_RUNTIME_THREAD_IDLE_MS` and
   `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS`. It starts every program
   detached, in its own session, with its log and PID file, and waits up to
   120 s for each readiness address (the entry: its port accepting); if one

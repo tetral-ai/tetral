@@ -229,10 +229,5 @@ func ParkTaskNotificationInboxTx(
 
 func TaskNotificationTaskID(runtimeInputID string) string {
 	value := strings.TrimSpace(runtimeInputID)
-	for _, prefix := range []string{"task_notification:"} {
-		if strings.HasPrefix(value, prefix) {
-			return strings.TrimSpace(strings.TrimPrefix(value, prefix))
-		}
-	}
-	return value
+	return strings.TrimSpace(strings.TrimPrefix(value, runtimeinput.TaskNotificationPrefix))
 }

@@ -48,9 +48,12 @@ that lookup and the archive's lock.
 The archive's transaction sets `archived` and `archived_at`, detaches the
 computers, and for a Session with a binding sets `cleanup_after` to the archive
 time (`runtimecontrol.MakeSessionCleanupDueTx`), so the next `cleanup` run
-releases it. It ends each direct call that waits for the client's approval with
-the no-effect result `Tool execution was cancelled because the session was
-archived; the call took no effect.`, writes the idle of each such thread anew
+releases it. It ends each direct call that waits for the client's approval, and
+each one the client answered whose run has not started, with one result: the
+no-effect result `Tool execution was cancelled because the session was
+archived; the call took no effect.` for a call that is unanswered or allowed,
+and the client's own denial text for a call it denied. No instruction goes to a
+computer for such a call. It writes the idle of each such thread anew
 (`requires_action` with the calls that still wait, else the stored error and
 its stop reason, else `end_turn`) and then one `session.status_idle`
 (`runtimecontrol.CloseOutArchivedApprovalsTx`).

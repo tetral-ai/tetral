@@ -85,10 +85,16 @@ and their callers are listed under Machine-bound tool calls below. A tool report
 applied by `StoreToolReportTx` (`tool_reports.go`): it settles a pending call
 at most once, a `running` report also starts the task's background task, and
 a `terminal` one moves its record to `reported` and ends a running background
-task with one `task_notification` for the calling thread, born parked when
-a close of that thread or an ancestor is in progress or done (under the Session's Runtime
-binding, or with no custody once that binding is gone, until a resume queues
-it) and absent for an archived or deleted Session. When a
+task with one `task_notification` for the calling thread. `TaskNotificationInboxTx`
+writes that row in one of three states: `cancelled` for a thread that is
+terminated or failed and for an archived or deleted Session, since no run will
+read it; `parked` when a close of that thread or an ancestor is in progress or
+done (under the Session's Runtime binding, or with no custody once that binding
+is gone, until a resume queues it); and otherwise `queued`. A command that ends
+before the call that started it has its result holds no session number; its
+`queued` notification is not owed for delivery (`deliverystore.ReadOwedWorkTx`),
+and the write of the call's result, which carries the command's end, cancels
+it. When a
 connection ends (`hubflow.EndConnection`),
 `EndConnectionCallsTx` settles each call issued on it without a final report
 as "computer offline, result unknown", ends the calls waiting for its
@@ -97,10 +103,11 @@ preparation, and ends each of its running background tasks as
 terminal result for a tool use, written by Agent Controller or, when an interrupt, a
 recovery or an agent message cannot be delivered, by Agent Controller under its
 own role, closes its machine-bound call in the same
-transaction (`closeTerminatedMachineCallTx`, for the terminating thread and,
+transaction (`CloseOutCallTx`, for the terminating thread and,
 when the main thread terminates, each sibling): a pending call is cancelled as
 a turn end cancels it, a running report the Runtime never committed gets its
-task's one `tool.cancel`, and the call is consumed by that result, so a later
+task's one `tool.cancel`, a call that already settled gets the result its
+record states, and the call is consumed by that result, so a later
 preparation or report neither sends the command nor delivers it again. A
 background command whose result the Runtime committed is not an orphan of the
 termination and keeps running. Settling a call issues its
@@ -108,15 +115,19 @@ refs-only wake notice in the settling transaction through
 [`resultnotify`](resultnotify), a leaf package that imports only the database
 client, so every settling writer can import it.
 
-A tool error that a request supplies (a Runtime's settlement or a declared
-tool result) is checked for its shape, for internal text and for the stored
-bound (`StoredToolErrorWithinBound`, 512 KiB of `{"error": …}` in stored JSON);
-its type exempts none. A stored part is checked for its shape alone. The
-closeout of a call whose row holds the client's decision `deny` writes the
-stored `deny_message` as the `tool_denied` error exactly, with no other check,
-so a denial the API accepted is always written once. Every error a closeout
-writes, and the one it answers the interrupt's commit with, is encoded with
-`StoredJSON`.
+Every tool result is written by `WriteToolResultTx` (`tool_result.go`) as one
+stored part: `{type:"tool_result", modelToolCallId, output}` with `isError: true`
+on an error. Its `output` is one text or a list of text and media parts, and the
+bound of 512 KiB counts the text alone. A result a Runtime states is checked for
+its shape, for internal text and for that bound. A client's denial is bounded
+where the API accepts it (`DenyMessageWithinBound`, 512 KiB of
+`{"error": {"type": "tool_denied", "message": …}}` in stored JSON); the write of
+a call whose row holds the client's decision `deny` writes the stored
+`deny_message` as the result's text exactly, with no other check, so a denial
+the API accepted is always written once. A machine call's result is rendered
+from its settlement record by `RenderMachineResult` (`machine_result.go`) and
+written by `SettleMachineCallResultTx`; the answer of every result write is the
+stored part.
 
 Tool closeout writes the scalar Tool relation of `session_events`: the
 termination and shared terminal result writers set `tool_use_event_id` to the
@@ -221,8 +232,8 @@ by `internal/sessioneventwrite`.
 | `session_runtime_inbox` | mail custody inserted | `BirthAgentMailCustodyTx` | Agent Controller |
 | `session_runtime_inbox` | task notification inserted | `TaskNotificationInboxTx` | runtimecontrol |
 | `session_runtime_inbox` | input taken by a run | `OpenThreadRunTx` | Agent Controller |
-| `session_runtime_inbox` | `queued`/`delivering`/`accepted` → `committed`, named by the given run when the row names none | `CommitInputRowTx`, called by `CommitInputTx` with the thread's open run after the input's entries (a task notification's entry by `AppendTaskNotificationEntryTx`), by `CommitInterruptTx` with none, and by Agent Controller for a task notification whose entry is already written; for the rows that a run took, `CommitClaimedInputsTx` calls `CommitInputTx` at the commit of an interrupt or at the closing write of a failed turn | Agent Controller |
-| `session_events`, `session_messages`, `session_background_tasks` | a task notification's `runtime_notification` event and entry, and the task's `terminal_event_id` | `AppendTaskNotificationEntryTx` | Agent Controller |
+| `session_runtime_inbox` | `queued`/`delivering`/`accepted` → `committed`, named by the given run when the row names none | `CommitInputRowTx`, called by `CommitInputTx` with the thread's open run after the input's entries (a task notification's entry by `claimedTaskNotificationEntryTx`), by `CommitInterruptTx` with none, and by Agent Controller for a task notification whose entry is already written; for the rows that a run took, `CommitClaimedInputsTx` calls `CommitInputTx` at the commit of an interrupt or at the closing write of a failed turn | Agent Controller |
+| `session_events`, `session_messages`, `session_background_tasks` | a task notification's `runtime_notification` event and entry, whose text is the rendered end of the command (`RenderCommandEnd`), and the task's `terminal_event_id` | `claimedTaskNotificationEntryTx` | Agent Controller |
 | `session_runtime_inbox` | task notification that no run took → `parked` and back to `queued` | `ParkTaskNotificationInboxTx`, `RequeueParkedTaskNotificationTx` | Agent Controller |
 | `session_runtime_inbox` | `accepted` → `cancelled` below an interrupt | `CancelInterruptedAcceptedInputsTx` | runtimecontrol |
 | `session_runtime_inbox` | closed child's input → `cancelled` | `CancelClosedChildInputTx` | Agent Controller |
@@ -242,7 +253,7 @@ by `internal/sessioneventwrite`.
 | `session_runtime_inbox` | `queued`/`delivering`/`accepted`/`parked` → `cancelled` at the Session's deletion or archive, and a thread's at that thread's archive; a recovery set on those threads is cleared | `VoidSessionInputsTx`, `VoidThreadInputsTx` | API (`internal/session`) |
 | `session_runtime_inbox` | at a termination, the thread's (or, Session-wide, every thread's) `delivering`/`accepted` rows, its `queued`/`parked` task notifications and, when the termination includes them, its other `queued`/`parked` rows → `cancelled`, keeping `run_id` and writing no entry or event, so a task notification that a run took goes `accepted` → `cancelled` | `cancelRuntimeTerminationInputsTx`, in `SettleRuntimeTerminationTx` | Agent Controller |
 | `session_runtime_tool_results` | tool admitted | `AdmitToolCallTx`, `AdmitToolControlTx` | Agent Controller |
-| `session_runtime_tool_results` | tool settled or consumed | `SettleToolCallTx`, `ConsumeToolCallTx` | runtimecontrol |
+| `session_runtime_tool_results` | tool settled; consumed, with its record cleared, by the result write | `SettleToolCallTx`, `WriteToolResultTx` | runtimecontrol |
 | `session_runtime_tool_results` | MCP claim inserted, renewed, stored, relinquished, consumed | `InsertMCPToolResultClaimTx`, `RenewMCPToolResultClaimTx`, `StoreMCPToolResultTx`, `RelinquishMCPToolResultClaimTx`, `ConsumeStoredMCPToolResultTx` | Agent Controller |
 | `session_thread_context_prefixes` | prefix inserted and consumed | `InsertThreadContextPrefixTx`, `ConsumeThreadContextPrefixTx` | Agent Controller |
 | `session_runtime_operations` | operation receipt inserted | `InsertOperationTx` | Agent Controller |
@@ -362,7 +373,11 @@ release reads it.
 Session with a binding and sets nothing for one without.
 `CloseOutArchivedApprovalsTx` closes out, with the cause `archive`, each direct
 call that a thread's `requires_action` names and that waits for the client's
-approval (`pending`, `ask`, no result), writes each such thread's idle anew and
+approval or holds an answer no run has started on (`pending` or `resolving`,
+`ask`, no result): an unanswered or allowed call gets the no-effect result, a
+denied call the client's denial text. The archive is refused once the answer's
+run has started, since the Session is then `running`. It writes each such
+thread's idle anew and
 then one further `session.status_idle`; a repeated archive closes nothing and
 writes none. A call of another kind is not closed out. Both new idles name a
 call only while its row is `pending` with no result, in the stored order, the
@@ -431,7 +446,7 @@ event of the call commits. Each downstream instruction of a call has a
 | --- | --- |
 | row `pending` to `terminal_unconsumed` | `SettleToolCallTx`, inside every writer below that settles; it issues the call's result notice in the same transaction |
 | execute, stdin or cancel `ready` to `reported`; a report stored; a background task started or ended with its `task_notification` | `StoreToolReportTx`: computer-hub `POST /v1/client/tool-status` |
-| row `terminal_unconsumed` to `consumed` | `ConsumeToolCallTx`: Agent Controller's interrupt closeout and a termination's terminal result (`closeTerminatedMachineCallTx`) |
+| row `terminal_unconsumed` to `consumed`, its record cleared | `WriteToolResultTx`, under `SettleMachineCallResultTx`: Agent Controller `SettleMachineCallResult`, and `CloseOutCallTx` at an interrupt's commit, a termination and an archive |
 | none to execute `waiting_instance`, `waiting_preparation` or `ready`, or the row settled at once | `AdmitToolCallTx`: Agent Controller `AdmitToolCall` |
 | execute `waiting_instance` to `waiting_preparation` | `AwaitPreparationTx`: `internal/computer.FulfilRequests` (computer-hub ready) |
 | execute `waiting_preparation` to `ready`, or ended when the CLI lacks the capability | `ReleasePreparedTx`: `internal/computer.StoreReport` of a prepared report |
@@ -440,7 +455,7 @@ event of the call commits. Each downstream instruction of a call has a
 | execute, stdin or cancel `ready` to ended with the call settled "computer offline, result unknown"; `waiting_preparation` to ended; a running background task to `unknown_outcome` with its `task_notification` | `EndConnectionCallsTx`: `hubflow.EndConnection`, under the locks of the Sessions `ConnectionCallSessionsTx` returns |
 | execute `waiting_*` to ended | `CancelToolCallTx`: Agent Controller `CancelToolCall` (turn end), interrupt closeout and termination |
 | none to stdin `ready` | `AdmitToolControlTx`: Agent Controller `AdmitToolControl` |
-| none to cancel `ready`, or ended when its route is gone | `CancelToolCallTx`, and `CancelRunningTaskTx` for a stored running report at Agent Controller's interrupt closeout and termination; at most one per task |
+| none to cancel `ready`, or ended when its route is gone | `CancelToolCallTx`, also for a stored running report whose call has no result at Agent Controller's interrupt closeout and termination; at most one per task |
 
 Every writer that moves or issues a record locks the computer row first
 (`FOR NO KEY UPDATE`), then the row and the record: in Agent Controller after its thread,

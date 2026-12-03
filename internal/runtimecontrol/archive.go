@@ -140,7 +140,7 @@ func closeOutThreadApprovalsTx(ctx context.Context, tx *dbconnect.Tx, scope *age
 		`SELECT COALESCE(array_agg(tool_use_event_id ORDER BY created_at, tool_use_event_id), '{}')
 		   FROM session_tool_calls
 		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		    AND tool_use_event_id = ANY($4) AND status = 'pending' AND evaluated_permission = 'ask' AND result_event_id IS NULL`,
+		    AND tool_use_event_id = ANY($4) AND status IN ('pending', 'resolving') AND evaluated_permission = 'ask' AND result_event_id IS NULL`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), thread.StopReasonEventIDs,
 	).Scan(pgtype.NewMap().SQLScanner(&approvals)); err != nil {
 		return false, err

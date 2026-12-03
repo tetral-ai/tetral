@@ -257,7 +257,7 @@ func endMachineTaskTx(ctx context.Context, tx *dbconnect.Tx, d Dispatch, status,
 	if err != nil || !RowsAffected(ended) {
 		return err
 	}
-	return notifyTaskEndTx(ctx, tx, d.WorkspaceID, d.SessionID, d.SessionThreadID, d.TaskID, now)
+	return TaskNotificationInboxTx(ctx, tx, d.WorkspaceID, d.SessionID, d.SessionThreadID, d.TaskID, now)
 }
 
 func ConnectionCallSessionsTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, connectionID string) ([]string, error) {
@@ -308,31 +308,35 @@ func endConnectionTasksTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID
 		return err
 	}
 	for _, task := range ended {
-		if err := notifyTaskEndTx(ctx, tx, ws, task.sessionID, task.threadID, task.taskID, now); err != nil {
+		if err := TaskNotificationInboxTx(ctx, tx, ws, task.sessionID, task.threadID, task.taskID, now); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func notifyTaskEndTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, threadID, taskID string, now time.Time) error {
-	var lifecycle string
-	if err := tx.QueryRow(ctx, `SELECT lifecycle_state FROM sessions WHERE workspace_id=$1 AND id=$2`,
-		string(ws), sessionID).Scan(&lifecycle); err != nil {
-		return err
-	}
-	if lifecycle == "archived" || lifecycle == "deleted" {
-		return nil
-	}
-	return TaskNotificationInboxTx(ctx, tx, ws, sessionID, threadID, taskID, now)
-}
-
 func TaskNotificationInboxTx(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, sessionID, threadID, taskID string, now time.Time) error {
-	closing, err := childcontrol.ThreadOrAncestorClosedOrCloseInProgressTx(ctx, tx, string(ws), sessionID, threadID)
-	if err != nil {
+	var lifecycle, threadStatus string
+	if err := tx.QueryRow(ctx,
+		`SELECT session.lifecycle_state, thread.status
+		   FROM sessions session
+		   JOIN session_threads thread ON thread.workspace_id = session.workspace_id AND thread.session_id = session.id
+		  WHERE session.workspace_id=$1 AND session.id=$2 AND thread.id=$3`,
+		string(ws), sessionID, threadID).Scan(&lifecycle, &threadStatus); err != nil {
 		return err
+	}
+	unread := lifecycle == "archived" || lifecycle == "deleted" || threadStatus == "terminated" || threadStatus == "failed"
+	closing := false
+	if !unread {
+		var err error
+		if closing, err = childcontrol.ThreadOrAncestorClosedOrCloseInProgressTx(ctx, tx, string(ws), sessionID, threadID); err != nil {
+			return err
+		}
 	}
 	status, bindingID, generation, runtimeID := "queued", "", int64(0), ""
+	if unread {
+		status = "cancelled"
+	}
 	if closing {
 		status = "parked"
 		if err := tx.QueryRow(ctx, `SELECT binding_id, binding_generation, runtime_id
@@ -350,7 +354,7 @@ func TaskNotificationInboxTx(ctx context.Context, tx *dbconnect.Tx, ws workspace
 		bindingID, generation, runtimeID, now); err != nil {
 		return err
 	}
-	if closing {
+	if status != "queued" {
 		return nil
 	}
 	return dbnotify.NotifyDeliveryTx(ctx, tx)
