@@ -66,6 +66,12 @@ pub enum ThreadExit {
     Dropped,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadEnd {
+    pub exit: ThreadExit,
+    pub acknowledged: Vec<RuntimeInputId>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FirstTurn {
     AfterItsDelivery,
@@ -306,7 +312,7 @@ pub fn start_thread<B, M>(
     setup: ThreadSetup<B, M>,
 ) -> (
     ThreadHandle,
-    impl Future<Output = ThreadExit> + Send + 'static,
+    impl Future<Output = ThreadEnd> + Send + 'static,
 )
 where
     B: ContextPort + TurnPort,
@@ -402,7 +408,7 @@ async fn run_thread<B, M>(
     desk: Desk<B, M>,
     mut thread: Resident,
     mut commands: QueueReceiver<ThreadCommand>,
-) -> ThreadExit
+) -> ThreadEnd
 where
     B: ContextPort + TurnPort,
     M: ModelPort,
@@ -430,7 +436,10 @@ where
         }
     };
     commands.depart();
-    exit
+    ThreadEnd {
+        exit,
+        acknowledged: thread.stored.inputs.delivered(),
+    }
 }
 
 pub(super) async fn through<W: Future>(

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -33,6 +34,7 @@ pub enum RecoverySource {
 pub struct ThreadLoad {
     pub scope: ThreadScope,
     pub cause: LoadCause,
+    pub acknowledged: BTreeSet<RuntimeInputId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

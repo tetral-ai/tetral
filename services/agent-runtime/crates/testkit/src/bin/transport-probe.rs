@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::Write as _;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::process::ExitCode;
@@ -490,6 +490,7 @@ impl Probe {
                         },
                     },
                     cause: LoadCause::Delivery,
+                    acknowledged: BTreeSet::new(),
                 };
                 let ready = served.registry.ready(key, fence, load, None, &signal).await;
                 let resident = ready.is_ok();

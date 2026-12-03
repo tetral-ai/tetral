@@ -11,11 +11,11 @@ use tetral_runtime_core::ids::{
     RunId, RuntimeInputId, SessionThreadId, TokenCount,
 };
 use tetral_runtime_core::machine_table::{MachineChange, parse_machine_message};
+use tetral_runtime_core::ports::context_port::ThreadLoad;
 use tetral_runtime_core::ports::tool_port::ToolSpec;
 use tetral_runtime_core::prompt::{
     Announced, CacheHint, FrozenPrompt, SegmentKind, StoredPrompt, SystemSegment,
 };
-use tetral_runtime_core::scope::ThreadScope;
 use tetral_runtime_core::session_config::{Access, DriveAccess};
 use tetral_runtime_core::thread::inputs::{
     AcceptedInput, Delivery, InputContent, NoticeBody, NoticeKind, QueuedNotice, ThreadInputs,
@@ -46,9 +46,10 @@ enum Selection {
 
 pub fn thread_snapshot(
     response: agent_controller::LoadContextResponse,
-    scope: &ThreadScope,
+    load: &ThreadLoad,
     delivery: EncodedBytes,
 ) -> Result<ThreadSnapshot, RuntimeFailure> {
+    let scope = &load.scope;
     let thread = response
         .thread
         .as_ref()
@@ -73,7 +74,7 @@ pub fn thread_snapshot(
     if thread.settled_interrupt_order > 0 {
         held.settle(InputOrder(thread.settled_interrupt_order));
     }
-    let inputs = thread_inputs(&response.inputs, role, held, scope, delivery)?;
+    let inputs = thread_inputs(&response.inputs, role, held, load, delivery)?;
     let mut own = whole.view().to_vec();
     let compaction = own
         .iter()
@@ -443,9 +444,10 @@ fn thread_inputs(
     rows: &[agent_controller::LoadedInput],
     role: ThreadRole,
     mut inputs: ThreadInputs,
-    scope: &ThreadScope,
+    load: &ThreadLoad,
     delivery: EncodedBytes,
 ) -> Result<ThreadInputs, RuntimeFailure> {
+    let scope = &load.scope;
     let mut selection = Selection::Taking;
     for row in rows {
         let id = RuntimeInputId(row.runtime_input_id.clone());
@@ -478,8 +480,9 @@ fn thread_inputs(
             }
             continue;
         }
-        let delivered =
-            matches!(row.status.as_str(), "accepted" | "committed") || row.run_id.is_some();
+        let delivered = matches!(row.status.as_str(), "accepted" | "committed")
+            || row.run_id.is_some()
+            || load.acknowledged.contains(&id);
         if selection == Selection::HeldBack && !delivered {
             continue;
         }

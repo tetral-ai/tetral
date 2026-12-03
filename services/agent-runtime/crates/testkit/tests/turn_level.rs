@@ -2926,6 +2926,132 @@ async fn in_memory(harness: &Harness) -> bool {
         .is_some()
 }
 
+async fn read_again_holding_an_input_it_acknowledged(harness: Harness) -> (Turn, HeldCall) {
+    let mut turn = Turn::start(harness, StoredThread::default());
+    turn.deliver_loaded("rin_1", thread_load(THREAD, "main"))
+        .await
+        .expect("the delivery is answered");
+    let commit = turn.until_the_write_of("commit").await;
+    turn.deliver_at("rin_2", 2)
+        .answer()
+        .await
+        .expect("the delivery is answered");
+    let _ = commit.fail(GrpcCode::Unavailable);
+    let read = loop {
+        let held = turn.harness.agent_controller.next().await;
+        if held.method == "LoadContext" {
+            break held;
+        }
+        let _ = held.fail(GrpcCode::Unavailable);
+    };
+    turn.stored = StoredThread::after(1).with_prompt_version(1);
+    turn.taken();
+    (turn, read)
+}
+
+fn stored_with_the_second_input_not_yet_answered() -> agent_controller::LoadContextResponse {
+    let mut stored = load_in_a_run("evt_1", "running", 0);
+    stored.inputs = vec![agent_controller::LoadedInput {
+        status: "delivering".to_owned(),
+        accept_order: 2,
+        ..notice_row(
+            "rin_2",
+            "messages",
+            &json!([{"content": [{"type": "text", "text": "rin_2"}]}]).to_string(),
+        )
+    }];
+    stored
+}
+
+#[test]
+fn a_thread_whose_read_after_an_unknown_write_fails_is_read_again_after_each_wait_and_then_runs_the_input_it_had_acknowledged_with_no_delivery()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, without_a_sweep());
+        let (mut turn, first) = read_again_holding_an_input_it_acknowledged(harness).await;
+        let mut reads = vec![("LoadContext", now())];
+        let _ = first.fail(GrpcCode::Unavailable);
+        let second = turn.harness.agent_controller.next().await;
+        reads.push((second.method, now()));
+        let _ = second.fail(GrpcCode::DeadlineExceeded);
+        let third = turn.harness.agent_controller.next().await;
+        reads.push((third.method, now()));
+        third.answer(&stored_with_the_second_input_not_yet_answered());
+        let mut stream = turn.until_the_model_is_asked().await.open();
+        stream.send(text("evt_text", "hi"));
+        stream.send(finish(11, 7));
+        let next = turn.until_the_model_is_asked().await.request();
+        let sent = turn.taken();
+        let delivered_again = turn.deliver_at("rin_2", 2).answer().await;
+
+        let waits: Vec<(&str, u128)> = reads
+            .windows(2)
+            .map(|pair| (pair[1].0, (pair[1].1 - pair[0].1).as_millis()))
+            .collect();
+        assert_eq!(
+            (waits, delivered_again, next.context),
+            (
+                vec![("LoadContext", 100), ("LoadContext", 300)],
+                duplicate(),
+                vec![user("hello"), assistant("hi"), user("rin_2")],
+            )
+        );
+        assert_eq!(
+            sent.iter()
+                .filter(|call| call.get("run").is_some() || call.get("commit").is_some())
+                .collect::<Vec<_>>(),
+            vec![&run_start("rin_2"), &commit("rin_2")]
+        );
+        turn.harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_thread_whose_read_is_refused_as_of_a_stale_binding_is_read_no_more() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, without_a_sweep());
+        let (mut turn, first) = read_again_holding_an_input_it_acknowledged(harness).await;
+        let _ = first.fail(GrpcCode::Unavailable);
+        let second = turn.harness.agent_controller.next().await;
+        let again = second.method;
+        let _ = second.fail(GrpcCode::FailedPrecondition);
+        assert_eq!((again, turn.settled_calls().await), ("LoadContext", vec![]));
+        turn.harness.root.close().await;
+    });
+}
+
+#[test]
+fn a_session_that_hands_over_while_a_failed_read_of_its_thread_waits_reads_that_thread_no_more() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let harness = start_with_every_call(&recorded, without_a_sweep());
+        registered(&harness).await;
+        let (mut turn, first) = read_again_holding_an_input_it_acknowledged(harness).await;
+        let _ = first.fail(GrpcCode::Unavailable);
+        let handing = hand_over(&turn.harness);
+        let release_held = turn.until("ReleaseRuntimeBinding").await;
+        let while_handing_over = turn.settled_calls().await;
+        released(release_held, "handoff_1");
+        let handed = handing.join().await.expect("the hand-over ends").len();
+        assert_eq!(
+            (
+                turn.taken(),
+                while_handing_over,
+                handed,
+                turn.settled_calls().await,
+                in_memory(&turn.harness).await,
+            ),
+            (vec![release()], vec![], 1, vec![], false)
+        );
+        turn.harness.root.close().await;
+    });
+}
+
 #[test]
 fn a_hand_over_lets_the_reply_in_flight_end_its_turn_leaves_the_queued_input_untaken_and_releases_the_binding_once()
  {

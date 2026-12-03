@@ -220,6 +220,7 @@ fn load_of(key: &SessionKey, binding_generation: i64) -> ThreadLoad {
             },
         },
         cause: LoadCause::Delivery,
+        acknowledged: BTreeSet::new(),
     }
 }
 

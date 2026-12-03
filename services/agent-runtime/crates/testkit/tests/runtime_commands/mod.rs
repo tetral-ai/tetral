@@ -3,6 +3,7 @@
     reason = "each test crate uses its own part of the shared harness"
 )]
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -279,6 +280,7 @@ pub fn load(session: &str) -> ThreadLoad {
             },
         },
         cause: LoadCause::Delivery,
+        acknowledged: BTreeSet::new(),
     }
 }
 
@@ -558,6 +560,7 @@ pub async fn thread_handle(harness: &Harness, session: &str, thread: &str) -> Op
     let load = ThreadLoad {
         scope: thread_scope(session, thread, &binding(session), BINDING_GENERATION),
         cause: LoadCause::Delivery,
+        acknowledged: BTreeSet::new(),
     };
     match handle.thread(load, &signal).await.ok()? {
         ThreadReadiness::Ready(thread) => Some(thread),

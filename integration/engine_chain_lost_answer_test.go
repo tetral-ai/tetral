@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/protocol"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
+	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 )
 
 func TestAStoredReplyWhoseAnswerIsLostIsWrittenAgainUnderItsOwnIdentityAndStoredOnce(t *testing.T) {
@@ -162,6 +164,153 @@ func TestADriveSyncReportWhoseStoredAnswerIsLostIsReadFromWhatIsStoredAndToldToT
 		if row.status != "committed" {
 			t.Fatalf("after every turn the stored inputs are %+v; want each committed", c.inbox(session))
 		}
+	}
+}
+
+func (v *conversation) readsOf(session string) []string {
+	v.c.t.Helper()
+	var reads []string
+	for _, call := range v.controller.callsOf("LoadContext") {
+		if load := decoded(v.c.t, call.request, &agentcontrollerv1.LoadContextRequest{}); load.GetScope().GetSessionId() == session {
+			read := call.code.String()
+			if load.GetRecoveryRef() != nil {
+				read += " of a recovery"
+			}
+			reads = append(reads, read)
+		}
+	}
+	return reads
+}
+
+func TestAMessageTheRuntimeAcceptedWhoseAnswerIsStoredOnlyAfterItsThreadWasReadAgainRunsNextWithNoFurtherDelivery(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	toTheRuntime := v.reachTheRuntimeThroughARelay()
+	laptop, session, onTheLaptop := v.sessionOnAConnectedComputer()
+	v.provider.answers("first", "the first message", "the first reply")
+	c.sendMessage(v.key, session, "the first message")
+	v.provider.reached("first", "finished", 30*time.Second)
+	events := append([]string{"session.thread_created"}, answered("the first message", "the first reply")...)
+	c.awaitTranscript(v.key, session, 30*time.Second, events...)
+
+	laptop.reportDriveSync(session, "sync_1", protocol.DriveSyncOutcome{Committed: 2, Deleted: 1, Rejected: []protocol.DriveRejection{}, NotSynced: []protocol.DriveNotSynced{}})
+	c.awaitReportHeldByTheRuntime(session, 1)
+	stored := v.controller.hold("AppendRuntimeNotification", beforeItsAnswer, of(session))
+	read := v.controller.hold("LoadContext", beforeItsAnswer, of(session))
+	v.provider.answers("running", "the running message", "the running reply")
+	c.sendMessage(v.key, session, "the running message")
+	stored.await(30 * time.Second)
+
+	delivery := func(request []byte) bool {
+		asked := decoded(t, request, &agentruntimev1.AcceptInputRequest{})
+		return asked.GetSessionId() == session && strings.Contains(asked.GetMessagesJson(), "the waiting message")
+	}
+	accepted := toTheRuntime.hold("AcceptInput", beforeItsAnswer, delivery)
+	v.provider.answers("waiting", "the waiting message", "the waiting reply")
+	c.sendMessage(v.key, session, "the waiting message")
+	accepted.await(30 * time.Second)
+	deliveries := func() []string {
+		t.Helper()
+		var answers []string
+		for _, call := range toTheRuntime.callsOf("AcceptInput") {
+			if !delivery(call.request) {
+				continue
+			}
+			answer := "no answer"
+			if len(call.answers) == 1 && decoded(t, call.answers[0], &agentruntimev1.AcceptInputResponse{}).GetAccepted() != nil {
+				answer = "accepted"
+			}
+			answers = append(answers, answer)
+		}
+		return answers
+	}
+	waiting := c.inbox(session)[3]
+	if got := deliveries(); !reflect.DeepEqual(got, []string{"accepted"}) || waiting.status != "delivering" {
+		t.Fatalf("with the Runtime's answer held the waiting message was delivered with the answers %q and is stored as %q; want it accepted by the Runtime once and still delivering in the Store", got, waiting.status)
+	}
+
+	stored.lose()
+	read.await(30 * time.Second)
+	reads := v.controller.callsOf("LoadContext")
+	var readAs string
+	for _, input := range decoded(t, reads[len(reads)-1].answers[0], &agentcontrollerv1.LoadContextResponse{}).GetInputs() {
+		if input.GetRuntimeInputId() == waiting.id {
+			readAs = input.GetStatus()
+		}
+	}
+	if readAs != "delivering" {
+		t.Fatalf("the thread's second read answered the waiting message as %q; want delivering, read before the Runtime's answer was stored", readAs)
+	}
+	accepted.release()
+	c.eventually("the Runtime's answer stored", 30*time.Second, func() (bool, string) {
+		got := statuses(c.inbox(session))
+		return got[3] == "messages accepted", strings.Join(got, ", ")
+	})
+	read.release()
+
+	report := "user: Drive sync of earlier writes on computer " + onTheLaptop + ": saved 2 written and 1 deleted files to the drives"
+	history := []string{"user: the first message", "assistant: the first reply", report, "user: the running message"}
+	if running := v.provider.reached("running", "finished", 30*time.Second).asked(t); !reflect.DeepEqual(running.history, history) {
+		t.Fatalf("the turn whose thread was read again asked the model %q; want %q", running.history, history)
+	}
+	history = append(history, "assistant: the running reply", "user: the waiting message")
+	if next := v.provider.reached("waiting", "finished", 30*time.Second).asked(t); !reflect.DeepEqual(next.history, history) {
+		t.Fatalf("the turn of the waiting message asked the model %q; want %q", next.history, history)
+	}
+	c.eventually("every input committed", 30*time.Second, func() (bool, string) {
+		got := statuses(c.inbox(session))
+		return reflect.DeepEqual(got, []string{"messages committed", "drive_sync committed", "messages committed", "messages committed"}), strings.Join(got, ", ")
+	})
+	if got, reads := deliveries(), v.readsOf(session); !reflect.DeepEqual(got, []string{"accepted"}) || !reflect.DeepEqual(reads, []string{"OK", "OK"}) {
+		t.Fatalf("the waiting message was delivered with the answers %q and the thread read as %q; want the one delivery the first thread accepted and two reads: the thread read again runs what the first one accepted", got, reads)
+	}
+
+	v.provider.answers("last", "the last message", "the last reply")
+	c.sendMessage(v.key, session, "the last message")
+	history = append(history, "assistant: the waiting reply", "user: the last message")
+	if last := v.provider.reached("last", "finished", 30*time.Second).asked(t); !reflect.DeepEqual(last.history, history) {
+		t.Fatalf("the last turn asked the model %q; want %q", last.history, history)
+	}
+	if arrivals := len(v.provider.arrivals()); arrivals != 4 {
+		t.Fatalf("the model was asked %d times; want once for each message", arrivals)
+	}
+}
+
+func TestAThreadWhoseReadAfterALostAnswerFailsOnceIsReadAgainAndEndsItsTurnWithNoFurtherMessage(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop, session, onTheLaptop := v.sessionOnAConnectedComputer()
+	v.provider.answers("first", "the first message", "the first reply")
+	c.sendMessage(v.key, session, "the first message")
+	v.provider.reached("first", "finished", 30*time.Second)
+	events := append([]string{"session.thread_created"}, answered("the first message", "the first reply")...)
+	c.awaitTranscript(v.key, session, 30*time.Second, events...)
+
+	laptop.reportDriveSync(session, "sync_1", protocol.DriveSyncOutcome{Committed: 2, Deleted: 1, Rejected: []protocol.DriveRejection{}, NotSynced: []protocol.DriveNotSynced{}})
+	c.awaitReportHeldByTheRuntime(session, 1)
+	stored := v.controller.hold("AppendRuntimeNotification", beforeItsAnswer, of(session))
+	read := v.controller.hold("LoadContext", beforeTheCall, of(session))
+	v.provider.answers("second", "the second message", "the second reply")
+	c.sendMessage(v.key, session, "the second message")
+	stored.await(30 * time.Second)
+	stored.lose()
+	read.await(30 * time.Second)
+	read.lose()
+
+	report := "user: Drive sync of earlier writes on computer " + onTheLaptop + ": saved 2 written and 1 deleted files to the drives"
+	history := []string{"user: the first message", "assistant: the first reply", report, "user: the second message"}
+	if second := v.provider.reached("second", "finished", 30*time.Second).asked(t); !reflect.DeepEqual(second.history, history) {
+		t.Fatalf("the turn whose thread's read failed once asked the model %q; want %q", second.history, history)
+	}
+	c.awaitTranscript(v.key, session, 30*time.Second, append(events, answered("the second message", "the second reply")...)...)
+	if reads, want := v.readsOf(session), []string{"OK", "Unavailable", "OK"}; !reflect.DeepEqual(reads, want) {
+		t.Fatalf("the thread was read as %q; want %q: the read that failed asked once more by the Runtime itself", reads, want)
+	}
+	if got, want := statuses(c.inbox(session)), []string{"messages committed", "drive_sync committed", "messages committed"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("at the end the stored inputs are %q; want %q, no input having come after the failed read", got, want)
+	}
+	if arrivals := len(v.provider.arrivals()); arrivals != 2 {
+		t.Fatalf("the model was asked %d times; want once for each message", arrivals)
 	}
 }
 

@@ -248,6 +248,21 @@ drained yet is counted apart, with its Session and binding, and keeps its
 place until the Scope has drained; one that a later binding of its Session
 took over has passed its place on and takes none.
 
+A thread that leaves memory to be loaded again (`ThreadExit::Reload`) ends
+with the inputs it had answered as accepted and not yet committed
+(`ThreadEnd.acknowledged`). The Session keeps them for that thread until a
+load of it answers and passes them with every load of it
+(`ThreadLoad.acknowledged`): the load reads a row among them as delivered
+whatever its stored status, so the loaded thread runs it with no further
+delivery, and its first turn waits for none. A row that no thread answered
+stays not yet delivered. A load of such a thread that fails with
+`UNAVAILABLE`, `DEADLINE_EXCEEDED`, `RESOURCE_EXHAUSTED`, `ABORTED`,
+`INTERNAL` or `UNKNOWN` is asked again after 100 ms, 300 ms, 1 s, 3 s and
+then every 10 s (`retry_policies.rs`), until a load answers. A delivery that
+arrives during a wait starts the load at once. Any other failure, a stale
+binding among them, ends the asking, and a Session that yields starts no
+further load.
+
 A request names a binding. Against the entry of its Session it is the held
 binding, a later one (a higher generation), or neither; with no entry, or
 after a `no_residency`, any binding is free to load.

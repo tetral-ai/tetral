@@ -76,7 +76,10 @@ and goes idle. Each of those steps is a durable write that
 Agent Controller answers before the task changes what it holds, and each
 write's identity is derived from stored facts, so the same turn run again
 names the same writes. A thread that cannot tell whether a write landed leaves
-memory and is loaded again; nothing it held is the truth.
+memory and is loaded again; nothing it held is the truth but the inputs it
+had answered as accepted, which the loaded thread runs with no further
+delivery. A load that fails for a cause that may pass is asked again by the
+Runtime itself, so the turn goes on with no further input.
 
 ```text
 delivered input

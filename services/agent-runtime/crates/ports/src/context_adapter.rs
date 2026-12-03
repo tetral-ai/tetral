@@ -292,7 +292,7 @@ impl<B: AgentControllerCalls> ContextPort for AgentControllerAdapter<B> {
                     None => return Err(MALFORMED),
                 }
             }
-            thread_snapshot(assembly.finish()?, &load.scope, delivery)
+            thread_snapshot(assembly.finish()?, &load, delivery)
         }
     }
 

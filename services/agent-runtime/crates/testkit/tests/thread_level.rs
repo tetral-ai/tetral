@@ -8,6 +8,7 @@ use tetral_runtime_core::ids::{
     TargetRuntimeId, WorkspaceId,
 };
 use tetral_runtime_core::ids::{InputOrder, RuntimeInputId};
+use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
 use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::thread::inputs::{
     InputContent, MessagePart, UserMessage, delivered_messages, stored_messages,
@@ -39,7 +40,12 @@ fn decoded(response: agent_controller::LoadContextResponse) -> ThreadSnapshot {
     let whole = LoadAssembly::start(response)
         .and_then(LoadAssembly::finish)
         .expect("a vector is a whole load");
-    thread_snapshot(whole, &scope, DELIVERY_BYTES).expect("a vector decodes into its thread")
+    let load = ThreadLoad {
+        scope,
+        cause: LoadCause::Delivery,
+        acknowledged: BTreeSet::new(),
+    };
+    thread_snapshot(whole, &load, DELIVERY_BYTES).expect("a vector decodes into its thread")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -411,7 +417,7 @@ use tetral_runtime_kernel::{Either, either};
 use tetral_runtime_core::session::{RegistrySettings, SessionCapacity, ThreadReadiness};
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
 use tetral_runtime_core::thread::task::{
-    FirstTurn, ThreadExit, ThreadHandle, ThreadSetup, start_thread,
+    FirstTurn, ThreadEnd, ThreadHandle, ThreadSetup, start_thread,
 };
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_server::config::agent_controller_method_policies;
@@ -478,7 +484,7 @@ fn thread_alone(
     thread: &str,
 ) -> (
     ThreadHandle,
-    impl Future<Output = ThreadExit> + Send + 'static,
+    impl Future<Output = ThreadEnd> + Send + 'static,
     FakeAgentController,
     FakeGateway,
 ) {

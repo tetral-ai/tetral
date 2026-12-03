@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -224,6 +225,7 @@ impl RuntimeCommands {
         let load = ThreadLoad {
             scope: thread_scope(&message.scope()),
             cause: cause(message),
+            acknowledged: BTreeSet::new(),
         };
         loop {
             let ready = self

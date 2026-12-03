@@ -22,13 +22,16 @@ use crate::machine_table::{
 use crate::ports::context_port::{LoadCause, SessionFacts, SessionLoad, ThreadLoad};
 use crate::ports::process_port::{BindingAddress, BindingPresence, BindingRelease};
 use crate::ports::{ContextPort, ModelPort, ProcessPort, TurnPort};
+use crate::retry_policies::{
+    FailedReloads, a_thread_read_that_failed_is_asked_again, wait_before_a_thread_is_read_again,
+};
 use crate::scope::ThreadScope;
 use crate::session_config::{ConfigParseFailure, SessionConfig, parse_session_config};
 use crate::thread::inputs::{Acceptance, NoticeBody, QueuedNotice};
 use crate::thread::snapshot::{ThreadRole, ThreadSnapshot};
 use crate::thread::task::{
-    Departure, FirstTurn, NoticeReach, ThreadExit, ThreadHandle, ThreadSetup, notice_reach,
-    start_thread,
+    Departure, FirstTurn, NoticeReach, ThreadEnd, ThreadExit, ThreadHandle, ThreadSetup,
+    notice_reach, start_thread,
 };
 
 const COMPONENT: &str = "agent-runtime";
@@ -240,11 +243,16 @@ enum SessionCommand {
     ThreadLoadFailed {
         thread: SessionThreadId,
         attempt: u64,
+        failure: Option<RuntimeFailure>,
     },
     ThreadEnded {
         scope: ThreadScope,
         attempt: u64,
-        exit: Option<ThreadExit>,
+        end: Option<ThreadEnd>,
+    },
+    ReloadDue {
+        thread: SessionThreadId,
+        failed: FailedReloads,
     },
     NonStarting {
         input: NonStartingInput,
@@ -1584,6 +1592,7 @@ fn install<B: ContextPort + TurnPort, M: ModelPort>(
         held,
         standing: SessionStanding::Serving,
         threads: BTreeMap::new(),
+        owed_reloads: BTreeMap::new(),
         next_attempt: 0,
         machine_messages: BTreeMap::new(),
     };
@@ -1615,6 +1624,12 @@ enum ThreadSlotState {
     Resident(ThreadHandle),
 }
 
+struct OwedReload {
+    scope: ThreadScope,
+    acknowledged: BTreeSet<RuntimeInputId>,
+    failed: FailedReloads,
+}
+
 struct Session<B: ContextPort, M> {
     calls: B,
     model: M,
@@ -1624,6 +1639,7 @@ struct Session<B: ContextPort, M> {
     held: Held,
     standing: SessionStanding,
     threads: BTreeMap<SessionThreadId, ThreadSlot>,
+    owed_reloads: BTreeMap<SessionThreadId, OwedReload>,
     next_attempt: u64,
     machine_messages: BTreeMap<RuntimeInputId, ContentDigest>,
 }
@@ -1667,19 +1683,24 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
                     let started = self.start_read_thread(scope, attempt, *stored, first_turn);
                     answer(&reply, started, &signal).await;
                 }
-                SessionCommand::ThreadLoadFailed { thread, attempt } => {
+                SessionCommand::ThreadLoadFailed {
+                    thread,
+                    attempt,
+                    failure,
+                } => {
                     if self
                         .threads
                         .get(&thread)
                         .is_some_and(|slot| slot.attempt == attempt)
                     {
                         self.drop_thread(&thread);
+                        self.after_a_failed_read(thread, failure.as_ref());
                     }
                 }
                 SessionCommand::ThreadEnded {
                     scope,
                     attempt,
-                    exit,
+                    end,
                 } => {
                     if self
                         .threads
@@ -1687,15 +1708,31 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
                         .is_some_and(|slot| slot.attempt == attempt)
                     {
                         self.drop_thread(&scope.thread);
-                        if exit == Some(ThreadExit::Reload) {
-                            drop(self.thread_slot(
-                                ThreadLoad {
+                        if let Some(ThreadEnd {
+                            exit: ThreadExit::Reload,
+                            acknowledged,
+                        }) = end
+                        {
+                            let thread = scope.thread.clone();
+                            self.owed_reloads.insert(
+                                thread.clone(),
+                                OwedReload {
                                     scope,
-                                    cause: LoadCause::Delivery,
+                                    acknowledged: acknowledged.into_iter().collect(),
+                                    failed: FailedReloads::default(),
                                 },
-                                FirstTurn::Unheld,
-                            ));
+                            );
+                            self.read_again(&thread);
                         }
+                    }
+                }
+                SessionCommand::ReloadDue { thread, failed } => {
+                    if self
+                        .owed_reloads
+                        .get(&thread)
+                        .is_some_and(|owed| owed.failed == failed)
+                    {
+                        self.read_again(&thread);
                     }
                 }
                 SessionCommand::NonStarting { input, reply } => {
@@ -1706,6 +1743,43 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
                 SessionCommand::Sweep => self.sweep(&signal).await,
             }
         }
+    }
+
+    fn read_again(&mut self, thread: &SessionThreadId) {
+        let Some(owed) = self.owed_reloads.get(thread) else {
+            return;
+        };
+        let load = ThreadLoad {
+            scope: owed.scope.clone(),
+            cause: LoadCause::Delivery,
+            acknowledged: BTreeSet::new(),
+        };
+        if let ThreadSlotAnswer::Yielding = self.thread_slot(load, FirstTurn::Unheld) {
+            self.owed_reloads.remove(thread);
+        }
+    }
+
+    fn after_a_failed_read(&mut self, thread: SessionThreadId, failure: Option<&RuntimeFailure>) {
+        let Some(owed) = self.owed_reloads.get_mut(&thread) else {
+            return;
+        };
+        if !failure.is_some_and(a_thread_read_that_failed_is_asked_again) {
+            self.owed_reloads.remove(&thread);
+            return;
+        }
+        let wait = wait_before_a_thread_is_read_again(owed.failed);
+        owed.failed = FailedReloads(owed.failed.0 + 1);
+        let due = SessionCommand::ReloadDue {
+            thread,
+            failed: owed.failed,
+        };
+        let session = self.commands.clone();
+        let signal = self.spawner.signal();
+        drop(self.spawner.spawn(async move {
+            if race(&signal, sleep(wait)).await.is_ok() {
+                drop(session.send(due, &signal, None).await);
+            }
+        }));
     }
 
     fn yield_its_threads(&mut self, reply: QueueSender<()>, signal: &StopSignal) {
@@ -1743,6 +1817,16 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
         if self.standing == SessionStanding::Yielding {
             return ThreadSlotAnswer::Yielding;
         }
+        let (load, first_turn) = match self.owed_reloads.get(&thread) {
+            Some(owed) => (
+                ThreadLoad {
+                    acknowledged: owed.acknowledged.clone(),
+                    ..load
+                },
+                FirstTurn::Unheld,
+            ),
+            None => (load, first_turn),
+        };
         ThreadSlotAnswer::Loading(self.load_of_a_thread(load, None, first_turn))
     }
 
@@ -1805,6 +1889,7 @@ impl<B: ContextPort + TurnPort, M: ModelPort> Session<B, M> {
         let ThreadSlotState::Loading { reached, .. } = &mut slot.state else {
             return None;
         };
+        self.owed_reloads.remove(&scope.thread);
         for notice in std::mem::take(reached) {
             let reaches = match notice.body {
                 NoticeBody::DriveSync => NoticeReach::Reaches,
@@ -1988,14 +2073,14 @@ async fn load_thread<B: ContextPort>(
 }
 
 async fn watch_thread_end(
-    task: Task<ThreadExit>,
+    task: Task<ThreadEnd>,
     scope: ThreadScope,
     attempt: u64,
     session: QueueSender<SessionCommand>,
     signal: StopSignal,
 ) {
-    let exit = match race(&signal, task.join()).await {
-        Ok(Ok(exit)) => Some(exit),
+    let end = match race(&signal, task.join()).await {
+        Ok(Ok(end)) => Some(end),
         Ok(Err(TaskFailure::Defect(defect))) => {
             let key = SessionKey {
                 workspace: scope.workspace.clone(),
@@ -2009,7 +2094,7 @@ async fn watch_thread_end(
     let ended = SessionCommand::ThreadEnded {
         scope,
         attempt,
-        exit,
+        end,
     };
     drop(session.send(ended, &signal, None).await);
 }
@@ -2021,10 +2106,16 @@ async fn watch_thread_load(
     session: QueueSender<SessionCommand>,
     signal: StopSignal,
 ) {
-    if let Ok(Ok(Ok(_))) | Err(Stopped) = load.wait(&signal).await {
-        return;
-    }
-    let failed = SessionCommand::ThreadLoadFailed { thread, attempt };
+    let failure = match load.wait(&signal).await {
+        Ok(Ok(Ok(_))) | Err(Stopped) => return,
+        Ok(Ok(Err(failure))) => Some(failure),
+        Ok(Err(_)) => None,
+    };
+    let failed = SessionCommand::ThreadLoadFailed {
+        thread,
+        attempt,
+        failure,
+    };
     drop(session.send(failed, &signal, None).await);
 }
 

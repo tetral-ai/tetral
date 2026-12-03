@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use prost::Message;
@@ -10,6 +11,7 @@ use tetral_runtime_core::ids::{
     WorkspaceId,
 };
 use tetral_runtime_core::machine_table::parse_machine_message;
+use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
 use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::thread::inputs::{
     Acceptance, AcceptedInput, DraftFailure, InputContent, MessagePart, NoticeBody, QueuedNotice,
@@ -43,6 +45,14 @@ fn scope() -> ThreadScope {
     }
 }
 
+fn load() -> ThreadLoad {
+    ThreadLoad {
+        scope: scope(),
+        cause: LoadCause::Delivery,
+        acknowledged: BTreeSet::new(),
+    }
+}
+
 fn thread_of(role: &str) -> Option<agent_controller::LoadedThread> {
     Some(agent_controller::LoadedThread {
         session_thread_id: scope().thread.0,
@@ -57,7 +67,7 @@ fn inputs_of(response: &agent_controller::LoadContextResponse) -> ThreadInputs {
     if response.thread.is_none() {
         response.thread = thread_of("main");
     }
-    thread_snapshot(response, &scope(), EncodedBytes(4096))
+    thread_snapshot(response, &load(), EncodedBytes(4096))
         .unwrap()
         .inputs
 }
@@ -446,7 +456,7 @@ fn a_load_that_holds_a_committed_row_of_an_ordinary_input_is_malformed() {
             inputs: vec![input("rin_c", "committed", &text_message("C"))],
             ..agent_controller::LoadContextResponse::default()
         },
-        &scope(),
+        &load(),
         EncodedBytes(4096),
     );
     assert_eq!(
@@ -711,13 +721,13 @@ fn a_loaded_thread_starts_its_history_at_its_latest_compaction_and_names_its_thr
         fork_copy: Some(fork_copy),
         ..agent_controller::LoadContextResponse::default()
     };
-    let compacted = thread_snapshot(response.clone(), &scope(), EncodedBytes(4096)).unwrap();
+    let compacted = thread_snapshot(response.clone(), &load(), EncodedBytes(4096)).unwrap();
     let uncompacted = thread_snapshot(
         agent_controller::LoadContextResponse {
             entries: entries[..1].to_vec(),
             ..response.clone()
         },
-        &scope(),
+        &load(),
         EncodedBytes(4096),
     )
     .unwrap();
@@ -729,7 +739,7 @@ fn a_loaded_thread_starts_its_history_at_its_latest_compaction_and_names_its_thr
             }),
             ..response
         },
-        &scope(),
+        &load(),
         EncodedBytes(4096),
     );
     assert_eq!(
@@ -782,7 +792,7 @@ fn a_loaded_thread_keeps_each_requests_identity_and_counts_and_not_the_providers
             latest_completed_request: Some(request("mreq_completed", "completed")),
             ..agent_controller::LoadContextResponse::default()
         },
-        &scope(),
+        &load(),
         EncodedBytes(4096),
     )
     .unwrap();
