@@ -106,7 +106,7 @@ func owedRowStateTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (owedR
 	case KindRuntimeInput:
 		err = tx.QueryRow(ctx,
 			`SELECT inbox.status IN ('queued', 'delivering')
-			        OR (inbox.input_kind = 'interrupt_control' AND (inbox.status = 'accepted' OR thread.run_interrupted_by = inbox.runtime_input_id)),
+			        OR (inbox.input_kind = 'interrupt_control' AND (inbox.status = 'accepted' OR thread.run_interrupted_by IS NOT DISTINCT FROM inbox.runtime_input_id)),
 			        inbox.delivery_call_id IS NOT DISTINCT FROM $4
 			   FROM session_runtime_inbox inbox
 			   JOIN session_threads thread
