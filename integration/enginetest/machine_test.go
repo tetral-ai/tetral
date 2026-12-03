@@ -354,6 +354,38 @@ func TestACaseIsPlayedInTheOrderOfItsStepsWithEnginesEventsBetweenItsReports(t *
 	}
 }
 
+func TestACallFollowedThroughSeveralCasesEndsAsTheOneItsStepsTurnOutToBeAndAStepOfNoneIsRefusedAndNotSent(t *testing.T) {
+	machine, engine := scriptedMachine(t)
+	followed, err := machine.PlayAny(CaseEnded, CaseRanThenEnded, CaseCancelled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := engine.sends(t, machine, "msg_command", "tool.execute", runCommand)
+	if err := followed.Event(command); err != nil {
+		t.Fatal(err)
+	}
+	if answer, err := followed.Report(running("msg_command")); err != nil || answer.Status != http.StatusOK {
+		t.Fatalf("the running report = %d, %v; want it sent as a step of two of the cases", answer.Status, err)
+	}
+	if name, err := followed.End(); err == nil {
+		t.Fatalf("with the command still running the call ended as %s; want no case played to its end", name)
+	}
+	write := engine.sends(t, machine, "msg_write", "tool.stdin", writeInput)
+	refused(t, engine, followed.Event(write), "is the next step of none of the cases followed")
+	_, err = followed.Report(running("msg_command"))
+	refused(t, engine, err, "is the next step of none of the cases followed")
+	if answer, err := followed.Report(ended("msg_command", 2)); err != nil || answer.Status != http.StatusOK {
+		t.Fatalf("the end report = %d, %v; want it sent", answer.Status, err)
+	}
+	if name, err := followed.End(); err != nil || name != CaseRanThenEnded {
+		t.Fatalf("the call ended as %q, %v; want %s", name, err, CaseRanThenEnded)
+	}
+	want := []string{"report ready", "event tool.execute", "report tool-status execution running", "event tool.stdin", "report tool-status execution terminal"}
+	if got := engine.log(); !slices.Equal(got, want) {
+		t.Fatalf("the test server saw %q; want %q", got, want)
+	}
+}
+
 func TestAReportThatNoInstructionAskedForIsSentWhereItsCaseStatesItWithNoEventBeforeIt(t *testing.T) {
 	machine, engine := scriptedMachine(t)
 	reaction := played(t, machine, CaseDriveRejection)

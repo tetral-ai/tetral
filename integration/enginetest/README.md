@@ -95,7 +95,12 @@ are refused, with the step and the field named, and a refused report is not
 sent. `Reaction.Deliveries` holds each event the case took, an instruction
 delivered again twice. `React(name, trigger, reports…)` plays at once a case
 that is one event and its reports, and sends none of them unless the case
-states every one. `Resume` closes the stream and opens the next one of the
+states every one. `PlayAny(names…)` gives `Reactions`, for a test that does
+not know at an instruction's arrival which case it will be, a command that may
+end, be rejected or be cancelled: each event and report must be the next step
+of a case still followed, the cases it is not the next step of are followed no
+longer, a step of none is refused and not sent, and `End` names the case that
+was played to its end. `Resume` closes the stream and opens the next one of the
 same connection, on which Engine delivers an open instruction again.
 
 A test that needs a step late, twice, changed or missing replaces `Ready` or

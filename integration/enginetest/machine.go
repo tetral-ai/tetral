@@ -2,6 +2,7 @@ package enginetest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"sync"
@@ -125,6 +126,68 @@ func (r *Reaction) hold(report []byte) (string, error) {
 		return "", fmt.Errorf("case %s: the report %s is not step %d: %w", r.name, abbreviate(report), r.next+1, differs)
 	}
 	return "", fmt.Errorf("case %s does not state the report %s at step %d", r.name, abbreviate(report), r.next+1)
+}
+
+type Reactions struct {
+	machine  *Machine
+	followed []*Reaction
+}
+
+func (m *Machine) PlayAny(names ...string) (*Reactions, error) {
+	reactions := &Reactions{machine: m}
+	for _, name := range names {
+		reaction, err := m.Play(name)
+		if err != nil {
+			return nil, err
+		}
+		reactions.followed = append(reactions.followed, reaction)
+	}
+	return reactions, nil
+}
+
+func (r *Reactions) keep(what string, step func(*Reaction) error) error {
+	var kept []*Reaction
+	var refusals []error
+	for _, reaction := range r.followed {
+		if err := step(reaction); err != nil {
+			refusals = append(refusals, err)
+			continue
+		}
+		kept = append(kept, reaction)
+	}
+	if len(kept) == 0 {
+		return fmt.Errorf("%s is the next step of none of the cases followed: %w", what, errors.Join(refusals...))
+	}
+	r.followed = kept
+	return nil
+}
+
+func (r *Reactions) Event(event Event) error {
+	return r.keep("the event "+abbreviate(event.Data), func(reaction *Reaction) error { return reaction.Event(event) })
+}
+
+func (r *Reactions) Report(report []byte) (Response, error) {
+	r.machine.CLI.t().Helper()
+	var path string
+	if err := r.keep("the report "+abbreviate(report), func(reaction *Reaction) error {
+		held, err := reaction.hold(report)
+		if err == nil {
+			path = held
+		}
+		return err
+	}); err != nil {
+		return Response{}, err
+	}
+	return r.machine.CLI.Post(r.machine.ctx, path, report)
+}
+
+func (r *Reactions) End() (string, error) {
+	for _, reaction := range r.followed {
+		if reaction.End() == nil {
+			return reaction.name, nil
+		}
+	}
+	return "", fmt.Errorf("none of the %d cases still followed was played to its end", len(r.followed))
 }
 
 // Machine is a scripted machine on top of a CLI. Its default script opens
