@@ -65,7 +65,7 @@ func (c *engineChain) follow(key, session string) *followedEvents {
 		c.t.Fatal(err)
 	}
 	request.Header = apiKey(key)
-	response, err := http.DefaultClient.Do(request)
+	response, err := (&http.Client{Transport: c.developer.Transport(http.DefaultTransport)}).Do(request)
 	if err != nil {
 		c.t.Fatal(err)
 	}
