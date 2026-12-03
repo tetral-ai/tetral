@@ -146,6 +146,38 @@ describe("the media of one provider request", () => {
     ]);
   });
 
+  test("replaces the older of two PDFs of 60 pages for a model that reads 100, however each spells its page count", async () => {
+    const stored = { plain: pdfWithTable(60), commented: pdfOfPageTree("<< /Type /Pages /Count % the pages of this tree\n 60 /Kids [] >>") };
+    for (const [older, later] of [["plain", "commented"], ["commented", "plain"]] as const) {
+      expect(await settle([[document(older, "application/pdf")], [document(later, "application/pdf")]], stored, { pdfPageLimit: 100 })).toEqual([
+        { kind: "text", text: RemovedDocumentNote },
+        { kind: "pdf", data: stored[later] },
+      ]);
+    }
+  });
+
+  test("reads a PDF's page count from the root of its page tree by the syntax of PDF", () => {
+    const counted = [
+      pdfOfPageTree("<< /Type /Pages /Count % the pages of this tree\n 60 /Kids [] >>"),
+      pdfOfPageTree("<</Type/Pages/Count\r\n\t\f60/Kids[]>>"),
+      pdfOfPageTree("<< /Type /Pages /Cou#6Et 60 /Kids [] >>"),
+      pdfOfPageTree("<< /Type /Pages /Count 3 0 R /Kids [] >>", "% the count of the tree\n60"),
+      pdfOfPageTree("<< /Type /Pages /Resources << /Count 7 >> /Kids [] /Count 60 >>"),
+      pdfOfPageTree("<< /Type /Pages /Count 60 /Kids [] /Resources << /Count 7 >> >>"),
+      pdfOfPageTree("<< /Type /Pages /Title (a title with /Count 7 and \\( one bracket) /Count 60 /Kids [] >>"),
+      pdfOfPageTree("<< /Type /Pages /Count 60 % >> no end of the dictionary\n /Kids [] >>"),
+      pdfOfPageTree("<< /Type /Pages /Kids [] /Count 60 >>").map((byte) => (byte === 0x0a ? 0x0d : byte)),
+    ];
+    expect(counted.map(pdfPageCount)).toEqual([60, 60, 60, 60, 60, 60, 60, 60, 60]);
+    const uncounted = [
+      pdfOfPageTree("<< /Type /Pages /Kids [] >>"),
+      pdfOfPageTree("<< /Type /Pages /Count -60 /Kids [] >>"),
+      pdfOfPageTree("<< /Type /Pages /Count (60) /Kids [] >>"),
+      pdfOfPageTree("<< /Type /Pages /Count 60 /Kids [] "),
+    ];
+    expect(uncounted.map(pdfPageCount)).toEqual([0, 0, 0, 0]);
+  });
+
   test("reads an image's width and height from its header and a PDF's pages from its page tree", () => {
     expect([png(640, 480), jpeg(641, 481), gif(642, 482), webpExtended(643, 483), webpLossless(644, 484), webpLossy(645, 485)].map(imageSize)).toEqual([
       { width: 640, height: 480 },
@@ -378,7 +410,11 @@ function webpLossy(width: number, height: number): Uint8Array {
 }
 
 function pdfWithTable(pages: number, totalBytes?: number): Uint8Array {
-  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Count ${pages} /Kids [] >>`];
+  return pdfOfPageTree(`<< /Type /Pages /Count ${pages} /Kids [] >>`, undefined, totalBytes);
+}
+
+function pdfOfPageTree(tree: string, third?: string, totalBytes?: number): Uint8Array {
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", tree, ...(third === undefined ? [] : [third])];
   const head = "%PDF-1.4\n";
   const tail = (padding: number) => {
     let body = head + (padding > 0 ? `%${"p".repeat(padding - 2)}\n` : "");
@@ -388,8 +424,8 @@ function pdfWithTable(pages: number, totalBytes?: number): Uint8Array {
       body += `${index + 1} 0 obj\n${object}\nendobj\n`;
     }
     const table = body.length;
-    body += `xref\n0 3\n0000000000 65535 f \n${offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}`;
-    body += `trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
+    body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}`;
+    body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
     return body;
   };
   if (totalBytes === undefined) {

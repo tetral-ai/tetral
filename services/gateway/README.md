@@ -684,8 +684,12 @@ it preserves the stated invariants and passes the named suites.
      PDF is replaced until the size is within
      `TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES`.
   6. While the remaining PDFs hold more pages than the model reads, the oldest
-     PDF is replaced. Pages are the `/Count` of the page tree root; a PDF whose
-     page tree this reader cannot follow counts as no pages.
+     PDF is replaced. Pages are the `/Count` of the page tree root, read by the
+     syntax of PDF: objects are parsed as dictionaries, arrays, names, numbers
+     and references, so a comment, any white space, an escaped name, a number
+     held by reference and a nested dictionary's own `/Count` are each read
+     as what they are. A PDF whose page tree this reader cannot follow counts
+     as no pages.
 - **Lifecycle.** Read per provider request and held for that request only; the
   Gateway stores and deletes nothing.
 - **Invariants.** A replaced reference keeps its place in its message. Any

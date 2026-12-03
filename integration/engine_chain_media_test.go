@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,8 +22,11 @@ import (
 )
 
 const (
-	modelWithoutImages = "zai/glm-5.3"
-	ownZaiKey          = "test-zai-key-of-the-developer"
+	modelWithoutImages          = "zai/glm-5.3"
+	ownZaiKey                   = "test-zai-key-of-the-developer"
+	modelThatReadsAHundredPages = "openai/gpt-6.2-astra"
+	openaiPlatformKey           = "test-openai-platform-key"
+	removedDocument             = "[This document was removed to reduce the request size and is no longer visible. Do not make claims about its contents from memory. If needed, ask the user to attach it again.]"
 )
 
 func textBlock(text string) map[string]any { return map[string]any{"type": "text", "text": text} }
@@ -43,6 +47,10 @@ func pictureBlock(t *testing.T, width, height int) (map[string]any, string) {
 }
 
 func paperBlock(pages int) (map[string]any, string) {
+	return paperBlockCounted(pages, strconv.Itoa(pages))
+}
+
+func paperBlockCounted(pages int, count string) (map[string]any, string) {
 	var body strings.Builder
 	body.WriteString("%PDF-1.4\n")
 	offsets := make([]int, 3+pages)
@@ -55,7 +63,7 @@ func paperBlock(pages int) (map[string]any, string) {
 	for page := range pages {
 		kids = append(kids, fmt.Sprintf("%d 0 R", 3+page))
 	}
-	object(2, fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), pages))
+	object(2, fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %s >>", strings.Join(kids, " "), count))
 	for page := range pages {
 		object(3+page, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")
 	}
@@ -217,4 +225,60 @@ func TestAModelThatTakesNoImageIsToldSoWhereTheImageStoodAndReadsThePlainTextDoc
 		t.Fatalf("the model that takes no image was asked %q; want %q", asked, want)
 	}
 	c.awaitAnswered(key, session, "before both|<image>|<document>|after both", "the reply")
+}
+
+func TestTwoPDFsOfSixtyPagesReachAModelThatReadsAHundredWithTheOlderOneReplacedWhereItStood(t *testing.T) {
+	c := newEngineChain(t)
+	c.developer = enginetest.NewDeveloper(t)
+	c.init()
+	provider := c.withFakeProvider()
+	c.addProviderKey("openai", "pfk_openai", openaiPlatformKey)
+	key := c.createWorkspace("first")
+	c.start()
+	session := c.createSession(key, c.createAgentOf(key, "agent", modelThatReadsAHundredPages))
+	older, _ := paperBlock(60)
+	later, laterAsked := paperBlockCounted(60, "% the pages of this tree\n60")
+	provider.expect(providerExpectation{ID: "papers", Route: "openai-responses", Credential: openaiPlatformKey, Contains: "after the papers", Answer: textReply("the reply")})
+	c.sendContent(key, session, textBlock("before the papers"), older, textBlock("between the papers"), later, textBlock("after the papers"))
+	arrival := provider.reached("papers", "finished", 30*time.Second)
+	var body struct {
+		Input []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"input"`
+	}
+	if err := json.Unmarshal([]byte(arrival.Body), &body); err != nil {
+		t.Fatalf("the request is no JSON the Responses route takes: %v", err)
+	}
+	var asked []string
+	for _, item := range body.Input {
+		if item.Role != "user" {
+			continue
+		}
+		var parts []struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			FileData string `json:"file_data"`
+		}
+		if err := json.Unmarshal(item.Content, &parts); err != nil {
+			t.Fatalf("the user message's content is %s", item.Content)
+		}
+		for _, part := range parts {
+			encoded, isPDF := strings.CutPrefix(part.FileData, "data:application/pdf;base64,")
+			if !isPDF {
+				asked = append(asked, part.Type+": "+part.Text)
+				continue
+			}
+			data, err := base64.StdEncoding.DecodeString(encoded)
+			if err != nil {
+				t.Fatalf("the document of the request carries no base64 data: %v", err)
+			}
+			asked = append(asked, fmt.Sprintf("document application/pdf sha256:%x", sha256.Sum256(data)))
+		}
+	}
+	want := []string{"input_text: before the papers", "input_text: " + removedDocument, "input_text: between the papers", laterAsked, "input_text: after the papers"}
+	if !reflect.DeepEqual(asked, want) {
+		t.Fatalf("the model that reads 100 pages was asked %q; want %q: both documents taken by the public API, 120 pages between them, the older one replaced where it stood", asked, want)
+	}
+	c.awaitAnswered(key, session, "before the papers|<document>|between the papers|<document>|after the papers", "the reply")
 }
