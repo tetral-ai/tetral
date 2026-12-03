@@ -628,6 +628,7 @@ message ResolveAttachmentRequest {
 message ResolvedAttachment {
   string media_type = 1;
   bytes data = 2;
+  optional int32 pdf_page_count = 3;
 }
 
 message AttachmentUnavailable {}

@@ -20,7 +20,7 @@ import type { ProviderMediaSupport } from "@tetral/gateway-lowering/src/rules/ru
 import type { ResolvedRequestMedia } from "@tetral/gateway-lowering/src/request.js";
 import { roleMetadata } from "@tetral/gateway-protocol/src/role-token.js";
 import { GatewayGrpcKeepaliveTimeMs, GatewayGrpcKeepaliveTimeoutMs } from "./bounds.js";
-import { imageSize, pdfPageCount } from "./media-measure.js";
+import { imageSize } from "./media-measure.js";
 
 export const AgentControllerAttachmentGrpcMessageBytes = 10 * 1024 * 1024 + 64 * 1024;
 
@@ -50,6 +50,16 @@ export function agentControllerAttachmentGrpcChannelOptions(): ChannelOptions {
 export interface FetchedMedia {
   readonly mediaType: string;
   readonly data: Uint8Array;
+  readonly pdfPageCount?: number | undefined;
+}
+
+const PdfMediaType = "application/pdf";
+
+function statedPdfPages(pdfPageCount: number | undefined): number {
+  if (pdfPageCount === undefined || !Number.isSafeInteger(pdfPageCount) || pdfPageCount < 0) {
+    throw new Error("a PDF attachment states no valid page count");
+  }
+  return pdfPageCount;
 }
 
 export interface MediaFetchInput {
@@ -93,7 +103,7 @@ export async function settleRequestMedia(
   fetch: (reference: ProviderMediaRef) => Promise<FetchedMedia | undefined>,
 ): Promise<ResolvedRequestMedia[]> {
   const settled: ResolvedRequestMedia[] = [];
-  const kept: { readonly at: number; readonly media: Kept }[] = [];
+  const kept: { readonly at: number; readonly media: Kept; readonly pdfPages: number }[] = [];
   for (const entry of request.context) {
     for (const item of entry.content) {
       const reference = item.media;
@@ -118,7 +128,7 @@ export async function settleRequestMedia(
       const media: Kept = image
         ? { kind: "image", mediaType: reference.mime, data: fetched.data }
         : { kind: "pdf", data: fetched.data };
-      kept.push({ at: settled.length, media });
+      kept.push({ at: settled.length, media, pdfPages: image ? 0 : statedPdfPages(fetched.pdfPageCount) });
       settled.push(media);
     }
   }
@@ -157,8 +167,7 @@ export async function settleRequestMedia(
     while (encodedBytes() > policy.budget.targetBytes && removeOldest(["image", "pdf"])) {}
   }
 
-  const pages = new Map(kept.filter((held) => held.media.kind === "pdf").map((held) => [held.at, pdfPageCount(held.media.data)]));
-  const heldPages = () => kept.reduce((sum, held) => sum + (pages.get(held.at) ?? 0), 0);
+  const heldPages = () => kept.reduce((sum, held) => sum + held.pdfPages, 0);
   while (heldPages() > policy.pdfPageLimit && removeOldest(["pdf"])) {}
 
   return settled;
@@ -232,7 +241,11 @@ export class AgentControllerMediaSource implements RequestMediaSource {
     if (response.resolved === undefined || response.unavailable !== undefined) {
       throw new Error("Agent Controller attachment answer names no outcome");
     }
-    return { mediaType: response.resolved.mediaType, data: new Uint8Array(response.resolved.data) };
+    const { mediaType, data, pdfPageCount } = response.resolved;
+    if (mediaType !== PdfMediaType) {
+      return { mediaType, data: new Uint8Array(data) };
+    }
+    return { mediaType, data: new Uint8Array(data), pdfPageCount: statedPdfPages(pdfPageCount) };
   }
 
   private async call(

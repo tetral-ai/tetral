@@ -877,6 +877,8 @@ pub struct ResolvedAttachment {
     pub media_type: ::prost::alloc::string::String,
     #[prost(bytes="vec", tag="2")]
     pub data: ::prost::alloc::vec::Vec<u8>,
+    #[prost(int32, optional, tag="3")]
+    pub pdf_page_count: ::core::option::Option<i32>,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AttachmentUnavailable {

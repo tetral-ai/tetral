@@ -78,7 +78,7 @@ func TestAttachmentDeleteFailurePreservesCustodyAndReleasesLock(t *testing.T) {
 					}
 					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 					defer cancel()
-					upload, err := Upload(ctx, writer, store, workspace.DefaultID, "image/png", []byte("fixture bytes"))
+					upload, err := Upload(ctx, writer, store, workspace.DefaultID, "image/png", []byte("fixture bytes"), nil)
 					if err != nil {
 						t.Fatal(err)
 					}

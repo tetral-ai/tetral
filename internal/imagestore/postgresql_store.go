@@ -18,11 +18,14 @@ import (
 
 const uploadCheckDelay = time.Hour
 
-func Upload(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore, ws workspace.ID, mediaType string, data []byte) (Uploaded, error) {
+func Upload(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore, ws workspace.ID, mediaType string, data []byte, pdfPageCount *int32) (Uploaded, error) {
 	if !mediaTypes[mediaType] {
 		return Uploaded{}, fmt.Errorf("imagestore: unsupported media type %q", mediaType)
 	}
-	upload := Uploaded{UploadID: id.New("atu_"), ContentSHA256: contentHash(data), MediaType: mediaType, SizeBytes: int64(len(data))}
+	if err := checkPDFPageCount(mediaType, pdfPageCount); err != nil {
+		return Uploaded{}, err
+	}
+	upload := Uploaded{UploadID: id.New("atu_"), ContentSHA256: contentHash(data), MediaType: mediaType, SizeBytes: int64(len(data)), PDFPageCount: pdfPageCount}
 	if err := client.WithWorkspaceTx(ctx, string(ws), "imagestore.upload", func(tx *dbconnect.Tx) error {
 		if err := lockContent(ctx, tx, string(ws), upload.ContentSHA256); err != nil {
 			return err
@@ -43,9 +46,12 @@ func Upload(ctx context.Context, client *dbconnect.Client, blobs blob.BlobStore,
 }
 
 func Store(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, upload Uploaded, sessionID, threadID string) (Reference, error) {
+	if err := checkPDFPageCount(upload.MediaType, upload.PDFPageCount); err != nil {
+		return Reference{}, err
+	}
 	reference := Reference{AttachmentID: id.New("att_"), MediaType: upload.MediaType, SizeBytes: upload.SizeBytes}
-	if _, err := tx.Exec(ctx, `INSERT INTO session_attachments (workspace_id,attachment_id,session_id,session_thread_id,media_type,size_bytes,content_sha256)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`, string(ws), reference.AttachmentID, sessionID, threadID, upload.MediaType, upload.SizeBytes, upload.ContentSHA256); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO session_attachments (workspace_id,attachment_id,session_id,session_thread_id,media_type,size_bytes,content_sha256,pdf_page_count)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, string(ws), reference.AttachmentID, sessionID, threadID, upload.MediaType, upload.SizeBytes, upload.ContentSHA256, upload.PDFPageCount); err != nil {
 		return Reference{}, err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM session_attachment_uploads WHERE workspace_id=$1 AND upload_id=$2`, string(ws), upload.UploadID); err != nil {
@@ -56,9 +62,9 @@ func Store(ctx context.Context, tx *dbconnect.Tx, ws workspace.ID, upload Upload
 
 func Resolve(ctx context.Context, tx *dbconnect.Tx, blobs blob.BlobStore, ws workspace.ID, sessionID, attachmentID string, lifetime time.Duration) (attachment Attachment, found bool, err error) {
 	var hash string
-	err = tx.QueryRow(ctx, `SELECT media_type, content_sha256 FROM session_attachments
+	err = tx.QueryRow(ctx, `SELECT media_type, content_sha256, pdf_page_count FROM session_attachments
 		WHERE workspace_id=$1 AND attachment_id=$2 AND session_id=$3 AND created_at + make_interval(secs => $4) > clock_timestamp()`,
-		string(ws), attachmentID, sessionID, lifetime.Seconds()).Scan(&attachment.MediaType, &hash)
+		string(ws), attachmentID, sessionID, lifetime.Seconds()).Scan(&attachment.MediaType, &hash, &attachment.PDFPageCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Attachment{}, false, nil
 	}

@@ -10,8 +10,6 @@ import (
 	"image/color"
 	"image/png"
 	"net/http"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -20,7 +18,6 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/integration/enginetest"
-	"github.com/tetral-ai/tetral/internal/testvector"
 	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
 )
 
@@ -76,10 +73,13 @@ func paperBlockCounted(pages int, count string) (map[string]any, string) {
 		fmt.Fprintf(&body, "%010d 00000 n \n", offsets[number])
 	}
 	fmt.Fprintf(&body, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(offsets), table)
-	data := []byte(body.String())
+	return documentBlock([]byte(body.String()))
+}
+
+func documentBlock(pdf []byte) (map[string]any, string) {
 	return map[string]any{"type": "document", "source": map[string]any{
-		"type": "base64", "media_type": "application/pdf", "data": base64.StdEncoding.EncodeToString(data),
-	}}, fmt.Sprintf("document application/pdf sha256:%x", sha256.Sum256(data))
+		"type": "base64", "media_type": "application/pdf", "data": base64.StdEncoding.EncodeToString(pdf),
+	}}, fmt.Sprintf("document application/pdf sha256:%x", sha256.Sum256(pdf))
 }
 
 func (c *engineChain) sendContent(key, session string, content ...map[string]any) {
@@ -270,28 +270,6 @@ func userContentAsked(t *testing.T, arrival providerArrival) []string {
 	return asked
 }
 
-func admittedPDFBlock(t *testing.T, stored string) (map[string]any, string) {
-	t.Helper()
-	vector, err := os.ReadFile(filepath.Join(testvector.RepositoryRoot(t), "testdata", "admitted-pdfs", stored+".json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var admitted struct {
-		Pages int    `json:"pages"`
-		PDF   string `json:"pdf_base64"`
-	}
-	if err := json.Unmarshal(vector, &admitted); err != nil {
-		t.Fatal(err)
-	}
-	data, err := base64.StdEncoding.DecodeString(admitted.PDF)
-	if err != nil || admitted.Pages != 60 {
-		t.Fatalf("the admitted PDF stored as %s holds %d pages, %v; want 60 pages in base64", stored, admitted.Pages, err)
-	}
-	return map[string]any{"type": "document", "source": map[string]any{
-		"type": "base64", "media_type": "application/pdf", "data": admitted.PDF,
-	}}, fmt.Sprintf("document application/pdf sha256:%x", sha256.Sum256(data))
-}
-
 func TestTwoPDFsOfSixtyPagesReachAModelThatReadsAHundredWithTheOlderOneReplacedWhereItStood(t *testing.T) {
 	c := newEngineChain(t)
 	c.developer = enginetest.NewDeveloper(t)
@@ -313,7 +291,28 @@ func TestTwoPDFsOfSixtyPagesReachAModelThatReadsAHundredWithTheOlderOneReplacedW
 	c.awaitAnswered(key, session, "before the papers|<document>|between the papers|<document>|after the papers", "the reply")
 }
 
-func TestAPDFOfSixtyPagesCountsAgainstTheHundredAModelReadsHoweverItsCrossReferenceAndObjectStreamsAreStored(t *testing.T) {
+func (c *engineChain) storedPDFPages(session string) []int {
+	c.t.Helper()
+	rows, err := c.admin.Query(`SELECT pdf_page_count FROM session_attachments WHERE session_id=$1 AND media_type='application/pdf' ORDER BY created_at, attachment_id`, session)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var pages []int
+	for rows.Next() {
+		var count int
+		if err := rows.Scan(&count); err != nil {
+			c.t.Fatal(err)
+		}
+		pages = append(pages, count)
+	}
+	if err := rows.Err(); err != nil {
+		c.t.Fatal(err)
+	}
+	return pages
+}
+
+func TestAPDFOfSixtyPagesIsStoredWithItsSixtyPagesAndCountsAgainstTheHundredAModelReadsHoweverItWasWritten(t *testing.T) {
 	c := newEngineChain(t)
 	c.developer = enginetest.NewDeveloper(t)
 	c.init()
@@ -323,16 +322,26 @@ func TestAPDFOfSixtyPagesCountsAgainstTheHundredAModelReadsHoweverItsCrossRefere
 	c.start()
 	agent := c.createAgentOf(key, "agent", modelThatReadsAHundredPages)
 	older, _ := paperBlock(60)
-	for _, stored := range []string{"unfiltered", "flate", "ascii-hex", "ascii-hex-over-flate"} {
+	for _, written := range []struct {
+		how string
+		pdf []byte
+	}{
+		{"saved sixty-five times, each save a section of its own", sixtyPagesSavedInSections(t, 65)},
+		{"with a predictor of four bits and two components", sixtyPagesInStreams(deflatedWithAPredictorOfFourBitsAndTwoComponents)},
+		{"through ASCIIHexDecode over FlateDecode", sixtyPagesInStreams(hexOverDeflated)},
+	} {
 		session := c.createSession(key, agent)
-		later, laterAsked := admittedPDFBlock(t, stored)
-		last := "after the paper stored as " + stored
-		provider.expect(providerExpectation{ID: stored, Route: "openai-responses", Credential: openaiPlatformKey, Contains: last, Answer: textReply("the reply")})
+		later, laterAsked := documentBlock(written.pdf)
+		last := "after the paper written " + written.how
+		provider.expect(providerExpectation{ID: written.how, Route: "openai-responses", Credential: openaiPlatformKey, Contains: last, Answer: textReply("the reply")})
 		c.sendContent(key, session, textBlock("before the papers"), older, textBlock("between the papers"), later, textBlock(last))
-		asked := userContentAsked(t, provider.reached(stored, "finished", 30*time.Second))
+		if pages := c.storedPDFPages(session); !reflect.DeepEqual(pages, []int{60, 60}) {
+			t.Fatalf("with the later PDF written %s the two PDFs are stored with the pages %v; want 60 each", written.how, pages)
+		}
+		asked := userContentAsked(t, provider.reached(written.how, "finished", 30*time.Second))
 		want := []string{"input_text: before the papers", "input_text: " + removedDocument, "input_text: between the papers", laterAsked, "input_text: " + last}
 		if !reflect.DeepEqual(asked, want) {
-			t.Fatalf("with the later PDF stored as %s the model that reads 100 pages was asked %q; want %q: 120 pages between the two documents, the older one replaced where it stood", stored, asked, want)
+			t.Fatalf("with the later PDF written %s the model that reads 100 pages was asked %q; want %q: 120 pages between the two documents, the older one replaced where it stood", written.how, asked, want)
 		}
 		c.awaitAnswered(key, session, "before the papers|<document>|between the papers|<document>|"+last, "the reply")
 	}

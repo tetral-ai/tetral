@@ -1839,7 +1839,7 @@ describe("ProviderGatewayServiceShell", () => {
       mediaSource: {
         fetch: async (input) => {
           reads.push(input);
-          return { mediaType: "application/octet-stream", data: stored[input.attachmentRef]! };
+          return { mediaType: "application/octet-stream", data: stored[input.attachmentRef]!, pdfPageCount: 2 };
         },
       },
       providerStreamer: {
@@ -1984,11 +1984,16 @@ describe("ProviderGatewayServiceShell", () => {
     }
   });
 
-  test("an attachment that cannot be read fails the request as retryable before any credential or provider call", async () => {
+  test("an attachment that cannot be read, or a PDF whose pages are not stated, fails the request as retryable before any credential or provider call", async () => {
     const internal = Object.assign(new Error("13 INTERNAL: internal error"), { code: status.INTERNAL });
-    for (const mediaSource of [undefined, { fetch: async () => { throw internal; } }]) {
+    const unread: { readonly mime: string; readonly mediaSource: RequestMediaSource | undefined }[] = [
+      { mime: "image/png", mediaSource: undefined },
+      { mime: "image/png", mediaSource: { fetch: async () => { throw internal; } } },
+      { mime: "application/pdf", mediaSource: { fetch: async () => ({ mediaType: "application/pdf", data: new Uint8Array([1, 2]) }) } },
+    ];
+    for (const { mime, mediaSource } of unread) {
       const request = signedMediaRequest({ providerId: "anthropic", modelId: "claude-opus-5-5" }, [
-        { media: { attachmentRef: "att_1", mime: "image/png" } },
+        { media: { attachmentRef: "att_1", mime } },
       ]);
       let credentialCalls = 0;
       let providerCalls = 0;

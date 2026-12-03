@@ -76,7 +76,7 @@ func (h *clientHandler) toolStatus(w http.ResponseWriter, r *http.Request) {
 		if detected := http.DetectContentType(data); detected != media.Mime {
 			imageErr = hubstore.Refuse(protocol.ErrorInvalidMessage, "the image content is "+detected+", not "+media.Mime)
 		} else {
-			uploaded, err := imagestore.Upload(ctx, h.Database, h.Blobs, id.Workspace, media.Mime, data)
+			uploaded, err := imagestore.Upload(ctx, h.Database, h.Blobs, id.Workspace, media.Mime, data, nil)
 			if err != nil {
 				writeClientFailure(w, r, err)
 				return

@@ -10,6 +10,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"math"
 	"strings"
 
 	"golang.org/x/image/webp"
@@ -64,10 +65,11 @@ func (s ContentSource) MarshalJSON() ([]byte, error) {
 }
 
 type preparedAttachment struct {
-	block     int
-	mediaType string
-	data      []byte
-	upload    imagestore.Uploaded
+	block        int
+	mediaType    string
+	data         []byte
+	pdfPageCount *int32
+	upload       imagestore.Uploaded
 }
 
 func decodeSourcedBlock(blockType string, fields map[string]json.RawMessage) (ContentBlock, error) {
@@ -120,29 +122,38 @@ func admitSourceType(blockType, sourceType string) error {
 	return &ValidationError{Message: "document block source.type must be base64 or text"}
 }
 
-func admitSourcedBlock(block ContentBlock) ([]byte, int, error) {
+type admittedBlock struct {
+	data         []byte
+	textBytes    int
+	pdfPageCount *int32
+}
+
+func admitSourcedBlock(block ContentBlock) (admittedBlock, error) {
 	if block.Type != ContentBlockTypeImage && block.Type != ContentBlockTypeDocument {
-		return nil, 0, &ValidationError{Message: "content block type must be text, image or document"}
+		return admittedBlock{}, &ValidationError{Message: "content block type must be text, image or document"}
 	}
 	source := block.Source
 	if source == nil {
-		return nil, 0, &ValidationError{Message: block.Type + " block source is required"}
+		return admittedBlock{}, &ValidationError{Message: block.Type + " block source is required"}
 	}
 	if block.Type == ContentBlockTypeImage {
 		if source.Type != SourceTypeBase64 {
-			return nil, 0, &ValidationError{Message: "image block source.type must be base64"}
+			return admittedBlock{}, &ValidationError{Message: "image block source.type must be base64"}
 		}
 		data, err := admitImage(source.MediaType, source.Data)
-		return data, 0, err
+		return admittedBlock{data: data}, err
 	}
 	switch {
 	case source.Type == SourceTypeBase64 && source.MediaType == MediaTypePDF:
-		data, err := admitPDF(source.Data)
-		return data, 0, err
+		data, pages, err := admitPDF(source.Data)
+		if err != nil {
+			return admittedBlock{}, err
+		}
+		return admittedBlock{data: data, pdfPageCount: &pages}, nil
 	case source.Type == SourceTypeText && source.MediaType == MediaTypePlainText:
-		return []byte(source.Data), len(source.Data), nil
+		return admittedBlock{data: []byte(source.Data), textBytes: len(source.Data)}, nil
 	default:
-		return nil, 0, &ValidationError{Message: "document block source must be base64 of application/pdf or text of text/plain"}
+		return admittedBlock{}, &ValidationError{Message: "document block source must be base64 of application/pdf or text of text/plain"}
 	}
 }
 
@@ -193,18 +204,19 @@ func admitImage(mediaType, text string) ([]byte, error) {
 	return data, nil
 }
 
-func admitPDF(text string) ([]byte, error) {
+func admitPDF(text string) ([]byte, int32, error) {
 	data, err := base64.StdEncoding.Strict().DecodeString(text)
 	if err != nil {
-		return nil, &ValidationError{Message: "document block source.data is not standard base64"}
+		return nil, 0, &ValidationError{Message: "document block source.data is not standard base64"}
 	}
 	if len(data) > PDFByteLimit {
-		return nil, &ValidationError{Message: fmt.Sprintf("document is %d bytes; the limit of a PDF is %d bytes", len(data), PDFByteLimit)}
+		return nil, 0, &ValidationError{Message: fmt.Sprintf("document is %d bytes; the limit of a PDF is %d bytes", len(data), PDFByteLimit)}
 	}
-	if _, err := pdfcount.Count(bytes.NewReader(data)); err != nil {
-		return nil, &ValidationError{Message: "document is not a readable PDF without encryption"}
+	pages, err := pdfcount.Count(bytes.NewReader(data))
+	if err != nil || pages < 0 || pages > math.MaxInt32 {
+		return nil, 0, &ValidationError{Message: "document is not a readable PDF without encryption"}
 	}
-	return data, nil
+	return data, int32(pages), nil
 }
 
 func ceilDiv(value, divisor int) int { return (value + divisor - 1) / divisor }

@@ -665,8 +665,8 @@ it preserves the stated invariants and passes the named suites.
 - **Contract.** `settleRequestMedia` (`packages/provider-gateway/src/media.ts`)
   decides, for every media reference of a request in request order, what the
   provider is sent at that reference's place, and `AgentControllerMediaSource`
-  reads the bytes with `ResolveAttachment` under the request's own scope
-  quadruple, which the Agent Controller validates. The steps run in this order:
+  reads the bytes, and a PDF's page count, with `ResolveAttachment` under the
+  request's own scope quadruple, which the Agent Controller validates. The steps run in this order:
   1. A type the model does not take is replaced by
      `ERROR: media <type> is not supported by <provider>/<model>.` and is not
      read. `text/plain` is taken by every model.
@@ -684,28 +684,18 @@ it preserves the stated invariants and passes the named suites.
      PDF is replaced until the size is within
      `TETRAL_GATEWAY_REQUEST_MEDIA_TARGET_BYTES`.
   6. While the remaining PDFs hold more pages than the model reads, the oldest
-     PDF is replaced. Pages are the `/Count` of the page tree root, read by the
-     syntax of PDF: objects are parsed as dictionaries, arrays, names, numbers
-     and references, so a comment, any white space, an escaped name, a number
-     held by reference and a nested dictionary's own `/Count` are each read
-     as what they are. A cross-reference stream or an object stream is read
-     through every filter its `/Filter` names, in the order named, each with
-     the entry of `/DecodeParms` at its place: `FlateDecode`, `LZWDecode`
-     with its `EarlyChange`, `ASCIIHexDecode`, `ASCII85Decode` and
-     `RunLengthDecode`, under these names or `Fl`, `LZW`, `AHx`, `A85` and
-     `RL`, with the TIFF predictor and the PNG row filters undone after
-     `FlateDecode` and `LZWDecode`. A stream's `/Length` is read as a number
-     or through a reference to one, and an object written again in a later
-     section of the file replaces the earlier one. `testdata/admitted-pdfs/`
-     holds one PDF the public API admits for each of these forms with the
-     pages the entry counted, and `media.test.ts` counts each as the entry
-     did. A PDF whose page tree this reader cannot follow counts as no pages.
+     PDF is replaced. A PDF's pages are the `pdf_page_count` the Agent
+     Controller's answer states for it: the count the entry made when it
+     admitted the PDF, stored with the attachment. The Gateway reads no PDF
+     itself. A PDF may state no pages at all, the count 0.
 - **Lifecycle.** Read per provider request and held for that request only; the
   Gateway stores and deletes nothing.
 - **Invariants.** A replaced reference keeps its place in its message. Any
   failed read — a gRPC error of any status, an answer over the channel bound,
-  an answer that names no outcome, or no media source — fails the whole request
-  as retryable `attachment_unavailable` before any credential or provider call.
+  an answer that names no outcome, a PDF whose pages are not stated as a
+  count of zero or more, or no media source — fails the whole request as
+  retryable `attachment_unavailable` before any credential or provider call. A
+  PDF without a stated count is never taken for a PDF of no pages.
   Lowering fails the request as invalid when the settled values do not match
   the request's references one for one. A PDF is sent under the file name
   `document.pdf`.
@@ -750,7 +740,7 @@ it preserves the stated invariants and passes the named suites.
 | `service.test.ts`, `grpc-server.test.ts` | End-to-end streaming turn, drain backpressure, cancellation, header/inter-chunk and semantic-progress timeouts, admission cap and its refusal episode, and the Bun/grpc-js tripwire (many private records → complete frames + trailers + clean status) |
 | `provider-stream-observations.test.ts` | Stage durations on independent clocks, model speed and tokens once per stream, no record per fragment, provider `429`/`503`/`529` refusal counts |
 | `packages/gateway/test/unit/http-server.test.ts` | Ops-route responses and readiness-first graceful shutdown |
-| `media.test.ts` | Replacement of the oldest images and PDFs over each limit, image sizes and PDF pages, the pages of every admitted PDF in `testdata/admitted-pdfs/` under each stream filter and its short name, the largest PDF in one Agent Controller answer, failed reads, and the media budget settings |
+| `media.test.ts` | Replacement of the oldest images and PDFs over each limit, image sizes, the pages stated for each PDF with a PDF of no pages kept, the failed read of a PDF whose pages are not stated as a count, the largest PDF in one Agent Controller answer, failed reads, and the media budget settings |
 | `ai-sdk-pins.test.ts` | The exact AI SDK versions the workspace and the package both declare |
 | `preview-protocol.test.ts`, `preview-publisher.test.ts`, `preview-metrics.test.ts` | Strict cross-language preview fixture, UTF-8/scalar boundaries, charged bounded batches/queues, uncertain flush/reconnect/shutdown, request eligibility and safe local instruments |
 

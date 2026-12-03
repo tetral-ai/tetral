@@ -994,6 +994,7 @@ export interface ResolveAttachmentRequest {
 export interface ResolvedAttachment {
   mediaType: string;
   data: Uint8Array;
+  pdfPageCount?: number | undefined;
 }
 
 export interface AttachmentUnavailable {
@@ -10527,7 +10528,7 @@ export const ResolveAttachmentRequest: MessageFns<ResolveAttachmentRequest> = {
 };
 
 function createBaseResolvedAttachment(): ResolvedAttachment {
-  return { mediaType: "", data: new Uint8Array(0) };
+  return { mediaType: "", data: new Uint8Array(0), pdfPageCount: undefined };
 }
 
 export const ResolvedAttachment: MessageFns<ResolvedAttachment> = {
@@ -10537,6 +10538,9 @@ export const ResolvedAttachment: MessageFns<ResolvedAttachment> = {
     }
     if (message.data.length !== 0) {
       writer.uint32(18).bytes(message.data);
+    }
+    if (message.pdfPageCount !== undefined) {
+      writer.uint32(24).int32(message.pdfPageCount);
     }
     return writer;
   },
@@ -10564,6 +10568,14 @@ export const ResolvedAttachment: MessageFns<ResolvedAttachment> = {
           message.data = reader.bytes();
           continue;
         }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.pdfPageCount = reader.int32();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -10581,6 +10593,11 @@ export const ResolvedAttachment: MessageFns<ResolvedAttachment> = {
         ? globalThis.String(object.media_type)
         : "",
       data: isSet(object.data) ? bytesFromBase64(object.data) : new Uint8Array(0),
+      pdfPageCount: isSet(object.pdfPageCount)
+        ? globalThis.Number(object.pdfPageCount)
+        : isSet(object.pdf_page_count)
+        ? globalThis.Number(object.pdf_page_count)
+        : undefined,
     };
   },
 
@@ -10592,6 +10609,9 @@ export const ResolvedAttachment: MessageFns<ResolvedAttachment> = {
     if (message.data.length !== 0) {
       obj.data = base64FromBytes(message.data);
     }
+    if (message.pdfPageCount !== undefined) {
+      obj.pdfPageCount = Math.round(message.pdfPageCount);
+    }
     return obj;
   },
 
@@ -10602,6 +10622,7 @@ export const ResolvedAttachment: MessageFns<ResolvedAttachment> = {
     const message = createBaseResolvedAttachment();
     message.mediaType = object.mediaType ?? "";
     message.data = object.data ?? new Uint8Array(0);
+    message.pdfPageCount = object.pdfPageCount ?? undefined;
     return message;
   },
 };

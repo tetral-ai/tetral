@@ -3,6 +3,8 @@ package imagestore
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"hash/fnv"
 )
 
@@ -20,12 +22,32 @@ type Uploaded struct {
 	ContentSHA256 string
 	MediaType     string
 	SizeBytes     int64
+	PDFPageCount  *int32
 }
 
 // Attachment is a resolved attachment's media type and bytes.
 type Attachment struct {
-	MediaType string
-	Data      []byte
+	MediaType    string
+	Data         []byte
+	PDFPageCount *int32
+}
+
+const MediaTypePDF = "application/pdf"
+
+func checkPDFPageCount(mediaType string, pages *int32) error {
+	if mediaType != MediaTypePDF {
+		if pages != nil {
+			return fmt.Errorf("imagestore: an attachment of %s carries a PDF page count", mediaType)
+		}
+		return nil
+	}
+	if pages == nil {
+		return errors.New("imagestore: a PDF attachment carries no page count")
+	}
+	if *pages < 0 {
+		return fmt.Errorf("imagestore: a PDF attachment carries the page count %d", *pages)
+	}
+	return nil
 }
 
 // mediaTypes are the media types an attachment may have.

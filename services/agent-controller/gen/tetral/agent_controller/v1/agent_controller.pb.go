@@ -6219,6 +6219,7 @@ type ResolvedAttachment struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	MediaType     string                 `protobuf:"bytes,1,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
 	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	PdfPageCount  *int32                 `protobuf:"varint,3,opt,name=pdf_page_count,json=pdfPageCount,proto3,oneof" json:"pdf_page_count,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6265,6 +6266,13 @@ func (x *ResolvedAttachment) GetData() []byte {
 		return x.Data
 	}
 	return nil
+}
+
+func (x *ResolvedAttachment) GetPdfPageCount() int32 {
+	if x != nil && x.PdfPageCount != nil {
+		return *x.PdfPageCount
+	}
+	return 0
 }
 
 type AttachmentUnavailable struct {
@@ -14807,11 +14815,13 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\aoutcome\"\x7f\n" +
 	"\x18ResolveAttachmentRequest\x12>\n" +
 	"\x05scope\x18\x01 \x01(\v2(.tetral.agent_controller.v1.RuntimeScopeR\x05scope\x12#\n" +
-	"\rattachment_id\x18\x02 \x01(\tR\fattachmentId\"G\n" +
+	"\rattachment_id\x18\x02 \x01(\tR\fattachmentId\"\x85\x01\n" +
 	"\x12ResolvedAttachment\x12\x1d\n" +
 	"\n" +
 	"media_type\x18\x01 \x01(\tR\tmediaType\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"\x17\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\x12)\n" +
+	"\x0epdf_page_count\x18\x03 \x01(\x05H\x00R\fpdfPageCount\x88\x01\x01B\x11\n" +
+	"\x0f_pdf_page_count\"\x17\n" +
 	"\x15AttachmentUnavailable\"\xcb\x01\n" +
 	"\x19ResolveAttachmentResponse\x12L\n" +
 	"\bresolved\x18\x01 \x01(\v2..tetral.agent_controller.v1.ResolvedAttachmentH\x00R\bresolved\x12U\n" +
@@ -16054,6 +16064,7 @@ func file_tetral_agent_controller_v1_agent_controller_proto_init() {
 		(*ResolveTransientAttachmentResponse_Resolved)(nil),
 		(*ResolveTransientAttachmentResponse_Unavailable)(nil),
 	}
+	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[87].OneofWrappers = []any{}
 	file_tetral_agent_controller_v1_agent_controller_proto_msgTypes[89].OneofWrappers = []any{
 		(*ResolveAttachmentResponse_Resolved)(nil),
 		(*ResolveAttachmentResponse_Unavailable)(nil),

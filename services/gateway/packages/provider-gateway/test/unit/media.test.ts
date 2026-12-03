@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
-import { deflateSync } from "node:zlib";
 import { Server, ServerCredentials, status } from "@grpc/grpc-js";
 import type { sendUnaryData, ServerUnaryCall } from "@grpc/grpc-js";
 import {
@@ -21,27 +19,12 @@ import {
   RemovedImageNote,
   settleRequestMedia,
 } from "../../src/media.js";
-import type { RequestMediaPolicy } from "../../src/media.js";
-import { imageSize, pdfPageCount } from "../../src/media-measure.js";
+import type { AgentControllerAttachmentClient, RequestMediaPolicy } from "../../src/media.js";
+import { imageSize } from "../../src/media-measure.js";
 import type { ResolvedRequestMedia } from "@tetral/gateway-lowering/src/request.js";
 import { validProviderRequest } from "./fixtures.js";
 
 const LargestPdfBytes = 10_485_760;
-const admittedPdfs = new URL("../../../../../../testdata/admitted-pdfs/", import.meta.url);
-
-function admittedPdf(name: string): { readonly pages: number; readonly pdf: Uint8Array } {
-  const vector = JSON.parse(readFileSync(new URL(`${name}.json`, admittedPdfs), "utf8")) as { pages: number; pdf_base64: string };
-  return { pages: vector.pages, pdf: new Uint8Array(Buffer.from(vector.pdf_base64, "base64")) };
-}
-
-function withFilterNames(pdf: Uint8Array, names: Readonly<Record<string, string>>): Uint8Array {
-  let text = Buffer.from(pdf).toString("latin1");
-  for (const [long, other] of Object.entries(names)) {
-    text = text.replaceAll(`/${long}`, `/${other}`.padEnd(long.length + 1));
-  }
-  return new Uint8Array(Buffer.from(text, "latin1"));
-}
-
 describe("the media of one provider request", () => {
   test("replaces the oldest images over the model's image count and never counts a plain text document", async () => {
     const stored = {
@@ -109,7 +92,7 @@ describe("the media of one provider request", () => {
 
     expect(await settle(
       [[image("a"), document("b", "application/pdf"), document("notes", "text/plain"), image("c")]],
-      { a: fourHundred, b: fourHundred, notes, c: twoHundred },
+      { a: fourHundred, b: pdf(1, fourHundred), notes, c: twoHundred },
       budget,
     )).toEqual([
       { kind: "image", mediaType: "image/png", data: fourHundred },
@@ -119,7 +102,7 @@ describe("the media of one provider request", () => {
     ]);
     expect(await settle(
       [[image("a"), document("b", "application/pdf")], [image("c")]],
-      { a: fourHundredFour, b: fourHundred, c: twoHundred },
+      { a: fourHundredFour, b: pdf(1, fourHundred), c: twoHundred },
       budget,
     )).toEqual([
       { kind: "text", text: RemovedImageNote },
@@ -128,7 +111,7 @@ describe("the media of one provider request", () => {
     ]);
     expect(await settle(
       [[document("a", "application/pdf"), image("b")], [image("c")]],
-      { a: fourHundred, b: fourHundredFour, c: twoHundred },
+      { a: pdf(1, fourHundred), b: fourHundredFour, c: twoHundred },
       budget,
     )).toEqual([
       { kind: "text", text: RemovedDocumentNote },
@@ -137,95 +120,62 @@ describe("the media of one provider request", () => {
     ]);
   });
 
-  test("replaces the oldest PDFs while the remaining PDFs hold more pages than the model reads", async () => {
-    const stored = { a: pdfWithTable(3), b: pdfWithStreams(4, "predicted"), c: pdfWithStreams(2, "plain"), d: png(10, 10) };
+  test("replaces the oldest PDFs while the pages stated for the remaining PDFs are more than the model reads", async () => {
+    const stored = { a: pdf(3), b: pdf(4), c: pdf(2), d: png(10, 10) };
     const content = [[document("a", "application/pdf"), image("d"), document("b", "application/pdf")], [document("c", "application/pdf")]];
 
     expect(await settle(content, stored, { pdfPageLimit: 9 })).toEqual([
-      { kind: "pdf", data: stored.a },
+      { kind: "pdf", data: stored.a.data },
       { kind: "image", mediaType: "image/png", data: stored.d },
-      { kind: "pdf", data: stored.b },
-      { kind: "pdf", data: stored.c },
+      { kind: "pdf", data: stored.b.data },
+      { kind: "pdf", data: stored.c.data },
     ]);
     expect(await settle(content, stored, { pdfPageLimit: 6 })).toEqual([
       { kind: "text", text: RemovedDocumentNote },
       { kind: "image", mediaType: "image/png", data: stored.d },
-      { kind: "pdf", data: stored.b },
-      { kind: "pdf", data: stored.c },
+      { kind: "pdf", data: stored.b.data },
+      { kind: "pdf", data: stored.c.data },
     ]);
     expect(await settle(content, stored, { pdfPageLimit: 5 })).toEqual([
       { kind: "text", text: RemovedDocumentNote },
       { kind: "image", mediaType: "image/png", data: stored.d },
       { kind: "text", text: RemovedDocumentNote },
-      { kind: "pdf", data: stored.c },
+      { kind: "pdf", data: stored.c.data },
     ]);
   });
 
-  test("replaces the older of two PDFs of 60 pages for a model that reads 100, however each spells its page count", async () => {
-    const stored = { plain: pdfWithTable(60), commented: pdfOfPageTree("<< /Type /Pages /Count % the pages of this tree\n 60 /Kids [] >>") };
-    for (const [older, later] of [["plain", "commented"], ["commented", "plain"]] as const) {
-      expect(await settle([[document(older, "application/pdf")], [document(later, "application/pdf")]], stored, { pdfPageLimit: 100 })).toEqual([
-        { kind: "text", text: RemovedDocumentNote },
-        { kind: "pdf", data: stored[later] },
-      ]);
+  test("replaces the older of two PDFs of 60 pages for a model that reads 100 and keeps a PDF of no pages", async () => {
+    const stored = { older: pdf(60), blank: pdf(0), later: pdf(60), short: pdf(40) };
+    const three = (last: "later" | "short") => [[document("older", "application/pdf"), document("blank", "application/pdf")], [document(last, "application/pdf")]];
+
+    expect(await settle([[document("older", "application/pdf")], [document("later", "application/pdf")]], stored, { pdfPageLimit: 100 })).toEqual([
+      { kind: "text", text: RemovedDocumentNote },
+      { kind: "pdf", data: stored.later.data },
+    ]);
+    expect(await settle(three("later"), stored, { pdfPageLimit: 100 })).toEqual([
+      { kind: "text", text: RemovedDocumentNote },
+      { kind: "pdf", data: stored.blank.data },
+      { kind: "pdf", data: stored.later.data },
+    ]);
+    expect(await settle(three("short"), stored, { pdfPageLimit: 100 })).toEqual([
+      { kind: "pdf", data: stored.older.data },
+      { kind: "pdf", data: stored.blank.data },
+      { kind: "pdf", data: stored.short.data },
+    ]);
+  });
+
+  test("fails on a PDF whose pages are not stated as a count, and never takes it for a PDF of no pages", async () => {
+    const outcomes: Record<string, string> = {};
+    for (const [name, stated] of Object.entries({ none: undefined, negative: -1, fraction: 1.5, "not a number": Number.NaN, "past the safe integers": 2 ** 53 })) {
+      const stored = { counted: pdf(60), uncounted: { data: new Uint8Array([7]), pdfPageCount: stated } };
+      outcomes[name] = await settle([[document("counted", "application/pdf")], [document("uncounted", "application/pdf")]], stored, { pdfPageLimit: 100 })
+        .then(() => "settled", (error: Error) => error.message);
     }
+    const refused = "a PDF attachment states no valid page count";
+    expect(outcomes).toEqual({ none: refused, negative: refused, fraction: refused, "not a number": refused, "past the safe integers": refused });
   });
 
-  test("reads a PDF's page count from the root of its page tree by the syntax of PDF", () => {
-    const counted = [
-      pdfOfPageTree("<< /Type /Pages /Count % the pages of this tree\n 60 /Kids [] >>"),
-      pdfOfPageTree("<</Type/Pages/Count\r\n\t\f60/Kids[]>>"),
-      pdfOfPageTree("<< /Type /Pages /Cou#6Et 60 /Kids [] >>"),
-      pdfOfPageTree("<< /Type /Pages /Count 3 0 R /Kids [] >>", "% the count of the tree\n60"),
-      pdfOfPageTree("<< /Type /Pages /Resources << /Count 7 >> /Kids [] /Count 60 >>"),
-      pdfOfPageTree("<< /Type /Pages /Count 60 /Kids [] /Resources << /Count 7 >> >>"),
-      pdfOfPageTree("<< /Type /Pages /Title (a title with /Count 7 and \\( one bracket) /Count 60 /Kids [] >>"),
-      pdfOfPageTree("<< /Type /Pages /Count 60 % >> no end of the dictionary\n /Kids [] >>"),
-      pdfOfPageTree("<< /Type /Pages /Kids [] /Count 60 >>").map((byte) => (byte === 0x0a ? 0x0d : byte)),
-    ];
-    expect(counted.map(pdfPageCount)).toEqual([60, 60, 60, 60, 60, 60, 60, 60, 60]);
-    const uncounted = [
-      pdfOfPageTree("<< /Type /Pages /Kids [] >>"),
-      pdfOfPageTree("<< /Type /Pages /Count -60 /Kids [] >>"),
-      pdfOfPageTree("<< /Type /Pages /Count (60) /Kids [] >>"),
-      pdfOfPageTree("<< /Type /Pages /Count 60 /Kids [] "),
-    ];
-    expect(uncounted.map(pdfPageCount)).toEqual([0, 0, 0, 0]);
-  });
-
-  test("counts the pages the entry counted in every PDF it admitted, however the PDF stores its cross-reference and object streams", () => {
-    const stored = [
-      "ascii-85",
-      "ascii-85-over-lzw",
-      "ascii-hex",
-      "ascii-hex-over-flate",
-      "flate",
-      "flate-with-a-filter-of-each-row",
-      "flate-with-the-tiff-predictor",
-      "length-in-an-object-of-its-own",
-      "lzw",
-      "lzw-without-early-change",
-      "page-added-in-a-later-section",
-      "run-length",
-      "unfiltered",
-    ];
-    expect(readdirSync(admittedPdfs).map((file) => file.replace(/\.json$/, "")).sort()).toEqual(stored);
-    const counted = (read: (pdf: Uint8Array) => Uint8Array) =>
-      Object.fromEntries(stored.map((name) => [name, pdfPageCount(read(admittedPdf(name).pdf))]));
-    const admitted = Object.fromEntries(stored.map((name) => [name, admittedPdf(name).pages]));
-    expect(admitted).toEqual(Object.fromEntries(stored.map((name) => [name, 60])));
-    expect(counted((pdf) => pdf)).toEqual(admitted);
-
-    const abbreviated = { ASCIIHexDecode: "AHx", ASCII85Decode: "A85", FlateDecode: "Fl", LZWDecode: "LZW", RunLengthDecode: "RL" };
-    expect(counted((pdf) => withFilterNames(pdf, abbreviated))).toEqual(admitted);
-    const unknown = { ASCIIHexDecode: "Hex", ASCII85Decode: "Base85", FlateDecode: "Deflate", LZWDecode: "Welch", RunLengthDecode: "Runs" };
-    expect(counted((pdf) => withFilterNames(pdf, unknown))).toEqual({
-      ...Object.fromEntries(stored.map((name) => [name, 0])),
-      unfiltered: 60,
-    });
-  });
-
-  test("reads an image's width and height from its header and a PDF's pages from its page tree", () => {
+  test("reads an image's width and height from its header", () => {
     expect([png(640, 480), jpeg(641, 481), gif(642, 482), webpExtended(643, 483), webpLossless(644, 484), webpLossy(645, 485)].map(imageSize)).toEqual([
       { width: 640, height: 480 },
       { width: 641, height: 481 },
@@ -235,18 +185,16 @@ describe("the media of one provider request", () => {
       { width: 645, height: 485 },
     ]);
     expect(imageSize(new Uint8Array([1, 2, 3, 4]))).toBeUndefined();
-    expect([pdfWithTable(7), pdfWithStreams(11, "plain"), pdfWithStreams(13, "predicted"), new TextEncoder().encode("not a PDF")].map(pdfPageCount)).toEqual([7, 11, 13, 0]);
   });
 });
 
 describe("attachments read from the Agent Controller", () => {
   test("asks under the request's own scope and takes the largest PDF whole in one answer", async () => {
-    const largest = pdfWithTable(3, LargestPdfBytes);
-    expect(largest.length).toBe(LargestPdfBytes);
+    const largest = new Uint8Array(LargestPdfBytes).fill(0x25);
     const asked: { request: ResolveAttachmentRequest; authorization: unknown }[] = [];
     const controller = await agentController((call, answer) => {
       asked.push({ request: call.request, authorization: call.metadata.get("authorization") });
-      answer(null, { resolved: { mediaType: "application/pdf", data: Buffer.from(largest) } });
+      answer(null, { resolved: { mediaType: "application/pdf", data: Buffer.from(largest), pdfPageCount: 3 } });
     });
     const source = new AgentControllerMediaSource({ address: controller.address, roleToken: "role-token" });
     try {
@@ -254,7 +202,7 @@ describe("attachments read from the Agent Controller", () => {
 
       const fetched = await source.fetch({ request, runtimeId: "runtime-1", attachmentRef: "att_largest", deadline: Date.now() + 20_000 });
 
-      expect(fetched?.mediaType).toBe("application/pdf");
+      expect([fetched?.mediaType, fetched?.pdfPageCount]).toEqual(["application/pdf", 3]);
       expect(Buffer.from(fetched!.data).equals(Buffer.from(largest))).toBe(true);
       expect(asked).toEqual([{
         request: {
@@ -280,12 +228,12 @@ describe("attachments read from the Agent Controller", () => {
   });
 
   test("takes an answer of exactly 10 MiB and 64 KiB and fails the read on one byte more, a refused call or an answer without an outcome", async () => {
-    const framing = 27;
-    const atTheBound: ResolveAttachmentResponse = { resolved: { mediaType: "application/pdf", data: Buffer.alloc(10_551_296 - framing) } };
+    const framing = 29;
+    const atTheBound: ResolveAttachmentResponse = { resolved: { mediaType: "application/pdf", data: Buffer.alloc(10_551_296 - framing), pdfPageCount: 3 } };
     expect(ResolveAttachmentResponseMessage.encode(atTheBound).finish().length).toBe(10_551_296);
     const answers: ((answer: sendUnaryData<ResolveAttachmentResponse>) => void)[] = [
       (answer) => answer(null, atTheBound),
-      (answer) => answer(null, { resolved: { mediaType: "application/pdf", data: Buffer.alloc(10_551_296 - framing + 1) } }),
+      (answer) => answer(null, { resolved: { mediaType: "application/pdf", data: Buffer.alloc(10_551_296 - framing + 1), pdfPageCount: 3 } }),
       (answer) => answer({ code: status.INTERNAL, details: "internal error" }),
       (answer) => answer(null, {}),
       (answer) => answer(null, { unavailable: {} }),
@@ -303,6 +251,43 @@ describe("attachments read from the Agent Controller", () => {
       await source.close();
       controller.stop();
     }
+  });
+
+  test("hands on the pages the answer states for a PDF and fails the read of a PDF whose pages are not stated as a count", async () => {
+    const data = Buffer.from([1, 2, 3]);
+    const answers: ResolveAttachmentResponse[] = [
+      { resolved: { mediaType: "application/pdf", data, pdfPageCount: 60 } },
+      { resolved: { mediaType: "application/pdf", data, pdfPageCount: 0 } },
+      { resolved: { mediaType: "image/png", data } },
+      { resolved: { mediaType: "application/pdf", data } },
+      { resolved: { mediaType: "application/pdf", data, pdfPageCount: -1 } },
+    ];
+    const controller = await agentController((_call, answer) => answer(null, answers.shift()!));
+    const source = new AgentControllerMediaSource({ address: controller.address, roleToken: "role-token" });
+    const read = (from: AgentControllerMediaSource) =>
+      from.fetch({ request: validProviderRequest(), runtimeId: "runtime-1", attachmentRef: "att_1", deadline: Date.now() + 20_000 })
+        .then((fetched) => [fetched?.mediaType, fetched?.pdfPageCount], (error: Error) => error.message);
+    const refused = "a PDF attachment states no valid page count";
+    try {
+      expect([await read(source), await read(source), await read(source), await read(source), await read(source)]).toEqual([
+        ["application/pdf", 60],
+        ["application/pdf", 0],
+        ["image/png", undefined],
+        refused,
+        refused,
+      ]);
+    } finally {
+      await source.close();
+      controller.stop();
+    }
+
+    const fraction: AgentControllerAttachmentClient = {
+      resolveAttachment: (_request, _metadata, _options, callback) => {
+        callback(null, { resolved: { mediaType: "application/pdf", data, pdfPageCount: 1.5 } });
+        return { cancel: () => undefined };
+      },
+    };
+    expect(await read(new AgentControllerMediaSource({ address: "127.0.0.1:1", roleToken: "role-token", client: fraction }))).toEqual(refused);
   });
 
   test("closing ends a read still waiting for its answer", async () => {
@@ -363,9 +348,18 @@ function document(attachmentRef: string, mime: string): ProviderContextItem {
   return { media: { attachmentRef, mime } };
 }
 
+interface StoredPdf {
+  readonly data: Uint8Array;
+  readonly pdfPageCount: number | undefined;
+}
+
+function pdf(pages: number, data: Uint8Array = new TextEncoder().encode(`a PDF of ${pages} pages`)): StoredPdf {
+  return { data, pdfPageCount: pages };
+}
+
 function settle(
   entries: ProviderContextItem[][],
-  stored: Record<string, Uint8Array>,
+  stored: Record<string, Uint8Array | StoredPdf>,
   overrides: Partial<RequestMediaPolicy>,
 ) {
   const request: ProviderRequest = validProviderRequest({
@@ -382,7 +376,10 @@ function settle(
       budget: { triggerBytes: 26_214_400, targetBytes: 15_728_640 },
       ...overrides,
     },
-    async (reference) => ({ mediaType: reference.mime, data: stored[reference.attachmentRef]! }),
+    async (reference) => {
+      const held = stored[reference.attachmentRef]!;
+      return held instanceof Uint8Array ? { mediaType: reference.mime, data: held } : { mediaType: reference.mime, ...held };
+    },
   );
 }
 
@@ -454,69 +451,4 @@ function webpLossless(width: number, height: number): Uint8Array {
 
 function webpLossy(width: number, height: number): Uint8Array {
   return bytes("RIFF", little(22, 4), "WEBP", "VP8 ", little(10, 4), [0, 0, 0], [0x9d, 0x01, 0x2a], little(width, 2), little(height, 2));
-}
-
-function pdfWithTable(pages: number, totalBytes?: number): Uint8Array {
-  return pdfOfPageTree(`<< /Type /Pages /Count ${pages} /Kids [] >>`, undefined, totalBytes);
-}
-
-function pdfOfPageTree(tree: string, third?: string, totalBytes?: number): Uint8Array {
-  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", tree, ...(third === undefined ? [] : [third])];
-  const head = "%PDF-1.4\n";
-  const tail = (padding: number) => {
-    let body = head + (padding > 0 ? `%${"p".repeat(padding - 2)}\n` : "");
-    const offsets: number[] = [];
-    for (const [index, object] of objects.entries()) {
-      offsets.push(body.length);
-      body += `${index + 1} 0 obj\n${object}\nendobj\n`;
-    }
-    const table = body.length;
-    body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")}`;
-    body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
-    return body;
-  };
-  if (totalBytes === undefined) {
-    return bytes(tail(0));
-  }
-  let padding = totalBytes - tail(0).length;
-  while (tail(padding).length > totalBytes) {
-    padding -= 1;
-  }
-  const body = tail(padding);
-  return bytes(body, " ".repeat(totalBytes - body.length));
-}
-
-function pdfWithStreams(pages: number, rows: "plain" | "predicted"): Uint8Array {
-  const packed = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Count ${pages} /Kids [] >>`];
-  const index = `1 0 2 ${packed[0]!.length + 1} `;
-  const pack = deflateSync(bytes(index, packed.join(" ")));
-  const chunks: Uint8Array[] = [bytes("%PDF-1.5\n")];
-  const length = () => chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-  const packAt = length();
-  chunks.push(bytes(`3 0 obj\n<< /Type /ObjStm /N 2 /First ${index.length} /Length ${pack.length} /Filter /FlateDecode >>\nstream\n`), pack, bytes("\nendstream\nendobj\n"));
-  const tableAt = length();
-  const entries = [
-    [0, 0, 255],
-    [2, 3, 0],
-    [2, 3, 1],
-    [1, packAt, 0],
-    [1, tableAt, 0],
-  ].map(([kind, second, third]) => [kind!, ...big(second!, 2), third!]);
-  const filtered = rows === "plain"
-    ? entries.flat()
-    : entries.flatMap((entry, row) => [2, ...entry.map((value, column) => (value - (row === 0 ? 0 : entries[row - 1]![column]!)) & 0xff)]);
-  const table = deflateSync(Uint8Array.from(filtered));
-  const predictor = rows === "plain" ? "" : " /DecodeParms << /Predictor 12 /Columns 4 >>";
-  chunks.push(
-    bytes(`4 0 obj\n<< /Type /XRef /Size 5 /W [1 2 1] /Root 1 0 R /Length ${table.length} /Filter /FlateDecode${predictor} >>\nstream\n`),
-    table,
-    bytes(`\nendstream\nendobj\nstartxref\n${tableAt}\n%%EOF\n`),
-  );
-  const out = new Uint8Array(length());
-  let at = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, at);
-    at += chunk.length;
-  }
-  return out;
 }

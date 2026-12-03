@@ -145,9 +145,14 @@ func (s *PostgreSQLStore) ResolveAttachment(ctx context.Context, request *agentc
 	if !found {
 		return &agentcontrollerv1.ResolveAttachmentResponse{Outcome: &agentcontrollerv1.ResolveAttachmentResponse_Unavailable{Unavailable: &agentcontrollerv1.AttachmentUnavailable{}}}, nil
 	}
-	return &agentcontrollerv1.ResolveAttachmentResponse{Outcome: &agentcontrollerv1.ResolveAttachmentResponse_Resolved{
-		Resolved: &agentcontrollerv1.ResolvedAttachment{MediaType: attachment.MediaType, Data: attachment.Data},
-	}}, nil
+	resolved := &agentcontrollerv1.ResolvedAttachment{MediaType: attachment.MediaType, Data: attachment.Data}
+	if attachment.MediaType == imagestore.MediaTypePDF {
+		if attachment.PDFPageCount == nil || *attachment.PDFPageCount < 0 {
+			return nil, status.Error(codes.Internal, "a stored PDF attachment has no valid page count")
+		}
+		resolved.PdfPageCount = attachment.PDFPageCount
+	}
+	return &agentcontrollerv1.ResolveAttachmentResponse{Outcome: &agentcontrollerv1.ResolveAttachmentResponse_Resolved{Resolved: resolved}}, nil
 }
 
 // attachmentLifetime is how long an image store attachment stays live.

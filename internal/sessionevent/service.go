@@ -165,12 +165,12 @@ func prepareIncomingEvents(request AppendRequest, limits Limits) ([]preparedEven
 					textBytes += len(block.Text)
 					continue
 				}
-				data, blockText, err := admitSourcedBlock(block)
+				admitted, err := admitSourcedBlock(block)
 				if err != nil {
 					return nil, err
 				}
-				textBytes += blockText
-				attachments = append(attachments, preparedAttachment{block: index, mediaType: block.Source.MediaType, data: data})
+				textBytes += admitted.textBytes
+				attachments = append(attachments, preparedAttachment{block: index, mediaType: block.Source.MediaType, data: admitted.data, pdfPageCount: admitted.pdfPageCount})
 			}
 			if textBytes > EventTextByteLimit {
 				return nil, &ValidationError{Message: fmt.Sprintf("the text of a user.message is %d bytes; the limit is %d bytes", textBytes, EventTextByteLimit)}

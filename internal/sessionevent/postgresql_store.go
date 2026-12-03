@@ -49,7 +49,7 @@ func (s *PostgreSQLSessionEventStore) uploadAttachments(ctx context.Context, wor
 				return errors.New("sessionevent: an attachment needs the blob store")
 			}
 			attachment := &events[eventIndex].attachments[attachmentIndex]
-			upload, err := imagestore.Upload(ctx, s.client, s.blobs, workspaceID, attachment.mediaType, attachment.data)
+			upload, err := imagestore.Upload(ctx, s.client, s.blobs, workspaceID, attachment.mediaType, attachment.data, attachment.pdfPageCount)
 			if err != nil {
 				return err
 			}

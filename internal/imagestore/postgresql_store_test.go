@@ -7,13 +7,17 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/tetral-ai/tetral/internal/blob"
 	"github.com/tetral-ai/tetral/internal/blob/blobtest"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/id"
 	"github.com/tetral-ai/tetral/internal/incharge"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -154,11 +158,131 @@ func newUploadFixture(t *testing.T) *uploadFixture {
 
 func (f *uploadFixture) upload(data []byte) Uploaded {
 	f.t.Helper()
-	upload, err := Upload(f.ctx, f.writer, f.blobs, workspace.DefaultID, "image/png", data)
+	return f.uploadOf("image/png", data, nil)
+}
+
+func (f *uploadFixture) uploadOf(mediaType string, data []byte, pdfPageCount *int32) Uploaded {
+	f.t.Helper()
+	upload, err := Upload(f.ctx, f.writer, f.blobs, workspace.DefaultID, mediaType, data, pdfPageCount)
 	if err != nil {
 		f.t.Error(err)
 	}
 	return upload
+}
+
+func (f *uploadFixture) storeRefused(upload Uploaded) string {
+	f.t.Helper()
+	err := f.writer.WithWorkspaceTx(f.ctx, "default", "test.store_refused", func(tx *dbconnect.Tx) error {
+		_, err := Store(f.ctx, tx, workspace.DefaultID, upload, "sesn_race", "thr_race")
+		return err
+	})
+	if err == nil {
+		return "stored"
+	}
+	return err.Error()
+}
+
+func (f *uploadFixture) rowRefused(mediaType string, pdfPageCount any) string {
+	f.t.Helper()
+	_, err := f.admin.ExecContext(f.ctx, `INSERT INTO session_attachments (workspace_id,attachment_id,session_id,session_thread_id,media_type,size_bytes,content_sha256,pdf_page_count)
+		VALUES ('default',$1,'sesn_race','thr_race',$2,1,$3,$4)`, id.New("att_"), mediaType, contentHash([]byte(mediaType)), pdfPageCount)
+	var refused *pgconn.PgError
+	if errors.As(err, &refused) {
+		return refused.Code + " " + refused.ConstraintName
+	}
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return "stored"
+}
+
+func TestAPDFIsStoredAndResolvedWithThePagesItWasUploadedWithAndEveryOtherAttachmentWithNone(t *testing.T) {
+	f := newUploadFixture(t)
+	pages := func(count int32) *int32 { return &count }
+	type stored struct {
+		MediaType string
+		Pages     sql.NullInt32
+	}
+	type resolved struct {
+		MediaType string
+		Data      string
+		Pages     sql.NullInt32
+	}
+	counted := func(count *int32) sql.NullInt32 {
+		if count == nil {
+			return sql.NullInt32{}
+		}
+		return sql.NullInt32{Int32: *count, Valid: true}
+	}
+	uploads := []Uploaded{
+		f.uploadOf("application/pdf", []byte("a PDF of sixty pages"), pages(60)),
+		f.uploadOf("application/pdf", []byte("a PDF of no pages"), pages(0)),
+		f.uploadOf("image/png", []byte("an image"), nil),
+		f.uploadOf("text/plain", []byte("a text document"), nil),
+	}
+	var rows []stored
+	var answers []resolved
+	for _, upload := range uploads {
+		reference := f.store(upload)
+		var row stored
+		if err := f.admin.QueryRowContext(f.ctx, `SELECT media_type, pdf_page_count FROM session_attachments WHERE attachment_id=$1`, reference.AttachmentID).Scan(&row.MediaType, &row.Pages); err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, row)
+		attachment, found := resolve(t, f.writer, f.blobs, "sesn_race", reference.AttachmentID)
+		if !found {
+			t.Fatalf("the stored attachment %s of %s does not resolve", reference.AttachmentID, upload.MediaType)
+		}
+		answers = append(answers, resolved{attachment.MediaType, string(attachment.Data), counted(attachment.PDFPageCount)})
+	}
+	sixty, none, absent := sql.NullInt32{Int32: 60, Valid: true}, sql.NullInt32{Valid: true}, sql.NullInt32{}
+	wantRows := []stored{{"application/pdf", sixty}, {"application/pdf", none}, {"image/png", absent}, {"text/plain", absent}}
+	if !reflect.DeepEqual(rows, wantRows) {
+		t.Fatalf("the stored rows = %+v; want %+v", rows, wantRows)
+	}
+	wantAnswers := []resolved{
+		{"application/pdf", "a PDF of sixty pages", sixty}, {"application/pdf", "a PDF of no pages", none},
+		{"image/png", "an image", absent}, {"text/plain", "a text document", absent},
+	}
+	if !reflect.DeepEqual(answers, wantAnswers) {
+		t.Fatalf("the resolved attachments = %+v; want %+v", answers, wantAnswers)
+	}
+
+	refusals := map[string]string{}
+	for name, upload := range map[string]struct {
+		mediaType string
+		pages     *int32
+	}{"a PDF with no pages stated": {"application/pdf", nil}, "a PDF of minus one page": {"application/pdf", pages(-1)}, "an image with pages": {"image/png", pages(1)}} {
+		if _, err := Upload(f.ctx, f.writer, f.blobs, workspace.DefaultID, upload.mediaType, []byte(name), upload.pages); err != nil {
+			refusals["upload of "+name] = err.Error()
+		} else {
+			refusals["upload of "+name] = "uploaded"
+		}
+		wrong := uploads[0]
+		wrong.MediaType, wrong.PDFPageCount = upload.mediaType, upload.pages
+		refusals["store of "+name] = f.storeRefused(wrong)
+	}
+	wantRefusals := map[string]string{
+		"upload of a PDF with no pages stated": "imagestore: a PDF attachment carries no page count",
+		"store of a PDF with no pages stated":  "imagestore: a PDF attachment carries no page count",
+		"upload of a PDF of minus one page":    "imagestore: a PDF attachment carries the page count -1",
+		"store of a PDF of minus one page":     "imagestore: a PDF attachment carries the page count -1",
+		"upload of an image with pages":        "imagestore: an attachment of image/png carries a PDF page count",
+		"store of an image with pages":         "imagestore: an attachment of image/png carries a PDF page count",
+	}
+	if !reflect.DeepEqual(refusals, wantRefusals) {
+		t.Fatalf("the refused uploads and stores = %v; want %v", refusals, wantRefusals)
+	}
+
+	const refusedByTheTable = "23514 session_attachments_pdf_page_count_shape"
+	table := []string{
+		f.rowRefused("application/pdf", nil), f.rowRefused("application/pdf", -1), f.rowRefused("image/png", 1), f.rowRefused("text/plain", 0),
+		f.rowRefused("application/pdf", 0), f.rowRefused("application/pdf", 60), f.rowRefused("image/png", nil),
+	}
+	wantTable := []string{refusedByTheTable, refusedByTheTable, refusedByTheTable, refusedByTheTable, "stored", "stored", "stored"}
+	if !reflect.DeepEqual(table, wantTable) {
+		t.Fatalf("rows written past the store = %v; want %v", table, wantTable)
+	}
 }
 
 func (f *uploadFixture) store(upload Uploaded) Reference {

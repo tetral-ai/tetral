@@ -8,7 +8,6 @@ one side shows in the other side's tests without running them together.
 | `run-tool-canonical-vectors.json` | by hand | no reader at present: the Go test that read it was removed |
 | `provider-requests/*.json` | no writer yet: the ProviderRequest the Runtime builds from one Agent Controller context | Gateway `provider-gateway/test/unit/runtime-provider-requests.test.ts` |
 | `task-notifications/*.json` | `internal/runtimecontrol` `task_test.go`: the canonical task-notification payloads the Agent Controller delivers | no reader yet |
-| `admitted-pdfs/*.json` | `internal/sessionevent` `admitted_pdf_test.go`: PDFs of 60 pages the public API admits, one for each way a PDF stores its cross-reference and object streams, each with the pages the entry counted | Gateway `provider-gateway/test/unit/media.test.ts`; `integration` `engine_chain_media_test.go` |
 | `provider-stream-events/*.json` | Gateway `provider-gateway/test/unit/provider-stream-event-vectors.test.ts`: the frames and final gRPC status its server sends for one provider outcome | no reader yet |
 
 A vector a test writes is the producer's real output. The producer's test

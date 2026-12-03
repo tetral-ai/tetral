@@ -703,10 +703,12 @@ const (
 		media_type TEXT NOT NULL,
 		size_bytes BIGINT NOT NULL,
 		content_sha256 TEXT NOT NULL,
+		pdf_page_count INTEGER,
 		created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
 		PRIMARY KEY (workspace_id, attachment_id),
 		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
 		CONSTRAINT session_attachments_media_type_shape CHECK (media_type IN ('image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf', 'text/plain')),
+		CONSTRAINT session_attachments_pdf_page_count_shape CHECK ((media_type = 'application/pdf' AND pdf_page_count IS NOT NULL AND pdf_page_count >= 0) OR (media_type <> 'application/pdf' AND pdf_page_count IS NULL)),
 		CONSTRAINT session_attachments_size_shape CHECK (size_bytes >= 0),
 		CONSTRAINT session_attachments_content_shape CHECK (content_sha256 ~ '^[0-9a-f]{64}$')
 	)`

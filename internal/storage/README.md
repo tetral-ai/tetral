@@ -388,7 +388,9 @@ Agent Controller's replay tells a refusal from spent deliveries.
 - `session_attachments`: one image or document a client posted or a tool
   returned, stored once per Workspace and content hash in the blob store
   (`internal/imagestore`). Its lifetime counts from `created_at`, the storing
-  transaction's database clock.
+  transaction's database clock. `pdf_page_count` is the pages of a PDF as its
+  admission counted them: a count of zero or more on every `application/pdf`
+  row and NULL on every other, which the table checks.
 - `session_attachment_uploads`: an upload whose bytes are in the blob store and
   whose caller has not committed its `session_attachments` row. `check_after` is
   one hour after the upload's database clock; collection releases the bytes of
