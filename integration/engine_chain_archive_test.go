@@ -3,6 +3,7 @@ package integration
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -149,38 +150,82 @@ func TestEngineChainAnIdleSessionIsArchivedWhileARuntimeHoldsItsMessageAndTheRun
 	v.awaitTranscript(session, 10*time.Second, "session.thread_created", "user.message a message the Runtime holds")
 }
 
+func (c *engineChain) waitingForALockOf(holder int) []int {
+	c.t.Helper()
+	rows, err := c.admin.Query(`SELECT pid FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND $1 = ANY(pg_blocking_pids(pid)) ORDER BY pid`, holder)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var waiting []int
+	for rows.Next() {
+		var backend int
+		if err := rows.Scan(&backend); err != nil {
+			c.t.Fatal(err)
+		}
+		waiting = append(waiting, backend)
+	}
+	if err := rows.Err(); err != nil {
+		c.t.Fatal(err)
+	}
+	return waiting
+}
+
 func TestEngineChainAThreadArchiveAndARuntimesStartOfARunAtTheSameTimeBothEndWithNoInternalError(t *testing.T) {
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
-	v.provider.answers("first", "a message the Runtime holds", "a reply after the archive was refused")
-	runStart := v.controller.hold("WriteEvent", beforeTheCall, nil)
-	c.sendMessage(v.key, session, "a message the Runtime holds")
-	runStart.await(30 * time.Second)
 	thread := c.mainThread(session)
+	v.provider.answers("first", "a message the Runtime holds", "a reply after the archive was refused")
 	holder, err := c.admin.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = holder.Rollback() }()
+	var holding int
+	if err := holder.QueryRow(`SELECT pg_backend_pid()`).Scan(&holding); err != nil {
+		t.Fatal(err)
+	}
+	startsTheRun := writes(session, "session.status_running")
+	startsOfTheRun := func() []string {
+		var starts []string
+		for _, call := range v.controller.callsOf("WriteEvent") {
+			if !startsTheRun(call.request) {
+				continue
+			}
+			if !call.ended {
+				starts = append(starts, "not yet answered")
+				continue
+			}
+			starts = append(starts, call.code.String())
+		}
+		return starts
+	}
+	theOneWaitingFor := func(what string, ahead int) int {
+		t.Helper()
+		var waiting []int
+		c.eventually(what+", with the Runtime's one start of the run not yet answered", 10*time.Second, func() (bool, string) {
+			starts := startsOfTheRun()
+			waiting = c.waitingForALockOf(ahead)
+			return slices.Equal(starts, []string{"not yet answered"}) && len(waiting) == 1,
+				fmt.Sprintf("starts of the run %q, statements waiting for a lock of backend %d: %v", starts, ahead, waiting)
+		})
+		return waiting[0]
+	}
+
+	runStart := v.controller.hold("WriteEvent", beforeTheCall, startsTheRun)
+	c.sendMessage(v.key, session, "a message the Runtime holds")
+	runStart.await(30 * time.Second)
 	if _, err := holder.Exec(`SELECT 1 FROM session_runtime_bindings WHERE session_id=$1 FOR UPDATE`, session); err != nil {
 		t.Fatal(err)
 	}
-	waiting := func(want int) {
-		t.Helper()
-		c.eventually(fmt.Sprintf("%d statements waiting for a lock", want), 10*time.Second, func() (bool, string) {
-			var count int
-			err := c.admin.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'`).Scan(&count)
-			return err == nil && count == want, fmt.Sprint(count, err)
-		})
-	}
 	runStart.release()
-	waiting(1)
+	starting := theOneWaitingFor("the start of the run waits for the binding the test holds", holding)
 	archived := make(chan publicAnswer, 1)
 	go func() {
 		archived <- c.call(http.MethodPost, "/v1/sessions/"+session+"/threads/"+thread+"/archive", apiKey(v.key), nil)
 	}()
-	waiting(2)
+	theOneWaitingFor("the archive waits behind the start of the run", starting)
 
 	if err := holder.Rollback(); err != nil {
 		t.Fatal(err)
@@ -192,6 +237,9 @@ func TestEngineChainAThreadArchiveAndARuntimesStartOfARunAtTheSameTimeBothEndWit
 	c.awaitAnswered(v.key, session, "a message the Runtime holds", "a reply after the archive was refused")
 	if state := c.inputs(session); state != "inbox=committed owed=0 errors=0 messages=1" {
 		t.Fatalf("after the turn: %s", state)
+	}
+	if starts := startsOfTheRun(); !slices.Equal(starts, []string{"OK"}) {
+		t.Fatalf("the Runtime's starts of the run ended %q; want the one the archive waited behind, answered OK", starts)
 	}
 	for _, record := range c.logRecords("entry") {
 		if record["msg"] == "session.internal_error" {
