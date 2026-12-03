@@ -52,8 +52,13 @@ export function languageModelPrompt(messages: readonly ModelMessage[]): Language
     const content = message.content.map(part => {
       if (part.type !== "tool-result") throw new Error("unsupported Gateway tool content");
       pending.delete(part.toolCallId);
-      if (part.output.type !== "json" && part.output.type !== "error-json") throw new Error("unsupported Gateway tool result");
-      return {...part,output:part.output};
+      const output = part.output;
+      if (output.type === "text" || output.type === "error-text") return {...part,output};
+      if (output.type !== "content") throw new Error("unsupported Gateway tool result");
+      return {...part,output:{...output,value:output.value.map(item => {
+        if (item.type !== "text" && item.type !== "image-data" && item.type !== "file-data") throw new Error("unsupported Gateway tool result content");
+        return item;
+      })}};
     });
     const previous = prompt.at(-1);
     if (previous?.role === "tool") previous.content.push(...content);

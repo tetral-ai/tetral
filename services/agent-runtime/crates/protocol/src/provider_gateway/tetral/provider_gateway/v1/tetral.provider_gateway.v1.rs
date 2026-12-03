@@ -68,14 +68,14 @@ pub struct ProviderContextEntry {
     #[prost(message, repeated, tag="2")]
     pub content: ::prost::alloc::vec::Vec<ProviderContextItem>,
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ProviderContextItem {
     #[prost(oneof="provider_context_item::Value", tags="1, 2, 3, 4, 5")]
     pub value: ::core::option::Option<provider_context_item::Value>,
 }
 /// Nested message and enum types in `ProviderContextItem`.
 pub mod provider_context_item {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Value {
         #[prost(message, tag="1")]
         Text(super::ProviderContextText),
@@ -117,37 +117,31 @@ pub struct ProviderToolCall {
     #[prost(string, tag="3")]
     pub input_json: ::prost::alloc::string::String,
 }
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ProviderToolResult {
     #[prost(string, tag="1")]
     pub model_tool_call_id: ::prost::alloc::string::String,
-    #[prost(oneof="provider_tool_result::Outcome", tags="2, 3, 4")]
-    pub outcome: ::core::option::Option<provider_tool_result::Outcome>,
+    #[prost(bool, tag="5")]
+    pub is_error: bool,
+    #[prost(string, optional, tag="6")]
+    pub text: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(message, repeated, tag="7")]
+    pub parts: ::prost::alloc::vec::Vec<ProviderToolResultPart>,
 }
-/// Nested message and enum types in `ProviderToolResult`.
-pub mod provider_tool_result {
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ProviderToolResultPart {
+    #[prost(oneof="provider_tool_result_part::Value", tags="1, 2")]
+    pub value: ::core::option::Option<provider_tool_result_part::Value>,
+}
+/// Nested message and enum types in `ProviderToolResultPart`.
+pub mod provider_tool_result_part {
     #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Outcome {
+    pub enum Value {
+        #[prost(string, tag="1")]
+        Text(::prost::alloc::string::String),
         #[prost(message, tag="2")]
-        Completed(super::ProviderCompletedToolResult),
-        #[prost(message, tag="3")]
-        Error(super::ProviderErrorToolResult),
-        #[prost(message, tag="4")]
-        Cancelled(super::ProviderCancelledToolResult),
+        Media(super::ProviderMediaRef),
     }
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ProviderCompletedToolResult {
-    #[prost(string, tag="1")]
-    pub output_json: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ProviderErrorToolResult {
-    #[prost(string, tag="1")]
-    pub error_json: ::prost::alloc::string::String,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ProviderCancelledToolResult {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RuntimeToolDefinition {
@@ -155,18 +149,8 @@ pub struct RuntimeToolDefinition {
     pub name: ::prost::alloc::string::String,
     #[prost(string, tag="2")]
     pub description: ::prost::alloc::string::String,
-    #[prost(oneof="runtime_tool_definition::Declaration", tags="3, 4")]
-    pub declaration: ::core::option::Option<runtime_tool_definition::Declaration>,
-}
-/// Nested message and enum types in `RuntimeToolDefinition`.
-pub mod runtime_tool_definition {
-    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
-    pub enum Declaration {
-        #[prost(message, tag="3")]
-        Function(super::RuntimeFunctionToolDefinition),
-        #[prost(message, tag="4")]
-        Freeform(super::RuntimeFreeformToolDefinition),
-    }
+    #[prost(message, optional, tag="3")]
+    pub function: ::core::option::Option<RuntimeFunctionToolDefinition>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RuntimeFunctionToolDefinition {
@@ -174,11 +158,6 @@ pub struct RuntimeFunctionToolDefinition {
     pub input_schema_json: ::prost::alloc::string::String,
     #[prost(string, optional, tag="2")]
     pub output_schema_json: ::core::option::Option<::prost::alloc::string::String>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct RuntimeFreeformToolDefinition {
-    #[prost(string, tag="1")]
-    pub lark_grammar: ::prost::alloc::string::String,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ProviderRequestLimits {

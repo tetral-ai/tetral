@@ -27,9 +27,9 @@ describe("anthropic request lowering", () => {
           content: [{
             toolResult: {
               modelToolCallId: "call_missing",
-              error: { errorJson: '{"error":{"message":"missing"}}' },
-              completed: undefined,
-              cancelled: undefined,
+              isError: true,
+              text: "missing",
+              parts: [],
             },
           }],
         }],
@@ -63,23 +63,34 @@ describe("anthropic request lowering", () => {
 			name: "duplicate Tool Result",
 			content: [
 				{ toolCall: { modelToolCallId: "call_result", name: "Read", inputJson: "{}" } },
-				{ toolResult: { modelToolCallId: "call_result", completed: { outputJson: "{}" }, error: undefined, cancelled: undefined } },
-				{ toolResult: { modelToolCallId: "call_result", completed: { outputJson: "{}" }, error: undefined, cancelled: undefined } },
+				{ toolResult: { modelToolCallId: "call_result", isError: false, text: "{}", parts: [] } },
+				{ toolResult: { modelToolCallId: "call_result", isError: false, text: "{}", parts: [] } },
 			],
 			message: "Provider Tool Result does not pair with exactly one prior Tool Call.",
 		},
 		{
-			name: "multiple Tool Result outcomes",
+			name: "a Tool Result with a text and parts",
 			content: [
 				{ toolCall: { modelToolCallId: "call_outcomes", name: "Read", inputJson: "{}" } },
-				{ toolResult: {
-					modelToolCallId: "call_outcomes",
-					completed: { outputJson: "{}" },
-					error: { errorJson: "{}" },
-					cancelled: undefined,
-				} },
+				{ toolResult: { modelToolCallId: "call_outcomes", isError: false, text: "{}", parts: [{ text: "more", media: undefined }] } },
 			],
-			message: "Provider Tool Result must select exactly one outcome.",
+			message: "Provider Tool Result must hold one text or a list of parts.",
+		},
+		{
+			name: "a Tool Result with no output",
+			content: [
+				{ toolCall: { modelToolCallId: "call_outcomes", name: "Read", inputJson: "{}" } },
+				{ toolResult: { modelToolCallId: "call_outcomes", isError: false, text: undefined, parts: [] } },
+			],
+			message: "Provider Tool Result must hold one text or a list of parts.",
+		},
+		{
+			name: "a Tool Result part with no value",
+			content: [
+				{ toolCall: { modelToolCallId: "call_outcomes", name: "Read", inputJson: "{}" } },
+				{ toolResult: { modelToolCallId: "call_outcomes", isError: false, text: undefined, parts: [{ text: undefined, media: undefined }] } },
+			],
+			message: "Provider Tool Result part must hold one text or one media reference.",
 		},
 	];
 	for (const scenario of invalidToolContexts) {
@@ -92,14 +103,14 @@ describe("anthropic request lowering", () => {
 			}))).toThrow(scenario.message);
 		});
 	}
-  test("rejects freeform tools before an unsupported provider adapter runs", () => {
+  test("rejects a tool declaration that holds no function", () => {
     expect(() => lowerAnthropicRequest(anthropicRequest({
       tools: [{
         name: "apply_patch",
         description: "Apply a patch",
-        freeform: { larkGrammar: "start: PATCH" },
+        function: undefined,
       }],
-    }))).toThrow("does not support freeform tool declarations");
+    }))).toThrow("tool declaration holds no function");
   });
 
   test("anthropic-content-normalization drops empty text and unsigned empty reasoning while preserving only declared signed reasoning", () => {
@@ -159,9 +170,9 @@ describe("anthropic request lowering", () => {
           } },
           { toolResult: {
             modelToolCallId: "call:with/slashes and spaces",
-            completed: { outputJson: JSON.stringify({ text: "ok" }) },
-            error: undefined,
-            cancelled: undefined,
+            isError: false,
+            text: JSON.stringify({ text: "ok" }),
+            parts: [],
           } },
         ],
       }],
@@ -190,15 +201,15 @@ describe("anthropic request lowering", () => {
           { text: { text: "after" } },
           { toolResult: {
             modelToolCallId: "call:a",
-            completed: { outputJson: JSON.stringify({ result: "alpha" }) },
-            error: undefined,
-            cancelled: undefined,
+            isError: false,
+            text: "alpha",
+            parts: [],
           } },
           { toolResult: {
             modelToolCallId: "call/a",
-            completed: { outputJson: JSON.stringify({ result: "beta" }) },
-            error: undefined,
-            cancelled: undefined,
+            isError: false,
+            text: "beta",
+            parts: [],
           } },
         ],
       }],
@@ -218,8 +229,8 @@ describe("anthropic request lowering", () => {
       {
         role: "tool",
         content: [
-          { type: "tool-result", toolCallId: "call_a", toolName: "Alpha", output: { result: "alpha" } },
-          { type: "tool-result", toolCallId: "call_a_2", toolName: "Beta", output: { result: "beta" } },
+          { type: "tool-result", toolCallId: "call_a", toolName: "Alpha", output: { type: "text", value: "alpha" } },
+          { type: "tool-result", toolCallId: "call_a_2", toolName: "Beta", output: { type: "text", value: "beta" } },
         ],
       },
     ]);
@@ -358,7 +369,6 @@ describe("anthropic request lowering", () => {
     }));
 
     expect(lowered.tools.Read).toEqual({
-      kind: "function",
       description: "Read a file",
       inputSchema: { kind: "ai-sdk-json-schema", schema: inputSchema },
       outputSchema: { kind: "ai-sdk-json-schema", schema: { type: "object", properties: { text: { type: "string" } } } },
@@ -453,9 +463,9 @@ describe("anthropic request lowering", () => {
             } },
             { toolResult: {
               modelToolCallId: "call_1",
-              completed: { outputJson: JSON.stringify({ text: "bad \uDC00 output" }) },
-              error: undefined,
-              cancelled: undefined,
+              isError: false,
+              text: "bad \uDC00 output",
+              parts: [],
             } },
           ],
         },
@@ -473,7 +483,7 @@ describe("anthropic request lowering", () => {
     expect(lowered.messages[0]).toMatchObject({ role: "system", content: "bad \uFFFD text" });
     expect(lowered.messages[1]).toMatchObject({ role: "user", content: [{ type: "text", text: "bad \uFFFD text" }] });
     expect(lowered.messages[2]).toMatchObject({ role: "assistant", content: [{ type: "tool-call", input: { path: "bad \uFFFD input" } }] });
-    expect(lowered.messages[3]).toMatchObject({ role: "tool", content: [{ type: "tool-result", output: { text: "bad \uFFFD output" } }] });
+    expect(lowered.messages[3]).toMatchObject({ role: "tool", content: [{ type: "tool-result", output: { type: "text", value: "bad \uFFFD output" } }] });
     expect(lowered.tools.Read).toMatchObject({
       description: "bad \uFFFD description",
       inputSchema: { schema: { properties: { q: { const: "bad \uFFFD schema" } } } },

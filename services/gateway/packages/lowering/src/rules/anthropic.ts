@@ -48,7 +48,6 @@ function anthropicRules(modelId: string, defaultEffort: (typeof AnthropicEffortT
     },
     requestOptions: undefined,
     toolOptions: undefined,
-    freeformTools: undefined,
     providerOptions: {
       anthropic: {
         thinking: { type: "adaptive", display: "summarized" },

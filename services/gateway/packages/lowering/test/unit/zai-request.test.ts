@@ -176,7 +176,6 @@ describe("zai GLM request lowering", () => {
     }));
 
     expect(lowered.tools.Read).toEqual({
-      kind: "function",
       description: "Read a file",
       inputSchema: { kind: "ai-sdk-json-schema", schema: inputSchema },
       outputSchema: { kind: "ai-sdk-json-schema", schema: { type: "object", properties: { text: { type: "string" } } } },

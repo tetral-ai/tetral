@@ -39,7 +39,6 @@ export const DeepSeekFlashRules: ProviderRules = {
   },
   requestOptions: undefined,
   toolOptions: undefined,
-  freeformTools: undefined,
   providerOptions: {
     deepseek: {
       reasoningEffort: DeepSeekFlashDefaultEffort,

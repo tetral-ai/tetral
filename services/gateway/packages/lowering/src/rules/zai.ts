@@ -38,7 +38,6 @@ export const ZaiGLM53Rules: ProviderRules = {
   },
   requestOptions: undefined,
   toolOptions: undefined,
-  freeformTools: undefined,
   providerOptions: {
     zai: {
       thinking: { type: "enabled", clear_thinking: false },

@@ -185,39 +185,31 @@ message ProviderToolCall {
 
 message ProviderToolResult {
   string model_tool_call_id = 1;
-  oneof outcome {
-    ProviderCompletedToolResult completed = 2;
-    ProviderErrorToolResult error = 3;
-    ProviderCancelledToolResult cancelled = 4;
+  reserved 2, 3, 4;
+  reserved "completed", "error", "cancelled";
+  bool is_error = 5;
+  optional string text = 6;
+  repeated ProviderToolResultPart parts = 7;
+}
+
+message ProviderToolResultPart {
+  oneof value {
+    string text = 1;
+    ProviderMediaRef media = 2;
   }
 }
-
-message ProviderCompletedToolResult {
-  string output_json = 1;
-}
-
-message ProviderErrorToolResult {
-  string error_json = 1;
-}
-
-message ProviderCancelledToolResult {}
 
 message RuntimeToolDefinition {
   string name = 1;
   string description = 2;
-  oneof declaration {
-    RuntimeFunctionToolDefinition function = 3;
-    RuntimeFreeformToolDefinition freeform = 4;
-  }
+  RuntimeFunctionToolDefinition function = 3;
+  reserved 4;
+  reserved "freeform";
 }
 
 message RuntimeFunctionToolDefinition {
   string input_schema_json = 1;
   optional string output_schema_json = 2;
-}
-
-message RuntimeFreeformToolDefinition {
-  string lark_grammar = 1;
 }
 
 message ProviderRequestLimits {

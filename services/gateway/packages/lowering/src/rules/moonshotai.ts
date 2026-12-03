@@ -38,7 +38,6 @@ export const MoonshotKimiK31ProRules: ProviderRules = {
   effort: undefined,
   requestOptions: undefined,
   toolOptions: undefined,
-  freeformTools: undefined,
   providerOptions: {
     anthropic: {
       sendReasoning: true,

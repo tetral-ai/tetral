@@ -34,6 +34,7 @@ import {
 import type {
   ProviderContextEntry,
   ProviderContextItem,
+  ProviderMediaRef,
   ProviderToolCall,
   ProviderToolResult,
   ProviderRequest,
@@ -132,36 +133,32 @@ export interface LoweredToolCallPart {
   readonly providerOptions?: Readonly<Record<string, unknown>>;
 }
 
-/** Parsed tool output paired to a call, with errors and cancellations marked explicitly. */
+/** A tool result paired to its call, holding the stored output in the provider client's form. */
 export interface LoweredToolResultPart {
   readonly type: "tool-result";
   readonly toolCallId: string;
   readonly toolName: string;
-  readonly output: unknown;
-  readonly isError?: true;
+  readonly output: LoweredToolResultOutput;
   readonly providerOptions?: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * The stored output of a tool result: its one text, marked as an error text
+ * when the result is an error, or its ordered parts. An output of parts keeps
+ * no error mark.
+ */
+export type LoweredToolResultOutput =
+  | { readonly type: "text"; readonly value: string }
+  | { readonly type: "error-text"; readonly value: string }
+  | { readonly type: "content"; readonly value: readonly LoweredUserContentPart[] };
+
 /** Intermediate tool definition whose input schema is consumed by the provider adapter. */
-export interface LoweredFunctionToolDefinition {
-  readonly kind: "function";
+export interface LoweredToolDefinition {
   readonly description: string;
   readonly inputSchema: LoweredJsonSchema;
   readonly outputSchema?: LoweredJsonSchema;
   readonly providerOptions?: Readonly<Record<string, unknown>>;
-  readonly larkGrammar?: never;
 }
-
-export interface LoweredFreeformToolDefinition {
-  readonly kind: "freeform";
-  readonly description: string;
-  readonly larkGrammar: string;
-  readonly inputSchema?: never;
-  readonly outputSchema?: never;
-  readonly providerOptions?: never;
-}
-
-export type LoweredToolDefinition = LoweredFunctionToolDefinition | LoweredFreeformToolDefinition;
 
 /**
  * SDK-free schema plan consumed for tool input and request-level structured
@@ -329,7 +326,35 @@ function lowerProviderContext(
   const toolResults = new Set<string>();
   return context.flatMap((entry) => entry.role === ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER
     ? lowerUserEntry(entry, media)
-    : lowerProviderContextEntry(entry, rules, toolCalls, providerToolCallIds, toolResults));
+    : lowerProviderContextEntry(entry, rules, toolCalls, providerToolCallIds, toolResults, media));
+}
+
+/**
+ * The media references of a request in the order their settled media are
+ * consumed: entry by entry and item by item, a user item's own reference and
+ * each media part of a tool result at its place.
+ */
+export function providerRequestMediaRefs(context: readonly ProviderContextEntry[]): ProviderMediaRef[] {
+  return context.flatMap((entry) => entry.content.flatMap((item) => item.media !== undefined
+    ? [item.media]
+    : (item.toolResult?.parts ?? []).flatMap((part) => part.media !== undefined ? [part.media] : [])));
+}
+
+function takeSettledMedia(media: ResolvedRequestMedia[]): LoweredUserContentPart | undefined {
+  const settled = media.shift();
+  if (settled === undefined) {
+    throw invalidMediaResolution();
+  }
+  switch (settled.kind) {
+    case "image":
+      return { type: "image", image: settled.data, mediaType: settled.mediaType };
+    case "pdf":
+      return { type: "file", data: settled.data, filename: PdfFilename, mediaType: "application/pdf" };
+    case "text": {
+      const text = sanitizeText(settled.text);
+      return text.length > 0 ? { type: "text", text } : undefined;
+    }
+  }
 }
 
 function lowerUserEntry(
@@ -348,24 +373,9 @@ function lowerUserEntry(
     if (item.media === undefined) {
       throw new Error("gateway_protocol_error: user provider context may contain only text and media");
     }
-    const settled = media.shift();
-    if (settled === undefined) {
-      throw invalidMediaResolution();
-    }
-    switch (settled.kind) {
-      case "image":
-        content.push({ type: "image", image: settled.data, mediaType: settled.mediaType });
-        break;
-      case "pdf":
-        content.push({ type: "file", data: settled.data, filename: PdfFilename, mediaType: "application/pdf" });
-        break;
-      case "text": {
-        const text = sanitizeText(settled.text);
-        if (text.length > 0) {
-          content.push({ type: "text", text });
-        }
-        break;
-      }
+    const settled = takeSettledMedia(media);
+    if (settled !== undefined) {
+      content.push(settled);
     }
   }
   return content.length === 0 ? [] : [{ message: { role: "user", content }, systemCacheCandidate: false }];
@@ -377,16 +387,18 @@ function lowerProviderContextEntry(
   toolCalls: Map<string, LoweredProviderToolCallIdentity>,
   providerToolCallIds: Set<string>,
   toolResults: Set<string>,
+  media: ResolvedRequestMedia[],
 ): readonly LoweredMessageEnvelope[] {
   if (entry.role !== ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT) {
     throw new Error("gateway_protocol_error: only user and assistant messages carry text or reasoning parts");
   }
   if (rules.reasoning.strategy === "provider-options") {
-    return lowerProviderOptionsReasoningEntry(entry, rules, toolCalls, providerToolCallIds, toolResults);
+    return lowerProviderOptionsReasoningEntry(entry, rules, toolCalls, providerToolCallIds, toolResults, media);
   }
 
   const assistantContent: LoweredAssistantContentPart[] = [];
   const toolContent: LoweredToolResultPart[] = [];
+  const toolMedia: LoweredUserContentPart[] = [];
 
   for (const item of entry.content) {
     if (item.text !== undefined) {
@@ -408,7 +420,7 @@ function lowerProviderContextEntry(
       continue;
     }
     if (item.toolResult !== undefined) {
-      toolContent.push(lowerToolResult(item.toolResult, toolCalls, toolResults));
+      toolContent.push(lowerToolResult(item.toolResult, rules, toolCalls, toolResults, media, toolMedia));
     }
   }
 
@@ -416,8 +428,20 @@ function lowerProviderContextEntry(
   if (assistantContent.length > 0) {
     envelopes.push({ message: { role: "assistant", content: assistantContent }, systemCacheCandidate: false });
   }
+  envelopes.push(...toolResultEnvelopes(toolContent, toolMedia));
+  return envelopes;
+}
+
+function toolResultEnvelopes(
+  toolContent: readonly LoweredToolResultPart[],
+  toolMedia: readonly LoweredUserContentPart[],
+): readonly LoweredMessageEnvelope[] {
+  const envelopes: LoweredMessageEnvelope[] = [];
   if (toolContent.length > 0) {
     envelopes.push({ message: { role: "tool", content: toolContent }, systemCacheCandidate: false });
+  }
+  if (toolMedia.length > 0) {
+    envelopes.push({ message: { role: "user", content: toolMedia }, systemCacheCandidate: false });
   }
   return envelopes;
 }
@@ -438,6 +462,7 @@ function lowerProviderOptionsReasoningEntry(
   toolCalls: Map<string, LoweredProviderToolCallIdentity>,
   providerToolCallIds: Set<string>,
   toolResults: Set<string>,
+  media: ResolvedRequestMedia[],
 ): readonly LoweredMessageEnvelope[] {
   if (rules.reasoning.strategy !== "provider-options") {
     throw new Error("gateway_protocol_error: provider-options reasoning strategy is not configured");
@@ -446,6 +471,7 @@ function lowerProviderOptionsReasoningEntry(
 
   const normalParts: LoweredAssistantContentPart[] = [];
   const toolParts: LoweredToolResultPart[] = [];
+  const toolMedia: LoweredUserContentPart[] = [];
   const reasoningParts: string[] = [];
 
   for (const item of entry.content) {
@@ -465,7 +491,7 @@ function lowerProviderOptionsReasoningEntry(
       continue;
     }
     if (item.toolResult !== undefined) {
-      toolParts.push(lowerToolResult(item.toolResult, toolCalls, toolResults));
+      toolParts.push(lowerToolResult(item.toolResult, rules, toolCalls, toolResults, media, toolMedia));
     }
   }
 
@@ -473,9 +499,7 @@ function lowerProviderOptionsReasoningEntry(
   if (normalParts.length > 0 || reasoningParts.length > 0) {
     envelopes.push({ message: { role: "assistant", content: normalParts }, systemCacheCandidate: false });
   }
-  if (toolParts.length > 0) {
-    envelopes.push({ message: { role: "tool", content: toolParts }, systemCacheCandidate: false });
-  }
+  envelopes.push(...toolResultEnvelopes(toolParts, toolMedia));
 
   const reasoningContent = reasoningParts.length > 0 ? reasoningParts.join("") : "";
   let reasoningApplied = false;
@@ -542,39 +566,68 @@ function lowerToolCall(
   };
 }
 
+/**
+ * Hands a stored tool result to the provider's client. One text is an output
+ * of the type text, or error-text when the result is an error. A list keeps
+ * its parts in order as content, each media reference replaced by its settled
+ * media. For the openai-compatible family the result holds its text parts
+ * joined with a line feed, and its media are appended to toolMedia, which the
+ * caller places in one user message after the tool results of the assistant
+ * turn.
+ */
 function lowerToolResult(
   result: ProviderToolResult,
+  rules: ProviderRules,
   toolCalls: ReadonlyMap<string, LoweredProviderToolCallIdentity>,
   toolResults: Set<string>,
+  media: ResolvedRequestMedia[],
+  toolMedia: LoweredUserContentPart[],
 ): LoweredToolResultPart {
   const call = toolCalls.get(result.modelToolCallId);
   if (call === undefined || toolResults.has(result.modelToolCallId)) {
     throw invalidProviderToolContext("Provider Tool Result does not pair with exactly one prior Tool Call.");
   }
   toolResults.add(result.modelToolCallId);
-  const outcomeCount = Number(result.completed !== undefined) + Number(result.error !== undefined) + Number(result.cancelled !== undefined);
-  if (outcomeCount !== 1) {
-    throw invalidProviderToolContext("Provider Tool Result must select exactly one outcome.");
+  if ((result.text !== undefined) === (result.parts.length > 0)) {
+    throw invalidProviderToolContext("Provider Tool Result must hold one text or a list of parts.");
   }
-  return result.completed !== undefined
-    ? {
-        type: "tool-result",
-        ...call,
-        output: parseProviderJson(result.completed.outputJson, "tool output"),
+  const textOutput = (value: string): LoweredToolResultOutput => ({ type: result.isError ? "error-text" : "text", value });
+  if (result.text !== undefined) {
+    return { type: "tool-result", ...call, output: textOutput(sanitizeText(result.text)) };
+  }
+  const content: LoweredUserContentPart[] = [];
+  for (const part of result.parts) {
+    if ((part.text !== undefined) === (part.media !== undefined)) {
+      throw invalidProviderToolContext("Provider Tool Result part must hold one text or one media reference.");
+    }
+    if (part.media !== undefined) {
+      const settled = takeSettledMedia(media);
+      if (settled !== undefined) {
+        content.push(settled);
       }
-    : result.error !== undefined
-      ? {
-          type: "tool-result",
-          ...call,
-          output: parseProviderJson(result.error.errorJson, "tool error"),
-          isError: true,
-        }
-      : {
-          type: "tool-result",
-          ...call,
-          output: { type: "text", text: "[tool execution cancelled]" },
-          isError: true,
-        };
+      continue;
+    }
+    const text = sanitizeText(part.text ?? "");
+    if (text.length > 0) {
+      content.push({ type: "text", text });
+    }
+  }
+  if (rules.providerFamily === "openai-compatible") {
+    const texts: string[] = [];
+    for (const part of content) {
+      if (part.type === "text") {
+        texts.push(part.text);
+      } else {
+        toolMedia.push(part);
+      }
+    }
+    return { type: "tool-result", ...call, output: textOutput(texts.join("\n")) };
+  }
+  return {
+    type: "tool-result",
+    ...call,
+    output: content.length === 0 ? textOutput("") : { type: "content", value: content },
+  };
 }
 
 function lowerTools(tools: readonly RuntimeToolDefinition[], rules: ProviderRules): Readonly<Record<string, LoweredToolDefinition>> {
@@ -584,30 +637,15 @@ function lowerTools(tools: readonly RuntimeToolDefinition[], rules: ProviderRule
     if (Object.hasOwn(loweredTools, toolName)) {
       throw new Error("gateway_protocol_error: tool names collide after surrogate sanitization");
     }
-    const declarationCount = Number(tool.function !== undefined) + Number(tool.freeform !== undefined);
-    if (declarationCount !== 1) {
-      throw new Error("gateway_protocol_error: tool declaration must select exactly one arm");
+    if (tool.function === undefined) {
+      throw new Error("gateway_protocol_error: tool declaration holds no function");
     }
-    let lowered: LoweredToolDefinition;
-    if (tool.function !== undefined) {
-      lowered = {
-        kind: "function",
-        description: sanitizeText(tool.description),
-        inputSchema: wrapJsonSchema(lowerJsonSchema(parseProviderJson(tool.function.inputSchemaJson, `${tool.name} input schema`), rules)),
-        ...(tool.function.outputSchemaJson !== undefined ? { outputSchema: wrapJsonSchema(lowerJsonSchema(parseProviderJson(tool.function.outputSchemaJson, `${tool.name} output schema`), rules)) } : {}),
-        ...(rules.toolOptions !== undefined ? { providerOptions: providerToolOptions(rules.toolOptions) } : {}),
-      };
-    } else {
-      if (rules.freeformTools !== "openai-custom" || tool.freeform === undefined || tool.freeform.larkGrammar.length === 0) {
-        throw new Error("gateway_protocol_error: provider does not support freeform tool declarations");
-      }
-      lowered = {
-        kind: "freeform",
-        description: sanitizeText(tool.description),
-        larkGrammar: tool.freeform.larkGrammar,
-      };
-    }
-    loweredTools[toolName] = lowered;
+    loweredTools[toolName] = {
+      description: sanitizeText(tool.description),
+      inputSchema: wrapJsonSchema(lowerJsonSchema(parseProviderJson(tool.function.inputSchemaJson, `${tool.name} input schema`), rules)),
+      ...(tool.function.outputSchemaJson !== undefined ? { outputSchema: wrapJsonSchema(lowerJsonSchema(parseProviderJson(tool.function.outputSchemaJson, `${tool.name} output schema`), rules)) } : {}),
+      ...(rules.toolOptions !== undefined ? { providerOptions: providerToolOptions(rules.toolOptions) } : {}),
+    };
   }
   return loweredTools;
 }

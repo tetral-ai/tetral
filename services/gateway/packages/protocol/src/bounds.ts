@@ -2,8 +2,10 @@ import ContentLimits from "./content-limits.json";
 
 import type {
 	ProviderContextItem,
+	ProviderMediaRef,
 	ProviderRequest,
 	ProviderStreamEvent,
+	ProviderToolResult,
 	RequestUsage,
 } from "./gen/tetral/provider_gateway/v1/provider_gateway.js";
 import {
@@ -166,26 +168,13 @@ export function validateProviderRequest(
 		}
 	}
 	for (const tool of request.tools) {
-		const declarationCount =
-			Number(tool.function !== undefined) + Number(tool.freeform !== undefined);
 		if (
 			invalidBytes(tool.name, MaxIdBytes) ||
 			invalidBytes(tool.description, MaxTextBytes) ||
-			declarationCount !== 1
-		) {
-			return invalidRequest("invalid_tool_definition", "tools");
-		}
-		if (
-			tool.function !== undefined &&
-			(!validJsonObject(tool.function.inputSchemaJson, MaxSchemaBytes) ||
-				(tool.function.outputSchemaJson !== undefined &&
-					!validJsonObject(tool.function.outputSchemaJson, MaxSchemaBytes)))
-		) {
-			return invalidRequest("invalid_tool_definition", "tools");
-		}
-		if (
-			tool.freeform !== undefined &&
-			invalidBytes(tool.freeform.larkGrammar, MaxSchemaBytes)
+			tool.function === undefined ||
+			!validJsonObject(tool.function.inputSchemaJson, MaxSchemaBytes) ||
+			(tool.function.outputSchemaJson !== undefined &&
+				!validJsonObject(tool.function.outputSchemaJson, MaxSchemaBytes))
 		) {
 			return invalidRequest("invalid_tool_definition", "tools");
 		}
@@ -294,8 +283,7 @@ function validProviderContextItem(
 	if (item.media !== undefined) {
 		return (
 			role === ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER &&
-			!invalidBytes(item.media.attachmentRef, MaxIdBytes) &&
-			!invalidBytes(item.media.mime, MaxIdBytes)
+			validMediaRef(item.media)
 		);
 	}
 	if (role !== ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT) {
@@ -328,24 +316,54 @@ function validProviderContextItem(
 	) {
 		return false;
 	}
-	const outcomeCount =
-		Number(result.completed !== undefined) +
-		Number(result.error !== undefined) +
-		Number(result.cancelled !== undefined);
-	if (
-		outcomeCount !== 1 ||
-		(result.completed !== undefined &&
-			!validJson(
-				result.completed.outputJson,
-				MaxProviderRequestToolOutputJsonBytes,
-			)) ||
-		(result.error !== undefined &&
-			!validJson(result.error.errorJson, MaxProviderRequestToolOutputJsonBytes))
-	) {
+	if (!validToolResultOutput(result)) {
 		return false;
 	}
 	toolResults.add(result.modelToolCallId);
 	return true;
+}
+
+/**
+ * A tool result holds its output as the one text or as a list of parts, never
+ * both and never neither. Its bound counts text alone: the one text, or the sum
+ * of its text parts. A media part counts nothing.
+ */
+function validToolResultOutput(result: ProviderToolResult): boolean {
+	if (result.text !== undefined) {
+		return (
+			result.parts.length === 0 &&
+			hasOnlyUnicodeScalars(result.text) &&
+			!exceedsBytes(result.text, MaxProviderRequestToolOutputJsonBytes)
+		);
+	}
+	if (result.parts.length === 0) {
+		return false;
+	}
+	let textBytes = 0;
+	for (const part of result.parts) {
+		if ((part.text !== undefined) === (part.media !== undefined)) {
+			return false;
+		}
+		if (part.media !== undefined) {
+			if (!validMediaRef(part.media)) {
+				return false;
+			}
+			continue;
+		}
+		const text = part.text ?? "";
+		if (!hasOnlyUnicodeScalars(text)) {
+			return false;
+		}
+		textBytes += new TextEncoder().encode(text).byteLength;
+	}
+	return textBytes <= MaxProviderRequestToolOutputJsonBytes;
+}
+
+function validMediaRef(media: ProviderMediaRef): boolean {
+	return (
+		!invalidBytes(media.attachmentRef, MaxIdBytes) &&
+		!invalidBytes(media.mime, MaxIdBytes)
+	);
 }
 
 function validRequestUsage(usage: RequestUsage): boolean {

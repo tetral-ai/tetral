@@ -125,9 +125,9 @@ describe("ProviderClientRegistry provider streaming", () => {
             {
               toolResult: {
                 modelToolCallId: "call_without_owner",
-                completed: { outputJson: "{}" },
-                error: undefined,
-                cancelled: undefined,
+                isError: false,
+                text: "{}",
+                parts: [],
               },
             },
           ],

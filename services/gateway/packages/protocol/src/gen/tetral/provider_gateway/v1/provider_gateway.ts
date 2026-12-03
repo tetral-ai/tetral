@@ -690,36 +690,25 @@ export interface ProviderToolCall {
 
 export interface ProviderToolResult {
   modelToolCallId: string;
-  completed?: ProviderCompletedToolResult | undefined;
-  error?: ProviderErrorToolResult | undefined;
-  cancelled?: ProviderCancelledToolResult | undefined;
+  isError: boolean;
+  text?: string | undefined;
+  parts: ProviderToolResultPart[];
 }
 
-export interface ProviderCompletedToolResult {
-  outputJson: string;
-}
-
-export interface ProviderErrorToolResult {
-  errorJson: string;
-}
-
-export interface ProviderCancelledToolResult {
+export interface ProviderToolResultPart {
+  text?: string | undefined;
+  media?: ProviderMediaRef | undefined;
 }
 
 export interface RuntimeToolDefinition {
   name: string;
   description: string;
-  function?: RuntimeFunctionToolDefinition | undefined;
-  freeform?: RuntimeFreeformToolDefinition | undefined;
+  function: RuntimeFunctionToolDefinition | undefined;
 }
 
 export interface RuntimeFunctionToolDefinition {
   inputSchemaJson: string;
   outputSchemaJson?: string | undefined;
-}
-
-export interface RuntimeFreeformToolDefinition {
-  larkGrammar: string;
 }
 
 export interface ProviderRequestLimits {
@@ -2036,7 +2025,7 @@ export const ProviderToolCall: MessageFns<ProviderToolCall> = {
 };
 
 function createBaseProviderToolResult(): ProviderToolResult {
-  return { modelToolCallId: "", completed: undefined, error: undefined, cancelled: undefined };
+  return { modelToolCallId: "", isError: false, text: undefined, parts: [] };
 }
 
 export const ProviderToolResult: MessageFns<ProviderToolResult> = {
@@ -2044,14 +2033,14 @@ export const ProviderToolResult: MessageFns<ProviderToolResult> = {
     if (message.modelToolCallId !== "") {
       writer.uint32(10).string(message.modelToolCallId);
     }
-    if (message.completed !== undefined) {
-      ProviderCompletedToolResult.encode(message.completed, writer.uint32(18).fork()).join();
+    if (message.isError !== false) {
+      writer.uint32(40).bool(message.isError);
     }
-    if (message.error !== undefined) {
-      ProviderErrorToolResult.encode(message.error, writer.uint32(26).fork()).join();
+    if (message.text !== undefined) {
+      writer.uint32(50).string(message.text);
     }
-    if (message.cancelled !== undefined) {
-      ProviderCancelledToolResult.encode(message.cancelled, writer.uint32(34).fork()).join();
+    for (const v of message.parts) {
+      ProviderToolResultPart.encode(v!, writer.uint32(58).fork()).join();
     }
     return writer;
   },
@@ -2071,28 +2060,28 @@ export const ProviderToolResult: MessageFns<ProviderToolResult> = {
           message.modelToolCallId = reader.string();
           continue;
         }
-        case 2: {
-          if (tag !== 18) {
+        case 5: {
+          if (tag !== 40) {
             break;
           }
 
-          message.completed = ProviderCompletedToolResult.decode(reader, reader.uint32());
+          message.isError = reader.bool();
           continue;
         }
-        case 3: {
-          if (tag !== 26) {
+        case 6: {
+          if (tag !== 50) {
             break;
           }
 
-          message.error = ProviderErrorToolResult.decode(reader, reader.uint32());
+          message.text = reader.string();
           continue;
         }
-        case 4: {
-          if (tag !== 34) {
+        case 7: {
+          if (tag !== 58) {
             break;
           }
 
-          message.cancelled = ProviderCancelledToolResult.decode(reader, reader.uint32());
+          message.parts.push(ProviderToolResultPart.decode(reader, reader.uint32()));
           continue;
         }
       }
@@ -2111,9 +2100,15 @@ export const ProviderToolResult: MessageFns<ProviderToolResult> = {
         : isSet(object.model_tool_call_id)
         ? globalThis.String(object.model_tool_call_id)
         : "",
-      completed: isSet(object.completed) ? ProviderCompletedToolResult.fromJSON(object.completed) : undefined,
-      error: isSet(object.error) ? ProviderErrorToolResult.fromJSON(object.error) : undefined,
-      cancelled: isSet(object.cancelled) ? ProviderCancelledToolResult.fromJSON(object.cancelled) : undefined,
+      isError: isSet(object.isError)
+        ? globalThis.Boolean(object.isError)
+        : isSet(object.is_error)
+        ? globalThis.Boolean(object.is_error)
+        : false,
+      text: isSet(object.text) ? globalThis.String(object.text) : undefined,
+      parts: globalThis.Array.isArray(object?.parts)
+        ? object.parts.map((e: any) => ProviderToolResultPart.fromJSON(e))
+        : [],
     };
   },
 
@@ -2122,14 +2117,14 @@ export const ProviderToolResult: MessageFns<ProviderToolResult> = {
     if (message.modelToolCallId !== "") {
       obj.modelToolCallId = message.modelToolCallId;
     }
-    if (message.completed !== undefined) {
-      obj.completed = ProviderCompletedToolResult.toJSON(message.completed);
+    if (message.isError !== false) {
+      obj.isError = message.isError;
     }
-    if (message.error !== undefined) {
-      obj.error = ProviderErrorToolResult.toJSON(message.error);
+    if (message.text !== undefined) {
+      obj.text = message.text;
     }
-    if (message.cancelled !== undefined) {
-      obj.cancelled = ProviderCancelledToolResult.toJSON(message.cancelled);
+    if (message.parts?.length) {
+      obj.parts = message.parts.map((e) => ProviderToolResultPart.toJSON(e));
     }
     return obj;
   },
@@ -2140,35 +2135,32 @@ export const ProviderToolResult: MessageFns<ProviderToolResult> = {
   fromPartial<I extends Exact<DeepPartial<ProviderToolResult>, I>>(object: I): ProviderToolResult {
     const message = createBaseProviderToolResult();
     message.modelToolCallId = object.modelToolCallId ?? "";
-    message.completed = (object.completed !== undefined && object.completed !== null)
-      ? ProviderCompletedToolResult.fromPartial(object.completed)
-      : undefined;
-    message.error = (object.error !== undefined && object.error !== null)
-      ? ProviderErrorToolResult.fromPartial(object.error)
-      : undefined;
-    message.cancelled = (object.cancelled !== undefined && object.cancelled !== null)
-      ? ProviderCancelledToolResult.fromPartial(object.cancelled)
-      : undefined;
+    message.isError = object.isError ?? false;
+    message.text = object.text ?? undefined;
+    message.parts = object.parts?.map((e) => ProviderToolResultPart.fromPartial(e)) || [];
     return message;
   },
 };
 
-function createBaseProviderCompletedToolResult(): ProviderCompletedToolResult {
-  return { outputJson: "" };
+function createBaseProviderToolResultPart(): ProviderToolResultPart {
+  return { text: undefined, media: undefined };
 }
 
-export const ProviderCompletedToolResult: MessageFns<ProviderCompletedToolResult> = {
-  encode(message: ProviderCompletedToolResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.outputJson !== "") {
-      writer.uint32(10).string(message.outputJson);
+export const ProviderToolResultPart: MessageFns<ProviderToolResultPart> = {
+  encode(message: ProviderToolResultPart, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.text !== undefined) {
+      writer.uint32(10).string(message.text);
+    }
+    if (message.media !== undefined) {
+      ProviderMediaRef.encode(message.media, writer.uint32(18).fork()).join();
     }
     return writer;
   },
 
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderCompletedToolResult {
+  decode(input: BinaryReader | Uint8Array, length?: number): ProviderToolResultPart {
     const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
     const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderCompletedToolResult();
+    const message = createBaseProviderToolResultPart();
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
@@ -2177,7 +2169,15 @@ export const ProviderCompletedToolResult: MessageFns<ProviderCompletedToolResult
             break;
           }
 
-          message.outputJson = reader.string();
+          message.text = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.media = ProviderMediaRef.decode(reader, reader.uint32());
           continue;
         }
       }
@@ -2189,143 +2189,39 @@ export const ProviderCompletedToolResult: MessageFns<ProviderCompletedToolResult
     return message;
   },
 
-  fromJSON(object: any): ProviderCompletedToolResult {
+  fromJSON(object: any): ProviderToolResultPart {
     return {
-      outputJson: isSet(object.outputJson)
-        ? globalThis.String(object.outputJson)
-        : isSet(object.output_json)
-        ? globalThis.String(object.output_json)
-        : "",
+      text: isSet(object.text) ? globalThis.String(object.text) : undefined,
+      media: isSet(object.media) ? ProviderMediaRef.fromJSON(object.media) : undefined,
     };
   },
 
-  toJSON(message: ProviderCompletedToolResult): unknown {
+  toJSON(message: ProviderToolResultPart): unknown {
     const obj: any = {};
-    if (message.outputJson !== "") {
-      obj.outputJson = message.outputJson;
+    if (message.text !== undefined) {
+      obj.text = message.text;
+    }
+    if (message.media !== undefined) {
+      obj.media = ProviderMediaRef.toJSON(message.media);
     }
     return obj;
   },
 
-  create<I extends Exact<DeepPartial<ProviderCompletedToolResult>, I>>(base?: I): ProviderCompletedToolResult {
-    return ProviderCompletedToolResult.fromPartial(base ?? ({} as any));
+  create<I extends Exact<DeepPartial<ProviderToolResultPart>, I>>(base?: I): ProviderToolResultPart {
+    return ProviderToolResultPart.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<ProviderCompletedToolResult>, I>>(object: I): ProviderCompletedToolResult {
-    const message = createBaseProviderCompletedToolResult();
-    message.outputJson = object.outputJson ?? "";
-    return message;
-  },
-};
-
-function createBaseProviderErrorToolResult(): ProviderErrorToolResult {
-  return { errorJson: "" };
-}
-
-export const ProviderErrorToolResult: MessageFns<ProviderErrorToolResult> = {
-  encode(message: ProviderErrorToolResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.errorJson !== "") {
-      writer.uint32(10).string(message.errorJson);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderErrorToolResult {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderErrorToolResult();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.errorJson = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): ProviderErrorToolResult {
-    return {
-      errorJson: isSet(object.errorJson)
-        ? globalThis.String(object.errorJson)
-        : isSet(object.error_json)
-        ? globalThis.String(object.error_json)
-        : "",
-    };
-  },
-
-  toJSON(message: ProviderErrorToolResult): unknown {
-    const obj: any = {};
-    if (message.errorJson !== "") {
-      obj.errorJson = message.errorJson;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ProviderErrorToolResult>, I>>(base?: I): ProviderErrorToolResult {
-    return ProviderErrorToolResult.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ProviderErrorToolResult>, I>>(object: I): ProviderErrorToolResult {
-    const message = createBaseProviderErrorToolResult();
-    message.errorJson = object.errorJson ?? "";
-    return message;
-  },
-};
-
-function createBaseProviderCancelledToolResult(): ProviderCancelledToolResult {
-  return {};
-}
-
-export const ProviderCancelledToolResult: MessageFns<ProviderCancelledToolResult> = {
-  encode(_: ProviderCancelledToolResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): ProviderCancelledToolResult {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseProviderCancelledToolResult();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(_: any): ProviderCancelledToolResult {
-    return {};
-  },
-
-  toJSON(_: ProviderCancelledToolResult): unknown {
-    const obj: any = {};
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<ProviderCancelledToolResult>, I>>(base?: I): ProviderCancelledToolResult {
-    return ProviderCancelledToolResult.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<ProviderCancelledToolResult>, I>>(_: I): ProviderCancelledToolResult {
-    const message = createBaseProviderCancelledToolResult();
+  fromPartial<I extends Exact<DeepPartial<ProviderToolResultPart>, I>>(object: I): ProviderToolResultPart {
+    const message = createBaseProviderToolResultPart();
+    message.text = object.text ?? undefined;
+    message.media = (object.media !== undefined && object.media !== null)
+      ? ProviderMediaRef.fromPartial(object.media)
+      : undefined;
     return message;
   },
 };
 
 function createBaseRuntimeToolDefinition(): RuntimeToolDefinition {
-  return { name: "", description: "", function: undefined, freeform: undefined };
+  return { name: "", description: "", function: undefined };
 }
 
 export const RuntimeToolDefinition: MessageFns<RuntimeToolDefinition> = {
@@ -2338,9 +2234,6 @@ export const RuntimeToolDefinition: MessageFns<RuntimeToolDefinition> = {
     }
     if (message.function !== undefined) {
       RuntimeFunctionToolDefinition.encode(message.function, writer.uint32(26).fork()).join();
-    }
-    if (message.freeform !== undefined) {
-      RuntimeFreeformToolDefinition.encode(message.freeform, writer.uint32(34).fork()).join();
     }
     return writer;
   },
@@ -2376,14 +2269,6 @@ export const RuntimeToolDefinition: MessageFns<RuntimeToolDefinition> = {
           message.function = RuntimeFunctionToolDefinition.decode(reader, reader.uint32());
           continue;
         }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.freeform = RuntimeFreeformToolDefinition.decode(reader, reader.uint32());
-          continue;
-        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -2398,7 +2283,6 @@ export const RuntimeToolDefinition: MessageFns<RuntimeToolDefinition> = {
       name: isSet(object.name) ? globalThis.String(object.name) : "",
       description: isSet(object.description) ? globalThis.String(object.description) : "",
       function: isSet(object.function) ? RuntimeFunctionToolDefinition.fromJSON(object.function) : undefined,
-      freeform: isSet(object.freeform) ? RuntimeFreeformToolDefinition.fromJSON(object.freeform) : undefined,
     };
   },
 
@@ -2413,9 +2297,6 @@ export const RuntimeToolDefinition: MessageFns<RuntimeToolDefinition> = {
     if (message.function !== undefined) {
       obj.function = RuntimeFunctionToolDefinition.toJSON(message.function);
     }
-    if (message.freeform !== undefined) {
-      obj.freeform = RuntimeFreeformToolDefinition.toJSON(message.freeform);
-    }
     return obj;
   },
 
@@ -2428,9 +2309,6 @@ export const RuntimeToolDefinition: MessageFns<RuntimeToolDefinition> = {
     message.description = object.description ?? "";
     message.function = (object.function !== undefined && object.function !== null)
       ? RuntimeFunctionToolDefinition.fromPartial(object.function)
-      : undefined;
-    message.freeform = (object.freeform !== undefined && object.freeform !== null)
-      ? RuntimeFreeformToolDefinition.fromPartial(object.freeform)
       : undefined;
     return message;
   },
@@ -2518,72 +2396,6 @@ export const RuntimeFunctionToolDefinition: MessageFns<RuntimeFunctionToolDefini
     const message = createBaseRuntimeFunctionToolDefinition();
     message.inputSchemaJson = object.inputSchemaJson ?? "";
     message.outputSchemaJson = object.outputSchemaJson ?? undefined;
-    return message;
-  },
-};
-
-function createBaseRuntimeFreeformToolDefinition(): RuntimeFreeformToolDefinition {
-  return { larkGrammar: "" };
-}
-
-export const RuntimeFreeformToolDefinition: MessageFns<RuntimeFreeformToolDefinition> = {
-  encode(message: RuntimeFreeformToolDefinition, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.larkGrammar !== "") {
-      writer.uint32(10).string(message.larkGrammar);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): RuntimeFreeformToolDefinition {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseRuntimeFreeformToolDefinition();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.larkGrammar = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): RuntimeFreeformToolDefinition {
-    return {
-      larkGrammar: isSet(object.larkGrammar)
-        ? globalThis.String(object.larkGrammar)
-        : isSet(object.lark_grammar)
-        ? globalThis.String(object.lark_grammar)
-        : "",
-    };
-  },
-
-  toJSON(message: RuntimeFreeformToolDefinition): unknown {
-    const obj: any = {};
-    if (message.larkGrammar !== "") {
-      obj.larkGrammar = message.larkGrammar;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<RuntimeFreeformToolDefinition>, I>>(base?: I): RuntimeFreeformToolDefinition {
-    return RuntimeFreeformToolDefinition.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<RuntimeFreeformToolDefinition>, I>>(
-    object: I,
-  ): RuntimeFreeformToolDefinition {
-    const message = createBaseRuntimeFreeformToolDefinition();
-    message.larkGrammar = object.larkGrammar ?? "";
     return message;
   },
 };

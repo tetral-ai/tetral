@@ -67,15 +67,14 @@ describe("Gateway request bound", () => {
 
 function boundedRequest(route: Route, encodedBytes: number): ProviderRequest {
   const user = (text: string): ProviderContextEntry => ({ role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_USER, content: [{ text: { text } }] });
-  const toolOutput = JSON.stringify({ text: "" });
-  const toolText = marked(MaxProviderRequestToolOutputJsonBytes - toolOutput.length, contentMarkers[1], contentMarkers[2]);
+  const toolText = marked(MaxProviderRequestToolOutputJsonBytes, contentMarkers[1], contentMarkers[2]);
   const fixed: ProviderContextEntry[] = [
     user(`${contentMarkers[0]} begin`),
     {
       role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
       content: [
         { toolCall: { modelToolCallId: "call_bound", name: "Read", inputJson: "{}" } },
-        { toolResult: { modelToolCallId: "call_bound", completed: { outputJson: JSON.stringify({ text: toolText }) } } },
+        { toolResult: { modelToolCallId: "call_bound", isError: false, text: toolText, parts: [] } },
       ],
     },
   ];

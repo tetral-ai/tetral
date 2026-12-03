@@ -54,7 +54,6 @@ function openAIRules(modelId: string, structuredOutputStrategy: ProviderRules["s
       providerKey: "openai",
       strict: false,
     },
-    freeformTools: undefined,
     providerOptions: {
       openai: {
         store: false,

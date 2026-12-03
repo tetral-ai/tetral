@@ -79,10 +79,9 @@ describe("provider lowering rule invariants", () => {
     expect(MoonshotKimiK31ProRules.schemaStrategy).toBe("moonshot");
   });
 
-  test("no record sends a header or sets freeformTools", () => {
+  test("no record sends a header", () => {
     for (const rules of GatewayProviderRules) {
       expect(rules.headers, `${rules.providerId}/${rules.modelId}`).toEqual({});
-      expect(rules.freeformTools, `${rules.providerId}/${rules.modelId}`).toBeUndefined();
     }
   });
 

@@ -442,8 +442,8 @@ describe("multi-Tool captured provider wire composition", () => {
 				["call", "call_builtin_error"],
 				["result", "call_builtin_error"],
 			]);
-			expect(wire.results[0]!.output).toBe(JSON.stringify({ text: "mcp-completed-canary" }));
-			expect(wire.results[1]!.output).toBe(JSON.stringify({ error: { message: "builtin-error-canary" } }));
+			expect(wire.results[0]!.output).toBe("mcp-completed-canary");
+			expect(wire.results[1]!.output).toBe("builtin-error-canary");
 		} finally {
 			await mock.close();
 		}
@@ -545,8 +545,8 @@ describe("multi-Tool captured provider wire composition", () => {
 					["call", "call_builtin_error"],
 					["result", "call_builtin_error"],
 				]);
-				expect(wire.results[0]!.output, scenario.family).toBe(JSON.stringify({ text: "mcp-completed-canary" }));
-				expect(wire.results[1]!.output, scenario.family).toBe(JSON.stringify({ error: { message: "builtin-error-canary" } }));
+				expect(wire.results[0]!.output, scenario.family).toBe("mcp-completed-canary");
+				expect(wire.results[1]!.output, scenario.family).toBe("builtin-error-canary");
 				if (scenario.family === "openai") {
 					const reasoningItems = (mock.requests[0]!.body.input as readonly Record<string, unknown>[])
 						.filter((item) => item.type === "reasoning");
@@ -2152,9 +2152,9 @@ function noInventionToolHistoryRequest(
 				role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
 				content: [{ toolResult: {
 					modelToolCallId: "call_mcp_completed",
-					completed: { outputJson: JSON.stringify({ text: "mcp-completed-canary" }) },
-					error: undefined,
-					cancelled: undefined,
+					isError: false,
+					text: "mcp-completed-canary",
+					parts: [],
 				} }],
 			},
 			{
@@ -2172,9 +2172,9 @@ function noInventionToolHistoryRequest(
 				role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
 				content: [{ toolResult: {
 					modelToolCallId: "call_builtin_error",
-					completed: undefined,
-					error: { errorJson: JSON.stringify({ error: { message: "builtin-error-canary" } }) },
-					cancelled: undefined,
+					isError: true,
+					text: "builtin-error-canary",
+					parts: [],
 				} }],
 			},
 			...(signedReasoningMetadataJson === undefined
@@ -2196,7 +2196,6 @@ function noInventionToolHistoryRequest(
 					inputSchemaJson: JSON.stringify({ type: "object", properties: { title: { type: "string" } }, required: ["title"], additionalProperties: false }),
 					outputSchemaJson: undefined,
 				},
-				freeform: undefined,
 			},
 			{
 				name: "exec_command",
@@ -2205,7 +2204,6 @@ function noInventionToolHistoryRequest(
 					inputSchemaJson: JSON.stringify({ type: "object", properties: { cmd: { type: "string" } }, required: ["cmd"], additionalProperties: false }),
 					outputSchemaJson: undefined,
 				},
-				freeform: undefined,
 			},
 		],
 	};
@@ -2249,11 +2247,9 @@ function multiToolHistoryRequest(
 						{
 							toolResult: {
 								modelToolCallId,
-								completed: {
-									outputJson: JSON.stringify({ settled: modelToolCallId }),
-								},
-								error: undefined,
-								cancelled: undefined,
+								isError: false,
+								text: JSON.stringify({ settled: modelToolCallId }),
+								parts: [],
 							},
 						},
 					],
@@ -2272,7 +2268,6 @@ function multiToolHistoryRequest(
 				}),
 				outputSchemaJson: undefined,
 			},
-			freeform: undefined,
 		})),
 	};
 }
@@ -3316,11 +3311,9 @@ function kimiK3ReplayGoldenRequest(
 					{
 						toolResult: {
 							modelToolCallId: toolCallID,
-							completed: {
-								outputJson: JSON.stringify({ content: "fixture tool result" }),
-							},
-							error: undefined,
-							cancelled: undefined,
+							isError: false,
+							text: JSON.stringify({ content: "fixture tool result" }),
+							parts: [],
 						},
 					},
 				],

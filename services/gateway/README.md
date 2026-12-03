@@ -404,14 +404,17 @@ it preserves the stated invariants and passes the named suites.
   to no payload; message text and reasoning are bounded by
   `MaxProviderContextTextJsonBytes` instead, measured, as the Runtime measures
   it, on the text's JSON string form so that escape-dense content meets one
-  limit. Tool output in a request is bounded at 512 KiB, which carries the MCP
-  formatter's 50 KiB raw result under the worst JSON escaping. A media
-  reference stands only in a user entry and carries an attachment reference
+  limit. A tool result holds its output as one text or as a list of parts,
+  each a text or a media reference, never both forms and never neither; its
+  text is bounded at 512 KiB, counted on the one text or on the sum of its
+  text parts, and a media part counts nothing. A media reference stands in a
+  user entry or in a tool result's parts and carries an attachment reference
   and a type of at most 128 bytes each; the bytes it refers to are bounded on
   the read path.
 - **Media in place.** A user entry holds text and media references in the
   order the user wrote them, and the provider call carries each image, PDF or
-  plain text document at that place in that message. The request carries no
+  plain text document at that place in that message. A tool result's media
+  references are settled with them, in the order the request holds them. The request carries no
   bytes: the Gateway reads them from the Agent Controller before lowering (see
   *Media of a request*). The Agent Controller attachment channel carries one
   10 MiB attachment plus 64 KiB of message headroom in each direction.
@@ -470,8 +473,13 @@ it preserves the stated invariants and passes the named suites.
   is deterministic and one-to-one. Anthropic collisions retain the first
   scrubbed ID, then allocate `_2`, `_3`, and later decimal suffixes while
   truncating the base as needed to keep the 128-character limit; this never
-  splits the Assistant message. Tool cancellation lowers only the exact
-  `{type:"cancelled"}` conversation result. The ten-model set is closed.
+  splits the Assistant message. A Tool Result is handed over as stored: its one
+  text as a text output, or as an error text when the result is an error, and
+  a list of parts as content in its order. The Anthropic and OpenAI families
+  keep a result's media inside the result; the openai-compatible family gets
+  the result's text parts joined with a line feed, and the media of an
+  Assistant turn's results in one user message directly after them. Lowering
+  holds no result text of its own. The ten-model set is closed.
 - **Conformance.** `packages/lowering/test/unit/*-request.test.ts` (per-rule,
   table-driven), `stream.test.ts`, `usage.test.ts`, `errors.test.ts`,
   `rules-invariants.test.ts`; the golden wire suite pins outbound bytes.

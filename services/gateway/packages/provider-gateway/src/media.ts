@@ -17,6 +17,7 @@ import type {
   ProviderRequest,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import type { ProviderMediaSupport } from "@tetral/gateway-lowering/src/rules/rules.js";
+import { providerRequestMediaRefs } from "@tetral/gateway-lowering/src/request.js";
 import type { ResolvedRequestMedia } from "@tetral/gateway-lowering/src/request.js";
 import { roleMetadata } from "@tetral/gateway-protocol/src/role-token.js";
 import { GatewayGrpcKeepaliveTimeMs, GatewayGrpcKeepaliveTimeoutMs } from "./bounds.js";
@@ -104,33 +105,27 @@ export async function settleRequestMedia(
 ): Promise<ResolvedRequestMedia[]> {
   const settled: ResolvedRequestMedia[] = [];
   const kept: { readonly at: number; readonly media: Kept; readonly pdfPages: number }[] = [];
-  for (const entry of request.context) {
-    for (const item of entry.content) {
-      const reference = item.media;
-      if (reference === undefined) {
-        continue;
-      }
-      const plainText = reference.mime === "text/plain";
-      if (!plainText && !accepts(policy.supportedMedia, reference.mime)) {
-        settled.push({ kind: "text", text: unsupportedMediaText(reference.mime, policy.providerId, policy.modelId) });
-        continue;
-      }
-      const image = reference.mime.startsWith("image/");
-      const fetched = await fetch(reference);
-      if (fetched === undefined) {
-        settled.push({ kind: "text", text: image ? ExpiredImageNote : ExpiredDocumentNote });
-        continue;
-      }
-      if (plainText) {
-        settled.push({ kind: "text", text: new TextDecoder("utf-8", { fatal: false }).decode(fetched.data) });
-        continue;
-      }
-      const media: Kept = image
-        ? { kind: "image", mediaType: reference.mime, data: fetched.data }
-        : { kind: "pdf", data: fetched.data };
-      kept.push({ at: settled.length, media, pdfPages: image ? 0 : statedPdfPages(fetched.pdfPageCount) });
-      settled.push(media);
+  for (const reference of providerRequestMediaRefs(request.context)) {
+    const plainText = reference.mime === "text/plain";
+    if (!plainText && !accepts(policy.supportedMedia, reference.mime)) {
+      settled.push({ kind: "text", text: unsupportedMediaText(reference.mime, policy.providerId, policy.modelId) });
+      continue;
     }
+    const image = reference.mime.startsWith("image/");
+    const fetched = await fetch(reference);
+    if (fetched === undefined) {
+      settled.push({ kind: "text", text: image ? ExpiredImageNote : ExpiredDocumentNote });
+      continue;
+    }
+    if (plainText) {
+      settled.push({ kind: "text", text: new TextDecoder("utf-8", { fatal: false }).decode(fetched.data) });
+      continue;
+    }
+    const media: Kept = image
+      ? { kind: "image", mediaType: reference.mime, data: fetched.data }
+      : { kind: "pdf", data: fetched.data };
+    kept.push({ at: settled.length, media, pdfPages: image ? 0 : statedPdfPages(fetched.pdfPageCount) });
+    settled.push(media);
   }
 
   const removeOldest = (kinds: readonly Kept["kind"][]): boolean => {

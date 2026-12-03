@@ -69,7 +69,9 @@ describe("Gateway protocol bounds", () => {
 			[{
 				toolResult: {
 					modelToolCallId: "call_user",
-					completed: { outputJson: "{}" },
+					isError: false,
+					text: "{}",
+					parts: [],
 				},
 			}],
 		]) {
@@ -85,25 +87,13 @@ describe("Gateway protocol bounds", () => {
 		}
 	});
 
-	test("admits exactly one bounded function or freeform tool declaration arm", () => {
+	test("admits a tool declaration only as one bounded function", () => {
 		const base = validProviderRequest();
 		const tool = base.tools[0]!;
-		expect(
-			validateProviderRequest({
-				...base,
-				tools: [
-					{
-						...tool,
-						function: undefined,
-						freeform: { larkGrammar: "start: PATCH" },
-					},
-				],
-			}),
-		).toEqual({ ok: true });
+		expect(validateProviderRequest(base)).toEqual({ ok: true });
 
 		for (const invalidTool of [
 			{ ...tool, function: undefined },
-			{ ...tool, freeform: { larkGrammar: "start: PATCH" } },
 			{ ...tool, function: { inputSchemaJson: "[]" } },
 			{ ...tool, function: { inputSchemaJson: "not-json" } },
 			{
@@ -113,14 +103,49 @@ describe("Gateway protocol bounds", () => {
 					outputSchemaJson: "[]",
 				},
 			},
-			{ ...tool, function: undefined, freeform: { larkGrammar: "" } },
 			{
 				...tool,
-				function: undefined,
-				freeform: { larkGrammar: "x".repeat(MaxSchemaBytes + 1) },
+				function: {
+					inputSchemaJson: JSON.stringify({ type: "object", description: "x".repeat(MaxSchemaBytes) }),
+				},
 			},
 		]) {
 			expectInvalid(validateProviderRequest({ ...base, tools: [invalidTool] }));
+		}
+	});
+
+	test("a tool result holds one text or a list of parts, and its bound counts text alone", () => {
+		const base = validProviderRequest();
+		const call = { toolCall: { modelToolCallId: "call_1", name: "view_image", inputJson: "{}" } };
+		const media = { text: undefined, media: { attachmentRef: "att_1", mime: "image/png" } };
+		const half = "x".repeat(MaxProviderRequestToolOutputJsonBytes / 2);
+		const withResult = (result: { text?: string | undefined; parts: { text?: string | undefined; media?: { attachmentRef: string; mime: string } | undefined }[] }) =>
+			validateProviderRequest({
+				...base,
+				context: [{
+					role: ProviderContextRole.PROVIDER_CONTEXT_ROLE_ASSISTANT,
+					content: [call, { toolResult: { modelToolCallId: "call_1", isError: false, ...result } }],
+				}],
+			});
+		for (const valid of [
+			{ text: "", parts: [] },
+			{ text: undefined, parts: [media] },
+			{ text: undefined, parts: [{ text: half, media: undefined }, media, { text: half, media: undefined }, media] },
+		]) {
+			expect(withResult(valid)).toEqual({ ok: true });
+		}
+		for (const invalid of [
+			{ text: undefined, parts: [] },
+			{ text: "seen", parts: [media] },
+			{ text: undefined, parts: [{ text: undefined, media: undefined }] },
+			{ text: undefined, parts: [{ text: "seen", media: media.media }] },
+			{ text: undefined, parts: [{ text: undefined, media: { attachmentRef: "", mime: "image/png" } }] },
+			{ text: undefined, parts: [{ text: undefined, media: { attachmentRef: "att_1", mime: "" } }] },
+			{ text: undefined, parts: [{ text: half, media: undefined }, media, { text: `${half}x`, media: undefined }] },
+			{ text: "bad \uD800", parts: [] },
+			{ text: undefined, parts: [{ text: "bad \uD800", media: undefined }] },
+		]) {
+			expectInvalid(withResult(invalid));
 		}
 	});
 
@@ -351,17 +376,16 @@ describe("Gateway protocol bounds", () => {
 			).toEqual({ ok: true });
 		}
 		for (const outcome of [
+			{ isError: false, text: "{}", parts: [] },
+			{ isError: true, text: "", parts: [] },
 			{
-				completed: { outputJson: "{}" },
-				error: undefined,
-				cancelled: undefined,
+				isError: false,
+				text: undefined,
+				parts: [
+					{ text: "seen", media: undefined },
+					{ text: undefined, media: { attachmentRef: "att_1", mime: "image/png" } },
+				],
 			},
-			{
-				completed: undefined,
-				error: { errorJson: "{}" },
-				cancelled: undefined,
-			},
-			{ completed: undefined, error: undefined, cancelled: {} },
 		]) {
 			expect(
 				validateProviderRequest(
@@ -401,11 +425,9 @@ describe("Gateway protocol bounds", () => {
 		const toolResult = {
 			toolResult: {
 				modelToolCallId: "call_1",
-				completed: {
-					outputJson: jsonObjectAtBytes(MaxProviderRequestToolOutputJsonBytes),
-				},
-				error: undefined,
-				cancelled: undefined,
+				isError: false,
+				text: "x".repeat(MaxProviderRequestToolOutputJsonBytes),
+				parts: [],
 			},
 		};
 		expect(
@@ -432,11 +454,7 @@ describe("Gateway protocol bounds", () => {
 							{
 								toolResult: {
 									...toolResult.toolResult,
-									completed: {
-										outputJson: jsonObjectAtBytes(
-											MaxProviderRequestToolOutputJsonBytes + 1,
-										),
-									},
+									text: "x".repeat(MaxProviderRequestToolOutputJsonBytes + 1),
 								},
 							},
 						],
@@ -538,17 +556,16 @@ describe("Gateway protocol bounds", () => {
 			),
 		).toEqual({ ok: true });
 		for (const outcome of [
+			{ isError: false, text: "{}", parts: [] },
+			{ isError: true, text: "", parts: [] },
 			{
-				completed: { outputJson: "{}" },
-				error: undefined,
-				cancelled: undefined,
+				isError: false,
+				text: undefined,
+				parts: [
+					{ text: "seen", media: undefined },
+					{ text: undefined, media: { attachmentRef: "att_1", mime: "image/png" } },
+				],
 			},
-			{
-				completed: undefined,
-				error: { errorJson: "{}" },
-				cancelled: undefined,
-			},
-			{ completed: undefined, error: undefined, cancelled: {} },
 		]) {
 			expect(
 				validateProviderRequest(

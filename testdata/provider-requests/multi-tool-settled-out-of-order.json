@@ -40,17 +40,13 @@
         {
           "toolResult": {
             "modelToolCallId": "call_multi_b",
-            "completed": {
-              "outputJson": "{\"text\":\"B complete\"}"
-            }
+            "text": "B complete"
           }
         },
         {
           "toolResult": {
             "modelToolCallId": "call_multi_a",
-            "completed": {
-              "outputJson": "{\"text\":\"A complete\"}"
-            }
+            "text": "A complete"
           }
         }
       ]

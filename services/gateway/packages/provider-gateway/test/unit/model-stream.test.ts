@@ -10,8 +10,8 @@ test("resolved prompt preserves metadata, signed reasoning and grouped Tool resu
  const prompt=languageModelPrompt([
   {role:"user",content:[{type:"text",text:""},{type:"image",image,mediaType:"image/jpeg",providerOptions:options}]},
   {role:"assistant",content:[{type:"reasoning",text:"private",providerOptions:{anthropic:{signature:"signed"}}},{type:"tool-call",toolCallId:"a",toolName:"Read",input:{}},{type:"tool-call",toolCallId:"b",toolName:"Read",input:{}}]},
-  {role:"tool",content:[{type:"tool-result",toolCallId:"a",toolName:"Read",output:{type:"json",value:{ok:true}}}]},
-  {role:"tool",content:[{type:"tool-result",toolCallId:"b",toolName:"Read",output:{type:"error-json",value:{error:"failed"}}}]},
+  {role:"tool",content:[{type:"tool-result",toolCallId:"a",toolName:"Read",output:{type:"text",value:"ok"}}]},
+  {role:"tool",content:[{type:"tool-result",toolCallId:"b",toolName:"Read",output:{type:"error-text",value:"failed"}}]},
  ]);
  expect(prompt).toHaveLength(3);expect(prompt[0]).toEqual({role:"user",content:[{type:"file",data:image,mediaType:"image/png",providerOptions:options}]});
  expect(prompt[1]).toMatchObject({role:"assistant",content:[{type:"reasoning",text:"private",providerOptions:{anthropic:{signature:"signed"}}},{type:"tool-call",toolCallId:"a"},{type:"tool-call",toolCallId:"b"}]});

@@ -149,14 +149,14 @@ describe("openai request lowering", () => {
     });
   });
 
-  test("rejects freeform tools: every OpenAI tool is a JSON function", () => {
+  test("rejects a tool declaration that holds no function", () => {
     expect(() => lowerOpenAIRequest(openAIRequest({
       tools: [{
         name: "apply_patch",
         description: "Apply a patch",
-        freeform: { larkGrammar: "start: PATCH" },
+        function: undefined,
       }],
-    }))).toThrow("does not support freeform tool declarations");
+    }))).toThrow("tool declaration holds no function");
   });
 
   test("openai-base-reasoning applies base reasoning defaults when variant is absent", () => {
@@ -204,9 +204,9 @@ describe("openai request lowering", () => {
           } },
           { toolResult: {
             modelToolCallId: "call_\uD800",
-            completed: { outputJson: "{}" },
-            error: undefined,
-            cancelled: undefined,
+            isError: false,
+            text: "{}",
+            parts: [],
           } },
         ],
       }],

@@ -66,7 +66,6 @@ export type AnthropicProviderFactory = (settings: AnthropicProviderSettings) => 
 export type OpenAIProviderSettings = Pick<AIOpenAIProviderSettings, "apiKey" | "baseURL" | "fetch" | "headers" | "name">;
 export interface OpenAIProvider {
   readonly responses: (modelId: Parameters<AIOpenAIProvider["responses"]>[0]) => unknown;
-  readonly tools?: Pick<AIOpenAIProvider["tools"], "customTool">;
 }
 export type OpenAIProviderFactory = (settings: OpenAIProviderSettings) => OpenAIProvider;
 export type OpenAICompatibleProviderSettings = Pick<AIOpenAICompatibleProviderSettings, "apiKey" | "baseURL" | "fetch" | "headers" | "includeUsage" | "name" | "supportsStructuredOutputs">;
@@ -371,7 +370,7 @@ export class ProviderClientRegistry implements ProviderRequestStreamer {
     const result = this.streamModel({
       model: provider.responses(entry.apiModelId),
       messages: callShape.messages,
-      tools: toAITools(lowered.tools, provider.tools?.customTool),
+      tools: toAITools(lowered.tools),
       ...(lowered.structuredOutput !== undefined ? { output: toAIOutput(lowered.structuredOutput) } : {}),
       providerOptions: callShape.providerOptions as ProviderOptions,
       ...(lowered.options.maxOutputTokens !== undefined ? { maxOutputTokens: lowered.options.maxOutputTokens } : {}),
@@ -1024,12 +1023,26 @@ function toAIToolResultPart(part: LoweredToolResultPart): ModelMessageForRole<"t
     type: "tool-result",
     toolCallId: part.toolCallId,
     toolName: part.toolName,
-    output: {
-      type: part.isError === true ? "error-json" : "json",
-      value: jsonValue(part.output),
-    },
+    output: part.output.type === "content"
+      ? { type: "content", value: part.output.value.map(toAIToolResultContent) }
+      : part.output,
     ...(part.providerOptions !== undefined ? { providerOptions: part.providerOptions as ProviderOptions } : {}),
   };
+}
+
+type AIToolResultContent = Extract<ModelMessageForRole<"tool">["content"][number], { type: "tool-result" }>["output"] extends infer Output
+  ? Output extends { type: "content"; value: ReadonlyArray<infer Item> } ? Item : never
+  : never;
+
+function toAIToolResultContent(part: LoweredUserContentPart): AIToolResultContent {
+  switch (part.type) {
+    case "text":
+      return { type: "text", text: part.text };
+    case "image":
+      return { type: "image-data", data: Buffer.from(part.image).toString("base64"), mediaType: part.mediaType };
+    case "file":
+      return { type: "file-data", data: Buffer.from(part.data).toString("base64"), mediaType: part.mediaType, filename: part.filename };
+  }
 }
 
 function mergePartProviderOptions(
@@ -1057,23 +1070,12 @@ function isPlainRecord(value: unknown): value is Readonly<Record<string, unknown
 
 function toAITools(
   tools: Readonly<Record<string, LoweredToolDefinition>>,
-  customTool?: NonNullable<OpenAIProvider["tools"]>["customTool"],
 ): ToolSet | undefined {
   const entries = Object.entries(tools);
   if (entries.length === 0) {
     return undefined;
   }
   return Object.fromEntries(entries.map(([name, definition]) => {
-    if (definition.kind === "freeform") {
-      if (customTool === undefined) {
-        throw new Error("gateway_protocol_error: freeform tool adapter is unavailable");
-      }
-      return [name, customTool({
-        name,
-        description: definition.description,
-        format: { type: "grammar", syntax: "lark", definition: definition.larkGrammar },
-      })];
-    }
     return [name, {
       description: definition.description,
       inputSchema: jsonSchema(definition.inputSchema.schema as Parameters<typeof jsonSchema>[0]),

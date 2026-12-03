@@ -27,6 +27,7 @@ import { classifyProviderFailure, PlatformKeyPoolConstants, ProviderKeyFailureEr
 import type { ProviderFailureClassification } from "./providers/pool.js";
 import type { ProviderCredentialResolver, ResolvedProviderCredential } from "./providers/credentials.js";
 import type { ProviderErrorInput } from "@tetral/gateway-lowering/src/errors.js";
+import { providerRequestMediaRefs } from "@tetral/gateway-lowering/src/request.js";
 import type { ResolvedRequestMedia } from "@tetral/gateway-lowering/src/request.js";
 import { lookupGatewayProviderRules } from "@tetral/gateway-lowering/src/rules/index.js";
 import { DefaultRequestMediaTargetBytes, DefaultRequestMediaTriggerBytes, settleRequestMedia } from "./media.js";
@@ -684,7 +685,7 @@ export class ProviderGatewayServiceShell {
     | { readonly ok: true; readonly media: readonly ResolvedRequestMedia[] }
     | { readonly ok: false; readonly error: ProviderErrorInput; readonly cause?: unknown }
   > {
-    if (!request.context.some((entry) => entry.content.some((item) => item.media !== undefined))) {
+    if (providerRequestMediaRefs(request.context).length === 0) {
       return { ok: true, media: [] };
     }
     const rules = lookupGatewayProviderRules(catalogEntry.providerId, catalogEntry.modelId);

@@ -28,9 +28,9 @@ describe("moonshotai Kimi request lowering", () => {
           } },
           { toolResult: {
               modelToolCallId: "call:with/slashes and spaces",
-              completed: { outputJson: JSON.stringify({ text: "ok" }) },
-              error: undefined,
-              cancelled: undefined,
+              isError: false,
+              text: JSON.stringify({ text: "ok" }),
+              parts: [],
           } },
         ],
       }],
