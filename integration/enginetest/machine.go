@@ -27,6 +27,7 @@ const (
 	CaseCancelled      = "the_cli_answers_a_cancel_of_a_running_command_then_reports_its_end"
 	CaseCancelledEarly = "the_cli_answers_a_cancel_of_a_command_that_has_reported_nothing_then_reports_its_end"
 	CaseRejected       = "the_cli_rejects_a_command_of_a_binding_it_has_not_prepared"
+	CaseNotIsolated    = "the_cli_rejects_a_command_whose_isolation_it_cannot_provide"
 	CaseDeliveredAgain = "the_cli_starts_nothing_for_a_command_delivered_again"
 	CaseDriveChanges   = "the_cli_reports_the_drive_changes_of_a_command"
 	CaseDriveRejection = "the_cli_reports_a_drive_change_rejected_after_its_commands_result"

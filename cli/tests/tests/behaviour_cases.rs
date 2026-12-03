@@ -71,6 +71,7 @@ struct Given {
     instance: String,
     live: bool,
     mount: bool,
+    without_isolation: bool,
     prepared: Option<GivenBinding>,
 }
 
@@ -102,14 +103,16 @@ fn given(case: &Value) -> Given {
                 assert!(
                     members
                         .iter()
-                        .all(|member| ["instance", "mount", "tools"].contains(member))
+                        .all(|member| ["instance", "isolation", "mount", "tools"].contains(member))
                         && with["instance"] == given.instance.as_str()
                         && with["mount"].is_boolean()
-                        && [Value::Null, Value::Bool(true)].contains(&with["tools"]),
+                        && [Value::Null, Value::Bool(true)].contains(&with["tools"])
+                        && [Value::Null, Value::Bool(false)].contains(&with["isolation"]),
                     "live_connection with {with} is not implemented"
                 );
                 given.live = true;
                 given.mount = with["mount"] == true;
+                given.without_isolation = with["isolation"] == false;
             }
             "prepared_binding" if given.live && given.prepared.is_none() => {
                 assert!(
@@ -229,7 +232,11 @@ fn start(record: &mut Case, case: &Value, directory: PathBuf) -> Run {
                     drives.is_empty(),
                     "drives without mounting are not implemented"
                 );
-                Subject::Prepared(TaskMachine::start(record, &directory))
+                Subject::Prepared(if given.without_isolation {
+                    TaskMachine::start_without_isolation(record, &directory)
+                } else {
+                    TaskMachine::start(record, &directory)
+                })
             }
         }
     };
@@ -661,6 +668,7 @@ impl Run {
         if let Some(message) = self.next_message() {
             panic!("{name}: tetral sent {message}, which the case does not state");
         }
+        let mut rejected = false;
         if let Some(tasks) = self.subject.tasks()
             && !self.plan.tool.is_empty()
         {
@@ -669,8 +677,9 @@ impl Run {
                 .iter()
                 .map(|report| report["phase"].clone())
                 .collect();
+            rejected = phases.last().is_some_and(|last| last == "rejected");
             assert!(
-                phases.last().is_some_and(|last| last == "terminal"),
+                rejected || phases.last().is_some_and(|last| last == "terminal"),
                 "{name}: the case ends with its call still open, after the reports {phases:?}"
             );
         }
@@ -678,6 +687,18 @@ impl Run {
             return;
         };
         if self.plan.tool != "exec_command" || matches!(self.subject, Subject::Online { .. }) {
+            return;
+        }
+        if rejected {
+            assert_eq!(
+                machine.seams.count(COMMAND_STARTED),
+                self.launches,
+                "{name}: a rejected command was started"
+            );
+            assert!(
+                !self.project().join("runs").exists(),
+                "{name}: a rejected command ran"
+            );
             return;
         }
         assert_eq!(

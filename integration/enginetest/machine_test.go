@@ -154,6 +154,7 @@ func TestTheMachineNamesEveryCLIDirectionCaseAndTheStepsItsNamePromises(t *testi
 		CaseCancelled:      "tool.execute > tool-status > tool.cancel > tool-status > tool-status",
 		CaseCancelledEarly: "tool.execute > tool.cancel > tool-status > tool-status",
 		CaseRejected:       "tool.execute > tool-status",
+		CaseNotIsolated:    "tool.execute > tool-status",
 		CaseDeliveredAgain: "tool.execute > tool-status > tool.execute > tool-status",
 		CaseDriveChanges:   "tool.execute > tool-status",
 		CaseDriveRejection: "tool.execute > tool-status > drive-sync",

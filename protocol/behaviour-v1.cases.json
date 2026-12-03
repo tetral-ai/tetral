@@ -6,8 +6,8 @@
       "means": "An instance with one active credential that expires in one hour. min_cli_version is Engine's minimum supported CLI version."
     },
     "live_connection": {
-      "with": ["instance", "mount", "tools"],
-      "means": "The instance has a connection with an open stream, whose ready Engine accepted; the ready declared capabilities.drives.mount as mount and, with tools, the tool capability with every tool and both controls."
+      "with": ["instance", "mount", "tools", "isolation"],
+      "means": "The instance has a connection with an open stream, whose ready Engine accepted; the ready declared capabilities.drives.mount as mount and, with tools, the tool capability with every tool and both controls. With isolation false, the machine cannot provide its platform isolation."
     },
     "prepared_binding": {
       "with": ["session", "binding", "drives"],
@@ -1265,6 +1265,20 @@
       "steps": [
         {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
         {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "rejected", "report_seq": {"$absent": true}, "result": {"$absent": true}, "error": {"code": "binding_unavailable"}}}}}
+      ]
+    },
+    {
+      "name": "the_cli_rejects_a_command_whose_isolation_it_cannot_provide",
+      "direction": "cli",
+      "section": "Reports",
+      "given": [
+        {"state": "instance", "with": {"instance": "I"}},
+        {"state": "live_connection", "with": {"instance": "I", "mount": false, "tools": true, "isolation": false}},
+        {"state": "prepared_binding", "with": {"session": "S", "binding": "B", "drives": []}}
+      ],
+      "steps": [
+        {"expect": {"event": {"type": "tool.execute", "message_id": {"$capture": "instruction"}, "connection_id": "${connection}", "payload": {"session_id": {"$capture": "session"}, "binding_id": {"$capture": "binding"}, "tool_use_event_id": {"$capture": "use"}, "task_id": {"$capture": "task"}, "tool": "exec_command"}}}},
+        {"expect": {"request": {"path": "/v1/client/tool-status", "body": {"protocol_version": 1, "connection_id": "${connection}", "request_message_id": "${instruction}", "session_id": "${session}", "binding_id": "${binding}", "tool_use_event_id": "${use}", "task_id": "${task}", "kind": "execution", "phase": "rejected", "report_seq": {"$absent": true}, "result": {"$absent": true}, "error": {"code": "sandbox_unavailable"}}}}}
       ]
     },
     {
