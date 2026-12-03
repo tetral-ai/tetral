@@ -39,6 +39,8 @@ type engineBench struct {
 	caller     context.Context
 	admin      *sql.DB
 	client     *dbconnect.Client
+	pool       *sql.DB
+	machines   *dbconnect.Client
 	store      *PostgreSQLStore
 	events     *sessionevent.Service
 	sessions   *session.Service
@@ -48,18 +50,17 @@ type engineBench struct {
 func newEngineBench(t *testing.T, tracers ...pgx.QueryTracer) *engineBench {
 	t.Helper()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
-	var client *dbconnect.Client
+	pool := runtime
 	if len(tracers) > 0 {
-		client = dbconnect.NewClientForTesting(storagetest.OpenRuntimeRoleDBWithTracer(t, runtime, tracers[0]))
-	} else {
-		client = dbconnect.NewClientForTesting(runtime)
+		pool = storagetest.OpenRuntimeRoleDBWithTracer(t, runtime, tracers[0])
 	}
+	client := dbconnect.NewClientForTesting(pool)
 	ctx, controller := runtimefixture.RegisterController(context.Background(), t, client)
 	runtimefixture.AcceptingProcess(ctx, t, client, runtimecontrol.ProcessIdentity{RuntimeID: benchRuntime, ID: benchProcess}, 256)
 	store := NewPostgreSQLStore(client)
 	store.RuntimeBindingTokenHMACKey = []byte("0123456789abcdef0123456789abcdef")
 	return &engineBench{
-		t: t, ctx: ctx, admin: admin, client: client, store: store,
+		t: t, ctx: ctx, admin: admin, client: client, pool: pool, machines: dbconnect.NewClientForTesting(runtime), store: store,
 		caller:     auth.ContextWithIdentity(ctx, auth.Identity{Role: roletoken.RoleRuntime, RuntimeID: benchRuntime}),
 		events:     sessionevent.NewService(sessionevent.NewPostgreSQLStore(client)),
 		sessions:   session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client)),
@@ -412,7 +413,7 @@ func (h *heldThread) sends(body map[string]any, answered sentInstruction, toolUs
 	}
 	var stored runtimecontrol.StoredReport
 	taken := false
-	if err := h.client.WithWorkspaceTx(h.ctx, "default", "test.machine_report", func(tx *dbconnect.Tx) error {
+	if err := h.machines.WithWorkspaceTx(h.ctx, "default", "test.machine_report", func(tx *dbconnect.Tx) error {
 		record, found, err := runtimecontrol.ReportedDispatchTx(h.ctx, tx, workspace.DefaultID, received.Status)
 		if err != nil || !found {
 			return err
