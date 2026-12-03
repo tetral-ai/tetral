@@ -203,7 +203,14 @@ and `c.createSessionOn(key, agent, computers…)` a Session on those computers.
 `c.toolUses(key, session)` lists the Session's tool calls in order,
 `c.answerCall(key, session, toolUse, result, denyMessage)` sends the
 developer's answer to a call that waits, and `c.callsThatWait(key, session)`
-gives the calls the Session's last idle state waits for.
+gives the calls the Session's last idle state waits for. `toolset(policy,
+tools)` builds the built-in toolset with one policy and the settings of single
+tools, and `c.createAgentWithToolset(key, name, toolset)` an agent with it.
+`c.allow(key, session, toolUse)` allows a call, `c.callRows(session,
+toolUses)` reads each call's stored state, decision and whether it has a
+result, `machine.isSent(instruction, toolUse, input)` holds an instruction to
+the call, the input and the sandbox of a user computer's working directory,
+and `machine.edits(instruction)` reports an edit as the real CLI does.
 
 The paths no test drives yet, and the check that would prove each, are listed
 in [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).

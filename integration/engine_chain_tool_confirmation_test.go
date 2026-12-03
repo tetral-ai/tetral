@@ -1,0 +1,450 @@
+package integration
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"reflect"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/tetral-ai/tetral/integration/enginetest"
+)
+
+func toolset(policy string, tools map[string]map[string]any) map[string]any {
+	configs := []any{}
+	for _, name := range []string{"exec_command", "write_stdin", "edit", "view_image"} {
+		if config, set := tools[name]; set {
+			entry := map[string]any{"name": name}
+			for key, value := range config {
+				entry[key] = value
+			}
+			configs = append(configs, entry)
+		}
+	}
+	return map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": policy}}, "configs": configs}
+}
+
+func (c *engineChain) createAgentWithToolset(key, name string, tools map[string]any) string {
+	c.t.Helper()
+	answer := c.call(http.MethodPost, "/v1/agents", apiKey(key), map[string]any{"name": name, "model": anthropicModel, "tools": []any{tools}})
+	if answer.status != http.StatusOK && answer.status != http.StatusCreated {
+		c.t.Fatalf("create the agent %s: %d %s", name, answer.status, answer.body)
+	}
+	id, _ := answer.json(c.t)["id"].(string)
+	return id
+}
+
+func (m *connectedMachine) edits(instruction toolInstruction) {
+	m.c.t.Helper()
+	result := map[string]any{"schema_version": 1, "tool": "edit", "status": "success", "truncated": false, "error": nil,
+		"result":  map[string]any{"bytes_written": 5, "replacements": 1},
+		"metrics": map[string]any{"wall_time_ms": 20, "queued_ms": 1, "drive_wait_ms": 0, "run_ms": 12, "sync_ms": 0}}
+	answers, err := m.machine.React(enginetest.CaseEdited, instruction.event, instruction.report(m.machine.ConnectionID, "terminal", 1, result))
+	if err != nil {
+		m.c.t.Fatalf("the machine's report of an edit it made: %v", err)
+	}
+	if _, err := answers[0].Acknowledgement(); err != nil {
+		m.c.t.Fatalf("the machine's report of an edit it made = %d %s: %v", answers[0].Status, answers[0].Body, err)
+	}
+}
+
+func (m *connectedMachine) isSent(instruction toolInstruction, toolUse string, input map[string]any) {
+	m.c.t.Helper()
+	sent := []any{instruction.kind, instruction.payload["tool_use_event_id"], instruction.payload["input"], instruction.payload["sandbox_policy"]}
+	want := []any{"tool.execute", toolUse, input, map[string]any{"schema_version": float64(1),
+		"filesystem": map[string]any{"rules": []any{map[string]any{"path": "/", "access": "read"}, map[string]any{"path": "/home/dev/project", "access": "read_write"}}},
+		"network":    map[string]any{"mode": "disabled"}}}
+	if !reflect.DeepEqual(sent, want) {
+		m.c.t.Fatalf("the machine was sent %v; want %v", sent, want)
+	}
+}
+
+func (c *engineChain) allow(key, session, toolUse string) {
+	c.t.Helper()
+	if answer := c.answerCall(key, session, toolUse, "allow", nil); answer.status != http.StatusOK {
+		c.t.Fatalf("the allow of %s = %d %s", toolUse, answer.status, answer.body)
+	}
+}
+
+func (c *engineChain) callRows(session string, toolUses []string) []string {
+	c.t.Helper()
+	rows := make([]string, 0, len(toolUses))
+	for _, use := range toolUses {
+		var row string
+		if err := c.admin.QueryRow(`SELECT status || ' ' || coalesce(decision, 'unanswered') || ' result=' || (result_event_id IS NOT NULL)::text
+			FROM session_tool_calls WHERE session_id=$1 AND tool_use_event_id=$2`, session, use).Scan(&row); err != nil {
+			c.t.Fatalf("the row of the call %s: %v", use, err)
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func quoted(value any) string {
+	data, _ := json.Marshal(value)
+	return string(data)
+}
+
+const (
+	edited = "Edited a.txt\nReplacements: 1\nBytes written: 5"
+	built  = "Wall time: N seconds\nProcess exited with code 0\nStdout:\nbuilt\n"
+)
+
+func anEditThenACommand(computer string) (edit, command map[string]any, reply providerAnswer) {
+	edit = map[string]any{"path": "a.txt", "old_string": "x", "new_string": "y", "computer_id": computer}
+	command = map[string]any{"cmd": "make", "computer_id": computer}
+	return edit, command, providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("edit", edit), callOf("exec_command", command)}}
+}
+
+var (
+	theEditSent    = map[string]any{"path": "a.txt", "old_string": "x", "new_string": "y"}
+	theCommandSent = map[string]any{"cmd": "make", "cwd": "/home/dev/project", "on_wait_expiry": "detach"}
+)
+
+func TestACallThatMayRunStartsWhileAnEarlierCallOfItsReplyWaitsForTheDevelopersAnswer(t *testing.T) {
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithToolset(v.key, "asks before an edit", toolset("always_allow", map[string]map[string]any{
+		"edit": {"permission_policy": map[string]any{"type": "always_ask"}},
+	}))
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	edit, command, reply := anEditThenACommand(computers[0])
+	v.provider.expect(providerExpectation{ID: "calls", Contains: "fix it", Answer: reply})
+	v.provider.expect(providerExpectation{ID: "fixed", Contains: "built", Answer: textReply("Fixed.")})
+
+	c.sendMessage(v.key, session, "fix it")
+	c.eventually("the machine was sent an instruction or the Session rests", 30*time.Second, func() (bool, string) {
+		lines := transcript(c.sessionEvents(v.key, session))
+		return len(laptop.tools) > 0 || strings.HasPrefix(lines[len(lines)-1], "session.status_idle"), fmt.Sprint(lines)
+	})
+	uses := c.toolUses(v.key, session)
+	if got, want := c.callRows(session, uses[:1]), []string{"pending unanswered result=false"}; len(laptop.tools) != 1 || !reflect.DeepEqual(got, want) {
+		t.Fatalf("with the edit's row %v the machine holds %d instructions; want the row %v, the edit still waiting, and the command already sent", got, len(laptop.tools), want)
+	}
+	first := laptop.nextTool(30 * time.Second)
+	laptop.isSent(first, uses[1], theCommandSent)
+	laptop.ends(first, 0, "built\n", "")
+	waiting := []string{
+		"session.thread_created",
+		"user.message fix it",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use edit ask",
+		"agent.tool_use exec_command allow",
+		"span.model_request_end is_error=false",
+		"agent.tool_result ok " + built,
+		"session.status_idle requires_action",
+	}
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, waiting...)
+	if got := c.callsThatWait(v.key, session); !reflect.DeepEqual(got, uses[:1]) {
+		t.Fatalf("after the command ran, the Session waits for the calls %q; want %q", got, uses[:1])
+	}
+	laptop.wasSentNoOtherTool()
+	if arrivals := v.provider.arrivals(); len(arrivals) != 1 {
+		t.Fatalf("the model was asked %d times while the edit waited; want once", len(arrivals))
+	}
+
+	c.allow(v.key, session, uses[0])
+	second := laptop.nextTool(30 * time.Second)
+	laptop.isSent(second, uses[0], theEditSent)
+	laptop.edits(second)
+	asked := v.provider.reached("fixed", "finished", 30*time.Second).asked(t)
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, append(slices.Clone(waiting),
+		"user.tool_confirmation allow",
+		"session.status_running",
+		"agent.tool_result ok "+edited,
+		"span.model_request_start",
+		"agent.message Fixed.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	)...)
+	if got, want := timeless(asked.history), []string{
+		"user: fix it",
+		"assistant: calls edit " + quoted(edit),
+		"assistant: calls exec_command " + quoted(command),
+		"user: result of exec_command " + quoted(built),
+		"user: result of edit " + quoted(edited),
+		"user: Approval allowed",
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the model was asked again with the history %q; want %q", got, want)
+	}
+	laptop.wasSentNoOtherTool()
+}
+
+func TestCallsAllowedWhileNoRuntimeHoldsTheirThreadRunInTheModelsOrderWhenARuntimeLoadsIt(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	edit, command, reply := anEditThenACommand(computers[0])
+	v.provider.expect(providerExpectation{ID: "calls", Contains: "fix it", Answer: reply})
+	v.provider.expect(providerExpectation{ID: "fixed", Contains: "built", Answer: textReply("Fixed.")})
+
+	c.sendMessage(v.key, session, "fix it")
+	waiting := []string{
+		"session.thread_created",
+		"user.message fix it",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use edit ask",
+		"agent.tool_use exec_command ask",
+		"span.model_request_end is_error=false",
+		"session.status_idle requires_action",
+	}
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, waiting...)
+	uses := c.toolUses(v.key, session)
+	v.killRuntime()
+	c.allow(v.key, session, uses[1])
+	c.allow(v.key, session, uses[0])
+	if got, want := c.callRows(session, uses), []string{"resolving allow result=false", "resolving allow result=false"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("with no Runtime, the rows of the two allowed calls are %v; want %v", got, want)
+	}
+	laptop.wasSentNoOtherTool()
+	answers := c.inbox(session)
+	if got, want := statuses(answers), []string{"messages committed", "tool_confirmation queued", "tool_confirmation queued"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("with no Runtime the stored inputs are %q; want %q", got, want)
+	}
+	theEditsAnswer := v.controller.hold("CommitInputs", beforeTheCall, func(request []byte) bool {
+		return bytes.Contains(request, []byte(answers[2].id))
+	})
+	t.Cleanup(theEditsAnswer.release)
+
+	v.startRuntime()
+	theEditsAnswer.await(30 * time.Second)
+	if got, want := statuses(c.inbox(session)), []string{"messages committed", "tool_confirmation committed", "tool_confirmation delivering"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("when the Runtime is about to commit the edit's answer the stored inputs are %q; want %q, the command's answer committed alone", got, want)
+	}
+	c.eventually("both allowed calls stand at the gate of the run that resumes them", 30*time.Second, func() (bool, string) {
+		running, queued := c.measured(runtimeMetrics, "runtime_tools_in_progress"), c.measured(runtimeMetrics, "runtime_tools_queued")
+		return running+queued == 2 && len(laptop.tools) > 0, fmt.Sprint(running, " running, ", queued, " queued, ", len(laptop.tools), " instructions")
+	})
+	if running, queued := c.measured(runtimeMetrics, "runtime_tools_in_progress"), c.measured(runtimeMetrics, "runtime_tools_queued"); running != 1 || queued != 1 || len(laptop.tools) != 1 {
+		t.Fatalf("of the two resumed calls %v run and %v wait, and the machine holds %d instructions; want one running, one waiting behind it and one instruction", running, queued, len(laptop.tools))
+	}
+	first := laptop.nextTool(30 * time.Second)
+	laptop.isSent(first, uses[0], theEditSent)
+	theEditsAnswer.release()
+	laptop.edits(first)
+	second := laptop.nextTool(30 * time.Second)
+	laptop.isSent(second, uses[1], theCommandSent)
+	laptop.ends(second, 0, "built\n", "")
+
+	asked := v.provider.reached("fixed", "finished", 30*time.Second).asked(t)
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, append(slices.Clone(waiting),
+		"user.tool_confirmation allow",
+		"user.tool_confirmation allow",
+		"session.status_running",
+		"agent.tool_result ok "+edited,
+		"agent.tool_result ok "+built,
+		"span.model_request_start",
+		"agent.message Fixed.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	)...)
+	if got, want := timeless(asked.history), []string{
+		"user: fix it",
+		"assistant: calls edit " + quoted(edit),
+		"assistant: calls exec_command " + quoted(command),
+		"user: result of edit " + quoted(edited),
+		"user: result of exec_command " + quoted(built),
+		"user: Approval allowed",
+		"user: Approval allowed",
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the model was asked again with the history %q; want %q", got, want)
+	}
+	if loads := v.loadsOf(session); len(loads) != 2 {
+		t.Fatalf("the thread was read %d times; want once by the Runtime that was killed and once by the next", len(loads))
+	}
+	laptop.wasSentNoOtherTool()
+}
+
+func TestACallThatWaitedWhileItsToolWasDisabledRunsOnceWhenAllowedAndTheNextCallOfTheToolIsRefused(t *testing.T) {
+	for _, held := range []struct {
+		by      string
+		offline bool
+	}{
+		{"its thread in memory", false},
+		{"no Runtime, and loaded by the next", true},
+	} {
+		t.Run(held.by, func(t *testing.T) {
+			v := newRelayedConversation(t)
+			c := v.c
+			laptop := c.connectMachine(v.key, "laptop")
+			agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
+			session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+			command := map[string]any{"cmd": "make", "computer_id": computers[0]}
+			makes := providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", command)}}
+			v.provider.expect(providerExpectation{ID: "first", Contains: "build it", Answer: makes})
+			v.provider.expect(providerExpectation{ID: "second", Contains: "built once", Answer: makes})
+			v.provider.expect(providerExpectation{ID: "third", Contains: "built twice", Answer: makes})
+			v.provider.expect(providerExpectation{ID: "gives up", Contains: "tool not available", Answer: textReply("No more commands.")})
+			waits := func(calls int) string {
+				t.Helper()
+				var uses []string
+				c.eventually(fmt.Sprintf("call %d waits for the developer", calls), 30*time.Second, func() (bool, string) {
+					lines := transcript(c.sessionEvents(v.key, session))
+					uses = c.toolUses(v.key, session)
+					return len(uses) == calls && lines[len(lines)-1] == "session.status_idle requires_action", fmt.Sprint(lines)
+				})
+				return uses[calls-1]
+			}
+
+			c.sendMessage(v.key, session, "build it")
+			first := waits(1)
+			c.allow(v.key, session, first)
+			instruction := laptop.nextTool(30 * time.Second)
+			laptop.isSent(instruction, first, theCommandSent)
+			laptop.ends(instruction, 0, "built once\n", "")
+			second := waits(2)
+			laptop.wasSentNoOtherTool()
+
+			if held.offline {
+				v.killRuntime()
+			}
+			disabled := c.call(http.MethodPost, "/v1/sessions/"+session, apiKey(v.key), map[string]any{"agent": map[string]any{"tools": []any{
+				toolset("always_ask", map[string]map[string]any{"exec_command": {"enabled": false}}),
+			}}})
+			if disabled.status != http.StatusOK {
+				t.Fatalf("the change that disables the tool = %d %s", disabled.status, disabled.body)
+			}
+			c.allow(v.key, session, second)
+			if held.offline {
+				v.startRuntime()
+			}
+			c.eventually("the allowed call reached the machine or has a result", 30*time.Second, func() (bool, string) {
+				results := c.results(v.key, session)
+				return len(laptop.tools) > 0 || len(results) > 1, fmt.Sprint(results)
+			})
+			if got := c.results(v.key, session); len(got) != 1 {
+				t.Fatalf("the call that was allowed after its tool was disabled has the result %q; want none before the machine ran it", got[1:])
+			}
+			instruction = laptop.nextTool(30 * time.Second)
+			laptop.isSent(instruction, second, theCommandSent)
+			laptop.ends(instruction, 0, "built twice\n", "")
+
+			asked := v.provider.reached("gives up", "finished", 30*time.Second).asked(t)
+			once, twice := strings.Replace(built, "built", "built once", 1), strings.Replace(built, "built", "built twice", 1)
+			c.awaitTimelessTranscript(v.key, session, 30*time.Second,
+				"session.thread_created",
+				"user.message build it",
+				"session.status_running",
+				"span.model_request_start",
+				"agent.tool_use exec_command ask",
+				"span.model_request_end is_error=false",
+				"session.status_idle requires_action",
+				"user.tool_confirmation allow",
+				"session.status_running",
+				"agent.tool_result ok "+once,
+				"span.model_request_start",
+				"agent.tool_use exec_command ask",
+				"span.model_request_end is_error=false",
+				"session.status_idle requires_action",
+				"session.updated",
+				"user.tool_confirmation allow",
+				"session.status_running",
+				"agent.tool_result ok "+twice,
+				"span.model_request_start",
+				"agent.tool_use exec_command deny",
+				"agent.tool_result error tool not available",
+				"span.model_request_end is_error=false",
+				"span.model_request_start",
+				"agent.message No more commands.",
+				"span.model_request_end is_error=false",
+				"session.status_idle end_turn",
+			)
+			if got, want := timeless(asked.history), []string{
+				"user: build it",
+				"assistant: calls exec_command " + quoted(command),
+				"user: result of exec_command " + quoted(once),
+				"user: Approval allowed",
+				"assistant: calls exec_command " + quoted(command),
+				"user: result of exec_command " + quoted(twice),
+				"user: Approval allowed",
+				"user: Your tools changed. Built-in tools removed: exec_command; do not call them.",
+				"assistant: calls exec_command " + quoted(command),
+				"user: result of exec_command failed " + quoted("tool not available"),
+			}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("the model was asked last with the history %q; want %q", got, want)
+			}
+			laptop.wasSentNoOtherTool()
+		})
+	}
+}
+
+func TestAnArchiveGivesEachCallThatWaitsOrWasAnsweredAndNotStartedItsResultAndNoMachineAnInstruction(t *testing.T) {
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	v.provider.expect(providerExpectation{ID: "calls", Contains: "run them", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
+		callOf("exec_command", map[string]any{"cmd": "one", "computer_id": computers[0]}),
+		callOf("exec_command", map[string]any{"cmd": "two", "computer_id": computers[0]}),
+		callOf("exec_command", map[string]any{"cmd": "three", "computer_id": computers[0]}),
+	}}})
+	c.sendMessage(v.key, session, "run them")
+	waiting := []string{
+		"session.thread_created",
+		"user.message run them",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use exec_command ask",
+		"agent.tool_use exec_command ask",
+		"agent.tool_use exec_command ask",
+		"span.model_request_end is_error=false",
+		"session.status_idle requires_action",
+	}
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, waiting...)
+	uses := c.toolUses(v.key, session)
+
+	c.signal("runtime-1", syscall.SIGSTOP)
+	resumed := false
+	resume := func() {
+		if !resumed {
+			resumed = true
+			c.signal("runtime-1", syscall.SIGCONT)
+		}
+	}
+	t.Cleanup(resume)
+	words := "Not the second."
+	c.allow(v.key, session, uses[0])
+	if answer := c.answerCall(v.key, session, uses[1], "deny", &words); answer.status != http.StatusOK {
+		t.Fatalf("the denial = %d %s", answer.status, answer.body)
+	}
+	if got, want := c.callRows(session, uses), []string{"resolving allow result=false", "resolving deny result=false", "pending unanswered result=false"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("before the archive the rows of the calls are %v; want %v, no answer having reached the Runtime", got, want)
+	}
+
+	c.archive(v.key, session)
+	archived := "Tool execution was cancelled because the session was archived; the call took no effect."
+	closed := append(slices.Clone(waiting),
+		"user.tool_confirmation allow",
+		"user.tool_confirmation deny "+words,
+		"agent.tool_result error "+archived,
+		"agent.tool_result error "+words,
+		"agent.tool_result error "+archived,
+		"session.status_idle end_turn",
+	)
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, closed...)
+	if got, want := statuses(c.inbox(session)), []string{"messages committed", "tool_confirmation cancelled", "tool_confirmation cancelled"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the archive the stored inputs are %q; want %q", got, want)
+	}
+
+	resume()
+	c.eventually("the archived Session's Runtime released", time.Minute, func() (bool, string) {
+		b, bound := c.binding(session)
+		return !bound, b.runtimeID
+	})
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, closed...)
+	laptop.wasSentNoOtherTool()
+	if arrivals := v.provider.arrivals(); len(arrivals) != 1 {
+		t.Fatalf("the model was asked %d times; want once, the archive having ended the turn", len(arrivals))
+	}
+}

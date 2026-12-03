@@ -340,10 +340,6 @@ func TestCallsThatWaitForTheDevelopersAnswerRunOnceWhenAllowedAndGetTheDeveloper
 		"span.model_request_end is_error=false",
 		"session.status_idle end_turn",
 	)...)
-	quoted := func(value any) string {
-		data, _ := json.Marshal(value)
-		return string(data)
-	}
 	if got, want := timeless(asked.history), []string{
 		"user: install it",
 		"assistant: calls exec_command " + quoted(map[string]any{"cmd": "make install", "computer_id": onTheLaptop, "sandbox_permissions": "require_escalated"}),
