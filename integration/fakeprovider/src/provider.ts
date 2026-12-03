@@ -6,10 +6,11 @@ export type Route = "anthropic-messages" | "openai-responses" | "openai-chat";
 
 export type ReplyEvent =
   | { readonly type: "text"; readonly text: string }
-  | { readonly type: "reasoning"; readonly text: string };
+  | { readonly type: "reasoning"; readonly text: string }
+  | { readonly type: "tool_call"; readonly name: string; readonly arguments: Readonly<Record<string, unknown>> };
 
 export type Answer =
-  | { readonly kind: "reply"; readonly events: readonly ReplyEvent[]; readonly cut?: { readonly kind: "disconnect" | "stall"; readonly after_chunks: number } }
+  | { readonly kind: "reply"; readonly events: readonly ReplyEvent[]; readonly cut?: { readonly kind: "disconnect" | "stall"; readonly after_chunks: number }; readonly pause_after_tool_calls?: number }
   | { readonly kind: "error"; readonly status: number; readonly message: string; readonly headers?: Readonly<Record<string, string>> }
   | { readonly kind: "redirect"; readonly status: number; readonly location: string };
 
@@ -55,6 +56,9 @@ interface Scripted {
   arrival: Arrival | undefined;
   release: (() => void) | undefined;
   released: boolean;
+  cut: (() => void) | undefined;
+  resume: (() => void) | undefined;
+  wasCut: boolean;
 }
 
 export async function startFakeProvider(options: { readonly port: number; readonly replyPort: number }): Promise<FakeProvider> {
@@ -123,6 +127,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
     }
     entry.arrival = arrival;
     const upstream = new AbortController();
+    entry.cut = () => { entry.wasCut = true; upstream.abort(); entry.resume?.(); };
     request.signal.addEventListener("abort", () => {
       if (arrival.finished) return;
       arrival.disconnected = true;
@@ -160,14 +165,50 @@ export async function startFakeProvider(options: { readonly port: number; readon
       return new Response(null, { status: answered.status, headers: answered.headers });
     }
     const reader = answered.body.getReader();
+    const pauseAfter = answer.kind === "reply" ? answer.pause_after_tool_calls : undefined;
+    const sent = toolCallsSent(route);
+    const frames: Uint8Array[] = [];
+    let carry = new Uint8Array(0);
+    let paused = false;
     return new Response(new ReadableStream<Uint8Array>({
       async pull(controller) {
         try {
-          const part = await reader.read();
-          if (part.done) {
-            finish();
-            controller.close();
-          } else controller.enqueue(part.value);
+          for (;;) {
+            if (pauseAfter !== undefined && !paused && sent.count() >= pauseAfter) {
+              paused = true;
+              await new Promise<void>((resolve) => { entry.resume = resolve; });
+            }
+            if (entry.wasCut) throw new Error("the test cut this reply");
+            const frame = frames.shift();
+            if (frame !== undefined) {
+              sent.read(frame);
+              controller.enqueue(frame);
+              return;
+            }
+            const part = await reader.read();
+            if (part.done) {
+              if (carry.length > 0) controller.enqueue(carry);
+              finish();
+              controller.close();
+              return;
+            }
+            if (pauseAfter === undefined) {
+              controller.enqueue(part.value);
+              return;
+            }
+            const joined = new Uint8Array(carry.length + part.value.length);
+            joined.set(carry);
+            joined.set(part.value, carry.length);
+            let start = 0;
+            for (let at = 0; at + 1 < joined.length; at += 1) {
+              if (joined[at] === 10 && joined[at + 1] === 10) {
+                frames.push(joined.slice(start, at + 2));
+                start = at + 2;
+                at += 1;
+              }
+            }
+            carry = joined.slice(start);
+          }
         } catch (error) {
           if (!arrival.disconnected) finish();
           controller.error(error);
@@ -185,10 +226,13 @@ export async function startFakeProvider(options: { readonly port: number; readon
     if (request.method === "GET" && path.length === 1 && path[0] === "state") return Response.json(state());
     if (request.method === "POST" && path.length === 1 && path[0] === "expectations") {
       const expectation = await request.json() as Expectation;
+      if (expectation.answer.kind === "reply" && expectation.answer.pause_after_tool_calls !== undefined && expectation.route !== "anthropic-messages" && expectation.route !== "openai-responses") {
+        return Response.json({ error: "a reply pauses after a tool call only on a route whose stream marks the call's end: anthropic-messages or openai-responses" }, { status: 400 });
+      }
       if (typeof expectation.id !== "string" || expectation.id === "" || scripted.some((entry) => entry.expectation.id === expectation.id)) {
         return Response.json({ error: "an expectation needs an ID no other expectation has" }, { status: 400 });
       }
-      scripted.push({ expectation, arrival: undefined, release: undefined, released: false });
+      scripted.push({ expectation, arrival: undefined, release: undefined, released: false, cut: undefined, resume: undefined, wasCut: false });
       return Response.json({});
     }
     const entry = scripted.find((candidate) => candidate.expectation.id === path[1]);
@@ -196,6 +240,12 @@ export async function startFakeProvider(options: { readonly port: number; readon
     if (request.method === "POST" && path[2] === "release") {
       entry.released = true;
       entry.release?.();
+      entry.resume?.();
+      return Response.json({});
+    }
+    if (request.method === "POST" && path[2] === "cut") {
+      if (entry.cut === undefined) return Response.json({ error: "no request of this expectation has arrived" }, { status: 409 });
+      entry.cut();
       return Response.json({});
     }
     if (request.method === "GET" && path[2] === "arrival") {
@@ -260,4 +310,32 @@ function matches(expectation: Expectation, route: Route | "", credential: string
   return (expectation.route === undefined || expectation.route === route) &&
     (expectation.credential === undefined || expectation.credential === credential) &&
     (expectation.contains === undefined || body.includes(expectation.contains));
+}
+
+function toolCallsSent(route: Route | ""): { readonly read: (part: Uint8Array) => void; readonly count: () => number } {
+  const decoder = new TextDecoder();
+  const open = new Set<number>();
+  let rest = "";
+  let ended = 0;
+  return {
+    read: (part) => {
+      const lines = (rest + decoder.decode(part, { stream: true })).split("\n");
+      rest = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        let frame: { type?: string; index?: number; content_block?: { type?: string }; item?: { type?: string } };
+        try {
+          frame = JSON.parse(line.slice(5)) as typeof frame;
+        } catch {
+          continue;
+        }
+        if (route === "anthropic-messages") {
+          if (frame.type === "content_block_start" && frame.content_block?.type === "tool_use" && frame.index !== undefined) open.add(frame.index);
+          if (frame.type === "content_block_stop" && frame.index !== undefined && open.delete(frame.index)) ended += 1;
+        }
+        if (route === "openai-responses" && frame.type === "response.output_item.done" && frame.item?.type === "function_call") ended += 1;
+      }
+    },
+    count: () => ended,
+  };
 }

@@ -6,6 +6,7 @@ import type { Arrival, Expectation, FakeProvider, Reached, State } from "../src/
 export interface Scripted extends FakeProvider {
   readonly expect: (expectation: Expectation) => Promise<void>;
   readonly release: (id: string) => Promise<void>;
+  readonly cut: (id: string) => Promise<void>;
   readonly reached: (id: string, reached: Reached, withinMs: number) => Promise<{ readonly status: number; readonly arrival: Arrival | undefined }>;
   readonly state: () => Promise<State>;
 }
@@ -22,6 +23,10 @@ export async function scriptedProvider(): Promise<Scripted> {
     release: async (id) => {
       const answer = await control(`/expectations/${encodeURIComponent(id)}/release`, { method: "POST" });
       if (answer.status !== 200) throw new Error(`the release of ${id} was refused: ${await answer.text()}`);
+    },
+    cut: async (id) => {
+      const answer = await control(`/expectations/${encodeURIComponent(id)}/cut`, { method: "POST" });
+      if (answer.status !== 200) throw new Error(`the cut of ${id} was refused: ${await answer.text()}`);
     },
     reached: async (id, reached, withinMs) => {
       const answer = await control(`/expectations/${encodeURIComponent(id)}/arrival?reached=${reached}&within_ms=${withinMs}`);

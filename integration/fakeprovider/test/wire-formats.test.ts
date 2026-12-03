@@ -76,3 +76,70 @@ test("the production client reads each wire format's reply through the productio
     await fake.close();
   }
 }, 20_000);
+
+test("the production client reads a scripted tool call from each wire format, with the tool's name and the arguments as they were scripted", async () => {
+  const fake = await scriptedProvider();
+  const transport = throughLoopback(createProviderTransport(), fake.url);
+  try {
+    const registry = createProviderClientRegistry({ fetch: transport.fetch });
+    const read: unknown[] = [];
+    for (const [index, { route, model, credential }] of routes.entries()) {
+      await fake.expect({ id: `request-${index}`, route, answer: { kind: "reply", events: [{ type: "text", text: "Reading." }, { type: "tool_call", name: "Read", arguments: { path: "/tmp/a b", lines: 3 } }] } });
+      const calls: unknown[] = [];
+      let text = "";
+      for await (const event of registry.stream({ request: validProviderRequest({ model }), credential })) {
+        if (event.type === NormalizedProviderEventType.TextDelta) text += event.text.text;
+        if (event.type === NormalizedProviderEventType.ToolCall) calls.push([event.toolCall.name, JSON.parse(event.toolCall.inputJson), event.toolCall.id !== ""]);
+      }
+      read.push([text, calls]);
+    }
+    expect(read).toEqual(routes.map(() => ["Reading.", [["Read", { path: "/tmp/a b", lines: 3 }, true]]]));
+    expect(await fake.state()).toMatchObject({ unmet: [], violations: [] });
+  } finally {
+    await transport.close(new Date(Date.now() + 2_000));
+    await fake.close();
+  }
+}, 20_000);
+
+test("a reply that pauses after its tool call has sent the whole call and nothing after it, goes on when released, and ends the client's read as a failure when cut", async () => {
+  const fake = await scriptedProvider();
+  const transport = throughLoopback(createProviderTransport(), fake.url);
+  try {
+    const registry = createProviderClientRegistry({ fetch: transport.fetch });
+    const paused = routes.filter(({ route }) => route !== "openai-chat");
+    const read: unknown[] = [];
+    for (const [index, { route, model, credential }] of paused.entries()) {
+      for (const end of ["release", "cut"] as const) {
+        const id = `paused-${index}-${end}`;
+        await fake.expect({ id, route, answer: { kind: "reply", events: [{ type: "tool_call", name: "Read", arguments: { path: "/tmp/a" } }, { type: "text", text: "after the call" }], pause_after_tool_calls: 1 } });
+        const stream = registry.stream({ request: validProviderRequest({ model }), credential })[Symbol.asyncIterator]();
+        let text = "";
+        for (;;) {
+          const next = await stream.next();
+          if (next.done === true) throw new Error("the paused stream ended before its tool call");
+          if (next.value.type === NormalizedProviderEventType.TextDelta) text += next.value.text.text;
+          if (next.value.type === NormalizedProviderEventType.ToolCall) break;
+        }
+        const whilePaused = [text, (await fake.reached(id, "finished", 300)).status];
+        await (end === "release" ? fake.release(id) : fake.cut(id));
+        let ended = "ended";
+        try {
+          for (;;) {
+            const next = await stream.next();
+            if (next.done === true) break;
+            if (next.value.type === NormalizedProviderEventType.TextDelta) text += next.value.text.text;
+          }
+        } catch {
+          ended = "failed";
+        }
+        read.push([whilePaused, ended, text, (await fake.reached(id, "finished", 5_000)).status]);
+      }
+    }
+    expect(read).toEqual(paused.flatMap(() => [[["", 408], "ended", "after the call", 200], [["", 408], "failed", "", 200]]));
+    await fake.expect({ id: "chat", route: "openai-chat", answer: { kind: "reply", events: [], pause_after_tool_calls: 1 } }).then(() => { throw new Error("the Chat route took a pause"); }, (refused) => expect(String(refused)).toContain("marks the call's end"));
+    expect(await fake.state()).toMatchObject({ unmet: [], violations: [] });
+  } finally {
+    await transport.close(new Date(Date.now() + 2_000));
+    await fake.close();
+  }
+}, 30_000);

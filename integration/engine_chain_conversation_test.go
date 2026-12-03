@@ -116,6 +116,24 @@ func transcript(events []map[string]any) []string {
 		case "session.error":
 			failure, _ := event["error"].(map[string]any)
 			lines = append(lines, fmt.Sprintf("%s %v: %v", kind, failure["type"], failure["message"]))
+		case "agent.tool_use":
+			lines = append(lines, fmt.Sprintf("%s %v %v", kind, event["name"], event["evaluated_permission"]))
+		case "agent.tool_result":
+			outcome := "ok"
+			if event["is_error"] == true {
+				outcome = "error"
+			}
+			var text []string
+			content, _ := event["content"].([]any)
+			for _, item := range content {
+				block, _ := item.(map[string]any)
+				if block["type"] == "text" {
+					text = append(text, fmt.Sprint(block["text"]))
+				} else {
+					text = append(text, fmt.Sprintf("<%v>", block["type"]))
+				}
+			}
+			lines = append(lines, fmt.Sprintf("%s %s %s", kind, outcome, strings.Join(text, "|")))
 		case "span.model_request_end":
 			lines = append(lines, fmt.Sprintf("%s is_error=%v", kind, event["is_error"]))
 		default:

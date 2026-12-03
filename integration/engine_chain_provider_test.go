@@ -27,8 +27,10 @@ const (
 )
 
 type providerReplyEvent struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type      string         `json:"type"`
+	Text      string         `json:"text,omitempty"`
+	Name      string         `json:"name,omitempty"`
+	Arguments map[string]any `json:"arguments,omitempty"`
 }
 
 type providerCut struct {
@@ -37,13 +39,14 @@ type providerCut struct {
 }
 
 type providerAnswer struct {
-	Kind     string               `json:"kind"`
-	Events   []providerReplyEvent `json:"events,omitempty"`
-	Cut      *providerCut         `json:"cut,omitempty"`
-	Status   int                  `json:"status,omitempty"`
-	Message  string               `json:"message,omitempty"`
-	Headers  map[string]string    `json:"headers,omitempty"`
-	Location string               `json:"location,omitempty"`
+	Kind                string               `json:"kind"`
+	Events              []providerReplyEvent `json:"events,omitempty"`
+	Cut                 *providerCut         `json:"cut,omitempty"`
+	PauseAfterToolCalls int                  `json:"pause_after_tool_calls,omitempty"`
+	Status              int                  `json:"status,omitempty"`
+	Message             string               `json:"message,omitempty"`
+	Headers             map[string]string    `json:"headers,omitempty"`
+	Location            string               `json:"location,omitempty"`
 }
 
 type providerExpectation struct {
@@ -71,6 +74,7 @@ type providerArrival struct {
 type askedModel struct {
 	system  []string
 	history []string
+	tools   []string
 }
 
 func (a providerArrival) asked(t *testing.T) askedModel {
@@ -82,15 +86,24 @@ func (a providerArrival) asked(t *testing.T) askedModel {
 		Messages []struct {
 			Role    string `json:"role"`
 			Content []struct {
-				Type     string `json:"type"`
-				Text     string `json:"text"`
-				Thinking string `json:"thinking"`
-				Source   struct {
+				Type      string          `json:"type"`
+				Text      string          `json:"text"`
+				Thinking  string          `json:"thinking"`
+				ID        string          `json:"id"`
+				Name      string          `json:"name"`
+				Input     json.RawMessage `json:"input"`
+				ToolUseID string          `json:"tool_use_id"`
+				IsError   bool            `json:"is_error"`
+				Content   json.RawMessage `json:"content"`
+				Source    struct {
 					MediaType string `json:"media_type"`
 					Data      string `json:"data"`
 				} `json:"source"`
 			} `json:"content"`
 		} `json:"messages"`
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
 	}
 	if err := json.Unmarshal([]byte(a.Body), &body); err != nil {
 		t.Fatalf("the request of expectation %s is no JSON the Messages route takes: %v", a.Expectation, err)
@@ -99,8 +112,25 @@ func (a providerArrival) asked(t *testing.T) askedModel {
 	for _, segment := range body.System {
 		asked.system = append(asked.system, segment.Text)
 	}
+	for _, tool := range body.Tools {
+		asked.tools = append(asked.tools, tool.Name)
+	}
+	called := map[string]string{}
 	for _, message := range body.Messages {
 		for _, block := range message.Content {
+			if block.Type == "tool_use" {
+				called[block.ID] = block.Name
+				asked.history = append(asked.history, fmt.Sprintf("%s: calls %s %s", message.Role, block.Name, block.Input))
+				continue
+			}
+			if block.Type == "tool_result" {
+				failed := ""
+				if block.IsError {
+					failed = " failed"
+				}
+				asked.history = append(asked.history, fmt.Sprintf("%s: result of %s%s %s", message.Role, called[block.ToolUseID], failed, block.Content))
+				continue
+			}
 			if block.Type == "text" {
 				asked.history = append(asked.history, message.Role+": "+block.Text)
 				continue
@@ -281,6 +311,13 @@ func (p *fakeProvider) expect(expectation providerExpectation) {
 	p.c.t.Helper()
 	if status, body := p.control(http.MethodPost, "/expectations", expectation, nil); status != http.StatusOK {
 		p.c.t.Fatalf("the fake provider refused expectation %s: %d %s", expectation.ID, status, body)
+	}
+}
+
+func (p *fakeProvider) cut(id string) {
+	p.c.t.Helper()
+	if status, body := p.control(http.MethodPost, "/expectations/"+url.PathEscape(id)+"/cut", nil, nil); status != http.StatusOK {
+		p.c.t.Fatalf("cut the reply of expectation %s: %d %s", id, status, body)
 	}
 }
 

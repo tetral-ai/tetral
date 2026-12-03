@@ -51,16 +51,21 @@ A test scripts it through `/_control`:
 | Call | What it does |
 | --- | --- |
 | `POST /_control/expectations` | adds an expectation: an `id`, what the request must match (`route`, `credential`, `contains`: a text in its body), whether it is `held`, and its `answer` |
-| `POST /_control/expectations/<id>/release` | lets a held request be answered |
+| `POST /_control/expectations/<id>/release` | lets a held request be answered, and a paused reply go on |
+| `POST /_control/expectations/<id>/cut` | ends the reply of the expectation's request where it stands, as a connection that broke |
 | `GET /_control/expectations/<id>/arrival?reached=<state>&within_ms=<n>` | waits until the expectation's request has `arrived`, has `finished`, or its caller has `disconnected`; answers 408 at the limit and 409 at once when a violation is recorded |
 | `GET /_control/state` | every request that arrived, the expectations no request met, and the violations |
 
 A request takes the first expectation it matches that no request took before.
 An answer is one of:
 
-- `reply`: reasoning and text, sent in the route's own stream; with `cut` the
+- `reply`: reasoning, text and tool calls (`{"type": "tool_call", "name": …,
+  "arguments": {…}}`), sent in the route's own stream; with `cut` the
   stream is cut after a number of parts, by a `disconnect` or by a `stall`
-  that never goes on;
+  that never goes on; with `pause_after_tool_calls: n` the stream stays open
+  once `n` whole tool calls were sent, with nothing after them, until the
+  test releases or cuts it. The pause needs a route whose stream marks a
+  call's end, the Messages or the Responses route;
 - `error`: a status, a message and headers, in the route's own error envelope;
 - `redirect`: a status and a `Location`.
 

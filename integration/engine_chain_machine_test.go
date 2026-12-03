@@ -18,6 +18,7 @@ type connectedMachine struct {
 
 	mu       sync.Mutex
 	prepared map[string]string
+	tools    chan enginetest.Event
 }
 
 func (c *engineChain) connectMachine(key, name string) *connectedMachine {
@@ -35,8 +36,12 @@ func (c *engineChain) connectMachine(key, name string) *connectedMachine {
 	cli.CredentialID, _ = credential["id"].(string)
 	cli.Key, _ = credential["connection_key"].(string)
 	ctx, cancel := context.WithCancel(context.Background())
-	m := &connectedMachine{c: c, instance: cli.InstanceID, ctx: ctx, prepared: map[string]string{},
-		machine: enginetest.NewMachine(cli, protocol.Capabilities{Drives: protocol.DriveCapability{Mount: true}})}
+	m := &connectedMachine{c: c, instance: cli.InstanceID, ctx: ctx, prepared: map[string]string{}, tools: make(chan enginetest.Event, 256),
+		machine: enginetest.NewMachine(cli, protocol.Capabilities{Drives: protocol.DriveCapability{Mount: true},
+			ToolExecution: protocol.Some(protocol.ToolExecutionCapability{
+				Tools: []string{"exec_command", "edit", "view_image"}, Controls: []string{"stdin", "cancel"},
+				SandboxPolicyVersions: []int64{1}, NetworkModes: []string{"disabled", "direct"},
+			})})}
 	if err := m.machine.Connect(ctx); err != nil {
 		cancel()
 		c.t.Fatalf("connect the machine %s: %v", name, err)
@@ -57,6 +62,8 @@ func (c *engineChain) connectMachine(key, name string) *connectedMachine {
 				if _, err := m.machine.Report(instruction); err != nil && ctx.Err() == nil {
 					c.t.Errorf("the machine's report of a Session instruction: %v", err)
 				}
+			case protocol.ExecutePayload, protocol.StdinPayload, protocol.CancelPayload:
+				m.tools <- instruction
 			}
 		}
 	}()

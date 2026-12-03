@@ -139,10 +139,14 @@ made. `c.createAgent` makes an agent of the model the key is for.
 
 The test says what each request is answered (`provider.answers(id, text, reply)`
 for a request that holds `text`, `provider.holds(…)` for one kept until
-`provider.release(id)`, `provider.expect(…)` for every other script), waits for
+`provider.release(id)`, `provider.expect(…)` for every other script: a reply
+that calls a tool holds `callOf(tool, arguments)`, and
+`PauseAfterToolCalls` keeps it open after the call until `provider.release(id)`
+or `provider.cut(id)`), waits for
 a request (`provider.reached(id, "arrived" | "finished" | "disconnected", limit)`)
-and reads what the model was asked (`arrival.asked(t)`: the system segments
-and the history, one line for each block). A request no expectation matches,
+and reads what the model was asked (`arrival.asked(t)`: the system segments,
+the offered tools and the history, one line for each block, a tool call and
+its result among them). A request no expectation matches,
 or an expectation no request met, fails the test. `c.awaitTranscript(key,
 session, limit, lines…)` waits for the Session's events and compares them all;
 `c.awaitAnswered(key, session, message, reply, …)` does so for turns that were
@@ -177,7 +181,14 @@ A test that needs a user's machine calls `c.connectMachine(key, name)`: it
 registers an instance and connects it with the protocol client of
 `enginetest`, which reports each Session it is asked to prepare, close or
 apply drives for. `machine.reportDriveSync(session, messageID, outcome)` sends
-a drive sync report under the binding the machine was prepared with.
+a drive sync report under the binding the machine was prepared with. The
+machine declares the three tools it runs and both controls;
+`machine.nextTool(limit)` gives the next tool instruction it was sent, with
+its payload, `machine.ends(instruction, exitCode, stdout, stderr)` reports a
+command that ended as the real CLI does, and `machine.wasSentNoOtherTool()`
+fails when a further instruction arrived. `c.createAgentWithTools(key, name,
+policy)` makes an agent with the built-in tools under one permission policy,
+and `c.createSessionOn(key, agent, computers…)` a Session on those computers.
 
 The paths no test drives yet, and the check that would prove each, are listed
 in [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).
