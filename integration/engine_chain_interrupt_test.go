@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"reflect"
 	"slices"
@@ -319,25 +320,62 @@ func TestAnInterruptInTheMiddleOfAReplyKeepsItsFinishedPartEndsTheRequestOnceAnd
 	}
 }
 
-func TestAnInterruptAfterAFinishedThoughtAndBeforeItsWordsLeavesNoThoughtInTheHistory(t *testing.T) {
+func (v *conversation) thoughtFrames() []string {
+	v.c.t.Helper()
+	var frames []string
+	for _, call := range v.gateway.callsOf("StreamProviderRequest") {
+		for _, answer := range call.answers {
+			frame := decoded(v.c.t, answer, &providergatewayv1.ProviderStreamEvent{})
+			line := fmt.Sprintf("%d %s", frame.GetFrameSequence(), strings.TrimPrefix(frame.GetType().String(), "PROVIDER_STREAM_EVENT_TYPE_"))
+			if started := frame.GetThinkingStarted(); started != nil {
+				line += " " + started.GetEventId()
+			}
+			if finished := frame.GetReasoningComplete(); finished != nil {
+				line += " " + finished.GetThinkingEventId() + " " + finished.GetText()
+			}
+			frames = append(frames, line)
+		}
+	}
+	return frames
+}
+
+func (v *conversation) thoughtsStartedByTheRuntime(session string) []string {
+	v.c.t.Helper()
+	var started []string
+	for _, call := range v.controller.callsOf("WriteEvent") {
+		write := decoded(v.c.t, call.request, &agentcontrollerv1.WriteEventRequest{})
+		if write.GetScope().GetSessionId() == session && write.GetEventType() == "agent.thinking" && len(call.answers) == 1 {
+			started = append(started, write.GetPreallocatedEventId())
+		}
+	}
+	return started
+}
+
+func TestAnInterruptAfterTheRuntimeTookAFinishedThoughtAndBeforeItsWordsLeavesNoThoughtInTheHistory(t *testing.T) {
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
 	v.provider.expect(providerExpectation{ID: "thought", Contains: "the first message", Answer: providerAnswer{Kind: "reply",
-		Events: []providerReplyEvent{{Type: "reasoning", Text: "a thought"}, {Type: "text", Text: "words that never come"}},
+		Events: []providerReplyEvent{{Type: "reasoning", Text: "a thought"}, {Type: "reasoning", Text: "a later thought"}, {Type: "text", Text: "words that never come"}},
 		Cut:    &providerCut{Kind: "stall", AfterChunks: 2}}})
 	c.sendMessage(v.key, session, "the first message")
-	shown := []string{"session.thread_created", "user.message the first message", "session.status_running", "span.model_request_start", "agent.thinking"}
+	shown := []string{"session.thread_created", "user.message the first message", "session.status_running", "span.model_request_start", "agent.thinking", "agent.thinking"}
 	c.awaitTranscript(v.key, session, 30*time.Second, shown...)
-	c.eventually("the finished thought handed to the Runtime", 30*time.Second, func() (bool, string) {
-		var frames []string
-		for _, call := range v.gateway.callsOf("StreamProviderRequest") {
-			for _, answer := range call.answers {
-				frames = append(frames, decoded(t, answer, &providergatewayv1.ProviderStreamEvent{}).GetType().String())
-			}
-		}
-		return slices.Contains(frames, providergatewayv1.ProviderStreamEventType_PROVIDER_STREAM_EVENT_TYPE_REASONING_COMPLETE.String()), strings.Join(frames, ",")
+	var later []string
+	c.eventually("the later thought stored as started by the Runtime", 30*time.Second, func() (bool, string) {
+		later = v.thoughtsStartedByTheRuntime(session)
+		return len(later) == 2, strings.Join(later, ",")
 	})
+	frames := v.thoughtFrames()
+	if len(frames) < 3 || len(frames) > 4 {
+		t.Fatalf("Gateway handed the frames %q; want the two thoughts and no word", frames)
+	}
+	if want := []string{"1 THINKING_STARTED " + later[0], "2 REASONING_COMPLETE " + later[0] + " a thought", "3 THINKING_STARTED " + later[1], "4 REASONING_COMPLETE " + later[1] + " a later thought"}; !reflect.DeepEqual(frames, want[:len(frames)]) {
+		t.Fatalf("Gateway handed the frames %q; want %q: the Runtime stores the start of the later thought only as the frame after the finished thought it took, and the words are still held", frames, want)
+	}
+	if arrival := v.provider.reached("thought", "arrived", 30*time.Second); arrival.Finished || arrival.Disconnected {
+		t.Fatalf("before the interrupt the provider's reply is finished=%t disconnected=%t; want it open, its words still held", arrival.Finished, arrival.Disconnected)
+	}
 
 	c.interrupt(v.key, session)
 	v.provider.reached("thought", "disconnected", 30*time.Second)
