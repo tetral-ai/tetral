@@ -306,10 +306,15 @@ the isolated harness tests without starting the CLI.
   what a command gets when another writer deletes or writes the same file,
   or an upload is refused, while it syncs.
 - `tests/behaviour_cases.rs`: every CLI-direction case of
-  `protocol/behaviour-v1.cases.json` against `tetral server run`: the
-  instruction the reference control server sent and the requests `tetral`
-  sent for it, in order, held to the case. A case, state, trigger or matcher
-  it does not implement fails it. A connection given with `mount: false` or
+  `protocol/behaviour-v1.cases.json` against `tetral server run`, played in
+  the order of its steps: for an event the test makes the reference control
+  server send that instruction, which must be the server's next event, and
+  for a request it reads the next message `tetral` sent, which must be the
+  step's. The place in the server's events and in `tetral`'s messages is kept
+  from the given states to the case's end, so no message is passed over. A
+  case ends with no further message from `tetral`, with its call ended and
+  with its command started once, also when the instruction was delivered
+  again. A case, state, event or matcher it does not implement fails it. A connection given with `mount: false` or
   without `tools` runs on a machine that may advertise either; the file's
   orientation says why that proves the same.
 - `tests/drive_downloads.rs`: what a command's read gets when its file's

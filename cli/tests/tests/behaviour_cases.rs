@@ -1,19 +1,28 @@
-use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use base64::Engine;
 use serde_json::{Value, json};
+use tetral_tests::app_server::{PAUSE, wait_until};
 use tetral_tests::cases::{self, Bound};
-use tetral_tests::drives::DriveMachine;
+use tetral_tests::drives::{self, DriveMachine, commit, in_drive, write};
 use tetral_tests::machine::{
-    CREDENTIAL, INSTANCE, KEY, Machine, bootstrap, one_credential_engine, wait_for_received,
+    CREDENTIAL, INSTANCE, KEY, Machine, answer_fault, bootstrap, one_credential_engine,
+    wait_for_received,
 };
 use tetral_tests::record::Case;
 use tetral_tests::reference::ReferenceServer;
+use tetral_tests::seams::WAIT_LIMIT;
 use tetral_tests::socket_directory;
 use tetral_tests::tasks::{
-    BINDING, HEARTBEAT_INTERVAL, SESSION, TaskMachine, WAIT_CHECKED, policy,
+    BINDING, HEARTBEAT_INTERVAL, REPLY_WAITING, SESSION, TaskMachine, WAIT_CHECKED, policy,
 };
+
+const TASK: &str = "task_case";
+const COMMAND_STARTED: &str = "process.spawn";
+const WAIT: Duration = Duration::from_millis(250);
+const KILL_AFTER_CANCEL: Duration = Duration::from_secs(2);
+const ONE_PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 enum Subject {
     Offline {
@@ -42,6 +51,15 @@ impl Subject {
             Subject::Prepared(tasks) => Some(tasks),
             Subject::Mounting(machine) => Some(machine),
             _ => None,
+        }
+    }
+
+    fn machine(&self) -> Option<&Machine> {
+        match self {
+            Subject::Offline { machine, .. } => machine.as_ref(),
+            Subject::Online { _machine, .. } => Some(_machine),
+            Subject::Prepared(tasks) => Some(tasks.machine()),
+            Subject::Mounting(machine) => Some(machine.machine()),
         }
     }
 }
@@ -123,14 +141,45 @@ fn drive_of(symbol: &str) -> String {
     format!("drive_{}", symbol.to_lowercase())
 }
 
+#[derive(Default)]
+struct Plan {
+    tool: String,
+    reports_running: bool,
+    is_cancelled: bool,
+    writes_a_drive_file: bool,
+    upload_is_refused: bool,
+    preparation_fails: bool,
+}
+
+fn plan(case: &Value) -> Plan {
+    let mut plan = Plan::default();
+    for step in case["steps"].as_array().unwrap() {
+        let event = &step["expect"]["event"];
+        let body = &step["expect"]["request"]["body"];
+        if event["type"] == "tool.execute" && plan.tool.is_empty() {
+            plan.tool = text(&event["payload"], "tool").to_owned();
+        }
+        plan.is_cancelled |= event["type"] == "tool.cancel";
+        plan.reports_running |= body["phase"] == "running";
+        plan.writes_a_drive_file |= !body["result"]["drive_sync"].is_null();
+        plan.upload_is_refused |= !body["result"]["drive_sync"]["not_synced"].is_null();
+        plan.preparation_fails |= body["status"] == "failed";
+    }
+    plan
+}
+
 struct Run {
     subject: Subject,
     bound: Bound,
     directory: PathBuf,
     drives: Vec<(String, String)>,
+    plan: Plan,
     events: usize,
-    received: BTreeMap<String, usize>,
-    reports_running: bool,
+    received: usize,
+    launches: u64,
+    wait_checks: u64,
+    routed: u64,
+    instruction: String,
 }
 
 fn start(record: &mut Case, case: &Value, directory: PathBuf) -> Run {
@@ -184,12 +233,13 @@ fn start(record: &mut Case, case: &Value, directory: PathBuf) -> Run {
         bound,
         directory,
         drives,
+        plan: plan(case),
         events: 0,
-        received: BTreeMap::new(),
-        reports_running: case["steps"].as_array().unwrap().iter().any(|step| {
-            step["expect"]["request"]["path"] == "/v1/client/tool-status"
-                && step["expect"]["request"]["body"]["phase"] == "running"
-        }),
+        received: 0,
+        launches: 0,
+        wait_checks: 0,
+        routed: 0,
+        instruction: String::new(),
     };
     if given.live {
         let state = run.subject.engine().state();
@@ -198,28 +248,196 @@ fn start(record: &mut Case, case: &Value, directory: PathBuf) -> Run {
             .and_then(|connections| connections.iter().find(|conn| conn["live"] == true))
             .expect("the given connection is live");
         run.bound.connection = Some(text(live, "connection_id").to_owned());
+        run.events = state["events"].as_array().map_or(0, Vec::len);
+        run.received = state["received"].as_array().map_or(0, Vec::len);
+    }
+    if let Some(machine) = run.subject.machine() {
+        run.launches = machine.seams.count(COMMAND_STARTED);
     }
     run
 }
 
+fn is_heartbeat(message: &Value) -> bool {
+    message["endpoint"] == "heartbeat"
+}
+
+fn is_a_message(received: &Value) -> bool {
+    !is_heartbeat(received)
+        && received["message_id"]
+            .as_str()
+            .is_some_and(|id| !id.is_empty())
+}
+
 impl Run {
-    fn pass_what_was_sent(&mut self) {
-        let state = self.subject.engine().state();
-        self.events = state["events"].as_array().map_or(0, Vec::len);
-        self.received.clear();
-        for message in state["received"].as_array().into_iter().flatten() {
-            *self
-                .received
-                .entry(text(message, "endpoint").to_owned())
-                .or_default() += 1;
+    fn project(&self) -> PathBuf {
+        match self.subject.tasks() {
+            Some(tasks) => tasks.project.clone(),
+            None => {
+                let project = self.directory.join("project");
+                std::fs::create_dir_all(&project).unwrap();
+                project.canonicalize().unwrap()
+            }
         }
     }
 
-    fn trigger(&mut self, record: &mut Case, kind: &str) {
+    fn drive(&self) -> &str {
+        let (drive, _) = self
+            .drives
+            .first()
+            .expect("a case about a drive file has a drive");
+        drive
+    }
+
+    fn uploads_refused(&self) -> usize {
+        drives::requests(self.subject.engine(), "upload_content", self.drive()).len()
+    }
+
+    fn command(&self) -> Value {
+        let project = self.project();
+        if self.plan.is_cancelled {
+            return json!({"cmd": "echo run >> runs; trap '' TERM; cat > sink", "wait_ms": 250, "on_wait_expiry": "detach"});
+        }
+        if self.plan.reports_running {
+            return json!({
+                "cmd": format!("echo run >> runs; while [ ! -e '{}' ]; do sleep 0.01; done", project.join("ended").display()),
+                "wait_ms": 250, "on_wait_expiry": "detach",
+            });
+        }
+        if self.plan.writes_a_drive_file {
+            let wait_ms = if self.plan.upload_is_refused {
+                50_000
+            } else {
+                0
+            };
+            return json!({
+                "cmd": format!("echo run >> runs; printf machine > {}", in_drive(self.drive(), "written.txt")),
+                "wait_ms": wait_ms,
+            });
+        }
+        json!({"cmd": "echo run >> runs"})
+    }
+
+    fn input(&self) -> Value {
+        let project = self.project();
+        match self.plan.tool.as_str() {
+            "exec_command" => self.command(),
+            "edit" => {
+                std::fs::write(project.join("file"), "before").unwrap();
+                json!({"path": "file", "old_string": "before", "new_string": "after"})
+            }
+            "view_image" => {
+                let image = base64::engine::general_purpose::STANDARD
+                    .decode(ONE_PIXEL)
+                    .unwrap();
+                std::fs::write(project.join("image.png"), image).unwrap();
+                json!({"path": "image.png"})
+            }
+            other => panic!("the tool {other} is not implemented"),
+        }
+    }
+
+    fn execute(&mut self) {
+        let payload = |session: &str, binding: &str, input: Value, project: &PathBuf| {
+            json!({
+                "instance_id": INSTANCE,
+                "payload": {
+                    "session_id": session, "binding_id": binding,
+                    "tool_use_event_id": format!("call_{TASK}"), "task_id": TASK,
+                    "tool": self.plan.tool, "input": input,
+                    "sandbox_policy": policy(project, "disabled"),
+                },
+            })
+        };
+        let project = self.project();
+        let (engine, control) = match &self.subject {
+            Subject::Online { engine, .. } => (
+                engine,
+                payload("sess_unprepared", "bind_unprepared", self.input(), &project),
+            ),
+            subject => {
+                let tasks = subject
+                    .tasks()
+                    .expect("a tool.execute needs a live connection");
+                let seams = &tasks.machine().seams;
+                self.wait_checks = seams.count(WAIT_CHECKED);
+                self.routed = tasks.machine().routed();
+                (
+                    &tasks.engine,
+                    payload(SESSION, BINDING, self.input(), &project),
+                )
+            }
+        };
+        if self.plan.upload_is_refused {
+            answer_fault(
+                engine,
+                json!({
+                    "endpoint": "upload_content", "action": "error",
+                    "code": "unavailable", "status": 503, "count": 10_000,
+                }),
+            );
+        }
+        let issued = engine.control("execute", control);
+        self.instruction = text(&issued, "message_id").to_owned();
+    }
+
+    fn deliver_again(&mut self) {
+        let tasks = self
+            .subject
+            .tasks()
+            .expect("an instruction is delivered again to a prepared binding");
+        let machine = tasks.machine();
+        let events = || tasks.engine.state()["events"].clone();
+        let connection = || tasks.engine.state()["connections"][0].clone();
+        let streams = connection()["streams"].clone();
+        tasks
+            .engine
+            .control("break_stream", json!({"instance_id": INSTANCE}));
+        machine.wait_for("resuming");
+        machine.seams.advance(Duration::from_millis(1_200));
+        wait_until("the stream resumed", || {
+            connection()["streams"] != streams && connection()["stream_open"] == true
+        });
+        machine.wait_for("online");
+        let resumed = events();
+        assert!(
+            resumed[self.events]["type"] == "connected",
+            "the resumed stream began with {}",
+            resumed[self.events]
+        );
+        self.events += 1;
+        wait_until("the instruction delivered again", || {
+            events().as_array().is_some_and(|events| {
+                events[self.events..]
+                    .iter()
+                    .any(|event| event["message_id"] == self.instruction.as_str())
+            })
+        });
+        let written = events().as_array().map_or(0, Vec::len);
+        tasks.engine.advance(HEARTBEAT_INTERVAL);
+        let beat = events()[written].clone();
+        assert!(
+            beat["type"] == "heartbeat",
+            "after the delivery the server wrote {beat}"
+        );
+        wait_until("the answer to the heartbeat after the delivery", || {
+            tasks
+                .engine
+                .received("heartbeat")
+                .iter()
+                .any(|answer| answer["body"]["request_message_id"] == beat["message_id"])
+        });
+        assert_eq!(
+            machine.routed(),
+            self.routed + 1,
+            "the instruction delivered again was routed again"
+        );
+    }
+
+    fn cause(&mut self, record: &mut Case, kind: &str, again: bool) {
         if let Subject::Offline { engine, machine } = &mut self.subject {
             assert!(
                 kind == "connected" && machine.is_none(),
-                "the trigger {kind} of an instance without a connection is not implemented"
+                "the event {kind} of an instance without a connection is not implemented"
             );
             let started = Machine::start_with_tools(
                 record,
@@ -230,27 +448,28 @@ impl Run {
             *machine = Some(started);
             return;
         }
-        self.pass_what_was_sent();
-        let engine = self.subject.engine();
         match (kind, self.subject.tasks()) {
-            ("heartbeat", _) => engine.advance(HEARTBEAT_INTERVAL),
+            ("heartbeat", _) => self.subject.engine().advance(HEARTBEAT_INTERVAL),
             ("session.prepare", None) => {
-                let project = self.directory.join("project");
-                std::fs::create_dir_all(&project).unwrap();
-                engine.control(
+                let project = self.project();
+                let cwd = if self.plan.preparation_fails {
+                    project.join("missing")
+                } else {
+                    project
+                };
+                self.subject.engine().control(
                     "prepare",
                     json!({
                         "instance_id": INSTANCE,
                         "payload": {
                             "session_id": "sess_case", "binding_id": "bind_case",
-                            "cwd": project.canonicalize().unwrap(),
-                            "drives": [], "drive_exclude": [],
+                            "cwd": cwd, "drives": [], "drive_exclude": [],
                         },
                     }),
                 );
             }
-            ("session.close", Some(_)) => {
-                engine.control(
+            ("session.close", Some(tasks)) => {
+                tasks.engine.control(
                     "close",
                     json!({
                         "instance_id": INSTANCE,
@@ -276,54 +495,159 @@ impl Run {
                     .collect();
                 tasks.change_drives(SESSION, BINDING, &set);
             }
-            ("tool.execute", Some(tasks)) if self.reports_running => {
-                let ended = tasks.project.join("ended");
+            ("tool.execute", _) if again => self.deliver_again(),
+            ("tool.execute", _) => self.execute(),
+            ("tool.stdin", Some(tasks)) => {
                 let seams = &tasks.machine().seams;
-                let checked = seams.count(WAIT_CHECKED);
-                tasks.execute(
-                    "task_case",
-                    json!({
-                        "cmd": format!("while [ ! -e '{}' ]; do sleep 0.01; done", ended.display()),
-                        "wait_ms": 250, "on_wait_expiry": "detach",
-                    }),
-                    policy(&tasks.project, "disabled"),
-                );
-                tasks.wait_for_start(checked);
-                seams.advance(Duration::from_millis(250));
-                tasks.report("task_case", "running");
-                std::fs::write(&ended, "").unwrap();
+                let waiting = seams.count(REPLY_WAITING);
+                tasks.stdin(TASK, json!({"chars": "x", "write_seq": 1}));
+                seams.wait_for_count(REPLY_WAITING, waiting + 1);
             }
-            ("tool.execute", Some(tasks)) => {
-                tasks.execute(
-                    "task_case",
-                    json!({ "cmd": "true" }),
-                    policy(&tasks.project, "disabled"),
-                );
+            ("tool.cancel", Some(tasks)) => {
+                tasks.cancel(TASK, json!({}));
             }
-            _ => panic!("the trigger {kind} in this state is not implemented"),
+            _ => panic!("the event {kind} in this state is not implemented"),
         }
     }
 
-    fn sent(&mut self, kind: &str) -> Value {
+    fn event(&mut self, record: &mut Case, at: &str, event: &Value) -> Value {
+        let kind = text(event, "type");
+        let again = event["message_id"].is_string();
+        self.cause(record, kind, again);
         let engine = self.subject.engine();
         let state = engine.state();
         let events = state["events"].as_array().expect("the server's events");
         let index = (self.events..events.len())
-            .find(|index| events[*index]["type"] == kind)
-            .unwrap_or_else(|| panic!("the server wrote no {kind}: {events:?}"));
+            .find(|index| kind == "heartbeat" || events[*index]["type"] != "heartbeat")
+            .unwrap_or_else(|| panic!("{at}: the server wrote no {kind}: {events:?}"));
+        assert!(
+            events[index]["type"] == kind,
+            "{at}: the server's next event is {}, not the {kind} of the step",
+            events[index]
+        );
         self.events = index + 1;
         let sent = engine.control("sent_event", json!({ "index": index }));
-        serde_json::from_str(text(&sent, "data")).expect("an event is JSON")
+        let sent: Value = serde_json::from_str(text(&sent, "data")).expect("an event is JSON");
+        if let Err(difference) = self.bound.matches("event", event, &sent) {
+            panic!("{at}: {difference}\nin {sent}");
+        }
+        if kind == "connected" {
+            self.bound.connection = Some(text(&sent, "connection_id").to_owned());
+        }
+        sent
     }
 
-    fn next_request(&mut self, path: &str) -> Value {
+    fn bring_about(&mut self, body: &Value) {
+        let Some(tasks) = self.subject.tasks() else {
+            return;
+        };
+        let seams = &tasks.machine().seams;
+        if body["phase"] == "terminal" && self.plan.upload_is_refused {
+            wait_until("the first refused upload", || self.uploads_refused() > 0);
+            for _ in 0..30 {
+                tasks.step(Duration::from_secs(1));
+            }
+        } else if !body["drive_sync"].is_null() {
+            answer_fault(&tasks.engine, json!({"action": "clear"}));
+            commit(
+                &tasks.engine,
+                self.drive(),
+                &[write("written.txt", "developer")],
+            );
+        } else if body["kind"] == "execution" && body["phase"] == "running" {
+            tasks.wait_for_start(self.wait_checks);
+            seams.advance(WAIT);
+        } else if body["kind"] == "control" && body["result"]["tool"] == "stdin" {
+            seams.advance(WAIT);
+        } else if body["phase"] == "terminal" && self.plan.is_cancelled {
+            tasks.advance(KILL_AFTER_CANCEL);
+        } else if body["phase"] == "terminal" && self.plan.reports_running {
+            std::fs::write(tasks.project.join("ended"), "").unwrap();
+        }
+    }
+
+    fn next_message(&mut self) -> Option<Value> {
+        let state = self.subject.engine().state();
+        let received = state["received"].as_array().expect("the server's messages");
+        let index =
+            (self.received..received.len()).find(|index| is_a_message(&received[*index]))?;
+        self.received = index + 1;
+        Some(received[index].clone())
+    }
+
+    fn request(&mut self, at: &str, request: &Value) -> Value {
+        let path = text(request, "path");
         let endpoint = path
             .strip_prefix("/v1/client/")
             .unwrap_or_else(|| panic!("{path} is no upstream endpoint"));
-        let passed = self.received.entry(endpoint.to_owned()).or_default();
-        let messages = wait_for_received(self.subject.engine(), endpoint, *passed + 1);
-        *passed += 1;
-        messages[*passed - 1]["body"].clone()
+        if endpoint == "heartbeat" {
+            let state = self.subject.engine().state();
+            let received = state["received"].as_array().expect("the server's messages");
+            let passed = received[..self.received]
+                .iter()
+                .filter(|message| is_heartbeat(message))
+                .count();
+            let answers = wait_for_received(self.subject.engine(), "heartbeat", passed + 1);
+            return answers[passed]["body"].clone();
+        }
+        self.bring_about(&request["body"]);
+        let waited = Instant::now();
+        let message = loop {
+            if let Some(message) = self.next_message() {
+                break message;
+            }
+            assert!(
+                waited.elapsed() < WAIT_LIMIT,
+                "{at}: tetral sent no request to {path}"
+            );
+            match &self.subject {
+                Subject::Mounting(machine) if endpoint == "drive-sync" => {
+                    machine.step(Duration::from_secs(5));
+                }
+                _ => std::thread::sleep(Duration::from_millis(10)),
+            }
+        };
+        assert!(
+            message["endpoint"] == endpoint,
+            "{at}: tetral's next request is {message}, not one to {path}"
+        );
+        message["body"].clone()
+    }
+
+    fn end(&mut self, name: &str) {
+        std::thread::sleep(PAUSE);
+        if let Some(message) = self.next_message() {
+            panic!("{name}: tetral sent {message}, which the case does not state");
+        }
+        if let Some(tasks) = self.subject.tasks()
+            && !self.plan.tool.is_empty()
+        {
+            let phases: Vec<Value> = tasks
+                .reports(TASK)
+                .iter()
+                .map(|report| report["phase"].clone())
+                .collect();
+            assert!(
+                phases.last().is_some_and(|last| last == "terminal"),
+                "{name}: the case ends with its call still open, after the reports {phases:?}"
+            );
+        }
+        let Some(machine) = self.subject.machine() else {
+            return;
+        };
+        if self.plan.tool != "exec_command" || matches!(self.subject, Subject::Online { .. }) {
+            return;
+        }
+        assert_eq!(
+            machine.seams.count(COMMAND_STARTED),
+            self.launches + 1,
+            "{name}: the command was started other than once"
+        );
+        assert_eq!(
+            std::fs::read_to_string(self.project().join("runs")).unwrap(),
+            "run\n",
+            "{name}: the command ran other than once"
+        );
     }
 }
 
@@ -341,7 +665,7 @@ fn every_cli_direction_case_holds_for_tetral() {
         let mut record = record.case(name);
         let directory = tempfile::tempdir().unwrap();
         let mut run = start(&mut record, case, directory.path().to_owned());
-        let (mut triggered, mut requests) = (false, 0);
+        let mut requests = 0;
         for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
             let at = format!("{name}, step {}", index + 1);
             let expect = step["expect"]
@@ -351,32 +675,18 @@ fn every_cli_direction_case_holds_for_tetral() {
                 })
                 .unwrap_or_else(|| panic!("{at}: {step} is not implemented"));
             if let Some(event) = expect.get("event") {
-                assert!(!triggered, "{at}: a second trigger is not implemented");
-                triggered = true;
-                let kind = text(event, "type");
-                run.trigger(&mut record, kind);
-                let sent = run.sent(kind);
-                if let Err(difference) = run.bound.matches("event", event, &sent) {
-                    panic!("{at}: {difference}\nin {sent}");
-                }
-                if kind == "connected" {
-                    run.bound.connection = Some(text(&sent, "connection_id").to_owned());
-                }
+                let sent = run.event(&mut record, &at, event);
                 record.observe(format!("the server sent {sent}"));
             } else if let Some(request) = expect.get("request") {
-                assert!(
-                    triggered,
-                    "{at}: a request before the trigger is not implemented"
-                );
                 assert!(
                     request.as_object().is_some_and(|request| request
                         .keys()
                         .all(|member| { member == "path" || member == "body" })),
                     "{at}: {request} is not implemented"
                 );
-                requests += 1;
                 let path = text(request, "path");
-                let body = run.next_request(path);
+                requests += 1;
+                let body = run.request(&at, request);
                 if let Err(difference) = run.bound.holds("body", &request["body"], &body) {
                     panic!("{at}: {difference}\nin {body}");
                 }
@@ -389,6 +699,7 @@ fn every_cli_direction_case_holds_for_tetral() {
             requests > 0,
             "{name}: a case without a request is not implemented"
         );
+        run.end(name);
         record.pass();
     }
 }
