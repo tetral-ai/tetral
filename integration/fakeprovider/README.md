@@ -13,7 +13,7 @@ It has two parts.
 
 The replies' wire frames are made by [`emulate`](https://www.npmjs.com/package/emulate)
 `0.15.0`, pinned exactly. `test/wire-formats.test.ts` reads each format's
-reply with the Gateway's production client on Bun 1.3.14; a change of the
+reply with the Gateway's production client on Bun 1.4.5; a change of the
 pinned version is proven by that test.
 
 ## The Gateway's test bundle

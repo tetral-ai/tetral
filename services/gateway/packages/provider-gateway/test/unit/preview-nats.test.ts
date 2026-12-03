@@ -46,7 +46,7 @@ test("selected heartbeat controls reach the official native connection options",
 test("a reloaded credential generation that fails its check or its read is recorded with that error, without a path", async () => {
   for (const row of [
     { name: "a control character", change: (paths: { user: string; target: string }) => writeFile(paths.user, "fixture\u0001user"), message: "invalid preview credentials" },
-    { name: "a removed file", change: (paths: { user: string; target: string }) => rm(paths.target), message: "ENOENT: no such file or directory, lstat" },
+    { name: "a removed file", change: (paths: { user: string; target: string }) => rm(paths.target), message: "ENOENT: no such file or directory, realpath" },
     { name: "a file its reader may not open, behind the configured link", change: (paths: { user: string; target: string }) => chmod(paths.target, 0o000), message: "EACCES: permission denied, open" },
   ]) {
     const directory = await mkdtemp(join(tmpdir(), "tetral-preview-reload-"));

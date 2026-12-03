@@ -357,7 +357,7 @@ func TestFailedStepPrintsDiagnosticExcerpt(t *testing.T) {
 			cause:  "`TestBroken`",
 		},
 		{
-			name: "bun test", diagnostic: "bun test v1.3.14\n\ngateway.test.ts:\n(pass) gateway > accepts a stream [3.00ms]\n(fail) gateway > routes a stream [12.00ms]\n\n 1 pass\n 1 fail\n",
+			name: "bun test", diagnostic: "bun test v1.4.5\n\ngateway.test.ts:\n(pass) gateway > accepts a stream [3.00ms]\n(fail) gateway > routes a stream [12.00ms]\n\n 1 pass\n 1 fail\n",
 			want:  []string{"(fail) gateway > routes a stream [12.00ms]"},
 			cause: "`gateway > routes a stream`",
 		},

@@ -241,11 +241,12 @@ describe("attachments read from the Agent Controller", () => {
     const controller = await agentController((_call, answer) => answers.shift()!(answer));
     const source = new AgentControllerMediaSource({ address: controller.address, roleToken: "role-token" });
     const fetch = () => source.fetch({ request: validProviderRequest(), runtimeId: "runtime-1", attachmentRef: "att_1", deadline: Date.now() + 20_000 });
+    const failureOf = (read: Promise<unknown>) => read.then(() => undefined, (error: unknown) => error);
     try {
       expect((await fetch())?.data.length).toBe(10_551_296 - framing);
-      await expect(fetch()).rejects.toMatchObject({ code: status.RESOURCE_EXHAUSTED });
-      await expect(fetch()).rejects.toMatchObject({ code: status.INTERNAL });
-      await expect(fetch()).rejects.toThrow("Agent Controller attachment answer names no outcome");
+      expect(await failureOf(fetch())).toMatchObject({ code: status.RESOURCE_EXHAUSTED });
+      expect(await failureOf(fetch())).toMatchObject({ code: status.INTERNAL });
+      expect(await failureOf(fetch())).toMatchObject({ message: "Agent Controller attachment answer names no outcome" });
       expect(await fetch()).toBeUndefined();
     } finally {
       await source.close();

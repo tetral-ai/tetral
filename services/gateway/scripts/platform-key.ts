@@ -58,9 +58,9 @@ export async function runPlatformKeyCLI(options: PlatformKeyCLIOptions): Promise
       await writeText(options.stdout, usageText());
       return 0;
     }
-    // One serial operator command needs one connection. Bun 1.3.14 starts every
-    // pool connection eagerly; close can wait for unused pending TLS handshakes.
-    // Keep the real close await while avoiding those unused sibling connections.
+    // One serial operator command needs one connection. Bun 1.4.5 starts every
+    // connection of a pool at its first query; one connection keeps the command
+    // from dialing siblings it never uses. Keep the real close await.
     sql = options.sqlFactory?.(parsed.databaseUrl) ?? new Bun.SQL(parsed.databaseUrl, { max: 1 });
     if (parsed.command === "insert") {
       observePhase(options.observePhase, "stdin_begin");

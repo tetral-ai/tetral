@@ -147,8 +147,8 @@ export async function openPostgresSQLOwner(options: PostgresSQLOwnerOptions): Pr
       const timeout = remaining(seconds);
       let overdue: ReturnType<typeof setTimeout> | undefined;
       try {
-        // On Bun 1.3.14 the close of a pool that still has a connection in
-        // its handshake can fail to settle (oven-sh/bun#32095).
+        // Bun 1.4.5 settles the close of a pool with a connection still in its
+        // handshake (oven-sh/bun#32095); the bound stays for a close that does not.
         await Promise.race([
           generation.sql.close({ timeout }),
           new Promise<void>((resolve) => { overdue = setTimeout(resolve, (timeout + poolCloseGraceSeconds) * 1000); }),

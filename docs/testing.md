@@ -78,9 +78,9 @@ with no changed path, and when a changed path matches `full_fallback_paths` in
 the selected groups without running them.
 
 The tools are those `AGENTS.md` lists. Bun must be the version the workspaces'
-`packageManager` fields name, 1.3.14: download the archive for the machine
+`packageManager` fields name, 1.4.5: download the archive for the machine
 (`bun-linux-x64.zip`, `bun-darwin-aarch64.zip`, …) and `SHASUMS256.txt` from
-`https://github.com/oven-sh/bun/releases/tag/bun-v1.3.14`, check the archive
+`https://github.com/oven-sh/bun/releases/tag/bun-v1.4.5`, check the archive
 against it, and put its `bun` first on PATH.
 
 `make vulncheck` is the complete symbol-level dependency vulnerability scan.

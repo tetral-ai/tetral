@@ -50,7 +50,7 @@ Tetral is compatible and complete:
 ## Getting Started
 
 Tetral runs on one machine. You need Go 1.26.11, Rust (the toolchain in
-`services/agent-runtime/rust-toolchain.toml`), Bun 1.3.14, and PostgreSQL 18 —
+`services/agent-runtime/rust-toolchain.toml`), Bun 1.4.5, and PostgreSQL 18 —
 from Docker Compose, as below, or your own.
 
 **1. Dependencies.** Start PostgreSQL with the repository's compose file:

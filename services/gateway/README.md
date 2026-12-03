@@ -420,9 +420,10 @@ it preserves the stated invariants and passes the named suites.
   1,050,000-token catalog-capacity vectors, including escape-dense tool-result
   history. Provider stream events have an
   independent 32 MiB encoded protobuf carrier, prechecked before send. The response
-  server explicitly sets the native HTTP2 session accounting budget to 256 MiB;
-  grpc-js's MAX_SAFE_INTEGER default resets multiplexed large responses on declared
-  Bun 1.3.14 in the bounded primitive control. This budget is not a JavaScript heap/RSS cap; a change of
+  server explicitly sets the native HTTP2 session accounting budget to 256 MiB,
+  a finite declared bound in place of grpc-js's MAX_SAFE_INTEGER default; on
+  Bun 1.4.5 four multiplexed 8 MiB responses on one connection end cleanly under
+  it (`integration/transport_probe_gateway_test.go`). This budget is not a JavaScript heap/RSS cap; a change of
   message size or concurrency recalibrates it. The server retires a connection
   after five minutes with a thirty-minute grace for its admitted streams, so a
   Runtime client reconnects without severing a turn. Keepalive pings go every
@@ -740,7 +741,7 @@ it preserves the stated invariants and passes the named suites.
 | `service.test.ts`, `grpc-server.test.ts` | End-to-end streaming turn, drain backpressure, cancellation, header/inter-chunk and semantic-progress timeouts, admission cap and its refusal episode, and the Bun/grpc-js tripwire (many private records → complete frames + trailers + clean status) |
 | `provider-stream-observations.test.ts` | Stage durations on independent clocks, model speed and tokens once per stream, no record per fragment, provider `429`/`503`/`529` refusal counts |
 | `packages/gateway/test/unit/http-server.test.ts` | Ops-route responses and readiness-first graceful shutdown |
-| `media.test.ts` | Replacement of the oldest images and PDFs over each limit, image sizes, the pages stated for each PDF with a PDF of no pages kept, the failed read of a PDF whose pages are not stated as a count, the largest PDF in one Agent Controller answer, failed reads, and the media budget settings |
+| `media.test.ts` | Replacement of the oldest images and PDFs over each limit, image sizes, the pages stated for each PDF with a PDF of no pages kept, the failed read of a PDF whose pages are not stated as a count, the largest PDF in one Agent Controller answer, failed reads, and the media budget settings. The answer-bound test awaits each failed read itself and then matches it: on Bun 1.4.5 `expect(promise).rejects` given a call still pending right after a 10 MiB answer leaves that call unanswered until its deadline, while the same call awaited directly fails at once |
 | `ai-sdk-pins.test.ts` | The exact AI SDK versions the workspace and the package both declare |
 | `preview-protocol.test.ts`, `preview-publisher.test.ts`, `preview-metrics.test.ts` | Strict cross-language preview fixture, UTF-8/scalar boundaries, charged bounded batches/queues, uncertain flush/reconnect/shutdown, request eligibility and safe local instruments |
 
@@ -1227,8 +1228,9 @@ export ENGINE_VAULT_KEY='<64 hex chars>'
 ```
 
 Each CLI database command owns one SQL connection for its serial command and awaits
-native close before exiting. The single connection avoids unused pool handshakes
-that can leave Bun 1.3.14 close waiting after the write has committed. This is an
+native close before exiting. Bun 1.4.5 dials every connection of a pool at its
+first query; the single connection keeps a serial command from opening
+connections it never uses. This is an
 operator CLI setting; Gateway serving pools retain their own configuration.
 The entrypoint flushes its buffered stdout and stderr writers before exit so
 operator confirmations, help and redacted errors reach the caller.
