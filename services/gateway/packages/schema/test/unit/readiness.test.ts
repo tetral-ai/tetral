@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import postgresqlContract from "../../../../../../database/postgresql.json";
 import {
+	PostgreSQLSchemaVersionOneChecksum,
 	SchemaVerificationError,
 	verifyPostgreSQLReadiness,
 	type SchemaSQL,
@@ -66,7 +67,7 @@ function readinessSQL(overrides: { role?: unknown; tables?: unknown; policies?: 
 	const responses = [
 		overrides.role ?? [{ is_superuser: false, bypasses_rls: false }],
 		[{ exists: true }],
-		[{ version: 1, checksum: "97bb02c67ffe1cb4dabdbd9296aed7367b39ec224fc725c730b60599b166e046" }],
+		[{ version: 1, checksum: PostgreSQLSchemaVersionOneChecksum }],
 		overrides.tables ?? validTables(),
 		overrides.policies ?? validPolicies(),
 	];
