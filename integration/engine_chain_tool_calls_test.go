@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"reflect"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -220,4 +221,164 @@ func TestACommandTheModelCallsRunsOnceOnTheUsersComputerInItsSandboxAndItsResult
 	if arrivals := v.provider.arrivals(); len(arrivals) != 2 {
 		t.Fatalf("the model was asked %d times; want twice", len(arrivals))
 	}
+}
+
+func (c *engineChain) toolUses(key, session string) []string {
+	c.t.Helper()
+	var ids []string
+	for _, event := range c.sessionEvents(key, session) {
+		if event["type"] == "agent.tool_use" {
+			id, _ := event["id"].(string)
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+func (c *engineChain) answerCall(key, session, toolUse, result string, denyMessage *string) publicAnswer {
+	c.t.Helper()
+	confirmation := map[string]any{"type": "user.tool_confirmation", "tool_use_id": toolUse, "result": result}
+	if denyMessage != nil {
+		confirmation["deny_message"] = *denyMessage
+	}
+	return c.call(http.MethodPost, "/v1/sessions/"+session+"/events", apiKey(key), map[string]any{"events": []any{confirmation}})
+}
+
+func (c *engineChain) awaitTimelessTranscript(key, session string, limit time.Duration, want ...string) {
+	c.t.Helper()
+	c.eventually("the Session's events", limit, func() (bool, string) {
+		lines := timeless(transcript(c.sessionEvents(key, session)))
+		return reflect.DeepEqual(lines, want), fmt.Sprintf("%q; want %q", lines, want)
+	})
+}
+
+func TestCallsThatWaitForTheDevelopersAnswerRunOnceWhenAllowedAndGetTheDevelopersWordsWhenDenied(t *testing.T) {
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	onTheLaptop := computers[0]
+
+	v.provider.expect(providerExpectation{ID: "calls", Contains: "install it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
+		callOf("exec_command", map[string]any{"cmd": "make install", "computer_id": onTheLaptop, "sandbox_permissions": "require_escalated"}),
+		callOf("exec_command", map[string]any{"cmd": "rm -rf build", "computer_id": onTheLaptop}),
+		callOf("exec_command", map[string]any{"cmd": "true", "computer_id": onTheLaptop}),
+	}}})
+	v.provider.expect(providerExpectation{ID: "answers", Contains: "Do not delete the build.", Answer: textReply("Installed; the build stays.")})
+	c.sendMessage(v.key, session, "install it")
+	waiting := []string{
+		"session.thread_created",
+		"user.message install it",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use exec_command ask",
+		"agent.tool_use exec_command ask",
+		"agent.tool_use exec_command ask",
+		"span.model_request_end is_error=false",
+		"session.status_idle requires_action",
+	}
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, waiting...)
+	laptop.wasSentNoOtherTool()
+	uses := c.toolUses(v.key, session)
+
+	if answer := c.answerCall(v.key, session, uses[0], "allow", nil); answer.status != http.StatusOK {
+		t.Fatalf("the allow = %d %s", answer.status, answer.body)
+	}
+	instruction := laptop.nextTool(30 * time.Second)
+	sent := []any{instruction.payload["tool_use_event_id"], instruction.payload["input"], instruction.payload["sandbox_policy"]}
+	want := []any{uses[0],
+		map[string]any{"cmd": "make install", "cwd": "/home/dev/project", "on_wait_expiry": "detach"},
+		map[string]any{"schema_version": float64(1),
+			"filesystem": map[string]any{"rules": []any{map[string]any{"path": "/", "access": "read_write"}}},
+			"network":    map[string]any{"mode": "direct"}},
+	}
+	if !reflect.DeepEqual(sent, want) {
+		t.Fatalf("the machine was sent %v; want %v", sent, want)
+	}
+	laptop.ends(instruction, 0, "installed\n", "")
+	installed := "Wall time: N seconds\nProcess exited with code 0\nStdout:\ninstalled\n"
+	allowed := append(slices.Clone(waiting),
+		"user.tool_confirmation allow",
+		"session.status_running",
+		"agent.tool_result ok "+installed,
+		"session.status_idle requires_action",
+	)
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, allowed...)
+	if got := c.callsThatWait(v.key, session); !reflect.DeepEqual(got, uses[1:]) {
+		t.Fatalf("after the first call ran, the Session waits for the calls %q; want %q", got, uses[1:])
+	}
+
+	words := "Do not delete the build."
+	if answer := c.answerCall(v.key, session, uses[1], "deny", &words); answer.status != http.StatusOK {
+		t.Fatalf("the denial with words = %d %s", answer.status, answer.body)
+	}
+	denied := append(slices.Clone(allowed),
+		"user.tool_confirmation deny "+words,
+		"session.status_running",
+		"agent.tool_result error "+words,
+		"session.status_idle requires_action",
+	)
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, denied...)
+	if got := c.callsThatWait(v.key, session); !reflect.DeepEqual(got, uses[2:]) {
+		t.Fatalf("after the first denial, the Session waits for the calls %q; want %q", got, uses[2:])
+	}
+	if arrivals := v.provider.arrivals(); len(arrivals) != 1 {
+		t.Fatalf("the model was asked %d times while a call waited; want once", len(arrivals))
+	}
+
+	if answer := c.answerCall(v.key, session, uses[2], "deny", nil); answer.status != http.StatusOK {
+		t.Fatalf("the denial without words = %d %s", answer.status, answer.body)
+	}
+	asked := v.provider.reached("answers", "finished", 30*time.Second).asked(t)
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second, append(slices.Clone(denied),
+		"user.tool_confirmation deny",
+		"session.status_running",
+		"agent.tool_result error The user denied this tool call.",
+		"span.model_request_start",
+		"agent.message Installed; the build stays.",
+		"span.model_request_end is_error=false",
+		"session.status_idle end_turn",
+	)...)
+	quoted := func(value any) string {
+		data, _ := json.Marshal(value)
+		return string(data)
+	}
+	if got, want := timeless(asked.history), []string{
+		"user: install it",
+		"assistant: calls exec_command " + quoted(map[string]any{"cmd": "make install", "computer_id": onTheLaptop, "sandbox_permissions": "require_escalated"}),
+		"assistant: calls exec_command " + quoted(map[string]any{"cmd": "rm -rf build", "computer_id": onTheLaptop}),
+		"assistant: calls exec_command " + quoted(map[string]any{"cmd": "true", "computer_id": onTheLaptop}),
+		"user: result of exec_command " + quoted(installed),
+		"user: result of exec_command failed " + quoted(words),
+		"user: result of exec_command failed " + quoted("The user denied this tool call."),
+		"user: Approval allowed",
+		"user: Approval denied: " + words,
+		"user: Approval denied",
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the model was asked again with the history %q; want %q", got, want)
+	}
+	laptop.wasSentNoOtherTool()
+	if answer := c.answerCall(v.key, session, uses[0], "allow", nil); answer.status != http.StatusConflict {
+		t.Fatalf("a second answer to a call that ran = %d %s; want 409", answer.status, answer.body)
+	}
+}
+
+func (c *engineChain) callsThatWait(key, session string) []string {
+	c.t.Helper()
+	events := c.sessionEvents(key, session)
+	for i := len(events) - 1; i >= 0; i-- {
+		if events[i]["type"] != "session.status_idle" {
+			continue
+		}
+		reason, _ := events[i]["stop_reason"].(map[string]any)
+		var ids []string
+		listed, _ := reason["event_ids"].([]any)
+		for _, id := range listed {
+			text, _ := id.(string)
+			ids = append(ids, text)
+		}
+		return ids
+	}
+	return nil
 }

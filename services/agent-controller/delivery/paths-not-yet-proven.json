@@ -1,5 +1,4 @@
 [
   {"command": "AcceptAgentMail", "path": "mail between agents of one Session"},
-  {"command": "AcceptTaskNotification", "path": "a finished task's notice to the thread that started it"},
-  {"command": "ResolveToolConfirmation", "path": "a tool confirmation's answer"}
+  {"command": "AcceptTaskNotification", "path": "a finished task's notice to the thread that started it"}
 ]

@@ -189,6 +189,10 @@ command that ended as the real CLI does, and `machine.wasSentNoOtherTool()`
 fails when a further instruction arrived. `c.createAgentWithTools(key, name,
 policy)` makes an agent with the built-in tools under one permission policy,
 and `c.createSessionOn(key, agent, computers…)` a Session on those computers.
+`c.toolUses(key, session)` lists the Session's tool calls in order,
+`c.answerCall(key, session, toolUse, result, denyMessage)` sends the
+developer's answer to a call that waits, and `c.callsThatWait(key, session)`
+gives the calls the Session's last idle state waits for.
 
 The paths no test drives yet, and the check that would prove each, are listed
 in [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).

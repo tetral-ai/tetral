@@ -199,9 +199,11 @@ write the records their READMEs name.
 The control side of every path is written. A path is **proven** when one test
 on the whole-system fixture ([integration](../../integration/README.md))
 drives it through the four real processes and reads the rows. The Runtime
-today runs a turn, accepts an input, an interrupt, a recovery and a
-configuration and releases a Session; it answers `unimplemented` to three
-commands, so their paths cannot be proven yet.
+today runs a turn with its tool calls, accepts an input, an interrupt, a
+recovery, a configuration and a tool confirmation's answer and releases a
+Session; it answers `unimplemented` to one command, mail between agents, so
+that path cannot be proven yet, and the path of a task notification, which
+it serves, has no whole-system test yet.
 
 `delivery/paths-not-yet-proven.json` is the table of those paths, and
 `integration/static/delivery_paths_not_yet_proven_test.go` compares it with
@@ -223,13 +225,13 @@ leaves the table, which is done together with the test that proves the path.
 | the recovery of a thread | `RecoverThread` | proven | `TestAThreadWhoseRuntimeIsKilledWithAModelRequestOpenIsAskedAgainOnceUnderTheIdentityOfTheLoss`: the recovery reaches the next Runtime under its own identity and the lost binding's, the request is asked again once, and the same recovery delivered again is a duplicate. `TestAThreadWhoseRuntimeIsKilledDuringItsLastRetryEndsItsTurnWithAnErrorAndIsNotAskedAgain`, `TestARuntimeKilledAfterAnInterruptWasCommittedAndBeforeItsRunEndedHasTheRunEndedByTheRepair`, `TestARuntimeKilledAfterAReplyWasStoredGetsOnlyTheRunsEndAndARunWithNoRequestOfItsOwnIsAsked`, and under a handoff `TestARuntimeToldToStopHandsAThreadThatWaitsToAskAgainToTheNextRuntimeUnderItsHandoff`. A later recovery that replaces an earlier one has no whole-system test |
 | mail between agents | `AcceptAgentMail` | in the table | a sub-agent's mail reaches its target thread once; at the limit the sender gets its own outcome |
 | a task notification | `AcceptTaskNotification` | in the table | a finished task's notice reaches the thread that started it once; one for a closing thread is parked |
-| a tool confirmation | `ResolveToolConfirmation` | in the table | an allowed call goes on once and gets one result, however many deliveries that takes |
-| the 20 calls of `runtimeapi` nobody calls yet (sub-agents, approval review, child control, machine tool calls) | | moved unchanged | with the units that make the Runtime call them |
+| a tool confirmation | `ResolveToolConfirmation` | proven | `TestCallsThatWaitForTheDevelopersAnswerRunOnceWhenAllowedAndGetTheDevelopersWordsWhenDenied`: of three calls that wait, the allowed one reaches the computer once under the sandbox its escalation asked for and gets its result, each denied one gets the developer's words or the fixed text and reaches no computer, the Session waits for exactly the calls not yet answered, and the next model request holds the three results and the three answers |
+| the calls of `runtimeapi` nobody calls yet (sub-agents, child control, approval review, the results of MCP tools) | | moved unchanged | with the units that make the Runtime call them |
 
 The decisions below are written and are held by the one entry of a write
 ([delivery](delivery/README.md#the-one-entry-of-a-write)); none has a
-whole-system test: each needs a Runtime that serves one of the three
-commands or can be made to hold or refuse a call, or its test is not written.
+whole-system test: each needs a Runtime that serves mail between agents or
+can be made to hold or refuse a call, or its test is not written.
 No test plays a Runtime or a controller in their place.
 
 Two decisions of the same entry are proven by

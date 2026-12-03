@@ -116,6 +116,12 @@ func transcript(events []map[string]any) []string {
 		case "session.error":
 			failure, _ := event["error"].(map[string]any)
 			lines = append(lines, fmt.Sprintf("%s %v: %v", kind, failure["type"], failure["message"]))
+		case "user.tool_confirmation":
+			line := fmt.Sprintf("%s %v", kind, event["result"])
+			if words, said := event["deny_message"].(string); said {
+				line += " " + words
+			}
+			lines = append(lines, line)
 		case "agent.tool_use":
 			lines = append(lines, fmt.Sprintf("%s %v %v", kind, event["name"], event["evaluated_permission"]))
 		case "agent.tool_result":
