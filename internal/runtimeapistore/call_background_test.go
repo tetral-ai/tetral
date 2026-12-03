@@ -9,6 +9,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/tetral-ai/tetral/internal/deliverystore"
 	"github.com/tetral-ai/tetral/internal/runtimeinput"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
@@ -72,6 +73,19 @@ func (h *heldThread) jobOf(command backgroundCommand) string {
 	return picture + fmt.Sprintf(", %d cancels", cancels)
 }
 
+func (h *heldThread) takes(command backgroundCommand) {
+	h.t.Helper()
+	for _, owed := range h.owed() {
+		if owed.RuntimeInputID == runtimeinput.TaskNotificationID(command.task) {
+			if result := h.carry(owed); result.Status != deliverystore.RuntimeDeliveryAccepted {
+				h.t.Fatalf("the delivery of the notice of %s ended %+v", command.task, result)
+			}
+			return
+		}
+	}
+	h.t.Fatalf("the Session is owed %+v; want the notice of %s", h.owed(), command.task)
+}
+
 func (h *heldThread) tells(command backgroundCommand) (*agentcontrollerv1.CommitTaskNotificationResultResponse, error) {
 	h.t.Helper()
 	input := runtimeinput.TaskNotificationID(command.task)
@@ -117,6 +131,7 @@ func TestEachEventLeavesACommandInTheBackgroundAsItsStateSays(t *testing.T) {
 		endedOwed        = "completed, session 1000, notice queued, owed to the Runtime, 0 cancels"
 		lostUnannounced  = "unknown_outcome, session none, notice queued, 0 cancels"
 		lostOwed         = "unknown_outcome, session 1000, notice queued, owed to the Runtime, 0 cancels"
+		taken            = "completed, session 1000, notice accepted, 0 cancels"
 	)
 
 	t.Run("the result of a command that runs tells its session, and the result of one that ended tells its end and cancels the notice", func(t *testing.T) {
@@ -230,6 +245,29 @@ func TestEachEventLeavesACommandInTheBackgroundAsItsStateSays(t *testing.T) {
 		h.processEnds(command)
 		h.interrupt()
 		is(t, h, command, "after an interrupt that met its queued notice", endedOwed)
+
+		h = on(t)
+		command = h.announced()
+		h.processEnds(command)
+		h.keeps = true
+		h.interrupt()
+		is(t, h, command, "after the delivery of an interrupt that the Runtime has yet to commit", "completed, session 1000, notice queued, 0 cancels")
+		if err := h.commitsTheInterrupt(h.kept); err != nil {
+			t.Fatalf("the commit of the interrupt: %v", err)
+		}
+		is(t, h, command, "after the commit of that interrupt", endedOwed)
+
+		h = on(t)
+		command = h.announced()
+		h.processEnds(command)
+		h.takes(command)
+		is(t, h, command, "after the Runtime took its notice during the run", taken)
+		h.interrupt()
+		is(t, h, command, "after an interrupt that met the notice the Runtime holds", taken)
+		if told, err := h.tells(command); err != nil || told.GetCommitted().GetTaskId() != command.task {
+			t.Fatalf("the commit of the notice the interrupt left answered %v, %v", told, err)
+		}
+		is(t, h, command, "after the commit of the notice the interrupt left", "completed, session 1000, notice committed, 0 cancels")
 	})
 
 	t.Run("a termination leaves a running command running and cancels the notice of its end", func(t *testing.T) {

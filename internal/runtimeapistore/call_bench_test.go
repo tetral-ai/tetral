@@ -79,7 +79,7 @@ type heldThread struct {
 	request  string
 	requests int
 	through  int64
-	closed   []*agentcontrollerv1.RuntimeInterruptToolResult
+	kept     *agentruntimev1.InterruptRequest
 	endsRun  func()
 	binding  runtimecontrol.Binding
 	keeps    bool
@@ -127,23 +127,30 @@ func (playedRuntime) AcceptNonStartingInput(context.Context, runtimecontrol.Runt
 func (r playedRuntime) Interrupt(_ context.Context, _ runtimecontrol.RuntimeTarget, request *agentruntimev1.InterruptRequest) (*agentruntimev1.InterruptResponse, error) {
 	h := r.thread
 	if h.keeps {
+		h.kept = request
 		return &agentruntimev1.InterruptResponse{Outcome: &agentruntimev1.InterruptResponse_Accepted{Accepted: &agentruntimev1.InterruptAccepted{}}}, nil
 	}
+	if err := h.commitsTheInterrupt(request); err != nil {
+		return nil, err
+	}
+	return &agentruntimev1.InterruptResponse{Outcome: &agentruntimev1.InterruptResponse_Accepted{Accepted: &agentruntimev1.InterruptAccepted{}}}, nil
+}
+
+func (h *heldThread) commitsTheInterrupt(request *agentruntimev1.InterruptRequest) error {
 	committed, err := h.store.CommitInputs(h.caller, &agentcontrollerv1.CommitInputsRequest{Scope: h.scope, RuntimeInputId: request.GetRuntimeInputId(),
 		InterruptRef: &agentcontrollerv1.InterruptRef{CallId: request.GetInterruptRef().GetCallId()}})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if committed.GetCommitted().GetInterrupt() == nil {
-		return nil, fmt.Errorf("the commit of the interrupt answered %v", committed)
+		return fmt.Errorf("the commit of the interrupt answered %v", committed)
 	}
-	h.closed = committed.GetCommitted().GetInterrupt().GetInterruptToolResults()
 	if h.endsRun != nil {
 		h.endsRun()
 	} else if h.run != "" {
 		h.rest("end_turn")
 	}
-	return &agentruntimev1.InterruptResponse{Outcome: &agentruntimev1.InterruptResponse_Accepted{Accepted: &agentruntimev1.InterruptAccepted{}}}, nil
+	return nil
 }
 
 func (playedRuntime) ResolveToolConfirmation(context.Context, runtimecontrol.RuntimeTarget, *agentruntimev1.ResolveToolConfirmationRequest) (*agentruntimev1.ResolveToolConfirmationResponse, error) {

@@ -224,7 +224,11 @@ func (h *heldThread) interrupt() {
 	}
 	for _, owed := range h.owed() {
 		if owed.InputKind == "interrupt_control" {
-			if result := h.carry(owed); result.Status != deliverystore.RuntimeDeliveryAccepted && result.Status != deliverystore.RuntimeDeliveryDuplicate && result.Status != deliverystore.RuntimeDeliveryAuthorityLost {
+			result := h.carry(owed)
+			if h.keeps && result.ErrorKind == "interrupt_closeout_pending" {
+				return
+			}
+			if result.Status != deliverystore.RuntimeDeliveryAccepted && result.Status != deliverystore.RuntimeDeliveryDuplicate && result.Status != deliverystore.RuntimeDeliveryAuthorityLost {
 				h.t.Fatalf("the delivery of the interrupt ended %+v", result)
 			}
 			return
