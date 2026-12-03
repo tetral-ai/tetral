@@ -45,6 +45,7 @@ type engineBench struct {
 	events     *sessionevent.Service
 	sessions   *session.Service
 	deliveries *deliverystore.PostgreSQLStore
+	process    runtimecontrol.Process
 }
 
 func newEngineBench(t *testing.T, tracers ...pgx.QueryTracer) *engineBench {
@@ -56,11 +57,11 @@ func newEngineBench(t *testing.T, tracers ...pgx.QueryTracer) *engineBench {
 	}
 	client := dbconnect.NewClientForTesting(pool)
 	ctx, controller := runtimefixture.RegisterController(context.Background(), t, client)
-	runtimefixture.AcceptingProcess(ctx, t, client, runtimecontrol.ProcessIdentity{RuntimeID: benchRuntime, ID: benchProcess}, 256)
+	process := runtimefixture.AcceptingProcess(ctx, t, client, runtimecontrol.ProcessIdentity{RuntimeID: benchRuntime, ID: benchProcess}, 256)
 	store := NewPostgreSQLStore(client)
 	store.RuntimeBindingTokenHMACKey = []byte("0123456789abcdef0123456789abcdef")
 	return &engineBench{
-		t: t, ctx: ctx, admin: admin, client: client, pool: pool, machines: dbconnect.NewClientForTesting(runtime), store: store,
+		t: t, ctx: ctx, admin: admin, client: client, pool: pool, machines: dbconnect.NewClientForTesting(runtime), store: store, process: process,
 		caller:     auth.ContextWithIdentity(ctx, auth.Identity{Role: roletoken.RoleRuntime, RuntimeID: benchRuntime}),
 		events:     sessionevent.NewService(sessionevent.NewPostgreSQLStore(client)),
 		sessions:   session.NewService(agent.NewService(agent.NewPostgreSQLAgentStore(client)), nil, session.NewPostgreSQLSessionStore(client)),
@@ -84,8 +85,17 @@ type heldThread struct {
 	keeps    bool
 }
 
+func (b *engineBench) reportsItsProcess() {
+	b.t.Helper()
+	identity := runtimecontrol.ProcessIdentity{RuntimeID: benchRuntime, ID: benchProcess}
+	if _, _, err := runtimecontrol.ReportProcess(b.ctx, b.client, identity, b.process.RegistrationReceipt, runtimecontrol.ProcessAccepting, runtimecontrol.AuthorityFrom(b.ctx)); err != nil {
+		b.t.Fatalf("the report of the Runtime process: %v", err)
+	}
+}
+
 func (b *engineBench) threadOf(name string) *heldThread {
 	b.t.Helper()
+	b.reportsItsProcess()
 	h := &heldThread{engineBench: b, session: "sesn_" + name, thread: "sthr_" + name}
 	sessionfixture.SeedRuntimeAPISession(b.t, b.admin, "default", h.session, h.thread)
 	h.laptop = sessionfixture.SeedUserComputer(b.t, b.admin, "default", h.session, "laptop", "prepared")
@@ -317,6 +327,7 @@ func (h *heldThread) askedWith(calls ...declared) []string {
 	h.openRequest()
 	uses := make([]string, len(calls))
 	for i, call := range calls {
+		h.reportsItsProcess()
 		uses[i] = h.declare(call)
 	}
 	h.endRequest("tool_calls")
