@@ -127,11 +127,13 @@ func (c *engineChain) returnTo(held heldCheckpoint) {
 			}
 		}
 		for name, last := range held.sequences {
-			restart := fmt.Sprintf(`SELECT setval('%q', %d, true)`, name, last.Int64)
-			if !last.Valid {
-				restart = fmt.Sprintf(`ALTER SEQUENCE %q RESTART`, name)
+			var err error
+			if last.Valid {
+				_, err = tx.Exec(`SELECT setval(quote_ident($1)::regclass, $2, true)`, name, last.Int64)
+			} else {
+				_, err = tx.Exec(fmt.Sprintf(`ALTER SEQUENCE %q RESTART`, name))
 			}
-			if _, err := tx.Exec(restart); err != nil {
+			if err != nil {
 				return err
 			}
 		}
