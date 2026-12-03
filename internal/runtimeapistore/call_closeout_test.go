@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
+	"github.com/tetral-ai/tetral/internal/deliverystore"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/sessionevent"
 	"github.com/tetral-ai/tetral/internal/storage/storagetest/sessionfixture"
@@ -221,7 +222,15 @@ func (h *heldThread) interrupt() {
 	if err := h.post(sessionevent.IncomingEvent{Type: "user.interrupt"}); err != nil {
 		h.t.Fatalf("the interrupt: %v", err)
 	}
-	h.delivered("interrupt_control")
+	for _, owed := range h.owed() {
+		if owed.InputKind == "interrupt_control" {
+			if result := h.carry(owed); result.Status != deliverystore.RuntimeDeliveryAccepted && result.Status != deliverystore.RuntimeDeliveryDuplicate && result.Status != deliverystore.RuntimeDeliveryAuthorityLost {
+				h.t.Fatalf("the delivery of the interrupt ended %+v", result)
+			}
+			return
+		}
+	}
+	h.t.Fatalf("the Session is owed %+v; want the interrupt", h.owed())
 }
 
 func (h *heldThread) terminate() {
