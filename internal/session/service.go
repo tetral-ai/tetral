@@ -691,7 +691,7 @@ func (s *Service) assembleThreads(ctx context.Context, ws workspace.ID, sessionI
 
 func (s *Service) threadAgent(ctx context.Context, ws workspace.ID, thread *Thread, main *agent.Agent, runtimeAgentConfig *RuntimeAgentConfig) (ThreadAgentResponse, error) {
 	stored := thread.Agent
-	if stored == nil || (stored.Type == threadagent.TypeAgent && stored.ID == main.ID) {
+	if stored == nil || stored.IsVersion(main.ID, main.Version) {
 		return threadAgentResponse(main, runtimeAgentConfig), nil
 	}
 	if stored.Type == threadagent.TypeAgent {

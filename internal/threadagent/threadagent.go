@@ -44,6 +44,10 @@ func Inline(name string, description, system *string) Stored {
 	return Stored{Type: TypeInline, Name: name, Description: description, System: system}
 }
 
+func (s Stored) IsVersion(id string, version int) bool {
+	return s.Type == TypeAgent && s.ID == id && s.Version == version
+}
+
 func (s Stored) JSON() (string, error) {
 	var value any
 	switch s.Type {

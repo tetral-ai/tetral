@@ -351,3 +351,65 @@ func TestAForkedChildGetsTheNamedEntriesBeforeItsCallsReplyEachWithItsOrigin(t *
 		t.Fatalf("the forked child loads the copy\n%+v\nwant the parent's entries before the reply of its call, each with its origin\n%+v", copied, parent)
 	}
 }
+
+func (h *heldThread) runsItsSecondVersionWithItsFirstListedAs(name string) {
+	h.t.Helper()
+	agentID := "agent_" + h.session
+	second := `{"name":"agent","model":"openai/gpt-6.2-astra","tools":[{"type":"tetral_agent_toolset"}],"multiagent":{"type":"multiagent_20261001","subagents":{"type":"enabled","inline_agents":{"type":"enabled"},"predefined_agents":[{"type":"self"},{"type":"agent","id":"` + agentID + `","version":1}]}}}`
+	for _, statement := range []struct {
+		query string
+		args  []any
+	}{
+		{`UPDATE agent_versions SET config_json = $2 WHERE workspace_id = 'default' AND id = $1`, []any{"agv_" + h.session, `{"name":"` + name + `","model":"openai/gpt-6.2-astra"}`}},
+		{`INSERT INTO agent_versions (workspace_id, id, agent_id, version, config_json, config_hash, created_at) VALUES ('default', $1, $2, 2, $3, $4, now())`,
+			[]any{"agv_" + h.session + "_second", agentID, second, "hash_" + h.session + "_second"}},
+		{`UPDATE agents SET version = 2 WHERE workspace_id = 'default' AND id = $1`, []any{agentID}},
+		{`UPDATE sessions SET agent_version = 2, agent_version_id = $2 WHERE workspace_id = 'default' AND id = $1`, []any{h.session, "agv_" + h.session + "_second"}},
+	} {
+		if _, err := h.admin.ExecContext(h.ctx, statement.query, statement.args...); err != nil {
+			h.t.Fatalf("the second version of the Session's agent: %v", err)
+		}
+	}
+}
+
+func TestAChildThatRunsAsAnEarlierVersionOfTheSessionsAgentIsLoadedAsThatListedAgentAndNotAsACopyOfTheMainAgent(t *testing.T) {
+	bench := newEngineBench(t)
+	h := bench.threadOf("earlier_version")
+	h.runsItsSecondVersionWithItsFirstListedAs("worker")
+	h.startRun(h.say("split the work"))
+	agentID := "agent_" + h.session
+	type child struct {
+		Stored map[string]any
+		Loaded string
+	}
+	var got []child
+	for i, request := range []*agentcontrollerv1.CreateSubagentThreadRequest{
+		{TaskName: "earlier", InitialPrompt: "do earlier", Agent: &agentcontrollerv1.CreateSubagentThreadRequest_Predefined{Predefined: &agentcontrollerv1.PredefinedAgent{Name: "worker"}}},
+		{TaskName: "copy", InitialPrompt: "do copy", Agent: &agentcontrollerv1.CreateSubagentThreadRequest_SelfCopy{SelfCopy: &agentcontrollerv1.SelfCopyAgent{}}},
+	} {
+		created, err := h.creates(h.calls("spawn_agent", "child_create", fmt.Sprintf("toolu_spawn_%d", i)), request)
+		if err != nil || created.GetCommitted() == nil {
+			t.Fatalf("the creation of %s: %v, %v", request.GetTaskName(), created, err)
+		}
+		made := h.childOf(created.GetCommitted().GetChildThreadId())
+		loaded, err := h.store.LoadContext(made.caller, &agentcontrollerv1.LoadContextRequest{Scope: made.scope})
+		if err != nil {
+			t.Fatalf("the load of %s: %v", request.GetTaskName(), err)
+		}
+		as := fmt.Sprintf("%T", loaded.GetThread().GetAgent())
+		if listed := loaded.GetThread().GetPredefined(); listed != nil {
+			as = "the listed agent " + listed.GetName()
+		}
+		if loaded.GetThread().GetSelfCopy() != nil {
+			as = "a copy of the main agent"
+		}
+		got = append(got, child{h.agentOf(made.thread), as})
+	}
+	want := []child{
+		{map[string]any{"type": "agent", "id": agentID, "version": float64(1), "name": "worker"}, "the listed agent worker"},
+		{map[string]any{"type": "agent", "id": agentID, "version": float64(2), "name": "agent"}, "a copy of the main agent"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("the two children hold and are loaded as\n%+v\nwant the earlier version of the Session's agent as the agent the list names, and the Session's own version as a copy\n%+v", got, want)
+	}
+}

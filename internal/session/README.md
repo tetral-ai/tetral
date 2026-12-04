@@ -112,13 +112,18 @@ sub-agent and forbids it elsewhere):
 
 | Stored | Listed as |
 | --- | --- |
-| nothing (the main thread), or an agent with the Session's agent's ID (a copy of the main agent) | the Session's agent with the Session's copy of its tools, `type: agent` |
-| another agent, with its ID and version | that version of that agent, read at the listing, with its own tools, `type: agent` |
+| nothing (the main thread), or the Session's agent's ID and version (a copy of the main agent) | the Session's agent with the Session's copy of its tools, `type: agent` |
+| any other agent version, with its ID and version; another version of the Session's agent is one | that version of that agent, read at the listing, with its own tools, `type: agent` |
 | an inline agent: a name, and maybe a description and a system prompt | `type: inline` with the stored name and description, the stored system prompt or else the Session's agent's, the Session's agent's model, and the Session's copy of its tools and MCP servers |
 
 An inline agent is no stored Agent, so its JSON holds no `id` and no `version`
 key (`ThreadAgentResponse.MarshalJSON`, `api.go`); the API description states
 the two forms as the union `BetaManagedAgentsSessionThreadAgent`.
+
+`Stored.IsVersion` (`internal/threadagent`) is the one comparison of a stored
+agent with the Session's agent. The load of a thread for the Runtime
+(`setLoadedThreadAgentTx`, `internal/runtimeapistore/context.go`) asks it the
+same question, so a thread is listed as the agent it runs as.
 
 ## Configuration updates
 

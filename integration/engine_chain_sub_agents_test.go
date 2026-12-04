@@ -129,6 +129,55 @@ func (c *engineChain) childrenByName(key, session string, inTheOrderOpened ...st
 	return ids
 }
 
+func TestAChildThatRunsAsAnEarlierVersionOfTheSessionsAgentIsAskedWithThatVersionsModelAndPromptAndIsListedAsThatVersion(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	agent := c.createAgentAs(v.key, map[string]any{"name": "worker", "model": workerModel, "system": "You dig."})
+	if second := c.call(http.MethodPost, "/v1/agents/"+agent, apiKey(v.key), map[string]any{"version": 1, "name": "lead", "model": leadModel, "system": "You lead.",
+		"multiagent": subAgents("disabled", map[string]any{"type": "agent", "id": agent, "version": 1}, map[string]any{"type": "self"})}); second.status != http.StatusOK {
+		t.Fatalf("the second version of the agent, which lists its first: %d %s", second.status, second.body)
+	}
+	session := c.createSession(v.key, agent)
+	kinds := []string{"earlier", "copy"}
+	v.provider.expect(providerExpectation{ID: "splits", Thread: "main", Contains: "split the work", Answer: calls(
+		spawn("earlier", map[string]any{"agent": "worker"}), spawn("copy", map[string]any{"agent": "lead"}))})
+	for _, kind := range kinds {
+		v.provider.expect(providerExpectation{ID: kind, Thread: kind, Answer: textReply("Done by " + kind + ".")})
+	}
+	v.provider.expect(providerExpectation{ID: "waits", Thread: "main", Contains: "do the part of copy", Answer: calls(about("wait_agent", "earlier"), about("wait_agent", "copy"))})
+	v.provider.expect(providerExpectation{ID: "ends", Thread: "main", Contains: "Done by copy.", Answer: textReply("Both are done.")})
+	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "Both are done.", Answer: textReply("Noted.")})
+	c.sendMessage(v.key, session, "split the work")
+	v.provider.reached("notes", "finished", 60*time.Second)
+	c.awaitRest(v.key, session)
+
+	prompt := func(kind string) string { return "user: " + named(kind, "do the part of "+kind) }
+	asked := map[string]askedAs{}
+	for _, kind := range kinds {
+		asked[kind] = v.provider.reached(kind, "finished", 10*time.Second).askedAs(t)
+	}
+	if want := (map[string]askedAs{
+		"earlier": {"claude-haiku-5-5", "You dig.", machineTools, []string{prompt("earlier")}},
+		"copy":    {"claude-opus-5-5", "You lead.", machineTools, []string{prompt("copy")}},
+	}); !reflect.DeepEqual(asked, want) {
+		t.Errorf("the first requests of the two children are\n%q\nwant the earlier version's model and prompt for the child that runs as it\n%q", asked, want)
+	}
+	listed := []string{}
+	for _, thread := range c.threads(v.key, session) {
+		runsAs, _ := thread["agent"].(map[string]any)
+		model, _ := runsAs["model"].(map[string]any)
+		listed = append(listed, fmt.Sprintf("%v named %v, the Session's agent %v, version %v, model %v, system %v, %v",
+			runsAs["type"], runsAs["name"], runsAs["id"] == agent, runsAs["version"], model["id"], runsAs["system"], thread["status"]))
+	}
+	if want := []string{
+		"agent named lead, the Session's agent true, version 2, model anthropic/claude-opus-5-5, system You lead., idle",
+		"agent named worker, the Session's agent true, version 1, model anthropic/claude-haiku-5-5, system You dig., idle",
+		"agent named lead, the Session's agent true, version 2, model anthropic/claude-opus-5-5, system You lead., idle",
+	}; !reflect.DeepEqual(listed, want) {
+		t.Errorf("the Session's threads are listed as\n%s\nwant\n%s", strings.Join(listed, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestAChildOfEachKindIsAskedAsItsOwnAgentWithTheTurnsItsCallNamedAndNoToolAboutChildrenAndAListedChildKeepsItsAgentWhenItsRuntimeIsLost(t *testing.T) {
 	v := newRelayedConversation(t, "TETRAL_AGENT_CONTROLLER_MAX_OPEN_SUBAGENTS=9")
 	c := v.c

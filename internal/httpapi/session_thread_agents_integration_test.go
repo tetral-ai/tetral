@@ -115,3 +115,53 @@ func TestEachThreadIsListedWithTheAgentItRunsAsAndAnInlineAgentHasNeitherAnIDNor
 		t.Fatalf("the thread read alone is %+v; want %+v", read, want[4])
 	}
 }
+
+func TestAThreadThatRunsAsAnEarlierVersionOfTheSessionsAgentIsListedAsThatVersion(t *testing.T) {
+	env := newSessionRealDependenciesIntegrationEnv(t)
+	first := env.request(http.MethodPost, "/v1/agents", `{"name":"worker","model":"anthropic/claude-haiku-5-5","system":"You dig."}`)
+	assertHTTPStatus(t, first, http.StatusOK)
+	var lead struct {
+		ID string `json:"id"`
+	}
+	decodeSessionIntegrationJSON(t, first, &lead)
+	second := env.request(http.MethodPost, "/v1/agents/"+lead.ID, `{"version":1,"name":"lead","model":"anthropic/claude-opus-5-5","system":"You lead.","multiagent":{"type":"multiagent_20261001","subagents":{"type":"enabled","predefined_agents":[{"type":"self"},{"type":"agent","id":"`+lead.ID+`","version":1}]}}}`)
+	assertHTTPStatus(t, second, http.StatusOK)
+	created := env.request(http.MethodPost, "/v1/sessions", `{"agent":{"type":"agent","id":"`+lead.ID+`","version":2},"vault_ids":["`+env.vaultID+`"]}`)
+	assertHTTPStatus(t, created, http.StatusOK)
+	var session sessionIntegrationSessionResponse
+	decodeSessionIntegrationJSON(t, created, &session)
+	var mainThread string
+	if err := env.admin.QueryRowContext(t.Context(), `SELECT main_thread_id FROM sessions WHERE id = $1`, session.ID).Scan(&mainThread); err != nil {
+		t.Fatal(err)
+	}
+	for _, thread := range []struct{ id, agent string }{
+		{"thr_earlier", `{"type":"agent","id":"` + lead.ID + `","version":1,"name":"worker"}`},
+		{"thr_copy", `{"type":"agent","id":"` + lead.ID + `","version":2,"name":"lead"}`},
+	} {
+		if _, err := env.admin.ExecContext(t.Context(),
+			`INSERT INTO session_threads (workspace_id, id, session_id, parent_thread_id, role, visibility, status, agent_json, task_name, created_at, last_active_at, updated_at)
+			 VALUES ($1, $2, $3, $4, 'subagent', 'public', 'idle', $5, $2, now(), now(), now())`,
+			string(workspace.DefaultID), thread.id, session.ID, mainThread, thread.agent); err != nil {
+			t.Fatalf("the thread %s: %v", thread.id, err)
+		}
+	}
+
+	listed := env.request(http.MethodGet, "/v1/sessions/"+session.ID+"/threads?beta=true", "")
+	assertHTTPStatus(t, listed, http.StatusOK)
+	var page struct {
+		Data []json.RawMessage `json:"data"`
+	}
+	decodeSessionIntegrationJSON(t, listed, &page)
+	var got []listedThread
+	for _, raw := range page.Data {
+		got = append(got, threadAsListed(t, raw))
+	}
+	want := []listedThread{
+		{mainThread, "idle", "agent", lead.ID, 2, "lead", "You lead.", "null", true, true},
+		{"thr_earlier", "idle", "agent", lead.ID, 1, "worker", "You dig.", "null", true, true},
+		{"thr_copy", "idle", "agent", lead.ID, 2, "lead", "You lead.", "null", true, true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("the threads are listed as\n%+v\nwant the thread of the earlier version as that version and the copy as the Session's version\n%+v", got, want)
+	}
+}

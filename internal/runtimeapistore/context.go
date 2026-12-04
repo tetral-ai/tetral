@@ -316,13 +316,14 @@ func setLoadedThreadAgentTx(ctx context.Context, tx *dbconnect.Tx, scope *agentc
 		return nil
 	}
 	var mainAgentID string
+	var mainAgentVersion int
 	if err := tx.QueryRow(ctx,
-		`SELECT agent_id FROM sessions WHERE workspace_id = $1 AND id = $2`,
+		`SELECT agent_id, agent_version FROM sessions WHERE workspace_id = $1 AND id = $2`,
 		scope.GetWorkspaceId(), scope.GetSessionId(),
-	).Scan(&mainAgentID); err != nil {
+	).Scan(&mainAgentID, &mainAgentVersion); err != nil {
 		return err
 	}
-	if stored.ID == mainAgentID {
+	if stored.IsVersion(mainAgentID, mainAgentVersion) {
 		thread.Agent = &agentcontrollerv1.LoadedThread_SelfCopy{SelfCopy: &agentcontrollerv1.SelfCopyAgent{}}
 		return nil
 	}
