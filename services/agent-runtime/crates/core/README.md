@@ -109,10 +109,12 @@ not seen `Accepted` and the same one again `Duplicate`. Nothing else is
 needed to recover: a turn always goes on from what is stored. A model
 request left open is ended as failed by a lost Runtime, which counts one try
 and is asked again while the budget lasts; a stored wait before a retry is
-waited; an owed error or an interrupted run is only closed; and a run whose
-latest ended request completed in that same run is only closed with `idle`,
-while a reply of an earlier run does not keep the new run from asking the
-model.
+waited; an owed error or an interrupted run is only closed; and a run that
+holds nothing the model has not seen is only closed with `idle`. A run asks
+the model when it took an input it has not committed yet, when its latest
+request failed and is owed its retry, or when the history holds, after what
+the latest ended request read, a tool result or an entry other than a
+developer's answer to a call.
 
 A thread asked to yield rests at the end of its step. A wait before a retry
 and the wait for the delivery of an interrupt that refused a write end at
@@ -245,24 +247,30 @@ An open call stands as `AwaitsAnswer`, `Denied`, `Runnable` or `Admitted`
    An allow makes its call `Runnable`, a deny `Denied`.
 2. It writes the result of every denied call: the stored message of its
    denial.
-3. It joins every open call that stands at no gate to a gate: first the calls
-   that already run on a computer, then the calls that may run, each group in
-   the order the model named them. A call of the request that is open joins
-   the gate of that reply, and every other call the gate of resumed calls.
-4. It starts calls in the order of each gate's queue, the reply's gate first.
-   The first waiting call starts when it is shared and no exclusive call runs
-   at its gate, or when it is exclusive and nothing runs there. `edit` is
-   exclusive; the other tools are shared.
+3. It joins every open call that does not stand at the thread's gate to it:
+   first the calls that already run on a computer, then the calls that may
+   run, each group in the order the model named them.
+4. It starts calls in the order of the gate's queue. The first waiting call
+   starts when it is shared and no exclusive call runs, or when it is
+   exclusive and nothing runs. `edit` is exclusive; the other tools are
+   shared.
 
 So calls that become free to run in one pass start in the model's order, and
-a call that waits for its answer holds back no call behind it.
+a call that waits for its answer holds back no call behind it. A thread has
+one gate, so a call that is allowed after its reply has ended waits, like any
+other, for a call of that reply that still runs.
 
 A thread that is loaded takes each open call's standing from the call's
 stored row. An answer that Agent Controller holds makes the call `Runnable`
 or `Denied` at the load, whether or not the input that carries the answer is
 committed yet, so calls that were answered while no process held their thread
-start in the model's order and not in the order of their answers. The input
-of such an answer is committed when it is delivered and changes no standing.
+start in the model's order and not in the order of their answers. The inputs
+of such answers that still wait in the mailbox are inputs of the run that
+resumes the calls, which commits them before any of the calls starts; none is
+taken while an interrupt is owed to the thread. An answer whose delivery is
+under way at the load is committed when it arrives and changes no standing,
+and a run that it starts after its call has its result ends without asking
+the model.
 
 A started call is a task of its own. It sends the admission (`admit`, or
 `control` for a `write_stdin`), waits for the call's end (`await_call`), and
@@ -282,7 +290,7 @@ the result and answers the part that enters the history. A call that was
 | with an outcome that stays unknown | makes the thread leave memory; the loaded thread takes each open call from its stored state |
 
 A reply's calls run while the reply still arrives. After the reply's end the
-turn waits until no call stands at a gate. Calls that still wait for an
+turn waits until no call stands at the gate. Calls that still wait for an
 answer then close the run as `requires_action` with their events; otherwise
 the turn asks the model again with the results. A request that failed after
 it named a call is asked again, or ends its run, only after that call has its

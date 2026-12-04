@@ -260,8 +260,11 @@ Invariants a replacement must preserve:
   again only when no declared call lacks one.
 - A call is admitted under its tool-use event, so an admission sent twice
   runs once, and a call found admitted at a load is only awaited.
-- An `edit` runs alone at its gate; calls that become free to run together
-  start in the order the model named them.
+- An `edit` runs alone on its thread, whenever it was allowed; calls that
+  become free to run together start in the order the model named them.
+- A run asks the model only for what the model has not seen: an input, a
+  retry it owes, a tool result or a notice. A developer's answer to a call
+  that already has its result starts no model request.
 - No call leaves the sandbox of a cloud computer's policy, and a call leaves
   a user computer's baseline only with a developer's allow or an automatic
   review's allow.
@@ -702,7 +705,7 @@ tool gauges and command-in-flight gauges retain their existing ownership.
 process hold in memory, loading or loaded; a thread that leaves memory after
 its idle time lowers it, and the next input for that thread loads it again.
 
-Tool calls that wait for a place at one of their thread's gates are the
+Tool calls that wait for a place at their thread's gate are the
 pressure point `runtime_tools`: `runtime_tools_in_progress` counts the calls
 holding a place and `runtime_tools_queued` those waiting for one,
 `runtime_tools_oldest_queued_seconds` is the longest current wait (0 when
