@@ -54,10 +54,12 @@ func TestAnInterruptOfTheMainThreadEndsItsWaitWithNoEffectAndItsCloseAsAcceptedA
 		})
 	}
 	main("opens", "start it", calls(spawn("worker", map[string]any{"fork_turns": "none"})))
-	main("waits", "do the part of worker", calls(about("wait_agent", "worker")))
+	v.provider.expect(providerExpectation{ID: "waits", Thread: "main", Contains: "do the part of worker", Held: true, Answer: calls(about("wait_agent", "worker"))})
 	v.provider.expect(providerExpectation{ID: "works", Thread: "worker", Held: true, Answer: textReply("Worked.")})
 	c.sendMessage(v.key, session, "start it")
 	v.provider.reached("works", "arrived", 60*time.Second)
+	v.provider.reached("waits", "arrived", 60*time.Second)
+	v.provider.release("waits")
 	c.eventually("the wait is called and has no result", 30*time.Second, func() (bool, string) {
 		lines := transcript(c.sessionEvents(v.key, session))
 		return lines[len(lines)-1] == "span.model_request_end is_error=false" && len(c.toolUses(v.key, session)) == 2, strings.Join(lines, "\n")

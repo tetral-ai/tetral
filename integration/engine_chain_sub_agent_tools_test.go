@@ -49,85 +49,151 @@ func (c *engineChain) awaitStoredChildren(session, want string) {
 	})
 }
 
-func TestTheCommandsOfNineChildrenAllReachTheMachineWhileTheirParentWaitsForOneOfThemAndEveryCallEnds(t *testing.T) {
-	v := newConversation(t, "TETRAL_AGENT_CONTROLLER_MAX_OPEN_SUBAGENTS=9")
-	c := v.c
-	laptop := c.connectMachine(v.key, "laptop")
-	session, computers := c.createSessionOn(v.key, c.createAgentAs(v.key, withToolsAndSubAgents("lead", "always_allow")), onTheLaptop(laptop))
-	var children []string
-	var opens []providerReplyEvent
-	var wantCommands, idle []string
-	for index := 1; index <= 9; index++ {
-		name := fmt.Sprintf("worker%d", index)
-		children = append(children, name)
-		opens = append(opens, spawn(name, map[string]any{"fork_turns": "none"}))
-		first, second := "work of "+name+" first", "work of "+name+" second"
-		wantCommands = append(wantCommands, first, second)
-		idle = append(idle, name+" idle")
-		v.provider.expect(providerExpectation{ID: name + " works", Thread: name, Answer: calls(
-			callOf("exec_command", map[string]any{"cmd": first, "computer_id": computers[0]}),
-			callOf("exec_command", map[string]any{"cmd": second, "computer_id": computers[0]}),
-		)})
-		v.provider.expect(providerExpectation{ID: name, Thread: name, Contains: "Process exited", Answer: textReply("Done by " + name + ".")})
-	}
-	v.provider.expect(providerExpectation{ID: "opens nine", Thread: "main", Contains: "split the work", Answer: calls(opens...)})
-	v.provider.expect(providerExpectation{ID: "waits", Thread: "main", Contains: "do the part of worker9", Answer: calls(about("wait_agent", "worker1"))})
-	v.provider.expect(providerExpectation{ID: "ends", Thread: "main", Contains: "final_message", Held: true, Answer: textReply("The first is done.")})
-	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "The first is done.", Answer: textReply("Noted.")})
-	c.sendMessage(v.key, session, "split the work")
-
-	v.provider.reached("waits", "finished", 60*time.Second)
-	c.eventually("the parent's wait is declared", 20*time.Second, func() (bool, string) {
-		lines := transcript(c.sessionEvents(v.key, session))
-		return slices.Contains(lines, "agent.tool_use wait_agent allow"), fmt.Sprint(lines)
+func (c *engineChain) awaitMailsTakenByTheMainThread(session string, mails int) {
+	c.t.Helper()
+	main := c.mainThread(session)
+	c.eventually(fmt.Sprintf("the main thread has taken %d mails", mails), 30*time.Second, func() (bool, string) {
+		taken := c.count(`SELECT count(*) FROM session_runtime_inbox
+			WHERE session_id = $1 AND session_thread_id = $2 AND input_kind = 'agent_mail' AND status IN ('accepted', 'committed')`, session, main)
+		return taken == mails, fmt.Sprintf("it has taken %d", taken)
 	})
-	held := laptop.toolsWithin(18, 30*time.Second)
-	var commands []string
-	for _, instruction := range held {
-		input, _ := instruction.payload["input"].(map[string]any)
-		commands = append(commands, fmt.Sprint(input["cmd"]))
-	}
-	slices.Sort(commands)
-	slices.Sort(wantCommands)
-	state, err := v.provider.state()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var waitReturned bool
-	for _, arrival := range state.Arrivals {
-		waitReturned = waitReturned || arrival.Expectation == "ends"
-	}
-	if !reflect.DeepEqual(commands, wantCommands) || waitReturned {
-		t.Fatalf("with none of them ended and the parent's wait for the first child out (returned: %v), the machine holds the %d commands\n%q\nwant all 18\n%q", waitReturned, len(commands), commands, wantCommands)
-	}
-	laptop.wasSentNoOtherTool()
+}
 
-	for _, instruction := range held {
-		input, _ := instruction.payload["input"].(map[string]any)
-		laptop.ends(instruction, 0, "ended "+fmt.Sprint(input["cmd"])+"\n", "")
-	}
-	v.provider.reached("ends", "arrived", 60*time.Second)
-	c.awaitStoredChildren(session, strings.Join(idle, ", "))
-	v.provider.release("ends")
-	noted := v.provider.reached("notes", "finished", 60*time.Second).asked(t)
-	c.awaitRest(v.key, session)
-
-	ids := c.childrenByName(v.key, session, children...)
-	if got, want := resultsOf(noted.history, "wait_agent"), []string{"task_name: worker1\nsession_thread_id: " + ids["worker1"] + "\nstatus: idle\ntimed_out: false\nfinal_message:\n" + finalAnswer("worker1", "Done by worker1.")}; !reflect.DeepEqual(got, want) {
-		t.Errorf("the parent's wait ended with\n%q\nwant\n%q", got, want)
-	}
-	for _, name := range children {
-		asked := v.provider.reached(name, "finished", 10*time.Second).asked(t)
-		result := func(of string) string {
-			return "Wall time: N seconds\nProcess exited with code 0\nStdout:\nended work of " + name + " " + of + "\n"
-		}
-		got := timeless(resultsOf(asked.history, "exec_command"))
-		slices.Sort(got)
-		if want := []string{result("first"), result("second")}; !reflect.DeepEqual(got, want) {
-			t.Errorf("the child %s was asked next with the results\n%q\nwant each of its two commands' once\n%q", name, got, want)
+func finalAnswersIn(history []string) []string {
+	answers := []string{}
+	for _, line := range history {
+		if strings.HasPrefix(line, "user: Message Type: FINAL_ANSWER") {
+			answers = append(answers, line)
 		}
 	}
-	laptop.wasSentNoOtherTool()
+	return answers
+}
+
+func TestTheCommandsOfNineChildrenAllReachTheMachineWhileTheirParentWaitsForOneOfThemAndEveryCallEnds(t *testing.T) {
+	for _, arrive := range []string{"all nine before the parent's reply ends", "eight before the parent's reply ends and the ninth after its next turn"} {
+		t.Run("the final answers arrive "+arrive, func(t *testing.T) {
+			lastAlone := strings.HasPrefix(arrive, "eight")
+			v := newRelayedConversation(t, "TETRAL_AGENT_CONTROLLER_MAX_OPEN_SUBAGENTS=9")
+			c := v.c
+			toRuntime := v.reachTheRuntimeThroughARelay()
+			laptop := c.connectMachine(v.key, "laptop")
+			session, computers := c.createSessionOn(v.key, c.createAgentAs(v.key, withToolsAndSubAgents("lead", "always_allow")), onTheLaptop(laptop))
+			var children []string
+			var opens []providerReplyEvent
+			var wantCommands, idle, mails []string
+			for index := 1; index <= 9; index++ {
+				name := fmt.Sprintf("worker%d", index)
+				children = append(children, name)
+				opens = append(opens, spawn(name, map[string]any{"fork_turns": "none"}))
+				first, second := "work of "+name+" first", "work of "+name+" second"
+				wantCommands = append(wantCommands, first, second)
+				idle = append(idle, name+" idle")
+				mails = append(mails, "user: "+finalAnswer(name, "Done by "+name+"."))
+				v.provider.expect(providerExpectation{ID: name + " works", Thread: name, Answer: calls(
+					callOf("exec_command", map[string]any{"cmd": first, "computer_id": computers[0]}),
+					callOf("exec_command", map[string]any{"cmd": second, "computer_id": computers[0]}),
+				)})
+				v.provider.expect(providerExpectation{ID: name, Thread: name, Contains: "Process exited", Answer: textReply("Done by " + name + ".")})
+			}
+			v.provider.expect(providerExpectation{ID: "opens nine", Thread: "main", Contains: "split the work", Answer: calls(opens...)})
+			v.provider.expect(providerExpectation{ID: "waits", Thread: "main", Contains: "do the part of worker9", Answer: calls(about("wait_agent", "worker1"))})
+			v.provider.expect(providerExpectation{ID: "ends", Thread: "main", Contains: "final_message", Held: true, Answer: textReply("The first is done.")})
+			v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "The first is done.", Answer: textReply("Noted.")})
+			c.sendMessage(v.key, session, "split the work")
+
+			v.provider.reached("waits", "finished", 60*time.Second)
+			c.eventually("the parent's wait is declared", 20*time.Second, func() (bool, string) {
+				lines := transcript(c.sessionEvents(v.key, session))
+				return slices.Contains(lines, "agent.tool_use wait_agent allow"), fmt.Sprint(lines)
+			})
+			held := laptop.toolsWithin(18, 30*time.Second)
+			commandOf := func(instruction toolInstruction) string {
+				input, _ := instruction.payload["input"].(map[string]any)
+				return fmt.Sprint(input["cmd"])
+			}
+			var commands []string
+			for _, instruction := range held {
+				commands = append(commands, commandOf(instruction))
+			}
+			slices.Sort(commands)
+			slices.Sort(wantCommands)
+			state, err := v.provider.state()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var waitReturned bool
+			for _, arrival := range state.Arrivals {
+				waitReturned = waitReturned || arrival.Expectation == "ends"
+			}
+			if !reflect.DeepEqual(commands, wantCommands) || waitReturned {
+				t.Fatalf("with none of them ended and the parent's wait for the first child out (returned: %v), the machine holds the %d commands\n%q\nwant all 18\n%q", waitReturned, len(commands), commands, wantCommands)
+			}
+			laptop.wasSentNoOtherTool()
+
+			endsTheCommands := func(ofTheNinth bool) {
+				for _, instruction := range held {
+					if strings.HasPrefix(commandOf(instruction), "work of worker9 ") == ofTheNinth {
+						laptop.ends(instruction, 0, "ended "+commandOf(instruction)+"\n", "")
+					}
+				}
+			}
+			endsTheCommands(false)
+			v.provider.reached("ends", "arrived", 60*time.Second)
+			c.awaitMailsTakenByTheMainThread(session, 8)
+			ninth := toRuntime.hold("AcceptAgentMail", beforeTheCall, func([]byte) bool { return true })
+			endsTheCommands(true)
+			ninth.await(30 * time.Second)
+			c.awaitStoredChildren(session, strings.Join(idle, ", "))
+			if !lastAlone {
+				ninth.release()
+				c.awaitMailsTakenByTheMainThread(session, 9)
+			}
+			v.provider.release("ends")
+			noted := v.provider.reached("notes", "finished", 60*time.Second).asked(t)
+			last, turns := noted, [][]string{finalAnswersIn(noted.history)}
+			wantTurns, asksOfTheParent := [][]string{mails}, []string{"opens nine", "waits", "ends", "notes"}
+			if lastAlone {
+				v.provider.expect(providerExpectation{ID: "notes the ninth", Thread: "main", Contains: "Noted.", Answer: textReply("All nine are noted.")})
+				ninth.release()
+				last = v.provider.reached("notes the ninth", "finished", 60*time.Second).asked(t)
+				turns = append(turns, finalAnswersIn(last.history)[len(turns[0]):])
+				wantTurns, asksOfTheParent = [][]string{mails[:8], mails[8:]}, append(asksOfTheParent, "notes the ninth")
+			}
+			c.awaitRest(v.key, session)
+			for _, turn := range turns {
+				slices.Sort(turn)
+			}
+			if got := finalAnswersIn(last.history); len(got) != 9 || !reflect.DeepEqual(turns, wantTurns) {
+				t.Errorf("the parent read %d final answers, turn by turn\n%q\nwant each of the nine once\n%q", len(got), turns, wantTurns)
+			}
+			var asked []string
+			for _, arrival := range v.provider.arrivals() {
+				if slices.Contains(asksOfTheParent, arrival.Expectation) {
+					asked = append(asked, arrival.Expectation)
+				}
+			}
+			if arrivals := len(v.provider.arrivals()); !reflect.DeepEqual(asked, asksOfTheParent) || arrivals != len(asksOfTheParent)+18 {
+				t.Errorf("the model was asked %d times, for the parent %q; want two requests for each of the nine children and for the parent %q", arrivals, asked, asksOfTheParent)
+			}
+
+			ids := c.childrenByName(v.key, session, children...)
+			if got, want := resultsOf(noted.history, "wait_agent"), []string{"task_name: worker1\nsession_thread_id: " + ids["worker1"] + "\nstatus: idle\ntimed_out: false\nfinal_message:\n" + finalAnswer("worker1", "Done by worker1.")}; !reflect.DeepEqual(got, want) {
+				t.Errorf("the parent's wait ended with\n%q\nwant\n%q", got, want)
+			}
+			for _, name := range children {
+				asked := v.provider.reached(name, "finished", 10*time.Second).asked(t)
+				result := func(of string) string {
+					return "Wall time: N seconds\nProcess exited with code 0\nStdout:\nended work of " + name + " " + of + "\n"
+				}
+				got := timeless(resultsOf(asked.history, "exec_command"))
+				slices.Sort(got)
+				if want := []string{result("first"), result("second")}; !reflect.DeepEqual(got, want) {
+					t.Errorf("the child %s was asked next with the results\n%q\nwant each of its two commands' once\n%q", name, got, want)
+				}
+			}
+			laptop.wasSentNoOtherTool()
+		})
+	}
 }
 
 func TestAnEditOfOneChildStartsWhileAnEditOfAnotherChildRuns(t *testing.T) {
