@@ -53,6 +53,7 @@ pub struct StoredChildren {
     pub mails: Vec<agent_controller::DeliverInterAgentMailRequest>,
     pub commands: Vec<agent_controller::AdmitChildInterruptRequest>,
     pub resumptions: Vec<agent_controller::MarkChildThreadActiveRequest>,
+    resumed: Vec<(String, mark_child_thread_active_response::Outcome)>,
     pub settlements: Vec<String>,
     held_lists: Vec<(HeldCall, agent_controller::ListChildThreadsResponse)>,
     pub lists_held: bool,
@@ -183,12 +184,48 @@ impl StoredThread {
         }
     }
 
+    pub fn release_the_commands_about(&mut self, child: &str) {
+        let (about, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.children.waiting)
+            .into_iter()
+            .partition(|(operation, _)| {
+                self.children.commands.iter().any(|command| {
+                    operation_of(&command.source_tool_use_event_id) == *operation
+                        && command.target_child_thread_id == child
+                })
+            });
+        self.children.waiting = others;
+        for (operation, held) in about {
+            let ended = self.children.end_of(&operation);
+            let _ = held.answer(&ended);
+        }
+    }
+
     pub fn release_the_commands(&mut self) {
         self.children.command_waits = CommandWaits::AnsweredAtOnce;
         for (operation, held) in std::mem::take(&mut self.children.waiting) {
             let ended = self.children.end_of(&operation);
             let _ = held.answer(&ended);
         }
+    }
+
+    pub(super) fn accepted_text_of(&self, index: usize) -> Option<String> {
+        let call = &self.calls[index];
+        let accepted = self
+            .children
+            .commands
+            .iter()
+            .any(|command| command.source_tool_use_event_id == call.event)
+            || self
+                .children
+                .resumptions
+                .iter()
+                .any(|resumed| resumed.source_tool_use_event_id == call.event);
+        accepted.then(|| {
+            format!(
+                "{} was accepted. Use list_agents to read the sub-agent's current status.",
+                call.tool
+            )
+        })
     }
 
     pub(super) fn answer_about_children(&mut self, held: HeldCall) {
@@ -229,7 +266,16 @@ impl StoredThread {
             }
             "AdmitChildInterrupt" => {
                 let asked = held.request::<agent_controller::AdmitChildInterruptRequest>();
-                let outcome = if self
+                let admitted_before = self.children.commands.iter().any(|command| {
+                    command.source_tool_use_event_id == asked.source_tool_use_event_id
+                });
+                let outcome = if admitted_before {
+                    admit_child_interrupt_response::Outcome::Committed(
+                        agent_controller::AdmitChildInterruptCommitted {
+                            control_operation_id: operation_of(&asked.source_tool_use_event_id),
+                        },
+                    )
+                } else if self
                     .children
                     .being_closed
                     .contains(&asked.target_child_thread_id)
@@ -284,7 +330,14 @@ impl StoredThread {
                         },
                     )
                 };
-                let outcome = if children
+                let answered_before = children
+                    .resumed
+                    .iter()
+                    .find(|(event, _)| *event == asked.source_tool_use_event_id)
+                    .map(|(_, outcome)| *outcome);
+                let outcome = if let Some(outcome) = answered_before {
+                    outcome
+                } else if children
                     .being_closed
                     .contains(&asked.target_child_thread_id)
                 {
@@ -313,7 +366,16 @@ impl StoredThread {
                         _ => committed(ChildLifecycleDisposition::AlreadyActive),
                     }
                 };
-                children.resumptions.push(asked);
+                if !children
+                    .resumed
+                    .iter()
+                    .any(|(event, _)| *event == asked.source_tool_use_event_id)
+                {
+                    children
+                        .resumed
+                        .push((asked.source_tool_use_event_id.clone(), outcome));
+                    children.resumptions.push(asked);
+                }
                 let _ = held.answer(&agent_controller::MarkChildThreadActiveResponse {
                     outcome: Some(outcome),
                 });
@@ -329,22 +391,10 @@ impl StoredThread {
                 };
                 let result = match self.stored_result(index) {
                     Some(result) => result,
-                    None => {
-                        let accepted = self.children.commands.iter().any(|command| {
-                            command.source_tool_use_event_id == asked.tool_use_event_id
-                        }) || self.children.resumptions.iter().any(|resumed| {
-                            resumed.source_tool_use_event_id == asked.tool_use_event_id
-                        });
-                        let tool = self.calls[index].tool.clone();
-                        if accepted {
-                            let text = format!(
-                                "{tool} was accepted. Use list_agents to read the sub-agent's current status."
-                            );
-                            self.give_result(index, json!(text), false, None)
-                        } else {
-                            self.give_result(index, json!(NO_EFFECT_TEXT), true, None)
-                        }
-                    }
+                    None => match self.accepted_text_of(index) {
+                        Some(text) => self.give_result(index, json!(text), false, None),
+                        None => self.give_result(index, json!(NO_EFFECT_TEXT), true, None),
+                    },
                 };
                 let _ = held.answer(&agent_controller::SettleSubAgentCallResponse {
                     outcome: Some(settle_sub_agent_call_response::Outcome::Settled(

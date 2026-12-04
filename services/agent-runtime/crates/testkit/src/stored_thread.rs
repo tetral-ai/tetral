@@ -598,7 +598,10 @@ impl StoredThread {
             }
             let (output, is_error) = match call.machine.as_ref().map(|machine| &machine.end) {
                 None if call.is_denied() => (json!(denial_text(call)), true),
-                None => (json!(NO_EFFECT_TEXT), true),
+                None => match self.accepted_text_of(index) {
+                    Some(text) => (json!(text), false),
+                    None => (json!(NO_EFFECT_TEXT), true),
+                },
                 Some(Some(MachineEnd::Completed { output, is_error })) => {
                     (output.clone(), *is_error)
                 }
@@ -1311,9 +1314,9 @@ impl StoredThread {
             .filter(|input| input != interrupt)
             .filter(|input| !self.settled.contains(input))
             .filter(|input| {
-                self.rows
-                    .get(input)
-                    .is_none_or(|row| row.kind != TASK_NOTIFICATION)
+                self.rows.get(input).is_none_or(|row| {
+                    row.kind != TASK_NOTIFICATION && (thread_closed || row.kind != AGENT_MAIL)
+                })
             })
             .collect();
         self.settled
