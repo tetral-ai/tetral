@@ -195,13 +195,27 @@ with the request's end. A write that is out, the settlement of a call and a
 review hold back the storing and never the reading. The thread's stream
 limit bounds the asking and the reading up to the stream's last event or
 its failure, and nothing after them; a stream that passes it is dropped and
-counts as a stream that ended early. The reader holds at most 1024 blocks
-that are not stored yet and reads no further until one is taken.
+counts as a stream that ended early.
+
+The reader never waits for the storing. The Gateway gives each text, each
+thought and each tool call of a request one identity and fails the request
+as `provider_stream_limit_exceeded` when it would name more than 4096
+(`maxIdentities`, `services/gateway/packages/provider-gateway/src/providers/resource-policy.ts`).
+`BLOCKS_OF_A_REPLY` (`ports/model_port.rs`) is that number, and
+`crates/testkit/tests/reply_streams.rs` holds the two equal. The reader's
+queue has room for that many blocks and for the stream's end, so the end or
+the failure of every stream the Gateway may send is read while a write, a
+settlement or a review holds back the storing. A stream with one block or
+one thought more is none the Gateway may send: the reader reads no further
+and ends the request as the Gateway would have, with
+`provider_stream_limit_exceeded`, which ends the thread. The blocks that
+wait are the reply's own text, which the thread's history keeps once they
+are stored; the queue holds no copy.
 
 | The reply meets | What is stored |
 | --- | --- |
 | its last event, or a failure that does not end the thread | every block that was read, and then the one end of the request; a failed reply keeps no reasoning that nothing followed |
-| a failure that ends the thread | the block whose write is out, and no block after it; a review that is awaited is ended at once |
+| a failure that ends the thread, or one block or thought more than a request may hold | the block whose write is out, and no block after it; a review that is awaited is ended at once |
 | an interrupt | the block whose write is out as Agent Controller answers it, and no block after it; a review that is awaited is ended |
 | a thread that leaves memory, by a lost custody, a load that is owed or a stop | nothing more; a review that is awaited is ended, and the thread is not terminated for it |
 

@@ -6,10 +6,10 @@ use tetral_runtime_kernel::{
 };
 
 use crate::ids::{EventId, ModelToolCallId};
-use crate::ports::model_port::{FailureClass, ModelEvent, ModelFailure, ModelStream};
+use crate::ports::model_port::{
+    BLOCKS_OF_A_REPLY, FailureClass, ModelEvent, ModelFailure, ModelStream,
+};
 use crate::ports::turn_port::{ReasoningBlock, Usage};
-
-const BLOCKS_HEARD_AHEAD: usize = 1024;
 
 pub(super) struct Said {
     pub(super) call: ModelToolCallId,
@@ -55,7 +55,7 @@ pub(super) struct Listening {
 impl Listening {
     pub(super) fn to<S: ModelStream>(owner: &Spawner, stream: S, deadline: Instant) -> Listening {
         let reader = owner.child();
-        let (speaker, heard) = bounded_queue(BLOCKS_HEARD_AHEAD);
+        let (speaker, heard) = bounded_queue(BLOCKS_OF_A_REPLY + 1);
         let ends_the_thread = Mark::default();
         drop(reader.spawn(read(
             stream,
@@ -100,6 +100,8 @@ async fn read<S: ModelStream>(
     signal: StopSignal,
 ) {
     let mut reasoning = Vec::new();
+    let mut blocks = 0;
+    let mut thoughts = 0;
     let end = loop {
         let event = match race(&signal, within(deadline, stream.next())).await {
             Ok(Ok(Some(Ok(event)))) => event,
@@ -118,6 +120,10 @@ async fn read<S: ModelStream>(
                 };
             }
             ModelEvent::Reasoning { block, .. } => {
+                if thoughts == BLOCKS_OF_A_REPLY {
+                    break StreamEnd::Failed(ModelFailure::of_a_reply_past_its_blocks());
+                }
+                thoughts += 1;
                 reasoning.push(block);
                 continue;
             }
@@ -132,6 +138,10 @@ async fn read<S: ModelStream>(
                 reasoning: std::mem::take(&mut reasoning),
             },
         };
+        if blocks == BLOCKS_OF_A_REPLY {
+            break StreamEnd::Failed(ModelFailure::of_a_reply_past_its_blocks());
+        }
+        blocks += 1;
         if speaker
             .send(Heard::Block(spoken), &signal, None)
             .await

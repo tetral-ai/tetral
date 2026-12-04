@@ -73,6 +73,8 @@ pub struct ModelFailure {
     pub retry_after: Option<Milliseconds>,
 }
 
+pub const BLOCKS_OF_A_REPLY: usize = 4096;
+
 const TURN_ENDING_PROVIDER_CODES: [&str; 6] = [
     "provider_key_unavailable",
     "provider_rate_limited",
@@ -160,6 +162,15 @@ impl ModelFailure {
             RequestErrorKind::RuntimePersistence,
             Retryability::Retryable,
         )
+    }
+
+    pub fn of_a_reply_past_its_blocks() -> ModelFailure {
+        ModelFailure::of_provider(ProviderFailure {
+            code: "provider_stream_limit_exceeded",
+            message: "Provider output exceeded Gateway resource limits.",
+            retryability: Retryability::Final,
+            retry_after: None,
+        })
     }
 
     pub fn of_a_stream_cut_short() -> ModelFailure {

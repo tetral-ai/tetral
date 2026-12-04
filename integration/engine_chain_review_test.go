@@ -382,3 +382,55 @@ func TestARequestThatTheProviderRefusesForGoodReachesTheRuntimeAsAFailureThatIsN
 		t.Fatalf("the model was asked %d times; want twice: the refused request is not sent again", arrivals)
 	}
 }
+
+func TestAReplyThatTheGatewayEndsForGoodBehindManyBlocksWhileItsFirstCommandRunsDeclaresNoCommandAfterTheFirstAndSendsTheMachineNoOther(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	session, computers := c.createSessionOn(v.key, c.createAgentWithTools(v.key, "judged", "auto"), onTheLaptop(laptop))
+	r := &reviewedCommands{v: v, laptop: laptop, session: session, computer: computers[0]}
+	events := []providerReplyEvent{callOf("exec_command", r.free("echo first")), callOf("exec_command", r.reviewed("echo second")), callOf("exec_command", r.free("echo third"))}
+	const words, thoughts = 1040, 18
+	for word := range words {
+		events = append(events, providerReplyEvent{Type: "text", Text: fmt.Sprintf("word %d", word)})
+	}
+	for thought := range thoughts {
+		events = append(events, providerReplyEvent{Type: "reasoning", Text: fmt.Sprintf("thought %d", thought)})
+	}
+	v.provider.expect(providerExpectation{ID: "burst", Contains: "read all", Answer: providerAnswer{Kind: "reply", Events: events}})
+	r.streams = len(v.gateway.callsOf("StreamProviderRequest"))
+	c.sendMessage(v.key, session, "read all")
+	first := r.atTheMachine(30*time.Second, "echo first")
+	r.theReplyIsReadToItsEnd()
+	sent := map[string]int{}
+	for _, frame := range r.frames(r.streams) {
+		sent[frame]++
+	}
+	if want := (map[string]int{"tool_call_complete": 3, "text_complete": words, "thinking_started": 16, "reasoning_complete": 16,
+		"provider_error provider_stream_limit_exceeded retryable=false": 1}); !reflect.DeepEqual(sent, want) {
+		t.Fatalf("the Gateway sent the Runtime the frames %v; want three calls, every word and then its own final failure, %v", sent, want)
+	}
+	declared := func() int { return c.count("SELECT count(*) FROM session_tool_calls WHERE session_id = $1", session) }
+	c.eventually("the Gateway's final failure has ended the thread while its first command runs", 30*time.Second, func() (bool, string) {
+		shown := transcript(c.sessionEvents(v.key, session))
+		return shown[len(shown)-1] == "session.status_terminated", fmt.Sprintf("%d commands are declared and the Session shows last %s", declared(), shown[len(shown)-1])
+	})
+	ended := []string{"session.thread_created", "user.message read all", "session.status_running", "span.model_request_start",
+		"agent.tool_use exec_command allow", "span.model_request_end is_error=true",
+		"agent.tool_result error Tool execution outcome is unknown because the turn ended: the call may have run; check effects before retrying.",
+		"session.error model_request_failed_error: Provider output exceeded Gateway resource limits.", "session.status_terminated"}
+	r.shows("after the Gateway's final failure", ended...)
+	if cancelled := laptop.nextTool(30 * time.Second); cancelled.kind != "tool.cancel" || cancelled.payload["task_id"] != first.payload["task_id"] {
+		t.Fatalf("the machine was sent %s for the task %v; want the first command, the task %v, cancelled", cancelled.kind, cancelled.payload["task_id"], first.payload["task_id"])
+	}
+
+	laptop.ends(first, 0, "done\n", "")
+	if got := declared(); got != 1 {
+		t.Fatalf("%d commands are declared after the first command ended; want the first alone: the reply ended for good before the two after it were declared", got)
+	}
+	r.shows("after the first command ended", ended...)
+	laptop.wasSentNoOtherTool()
+	if arrivals := len(v.provider.arrivals()); arrivals != 1 {
+		t.Fatalf("the model was asked %d times; want once: the failed request is not sent again", arrivals)
+	}
+}

@@ -7,11 +7,15 @@ use runtime_commands::{MODEL, start_reviewed};
 use serde_json::json;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::ReviewToken;
+use tetral_runtime_core::ports::model_port::BLOCKS_OF_A_REPLY;
 use tetral_runtime_core::ports::reviewer_port::{ReasonCode, Review};
 use tetral_runtime_core::session::RegistrySettings;
 use tetral_runtime_core::thread::snapshot::ThreadAgent;
-use tetral_runtime_protocol::tetral::agent_controller::v1::SelfCopyAgent;
 use tetral_runtime_protocol::tetral::agent_controller::v1::loaded_thread::Agent as LoadedAgent;
+use tetral_runtime_protocol::tetral::agent_controller::v1::{
+    CommitRuntimeTerminationRequest, SelfCopyAgent,
+};
+use tetral_runtime_testkit::fake_gateway::OpenStream;
 use tetral_runtime_testkit::fake_reviewer::{HeldReview, denial, fake_reviewer};
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::stored_thread::{StoredThread, answer_stale};
@@ -960,6 +964,236 @@ fn a_failure_that_the_thread_cannot_outlive_and_meets_the_store_of_a_block_store
                 counted(&turns.methods, "CommitRuntimeTermination"),
             ),
             (true, 0, vec!["WriteEvent"], 1)
+        );
+    });
+}
+
+fn word(block: usize) -> (String, String) {
+    (format!("evt_word_{block}"), format!("word {block}"))
+}
+
+fn says_words(stream: &mut OpenStream, blocks: std::ops::Range<usize>) {
+    for block in blocks {
+        let (event, text) = word(block);
+        stream.send(said(&event, &text));
+    }
+}
+
+async fn terminated_for(turns: &mut ToolTurns<'_>) -> String {
+    let held = turns.until("CommitRuntimeTermination").await;
+    let code = held
+        .request::<CommitRuntimeTerminationRequest>()
+        .failure
+        .map(|failure| failure.code)
+        .unwrap_or_default();
+    turns.serve(held);
+    turns.rest().await;
+    code
+}
+
+#[test]
+fn a_reply_may_hold_as_many_blocks_as_the_gateway_lets_one_request_name() {
+    let policy = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../gateway/packages/provider-gateway/src/providers/resource-policy.ts");
+    let text = std::fs::read_to_string(&policy)
+        .unwrap_or_else(|error| panic!("{}: {error}", policy.display()));
+    let stated: Vec<usize> = text
+        .split("maxIdentities:")
+        .skip(1)
+        .map(|rest| {
+            let digits: String = rest
+                .trim_start()
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse().unwrap_or_else(|error| {
+                panic!("the Gateway states the identities of a request as a number: {error}")
+            })
+        })
+        .collect();
+
+    assert_eq!(stated, [BLOCKS_OF_A_REPLY]);
+}
+
+#[test]
+fn a_reply_of_as_many_blocks_as_a_request_may_hold_is_read_to_its_end_while_the_store_of_its_first_block_is_held_and_every_block_is_stored_in_its_order()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let config = tool_config(1, MODEL, &every_tool("always_allow"));
+        let mut turns = ToolTurns::start(&recorded, with_a_short_stream_limit(), config);
+        let delivery = turns.message("rin_1");
+        turns
+            .answered(delivery)
+            .await
+            .expect("the input is accepted");
+        let mut stream = turns.until_asked().await.open();
+        says_words(&mut stream, 0..1);
+        let held = turns.until("WriteEvent").await;
+        says_words(&mut stream, 1..BLOCKS_OF_A_REPLY - 1);
+        stream.send(tool_use("last", "exec_command", &exec(CLOUD, "make")));
+        stream.send(finished());
+        turns.rest().await;
+        assert_eq!((stream.is_dropped(), turns.stored.calls().len()), (true, 0));
+        past_the_streams_time_limit(&mut turns).await;
+        turns.serve(held);
+        turns.through("WriteRequestEnd").await;
+        ends(&mut turns, "last", output("made")).await;
+        let asked = closes_with_text(&mut turns, "done").await;
+
+        let mut stored: Vec<(String, String)> = (0..BLOCKS_OF_A_REPLY - 1)
+            .map(|block| ("text".to_owned(), word(block).1))
+            .collect();
+        stored.extend(pairs(&[("call", "last"), ("result", "last")]));
+        assert_eq!(reply_parts(&asked), stored);
+        assert_eq!(turns.stored.turn_errors(), []);
+    });
+}
+
+#[test]
+fn a_failure_that_the_thread_cannot_outlive_after_as_many_blocks_as_a_request_may_hold_ends_the_review_that_is_awaited_and_nothing_from_the_reviewed_call_on_is_stored()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let config = tool_config(1, MODEL, &every_tool("auto"));
+        let (port, mut reviewer) = fake_reviewer();
+        let harness = start_reviewed(&recorded, registry_settings(), port);
+        let mut turns = ToolTurns::over(&recorded, harness, config);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[("fetch", "exec_command", escalated(LAPTOP, "curl"))],
+        )
+        .await;
+        let review = turns.serving(reviewer.next()).await;
+        says_words(&mut stream, 1..BLOCKS_OF_A_REPLY - 1);
+        stream.send(tool_use("plain", "exec_command", &exec(LAPTOP, "ls")));
+        stream.send(provider_error_that_ends_the_thread(
+            "provider_stream_limit_exceeded",
+        ));
+        let code = terminated_for(&mut turns).await;
+        let after_the_failure = (
+            stream.is_dropped(),
+            review.is_dropped(),
+            turns.stored.calls().len(),
+            code.as_str(),
+        );
+        assert_eq!(
+            after_the_failure,
+            (true, true, 0, "provider_stream_limit_exceeded")
+        );
+        let writes = turns.methods.len();
+        review.answer(Review::Allow);
+        turns.rest().await;
+
+        assert_eq!(turns.methods.len() - writes, 0);
+        assert_eq!(turns.stored.calls(), []);
+    });
+}
+
+#[test]
+fn a_reply_of_one_block_more_than_a_request_may_hold_is_ended_as_past_its_limit_with_the_review_that_is_awaited_and_nothing_from_the_reviewed_call_on_is_stored()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let config = tool_config(1, MODEL, &every_tool("auto"));
+        let (port, mut reviewer) = fake_reviewer();
+        let harness = start_reviewed(&recorded, registry_settings(), port);
+        let mut turns = ToolTurns::over(&recorded, harness, config);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[("fetch", "exec_command", escalated(LAPTOP, "curl"))],
+        )
+        .await;
+        let review = turns.serving(reviewer.next()).await;
+        says_words(&mut stream, 1..BLOCKS_OF_A_REPLY);
+        stream.send(tool_use("plain", "exec_command", &exec(LAPTOP, "ls")));
+        let code = terminated_for(&mut turns).await;
+        let after_the_last_block = (
+            stream.is_dropped(),
+            review.is_dropped(),
+            turns.stored.calls().len(),
+            code.as_str(),
+        );
+        assert_eq!(
+            after_the_last_block,
+            (true, true, 0, "provider_stream_limit_exceeded")
+        );
+        let writes = turns.methods.len();
+        review.answer(Review::Allow);
+        turns.rest().await;
+
+        assert_eq!(turns.methods.len() - writes, 0);
+        assert_eq!(turns.stored.calls(), []);
+    });
+}
+
+#[test]
+fn a_reply_of_one_block_more_than_a_request_may_hold_keeps_the_block_whose_write_is_out_as_it_is_answered_and_stores_no_block_after_it()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let config = tool_config(1, MODEL, &every_tool("always_allow"));
+        let mut turns = ToolTurns::start(&recorded, registry_settings(), config);
+        let delivery = turns.message("rin_1");
+        turns
+            .answered(delivery)
+            .await
+            .expect("the input is accepted");
+        let mut stream = turns.until_asked().await.open();
+        says_words(&mut stream, 0..1);
+        let held = turns.until("WriteEvent").await;
+        stream.send(tool_use("plain", "exec_command", &exec(LAPTOP, "ls")));
+        says_words(&mut stream, 2..BLOCKS_OF_A_REPLY + 1);
+        turns.rest().await;
+        let read_to_its_limit = stream.is_dropped();
+        turns.serve(held);
+        let after_the_write_that_was_out = turns.methods.len();
+        let code = terminated_for(&mut turns).await;
+
+        assert_eq!(
+            (
+                read_to_its_limit,
+                turns.stored.calls().len(),
+                counted(&turns.methods[after_the_write_that_was_out..], "WriteEvent"),
+                code.as_str(),
+            ),
+            (true, 0, 0, "provider_stream_limit_exceeded")
+        );
+    });
+}
+
+#[test]
+fn a_reply_of_one_thought_more_than_a_request_may_hold_is_ended_as_past_its_limit() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let config = tool_config(1, MODEL, &every_tool("always_allow"));
+        let mut turns = ToolTurns::start(&recorded, registry_settings(), config);
+        let delivery = turns.message("rin_1");
+        turns
+            .answered(delivery)
+            .await
+            .expect("the input is accepted");
+        let mut stream = turns.until_asked().await.open();
+        stream.send(thinking_started("evt_think"));
+        let held = turns.until("WriteEvent").await;
+        for thought in 0..=BLOCKS_OF_A_REPLY {
+            stream.send(reasoning("evt_think", &format!("thought {thought}")));
+        }
+        turns.rest().await;
+        let read_to_its_limit = stream.is_dropped();
+        turns.serve(held);
+        let code = terminated_for(&mut turns).await;
+
+        assert_eq!(
+            (read_to_its_limit, code.as_str()),
+            (true, "provider_stream_limit_exceeded")
         );
     });
 }
