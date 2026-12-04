@@ -3,6 +3,7 @@ package integration
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -105,6 +106,78 @@ func TestCallsOfOneReplyThatShareRunTogetherAnEditRunsAloneAndEachCallRunsOnce(t
 		t.Fatalf("the four calls left %v observations of a wait at a gate; want one for each", waits)
 	}
 	laptop.wasSentNoOtherTool()
+}
+
+func TestACallAllowedAfterItsReplyEndedWaitsForTheCallOfThatReplyThatStillRunsWhenEitherIsAnEdit(t *testing.T) {
+	v := newConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	for _, way := range []struct{ asked, running, words string }{
+		{asked: "exec_command", running: "edit", words: "edit, then build"},
+		{asked: "edit", running: "exec_command", words: "build, then edit"},
+	} {
+		agent := c.createAgentWithToolset(v.key, "asks before "+way.asked, toolset("always_allow", map[string]map[string]any{
+			way.asked: {"permission_policy": map[string]any{"type": "always_ask"}},
+		}))
+		session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+		edit, command, _ := anEditThenACommand(computers[0])
+		sent := map[string]map[string]any{"edit": theEditSent, "exec_command": theCommandSent}
+		results := map[string]string{"edit": edited, "exec_command": built}
+		finish := func(instruction toolInstruction, tool string) {
+			if tool == "edit" {
+				laptop.edits(instruction)
+			} else {
+				laptop.ends(instruction, 0, "built\n", "")
+			}
+		}
+		calls := []providerReplyEvent{callOf("edit", edit), callOf("exec_command", command)}
+		if way.running == "exec_command" {
+			slices.Reverse(calls)
+		}
+		v.provider.expect(providerExpectation{ID: "calls, " + way.words, Contains: way.words, Answer: providerAnswer{Kind: "reply", Events: calls}})
+		v.provider.expect(providerExpectation{ID: "done, " + way.words, Contains: "built", Answer: textReply("Done.")})
+
+		c.sendMessage(v.key, session, way.words)
+		first := laptop.nextTool(30 * time.Second)
+		ended := []string{
+			"session.thread_created",
+			"user.message " + way.words,
+			"session.status_running",
+			"span.model_request_start",
+			"agent.tool_use " + way.running + " allow",
+			"agent.tool_use " + way.asked + " ask",
+			"span.model_request_end is_error=false",
+		}
+		c.awaitTimelessTranscript(v.key, session, 30*time.Second, ended...)
+		uses := c.toolUses(v.key, session)
+		laptop.isSent(first, uses[0], sent[way.running])
+		c.awaitAtTheGates(1, 0)
+
+		c.allow(v.key, session, uses[1])
+		c.awaitAtTheGates(1, 1)
+		if got, want := c.callRows(session, uses), []string{"resolving allow result=false", "resolving allow result=false"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: while the first call runs and the allowed one waits their rows are %v; want %v", way.words, got, want)
+		}
+		laptop.wasSentNoOtherTool()
+
+		finish(first, way.running)
+		second := laptop.nextTool(30 * time.Second)
+		laptop.isSent(second, uses[1], sent[way.asked])
+		c.awaitAtTheGates(1, 0)
+		finish(second, way.asked)
+		v.provider.reached("done, "+way.words, "finished", 30*time.Second)
+		c.awaitTimelessTranscript(v.key, session, 30*time.Second, append(ended,
+			"user.tool_confirmation allow",
+			"agent.tool_result ok "+results[way.running],
+			"agent.tool_result ok "+results[way.asked],
+			"span.model_request_start",
+			"agent.message Done.",
+			"span.model_request_end is_error=false",
+			"session.status_idle end_turn",
+		)...)
+		c.awaitAtTheGates(0, 0)
+		laptop.wasSentNoOtherTool()
+	}
 }
 
 func TestAnInterruptCancelsTheCallThatRunsAndStartsNoCallThatWaitedBehindIt(t *testing.T) {

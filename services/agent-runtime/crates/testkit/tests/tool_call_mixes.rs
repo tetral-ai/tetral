@@ -61,21 +61,14 @@ impl Dice {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Queue {
-    OfAReply(String),
-    OfResumedCalls,
-}
-
 #[derive(Default)]
 struct Gates {
-    queue: Vec<(Queue, String)>,
+    queue: Vec<String>,
     started: BTreeSet<String>,
     answers: BTreeMap<String, String>,
     answer_lost: BTreeSet<String>,
     unheard: BTreeSet<String>,
-    batch: Vec<(Queue, String)>,
-    cut_by_the_load: Option<String>,
+    batch: Vec<String>,
     tended_since_the_load: bool,
     a_denial_is_sent_again: bool,
 }
@@ -106,10 +99,9 @@ impl Gates {
         self.batch.clear();
         self.tended_since_the_load = false;
         self.a_denial_is_sent_again = false;
-        self.cut_by_the_load = stored.open_request().map(str::to_owned);
         for call in stored.calls() {
             if call.result.is_none() && call.machine.is_some() {
-                self.queue.push((Queue::OfResumedCalls, call.event.clone()));
+                self.queue.push(call.event.clone());
                 self.started.insert(call.event.clone());
             }
         }
@@ -121,26 +113,19 @@ impl Gates {
                 .queue
                 .iter()
                 .chain(&self.batch)
-                .any(|(_, event)| *event == call.event);
+                .any(|event| *event == call.event);
             let unheard = self.unheard.contains(&call.call);
             if known || unheard || call.result.is_some() || !may_run(call, self, stored) {
                 continue;
             }
-            let runs = stored.open_request() == Some(call.request.as_str())
-                && self.cut_by_the_load.as_deref() != Some(call.request.as_str());
-            let queue = if runs {
-                Queue::OfAReply(call.request.clone())
-            } else {
-                Queue::OfResumedCalls
-            };
-            self.batch.push((queue, call.event.clone()));
+            self.batch.push(call.event.clone());
         }
     }
 
     fn joins(&mut self, stored: &StoredThread) {
         let declared = |event: &String| stored.calls().iter().position(|call| call.event == *event);
         let mut batch = std::mem::take(&mut self.batch);
-        batch.sort_by_key(|(_, event)| declared(event));
+        batch.sort_by_key(declared);
         self.queue.extend(batch);
         self.tended_since_the_load = true;
     }
@@ -150,25 +135,24 @@ impl Gates {
             return;
         }
         self.joins(stored);
-        let Some(place) = self.queue.iter().position(|(_, queued)| queued == event) else {
-            panic!("the call {event} starts and never joined a queue");
+        let Some(place) = self.queue.iter().position(|queued| queued == event) else {
+            panic!("the call {event} starts and never joined its thread's queue");
         };
-        let queue = self.queue[place].0.clone();
         let exclusive = |event: &str| {
             stored
                 .calls()
                 .iter()
                 .any(|call| call.event == event && call.tool == "edit")
         };
-        for (index, (of, other)) in self.queue.iter().enumerate() {
-            if *of != queue || other == event || has_a_result(stored, other) {
+        for (index, other) in self.queue.iter().enumerate() {
+            if other == event || has_a_result(stored, other) {
                 continue;
             }
             let runs = self.started.contains(other);
             let together = !exclusive(event) && !exclusive(other);
             assert!(
                 index > place || runs || together,
-                "the call {event} starts before {other}, which stands ahead of it in its queue and runs alone or lets it run only alone"
+                "the call {event} starts before {other}, which stands ahead of it in its thread's queue and runs alone or lets it run only alone"
             );
             assert!(
                 !runs || together,
@@ -185,36 +169,22 @@ impl Gates {
                 .iter()
                 .any(|call| call.event == event && call.tool == "edit")
         };
-        let mut queues: Vec<&Queue> = Vec::new();
-        for (queue, _) in &self.queue {
-            if !queues.contains(&queue) {
-                queues.push(queue);
-            }
-        }
-        for queue in queues {
-            let open: Vec<&String> = self
-                .queue
-                .iter()
-                .filter(|(of, event)| of == queue && !has_a_result(stored, event))
-                .map(|(_, event)| event)
-                .collect();
-            let running: Vec<&&String> = open
-                .iter()
-                .filter(|event| self.started.contains(**event))
-                .collect();
-            let Some(first) = open.iter().find(|event| !self.started.contains(**event)) else {
-                continue;
-            };
-            let free = if exclusive(first) {
-                running.is_empty()
-            } else {
-                !running.iter().any(|event| exclusive(event))
-            };
-            if free {
-                return Some((*first).clone());
-            }
-        }
-        None
+        let open: Vec<&String> = self
+            .queue
+            .iter()
+            .filter(|event| !has_a_result(stored, event))
+            .collect();
+        let running: Vec<&&String> = open
+            .iter()
+            .filter(|event| self.started.contains(**event))
+            .collect();
+        let first = open.iter().find(|event| !self.started.contains(**event))?;
+        let free = if exclusive(first) {
+            running.is_empty()
+        } else {
+            !running.iter().any(|event| exclusive(event))
+        };
+        free.then(|| (*first).clone())
     }
 }
 

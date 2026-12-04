@@ -38,8 +38,7 @@ const GATE_WAIT: &str = "permit_wait";
 const NOT_EXECUTED: &str = "The tool call was not executed.";
 
 pub(super) struct Work {
-    reply: Gate,
-    resumption: Gate,
+    gate: Gate,
     tasks: Scope,
     reports: QueueReceiver<Report>,
     reporter: QueueSender<Report>,
@@ -74,8 +73,7 @@ impl Work {
     pub(super) fn of<B, M, R>(desk: &Desk<B, M, R>) -> Work {
         let (reporter, reports) = bounded_queue(DEFAULT_QUEUE_BOUND);
         Work {
-            reply: Gate::of(desk.pressure.clone()),
-            resumption: Gate::of(desk.pressure.clone()),
+            gate: Gate::of(desk.pressure.clone()),
             tasks: desk.owner.child(),
             reports,
             reporter,
@@ -83,11 +81,10 @@ impl Work {
     }
 
     pub(super) fn has_a_call_in_flight(&self) -> bool {
-        !self.reply.is_empty() || !self.resumption.is_empty()
+        !self.gate.is_empty()
     }
 
     fn enqueue<B, M, R>(&mut self, desk: &Desk<B, M, R>, thread: &Resident) {
-        let open = thread.stored.requests.open.as_ref().map(|open| &open.id);
         let begun = |standing| {
             thread
                 .stored
@@ -97,29 +94,21 @@ impl Work {
                 .filter(move |call| call.standing == standing)
         };
         for call in begun(Standing::Admitted).chain(begun(Standing::Runnable)) {
-            if self.reply.holds(&call.event) || self.resumption.holds(&call.event) {
+            if self.gate.holds(&call.event) {
                 continue;
             }
             let class = Tool::named(&call.tool).map_or(GateClass::Shared, Tool::class);
             let wait = observe(GATE_WAIT, &call_fields(&desk.scope, &call.request));
-            let gate = if open == Some(&call.request) {
-                &mut self.reply
-            } else {
-                &mut self.resumption
-            };
-            gate.join(call.event.clone(), class, wait);
+            self.gate.join(call.event.clone(), class, wait);
         }
     }
 
     fn start_next(&mut self) -> Option<EventId> {
-        self.reply
-            .start_next()
-            .or_else(|| self.resumption.start_next())
+        self.gate.start_next()
     }
 
     fn release(&mut self, call: &EventId) {
-        self.reply.release(call);
-        self.resumption.release(call);
+        self.gate.release(call);
     }
 
     fn spawn<B, M, R>(&self, desk: &Desk<B, M, R>, call: EventId, launch: Launch)

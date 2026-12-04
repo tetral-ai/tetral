@@ -1126,6 +1126,91 @@ fn a_thread_loaded_after_a_crash_takes_each_open_call_at_the_step_its_stored_sta
     });
 }
 
+#[test]
+fn a_call_allowed_after_its_reply_ended_waits_for_the_call_of_that_reply_that_still_runs_when_either_is_an_edit()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut seen = Vec::new();
+        for (running, asked) in [("edit", "exec_command"), ("exec_command", "edit")] {
+            let config = tool_config(
+                1,
+                MODEL,
+                &[(running, true, "always_allow"), (asked, true, "always_ask")],
+            );
+            let mut turns = ToolTurns::start(&recorded, registry_settings(), config);
+            let input = |tool: &str| match tool {
+                "edit" => edit(LAPTOP, "/home/dev/project/a"),
+                _ => exec(LAPTOP, "make"),
+            };
+            let mut stream = replying(
+                &mut turns,
+                "rin_1",
+                &[
+                    ("first", running, input(running)),
+                    ("second", asked, input(asked)),
+                ],
+            )
+            .await;
+            stream.send(finished());
+            turns
+                .until_stored(|stored| {
+                    stored.open_request().is_none()
+                        && stored.call("second").is_some()
+                        && stored
+                            .call("first")
+                            .is_some_and(|call| call.machine.is_some())
+                })
+                .await;
+            turns.rest().await;
+            let allow = turns.answer_call("rin_allow", "second", "allow", None);
+            allowed_or_denied(&mut turns, allow).await;
+            turns
+                .until_stored(|stored| stored.has_settled("rin_allow"))
+                .await;
+            turns.rest().await;
+            let while_the_first_runs = (
+                admitted(&turns),
+                gauges(&turns),
+                turns.stored.open_request().is_none(),
+                stop(&turns).0,
+            );
+            ends(&mut turns, "first", output("first done")).await;
+            ends(&mut turns, "second", output("second done")).await;
+            closes_with_text(&mut turns, "done").await;
+            let first = turns
+                .stored
+                .call("first")
+                .and_then(|call| call.result.clone());
+            let second = turns
+                .stored
+                .call("second")
+                .and_then(|call| call.machine.clone());
+            seen.push((
+                while_the_first_runs,
+                first.map(|result| result.at) < second.map(|machine| machine.started),
+                admitted(&turns),
+                turns.asked.len(),
+            ));
+            turns.harness.root.close().await;
+        }
+        let one_runs_and_one_waits = (
+            vec!["first".to_owned()],
+            (Some(1.0), Some(1.0)),
+            true,
+            "running".to_owned(),
+        );
+        let in_turn = (
+            one_runs_and_one_waits,
+            true,
+            vec!["first".to_owned(), "second".to_owned()],
+            2,
+        );
+        assert_eq!(seen, [in_turn.clone(), in_turn]);
+    });
+}
+
 async fn two_calls_wait_for_their_answers(turns: &mut ToolTurns<'_>) {
     let mut stream = replying(
         turns,
