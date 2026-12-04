@@ -176,6 +176,65 @@ func TestACallThatMayRunStartsWhileAnEarlierCallOfItsReplyWaitsForTheDevelopersA
 	laptop.wasSentNoOtherTool()
 }
 
+func TestCallsAllowedWhileTheirReplyStillRunsStartInTheOrderTheirAnswersAreCommitted(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	edit, command, reply := anEditThenACommand(computers[0])
+	reply.PauseAfterToolCalls = 2
+	v.provider.expect(providerExpectation{ID: "calls", Route: "anthropic-messages", Contains: "fix it", Answer: reply})
+	v.provider.expect(providerExpectation{ID: "fixed", Contains: "built", Answer: textReply("Fixed.")})
+
+	c.sendMessage(v.key, session, "fix it")
+	c.eventually("both calls are declared", 30*time.Second, func() (bool, string) {
+		uses := c.toolUses(v.key, session)
+		return len(uses) == 2, fmt.Sprint(uses)
+	})
+	uses := c.toolUses(v.key, session)
+	commit := v.controller.hold("CommitInputs", beforeItsAnswer, of(session))
+	c.allow(v.key, session, uses[1])
+	commit.await(30 * time.Second)
+	c.allow(v.key, session, uses[0])
+	overlapping := []string{"messages committed", "tool_confirmation committed", "tool_confirmation accepted"}
+	c.eventually("the Runtime holds the edit's answer while the command's answer is being committed", 30*time.Second, func() (bool, string) {
+		got := statuses(c.inbox(session))
+		return reflect.DeepEqual(got, overlapping), fmt.Sprint(got)
+	})
+	if got, want := c.callRows(session, uses), []string{"resolving allow result=false", "resolving allow result=false"}; len(laptop.tools) != 0 || v.provider.arrivals()[0].Finished || !reflect.DeepEqual(got, want) {
+		t.Fatalf("before the Runtime hears of either commit the machine holds %d instructions, the reply has ended: %v, and the calls' rows are %v; want no instruction, an open reply and the rows %v", len(laptop.tools), v.provider.arrivals()[0].Finished, got, want)
+	}
+	commit.release()
+
+	c.awaitAtTheGates(1, 1)
+	first := laptop.nextTool(30 * time.Second)
+	laptop.isSent(first, uses[1], theCommandSent)
+	if got, want := statuses(c.inbox(session)), []string{"messages committed", "tool_confirmation committed", "tool_confirmation committed"}; !reflect.DeepEqual(got, want) || v.provider.arrivals()[0].Finished || len(v.loadsOf(session)) != 1 {
+		t.Fatalf("while the command runs the stored inputs are %q, the reply has ended: %v, and the thread was read %d times; want %q, an open reply and one read", got, v.provider.arrivals()[0].Finished, len(v.loadsOf(session)), want)
+	}
+	laptop.wasSentNoOtherTool()
+	laptop.ends(first, 0, "built\n", "")
+	second := laptop.nextTool(30 * time.Second)
+	laptop.isSent(second, uses[0], theEditSent)
+	laptop.edits(second)
+	v.provider.release("calls")
+
+	asked := v.provider.reached("fixed", "finished", 30*time.Second).asked(t)
+	if got, want := timeless(asked.history), []string{
+		"user: fix it",
+		"assistant: calls edit " + quoted(edit),
+		"assistant: calls exec_command " + quoted(command),
+		"user: result of exec_command " + quoted(built),
+		"user: result of edit " + quoted(edited),
+		"user: Approval allowed",
+		"user: Approval allowed",
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the model was asked again with the history %q; want %q", got, want)
+	}
+	laptop.wasSentNoOtherTool()
+}
+
 func TestCallsAllowedWhileNoRuntimeHoldsTheirThreadRunInTheModelsOrderWhenARuntimeLoadsIt(t *testing.T) {
 	v := newRelayedConversation(t)
 	c := v.c

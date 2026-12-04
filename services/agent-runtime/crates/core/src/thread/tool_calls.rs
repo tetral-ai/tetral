@@ -518,6 +518,7 @@ where
     R: ReviewerPort,
 {
     while thread.interrupt.is_none() {
+        work.enqueue(desk, thread);
         let a_request_is_open = thread.stored.requests.open.is_some();
         if let Some(input) = thread
             .stored
@@ -547,7 +548,6 @@ where
             .await?;
             continue;
         }
-        work.enqueue(desk, thread);
         let Some(started) = work.start_next() else {
             break;
         };

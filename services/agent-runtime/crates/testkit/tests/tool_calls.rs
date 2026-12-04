@@ -7,8 +7,10 @@ use runtime_commands::{MODEL, start_reviewed};
 use serde_json::{Value, json};
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ports::reviewer_port::{ReasonCode, Review};
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
+use tetral_runtime_testkit::fake_agent_controller::HeldCall;
 use tetral_runtime_testkit::fake_reviewer::{denial, fake_reviewer};
 use tetral_runtime_testkit::runtime_harness::{
     FLUSH_BUDGET, recorded_telemetry, recorded_telemetry_keeping_repeats,
@@ -1208,6 +1210,110 @@ fn a_call_allowed_after_its_reply_ended_waits_for_the_call_of_that_reply_that_st
             2,
         );
         assert_eq!(seen, [in_turn.clone(), in_turn]);
+    });
+}
+
+async fn until_a_call_is_declared(turns: &mut ToolTurns<'_>) -> HeldCall {
+    loop {
+        let held = turns.until("WriteEvent").await;
+        let declares = held
+            .request::<agent_controller::WriteEventRequest>()
+            .tool_declaration
+            .is_some();
+        if declares {
+            return held;
+        }
+        turns.serve(held);
+    }
+}
+
+#[test]
+fn a_call_joins_its_threads_queue_when_the_runtime_learns_it_may_run_whatever_the_order_the_model_declared()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let change = ("change", "edit", edit(CLOUD, "/workspace/a"));
+        let build = ("build", "exec_command", exec(CLOUD, "make"));
+        for (earlier, later) in [("build", "change"), ("change", "build")] {
+            let config = tool_config(1, MODEL, &every_tool("always_ask"));
+            let mut turns = ToolTurns::start(&recorded, registry_settings(), config);
+            let mut stream = replying(&mut turns, "rin_1", &[change.clone(), build.clone()]).await;
+            turns
+                .until_stored(|stored| stored.call("build").is_some())
+                .await;
+            turns.rest().await;
+            let first = turns.answer_call("rin_earlier", earlier, "allow", None);
+            let first = turns.resolve(first);
+            let commit = turns.until("CommitInputs").await;
+            let second = turns.answer_call("rin_later", later, "allow", None);
+            allowed_or_denied(&mut turns, second).await;
+            turns.rest().await;
+            let both_answers_wait_for_one_commit = (
+                turns.stored.has_settled("rin_earlier"),
+                turns.stored.has_settled("rin_later"),
+                admitted(&turns),
+            );
+            turns.serve(commit);
+            turns
+                .until_stored(|stored| stored.has_settled("rin_later"))
+                .await;
+            turns.answered(first).await.expect("it is answered");
+            turns.rest().await;
+            assert_eq!(
+                both_answers_wait_for_one_commit,
+                (false, false, Vec::<String>::new())
+            );
+            assert_eq!(
+                (admitted(&turns), gauges(&turns)),
+                (vec![earlier.to_owned()], (Some(1.0), Some(1.0)))
+            );
+            ends(&mut turns, earlier, output("done")).await;
+            ends(&mut turns, later, output("done")).await;
+            stream.send(finished());
+            closes_with_text(&mut turns, "done").await;
+            assert_eq!(admitted(&turns), ["change", "build"]);
+            turns.harness.root.close().await;
+        }
+
+        let config = tool_config(
+            1,
+            MODEL,
+            &[
+                ("edit", true, "always_ask"),
+                ("exec_command", true, "always_allow"),
+            ],
+        );
+        let mut turns = ToolTurns::start(&recorded, registry_settings(), config);
+        let mut stream = replying(&mut turns, "rin_1", &[change]).await;
+        turns
+            .until_stored(|stored| stored.call("change").is_some())
+            .await;
+        turns.rest().await;
+        stream.send(tool_use(build.0, build.1, &build.2));
+        let declaration = until_a_call_is_declared(&mut turns).await;
+        let allow = turns.answer_call("rin_change", "change", "allow", None);
+        allowed_or_denied(&mut turns, allow).await;
+        turns.rest().await;
+        let the_answer_waits_for_the_declaration = (
+            turns.stored.has_settled("rin_change"),
+            turns.stored.call("build").is_some(),
+        );
+        turns.serve(declaration);
+        turns
+            .until_stored(|stored| stored.has_settled("rin_change"))
+            .await;
+        turns.rest().await;
+        assert_eq!(the_answer_waits_for_the_declaration, (false, false));
+        assert_eq!(
+            (admitted(&turns), gauges(&turns)),
+            (vec!["build".to_owned()], (Some(1.0), Some(1.0)))
+        );
+        ends(&mut turns, "build", output("built")).await;
+        ends(&mut turns, "change", output("edited")).await;
+        stream.send(finished());
+        closes_with_text(&mut turns, "done").await;
+        assert_eq!(admitted(&turns), ["change", "build"]);
     });
 }
 

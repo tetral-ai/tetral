@@ -241,22 +241,29 @@ and the tests of this crate and of Agent Controller read that one file. A
 
 An open call stands as `AwaitsAnswer`, `Denied`, `Runnable` or `Admitted`
 (`tools/calls.rs`). Each pass of the thread over its calls
-(`thread/tool_calls.rs`) takes these steps in order:
+(`thread/tool_calls.rs`) repeats these steps, taking the first that has work
+and then starting from the top again, until none has:
 
-1. It commits every delivered answer and every delivered end of a command.
-   An allow makes its call `Runnable`, a deny `Denied`.
-2. It writes the result of every denied call: the stored message of its
+1. It joins every open call that does not stand at the thread's gate to the
+   end of the gate's queue: first the calls that already run on a computer,
+   then the calls that may run, each group in the order the model named
+   them.
+2. It commits one delivered answer or one delivered end of a command. An
+   allow makes its call `Runnable`, a deny `Denied`.
+3. It writes the result of one denied call: the stored message of its
    denial.
-3. It joins every open call that does not stand at the thread's gate to it:
-   first the calls that already run on a computer, then the calls that may
-   run, each group in the order the model named them.
 4. It starts calls in the order of the gate's queue. The first waiting call
    starts when it is shared and no exclusive call runs, or when it is
    exclusive and nothing runs. `edit` is exclusive; the other tools are
    shared.
 
-So calls that become free to run in one pass start in the model's order, and
-a call that waits for its answer holds back no call behind it. A thread has
+So a call joins the queue when the Runtime learns that it may run: when its
+declaration is stored with a decision to run, or when the answer that allows
+it is committed. Calls allowed while their thread is in memory start in the
+order their answers are committed, whatever the order the model named them
+in, and a call that waits for its answer holds back no call behind it. Only
+the calls a load finds already free to run join together, in the model's
+order. A thread has
 one gate, so a call that is allowed after its reply has ended waits, like any
 other, for a call of that reply that still runs.
 

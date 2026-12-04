@@ -68,9 +68,6 @@ struct Gates {
     answers: BTreeMap<String, String>,
     answer_lost: BTreeSet<String>,
     unheard: BTreeSet<String>,
-    batch: Vec<String>,
-    tended_since_the_load: bool,
-    a_denial_is_sent_again: bool,
 }
 
 fn may_run(call: &StoredCall, gates: &Gates, stored: &StoredThread) -> bool {
@@ -96,45 +93,35 @@ impl Gates {
         self.started.clear();
         self.answer_lost.clear();
         self.unheard.clear();
-        self.batch.clear();
-        self.tended_since_the_load = false;
-        self.a_denial_is_sent_again = false;
-        for call in stored.calls() {
-            if call.result.is_none() && call.machine.is_some() {
-                self.queue.push(call.event.clone());
-                self.started.insert(call.event.clone());
-            }
+        let open = || stored.calls().iter().filter(|call| call.result.is_none());
+        for call in open().filter(|call| call.machine.is_some()) {
+            self.queue.push(call.event.clone());
+            self.started.insert(call.event.clone());
+        }
+        let allowed = |call: &&StoredCall| {
+            call.permission == "allow"
+                || (call.permission == "ask" && call.decision.as_deref() == Some("allow"))
+        };
+        for call in open().filter(|call| call.machine.is_none()).filter(allowed) {
+            self.queue.push(call.event.clone());
         }
     }
 
     fn may_run_now(&mut self, stored: &StoredThread) {
         for call in stored.calls() {
-            let known = self
-                .queue
-                .iter()
-                .chain(&self.batch)
-                .any(|event| *event == call.event);
+            let known = self.queue.contains(&call.event);
             let unheard = self.unheard.contains(&call.call);
             if known || unheard || call.result.is_some() || !may_run(call, self, stored) {
                 continue;
             }
-            self.batch.push(call.event.clone());
+            self.queue.push(call.event.clone());
         }
-    }
-
-    fn joins(&mut self, stored: &StoredThread) {
-        let declared = |event: &String| stored.calls().iter().position(|call| call.event == *event);
-        let mut batch = std::mem::take(&mut self.batch);
-        batch.sort_by_key(declared);
-        self.queue.extend(batch);
-        self.tended_since_the_load = true;
     }
 
     fn starts(&mut self, stored: &StoredThread, event: &str) {
         if self.started.contains(event) {
             return;
         }
-        self.joins(stored);
         let Some(place) = self.queue.iter().position(|queued| queued == event) else {
             panic!("the call {event} starts and never joined its thread's queue");
         };
@@ -343,24 +330,6 @@ impl<'r, 'c> Mix<'r, 'c> {
             .map(|declared| declared.model_tool_call_id);
         let declares = declared.is_some();
         let mut admitted_event = None;
-        let denial = method == "SettleToolResult" && {
-            let settled = held
-                .request::<agent_controller::SettleToolResultRequest>()
-                .settlement
-                .unwrap_or_default()
-                .tool_use_event_id;
-            !stored
-                .calls()
-                .iter()
-                .any(|call| call.event == settled && may_run(call, &self.gates, stored))
-        };
-        let of_a_call = matches!(
-            method,
-            "AdmitToolCall" | "AdmitToolControl" | "AwaitToolCall" | "LoadContext" | "CommitInputs"
-        );
-        if !of_a_call && !denial && self.gates.tended_since_the_load {
-            self.gates.joins(stored);
-        }
         if method == "AppendRuntimeNotification" {
             self.tells(&held.request::<agent_controller::AppendRuntimeNotificationRequest>());
         }
@@ -466,7 +435,6 @@ impl<'r, 'c> Mix<'r, 'c> {
             if method == "LoadContext" {
                 self.down = true;
             }
-            self.gates.a_denial_is_sent_again |= denial;
             let _ = held.fail(GrpcCode::Unavailable);
             return;
         }
@@ -479,7 +447,6 @@ impl<'r, 'c> Mix<'r, 'c> {
             if let Some(call) = declared {
                 self.gates.unheard.insert(call);
             }
-            self.gates.a_denial_is_sent_again |= denial;
             self.turns.methods.push(method);
             self.turns.stored.answer(held.losing_its_answer());
         } else {
@@ -488,9 +455,6 @@ impl<'r, 'c> Mix<'r, 'c> {
             }
             if let Some((event, _)) = &admitted_event {
                 self.gates.answer_lost.remove(event);
-            }
-            if denial {
-                self.gates.a_denial_is_sent_again = false;
             }
             self.turns.serve(held);
         }
@@ -667,9 +631,6 @@ impl<'r, 'c> Mix<'r, 'c> {
             tokio::time::timeout(MOMENT, self.turns.harness.agent_controller.next()).await
         {
             self.serve(held);
-        }
-        if !self.gates.a_denial_is_sent_again {
-            self.gates.joins(&self.turns.stored);
         }
     }
 
@@ -1113,8 +1074,6 @@ impl<'r, 'c> Mix<'r, 'c> {
                 self.passes(Duration::from_secs(pause)).await;
                 self.rest().await;
                 if pause == 30 && !self.down {
-                    self.gates.a_denial_is_sent_again = false;
-                    self.gates.joins(&self.turns.stored);
                     let held_back = self.gates.held_back(&self.turns.stored);
                     assert_eq!(
                         held_back,

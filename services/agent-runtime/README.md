@@ -260,8 +260,10 @@ Invariants a replacement must preserve:
   again only when no declared call lacks one.
 - A call is admitted under its tool-use event, so an admission sent twice
   runs once, and a call found admitted at a load is only awaited.
-- An `edit` runs alone on its thread, whenever it was allowed; calls that
-  become free to run together start in the order the model named them.
+- An `edit` runs alone on its thread, whenever it was allowed. The calls of
+  a thread start in the order the Runtime learned that each may run: at its
+  declaration, or at the commit of the answer that allows it. The calls a
+  load finds free to run start in the order the model named them.
 - A run asks the model only for what the model has not seen: an input, a
   retry it owes, a tool result or a notice. A developer's answer to a call
   that already has its result starts no model request.
