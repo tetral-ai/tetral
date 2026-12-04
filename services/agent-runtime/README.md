@@ -710,16 +710,19 @@ its idle time lowers it, and the next input for that thread loads it again.
 Tool calls that wait for a place at their thread's gate are the
 pressure point `runtime_tools`: `runtime_tools_in_progress` counts the calls
 holding a place and `runtime_tools_queued` those waiting for one,
-`runtime_tools_oldest_queued_seconds` is the longest current wait (0 when
-none waits) and `runtime_tools_queue_wait_seconds`, with the long-operation
-buckets, observes each call's wait from joining a queue to holding a place.
+`runtime_tools_oldest_queued_seconds` is the age, at the moment the metrics
+are read, of the call that has waited longest in any thread of the process
+(0 when none waits), so it grows while a queue stands still, and
+`runtime_tools_queue_wait_seconds`, with the long-operation buckets,
+observes each call's wait from joining a queue to holding a place.
 A gate has no limit, so the point has no limit gauge, and it refuses nothing,
 so it has no rejection counter. `runtime_tool_calls_total{tool,outcome}`
 counts the calls whose result entered their thread's history, `success` or
 `error`, and `runtime_tool_call_duration_seconds{tool}` observes each from
-the thread holding the call to its result. Waits are timed on the metrics registry's own
-monotonic clock; each call's queue time, or that it runs, lives in one value
-that only these series read and that controls no tool call.
+the thread holding the call to its result. A call's wait is timed on the
+Runtime's monotonic clock; the metrics registry keeps the open waits and
+computes the longest when it is read, and no value of these series controls
+a tool call.
 
 Shutdown operations are actual `shutdown_quiesce`, `shutdown_report`,
 `shutdown_release`, `shutdown_local_join`, `shutdown_clients` and

@@ -45,6 +45,12 @@ func TestCallsOfOneReplyThatShareRunTogetherAnEditRunsAloneAndEachCallRunsOnce(t
 	one, two := theOne(t, together, "the first command", commandOf("one")), theOne(t, together, "the second command", commandOf("two"))
 	c.awaitAtTheGates(2, 2)
 	laptop.wasSentNoOtherTool()
+	waited := c.measured(runtimeMetrics, "runtime_tools_oldest_queued_seconds")
+	c.eventually("the longest wait at the gates grows while no call joins or leaves them", 30*time.Second, func() (bool, string) {
+		now := c.measured(runtimeMetrics, "runtime_tools_oldest_queued_seconds")
+		return now >= waited+0.25, fmt.Sprint(waited, " s at the first read, ", now, " s now")
+	})
+	c.awaitAtTheGates(2, 2)
 	uses := c.toolUses(v.key, session)
 	laptop.isSent(one, uses[0], commandInput("one"))
 	laptop.isSent(two, uses[1], commandInput("two"))
@@ -102,8 +108,8 @@ func TestCallsOfOneReplyThatShareRunTogetherAnEditRunsAloneAndEachCallRunsOnce(t
 		"session.status_idle end_turn",
 	)
 	c.awaitAtTheGates(0, 0)
-	if waits := c.measured(runtimeMetrics, "runtime_tools_queue_wait_seconds_count") - waitsBefore; waits != 4 {
-		t.Fatalf("the four calls left %v observations of a wait at a gate; want one for each", waits)
+	if waits, oldest := c.measured(runtimeMetrics, "runtime_tools_queue_wait_seconds_count")-waitsBefore, c.measured(runtimeMetrics, "runtime_tools_oldest_queued_seconds"); waits != 4 || oldest != 0 {
+		t.Fatalf("the four calls left %v observations of a wait at a gate and a longest wait of %v s; want one observation for each and no wait", waits, oldest)
 	}
 	laptop.wasSentNoOtherTool()
 }

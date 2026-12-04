@@ -27,7 +27,7 @@ pub use failure::{Cause, NO_CAUSE};
 pub use fields::{FieldValue, redact_fields};
 pub use metrics::{
     Counter, Gauge, Histogram, LONG_OPERATION_DURATION_BUCKETS, MetricRegistry, MetricSample,
-    REQUEST_DURATION_BUCKETS, render_metrics,
+    OldestWait, REQUEST_DURATION_BUCKETS, Wait, render_metrics,
 };
 pub use observe::{
     CodedError, Observation, Rejection, current_traceparent, observe, observe_continuing,

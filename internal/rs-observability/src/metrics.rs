@@ -2,6 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use tokio::time::Instant;
+
 use crate::declarations::{
     LabelValues, MetricDeclaration, MetricKind, Tables, UndeclaredPolicy, bucket_bounds,
 };
@@ -26,6 +28,7 @@ pub struct MetricSample {
 #[derive(Debug, Default)]
 struct Series {
     value: f64,
+    waits: BTreeSet<(Instant, u64)>,
     count: u64,
     sum: f64,
     buckets: Vec<u64>,
@@ -45,6 +48,7 @@ struct Family {
 #[derive(Debug)]
 struct RegistryState {
     families: Vec<Family>,
+    waits_begun: u64,
 }
 
 #[derive(Debug)]
@@ -80,6 +84,16 @@ pub struct Histogram {
     handle: Option<Handle>,
 }
 
+#[derive(Clone, Debug)]
+pub struct OldestWait {
+    handle: Option<Handle>,
+}
+
+#[derive(Debug)]
+pub struct Wait {
+    held: Option<(Handle, Vec<String>, (Instant, u64))>,
+}
+
 impl MetricRegistry {
     pub(crate) fn new(tables: Arc<Tables>, policy: UndeclaredPolicy) -> MetricRegistry {
         MetricRegistry {
@@ -88,6 +102,7 @@ impl MetricRegistry {
                 policy,
                 state: Mutex::new(RegistryState {
                     families: Vec::new(),
+                    waits_begun: 0,
                 }),
             }),
         }
@@ -111,6 +126,12 @@ impl MetricRegistry {
         }
     }
 
+    pub fn oldest_wait(&self, name: &str, help: &str, labels: &[&str]) -> OldestWait {
+        OldestWait {
+            handle: self.register(name, help, MetricKind::Gauge, labels),
+        }
+    }
+
     pub fn samples(&self) -> Vec<MetricSample> {
         let state = self
             .shared
@@ -118,6 +139,7 @@ impl MetricRegistry {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let mut samples = Vec::new();
+        let read_at = Instant::now();
         for family in &state.families {
             for (values, series) in &family.series {
                 let labels: Vec<(String, String)> = family
@@ -137,7 +159,10 @@ impl MetricRegistry {
                     });
                 };
                 if family.kind != MetricKind::Histogram {
-                    sample("", labels, series.value);
+                    let value = series.waits.first().map_or(series.value, |(since, _)| {
+                        read_at.saturating_duration_since(*since).as_secs_f64()
+                    });
+                    sample("", labels, value);
                     continue;
                 }
                 for (bound, count) in family.buckets.iter().zip(&series.buckets) {
@@ -248,12 +273,20 @@ fn same_label_names(declared: &MetricDeclaration, labels: &[&str]) -> bool {
 
 impl Handle {
     fn update(&self, values: &[&str], change: impl FnOnce(&mut Series, &[f64])) {
+        self.update_counting(values, |series, bounds, _| change(series, bounds));
+    }
+
+    fn update_counting(&self, values: &[&str], change: impl FnOnce(&mut Series, &[f64], &mut u64)) {
         let mut state = self
             .shared
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let Some(family) = state.families.get_mut(self.family) else {
+        let RegistryState {
+            families,
+            waits_begun,
+        } = &mut *state;
+        let Some(family) = families.get_mut(self.family) else {
             return;
         };
         if values.len() != family.labels.len() {
@@ -282,7 +315,7 @@ impl Handle {
                 buckets: vec![0; bucket_count],
                 ..Series::default()
             });
-        change(series, &family.buckets);
+        change(series, &family.buckets, waits_begun);
     }
 }
 
@@ -335,6 +368,44 @@ impl Histogram {
     pub fn show(&self, labels: &[&str]) {
         if let Some(handle) = &self.handle {
             handle.update(labels, |_, _| {});
+        }
+    }
+}
+
+impl OldestWait {
+    pub fn show(&self, labels: &[&str]) {
+        if let Some(handle) = &self.handle {
+            handle.update(labels, |_, _| {});
+        }
+    }
+
+    pub fn begin(&self, labels: &[&str]) -> Wait {
+        let Some(handle) = &self.handle else {
+            return Wait { held: None };
+        };
+        let mut begun = None;
+        handle.update_counting(labels, |series, _, waits_begun| {
+            *waits_begun += 1;
+            let wait = (Instant::now(), *waits_begun);
+            series.waits.insert(wait);
+            begun = Some(wait);
+        });
+        Wait {
+            held: begun.map(|wait| {
+                let labels = labels.iter().map(|label| (*label).to_owned()).collect();
+                (handle.clone(), labels, wait)
+            }),
+        }
+    }
+}
+
+impl Drop for Wait {
+    fn drop(&mut self) {
+        if let Some((handle, labels, wait)) = self.held.take() {
+            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+            handle.update(&labels, |series, _| {
+                series.waits.remove(&wait);
+            });
         }
     }
 }

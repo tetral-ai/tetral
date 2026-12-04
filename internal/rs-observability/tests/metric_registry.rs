@@ -3,9 +3,11 @@
 mod support;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::time::Duration;
 
 use support::{options, recording};
 use tetral_observability::{MetricRegistry, UndeclaredPolicy};
+use tetral_runtime_testkit::{TestClock, run};
 
 const OBSERVE_TEST_TABLE: &str = r#"{
   "service": "observe-test",
@@ -14,7 +16,8 @@ const OBSERVE_TEST_TABLE: &str = r#"{
   "metrics": {
     "observe_test_rejected_total": {"type": "counter", "audience": "operators", "labels": {"cause": ["capacity"]}},
     "observe_test_wait_seconds": {"type": "histogram", "audience": "operators", "labels": {"kind": ["lease"], "service": "service names"}, "buckets": [1, 2]},
-    "observe_test_inflight": {"type": "gauge", "audience": "operators", "labels": {"operation": "operation names", "outcome": ["ok"]}}
+    "observe_test_inflight": {"type": "gauge", "audience": "operators", "labels": {"operation": "operation names", "outcome": ["ok"]}},
+    "observe_test_oldest_wait_seconds": {"type": "gauge", "audience": "operators", "labels": {"kind": ["lease", "renew"]}}
   },
   "spans": {}
 }"#;
@@ -112,4 +115,65 @@ fn the_registry_creates_only_declared_families_with_their_declared_shape() {
             want
         )
     );
+}
+
+#[test]
+fn a_measure_of_the_oldest_wait_gives_each_series_the_age_of_its_oldest_open_wait_when_it_is_read()
+{
+    run(TestClock::Paused, async {
+        let (telemetry, _) = recording(options(
+            "observe-test",
+            OBSERVE_TEST_TABLE,
+            UndeclaredPolicy::Panic,
+        ));
+        let registry = telemetry.registry();
+        let oldest = registry.oldest_wait("observe_test_oldest_wait_seconds", "Oldest.", &["kind"]);
+        oldest.show(&["lease"]);
+        let read = || {
+            registry
+                .samples()
+                .into_iter()
+                .map(|sample| (sample.labels[0].1.clone(), sample.value))
+                .collect::<Vec<_>>()
+        };
+        let of =
+            |lease: f64, renew: f64| vec![("lease".to_owned(), lease), ("renew".to_owned(), renew)];
+        let with_no_wait = read();
+
+        let first = oldest.begin(&["lease"]);
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let second = oldest.begin(&["lease"]);
+        let other = oldest.begin(&["renew"]);
+        let refused = oldest.begin(&["sweep"]);
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let with_two_waits = read();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let read_again = read();
+        drop(first);
+        let after_the_oldest_ended = read();
+        drop(refused);
+        drop(second);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let after_every_wait_of_the_series_ended = read();
+        drop(other);
+
+        assert_eq!(
+            (
+                with_no_wait,
+                with_two_waits,
+                read_again,
+                after_the_oldest_ended,
+                after_every_wait_of_the_series_ended,
+                read(),
+            ),
+            (
+                vec![("lease".to_owned(), 0.0)],
+                of(7.0, 3.0),
+                of(9.0, 5.0),
+                of(5.0, 5.0),
+                of(0.0, 6.0),
+                of(0.0, 0.0),
+            )
+        );
+    });
 }

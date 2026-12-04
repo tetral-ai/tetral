@@ -1,7 +1,9 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
-use tetral_observability::{Counter, Gauge, Histogram, Metrics, Observation};
+use tetral_observability::{
+    Counter, Gauge, Histogram, Metrics, Observation, OldestWait, Wait as OldestWaitMark,
+};
 use tetral_runtime_kernel::{Instant, now};
 
 use crate::ids::EventId;
@@ -38,7 +40,7 @@ const ERROR: &str = "error";
 pub struct ToolPressure {
     in_progress: Gauge,
     queued: Gauge,
-    oldest_queued: Gauge,
+    oldest_queued: OldestWait,
     queue_wait: Histogram,
     calls: Counter,
     call_duration: Histogram,
@@ -50,14 +52,14 @@ impl ToolPressure {
         let pressure = ToolPressure {
             in_progress: registry.gauge(IN_PROGRESS.0, IN_PROGRESS.1, &[]),
             queued: registry.gauge(QUEUED.0, QUEUED.1, &[]),
-            oldest_queued: registry.gauge(OLDEST_QUEUED.0, OLDEST_QUEUED.1, &[]),
+            oldest_queued: registry.oldest_wait(OLDEST_QUEUED.0, OLDEST_QUEUED.1, &[]),
             queue_wait: registry.histogram(QUEUE_WAIT.0, QUEUE_WAIT.1, &[]),
             calls: registry.counter(CALLS.0, CALLS.1, &["tool", "outcome"]),
             call_duration: registry.histogram(CALL_DURATION.0, CALL_DURATION.1, &["tool"]),
         };
         pressure.in_progress.add(0.0, &[]);
         pressure.queued.add(0.0, &[]);
-        pressure.oldest_queued.set(0.0, &[]);
+        pressure.oldest_queued.show(&[]);
         pressure.queue_wait.show(&[]);
         pressure
     }
@@ -75,6 +77,7 @@ struct Waiting {
     class: GateClass,
     since: Instant,
     wait: Observation,
+    _oldest: OldestWaitMark,
 }
 
 pub struct Gate {
@@ -98,9 +101,9 @@ impl Gate {
             class,
             since: now(),
             wait,
+            _oldest: self.pressure.oldest_queued.begin(&[]),
         });
         self.pressure.queued.add(1.0, &[]);
-        self.observe_oldest();
     }
 
     pub fn start_next(&mut self) -> Option<EventId> {
@@ -122,7 +125,6 @@ impl Gate {
         started.wait.end(None);
         self.pressure.queued.add(-1.0, &[]);
         self.pressure.in_progress.add(1.0, &[]);
-        self.observe_oldest();
         self.running.push((started.call.clone(), started.class));
         Some(started.call)
     }
@@ -151,15 +153,6 @@ impl Gate {
         self.running.clear();
         self.pressure.queued.add(-(queued as f64), &[]);
         self.pressure.in_progress.add(-(running as f64), &[]);
-        self.observe_oldest();
-    }
-
-    fn observe_oldest(&self) {
-        let oldest = self
-            .queue
-            .front()
-            .map_or(Duration::ZERO, |waiting| waited(waiting.since));
-        self.pressure.oldest_queued.set(oldest.as_secs_f64(), &[]);
     }
 }
 
