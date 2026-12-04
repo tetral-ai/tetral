@@ -20,9 +20,8 @@ servers, registers its incarnation with Agent Controller and reports it; each co
 method answers `FAILED_PRECONDITION` while the Runtime is not ready.
 `ApplyRuntimeConfig`, `CleanupSession`, `AcceptInput`,
 `AcceptNonStartingInput`, `Interrupt`, `RecoverThread`,
-`ResolveToolConfirmation` and `AcceptTaskNotification` are served;
-`AcceptAgentMail` passes the checks of its request and then answers `UNIMPLEMENTED`,
-until the unit that builds its handler. The files other services read stand beside the workspace: the
+`ResolveToolConfirmation`, `AcceptTaskNotification` and `AcceptAgentMail`
+are served. The files other services read stand beside the workspace: the
 observability table `observability.json`, the Agent Controller method policy
 `agent-controller-method-policy.json`, the shared test vectors under `testdata/` and the
 built-in tools' definitions (`assets/tool-definitions.json`), the JSON of
@@ -242,9 +241,9 @@ Invariants a replacement must preserve:
 
 ### Built-in tools
 
-The Runtime offers the model four tools, `exec_command`, `write_stdin`,
-`edit` and `view_image`, each when the Session's config enables it. It runs
-none of them itself: a call is admitted to Agent Controller, which sends it
+The Runtime offers the model four tools that act on a computer,
+`exec_command`, `write_stdin`, `edit` and `view_image`, each when the config
+of the thread's agent enables it. It runs none of them itself: a call is admitted to Agent Controller, which sends it
 to the computer the call names, and the Runtime waits for the call's end and
 settles its result. How a call is judged, which sandbox policy it carries,
 in which order calls start and how a command left running is reached and
@@ -282,57 +281,56 @@ reached to `target/tmp/tool-call-mix-cells.json`.
 
 ### Sub-agent host
 
-Sub-agent tools use the same ThreadLoop under child thread ids. There is no
-specialized sub-agent loop and no reviewer-only model-call path. The parent
-thread sees tool use/result; child work stays child-thread-local.
+A sub-agent is a thread of the same Session with the role `subagent`: it
+runs the same thread task and the same turn as the main thread, under its
+own thread ID. Its rows, its mailbox and its status are Agent Controller's;
+the Runtime keeps nothing about a child beyond the call that is in progress.
 
-- Interface: child threads are created through Agent Controller `CreateSubagentThread`; Runtime declares
-  the normalized child metadata and bounded initial prompt once, interprets
-  public `fork_turns`, and sends the exact ordered durable parent Message
-  references. Agent Controller validates and snapshots only those references while
-  committing initial custody atomically.
-- Lifecycle: `spawn_agent` commits the durable child row, immutable context
-  prefix, initial sent/received Events, the target's Inbox row, and one
-  replay receipt directly from its live durable Tool Use, before the parent
-  Provider Request End. Later `send_message` calls resolve the child by
-  `task_name` and deliver through their own stored envelope and durable Runtime input rail;
-  `wait_agent`, `interrupt_agent`, `close_agent`, `resume_agent`, and
-  `list_agents` operate over durable `session_threads`. Runtime resolves
-  `task_name` before child control and declares the exact child ID plus fixed
-  interrupt/close action; Agent Controller never reinterprets those Tool arguments.
+The main thread of a Session whose config lists an agent or allows inline
+agents is offered seven more tools: `spawn_agent`, `send_message`,
+`wait_agent`, `interrupt_agent`, `close_agent`, `resume_agent` and
+`list_agents`. A child is offered none of them, and a call of one by a child
+gets the result `Agent depth limit reached. Solve the task yourself.`. How
+each call is checked and what its result says is written in
+[the core's README](crates/core/README.md#sub-agent-calls); the calls to
+Agent Controller are in
+[the ports' README](crates/ports/README.md#agent-controller).
 
 Invariants a replacement must preserve:
 
-- Child thread, prefix, initial mail Events, the Inbox row, and receipt exist
-  together or not at all. A crash after `CreateSubagentThread` commits reuses
-  that complete Agent Controller-owned lineage without a second mail birth; the
-  replay receipt carries only the child identity needed by Runtime.
-- Inter-agent delivery is exactly-once by `delivery_id`, ordered
-  sent envelope → received source/inbox → Runtime command → committed input
-  result → hot admission → accepted Inbox stamp → the delivery settled. Initial and
-  later mail use this same path. Request Start remains a one-time ThreadLoop
-  dispatch, never delivery or ACK authority. If the Runtime binding is proven lost,
-  generic accepted-input handoff restores the same input identity for
-  the replacement owner without replaying a second durable Message.
-- `task_name` is unique under the parent by durable constraint, never by
-  serializing spawns in the scheduler.
-- Completion return rides the same durable wake rail: the child
-  settlement writes one sent envelope and wake, admission creates or reuses the
-  received source and inbox, and the parent's `CommitInputs` projects it once.
-  `wait_agent` returns the exact stored envelope immediately while ensuring the
-  same delivery remains recoverable for the parent's next legal run.
-- `interrupt_agent` and `close_agent` first ask Agent Controller to freeze the durable
-  target census. Each target acknowledges the internal control input before
-  the parent can complete; Agent Controller owns terminal Tool projection and the
-  no-new-work fence. While any target is still pending, Agent Controller answers
-  `AwaitChildInterrupt` with `DEADLINE_EXCEEDED`; Runtime polls once
-  immediately, then waits 300, 600 and then 1000 ms between polls of that
-  operation, and each newly invoked operation starts again at 300 ms. Abort
-  stops polling without closing the child control operation or cancelling its
-  durable interrupt. `close_agent` then closes the complete descendant subtree,
-  preserves `failed` and `terminated` outcomes, and only afterward releases
-  resident hot state. `resume_agent` validates a quiescent closed checkpoint
-  before reactivation; terminal rows are never installed into hot state.
+- The six tools that change or wait for a child run alone on the calling
+  thread, in the order the model named them; `list_agents` runs beside other
+  calls.
+- A call names its child by `task_name`, and the Runtime reads the parent's
+  children from Agent Controller for every call. A name that is taken, or a
+  name that no child has, is refused in words before any change is asked.
+- `spawn_agent` sends the child's agent, its opening prompt and the
+  sequences of the parent's entries that `fork_turns` selects, all of them
+  before the reply that holds the call. Agent Controller creates the child,
+  its copy of those entries, its opening mail and the call's result in one
+  transaction; `send_message` stores its mail and its result the same way.
+- A write that stores a call's result is sent by the thread's task, in turn
+  with its other writes, so the parts of a reply stand in memory in the order
+  in which they were stored.
+- `wait_agent` first takes its place among those woken when a child's turn
+  ends in this Runtime and only then reads the child, so a turn that ends
+  between the two is not missed. `timeout_ms` is counted on the Runtime's
+  clock. The result for a child whose run failed is one fixed sentence, and
+  the mail of a terminated child is not copied into a result.
+- `interrupt_agent` and `close_agent` are admitted once under the call's
+  event and then waited for without a time limit; the result states what the
+  child did. `resume_agent` reopens a closed child within the limit of open
+  children.
+- A thread that is read again asks Agent Controller to settle each open
+  call of `spawn_agent`, `send_message`, `interrupt_agent`, `close_agent` and
+  `resume_agent`, and runs each open `wait_agent` and `list_agents` again.
+- Each thread runs the config of its agent: the main thread the Session's, a
+  child of a listed agent that agent's model, system prompt and tools, and
+  an inline child or a copy of the main agent the Session's with the child's
+  own system prompt where it has one. No child's config offers sub-agents.
+- A child tells its parent the end of each run: the write that makes it
+  idle carries one mail with its last answer, or with the fixed sentence of a
+  failed run. An idle that waits for a developer's answer carries none.
 
 ### Command boundary
 
@@ -397,8 +395,9 @@ asks the Session to publish the thread: the Session makes it resident and gives
 it the config installed at that moment, and only then does the load hand the
 thread to the deliveries that wait for it. Whenever `ApplyRuntimeConfig`
 installs a newer generation, every resident thread replaces the config it
-holds before the command is answered. The loaded thread does not yet say which agent it runs, so
-every thread, a sub-agent too, runs the main agent's config, the Session's own.
+holds before the command is answered. Each thread holds the config of the
+agent it runs as, derived from the Session's installed one
+([Sub-agent host](#sub-agent-host)).
 
 The port's commit of a control input that Agent Controller answers with a
 `receipt_continuation` reads the receipt with `ReadInputContent` until no

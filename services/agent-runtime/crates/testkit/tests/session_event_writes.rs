@@ -13,6 +13,7 @@ use tetral_runtime_core::ids::{
 };
 use tetral_runtime_core::ports::context_port::{
     ClosedCall, InputCommit, InterruptCommit, InterruptIdentity, InterruptReceipt,
+    InterruptedThread,
 };
 use tetral_runtime_core::ports::turn_port::{
     BlockWrite, BlockWritten, CompletedBlock, ErrorType, RequestEnd, RequestEnded,
@@ -631,6 +632,7 @@ fn a_commit_names_its_input_and_only_an_interrupt_names_its_call_and_each_answer
             closed: vec![closed_tool()],
             cancelled: vec![],
             committed: vec![],
+            thread: InterruptedThread::StaysOpen,
         };
         assert_eq!(
             seen,
@@ -977,6 +979,7 @@ fn a_request_end_answered_already_exists_is_superseded_and_an_idle_or_a_terminat
                         &scope(),
                         &RunId("evt_run".to_owned()),
                         TurnStop::EndTurn,
+                        None,
                     )
                     .await
             });
@@ -1515,6 +1518,7 @@ fn an_idle_a_termination_or_a_block_answered_without_its_event_ids_or_its_place_
                                 &scope(),
                                 &RunId("evt_run".to_owned()),
                                 TurnStop::EndTurn,
+                                None,
                             )
                             .await
                     },
@@ -1663,7 +1667,7 @@ fn receipt_of(cancelled: &[&str]) -> agent_controller::CommitInputsCommitted {
                     input_key: Some("rin_taken:0".to_owned()),
                     ..Default::default()
                 }],
-                thread_closed: false,
+                thread_closed: true,
             },
         )),
     }
@@ -1810,6 +1814,7 @@ fn an_interrupt_commit_answered_by_its_receipt_is_joined_and_applied_once_and_a_
                                 request: None,
                                 parts: vec![],
                             })],
+                            thread: InterruptedThread::Closed,
                         })),
                         None
                     ),
@@ -1881,6 +1886,7 @@ fn a_write_that_the_threads_interrupt_refuses_is_answered_so_for_an_event_a_requ
                         &scope(),
                         &RunId("evt-run".to_owned()),
                         TurnStop::EndTurn,
+                        None,
                     )
                     .await
             },
@@ -1991,6 +1997,7 @@ fn a_request_end_that_settles_an_interrupt_carries_the_entry_that_says_the_reply
                     request: None,
                     parts: vec![],
                 })],
+                thread: InterruptedThread::Closed,
             }),
         };
         assert_eq!(

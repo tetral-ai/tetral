@@ -6,9 +6,9 @@ use serde_json::json;
 use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind, UserSource};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
-    BindingGeneration, BindingId, ContextSequence, InputOrder, ModelRequestId, RunId,
-    RuntimeInputId, RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId, TokenCount,
-    WorkspaceId,
+    BindingGeneration, BindingId, ContextSequence, InputKey, InputOrder, ModelRequestId, RunId,
+    RuntimeInputId, RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId, TaskName,
+    TokenCount, WorkspaceId,
 };
 use tetral_runtime_core::machine_table::parse_machine_message;
 use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
@@ -20,6 +20,7 @@ use tetral_runtime_core::thread::inputs::{
 use tetral_runtime_core::thread::snapshot::{
     EndedRequest, EstimateBase, OpenRequest, RequestFacts, RequestOutcomeKind, ThreadAgent,
 };
+use tetral_runtime_core::tools::calls::Standing;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 
@@ -58,6 +59,7 @@ fn thread_of(role: &str) -> Option<agent_controller::LoadedThread> {
         session_thread_id: scope().thread.0,
         role: role.to_owned(),
         status: "idle".to_owned(),
+        task_name: (role == "subagent").then(|| "digger".to_owned()),
         agent: (role == "subagent").then_some(agent_controller::loaded_thread::Agent::SelfCopy(
             agent_controller::SelfCopyAgent {},
         )),
@@ -709,6 +711,76 @@ fn a_loaded_interrupt_is_no_input_and_one_the_runtime_was_delivered_refuses_the_
 }
 
 #[test]
+fn mail_a_load_took_is_the_same_mail_delivered_hot_and_no_interrupt_refuses_mail_or_a_task_notification()
+ {
+    const LETTER: &str = r#"{"text":"report","from":"sthr_parent"}"#;
+    const OTHER_LETTER: &str = r#"{"text":"another","from":"sthr_parent"}"#;
+    let row = |id: &str, kind: &str, status: &str, order: i64, content: &str| {
+        agent_controller::LoadedInput {
+            input_kind: kind.to_owned(),
+            accept_order: order,
+            ..input(id, status, content)
+        }
+    };
+    let mail = |id: &str, order: i64, content: &str| {
+        placed(id, order, InputContent::AgentMail(content.into()), None)
+    };
+    let response = agent_controller::LoadContextResponse {
+        inputs: vec![
+            row("agent_mail:taken", "agent_mail", "accepted", 2, LETTER),
+            row(
+                "agent_mail:on_its_way",
+                "agent_mail",
+                "delivering",
+                3,
+                LETTER,
+            ),
+            row("rin_stop", "interrupt_control", "accepted", 7, "{}"),
+        ],
+        ..agent_controller::LoadContextResponse::default()
+    };
+    let mut inputs = inputs_of(&response);
+    let held = inputs.accepted().to_vec();
+    let answers = [
+        inputs.accept(mail("agent_mail:taken", 2, LETTER)),
+        inputs.accept(mail("agent_mail:taken", 2, OTHER_LETTER)),
+        inputs.accept(mail("agent_mail:on_its_way", 3, LETTER)),
+        inputs.accept(mail("agent_mail:on_its_way", 3, LETTER)),
+        inputs.accept(mail("agent_mail:unseen", 4, LETTER)),
+        inputs.accept(placed(
+            "task_notification:task_1",
+            5,
+            InputContent::TaskNotification,
+            None,
+        )),
+        inputs.accept(placed(
+            "rin_message",
+            6,
+            InputContent::Messages(vec![text_draft("late")]),
+            None,
+        )),
+    ];
+    assert_eq!(
+        (held, answers),
+        (
+            vec![
+                mail("agent_mail:taken", 2, LETTER),
+                mail("agent_mail:on_its_way", 3, LETTER),
+            ],
+            [
+                Acceptance::Duplicate,
+                Acceptance::IdentityConflict,
+                Acceptance::Accepted,
+                Acceptance::Duplicate,
+                Acceptance::Accepted,
+                Acceptance::Accepted,
+                Acceptance::BehindInterrupt,
+            ]
+        )
+    );
+}
+
+#[test]
 fn a_committed_notice_the_history_does_not_announce_is_queued_and_neither_an_announced_one_nor_a_committed_input_is_taken_again()
  {
     let notice_row = |id: &str, status: &str, payload: &str| agent_controller::LoadedInput {
@@ -983,6 +1055,167 @@ fn a_thread_loads_as_the_agent_it_was_created_as_and_one_whose_role_and_agent_di
             refused.clone(),
             refused.clone(),
             refused,
+        ]
+    );
+}
+
+#[test]
+fn a_sub_agent_thread_loads_under_its_task_name_and_one_without_a_name_is_refused() {
+    let loaded = |role: &str, task_name: Option<&str>| {
+        let response = agent_controller::LoadContextResponse {
+            thread: Some(agent_controller::LoadedThread {
+                task_name: task_name.map(str::to_owned),
+                ..thread_of(role).unwrap()
+            }),
+            ..agent_controller::LoadContextResponse::default()
+        };
+        thread_snapshot(response, &load(), EncodedBytes(4096))
+            .map(|snapshot| snapshot.facts.task_name)
+    };
+    assert_eq!(
+        [
+            loaded("subagent", Some("digger")),
+            loaded("main", None),
+            loaded("approval_reviewer", None),
+            loaded("subagent", None),
+            loaded("subagent", Some("")),
+        ],
+        [
+            Ok(Some(TaskName("digger".to_owned()))),
+            Ok(None),
+            Ok(None),
+            Err(RuntimeFailure::MalformedAgentControllerAnswer),
+            Err(RuntimeFailure::MalformedAgentControllerAnswer),
+        ]
+    );
+}
+
+#[test]
+fn a_child_inherits_each_entry_of_its_parent_with_its_kind_its_source_its_input_and_its_request() {
+    let inherited = |sequence: i64,
+                     kind: &str,
+                     source: Option<&str>,
+                     input_key: Option<&str>,
+                     request: Option<&str>| agent_controller::LoadedEntry {
+        source: source.map(str::to_owned),
+        input_key: input_key.map(str::to_owned),
+        model_request_id: request.map(str::to_owned),
+        ..entry(sequence, &[TEXT_PART], kind)
+    };
+    let response = agent_controller::LoadContextResponse {
+        thread: thread_of("subagent"),
+        fork_copy: Some(agent_controller::LoadedForkCopy {
+            parent_thread_id: "sthr_parent".to_owned(),
+            entries: vec![
+                inherited(1, "user", Some("user"), Some("rin_asked"), None),
+                inherited(2, "assistant", None, None, Some("mreq_parent")),
+                inherited(
+                    3,
+                    "user",
+                    Some("agent_message"),
+                    Some("agent_mail:delivery_1"),
+                    None,
+                ),
+                inherited(
+                    4,
+                    "user",
+                    Some("tool_confirmation"),
+                    Some("rin_allowed"),
+                    None,
+                ),
+            ],
+            ..agent_controller::LoadedForkCopy::default()
+        }),
+        ..agent_controller::LoadContextResponse::default()
+    };
+    let snapshot = thread_snapshot(response, &load(), EncodedBytes(4096)).unwrap();
+    let held = |sequence: i64,
+                kind: EntryKind,
+                source: Option<UserSource>,
+                input: Option<&str>,
+                request: Option<&str>| {
+        Arc::new(ContextEntry {
+            sequence: ContextSequence(sequence),
+            kind,
+            source,
+            input: input.map(|input| InputKey(input.to_owned())),
+            notice: None,
+            request: request.map(|request| ModelRequestId(request.to_owned())),
+            parts: vec![ContextPart::Text("part".into())],
+        })
+    };
+    assert_eq!(
+        snapshot.inherited,
+        [
+            held(
+                1,
+                EntryKind::User,
+                Some(UserSource::User),
+                Some("rin_asked"),
+                None
+            ),
+            held(2, EntryKind::Assistant, None, None, Some("mreq_parent")),
+            held(
+                3,
+                EntryKind::User,
+                Some(UserSource::AgentMessage),
+                Some("agent_mail:delivery_1"),
+                None
+            ),
+            held(
+                4,
+                EntryKind::User,
+                Some(UserSource::ToolConfirmation),
+                Some("rin_allowed"),
+                None
+            ),
+        ]
+    );
+}
+
+#[test]
+fn an_open_call_that_changes_a_child_stands_admitted_and_one_that_only_reads_children_runs_again() {
+    let call = |tool: &str| agent_controller::LoadedToolCall {
+        tool_use_event_id: format!("evt_{tool}"),
+        model_request_id: "mreq_1".to_owned(),
+        model_tool_call_id: format!("call_{tool}"),
+        tool_name: tool.to_owned(),
+        evaluated_permission: "allow".to_owned(),
+        ..agent_controller::LoadedToolCall::default()
+    };
+    let tools = [
+        "spawn_agent",
+        "send_message",
+        "interrupt_agent",
+        "close_agent",
+        "resume_agent",
+        "wait_agent",
+        "list_agents",
+        "exec_command",
+    ];
+    let response = agent_controller::LoadContextResponse {
+        thread: thread_of("main"),
+        waiting_calls: tools.iter().map(|tool| call(tool)).collect(),
+        ..agent_controller::LoadContextResponse::default()
+    };
+    let snapshot = thread_snapshot(response, &load(), EncodedBytes(4096)).unwrap();
+    let standings: Vec<(String, Standing)> = snapshot
+        .calls
+        .open()
+        .iter()
+        .map(|call| (call.tool.to_string(), call.standing))
+        .collect();
+    assert_eq!(
+        standings,
+        [
+            ("spawn_agent".to_owned(), Standing::Admitted),
+            ("send_message".to_owned(), Standing::Admitted),
+            ("interrupt_agent".to_owned(), Standing::Admitted),
+            ("close_agent".to_owned(), Standing::Admitted),
+            ("resume_agent".to_owned(), Standing::Admitted),
+            ("wait_agent".to_owned(), Standing::Runnable),
+            ("list_agents".to_owned(), Standing::Runnable),
+            ("exec_command".to_owned(), Standing::Runnable),
         ]
     );
 }

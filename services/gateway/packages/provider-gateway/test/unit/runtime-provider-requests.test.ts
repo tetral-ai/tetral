@@ -26,8 +26,6 @@ type Row = {
 	};
 };
 
-const outcomeUnknown = "Tool execution outcome is unknown because the Thread was interrupted: the call may have run; check effects before retrying.";
-
 const rows: Record<string, Row> = {
 	"invalid-tool-repair-continued": {
 		tools: [
@@ -41,43 +39,6 @@ const rows: Record<string, Row> = {
 		],
 		assistantText: ["continuing", "continued"],
 		wire: {},
-	},
-	"mcp-five-tools-settled": {
-		tools: [
-			{
-				id: "call_mcp_durable_claim",
-				name: "create_issue",
-				input: { body: "Details", title: "Bug" },
-				output: "takeover claimant",
-			},
-			{
-				id: "call_mcp_production_cancelled",
-				name: "create_issue",
-				input: { mode: "cancel-between" },
-				output: outcomeUnknown,
-				isError: true,
-			},
-			{
-				id: "call_mcp_oauth_success",
-				name: "create_issue",
-				input: { mode: "oauth-success" },
-				output: "oauth refreshed",
-			},
-			{
-				id: "call_mcp_oauth_failure",
-				name: "create_issue",
-				input: { mode: "oauth-failure" },
-				output: "MCP tool execution is unavailable.",
-				isError: true,
-			},
-			{
-				id: "call_mcp_production_cleanup",
-				name: "create_issue",
-				input: { mode: "cleanup" },
-				output: "reacquired claimant",
-			},
-		],
-		assistantText: [],
 	},
 	"multi-tool-settled-out-of-order": {
 		tools: [

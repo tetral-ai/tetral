@@ -1585,6 +1585,7 @@ type AcceptAgentMailRequest struct {
 	DeliveryId        string                 `protobuf:"bytes,8,opt,name=delivery_id,json=deliveryId,proto3" json:"delivery_id,omitempty"`
 	Content           string                 `protobuf:"bytes,9,opt,name=content,proto3" json:"content,omitempty"`
 	RuntimeProcessId  string                 `protobuf:"bytes,10,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
+	InputOrder        int64                  `protobuf:"varint,11,opt,name=input_order,json=inputOrder,proto3" json:"input_order,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -1687,6 +1688,13 @@ func (x *AcceptAgentMailRequest) GetRuntimeProcessId() string {
 		return x.RuntimeProcessId
 	}
 	return ""
+}
+
+func (x *AcceptAgentMailRequest) GetInputOrder() int64 {
+	if x != nil {
+		return x.InputOrder
+	}
+	return 0
 }
 
 type AcceptAgentMailResponse struct {
@@ -4215,7 +4223,7 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x14AcceptInputDuplicate\"x\n" +
 	"\x13AcceptInputRejected\x12C\n" +
 	"\x06reason\x18\x01 \x01(\x0e2+.tetral.agent_runtime.v1.AcceptInputFailureR\x06reason\x12\x1c\n" +
-	"\tretryable\x18\x02 \x01(\bR\tretryable\"\x93\x03\n" +
+	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xb4\x03\n" +
 	"\x16AcceptAgentMailRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
@@ -4230,7 +4238,9 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"deliveryId\x12\x18\n" +
 	"\acontent\x18\t \x01(\tR\acontent\x12,\n" +
 	"\x12runtime_process_id\x18\n" +
-	" \x01(\tR\x10runtimeProcessId\"\x97\x02\n" +
+	" \x01(\tR\x10runtimeProcessId\x12\x1f\n" +
+	"\vinput_order\x18\v \x01(\x03R\n" +
+	"inputOrder\"\x97\x02\n" +
 	"\x17AcceptAgentMailResponse\x12N\n" +
 	"\baccepted\x18\x01 \x01(\v20.tetral.agent_runtime.v1.AcceptAgentMailAcceptedH\x00R\baccepted\x12Q\n" +
 	"\tduplicate\x18\x02 \x01(\v21.tetral.agent_runtime.v1.AcceptAgentMailDuplicateH\x00R\tduplicate\x12N\n" +

@@ -119,6 +119,7 @@ message AcceptAgentMailRequest {
   string delivery_id = 8;
   string content = 9;
   string runtime_process_id = 10;
+  int64 input_order = 11;
 }
 
 message AcceptAgentMailResponse {

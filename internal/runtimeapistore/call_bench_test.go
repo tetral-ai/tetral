@@ -80,6 +80,7 @@ type heldThread struct {
 	requests int
 	through  int64
 	kept     *agentruntimev1.InterruptRequest
+	mail     *agentruntimev1.AcceptAgentMailRequest
 	endsRun  func()
 	binding  runtimecontrol.Binding
 	keeps    bool
@@ -112,7 +113,8 @@ func (playedRuntime) AcceptInput(context.Context, runtimecontrol.RuntimeTarget, 
 	return &agentruntimev1.AcceptInputResponse{Outcome: &agentruntimev1.AcceptInputResponse_Accepted{Accepted: &agentruntimev1.AcceptInputAccepted{}}}, nil
 }
 
-func (playedRuntime) AcceptAgentMail(context.Context, runtimecontrol.RuntimeTarget, *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error) {
+func (r playedRuntime) AcceptAgentMail(_ context.Context, _ runtimecontrol.RuntimeTarget, request *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error) {
+	r.thread.mail = request
 	return &agentruntimev1.AcceptAgentMailResponse{Outcome: &agentruntimev1.AcceptAgentMailResponse_Accepted{Accepted: &agentruntimev1.AcceptAgentMailAccepted{}}}, nil
 }
 

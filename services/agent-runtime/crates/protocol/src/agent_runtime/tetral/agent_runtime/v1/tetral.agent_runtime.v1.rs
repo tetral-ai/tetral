@@ -150,6 +150,8 @@ pub struct AcceptAgentMailRequest {
     pub content: ::prost::alloc::string::String,
     #[prost(string, tag="10")]
     pub runtime_process_id: ::prost::alloc::string::String,
+    #[prost(int64, tag="11")]
+    pub input_order: i64,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AcceptAgentMailResponse {

@@ -135,6 +135,7 @@ fn held(thread: &ThreadSnapshot) -> Held {
                     InputContent::Rejection => "rejection",
                     InputContent::Confirmation { .. } => "tool_confirmation",
                     InputContent::TaskNotification => "task_notification",
+                    InputContent::AgentMail(_) => "agent_mail",
                     InputContent::Stored { kind } => text(kind),
                 };
                 (text(&input.id.0), kind)
@@ -268,15 +269,6 @@ fn expectations() -> Vec<(&'static str, Held)> {
                 ..running()
             },
         ),
-        ("mcp-five-tools-settled.json", {
-            let (ended, estimate_base) = completed_request("mreq_mcp_durable_claim");
-            Held {
-                history: vec![(1, "assistant", 10)],
-                ended,
-                estimate_base,
-                ..idle(None)
-            }
-        }),
         ("multi-tool-settled-out-of-order.json", {
             let (ended, estimate_base) = completed_request("mreq_multi");
             Held {
@@ -416,6 +408,7 @@ use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
 use tetral_runtime_kernel::{Either, either};
 
+use tetral_runtime_core::session::child_status::ChildStatuses;
 use tetral_runtime_core::session::{RegistrySettings, SessionCapacity, ThreadReadiness};
 use tetral_runtime_core::session_config::{SessionConfig, parse_session_config};
 use tetral_runtime_core::thread::task::{
@@ -509,6 +502,7 @@ fn thread_alone(
         reviewer,
         toolbox: std::sync::Arc::new(Toolbox::embedded()),
         pressure: ToolPressure::of(metrics),
+        child_statuses: ChildStatuses::kept_in(&root.spawner()),
         owner: root.spawner(),
     });
     (handle, commands, agent_controller, gateway)
@@ -669,6 +663,194 @@ fn a_delivery_loads_its_thread_once_and_is_answered_by_what_the_thread_holds() {
                     (Ok(false), Ok(false)),
                 ),
                 ((invalid(), invalid(), invalid()), vec![]),
+            )
+        );
+        harness.root.close().await;
+    });
+}
+
+fn mail_request(
+    session: &str,
+    thread: &str,
+    delivery: &str,
+    order: i64,
+    content: &str,
+) -> agent_runtime::AcceptAgentMailRequest {
+    agent_runtime::AcceptAgentMailRequest {
+        workspace_id: WORKSPACE.to_owned(),
+        session_id: session.to_owned(),
+        session_thread_id: thread.to_owned(),
+        binding_id: binding(session),
+        binding_generation: BINDING_GENERATION,
+        target_runtime_id: RUNTIME_ID.to_owned(),
+        runtime_input_id: format!("agent_mail:{delivery}"),
+        delivery_id: delivery.to_owned(),
+        content: content.to_owned(),
+        runtime_process_id: PROCESS.to_owned(),
+        input_order: order,
+    }
+}
+
+fn mail_outcome(
+    outcome: agent_runtime::accept_agent_mail_response::Outcome,
+) -> Answer<agent_runtime::AcceptAgentMailResponse> {
+    Ok(agent_runtime::AcceptAgentMailResponse {
+        outcome: Some(outcome),
+    })
+}
+
+fn mail_accepted() -> Answer<agent_runtime::AcceptAgentMailResponse> {
+    mail_outcome(
+        agent_runtime::accept_agent_mail_response::Outcome::Accepted(
+            agent_runtime::AcceptAgentMailAccepted {},
+        ),
+    )
+}
+
+fn mail_duplicate() -> Answer<agent_runtime::AcceptAgentMailResponse> {
+    mail_outcome(
+        agent_runtime::accept_agent_mail_response::Outcome::Duplicate(
+            agent_runtime::AcceptAgentMailDuplicate {},
+        ),
+    )
+}
+
+fn mail_rejected(
+    reason: agent_runtime::AcceptAgentMailFailure,
+    retryable: bool,
+) -> Answer<agent_runtime::AcceptAgentMailResponse> {
+    mail_outcome(
+        agent_runtime::accept_agent_mail_response::Outcome::Rejected(
+            agent_runtime::AcceptAgentMailRejected {
+                reason: reason as i32,
+                retryable,
+            },
+        ),
+    )
+}
+
+#[test]
+fn mail_loads_its_thread_once_and_is_answered_by_what_the_thread_holds() {
+    const LETTER: &str = r#"{"text":"report"}"#;
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let mut harness = start(&recorded);
+        let mail = |harness: &Harness, request: agent_runtime::AcceptAgentMailRequest| {
+            harness.served(request, |commands, request| async move {
+                commands.accept_agent_mail(request).await
+            })
+        };
+        let first = mail(
+            &harness,
+            mail_request("sesn_m", "sthr_m", "delivery_1", 4, LETTER),
+        );
+        let held = harness.agent_controller.next().await;
+        let load_method = held.method;
+        held.answer(&thread_load("sthr_m", "subagent"));
+        let first = first.answer().await;
+        let after_first = pending_calls(&mut harness);
+        let repeat = mail(
+            &harness,
+            mail_request("sesn_m", "sthr_m", "delivery_1", 4, LETTER),
+        )
+        .answer()
+        .await;
+        let conflict = mail(
+            &harness,
+            mail_request("sesn_m", "sthr_m", "delivery_1", 4, r#"{"text":"other"}"#),
+        )
+        .answer()
+        .await;
+        let second = mail(
+            &harness,
+            mail_request("sesn_m", "sthr_m", "delivery_2", 5, LETTER),
+        )
+        .answer()
+        .await;
+        let after_all = pending_calls(&mut harness);
+        let held_inputs = accepted_ids(&thread_state(&harness, "sesn_m", "sthr_m").await);
+
+        let retryable = mail(
+            &harness,
+            mail_request("sesn_r", "sthr_r", "delivery_1", 1, LETTER),
+        );
+        harness
+            .agent_controller
+            .next()
+            .await
+            .fail(GrpcCode::Unavailable);
+        let retryable = retryable.answer().await;
+        let lasting = mail(
+            &harness,
+            mail_request("sesn_c", "sthr_c", "delivery_1", 1, LETTER),
+        );
+        let mut broken = thread_load("sthr_c", "subagent");
+        broken.runtime_config_json = "not json".to_owned();
+        harness.agent_controller.next().await.answer(&broken);
+        let lasting = lasting.answer().await;
+
+        let mut no_delivery = mail_request("sesn_v", "sthr_v", "delivery_1", 1, LETTER);
+        no_delivery.delivery_id = String::new();
+        let mut validation = Vec::new();
+        for request in [
+            no_delivery,
+            mail_request("sesn_v", "sthr_v", "delivery_1", -1, LETTER),
+            mail_request("sesn_v", "", "delivery_1", 1, LETTER),
+        ] {
+            validation.push(
+                tokio::time::timeout(Duration::from_secs(5), mail(&harness, request).answer())
+                    .await
+                    .ok(),
+            );
+        }
+        let unvalidated_calls = pending_calls(&mut harness);
+        assert_eq!(
+            (
+                (
+                    load_method,
+                    first,
+                    methods_of(&after_first),
+                    repeat,
+                    conflict,
+                    second,
+                    methods_of(&after_all),
+                    held_inputs,
+                ),
+                (retryable, lasting),
+                (validation, methods_of(&unvalidated_calls)),
+            ),
+            (
+                (
+                    "LoadContext",
+                    mail_accepted(),
+                    vec![],
+                    mail_duplicate(),
+                    mail_rejected(
+                        agent_runtime::AcceptAgentMailFailure::IdentityConflict,
+                        false
+                    ),
+                    mail_accepted(),
+                    vec![],
+                    vec![
+                        "agent_mail:delivery_1".to_owned(),
+                        "agent_mail:delivery_2".to_owned()
+                    ],
+                ),
+                (
+                    mail_rejected(
+                        agent_runtime::AcceptAgentMailFailure::ContextLoadFailed,
+                        true
+                    ),
+                    mail_rejected(
+                        agent_runtime::AcceptAgentMailFailure::ContextLoadFailed,
+                        false
+                    ),
+                ),
+                (
+                    vec![Some(invalid()), Some(invalid()), Some(invalid())],
+                    vec![]
+                ),
             )
         );
         harness.root.close().await;
@@ -2062,6 +2244,7 @@ async fn each_control_method(
             harness.served(
                 fenced!(AcceptAgentMailRequest, generation, {
                     runtime_input_id: "rin_mail".to_owned(),
+                    input_order: 1,
                     delivery_id: "delivery_1".to_owned(),
                     content: "{}".to_owned(),
                 }),
@@ -2597,18 +2780,6 @@ fn a_request_of_a_later_binding_that_starts_no_load_leaves_the_held_residency_an
                 ))
                 .answer()
                 .await,
-            harness
-                .served(
-                    fenced!(AcceptAgentMailRequest, later, {
-                        runtime_input_id: "rin_mail".to_owned(),
-                        delivery_id: "delivery_1".to_owned(),
-                        content: "{}".to_owned(),
-                    }),
-                    |commands, request| async move { commands.accept_agent_mail(request).await },
-                )
-                .answer()
-                .await
-                .map(|_| ()),
         );
         let other_session = tokio::time::timeout(
             Duration::from_secs(5),
@@ -2636,11 +2807,7 @@ fn a_request_of_a_later_binding_that_starts_no_load_leaves_the_held_residency_an
             (held, no_load, kept),
             (
                 duplicate(),
-                (
-                    non_starting_accepted(),
-                    no_residency(),
-                    Err((tonic::Code::Unimplemented, "unimplemented".to_owned())),
-                ),
+                (non_starting_accepted(), no_residency()),
                 (
                     Ok(1),
                     vec![],
@@ -3762,10 +3929,6 @@ fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_a
         let reader_load_end =
             reader_load.answer(&committed_load("sthr_reader", "subagent", "rin_none"));
         let first_handle_config = reader.join().await.ok().flatten();
-        let shared = match (&main_config, &child_config) {
-            (Some(main), Some(child)) => std::sync::Arc::ptr_eq(main, child),
-            _ => false,
-        };
         assert_eq!(
             (
                 main,
@@ -3777,7 +3940,6 @@ fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_a
                 fourth,
                 main_config.as_deref().cloned(),
                 child_config.as_deref().cloned(),
-                shared,
                 replaced.map(|old| std::sync::Arc::strong_count(&old)),
                 (
                     during_reader_load,
@@ -3798,7 +3960,6 @@ fn each_resident_thread_uses_the_installed_config_of_its_agent_after_an_update_a
                 applied(),
                 parsed(4, "Operate quietly."),
                 parsed(4, "Operate quietly."),
-                true,
                 Some(1),
                 (
                     applied(),

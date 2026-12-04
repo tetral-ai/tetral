@@ -14,21 +14,23 @@ use crate::ids::{
     RescheduleBudget, RetryAttempt, RunId, WriteId,
 };
 use crate::ports::context_port::{
-    DriveSettingsRead, InterruptCommit, InterruptReceipt, NoticeAppend, NoticeCommit, PromptStore,
-    PromptWrite,
+    DriveSettingsRead, InterruptCommit, InterruptReceipt, InterruptedThread, NoticeAppend,
+    NoticeCommit, PromptStore, PromptWrite,
 };
 use crate::ports::model_port::{
     FailureClass, FailureOrigin, ModelEvent, ModelFailure, ModelLimits, ModelRequest, ModelStream,
 };
 use crate::ports::reviewer_port::Review;
 use crate::ports::turn_port::{
-    BlockWrite, CompletedBlock, ErrorType, Permission, ReasoningBlock, RequestEnd, RequestEnded,
-    RequestOutcome, RequestStart, Route, RunStart, Termination, TerminationCause, ToolDeclaration,
-    TurnError, TurnStop, Usage, WriteAnswer, WriteResult,
+    BlockWrite, ChildRoute, CompletedBlock, CompletionMail, ErrorType, Permission, ReasoningBlock,
+    RequestEnd, RequestEnded, RequestOutcome, RequestStart, Route, RunStart, Termination,
+    TerminationCause, ToolDeclaration, TurnError, TurnStop, Usage, WriteAnswer, WriteResult,
 };
-use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, TurnPort};
+use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, SubAgentPort, TurnPort};
 use crate::prompt::{Announced, DriveSettings, StoredPrompt};
 use crate::scope::ThreadScope;
+use crate::session::child_status::ChildStatuses;
+use crate::thread::completion::{RunEnding, completion_mail};
 use crate::thread::inputs::InputContent;
 use crate::thread::notices::{Owed, Telling, owed};
 use crate::thread::prompt_build::{build_prompt, current_state, drives_added, drives_changed};
@@ -57,6 +59,7 @@ pub(super) struct Desk<B, M, R> {
     pub(super) model: M,
     pub(super) reviewer: R,
     pub(super) pressure: ToolPressure,
+    pub(super) child_statuses: ChildStatuses,
     pub(super) owner: Spawner,
     pub(super) signal: StopSignal,
     pub(super) provider_retries: RescheduleBudget,
@@ -118,7 +121,7 @@ pub(super) async fn run_turn<B, M, R>(
     commands: &mut Commands,
 ) -> RunEnd
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -147,7 +150,7 @@ async fn take_turn<B, M, R>(
     commands: &mut Commands,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -181,7 +184,7 @@ async fn advance<B, M, R>(
     work: &mut Work,
 ) -> Result<Turn, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -331,7 +334,7 @@ async fn open_run<B, M, R>(
     commands: &mut Commands,
 ) -> Result<RunId, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -371,7 +374,7 @@ async fn commit_inputs<B, M, R>(
     run: &RunId,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -397,7 +400,7 @@ async fn prepare<B, M, R>(
     run: &RunId,
 ) -> Result<Readiness, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -461,7 +464,7 @@ async fn drive_settings<B, M, R>(
     drives: Vec<DriveId>,
 ) -> Result<Result<Vec<DriveSettings>, ModelFailure>, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -499,7 +502,7 @@ async fn tell<B, M, R>(
     telling: Telling,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -547,7 +550,7 @@ async fn store_prompt<B, M, R>(
     commands: &mut Commands,
 ) -> Result<Readiness, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -608,7 +611,7 @@ async fn request<B, M, R>(
     readiness: Readiness,
 ) -> Result<Reply, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -696,7 +699,7 @@ async fn stream_reply<B, M, R>(
     tail: &mut Vec<ReasoningBlock>,
 ) -> Result<StreamEnd, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -796,6 +799,20 @@ struct Said {
     input: Arc<str>,
 }
 
+fn route_of(tool: &str) -> Route {
+    match Tool::named(tool) {
+        Some(Tool::WriteStdin) => Route::MachineControl,
+        Some(Tool::SpawnAgent) => Route::SubAgent(ChildRoute::Create),
+        Some(Tool::SendMessage) => Route::SubAgent(ChildRoute::Message),
+        Some(Tool::WaitAgent) => Route::SubAgent(ChildRoute::Wait),
+        Some(Tool::InterruptAgent) => Route::SubAgent(ChildRoute::Interrupt),
+        Some(Tool::CloseAgent) => Route::SubAgent(ChildRoute::Close),
+        Some(Tool::ResumeAgent) => Route::SubAgent(ChildRoute::Resume),
+        Some(Tool::ListAgents) => Route::SubAgent(ChildRoute::List),
+        Some(Tool::ExecCommand | Tool::Edit | Tool::ViewImage) | None => Route::MachineTool,
+    }
+}
+
 async fn declare<B, M, R>(
     desk: &Desk<B, M, R>,
     thread: &mut Resident,
@@ -806,7 +823,7 @@ async fn declare<B, M, R>(
     said: Said,
 ) -> Result<Declared, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -814,9 +831,9 @@ where
     let judged = |thread: &Resident, review: Option<&Review>| {
         judge(&GateInput {
             toolbox: &thread.toolbox,
-            policy: &thread.config.tool_policy,
+            config: &thread.config,
+            role: thread.stored.facts.role,
             machines: &thread.machine_table,
-            model: &thread.config.model,
             processes: thread.stored.calls.processes(),
             tool: &said.tool,
             input: &input,
@@ -847,7 +864,7 @@ where
         verdict = judged(thread, Some(&review));
     }
     let (permission, standing, deny_message) = match verdict.judgement {
-        Judgement::Run(_) => (Permission::Allow, Standing::Runnable, None),
+        Judgement::Run(_) | Judgement::RunUngated => (Permission::Allow, Standing::Runnable, None),
         Judgement::Ask(_) => (Permission::Ask, Standing::AwaitsAnswer, None),
         Judgement::Deny(denial) => (Permission::Deny, Standing::Denied, Some(denial.message)),
         Judgement::Review(_) => panic!("a call that was reviewed is judged with its review"),
@@ -867,11 +884,7 @@ where
             .evaluation
             .map(|evaluation| evaluation.json().into()),
         deny_message,
-        route: if Tool::named(&said.tool) == Some(Tool::WriteStdin) {
-            Route::MachineControl
-        } else {
-            Route::MachineTool
-        },
+        route: route_of(&said.tool),
         reasoning: tail.clone(),
     };
     let write = BlockWrite {
@@ -976,7 +989,7 @@ async fn complete_request<B, M, R>(
     usage: Usage,
 ) -> Result<Reply, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1054,7 +1067,7 @@ async fn fail_request<B, M, R>(
     failure: ModelFailure,
 ) -> Result<Reply, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1130,7 +1143,7 @@ async fn close<B, M, R>(
     stop: TurnStop,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1139,11 +1152,25 @@ where
         TurnStop::RetriesExhausted => IdleStop::RetriesExhausted,
         TurnStop::RequiresAction { .. } => IdleStop::RequiresAction,
     };
+    let mail = match (&thread.stored.facts.task_name, stopped) {
+        (Some(_), IdleStop::RequiresAction) | (None, _) => None,
+        (Some(sender), IdleStop::EndTurn | IdleStop::RetriesExhausted) => {
+            let ending = match thread.stored.facts.owed_error {
+                Some(_) => RunEnding::Failed,
+                None => RunEnding::Answered,
+            };
+            let history = thread.stored.history.view().iter().map(|entry| &**entry);
+            Some(CompletionMail(
+                completion_mail(sender, ending, history).into(),
+            ))
+        }
+    };
     let idle = through(
         thread,
         commands,
         &desk.signal,
-        desk.calls.finish_idle(&desk.owner, &desk.scope, run, stop),
+        desk.calls
+            .finish_idle(&desk.owner, &desk.scope, run, stop, mail),
     )
     .await;
     applied(idle, Refusal::OfATurnWrite)?;
@@ -1185,6 +1212,7 @@ fn receive(
     pressure: &ToolPressure,
     receipt: InterruptReceipt,
 ) -> Result<(), Halt> {
+    let closes = receipt.thread;
     for cancelled in &receipt.cancelled {
         thread.stored.inputs.cancel(cancelled);
     }
@@ -1204,6 +1232,13 @@ fn receive(
     for closed in receipt.closed {
         give_result(thread, pressure, &closed.call, closed.part)?;
     }
+    if closes == InterruptedThread::Closed {
+        let facts = &mut thread.stored.facts;
+        facts.status = ThreadStatus::Closed;
+        facts.run = None;
+        facts.retry_in = None;
+        return Err(Halt::Leaves(ThreadExit::Closed));
+    }
     if thread.stored.calls.open().is_empty() && !ends_a_command {
         Ok(())
     } else {
@@ -1217,7 +1252,7 @@ async fn stopped_by_its_interrupt<B, M, R>(
     commands: &mut Commands,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1290,7 +1325,7 @@ async fn terminate<B, M, R>(
     cause: TerminationCause,
 ) -> ThreadExit
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {

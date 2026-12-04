@@ -1926,7 +1926,7 @@ func (s *PostgreSQLStore) prepareAgentMailCommandTx(
 		AcceptAgentMail: &agentruntimev1.AcceptAgentMailRequest{
 			WorkspaceId: owed.WorkspaceID, SessionId: owed.SessionID, SessionThreadId: owed.SessionThreadID,
 			BindingId: binding.BindingID, BindingGeneration: binding.BindingGeneration, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: binding.RuntimeID,
-			RuntimeInputId: owed.RuntimeInputID, DeliveryId: envelope.DeliveryID, Content: envelope.Content,
+			RuntimeInputId: owed.RuntimeInputID, InputOrder: owed.AcceptOrder, DeliveryId: envelope.DeliveryID, Content: envelope.MailboxContentJSON,
 		},
 	}, nil
 }

@@ -21,14 +21,17 @@ use crate::machine_table::{
 };
 use crate::ports::context_port::{LoadCause, SessionFacts, SessionLoad, ThreadLoad};
 use crate::ports::process_port::{BindingAddress, BindingPresence, BindingRelease};
-use crate::ports::{ContextPort, MachineToolPort, ModelPort, ProcessPort, ReviewerPort, TurnPort};
+use crate::ports::{
+    ContextPort, MachineToolPort, ModelPort, ProcessPort, ReviewerPort, SubAgentPort, TurnPort,
+};
 use crate::retry_policies::{
     FailedReloads, a_thread_read_that_failed_is_asked_again, wait_before_a_thread_is_read_again,
 };
 use crate::scope::ThreadScope;
+use crate::session::child_status::ChildStatuses;
 use crate::session_config::{ConfigParseFailure, SessionConfig, parse_session_config};
 use crate::thread::inputs::{Acceptance, NoticeBody, QueuedNotice};
-use crate::thread::snapshot::{ThreadRole, ThreadSnapshot};
+use crate::thread::snapshot::{ThreadRole, ThreadSnapshot, ThreadStatus};
 use crate::thread::task::{
     Departure, FirstTurn, NoticeReach, ThreadEnd, ThreadExit, ThreadHandle, ThreadSetup,
     notice_reach, start_thread,
@@ -206,12 +209,6 @@ pub enum CleanupAnswer {
     Completed,
     Duplicate,
     IdentityConflict,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FenceCheck {
-    Holds,
-    Mismatch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -429,11 +426,6 @@ enum RegistryMessage {
         fence: BindingFence,
         reply: QueueSender<Admission>,
     },
-    CheckFence {
-        key: SessionKey,
-        fence: BindingFence,
-        reply: QueueSender<FenceCheck>,
-    },
     Resident {
         key: SessionKey,
         reply: QueueSender<Option<SessionHandle>>,
@@ -574,7 +566,7 @@ impl SessionRegistry {
         settings: RegistrySettings,
     ) -> SessionRegistry
     where
-        B: ContextPort + ProcessPort + TurnPort + MachineToolPort,
+        B: ContextPort + ProcessPort + TurnPort + MachineToolPort + SubAgentPort,
         M: ModelPort,
         R: ReviewerPort,
     {
@@ -628,19 +620,6 @@ impl SessionRegistry {
 
     pub async fn hand_over(&self, signal: &StopSignal) -> Result<Vec<Handoff>, Stopped> {
         self.ask(RegistryMessage::HandOver, signal).await
-    }
-
-    pub async fn check_fence(
-        &self,
-        key: SessionKey,
-        fence: BindingFence,
-        signal: &StopSignal,
-    ) -> Result<FenceCheck, Stopped> {
-        self.ask(
-            |reply| RegistryMessage::CheckFence { key, fence, reply },
-            signal,
-        )
-        .await
     }
 
     pub async fn admit(
@@ -737,7 +716,7 @@ struct Registry<B, M, R> {
 
 impl<B, M, R> Registry<B, M, R>
 where
-    B: ContextPort + ProcessPort + TurnPort + MachineToolPort,
+    B: ContextPort + ProcessPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -841,13 +820,6 @@ where
                     }
                 };
                 answer(&reply, admission, signal).await;
-            }
-            RegistryMessage::CheckFence { key, fence, reply } => {
-                let check = match self.standing(&key, &fence) {
-                    Standing::Mismatch => FenceCheck::Mismatch,
-                    Standing::Free | Standing::Held | Standing::Later => FenceCheck::Holds,
-                };
-                answer(&reply, check, signal).await;
             }
             RegistryMessage::Resident { key, reply } => {
                 let handle = match self.sessions.get(&key).map(|entry| &entry.state) {
@@ -1602,7 +1574,7 @@ async fn load_session<B, M, R>(
     settings: RegistrySettings,
 ) -> Result<LoadedSession, ReadinessFailure>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1635,7 +1607,7 @@ fn install<B, M, R>(
     loaded: SessionLoad<B::First>,
 ) -> Result<LoadedSession, RuntimeFailure>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1673,6 +1645,7 @@ where
         model: ports.1,
         reviewer: ports.2,
         shared,
+        child_statuses: ChildStatuses::kept_in(session),
         spawner: session.clone(),
         commands: commands.clone(),
         settings,
@@ -1723,6 +1696,7 @@ struct Session<B: ContextPort, M, R> {
     model: M,
     reviewer: R,
     shared: Shared,
+    child_statuses: ChildStatuses,
     spawner: Spawner,
     commands: QueueSender<SessionCommand>,
     settings: RegistrySettings,
@@ -1736,7 +1710,7 @@ struct Session<B: ContextPort, M, R> {
 
 impl<B, M, R> Session<B, M, R>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -1803,11 +1777,18 @@ where
                         .is_some_and(|slot| slot.attempt == attempt)
                     {
                         self.drop_thread(&scope.thread);
-                        if let Some(ThreadEnd {
-                            exit: ThreadExit::Reload,
-                            acknowledged,
-                        }) = end
-                        {
+                        let read_again = match end {
+                            Some(ThreadEnd {
+                                exit: ThreadExit::Reload,
+                                acknowledged,
+                            }) => Some(acknowledged),
+                            Some(ThreadEnd {
+                                exit: ThreadExit::Closed,
+                                acknowledged,
+                            }) if !acknowledged.is_empty() => Some(acknowledged),
+                            Some(_) | None => None,
+                        };
+                        if let Some(acknowledged) = read_again {
                             let thread = scope.thread.clone();
                             self.owed_reloads.insert(
                                 thread.clone(),
@@ -1986,6 +1967,10 @@ where
             return None;
         };
         self.owed_reloads.remove(&scope.thread);
+        if stored.facts.status == ThreadStatus::Closed {
+            self.drop_thread(&scope.thread);
+            return None;
+        }
         for notice in std::mem::take(reached) {
             let reaches = match notice.body {
                 NoticeBody::DriveSync => NoticeReach::Reaches,
@@ -2009,6 +1994,7 @@ where
             reviewer: self.reviewer.clone(),
             toolbox: Arc::clone(&self.shared.toolbox),
             pressure: self.shared.pressure.clone(),
+            child_statuses: self.child_statuses.clone(),
             owner: owner.clone(),
         });
         slot.state = ThreadSlotState::Resident(handle.clone());
@@ -2347,5 +2333,6 @@ fn record_identity_conflict(key: &SessionKey, generation: ConfigGeneration) {
 #[error("a session config of the same generation arrived with other content")]
 struct ConfigIdentityConflict;
 
+pub mod child_status;
 #[cfg(test)]
 mod tests;

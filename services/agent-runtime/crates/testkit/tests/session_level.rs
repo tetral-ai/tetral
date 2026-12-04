@@ -35,7 +35,7 @@ use runtime_commands::*;
 
 const REGISTRY_TASKS: usize = 2;
 const HARNESS_TASKS: usize = 1;
-const TASKS_OF_A_RESIDENT_SESSION: usize = 2;
+const TASKS_OF_A_RESIDENT_SESSION: usize = 3;
 const S_BUDGETS: RetryBudgets = RetryBudgets {
     provider_reschedule: RescheduleBudget(5),
     compaction_reschedule: RescheduleBudget(7),
@@ -1438,8 +1438,7 @@ fn status_of<T>(answer: Answer<T>) -> Option<(tonic::Code, String)> {
 }
 
 #[test]
-fn a_control_method_refuses_its_own_invalid_fields_before_any_load_and_the_one_without_a_handler_then_answers_unimplemented()
- {
+fn a_control_method_refuses_its_own_invalid_fields_before_any_load() {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::RealOnOneThread, async {
@@ -1448,6 +1447,7 @@ fn a_control_method_refuses_its_own_invalid_fields_before_any_load_and_the_one_w
             harness.served(
                 thread_scoped!(AcceptAgentMailRequest {
                     runtime_input_id: "rin_1".to_owned(),
+                    input_order: 1,
                     delivery_id: delivery.to_owned(),
                     content: "{}".to_owned(),
                 }),
@@ -1475,7 +1475,6 @@ fn a_control_method_refuses_its_own_invalid_fields_before_any_load_and_the_one_w
             )
         };
         let answers = vec![
-            status_of(mail("delivery_1").answer().await),
             status_of(mail("").answer().await),
             status_of(notification("").answer().await),
             status_of(notification("{}").answer().await),
@@ -1486,7 +1485,6 @@ fn a_control_method_refuses_its_own_invalid_fields_before_any_load_and_the_one_w
             ),
             status_of(confirmation("").answer().await),
         ];
-        let unimplemented = Some((tonic::Code::Unimplemented, "unimplemented".to_owned()));
         let invalid = Some((
             tonic::Code::InvalidArgument,
             "invalid internal request".to_owned(),
@@ -1494,7 +1492,6 @@ fn a_control_method_refuses_its_own_invalid_fields_before_any_load_and_the_one_w
         assert_eq!(
             answers,
             vec![
-                unimplemented,
                 invalid.clone(),
                 invalid.clone(),
                 invalid.clone(),

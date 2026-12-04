@@ -17,6 +17,7 @@ names a gRPC method, a proto message or a field of one.
 | `TurnPort` | `start_run`, `start_request`, `write_block`, `end_request`, `finish_idle`, `write_tool_result`, `terminate` | `TurnWriteError` |
 | `ModelPort` | `request`, which answers a `ModelStream` whose `next` gives one `ModelEvent` at a time | `ModelFailure` |
 | `MachineToolPort` | `admit`, `control`, `await_call`, `settle`, `cancel` | `RuntimeFailure` |
+| `SubAgentPort` | `children`, `create`, `mail`, `latest_mail_of`, `admit_command`, `await_command`, `resume`, `settle_sub_agent_call` | `RuntimeFailure` |
 | `ReviewerPort` | `review` | none: a review answers `Allow`, or `Deny` with a reason code and the message the model reads |
 | `ProcessPort` | `register`, `report`, `check_bindings`, `release_binding` | `RuntimeFailure` |
 | `TokenPort` | `outbound_token`, `runtime_id`, `role_of` | none: `role_of` answers the role a token verifies with, or none |
@@ -60,8 +61,9 @@ A write of `TurnPort` runs as an attempt of a durable write on the Spawner it
 takes as its owner, so that a stop does not cut the attempt. It answers
 `Committed`, `Duplicate`, `BarrierStale` or `Stale`. A commit of an input and
 of an interrupt answers `BarrierStale` as an answer of its own, and a
-committed interrupt answers its `InterruptReceipt`: the inputs it cancelled
-and the entries it committed.
+committed interrupt answers its `InterruptReceipt`: the inputs it cancelled,
+the entries it committed, and whether its commit closed the thread
+(`InterruptedThread`).
 
 A `ModelRequest` borrows the thread's frozen prompt and its history as shared
 entries, and carries no credential: the port's implementation asks for what it
@@ -91,7 +93,7 @@ by that one order (`thread/inputs.rs`):
 | --- | --- |
 | an input the thread has committed, or holds as delivered | `Duplicate` |
 | an input it holds with other content | `IdentityConflict` |
-| an input not yet delivered to it whose place is before an interrupt the thread accepted | `BehindInterrupt`: `SESSION_INTERRUPT_BARRIER_STALE`, not retryable, at every later delivery of this residency too |
+| a message, a rejection or a client's answer not yet delivered to it whose place is before an interrupt the thread accepted | `BehindInterrupt`: `SESSION_INTERRUPT_BARRIER_STALE`, not retryable, at every later delivery of this residency too |
 | any other input | `Accepted`; one placed after a held interrupt waits in the queue and is taken after that interrupt's closing |
 | an interrupt the thread holds | `Duplicate`; the later delivery's call replaces the held one's |
 | an interrupt whose receipt the thread has applied, or one placed before such an interrupt | `Duplicate`, and nothing more happens |
@@ -100,8 +102,11 @@ by that one order (`thread/inputs.rs`):
 A loaded row of an interrupt is no input. One that Agent Controller had sent
 (`delivering` or `accepted`) sets the same order for the inputs of its thread,
 so a thread loaded between an interrupt's acceptance and its closing refuses
-the same late inputs. A machine message and a drive report are left where
-they are by an interrupt and are never refused for one.
+the same late inputs. Mail from another thread, a task notification, a
+machine message and a drive report are left where they are by an interrupt
+and are never refused for one. Mail is held as its stored content, the same
+from a load and from a delivery, so the mail a load took is a `Duplicate` at
+its next delivery and another content under its ID an `IdentityConflict`.
 
 A recovery is delivered like an input and carries its identity into the load
 of a thread that is not in memory. The thread answers a recovery ID it has
@@ -138,6 +143,11 @@ the receipt as by a thread loaded later; the entries it committed for the inputs
 had taken are placed in the history, the entry that says a reply was cut is
 placed after the stored part of that reply, and a part of a reply that was
 not stored is dropped. An open run is then closed with `end_turn`.
+
+A receipt that says its commit closed the thread, as the commit of a
+`close_agent` does for a sub-agent, is applied the same way and then ends the
+thread's stay: the thread writes no `FinishIdle`, is not loaded again for a
+call the receipt left open, and leaves memory (`ThreadExit::Closed`).
 
 An interrupt belongs to the run it was accepted in. A load names the order of
 the thread's latest committed interrupt (`settled_interrupt_order`), and the
@@ -209,11 +219,13 @@ failure and `internal error` for every other.
 
 ## Tool calls
 
-The built-in tools are `exec_command`, `write_stdin`, `edit` and `view_image`
-(`tools/catalog.rs`). Their names, descriptions and input properties are read
-from `assets/tool-definitions.json`, and which models take an image from the
-Gateway's `model-media.json`; both files are compiled in. A model request
-offers the tools that the installed config enables.
+The tools that act on a computer are `exec_command`, `write_stdin`, `edit` and
+`view_image`, and the tools about sub-agents are the seven of
+[Sub-agent calls](#sub-agent-calls) (`tools/catalog.rs`). Their names,
+descriptions and input properties are read from `assets/tool-definitions.json`,
+and which models take an image from the Gateway's `model-media.json`; both
+files are compiled in. A model request offers the tools that the config of the
+thread's agent enables.
 
 A tool call that a reply names is judged once, when the turn declares it
 (`tools/permission.rs`), and the tool-use event stores the judgement. No later
@@ -321,6 +333,65 @@ ends its turn only when nothing but that reply was placed after the entries
 its request was built from; an end committed after it makes the turn ask the
 model again, in the same run.
 
+### Sub-agent calls
+
+`spawn_agent`, `send_message`, `wait_agent`, `interrupt_agent`, `close_agent`,
+`resume_agent` and `list_agents` are offered when the thread's config lists an
+agent or allows inline agents, which only the main thread's config does
+(`thread/agent_config.rs`). The definition of `spawn_agent` is built from one
+template in four forms, by whether agents are listed and whether inline agents
+are allowed: `agent` is offered and its values are the listed names only where
+agents are listed, `system` and `description` only where inline agents are
+allowed, `agent` is required where it is the only way to name the child, and
+`fork_turns` then does not take `all`.
+
+A call about a sub-agent is not gated by a permission policy. The main
+thread's call is denied when its input does not fit the tool's properties,
+when it gives `agent` and `system` together, or `fork_turns` `all` with either;
+`fork_turns` is a string, `all`, `none` or a count of turns from `1` to
+`1000`. A child's call is declared as it stands and gets the result `Agent
+depth limit reached. Solve the task yourself.`.
+
+`tools/sub_agents.rs` reads a call's input and writes each result, and holds no
+I/O. A spawn names its child's agent: a listed agent by its name, the main
+agent's own configuration when the name is the main agent's or when neither
+`agent` nor `system` is given and inline agents are not allowed, and an inline
+agent otherwise. Without `fork_turns` a child starts with all of the parent's
+entries before the calling reply when neither `agent` nor `system` is given,
+and with none otherwise; a count selects the entries from the start of that
+many latest turns, a turn starting at a user message or a notice.
+
+`thread/sub_agent_calls.rs` runs a call in a task of its own, which reads the
+parent's children and makes every check that needs them. What stores a result
+with its change, the creation of a child, a mail and the settlement of a call
+that was begun before its thread was read, it hands back to the thread's task,
+which sends that write in turn with its other writes.
+
+| The call | Result |
+| --- | --- |
+| `spawn_agent` | Agent Controller's stored result; an error when the name is taken or the limit of open children is reached |
+| `send_message` | Agent Controller's stored result; an error when no child has the name, the child is being closed, or its status takes no mail |
+| `wait_agent` | `task_name`, `session_thread_id`, `status`, `timed_out` and, for a child that is not at work and has sent mail, `final_message:` with the mail on the lines after it; the one sentence `Sub-agent <task_name> failed: its model request failed, and its task is not done.` for a child whose status is `failed` or whose latest mail tells a failed run; no mail for a terminated child |
+| `interrupt_agent` | `interrupted`, and `status` for a child that stays `failed` or `terminated` |
+| `close_agent`, `resume_agent` | `status` |
+| `list_agents` | `agents`, each with `task_name`, `session_thread_id`, `status` and `agent`, as JSON indented by two spaces |
+
+Every result the Runtime writes is its fields as `<field>: <value>` lines in
+their order, and no field whose name, read without case and punctuation, is
+`bridgedeliveryid`, `runtimebindingtoken`, `childinternalvisibility` or
+`rawchildcontext` is written at any depth.
+
+A wait is woken by `session/child_status.rs`: one task of the Session keeps a
+generation that each child thread's task advances when one of its turns ends.
+A wait takes the generation's mark before it reads the child and reads again
+when the mark has passed, or returns at its time limit. A status that changes
+outside this Runtime wakes no wait.
+
+A child's task builds its completion mail when its run ends
+(`thread/completion.rs`): the text of its last reply, or the sentence of a
+failed run, under the lines `Message Type: FINAL_ANSWER`, `Task name: main`,
+`Sender: <task_name>` and `Payload:`. The idle write carries it.
+
 ## Errors and retries
 
 `TurnWriteError` has the codes `unavailable`, `timeout`, `unknown`,
@@ -376,7 +447,13 @@ took over has passed its place on and takes none.
 
 A thread that leaves memory to be loaded again (`ThreadExit::Reload`) ends
 with the inputs it had answered as accepted and not yet committed
-(`ThreadEnd.acknowledged`). The Session keeps them for that thread until a
+(`ThreadEnd.acknowledged`). So does a thread that its interrupt closed
+(`ThreadExit::Closed`) when it still holds such an input, as the end of a
+command that the close parked: it is read again once. A load that reads a
+thread as `Closed` makes no thread resident, whatever asked for it: the slot
+is dropped, the load fails as one that can be asked again, and the parked row
+waits in the database for the thread's reopening. A load that reads the
+thread as reopened makes it resident with the inputs it had answered. The Session keeps them for that thread until a
 load of it answers and passes them with every load of it
 (`ThreadLoad.acknowledged`): the load reads a row among them as delivered
 whatever its stored status, so the loaded thread runs it with no further
@@ -398,7 +475,7 @@ after a `no_residency`, any binding is free to load.
 | `ready` | A request whose deadline has passed changes nothing (`DeadlinePassed`), and one whose binding is neither the held one nor a later one is `BindingMismatch`. A later binding ends the held residency as a release does and then goes on as the first request of a Session that is not in memory, without waiting for the earlier Scope. A Session in memory is answered at once; one that is not, with every place taken, is `CapacityExceeded`. The first request for a Session that is not in memory opens the Session Scope, a child of the process Scope, starts the cold load there and adds the request to the entry's waiters; a later request while it loads joins them. A request that is cancelled loses nothing for the others. The load parses the config, the machine table and the two retry budgets once and starts the Session's task. A watch, a task of the registry's Scope, joins the load and then the Session's task and reports both to the registry. When the load ends, the registry answers every waiter. A load that fails or panics removes the entry and closes the Scope; a config that does not parse writes `config.parse_failed`, and a panic writes one `task.defect` with the Session's fields. The next request loads the Session anew. |
 | `apply_config` | A binding that is neither the held one nor a later one is `BINDING_MISMATCH`; a later one is `no_residency` and leaves the held residency. Then the table in flight: the same identity waits for the request in flight, another identity is refused `IDENTITY_CONFLICT`. A Session that is not in memory is `no_residency`. Then the memo: the same generation with the same digest is `duplicate`, with another digest `IDENTITY_CONFLICT` and one `config.identity_conflict` record. A Session that is loading takes the request when its load ends, and a load that fails answers it `no_residency`. A generation equal to or below the installed one is `duplicate` and its text is not parsed. Otherwise the text is parsed; a text that does not parse, or names another generation, is refused `CONFIG_INVALID` with one `config.parse_failed` record. A newer generation replaces the installed config whole and is `applied`. `applied` and `duplicate`, of the installed generation or of an older one, set the memo and the fence of the residency that took the request. A `no_residency` ends that residency's memo and fence at once: from then on, until the cleanup's release takes its Scope, a request that matches no operation in flight is `no_residency` under any binding, and no later settlement of that residency sets them again. The table in flight is checked first, so a request that joins an operation in flight still waits for its answer, and one that brings another identity is refused `IDENTITY_CONFLICT`. A request that waited in flight gets `duplicate` when the first was `applied` or `duplicate`, and the first's answer otherwise: `no_residency` or its rejection. |
 | `cleanup` | It is addressed by its binding and checked against the table in flight only: the same identity waits for the request in flight, another is `IDENTITY_CONFLICT`. When the entry of the Session holds that binding, the residency ends, loading or resident: the entry leaves the registry, a load's waiters are answered a cancelled load and its waiting config requests `no_residency`, a resident Session is told it was deleted when the reason is `OPERATOR_REQUESTED`, and the Session Scope drains in a task of the registry's Scope. Any other binding ends nothing. The answer is `completed` at once when no residency of that Session and binding is draining, and otherwise when the last of them has drained. A request that waited in flight gets `duplicate` when the first was `completed`. |
-| `admit`, `check_fence` | An input that starts no load, under the held binding, is given the resident Session, or waits for its load. Under a later binding it finds no Session (`Absent`) and the held residency stays. `check_fence` refuses only a binding that is neither the held one nor a later one. |
+| `admit` | An input that starts no load, under the held binding, is given the resident Session, or waits for its load. Under a later binding it finds no Session (`Absent`) and the held residency stays. A binding that is neither the held one nor a later one is refused. |
 | `registered`, the binding check | `registered` gives the registry the process ID and the registration receipt. At each sweep after it, with at least one entry and no check out, a task of the registry's Scope asks about every entry's binding, `BINDINGS_PER_CHECK` (1,000) to a `CheckRuntimeBindings` call, one call after the other. An answer is taken only whole: as many standings as the call named, each for the binding at its position, each `present` or `absent`. A call that fails or is answered otherwise ends the round; what the calls before it answered stands. A round that ended so halves the number of bindings to a call for the next round, down to one, and a round that asked about every entry sets it back to `BINDINGS_PER_CHECK`. The round then ends, as a cleanup does, each entry answered `absent` whose residency number is still the one the question named. |
 
 A panic of a resident Session's task is seen by its watch: the registry writes

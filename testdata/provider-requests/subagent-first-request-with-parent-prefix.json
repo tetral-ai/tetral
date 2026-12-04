@@ -1,22 +1,27 @@
 {
-  "requestId": "req_provider_composition",
-  "modelRequestId": "mreq_provider_composition",
+  "requestId": "mreq_1_1_0",
+  "modelRequestId": "mreq_1_1_0",
   "requestKind": "PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST",
   "workspaceId": "default",
-  "sessionId": "composition_session",
-  "sessionThreadId": "composition_thread",
-  "bindingId": "composition_binding",
+  "sessionId": "sesn_vector",
+  "sessionThreadId": "thr_0000000000000001",
+  "bindingId": "bind_sesn_vector",
   "bindingGeneration": 1,
-  "runtimeBindingToken": "composition-binding-token",
+  "runtimeBindingToken": "binding-token",
   "model": {
-    "providerId": "anthropic",
-    "modelId": "claude-opus-5-5"
+    "providerId": "openai",
+    "modelId": "gpt-6.2-astra"
   },
   "system": [
     {
       "kind": "SYSTEM_SEGMENT_KIND_BASE",
-      "text": "provider composition",
+      "text": "You are Tetral Agent. You work through your tools on the computers of this session, which are listed below.\n\nFiles you write on a computer outside a drive stay on that computer. A cloud computer's machine can be replaced; its local files and running commands are then gone. Files in a drive are shared by every computer of this session and are kept after it ends. Save work that must last, or that the user should receive, into a drive when this session has one.\n\nMessages from the platform tell you when a computer, a drive or your tools change.",
       "cacheHint": "SYSTEM_CACHE_HINT_STABLE"
+    },
+    {
+      "kind": "SYSTEM_SEGMENT_KIND_COMPUTERS",
+      "text": "Computers of this session:",
+      "cacheHint": "SYSTEM_CACHE_HINT_SESSION"
     }
   ],
   "context": [
@@ -29,14 +34,54 @@
           }
         }
       ]
+    },
+    {
+      "role": "PROVIDER_CONTEXT_ROLE_USER",
+      "content": [
+        {
+          "text": {
+            "text": "inspect the target-owned durable envelope"
+          }
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "exec_command",
+      "description": "Runs a command on a computer of this session, returning output or a session ID for ongoing interaction. The command runs with bash -c (sh -c where bash is missing), with plain pipes and no terminal. A command that finishes within the yield time returns its exit code and output. A command still running then keeps running in the background for at most 30 minutes from its start: the result gives its session_id, which you pass to write_stdin to poll it or write to it, and its final output is delivered to you when it ends. Use this tool also to read, create and search files; to see a PDF, extract its text or render a page to PNG and open it with view_image. On a user computer the command is sandboxed: it reads anywhere except protected paths, writes only inside the computer's working directory and the session's read-write drives, and has network access only when the computer's networking is unrestricted. When the sandbox blocks a command that needs more, run it again with sandbox_permissions \"require_escalated\" and a justification; the request is reviewed or asked of the user, and it is rejected on a cloud computer.",
+      "function": {
+        "inputSchemaJson": "{\"type\":\"object\",\"properties\":{\"cmd\":{\"type\":\"string\",\"description\":\"Shell command to execute.\"},\"workdir\":{\"type\":\"string\",\"description\":\"Working directory for the command: absolute, or relative to the computer's working directory. Defaults to the computer's working directory.\"},\"yield_time_ms\":{\"type\":\"integer\",\"description\":\"Wait before yielding output. Defaults to 10000 ms; effective range is 250-50000 ms.\"},\"max_output_tokens\":{\"type\":\"integer\",\"description\":\"Output token budget for stdout and stderr together. Defaults to 10000 tokens in a direct call; a call from a script is cut only when it passes this.\"},\"sandbox_permissions\":{\"type\":\"string\",\"enum\":[\"use_default\",\"require_escalated\"],\"description\":\"Per-command sandbox override. Defaults to \\\"use_default\\\"; use \\\"require_escalated\\\" on a user computer to run outside its sandbox, with write access everywhere and network access.\"},\"justification\":{\"type\":\"string\",\"description\":\"Why the command needs \\\"require_escalated\\\", shown to whoever approves it; omit otherwise.\"},\"computer_id\":{\"type\":\"string\",\"description\":\"The computer to run on: a computer_id listed in the system prompt or announced in a platform message.\"}},\"required\":[\"cmd\",\"computer_id\"],\"additionalProperties\":false}"
+      }
+    },
+    {
+      "name": "write_stdin",
+      "description": "Writes characters to a command started by exec_command that is still running, and returns its recent output.",
+      "function": {
+        "inputSchemaJson": "{\"type\":\"object\",\"properties\":{\"session_id\":{\"type\":\"integer\",\"description\":\"Identifier of the running command: the session_id that exec_command returned.\"},\"chars\":{\"type\":\"string\",\"description\":\"Bytes to write to stdin. Defaults to empty, which polls without writing. At most 32 KiB; exactly one \\\\u0003 character sends Ctrl-C (SIGINT) to the command.\"},\"yield_time_ms\":{\"type\":\"integer\",\"description\":\"Wait before yielding output. Non-empty writes default to 250 ms and cap at 30000 ms; empty polls wait 5000-50000 ms, 5000 ms by default.\"},\"max_output_tokens\":{\"type\":\"integer\",\"description\":\"Output token budget for stdout and stderr together. Defaults to 10000 tokens in a direct call; a call from a script is cut only when it passes this.\"}},\"required\":[\"session_id\"],\"additionalProperties\":false}"
+      }
+    },
+    {
+      "name": "edit",
+      "description": "Replaces exact text in a file on a computer of this session. The edit fails if old_string is not found. By default, old_string must identify a unique location; multiple matches fail unless replace_all is true. Add more surrounding context to disambiguate, or set replace_all to true to replace every occurrence, such as when renaming a variable. If there is no exact match, the edit retries once reading curly quotes as straight quotes. The file must be UTF-8 text of at most 32 MiB. It never creates a file; create files with exec_command.",
+      "function": {
+        "inputSchemaJson": "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"File to edit: absolute, or relative to the computer's working directory.\"},\"old_string\":{\"type\":\"string\",\"description\":\"Exact text to find and replace; must not be empty.\"},\"new_string\":{\"type\":\"string\",\"description\":\"Text to replace old_string with (must differ from old_string).\"},\"replace_all\":{\"type\":\"boolean\",\"description\":\"Whether to replace every occurrence of old_string. When false, old_string must match exactly once. Defaults to false.\"},\"computer_id\":{\"type\":\"string\",\"description\":\"The computer to run on: a computer_id listed in the system prompt or announced in a platform message.\"}},\"required\":[\"path\",\"old_string\",\"new_string\",\"computer_id\"],\"additionalProperties\":false}"
+      }
+    },
+    {
+      "name": "view_image",
+      "description": "View an image file on a computer of this session when visual inspection is needed. Use this for images already available on disk. Accepts PNG, JPEG, GIF and WebP images, recognized by their content, of at most 7,500,000 bytes, 8000 pixels per side and 30,000 patches of 32x32 pixels; a larger image returns an error, so shrink or compress it first; any other file, a PDF included, returns an error. To see a PDF page, render it to PNG with exec_command first.",
+      "function": {
+        "inputSchemaJson": "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Path to an image file: absolute, or relative to the computer's working directory.\"},\"computer_id\":{\"type\":\"string\",\"description\":\"The computer to run on: a computer_id listed in the system prompt or announced in a platform message.\"}},\"required\":[\"path\",\"computer_id\"],\"additionalProperties\":false}"
+      }
     }
   ],
   "limits": {
-    "timeoutMs": 30000
+    "timeoutMs": 1800000
   },
-  "runtimeProcessId": "process-test",
+  "runtimeProcessId": "process-1",
   "outputContractVersion": 2,
-  "modelRequestStartEventId": "evt_1000000000000000",
+  "modelRequestStartEventId": "evt_2",
   "threadRole": "PROVIDER_THREAD_ROLE_SUBAGENT",
   "threadVisibility": "PROVIDER_THREAD_VISIBILITY_PUBLIC"
 }

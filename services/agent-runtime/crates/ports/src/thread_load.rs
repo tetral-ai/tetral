@@ -11,7 +11,8 @@ use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
     AttachmentId, ComputerId, ConfigGeneration, ContextSequence, DriveId, EventId, InputKey,
     InputOrder, MediaType, ModelRequestId, ModelSessionId, ModelToolCallId, NoticeKey,
-    PromptVersion, RetryAttempt, RunId, RuntimeInputId, SessionThreadId, TaskId, TokenCount,
+    PromptVersion, RetryAttempt, RunId, RuntimeInputId, SessionThreadId, TaskId, TaskName,
+    TokenCount,
 };
 use tetral_runtime_core::machine_table::{MachineChange, parse_machine_message};
 use tetral_runtime_core::ports::context_port::ThreadLoad;
@@ -29,6 +30,7 @@ use tetral_runtime_core::thread::snapshot::{
 };
 use tetral_runtime_core::tools::calls::{CallTable, Decision, OpenCall, Standing};
 use tetral_runtime_core::tools::catalog::{Tool, ToolSpec};
+use tetral_runtime_core::tools::sub_agents::changes_a_child;
 use tetral_runtime_kernel::wall_now;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use time::OffsetDateTime;
@@ -45,6 +47,7 @@ pub(crate) const MACHINE_MESSAGE: &str = "machine_message";
 pub(crate) const DRIVE_SYNC: &str = "drive_sync";
 const CONFIRMATION: &str = "tool_confirmation";
 const TASK_NOTIFICATION: &str = "task_notification";
+const AGENT_MAIL: &str = "agent_mail";
 const MACHINE_TOOL: &str = "machine_tool";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -175,6 +178,9 @@ fn call_table(
                     .filter(|_| machine.tool_kind == MACHINE_TOOL)
                     .map(TaskId),
             ),
+            (None, "allow") if Tool::named(&call.tool_name).is_some_and(changes_a_child) => {
+                (Standing::Admitted, None)
+            }
             (None, "allow") => (Standing::Runnable, None),
             (None, "deny") => (Standing::Denied, None),
             (None, "ask") => (judged, None),
@@ -265,6 +271,13 @@ fn thread_facts(
         thread: SessionThreadId(thread.session_thread_id.clone()),
         role,
         agent,
+        task_name: match (role, thread.task_name.as_deref()) {
+            (ThreadRole::SubAgent, Some(name)) if !name.is_empty() => {
+                Some(TaskName(name.to_owned()))
+            }
+            (ThreadRole::SubAgent, _) => return Err(MALFORMED),
+            (ThreadRole::Main | ThreadRole::Reviewer, _) => None,
+        },
         status,
         run,
         owed_error,
@@ -685,6 +698,7 @@ fn thread_inputs(
                 InputContent::Confirmation { call, decision }
             }
             TASK_NOTIFICATION => InputContent::TaskNotification,
+            AGENT_MAIL => InputContent::AgentMail(content.into()),
             kind => InputContent::Stored { kind: kind.into() },
         };
         inputs.load(

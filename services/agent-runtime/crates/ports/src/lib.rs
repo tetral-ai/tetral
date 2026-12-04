@@ -13,6 +13,7 @@ mod machine_tool_adapter;
 pub mod model_adapter;
 mod process_adapter;
 pub mod scope_wire;
+mod sub_agent_adapter;
 pub mod thread_load;
 pub mod token;
 pub mod tool_results;

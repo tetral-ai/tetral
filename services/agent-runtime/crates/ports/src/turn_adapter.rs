@@ -5,10 +5,11 @@ use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{ContextSequence, EventId, RunId};
 use tetral_runtime_core::ports::context_port::InterruptCommit;
 use tetral_runtime_core::ports::turn_port::{
-    BlockWrite, BlockWritten, CompletedBlock, ErrorType, IdleWritten, OwnResult, Permission,
-    ReasoningBlock, RequestEnd, RequestEnded, RequestErrorKind, RequestOutcome, RequestStart,
-    RequestStarted, Route, RunStart, RunStarted, Terminated, Termination, TerminationCause,
-    ToolDeclaration, ToolResultWrite, TurnStop, Usage, WriteAnswer, WriteResult,
+    BlockWrite, BlockWritten, ChildRoute, CompletedBlock, CompletionMail, ErrorType, IdleWritten,
+    OwnResult, Permission, ReasoningBlock, RequestEnd, RequestEnded, RequestErrorKind,
+    RequestOutcome, RequestStart, RequestStarted, Route, RunStart, RunStarted, Terminated,
+    Termination, TerminationCause, ToolDeclaration, ToolResultWrite, TurnStop, Usage, WriteAnswer,
+    WriteResult,
 };
 use tetral_runtime_core::ports::{ContextPort, TurnPort};
 use tetral_runtime_core::retry_policies::session_event_writer_retry_policy;
@@ -104,6 +105,13 @@ fn tool_declaration(declared: ToolDeclaration) -> agent_controller::RuntimeToolD
         route_capability: match declared.route {
             Route::MachineTool => "machine_tool",
             Route::MachineControl => "machine_control",
+            Route::SubAgent(ChildRoute::Create) => "child_create",
+            Route::SubAgent(ChildRoute::Message) => "child_message",
+            Route::SubAgent(ChildRoute::Wait) => "child_wait",
+            Route::SubAgent(ChildRoute::Interrupt) => "child_interrupt",
+            Route::SubAgent(ChildRoute::Close) => "child_close",
+            Route::SubAgent(ChildRoute::Resume) => "child_resume",
+            Route::SubAgent(ChildRoute::List) => "child_list",
         }
         .to_owned(),
         mcp_server_name: None,
@@ -623,6 +631,7 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
         scope: &ThreadScope,
         run: &RunId,
         stop: TurnStop,
+        mail: Option<CompletionMail>,
     ) -> WriteResult<IdleWritten> {
         let request = agent_controller::FinishIdleRequest {
             scope: Some(wire_scope(scope)),
@@ -636,7 +645,7 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
                     TurnStop::EndTurn | TurnStop::RetriesExhausted => Vec::new(),
                 },
             }),
-            ..agent_controller::FinishIdleRequest::default()
+            completion_mail_text: mail.map(|mail| mail.0.to_string()),
         };
         self.durable::<FinishIdle, _>(owner, request, general, |response| match response.outcome {
             Some(finish_idle_response::Outcome::Committed(committed)) => {
@@ -666,6 +675,7 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
     ) -> WriteResult<ContextPart> {
         let (output_json, is_error) = match write.result {
             OwnResult::OfItsDenial => (None, false),
+            OwnResult::Text(text) => (Some(json!(&*text).to_string()), false),
             OwnResult::Error(text) => (Some(json!(&*text).to_string()), true),
         };
         let request = agent_controller::SettleToolResultRequest {

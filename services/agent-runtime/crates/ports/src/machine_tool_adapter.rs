@@ -24,7 +24,7 @@ use crate::scope_wire::wire_scope;
 use crate::tool_results::stored_tool_result;
 
 const MALFORMED: RuntimeFailure = RuntimeFailure::MalformedAgentControllerAnswer;
-const DISPATCH_COMPONENT: &str = "machine-tool-dispatch";
+const DISPATCH_COMPONENT: &str = "tool-dispatch";
 const PAST_ITS_DEADLINE: RuntimeFailure =
     RuntimeFailure::AgentControllerCall(GrpcCode::DeadlineExceeded);
 
@@ -59,7 +59,7 @@ fn refusal(failure: RuntimeFailure) -> Result<Admission, RuntimeFailure> {
 }
 
 impl<B: AgentControllerCalls> AgentControllerAdapter<B> {
-    async fn sent_once_begun<M: AgentControllerMethod>(
+    pub(crate) async fn sent_once_begun<M: AgentControllerMethod>(
         &self,
         owner: &Spawner,
         request: M::Request,
@@ -70,7 +70,7 @@ impl<B: AgentControllerCalls> AgentControllerAdapter<B> {
             let request = request.clone();
             async move {
                 let Some(deadline) = self.calls.deadline::<M>(&request, None) else {
-                    panic!("a machine call's write has a method whose row gives no deadline");
+                    panic!("the write of a tool call has a method whose row gives no deadline");
                 };
                 let attempt = owner.spawn_durable(
                     DISPATCH_COMPONENT,

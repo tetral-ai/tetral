@@ -61,7 +61,7 @@ func TestDeliveryPathsNotYetProvenAreTheCommandsTheRuntimeDoesNotServe(t *testin
 		if !slices.Contains(rpcs, command) {
 			continue
 		}
-		if strings.Contains(handlers[start[0]:end], "self.unserved(") {
+		if strings.Contains(handlers[start[0]:end], "Status::unimplemented(") {
 			unserved = append(unserved, command)
 		} else {
 			served++

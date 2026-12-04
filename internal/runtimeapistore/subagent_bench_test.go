@@ -88,6 +88,16 @@ func (h *heldThread) takesItsMail() string {
 			if result := h.carry(owed); result.Status != deliverystore.RuntimeDeliveryAccepted {
 				h.t.Fatalf("the delivery of the mail %s ended %+v", owed.RuntimeInputID, result)
 			}
+			var order int64
+			var content string
+			if err := h.admin.QueryRowContext(h.ctx, `SELECT accept_order, content_json FROM session_runtime_inbox
+				WHERE session_id = $1 AND session_thread_id = $2 AND runtime_input_id = $3`, h.session, h.thread, owed.RuntimeInputID).Scan(&order, &content); err != nil {
+				h.t.Fatal(err)
+			}
+			if sent := h.mail; sent.GetRuntimeInputId() != owed.RuntimeInputID || sent.GetInputOrder() != order || sent.GetContent() != content {
+				h.t.Fatalf("the mail %s was sent as the input %s at the place %d with %q; its row holds the place %d and %q",
+					owed.RuntimeInputID, sent.GetRuntimeInputId(), sent.GetInputOrder(), sent.GetContent(), order, content)
+			}
 			return owed.RuntimeInputID
 		}
 	}

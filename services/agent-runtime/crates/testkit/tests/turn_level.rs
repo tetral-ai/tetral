@@ -9,7 +9,8 @@ use tetral_runtime_core::ids::{
     HandoffId, RegistrationReceipt, ReleaseOperationId, RuntimeProcessId,
 };
 use tetral_runtime_core::session::{Handoff, Registration, RegistrySettings};
-use tetral_runtime_core::tools::catalog::{Tool, Toolbox};
+use tetral_runtime_core::session_config::parse_session_config;
+use tetral_runtime_core::tools::catalog::{ToolSpec, Toolbox};
 use tetral_runtime_kernel::{Either, Instant, Task, either, now};
 use tetral_runtime_ports::gateway_client::GatewayClientError;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
@@ -19,7 +20,7 @@ use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_protocol::tetral::provider_gateway::v1::provider_stream_event::Payload;
 use tetral_runtime_testkit::fake_agent_controller::HeldCall;
 use tetral_runtime_testkit::fake_gateway::{HeldRequest, OpenStream};
-use tetral_runtime_testkit::runtime_harness::{FLUSH_BUDGET, recorded_telemetry};
+use tetral_runtime_testkit::runtime_harness::{FLUSH_BUDGET, Recorded, recorded_telemetry};
 use tetral_runtime_testkit::stored_thread::{
     BINDING_TOKEN, REPLY_CUT_TEXT, StoredThread, answer_stale,
 };
@@ -35,9 +36,14 @@ const COMPUTERS_TEXT: &str =
 
 const TOOL_NAMES: [&str; 4] = ["exec_command", "write_stdin", "edit", "view_image"];
 
+fn tools_of_the_test_config() -> std::sync::Arc<[ToolSpec]> {
+    let config =
+        parse_session_config(&session_config(1, "", json!([]))).expect("the test's config parses");
+    Toolbox::embedded().specs(&config)
+}
+
 fn stored_tools() -> Value {
-    Toolbox::embedded()
-        .specs(&Tool::ALL)
+    tools_of_the_test_config()
         .iter()
         .map(|tool| {
             json!({
@@ -50,8 +56,7 @@ fn stored_tools() -> Value {
 }
 
 fn sent_tools() -> Vec<gateway::RuntimeToolDefinition> {
-    Toolbox::embedded()
-        .specs(&Tool::ALL)
+    tools_of_the_test_config()
         .iter()
         .map(|tool| gateway::RuntimeToolDefinition {
             name: tool.name.to_string(),
@@ -2675,6 +2680,216 @@ fn an_interrupt_without_its_place_in_the_mailbox_its_origin_or_the_call_that_del
             (vec![invalid; 5], true)
         );
         harness.root.close().await;
+    });
+}
+
+fn closed_or_reopened(turn: &Turn) -> agent_controller::LoadContextResponse {
+    turn.stored.load(
+        THREAD,
+        &config(1, "Operate.", true),
+        &machines("comp_laptop"),
+    )
+}
+
+fn load_refused() -> Answer<agent_runtime::AcceptInputResponse> {
+    input_answer(agent_runtime::accept_input_response::Outcome::Rejected(
+        agent_runtime::AcceptInputRejected {
+            reason: agent_runtime::AcceptInputFailure::ContextLoadFailed.into(),
+            retryable: true,
+        },
+    ))
+}
+
+async fn in_a_reply(recorded: &Recorded) -> (Turn, OpenStream) {
+    let harness = start_with_every_call(recorded, without_a_sweep());
+    let mut turn = Turn::start(harness, StoredThread::default().holding("rin_a", "hello"));
+    let delivery = turn.deliver_at("rin_a", 3);
+    let load = turn.harness.agent_controller.next().await;
+    load.answer(&thread_load(THREAD, "main"));
+    assert_eq!(delivery.answer().await, accepted());
+    turn.stored.place_in_mailbox("rin_a", 3);
+    let stream = turn.until_the_model_is_asked().await.open();
+    turn.taken();
+    (turn, stream)
+}
+
+async fn closed_in_its_reply(turn: &mut Turn, stream: OpenStream) -> Vec<Value> {
+    turn.stored.place_close("rin_close", 6);
+    assert_eq!(
+        turn.interrupt("rin_close", 6, "call_1").answer().await,
+        interrupt_accepted()
+    );
+    let end_held = turn.until("WriteRequestEnd").await;
+    stream.dropped().await;
+    turn.stored.answer(end_held);
+    turn.through("CommitInputs").await;
+    turn.taken()
+}
+
+fn closing_writes() -> Vec<Value> {
+    vec![
+        end(
+            "mreq_1_1_0",
+            json!({
+                "error": "runtime_interrupted",
+                "interrupt": ["rin_close", "call_1"],
+            }),
+        ),
+        interrupt_commit("rin_close", "call_1"),
+    ]
+}
+
+#[test]
+fn a_close_committed_with_its_interrupt_takes_the_thread_out_of_memory_with_no_idle_write_and_no_delivery_makes_a_closed_thread_resident()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let (mut turn, stream) = in_a_reply(&recorded).await;
+        let untaken = turn.deliver_stored_at("rin_b", 4).await;
+        let closing = closed_in_its_reply(&mut turn, stream).await;
+        let after_the_close = (turn.settled_calls().await, turn.harness.threads_in_memory());
+
+        let late = turn.deliver_at("rin_c", 7);
+        let read = turn.harness.agent_controller.next().await;
+        let read_method = read.method;
+        read.answer(&closed_or_reopened(&turn));
+        let late = late.answer().await;
+        let after_the_delivery = (turn.settled_calls().await, turn.harness.threads_in_memory());
+
+        assert_eq!(
+            (
+                untaken,
+                closing,
+                after_the_close,
+                (read_method, late),
+                after_the_delivery
+            ),
+            (
+                accepted(),
+                closing_writes(),
+                (vec![], "runtime_active_threads 0".to_owned()),
+                ("LoadContext", load_refused()),
+                (vec![], "runtime_active_threads 0".to_owned()),
+            )
+        );
+        turn.harness.root.close().await;
+    });
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadAfterTheClose {
+    StillClosed,
+    Reopened,
+}
+
+#[test]
+fn the_end_of_a_command_that_a_closed_thread_had_taken_is_run_with_no_delivery_once_the_thread_is_read_as_reopened_and_makes_no_thread_resident_while_it_is_read_as_closed()
+ {
+    const ENDED: &str = "task_notification:task_1";
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut seen = Vec::new();
+        for read_as in [ReadAfterTheClose::StillClosed, ReadAfterTheClose::Reopened] {
+            let (mut turn, stream) = in_a_reply(&recorded).await;
+            let payload = json!({
+                "task_id": "task_1",
+                "source_tool_use_event_id": "evt_tool",
+                "status": "completed",
+            })
+            .to_string();
+            turn.stored.place_task_end(ENDED, 4, &payload);
+            turn.stored.deliver(ENDED);
+            let scope = input_request(SESSION, THREAD, ENDED, "");
+            let taken =
+                turn.harness
+                    .served(
+                        agent_runtime::AcceptTaskNotificationRequest {
+                            workspace_id: scope.workspace_id,
+                            session_id: scope.session_id,
+                            session_thread_id: scope.session_thread_id,
+                            binding_id: scope.binding_id,
+                            binding_generation: scope.binding_generation,
+                            target_runtime_id: scope.target_runtime_id,
+                            runtime_input_id: scope.runtime_input_id,
+                            input_order: 4,
+                            notification_json: payload,
+                            runtime_process_id: scope.runtime_process_id,
+                        },
+                        |commands, request| async move {
+                            use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
+                        commands.accept_task_notification(request).await
+                        },
+                    )
+                    .answer()
+                    .await
+                    .map(|answer| {
+                        matches!(
+                            answer.outcome,
+                            Some(
+                                agent_runtime::accept_task_notification_response::Outcome::Accepted(
+                                    _
+                                )
+                            )
+                        )
+                    });
+            let closing = closed_in_its_reply(&mut turn, stream).await;
+            let read = tokio::time::timeout(
+                Duration::from_secs(60),
+                turn.harness.agent_controller.next(),
+            )
+            .await
+            .ok();
+            let read_method = read.as_ref().map(|read| read.method);
+            if read_as == ReadAfterTheClose::Reopened {
+                turn.stored.reopen();
+            }
+            let read_again = read.is_some();
+            if let Some(read) = read {
+                read.answer(&closed_or_reopened(&turn));
+            }
+            let next = match read_as {
+                ReadAfterTheClose::StillClosed => {
+                    let calls = turn.settled_calls().await;
+                    (
+                        calls.into_iter().map(Value::from).collect::<Vec<_>>(),
+                        turn.harness.threads_in_memory(),
+                    )
+                }
+                ReadAfterTheClose::Reopened if !read_again => {
+                    (turn.taken(), turn.harness.threads_in_memory())
+                }
+                ReadAfterTheClose::Reopened => {
+                    let _run = turn.until_the_write_of("run").await;
+                    (turn.taken(), turn.harness.threads_in_memory())
+                }
+            };
+            seen.push((read_as, taken, closing, read_method, next));
+            turn.harness.root.close().await;
+        }
+        assert_eq!(
+            seen,
+            vec![
+                (
+                    ReadAfterTheClose::StillClosed,
+                    Ok(true),
+                    closing_writes(),
+                    Some("LoadContext"),
+                    (vec![], "runtime_active_threads 0".to_owned()),
+                ),
+                (
+                    ReadAfterTheClose::Reopened,
+                    Ok(true),
+                    closing_writes(),
+                    Some("LoadContext"),
+                    (
+                        vec![run_start(ENDED)],
+                        "runtime_active_threads 1".to_owned()
+                    ),
+                ),
+            ]
+        );
     });
 }
 

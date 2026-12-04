@@ -1,7 +1,10 @@
+mod agent_config;
+pub mod completion;
 pub mod inputs;
 mod notices;
 mod prompt_build;
 pub mod snapshot;
+mod sub_agent_calls;
 pub mod task;
 mod tool_calls;
 mod turn;

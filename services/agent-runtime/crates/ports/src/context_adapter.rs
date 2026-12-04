@@ -14,8 +14,8 @@ use tetral_runtime_core::ids::{
 use tetral_runtime_core::ports::ContextPort;
 use tetral_runtime_core::ports::context_port::{
     DriveSettingsRead, InputCommit, InterruptCommit, InterruptIdentity, InterruptReceipt,
-    LoadCause, NoticeAppend, NoticeCommit, NotificationCommit, PromptStore, PromptWrite,
-    RecoverySource, SessionFacts, SessionLoad, ThreadLoad,
+    InterruptedThread, LoadCause, NoticeAppend, NoticeCommit, NotificationCommit, PromptStore,
+    PromptWrite, RecoverySource, SessionFacts, SessionLoad, ThreadLoad,
 };
 use tetral_runtime_core::prompt::{Announced, CacheHint, DriveSettings, FrozenPrompt, SegmentKind};
 use tetral_runtime_core::retry_policies::input_commit_retry_policy;
@@ -226,6 +226,11 @@ fn interrupt_receipt(
     let closed = closed_calls(&applied.interrupt_tool_results).ok_or(MALFORMED)?;
     Ok(InterruptReceipt {
         closed,
+        thread: if applied.thread_closed {
+            InterruptedThread::Closed
+        } else {
+            InterruptedThread::StaysOpen
+        },
         cancelled: applied
             .cancelled_runtime_input_ids
             .into_iter()

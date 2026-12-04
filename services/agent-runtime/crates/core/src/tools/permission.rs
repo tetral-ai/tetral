@@ -6,8 +6,12 @@ use serde_json::{Map, Value, json};
 use crate::ids::{ComputerId, ModelSessionId, TaskId};
 use crate::machine_table::{MachineKind, MachineRow};
 use crate::ports::reviewer_port::{ReasonCode, Review, ReviewInput};
-use crate::session_config::{PermissionPolicy, ToolPolicy};
-use crate::tools::catalog::{ImageInput, Presence, PropertyType, Tool, ToolDefinition, Toolbox};
+use crate::session_config::{PermissionPolicy, SessionConfig};
+use crate::thread::snapshot::ThreadRole;
+use crate::tools::catalog::{
+    Accepted, AgentChoices, ImageInput, Presence, PropertyType, Tool, ToolDefinition, ToolFamily,
+    Toolbox,
+};
 use crate::tools::sandbox::{Escalation, SandboxPolicy};
 
 const NOT_AVAILABLE: &str = "tool not available";
@@ -15,6 +19,20 @@ const COMPUTER_REQUIRED: &str = "computer_id is required: name one of this sessi
 const NO_IMAGE_INPUT: &str = "view_image is not allowed because you do not support image inputs";
 const ESCALATION_UNDER_ALWAYS_ALLOW: &str = "permission policy is always_allow; reject command — you cannot ask for escalated permissions if the permission policy is always_allow";
 const ESCALATED: &str = "require_escalated";
+const AGENT: &str = "agent";
+const SYSTEM: &str = "system";
+const FORK_TURNS: &str = "fork_turns";
+const WHOLE_CONVERSATION: &str = "all";
+const TURN_COUNT_FORM: &str = "a count of turns from \"1\" to \"1000\"";
+const MOST_TURNS: u32 = 1000;
+
+pub fn is_a_turn_count(text: &str) -> bool {
+    !text.starts_with('0')
+        && text.bytes().all(|byte| byte.is_ascii_digit())
+        && text
+            .parse::<u32>()
+            .is_ok_and(|count| (1..=MOST_TURNS).contains(&count))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Evaluation {
@@ -49,6 +67,7 @@ pub struct Denial {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Judgement {
     Run(SandboxPolicy),
+    RunUngated,
     Ask(SandboxPolicy),
     Review(ReviewInput),
     Deny(Denial),
@@ -62,9 +81,9 @@ pub struct Judged {
 
 pub struct GateInput<'a> {
     pub toolbox: &'a Toolbox,
-    pub policy: &'a ToolPolicy,
+    pub config: &'a SessionConfig,
+    pub role: ThreadRole,
     pub machines: &'a [MachineRow],
-    pub model: &'a str,
     pub processes: &'a BTreeMap<ModelSessionId, TaskId>,
     pub tool: &'a str,
     pub input: &'a Value,
@@ -72,10 +91,58 @@ pub struct GateInput<'a> {
 }
 
 pub fn judge(input: &GateInput<'_>) -> Judged {
-    let Some(tool) = Tool::named(input.tool).filter(|tool| input.policy.enables(tool.name()))
-    else {
+    let Some(tool) = Tool::named(input.tool) else {
         return refused(NOT_AVAILABLE);
     };
+    match tool.family() {
+        ToolFamily::Machine => judge_a_machine_call(input, tool),
+        ToolFamily::SubAgent => judge_a_sub_agent_call(input, tool),
+    }
+}
+
+fn judge_a_sub_agent_call(input: &GateInput<'_>, tool: Tool) -> Judged {
+    let ungated = Judged {
+        judgement: Judgement::RunUngated,
+        evaluation: Some(Evaluation::AlwaysAllow),
+    };
+    if input.role != ThreadRole::Main {
+        return ungated;
+    }
+    if AgentChoices::of(input.config).is_none() {
+        return refused(NOT_AVAILABLE);
+    }
+    let definition = input.toolbox.definition(tool, input.config);
+    let unfit = misfit(&definition, input.input).or_else(|| {
+        input
+            .input
+            .as_object()
+            .filter(|_| tool == Tool::SpawnAgent)
+            .and_then(excluded_pair)
+    });
+    match unfit {
+        Some(reason) => refused(&format!("Invalid input for {}: {reason}", tool.name())),
+        None => ungated,
+    }
+}
+
+fn excluded_pair(input: &Map<String, Value>) -> Option<String> {
+    let given = |name: &str| input.contains_key(name);
+    if given(AGENT) && given(SYSTEM) {
+        return Some(format!("{AGENT} and {SYSTEM} cannot be given together."));
+    }
+    let whole = input.get(FORK_TURNS).and_then(Value::as_str) == Some(WHOLE_CONVERSATION);
+    [AGENT, SYSTEM]
+        .into_iter()
+        .find(|name| whole && given(name))
+        .map(|name| {
+            format!("{FORK_TURNS} \"{WHOLE_CONVERSATION}\" and {name} cannot be given together.")
+        })
+}
+
+fn judge_a_machine_call(input: &GateInput<'_>, tool: Tool) -> Judged {
+    if !input.config.tool_policy.enables(tool.name()) {
+        return refused(NOT_AVAILABLE);
+    }
     let empty = Map::new();
     let object = input.input.as_object().unwrap_or(&empty);
     let machine = if tool.addresses_a_computer() {
@@ -86,17 +153,19 @@ pub fn judge(input: &GateInput<'_>) -> Judged {
     } else {
         None
     };
-    if tool == Tool::ViewImage && input.toolbox.image_input(input.model) == ImageInput::Refused {
+    if tool == Tool::ViewImage
+        && input.toolbox.image_input(&input.config.model) == ImageInput::Refused
+    {
         return refused(NO_IMAGE_INPUT);
     }
-    let definition = input.toolbox.definition(tool);
-    if let Some(reason) = misfit(definition, input.input) {
+    let definition = input.toolbox.definition(tool, input.config);
+    if let Some(reason) = misfit(&definition, input.input) {
         return refused(&format!("Invalid input for {}: {reason}", tool.name()));
     }
     if tool == Tool::WriteStdin && process_of(object, input.processes).is_none() {
         return refused(&unknown_process(object));
     }
-    let policy = input.policy.permission(tool.name());
+    let policy = input.config.tool_policy.permission(tool.name());
     let Some(machine) = machine else {
         return within(policy, SandboxPolicy::OfItsTask);
     };
@@ -232,18 +301,59 @@ fn misfit(definition: &ToolDefinition, input: &Value) -> Option<String> {
             };
             return Some(format!("{name} must be {kind}."));
         }
-        if !property.values.is_empty()
-            && !property
-                .values
-                .iter()
-                .any(|allowed| value.as_str() == Some(allowed.as_ref()))
-        {
-            let allowed: Vec<String> = property
-                .values
+        let quoted = |listed: &[Arc<str>]| -> Vec<String> {
+            listed
                 .iter()
                 .map(|allowed| format!("\"{allowed}\""))
-                .collect();
-            return Some(format!("{name} must be {}.", allowed.join(" or ")));
+                .collect()
+        };
+        let is_listed = |listed: &[Arc<str>]| {
+            listed
+                .iter()
+                .any(|allowed| value.as_str() == Some(allowed.as_ref()))
+        };
+        match &property.accepted {
+            Accepted::Any => {}
+            Accepted::Listed(listed) => {
+                if !is_listed(listed) {
+                    return Some(format!("{name} must be {}.", quoted(listed).join(" or ")));
+                }
+            }
+            Accepted::ListedOrTurnCount(listed) => {
+                if !is_listed(listed) && !value.as_str().is_some_and(is_a_turn_count) {
+                    let mut forms = quoted(listed);
+                    forms.push(TURN_COUNT_FORM.to_owned());
+                    return Some(format!("{name} must be {}.", forms.join(" or ")));
+                }
+            }
+        }
+        let length = value
+            .as_str()
+            .map(|text| u64::try_from(text.chars().count()).unwrap_or(u64::MAX));
+        let (shortest, longest) = (
+            property.shortest.map(|count| count.0),
+            property.longest.map(|count| count.0),
+        );
+        if let Some(length) = length {
+            let fits = shortest.is_none_or(|shortest| length >= shortest)
+                && longest.is_none_or(|longest| length <= longest);
+            if !fits {
+                return Some(match (shortest, longest) {
+                    (Some(shortest), Some(longest)) => {
+                        format!("{name} must be {shortest} to {longest} characters long.")
+                    }
+                    (Some(_), None) => format!("{name} must not be empty."),
+                    (None, Some(longest)) => {
+                        format!("{name} must be at most {longest} characters long.")
+                    }
+                    (None, None) => panic!("a length that does not fit has a bound"),
+                });
+            }
+        }
+        if let Some(least) = property.least
+            && value.as_i64().is_some_and(|number| number < least)
+        {
+            return Some(format!("{name} must be at least {least}."));
         }
     }
     object
@@ -256,3 +366,6 @@ fn misfit(definition: &ToolDefinition, input: &Value) -> Option<String> {
         })
         .map(|key| format!("{key} is not a property of {}.", definition.spec.name))
 }
+
+#[cfg(test)]
+mod tests;

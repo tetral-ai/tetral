@@ -29,7 +29,20 @@ pub enum InputContent {
     Rejection,
     Confirmation { call: EventId, decision: Decision },
     TaskNotification,
+    AgentMail(Arc<str>),
     Stored { kind: Arc<str> },
+}
+
+impl InputContent {
+    fn is_cancelled_by_an_interrupt(&self) -> bool {
+        match self {
+            InputContent::Messages(_)
+            | InputContent::Rejection
+            | InputContent::Confirmation { .. }
+            | InputContent::Stored { .. } => true,
+            InputContent::TaskNotification | InputContent::AgentMail(_) => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,9 +141,10 @@ impl ThreadInputs {
         if self.committed.contains(&input.id) {
             return Acceptance::Duplicate;
         }
-        let behind = self
-            .interrupted_through
-            .is_some_and(|interrupt| input.order < interrupt);
+        let behind = input.content.is_cancelled_by_an_interrupt()
+            && self
+                .interrupted_through
+                .is_some_and(|interrupt| input.order < interrupt);
         match self.accepted.iter().find(|held| held.id == input.id) {
             Some(held) if held.content != input.content => Acceptance::IdentityConflict,
             Some(_) if !self.undelivered.contains(&input.id) => Acceptance::Duplicate,
@@ -211,6 +225,7 @@ impl ThreadInputs {
                     InputContent::TaskNotification => !a_request_is_open,
                     InputContent::Messages(_)
                     | InputContent::Rejection
+                    | InputContent::AgentMail(_)
                     | InputContent::Stored { .. } => false,
                 }
         })

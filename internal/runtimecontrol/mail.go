@@ -191,12 +191,13 @@ func normalizeJSONForCompare(raw json.RawMessage) string {
 const AgentMailContentMaxBytes = 2 * 1024 * 1024
 
 type StoredAgentMailEnvelope struct {
-	DeliveryID        string
-	SourceThreadID    string
-	TargetThreadID    string
-	Cause             string
-	Content           string
-	PublicMessageJSON json.RawMessage
+	DeliveryID         string
+	SourceThreadID     string
+	TargetThreadID     string
+	Cause              string
+	Content            string
+	MailboxContentJSON string
+	PublicMessageJSON  json.RawMessage
 }
 
 type admittedAgentMailDelivery struct {
@@ -279,6 +280,7 @@ func LoadStoredAgentMailEnvelopeByDeliveryTx(
 		return StoredAgentMailEnvelope{}, err
 	}
 	envelope.Content = content
+	envelope.MailboxContentJSON = contentJSON.String
 	envelope.PublicMessageJSON = publicMessage
 	if err := validateAgentMailEnvelopeRelationshipTx(ctx, tx, workspaceID, sessionID, envelope); err != nil {
 		return StoredAgentMailEnvelope{}, err

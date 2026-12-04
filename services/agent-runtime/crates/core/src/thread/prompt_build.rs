@@ -97,7 +97,7 @@ pub(super) fn current_state(
     toolbox: &Toolbox,
 ) -> Announced {
     Announced {
-        tools: toolbox.enabled(&config.tool_policy),
+        tools: toolbox.enabled(config),
         generation: config.generation,
         drives: config.drives.clone(),
         computers: machine_table
@@ -139,7 +139,7 @@ pub(super) fn build_prompt(
     });
     FrozenPrompt {
         segments: segments.into(),
-        tools: toolbox.specs(&toolbox.enabled(&config.tool_policy)),
+        tools: toolbox.specs(config),
     }
 }
 

@@ -81,6 +81,13 @@ fn execute_input(
         }
         Tool::ViewImage => copy(&mut sent, "path", "path"),
         Tool::WriteStdin => panic!("a write to a running command is a control, not an execution"),
+        Tool::SpawnAgent
+        | Tool::SendMessage
+        | Tool::WaitAgent
+        | Tool::InterruptAgent
+        | Tool::CloseAgent
+        | Tool::ResumeAgent
+        | Tool::ListAgents => panic!("a call about a sub-agent runs on no computer"),
     }
     Value::Object(sent).to_string()
 }

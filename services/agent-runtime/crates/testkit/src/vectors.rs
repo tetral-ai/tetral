@@ -5,9 +5,289 @@ use ring::digest::{SHA256, digest};
 use serde_json::{Map, Value};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
+use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
+
+const UPDATE_SWITCH: &str = "TETRAL_UPDATE_VECTORS";
 
 pub fn testdata() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
+}
+
+pub fn shared_testdata() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../testdata")
+}
+
+pub fn pin_vector(path: &Path, produced: &Value) {
+    let text = match serde_json::to_string_pretty(produced) {
+        Ok(text) => format!("{text}\n"),
+        Err(error) => panic!("a vector is written as JSON: {error}"),
+    };
+    if std::env::var(UPDATE_SWITCH).as_deref() == Ok("1") {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "{UPDATE_SWITCH} is set in CI"
+        );
+        std::fs::write(path, text).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        return;
+    }
+    let kept =
+        std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    assert_eq!(
+        kept,
+        text,
+        "the output differs from the vector {}, which its readers hold in the old shape; rewrite it with {UPDATE_SWITCH}=1 if the change is intended",
+        path.display()
+    );
+}
+
+#[derive(Default)]
+struct Written(Map<String, Value>);
+
+impl Written {
+    fn text(&mut self, name: &str, value: &str) {
+        if !value.is_empty() {
+            self.0.insert(name.to_owned(), Value::from(value));
+        }
+    }
+
+    fn stated_text(&mut self, name: &str, value: Option<&String>) {
+        if let Some(value) = value {
+            self.0.insert(name.to_owned(), Value::from(value.as_str()));
+        }
+    }
+
+    fn number(&mut self, name: &str, value: i64) {
+        if value != 0 {
+            self.0.insert(name.to_owned(), Value::from(value));
+        }
+    }
+
+    fn flag(&mut self, name: &str, value: bool) {
+        if value {
+            self.0.insert(name.to_owned(), Value::from(true));
+        }
+    }
+
+    fn choice(&mut self, name: &str, number: i32, value_name: Option<&'static str>) {
+        if number == 0 {
+            return;
+        }
+        let Some(value_name) = value_name else {
+            panic!("the field {name} holds the value {number}, which its enum does not name");
+        };
+        self.0.insert(name.to_owned(), Value::from(value_name));
+    }
+
+    fn list(&mut self, name: &str, values: Vec<Value>) {
+        if !values.is_empty() {
+            self.0.insert(name.to_owned(), Value::Array(values));
+        }
+    }
+
+    fn message(&mut self, name: &str, value: Option<Value>) {
+        if let Some(value) = value {
+            self.0.insert(name.to_owned(), value);
+        }
+    }
+
+    fn done(self) -> Value {
+        Value::Object(self.0)
+    }
+}
+
+fn media_json(media: &gateway::ProviderMediaRef) -> Value {
+    let mut written = Written::default();
+    written.text("attachmentRef", &media.attachment_ref);
+    written.text("mime", &media.mime);
+    written.done()
+}
+
+fn context_item_json(item: &gateway::ProviderContextItem) -> Value {
+    use gateway::provider_context_item::Value as Item;
+    let mut written = Written::default();
+    match &item.value {
+        Some(Item::Text(text)) => {
+            let mut inner = Written::default();
+            inner.text("text", &text.text);
+            written.message("text", Some(inner.done()));
+        }
+        Some(Item::Reasoning(reasoning)) => {
+            let mut inner = Written::default();
+            inner.text("text", &reasoning.text);
+            inner.text("metadataJson", &reasoning.metadata_json);
+            written.message("reasoning", Some(inner.done()));
+        }
+        Some(Item::ToolCall(call)) => {
+            let mut inner = Written::default();
+            inner.text("modelToolCallId", &call.model_tool_call_id);
+            inner.text("name", &call.name);
+            inner.text("inputJson", &call.input_json);
+            written.message("toolCall", Some(inner.done()));
+        }
+        Some(Item::ToolResult(result)) => {
+            use gateway::provider_tool_result_part::Value as Part;
+            let mut inner = Written::default();
+            inner.text("modelToolCallId", &result.model_tool_call_id);
+            inner.flag("isError", result.is_error);
+            inner.stated_text("text", result.text.as_ref());
+            inner.list(
+                "parts",
+                result
+                    .parts
+                    .iter()
+                    .map(|part| {
+                        let mut written = Written::default();
+                        match &part.value {
+                            Some(Part::Text(text)) => written.stated_text("text", Some(text)),
+                            Some(Part::Media(media)) => {
+                                written.message("media", Some(media_json(media)));
+                            }
+                            None => {}
+                        }
+                        written.done()
+                    })
+                    .collect(),
+            );
+            written.message("toolResult", Some(inner.done()));
+        }
+        Some(Item::Media(media)) => written.message("media", Some(media_json(media))),
+        None => {}
+    }
+    written.done()
+}
+
+pub fn provider_request_json(request: &gateway::ProviderRequest) -> Value {
+    let mut written = Written::default();
+    written.text("requestId", &request.request_id);
+    written.text("modelRequestId", &request.model_request_id);
+    written.choice(
+        "requestKind",
+        request.request_kind,
+        gateway::ProviderRequestKind::try_from(request.request_kind)
+            .ok()
+            .map(|kind| kind.as_str_name()),
+    );
+    written.text("workspaceId", &request.workspace_id);
+    written.text("sessionId", &request.session_id);
+    written.text("sessionThreadId", &request.session_thread_id);
+    written.text("bindingId", &request.binding_id);
+    written.number("bindingGeneration", request.binding_generation);
+    written.text("runtimeBindingToken", &request.runtime_binding_token);
+    written.message(
+        "model",
+        request.model.as_ref().map(|model| {
+            let mut written = Written::default();
+            written.text("providerId", &model.provider_id);
+            written.text("modelId", &model.model_id);
+            written.text("variant", &model.variant);
+            written.done()
+        }),
+    );
+    written.list(
+        "system",
+        request
+            .system
+            .iter()
+            .map(|segment| {
+                let mut written = Written::default();
+                written.choice(
+                    "kind",
+                    segment.kind,
+                    gateway::SystemSegmentKind::try_from(segment.kind)
+                        .ok()
+                        .map(|kind| kind.as_str_name()),
+                );
+                written.text("text", &segment.text);
+                written.choice(
+                    "cacheHint",
+                    segment.cache_hint,
+                    gateway::SystemCacheHint::try_from(segment.cache_hint)
+                        .ok()
+                        .map(|hint| hint.as_str_name()),
+                );
+                written.done()
+            })
+            .collect(),
+    );
+    written.list(
+        "context",
+        request
+            .context
+            .iter()
+            .map(|entry| {
+                let mut written = Written::default();
+                written.choice(
+                    "role",
+                    entry.role,
+                    gateway::ProviderContextRole::try_from(entry.role)
+                        .ok()
+                        .map(|role| role.as_str_name()),
+                );
+                written.list(
+                    "content",
+                    entry.content.iter().map(context_item_json).collect(),
+                );
+                written.done()
+            })
+            .collect(),
+    );
+    written.list(
+        "tools",
+        request
+            .tools
+            .iter()
+            .map(|tool| {
+                let mut written = Written::default();
+                written.text("name", &tool.name);
+                written.text("description", &tool.description);
+                written.message(
+                    "function",
+                    tool.function.as_ref().map(|function| {
+                        let mut written = Written::default();
+                        written.text("inputSchemaJson", &function.input_schema_json);
+                        written
+                            .stated_text("outputSchemaJson", function.output_schema_json.as_ref());
+                        written.done()
+                    }),
+                );
+                written.done()
+            })
+            .collect(),
+    );
+    written.message(
+        "limits",
+        request.limits.as_ref().map(|limits| {
+            let mut written = Written::default();
+            written.number("maxOutputTokens", i64::from(limits.max_output_tokens));
+            written.number("timeoutMs", i64::from(limits.timeout_ms));
+            written.done()
+        }),
+    );
+    written.stated_text("outputSchemaJson", request.output_schema_json.as_ref());
+    written.text("runtimeProcessId", &request.runtime_process_id);
+    written.number(
+        "outputContractVersion",
+        i64::from(request.output_contract_version),
+    );
+    written.text(
+        "modelRequestStartEventId",
+        &request.model_request_start_event_id,
+    );
+    written.choice(
+        "threadRole",
+        request.thread_role,
+        gateway::ProviderThreadRole::try_from(request.thread_role)
+            .ok()
+            .map(|role| role.as_str_name()),
+    );
+    written.choice(
+        "threadVisibility",
+        request.thread_visibility,
+        gateway::ProviderThreadVisibility::try_from(request.thread_visibility)
+            .ok()
+            .map(|visibility| visibility.as_str_name()),
+    );
+    written.done()
 }
 
 pub fn vector_files(directory: &str) -> BTreeSet<String> {

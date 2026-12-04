@@ -69,11 +69,18 @@ pub struct ClosedCall {
     pub part: ContextPart,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterruptedThread {
+    StaysOpen,
+    Closed,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InterruptReceipt {
     pub cancelled: Vec<RuntimeInputId>,
     pub committed: Vec<Arc<ContextEntry>>,
     pub closed: Vec<ClosedCall>,
+    pub thread: InterruptedThread,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

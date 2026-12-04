@@ -14,9 +14,11 @@ use crate::ids::{
 };
 use crate::machine_table::MachineRow;
 use crate::ports::context_port::InterruptIdentity;
-use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, TurnPort};
+use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, SubAgentPort, TurnPort};
 use crate::scope::ThreadScope;
+use crate::session::child_status::ChildStatuses;
 use crate::session_config::SessionConfig;
+use crate::thread::agent_config::config_of;
 use crate::thread::inputs::{
     Acceptance, AcceptedInput, InterruptStanding, NoticeKind, QueuedNotice,
 };
@@ -67,6 +69,7 @@ pub enum ThreadExit {
     Stopped,
     CustodyLost,
     Reload,
+    Closed,
     Terminated,
     Dropped,
 }
@@ -81,19 +84,6 @@ pub struct ThreadEnd {
 pub enum FirstTurn {
     AfterItsDelivery,
     Unheld,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ThreadAgent {
-    Main,
-}
-
-impl ThreadAgent {
-    fn config(self, session: &Arc<SessionConfig>) -> Arc<SessionConfig> {
-        match self {
-            ThreadAgent::Main => Arc::clone(session),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -313,6 +303,7 @@ pub struct ThreadSetup<B, M, R> {
     pub reviewer: R,
     pub toolbox: Arc<Toolbox>,
     pub pressure: ToolPressure,
+    pub child_statuses: ChildStatuses,
     pub owner: Spawner,
 }
 
@@ -323,13 +314,12 @@ pub fn start_thread<B, M, R>(
     impl Future<Output = ThreadEnd> + Send + 'static,
 )
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
     let (commands, receiver) = bounded_queue(THREAD_QUEUE_BOUND + THREAD_CONTROL_BOUND);
     let role = setup.stored.facts.role;
-    let agent = ThreadAgent::Main;
     let signal = setup.owner.signal();
     let desk = Desk {
         scope: setup.scope,
@@ -337,12 +327,13 @@ where
         model: setup.model,
         reviewer: setup.reviewer,
         pressure: setup.pressure,
+        child_statuses: setup.child_statuses,
         owner: setup.owner,
         signal,
         provider_retries: setup.provider_retries,
         stream_limit: setup.stream_limit,
     };
-    let config = agent.config(&setup.config);
+    let config = config_of(&setup.stored.facts.agent, &setup.config);
     let catch_up = setup.stored.prompt.as_ref().map(|prompt| CatchUp {
         version: prompt.version,
         config: Arc::clone(&config),
@@ -357,7 +348,6 @@ where
         .collect();
     let thread = Resident {
         stored: setup.stored,
-        agent,
         config,
         machine_table: setup.machine_table,
         toolbox: setup.toolbox,
@@ -394,7 +384,6 @@ enum Step {
 
 pub(super) struct Resident {
     pub(super) stored: ThreadSnapshot,
-    agent: ThreadAgent,
     pub(super) config: Arc<SessionConfig>,
     pub(super) machine_table: Arc<[MachineRow]>,
     pub(super) toolbox: Arc<Toolbox>,
@@ -439,7 +428,7 @@ async fn run_thread<B, M, R>(
     mut commands: QueueReceiver<ThreadCommand>,
 ) -> ThreadEnd
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -449,6 +438,9 @@ where
         } else if thread.has_a_turn_to_take() {
             thread.activity = Activity::InATurn;
             let end = run_turn(&desk, &mut thread, &mut commands).await;
+            if thread.stored.facts.role == ThreadRole::SubAgent {
+                desk.child_statuses.changed(&desk.signal).await;
+            }
             thread.activity = Activity::Resting;
             thread.last_activity = now();
             match end {
@@ -708,7 +700,7 @@ impl Resident {
                 reply,
             } => {
                 if config.generation > self.config.generation {
-                    self.config = self.agent.config(&config);
+                    self.config = config_of(&self.stored.facts.agent, &config);
                 }
                 self.machine_table = machine_table;
                 answer(&reply, (), signal).await;

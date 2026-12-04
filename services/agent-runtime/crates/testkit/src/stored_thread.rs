@@ -18,6 +18,10 @@ use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use crate::fake_agent_controller::{FakeAgentController, HeldCall, held_calls};
 use crate::fake_gateway::{FakeGateway, HeldRequest};
 
+mod children;
+
+pub use children::{CHILD_METHODS, ChildRow, CommandWaits, StoredChildren};
+
 pub const BINDING_TOKEN: &str = "binding-token";
 pub const REPLY_CUT_TEXT: &str =
     "The previous response was interrupted by the user before it was complete.";
@@ -33,6 +37,8 @@ const MESSAGES: &str = "messages";
 const CONFIRMATION: &str = "tool_confirmation";
 const TASK_NOTIFICATION: &str = "task_notification";
 const INTERRUPT: &str = "interrupt_control";
+const PARKED: &str = "parked";
+const CLOSED: &str = "closed_for_runtime";
 const MACHINE_TOOL: &str = "machine_tool";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -164,6 +170,15 @@ pub struct StoredThread {
     run_interrupted: bool,
     runs: usize,
     committed: Vec<String>,
+    closes: BTreeSet<String>,
+    kin: Option<Kin>,
+    completion_mails: Vec<String>,
+    pub children: StoredChildren,
+}
+
+struct Kin {
+    task_name: String,
+    agent: agent_controller::loaded_thread::Agent,
 }
 
 impl StoredThread {
@@ -185,6 +200,22 @@ impl StoredThread {
             parts.iter().map(serde_json::Value::to_string).collect(),
         );
         self
+    }
+
+    pub fn of_a_child(
+        mut self,
+        task_name: &str,
+        agent: agent_controller::loaded_thread::Agent,
+    ) -> Self {
+        self.kin = Some(Kin {
+            task_name: task_name.to_owned(),
+            agent,
+        });
+        self
+    }
+
+    pub fn completion_mails(&self) -> &[String] {
+        &self.completion_mails
     }
 
     pub fn with_prompt_version(mut self, version: i64) -> Self {
@@ -220,6 +251,24 @@ impl StoredThread {
 
     pub fn place_interrupt(&mut self, interrupt: &str, order: i64) {
         self.place_row(interrupt, order, INTERRUPT, String::new());
+    }
+
+    pub fn place_close(&mut self, interrupt: &str, order: i64) {
+        self.place_interrupt(interrupt, order);
+        self.closes.insert(interrupt.to_owned());
+    }
+
+    pub fn place_task_end(&mut self, input: &str, order: i64, payload: &str) {
+        self.place_row(input, order, TASK_NOTIFICATION, payload.to_owned());
+    }
+
+    pub fn reopen(&mut self) {
+        self.facts.status = Some("idle");
+        for row in self.rows.values_mut() {
+            if row.status == PARKED {
+                row.status = "queued";
+            }
+        }
     }
 
     pub fn place_answer(
@@ -595,7 +644,15 @@ impl StoredThread {
                 )
                 && matches!(
                     declaration.route_capability.as_str(),
-                    "machine_tool" | "machine_control"
+                    "machine_tool"
+                        | "machine_control"
+                        | "child_create"
+                        | "child_message"
+                        | "child_wait"
+                        | "child_interrupt"
+                        | "child_close"
+                        | "child_resume"
+                        | "child_list"
                 )
                 && (declaration.evaluated_permission == "deny")
                     == declaration.deny_message.is_some(),
@@ -688,14 +745,15 @@ impl StoredThread {
             }
             Some(output) => {
                 assert!(
-                    call.may_run() && settlement.is_error,
-                    "the Runtime's own result is the error of a call that may run: {}",
+                    call.may_run() && (settlement.is_error || call.route.starts_with("child_")),
+                    "the Runtime's own result is the error of a call that may run, or what a call about a sub-agent found: {}",
                     call.event
                 );
                 parsed(output)
             }
         };
-        let result = self.give_result(index, output, true, None);
+        let is_error = settlement.output_json.is_none() || settlement.is_error;
+        let result = self.give_result(index, output, is_error, None);
         let _ = held.answer(&answer(settle_tool_result_response::Outcome::Committed(
             agent_controller::ToolResultCommitted {
                 result: Some(result),
@@ -1013,6 +1071,7 @@ impl StoredThread {
             .mailbox
             .iter()
             .filter(|(_, input)| !self.settled.contains(*input))
+            .filter(|(_, input)| self.rows.get(*input).is_none_or(|row| row.status != PARKED))
             .map(|(order, input)| {
                 let row = self.rows.get(input);
                 let content = row.map(|row| row.content.clone()).unwrap_or_default();
@@ -1032,7 +1091,14 @@ impl StoredThread {
             runtime_binding_token: BINDING_TOKEN.to_owned(),
             thread: Some(agent_controller::LoadedThread {
                 session_thread_id: thread.to_owned(),
-                role: "main".to_owned(),
+                role: if self.kin.is_some() {
+                    "subagent"
+                } else {
+                    "main"
+                }
+                .to_owned(),
+                task_name: self.kin.as_ref().map(|kin| kin.task_name.clone()),
+                agent: self.kin.as_ref().map(|kin| kin.agent.clone()),
                 status: facts.status.unwrap_or("idle").to_owned(),
                 run_id: facts.run.clone(),
                 run_interrupted: facts.run.is_some() && self.run_interrupted,
@@ -1197,10 +1263,13 @@ impl StoredThread {
             .filter(|input| !self.settled.contains(input))
             .collect();
         let committed_entries = taken.iter().map(|input| self.input_entry(input)).collect();
+        let thread_closed = self.closes.contains(interrupt);
+        let reach = if thread_closed { i64::MAX } else { barrier };
         let cancelled_runtime_input_ids: Vec<String> = self
             .mailbox
-            .range(..barrier)
+            .range(..reach)
             .map(|(_, input)| input.clone())
+            .filter(|input| input != interrupt)
             .filter(|input| !self.settled.contains(input))
             .filter(|input| {
                 self.rows
@@ -1214,11 +1283,22 @@ impl StoredThread {
         self.facts.settled_interrupt = self.facts.settled_interrupt.max(barrier);
         self.run_interrupted = self.facts.run.is_some();
         self.facts.retry_at = None;
+        let interrupt_tool_results = self.close_out();
+        if thread_closed {
+            self.facts.status = Some(CLOSED);
+            self.facts.run = None;
+            self.run_interrupted = false;
+            for (input, row) in &mut self.rows {
+                if row.kind == TASK_NOTIFICATION && !self.settled.contains(input) {
+                    row.status = PARKED;
+                }
+            }
+        }
         let receipt = agent_controller::CommitInputsInterruptApplication {
-            interrupt_tool_results: self.close_out(),
+            interrupt_tool_results,
             cancelled_runtime_input_ids,
             committed_entries,
-            thread_closed: false,
+            thread_closed,
         };
         self.receipts.insert(interrupt.to_owned(), receipt.clone());
         receipt
@@ -1246,6 +1326,7 @@ impl StoredThread {
             "AwaitToolCall" => return self.await_call(held),
             "SettleMachineCallResult" => return self.settle_machine_call(held),
             "CommitTaskNotificationResult" => return self.commit_notification(held),
+            method if CHILD_METHODS.contains(&method) => return self.answer_about_children(held),
             _ => {}
         }
         let _ = match held.method {
@@ -1503,6 +1584,7 @@ impl StoredThread {
                 self.facts.status = Some("idle");
                 self.facts.run = None;
                 self.facts.stop = asked.stop_reason;
+                self.completion_mails.extend(asked.completion_mail_text);
                 self.run_interrupted = false;
                 if !waits {
                     self.facts.attempts = 0;

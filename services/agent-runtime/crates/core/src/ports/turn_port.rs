@@ -74,6 +74,18 @@ pub enum Permission {
 pub enum Route {
     MachineTool,
     MachineControl,
+    SubAgent(ChildRoute),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChildRoute {
+    Create,
+    Message,
+    Wait,
+    Interrupt,
+    Close,
+    Resume,
+    List,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,8 +104,12 @@ pub struct ToolDeclaration {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OwnResult {
     OfItsDenial,
+    Text(Arc<str>),
     Error(Arc<str>),
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompletionMail(pub Arc<str>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolResultWrite {
@@ -253,6 +269,7 @@ pub trait TurnPort: Clone + Send + Sync + 'static {
         scope: &ThreadScope,
         run: &RunId,
         stop: TurnStop,
+        mail: Option<CompletionMail>,
     ) -> impl Future<Output = WriteResult<IdleWritten>> + Send;
 
     fn write_tool_result(

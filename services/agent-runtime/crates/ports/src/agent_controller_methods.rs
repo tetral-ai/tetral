@@ -41,6 +41,13 @@ agent_controller_methods! {
     ReportRuntimeProcess: ReportRuntimeProcessRequest => ReportRuntimeProcessResponse;
     ReleaseRuntimeBinding: ReleaseRuntimeBindingRequest => ReleaseRuntimeBindingResponse;
     ListChildThreads: ListChildThreadsRequest => ListChildThreadsResponse;
+    CreateSubagentThread: CreateSubagentThreadRequest => CreateSubagentThreadResponse;
+    DeliverInterAgentMail: DeliverInterAgentMailRequest => DeliverInterAgentMailResponse;
+    ReadAgentMail: ReadAgentMailRequest => ReadAgentMailResponse;
+    AdmitChildInterrupt: AdmitChildInterruptRequest => AdmitChildInterruptResponse;
+    AwaitChildInterrupt: AwaitChildInterruptRequest => AwaitChildInterruptResponse;
+    MarkChildThreadActive: MarkChildThreadActiveRequest => MarkChildThreadActiveResponse;
+    SettleSubAgentCall: SettleSubAgentCallRequest => SettleSubAgentCallResponse;
     StoreThreadPrompt: StoreThreadPromptRequest => StoreThreadPromptResponse;
     AppendRuntimeNotification: AppendRuntimeNotificationRequest => AppendRuntimeNotificationResponse;
     ReadDriveSettings: ReadDriveSettingsRequest => ReadDriveSettingsResponse;

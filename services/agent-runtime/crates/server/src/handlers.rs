@@ -19,8 +19,8 @@ use tetral_runtime_core::ports::context_port::{
 use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::session::{
     Admission, BindingFence, CleanupAnswer, CleanupReason, CleanupRequest, ConfigAnswer,
-    ConfigRejection, ConfigRequest, FenceCheck, NonStartingEnd, NonStartingInput, ReadinessFailure,
-    SessionEnd, SessionGone, SessionKey, SessionRegistry, ThreadReadiness,
+    ConfigRejection, ConfigRequest, NonStartingEnd, NonStartingInput, ReadinessFailure, SessionEnd,
+    SessionGone, SessionKey, SessionRegistry, ThreadReadiness,
 };
 use tetral_runtime_core::thread::inputs::{
     Acceptance, AcceptedInput, InputContent, delivered_messages, names_an_ended_task,
@@ -52,9 +52,6 @@ const QUEUE_FULL: &str = "thread command queue is full";
 const LOAD_OUTLASTED_DEADLINE: &str = "session load outlasted the request deadline";
 const INVALID_REQUEST: &str = "invalid internal request";
 const STALE_PROCESS: &str = "runtime process is stale";
-const UNIMPLEMENTED: &str = "unimplemented";
-const SELECTED_RUNTIME_MISMATCH: i32 = 1;
-const BINDING_MISMATCH: i32 = 2;
 
 pub struct RuntimeCommands {
     registry: SessionRegistry,
@@ -172,31 +169,6 @@ impl RuntimeCommands {
                 generation: BindingGeneration(scope.binding_generation),
             },
         ))
-    }
-
-    async fn unserved<R: ControlRequest, T>(
-        &self,
-        request: Request<R>,
-        valid: fn(&R) -> bool,
-        rejected: impl FnOnce(i32) -> T,
-    ) -> Result<Response<T>, Status> {
-        let signal = request_signal(&request)?;
-        let message = request.get_ref();
-        let (key, fence) = match self.check(message, valid(message))? {
-            Checked::SelectedRuntimeMismatch => {
-                return Ok(Response::new(rejected(SELECTED_RUNTIME_MISMATCH)));
-            }
-            Checked::Passed(key, fence) => (key, fence),
-        };
-        match self
-            .registry
-            .check_fence(key, fence, &signal)
-            .await
-            .map_err(stopped)?
-        {
-            FenceCheck::Mismatch => Ok(Response::new(rejected(BINDING_MISMATCH))),
-            FenceCheck::Holds => Err(Status::unimplemented(UNIMPLEMENTED)),
-        }
     }
 
     async fn delivered_to_its_thread<R, A, C, F>(
@@ -331,7 +303,33 @@ fn valid_accept_input(request: &agent_runtime::AcceptInputRequest) -> bool {
 fn valid_accept_agent_mail(request: &agent_runtime::AcceptAgentMailRequest) -> bool {
     valid_id(&request.runtime_input_id)
         && valid_id(&request.delivery_id)
+        && valid_input_order(request.input_order)
         && valid_content(&request.content)
+}
+
+fn agent_mail(request: &agent_runtime::AcceptAgentMailRequest) -> AcceptedInput {
+    AcceptedInput {
+        id: RuntimeInputId(request.runtime_input_id.clone()),
+        order: InputOrder(request.input_order),
+        content: InputContent::AgentMail(request.content.as_str().into()),
+        run: None,
+    }
+}
+
+fn mail_rejected(
+    reason: agent_runtime::AcceptAgentMailFailure,
+    retryable: bool,
+) -> agent_runtime::AcceptAgentMailResponse {
+    agent_runtime::AcceptAgentMailResponse {
+        outcome: Some(
+            agent_runtime::accept_agent_mail_response::Outcome::Rejected(
+                agent_runtime::AcceptAgentMailRejected {
+                    reason: reason as i32,
+                    retryable,
+                },
+            ),
+        ),
+    }
 }
 
 fn valid_accept_task_notification(request: &agent_runtime::AcceptTaskNotificationRequest) -> bool {
@@ -782,19 +780,6 @@ fn cleanup_response(answer: CleanupAnswer) -> agent_runtime::CleanupSessionRespo
     }
 }
 
-macro_rules! rejected_with {
-    ($response:ident, $outcome:ident, $rejected:ident) => {
-        |reason| agent_runtime::$response {
-            outcome: Some(agent_runtime::$outcome::Outcome::Rejected(
-                agent_runtime::$rejected {
-                    reason,
-                    retryable: true,
-                },
-            )),
-        }
-    };
-}
-
 #[tonic::async_trait]
 impl AgentRuntimeService for RuntimeCommands {
     async fn recover_thread(
@@ -859,16 +844,40 @@ impl AgentRuntimeService for RuntimeCommands {
         &self,
         request: Request<agent_runtime::AcceptAgentMailRequest>,
     ) -> Result<Response<agent_runtime::AcceptAgentMailResponse>, Status> {
-        self.unserved(
-            request,
-            valid_accept_agent_mail,
-            rejected_with!(
-                AcceptAgentMailResponse,
-                accept_agent_mail_response,
-                AcceptAgentMailRejected
-            ),
-        )
-        .await
+        use agent_runtime::AcceptAgentMailFailure as Failure;
+        use agent_runtime::accept_agent_mail_response::Outcome;
+        let answered = self
+            .delivered_to_its_thread(
+                &request,
+                valid_accept_agent_mail,
+                |_| LoadCause::Delivery,
+                |message, thread, signal, deadline| {
+                    let input = agent_mail(message);
+                    async move { thread.accept(input, &signal, deadline).await }
+                },
+            )
+            .await?;
+        Ok(Response::new(match answered {
+            Ok(Acceptance::Accepted) => agent_runtime::AcceptAgentMailResponse {
+                outcome: Some(Outcome::Accepted(agent_runtime::AcceptAgentMailAccepted {})),
+            },
+            Ok(Acceptance::Duplicate) => agent_runtime::AcceptAgentMailResponse {
+                outcome: Some(Outcome::Duplicate(
+                    agent_runtime::AcceptAgentMailDuplicate {},
+                )),
+            },
+            Ok(Acceptance::IdentityConflict) => mail_rejected(Failure::IdentityConflict, false),
+            Ok(Acceptance::BehindInterrupt) => {
+                mail_rejected(Failure::SessionInterruptBarrierStale, false)
+            }
+            Err(ThreadRefusal::SelectedRuntimeMismatch) => {
+                mail_rejected(Failure::SelectedRuntimeMismatch, true)
+            }
+            Err(ThreadRefusal::BindingMismatch) => mail_rejected(Failure::BindingMismatch, true),
+            Err(ThreadRefusal::ContextLoadFailed { retryable }) => {
+                mail_rejected(Failure::ContextLoadFailed, retryable)
+            }
+        }))
     }
 
     async fn accept_task_notification(

@@ -17,25 +17,31 @@ use crate::ports::machine_tool_port::{
     Admission, Awaited, Control, Execution, OversizedPart, Settlement,
 };
 use crate::ports::turn_port::{OwnResult, ToolResultWrite};
-use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, TurnPort};
+use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, SubAgentPort, TurnPort};
 use crate::scope::ThreadScope;
 use crate::thread::inputs::{AcceptedInput, InputContent};
+use crate::thread::snapshot::ThreadRole;
+use crate::thread::sub_agent_calls::{
+    ChildCall, ChildCallEnd, ChildDesk, ChildWrite, ChildWritten, run_child_call,
+    write_about_a_child,
+};
 use crate::thread::task::{Cut, Pause, Resident, ThreadExit, Yielding, through, until_stirred};
 use crate::thread::turn::{Commands, Desk, Halt, Refusal, applied, failed_call};
 use crate::tools::calls::Standing;
-use crate::tools::catalog::{GateClass, Tool};
+use crate::tools::catalog::{GateClass, Tool, ToolFamily};
 use crate::tools::gate::{Gate, ToolPressure};
 use crate::tools::instruction::{WaitExpiry, execution, stdin};
 use crate::tools::permission::{
     asks_escalation, process_of, target, unknown_computer, unknown_process,
 };
 use crate::tools::sandbox::{Escalation, SandboxPolicy};
+use crate::tools::sub_agents::{DEPTH_LIMIT, SubAgentCall, call_of, entries_a_child_starts_with};
 
 const COMPONENT: &str = "agent-runtime";
 const DISPATCH_FAULT: &str = "tool.dispatch_fault";
 const DISPATCH_FAULT_CODE: &str = "dispatch_fault";
 const GATE_WAIT: &str = "permit_wait";
-const NOT_EXECUTED: &str = "The tool call was not executed.";
+pub(super) const NOT_EXECUTED: &str = "The tool call was not executed.";
 
 pub(super) struct Work {
     gate: Gate,
@@ -51,6 +57,8 @@ struct Report {
 
 enum CallEnd {
     Settled { process: Option<TaskId> },
+    ChildWrite(ChildWrite),
+    Answered(Arc<str>),
     NotExecuted(Arc<str>),
     CustodyLost,
     Unproven,
@@ -60,6 +68,7 @@ enum Launch {
     Execute(Execution),
     Control(Control),
     Await(Option<TaskId>),
+    SubAgent(ChildCall),
 }
 
 pub(super) enum Woke<T> {
@@ -113,15 +122,29 @@ impl Work {
 
     fn spawn<B, M, R>(&self, desk: &Desk<B, M, R>, call: EventId, launch: Launch)
     where
-        B: MachineToolPort,
+        B: MachineToolPort + SubAgentPort,
     {
-        let calls = desk.calls.clone();
-        let owner = desk.owner.clone();
-        let scope = desk.scope.clone();
+        let desk = ChildDesk {
+            calls: desk.calls.clone(),
+            owner: desk.owner.clone(),
+            scope: desk.scope.clone(),
+            statuses: desk.child_statuses.clone(),
+        };
         let reporter = self.reporter.clone();
         let signal = self.tasks.signal();
         drop(self.tasks.spawn(async move {
-            let end = run_call(&calls, &owner, &scope, &call, launch).await;
+            let end = match launch {
+                Launch::SubAgent(launch) => match run_child_call(&desk, &call, launch).await {
+                    ChildCallEnd::Writes(write) => CallEnd::ChildWrite(write),
+                    ChildCallEnd::Answered(text) => CallEnd::Answered(text),
+                    ChildCallEnd::Refused(text) => CallEnd::NotExecuted(text),
+                    ChildCallEnd::CustodyLost => CallEnd::CustodyLost,
+                    ChildCallEnd::Unproven => CallEnd::Unproven,
+                },
+                Launch::Execute(_) | Launch::Control(_) | Launch::Await(_) => {
+                    run_call(&desk.calls, &desk.owner, &desk.scope, &call, launch).await
+                }
+            };
             drop(reporter.send(Report { call, end }, &signal, None).await);
         }));
     }
@@ -150,7 +173,7 @@ enum Undispatchable {
     StoredCallUnreadable,
 }
 
-fn record_fault(scope: &ThreadScope, failure: &dyn std::error::Error) {
+pub(super) fn record_fault(scope: &ThreadScope, failure: &dyn std::error::Error) {
     let mut fields = thread_fields(scope);
     fields.push((
         "message",
@@ -164,7 +187,7 @@ fn record_fault(scope: &ThreadScope, failure: &dyn std::error::Error) {
     );
 }
 
-fn record_unless_retried_out(scope: &ThreadScope, failure: &RuntimeFailure) {
+pub(super) fn record_unless_retried_out(scope: &ThreadScope, failure: &RuntimeFailure) {
     let retried_out = matches!(
         failure,
         RuntimeFailure::AgentControllerCall(GrpcCode::Unavailable | GrpcCode::DeadlineExceeded)
@@ -197,6 +220,7 @@ async fn run_call<B: MachineToolPort>(
             (calls.admit(owner, scope, execution).await, Some(computer))
         }
         Launch::Control(control) => (calls.control(owner, scope, control).await, None),
+        Launch::SubAgent(_) => panic!("a call about a sub-agent is run by the sub-agent calls"),
     };
     let process = match admission {
         Ok(Admission::Admitted(task) | Admission::Duplicate(task)) => {
@@ -265,19 +289,43 @@ fn launch_of(thread: &Resident, scope: &ThreadScope, event: &EventId) -> Result<
     let Some(call) = thread.stored.calls.find(event) else {
         panic!("a call that a gate starts is in its thread's table");
     };
-    if call.standing == Standing::Admitted {
-        return Ok(Launch::Await(call.task.clone()));
+    let tool = Tool::named(&call.tool);
+    let about_a_sub_agent = tool.map(Tool::family) == Some(ToolFamily::SubAgent);
+    if about_a_sub_agent && thread.stored.facts.role != ThreadRole::Main {
+        return Err(DEPTH_LIMIT.into());
     }
-    let stored = thread
-        .stored
-        .history
-        .reply_of(&call.request)
+    if call.standing == Standing::Admitted {
+        return Ok(if about_a_sub_agent {
+            Launch::SubAgent(ChildCall::BegunBeforeItsThreadWasRead)
+        } else {
+            Launch::Await(call.task.clone())
+        });
+    }
+    let reply = thread.stored.history.reply_of(&call.request);
+    let stored = reply
+        .as_ref()
         .and_then(|reply| reply.input_of(&call.call).cloned())
         .and_then(|input| serde_json::from_str::<Value>(&input).ok());
-    let (Some(tool), Some(Value::Object(input))) = (Tool::named(&call.tool), stored) else {
+    let (Some(tool), Some(Value::Object(input)), Some(reply)) = (tool, stored, reply) else {
         record_fault(scope, &Undispatchable::StoredCallUnreadable);
         return Err(NOT_EXECUTED.into());
     };
+    if about_a_sub_agent {
+        let Some(call) = call_of(tool, &input, &thread.config) else {
+            record_fault(scope, &Undispatchable::StoredCallUnreadable);
+            return Err(NOT_EXECUTED.into());
+        };
+        let parent_entries = match &call {
+            SubAgentCall::Spawn { fork, .. } => {
+                entries_a_child_starts_with(thread.stored.history.view(), reply.sequence, *fork)
+            }
+            _ => Vec::new(),
+        };
+        return Ok(Launch::SubAgent(ChildCall::Fresh {
+            call,
+            parent_entries,
+        }));
+    }
     if tool == Tool::WriteStdin {
         let Some(task) = process_of(&input, thread.stored.calls.processes()) else {
             return Err(unknown_process(&input).into());
@@ -372,7 +420,7 @@ async fn write_own<B, M, R>(
     result: OwnResult,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -400,7 +448,7 @@ async fn finish<B, M, R>(
     report: Report,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -429,16 +477,31 @@ where
                 }
             }
         }
-        CallEnd::NotExecuted(text) => {
-            write_own(
-                desk,
+        CallEnd::ChildWrite(write) => {
+            let written = through(
                 thread,
                 commands,
-                work,
-                &report.call,
-                OwnResult::Error(text),
+                &desk.signal,
+                write_about_a_child(&desk.calls, &desk.owner, &desk.scope, &report.call, write),
             )
-            .await
+            .await;
+            match written {
+                ChildWritten::Stored(part) => closed(desk, thread, work, &report.call, part),
+                ChildWritten::Refused(text) => {
+                    let result = OwnResult::Error(text);
+                    write_own(desk, thread, commands, work, &report.call, result).await
+                }
+                ChildWritten::CustodyLost => Err(Halt::Leaves(ThreadExit::CustodyLost)),
+                ChildWritten::Unproven => Err(Halt::Leaves(ThreadExit::Reload)),
+            }
+        }
+        CallEnd::Answered(text) => {
+            let result = OwnResult::Text(text);
+            write_own(desk, thread, commands, work, &report.call, result).await
+        }
+        CallEnd::NotExecuted(text) => {
+            let result = OwnResult::Error(text);
+            write_own(desk, thread, commands, work, &report.call, result).await
         }
         CallEnd::CustodyLost => Err(Halt::Leaves(ThreadExit::CustodyLost)),
         CallEnd::Unproven => Err(Halt::Leaves(ThreadExit::Reload)),
@@ -452,7 +515,7 @@ pub(super) async fn commit<B, M, R>(
     input: &AcceptedInput,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -513,7 +576,7 @@ pub(super) async fn tend<B, M, R>(
     work: &mut Work,
 ) -> Result<(), Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
 {
@@ -571,7 +634,7 @@ pub(super) async fn attend<B, M, R, W>(
     yielding: Yielding,
 ) -> Result<Woke<W::Output>, Halt>
 where
-    B: ContextPort + TurnPort + MachineToolPort,
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
     M: ModelPort,
     R: ReviewerPort,
     W: Future,

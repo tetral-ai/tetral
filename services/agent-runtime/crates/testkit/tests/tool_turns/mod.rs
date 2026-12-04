@@ -26,6 +26,7 @@ pub const NEIGHBOUR_SESSION: &str = "sesn_neighbour";
 pub const NEIGHBOUR_THREAD: &str = "sthr_neighbour";
 pub const SESSION: &str = "sesn_tools";
 pub const THREAD: &str = "sthr_tools";
+pub const CHILD: &str = "sthr_child_1";
 pub const CLOUD: &str = "comp_cloud";
 pub const LAPTOP: &str = "comp_laptop";
 pub const LAPTOP_DIRECTORY: &str = "/home/dev/project";
@@ -68,6 +69,12 @@ pub fn tool_config(generation: i64, model: &str, tools: &[(&str, bool, &str)]) -
         "agents": [],
         "inlineAgents": false,
     })
+}
+
+pub fn offering_sub_agents(mut config: Value, agents: Value, inline_agents: bool) -> Value {
+    config["agents"] = agents;
+    config["inlineAgents"] = json!(inline_agents);
+    config
 }
 
 pub fn every_tool(policy: &'static str) -> [(&'static str, bool, &'static str); 4] {
@@ -169,6 +176,7 @@ pub struct ToolTurns<'r> {
     pub loads: u32,
     pub methods: Vec<&'static str>,
     pub neighbour: Option<(String, StoredThread)>,
+    pub child: Option<(String, StoredThread)>,
     recorded: &'r Recorded,
     order: i64,
     recoveries: u32,
@@ -194,6 +202,7 @@ impl<'r> ToolTurns<'r> {
             loads: 0,
             methods: Vec::new(),
             neighbour: None,
+            child: None,
             order: 0,
             recoveries: 0,
         }
@@ -218,6 +227,7 @@ impl<'r> ToolTurns<'r> {
             loads,
             methods,
             neighbour,
+            child,
             recorded,
             order,
             recoveries,
@@ -232,6 +242,7 @@ impl<'r> ToolTurns<'r> {
             loads,
             methods,
             neighbour,
+            child,
             recorded,
             order,
             recoveries,
@@ -291,9 +302,12 @@ impl<'r> ToolTurns<'r> {
 
     pub fn serve(&mut self, held: HeldCall) {
         self.methods.push(held.method);
-        if let Some((thread, stored)) = self.neighbour.as_mut()
-            && thread_of(&held) == *thread
-        {
+        let asked = thread_of(&held);
+        let other = [self.neighbour.as_mut(), self.child.as_mut()]
+            .into_iter()
+            .flatten()
+            .find(|(thread, _)| *thread == asked);
+        if let Some((thread, stored)) = other {
             if held.method == "LoadContext" {
                 let load =
                     stored.load(thread, &self.config.to_string(), &self.machines.to_string());
@@ -345,10 +359,11 @@ impl<'r> ToolTurns<'r> {
 
     pub fn take_asked(&mut self, model: &HeldRequest) -> gateway::ProviderRequest {
         let request = model.request();
-        let stored = match &self.neighbour {
-            Some((thread, stored)) if request.session_thread_id == *thread => stored,
-            _ => &self.stored,
-        };
+        let stored = [&self.neighbour, &self.child]
+            .into_iter()
+            .flatten()
+            .find(|(thread, _)| request.session_thread_id == *thread)
+            .map_or(&self.stored, |(_, stored)| stored);
         let kept = stored.provider_context();
         let apart = request
             .context
@@ -448,6 +463,18 @@ impl<'r> ToolTurns<'r> {
             input,
             &messages_command(&[input]),
         );
+        request.input_order = order;
+        self.harness.accept_input(request)
+    }
+
+    pub fn child_message(&mut self, input: &str) -> Call<agent_runtime::AcceptInputResponse> {
+        let order = self.next_order();
+        let Some((thread, stored)) = self.child.as_mut() else {
+            panic!("the test holds the child that it sends a message");
+        };
+        stored.place_in_mailbox(input, order);
+        stored.deliver(input);
+        let mut request = input_request(SESSION, thread, input, &messages_command(&[input]));
         request.input_order = order;
         self.harness.accept_input(request)
     }

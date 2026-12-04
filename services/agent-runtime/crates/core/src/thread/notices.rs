@@ -8,7 +8,7 @@ use crate::thread::inputs::NoticeBody;
 use crate::thread::prompt_build::{
     computer_added, computer_removed, computer_replaced, tools_removed,
 };
-use crate::thread::snapshot::ThreadRole;
+use crate::thread::snapshot::{ThreadAgent, ThreadRole};
 use crate::thread::task::Resident;
 use crate::tools::catalog::Tool;
 
@@ -68,7 +68,7 @@ fn next(thread: &Resident) -> Next {
     let tools_of = |key: NoticeKey| {
         let held: Vec<Tool> = thread
             .toolbox
-            .enabled(&thread.config.tool_policy)
+            .enabled(&thread.config)
             .into_iter()
             .filter(|tool| {
                 prompt
@@ -89,7 +89,9 @@ fn next(thread: &Resident) -> Next {
             .collect();
         Some(Owed::Notice(Telling {
             key,
-            text: if removed.is_empty() {
+            text: if removed.is_empty()
+                || matches!(thread.stored.facts.agent, ThreadAgent::Predefined { .. })
+            {
                 String::new().into()
             } else {
                 tools_removed(&removed).into()

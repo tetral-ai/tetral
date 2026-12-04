@@ -247,5 +247,5 @@ outcome. The counter is
 ## Not yet proven
 
 `paths-not-yet-proven.json` lists the commands whose paths no test has driven,
-because the Runtime answers them `unimplemented`. The table with the check
+because the Runtime answers them `unimplemented`; it is empty. The table with the check
 that proves each is in [Agent Controller's README](../README.md#paths-not-yet-proven).

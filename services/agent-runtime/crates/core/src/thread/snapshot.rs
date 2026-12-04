@@ -3,7 +3,8 @@ use std::time::Duration;
 
 use crate::context::{Context, ContextEntry};
 use crate::ids::{
-    ContextSequence, EventId, ModelRequestId, RetryAttempt, RunId, SessionThreadId, TokenCount,
+    ContextSequence, EventId, ModelRequestId, RetryAttempt, RunId, SessionThreadId, TaskName,
+    TokenCount,
 };
 use crate::prompt::StoredPrompt;
 use crate::thread::inputs::ThreadInputs;
@@ -63,6 +64,7 @@ pub struct ThreadFacts {
     pub thread: SessionThreadId,
     pub role: ThreadRole,
     pub agent: ThreadAgent,
+    pub task_name: Option<TaskName>,
     pub status: ThreadStatus,
     pub run: Option<OpenRun>,
     pub owed_error: Option<IdleStop>,

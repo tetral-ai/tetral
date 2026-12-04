@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde_json::json;
@@ -21,9 +22,14 @@ use crate::ports::process_port::{
     BindingRelease, ProcessPhase, ProcessRegistration, ProcessReport,
 };
 use crate::ports::reviewer_port::UnavailableReviewer;
+use crate::ports::sub_agent_port::{
+    CallSettlement, Child, ChildCommand, CommandAdmission, CommandId, Created, Creation, Mail,
+    Mailed, Resumed, TargetOutcome,
+};
 use crate::ports::turn_port::{
-    BlockWrite, BlockWritten, IdleWritten, RequestEnd, RequestEnded, RequestStart, RequestStarted,
-    RunStart, RunStarted, Terminated, Termination, ToolResultWrite, TurnStop, WriteResult,
+    BlockWrite, BlockWritten, CompletionMail, IdleWritten, RequestEnd, RequestEnded, RequestStart,
+    RequestStarted, RunStart, RunStarted, Terminated, Termination, ToolResultWrite, TurnStop,
+    WriteResult,
 };
 use crate::prompt::{Announced, FrozenPrompt};
 use crate::scope::{Binding, ThreadScope};
@@ -33,9 +39,24 @@ const ANSWER_WAIT: Duration = Duration::from_secs(1);
 const REPLY_BOUND: usize = 1;
 const ONLY_THE_COLD_LOAD: &str = "the registry's tests answer only the cold load";
 
+const THE_HELD_LOADS_END: RuntimeFailure = RuntimeFailure::AgentControllerCall(GrpcCode::NotFound);
+
+#[derive(Clone, Default)]
+struct HeldThreadLoads {
+    asked: Arc<AtomicUsize>,
+    released: Mark,
+}
+
+#[derive(Clone)]
+enum ThreadLoads {
+    Unasked,
+    HeldUntilReleased(HeldThreadLoads),
+}
+
 #[derive(Clone)]
 struct CannedAgentController {
     facts: SessionFacts,
+    thread_loads: ThreadLoads,
 }
 
 async fn unasked<T: Send + 'static>() -> T {
@@ -58,7 +79,17 @@ impl ContextPort for CannedAgentController {
         _load: ThreadLoad,
         _first: Option<()>,
     ) -> impl Future<Output = Result<ThreadSnapshot, RuntimeFailure>> + Send + 'static {
-        unasked()
+        let loads = self.thread_loads.clone();
+        async move {
+            match loads {
+                ThreadLoads::Unasked => unasked().await,
+                ThreadLoads::HeldUntilReleased(held) => {
+                    held.asked.fetch_add(1, Ordering::Relaxed);
+                    held.released.wait().await;
+                    Err(THE_HELD_LOADS_END)
+                }
+            }
+        }
     }
 
     async fn commit_input(
@@ -159,6 +190,7 @@ impl TurnPort for CannedAgentController {
         _scope: &ThreadScope,
         _run: &RunId,
         _stop: TurnStop,
+        _mail: Option<CompletionMail>,
     ) -> WriteResult<IdleWritten> {
         panic!("{ONLY_THE_COLD_LOAD}")
     }
@@ -225,6 +257,83 @@ impl MachineToolPort for CannedAgentController {
         _scope: &ThreadScope,
         _call: &EventId,
     ) -> Result<Cancellation, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+}
+
+impl SubAgentPort for CannedAgentController {
+    async fn children(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+    ) -> Result<Vec<Child>, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn create(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _creation: Creation,
+    ) -> Result<Created, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn mail(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _mail: Mail,
+    ) -> Result<Mailed, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn latest_mail_of(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _child: &SessionThreadId,
+    ) -> Result<Option<Arc<str>>, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn admit_command(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _call: &EventId,
+        _child: &SessionThreadId,
+        _command: ChildCommand,
+    ) -> Result<CommandAdmission, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn await_command(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _command: &CommandId,
+        _child: &SessionThreadId,
+    ) -> Result<TargetOutcome, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn resume(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _call: &EventId,
+        _child: &SessionThreadId,
+    ) -> Result<Resumed, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn settle_sub_agent_call(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _call: &EventId,
+    ) -> Result<CallSettlement, RuntimeFailure> {
         panic!("{ONLY_THE_COLD_LOAD}")
     }
 }
@@ -316,7 +425,6 @@ fn kind(message: &RegistryMessage) -> Kind {
         | RegistryMessage::BindingsChecked { .. }
         | RegistryMessage::Resident { .. }
         | RegistryMessage::Admit { .. }
-        | RegistryMessage::CheckFence { .. }
         | RegistryMessage::Config { .. }
         | RegistryMessage::Cleanup { .. } => {
             panic!("only the registry's own tasks write to its queue in these tests")
@@ -411,6 +519,19 @@ impl Harness {
     }
 
     fn of_capacity(capacity: SessionCapacity) -> Harness {
+        Harness::built(capacity, ThreadLoads::Unasked)
+    }
+
+    fn holding_thread_loads() -> (Harness, HeldThreadLoads) {
+        let held = HeldThreadLoads::default();
+        let harness = Harness::built(
+            SessionCapacity(256),
+            ThreadLoads::HeldUntilReleased(held.clone()),
+        );
+        (harness, held)
+    }
+
+    fn built(capacity: SessionCapacity, thread_loads: ThreadLoads) -> Harness {
         let telemetry = match Telemetry::new(TelemetryOptions::new("agent-runtime")) {
             Ok(telemetry) => telemetry,
             Err(_) => panic!("the registry's tests build their telemetry"),
@@ -424,6 +545,7 @@ impl Harness {
                 provider_reschedule: RescheduleBudget(3),
                 compaction_reschedule: RescheduleBudget(2),
             },
+            thread_loads,
         };
         let settings = RegistrySettings {
             capacity,
@@ -588,17 +710,6 @@ impl Harness {
         answer
     }
 
-    async fn check_fence(&mut self, binding_generation: i64) -> FenceCheck {
-        let (reply, mut answer) = bounded_queue(REPLY_BOUND);
-        let check = RegistryMessage::CheckFence {
-            key: session(),
-            fence: fence(binding_generation),
-            reply,
-        };
-        self.hand(check).await;
-        received(&mut answer, &self.signal).await
-    }
-
     async fn resident_with_its_queue(
         &mut self,
     ) -> (SessionKey, Residency, QueueReceiver<SessionCommand>) {
@@ -714,7 +825,7 @@ fn a_config_that_outlives_the_cleanup_of_its_residency_leaves_no_fence_and_no_me
             let earlier = (h.answer(&mut fenced).await, h.answer(&mut cleanup).await);
 
             let mut gone = h.config(2, 5).await;
-            let gone_for_good = (h.answer(&mut gone).await, h.check_fence(2).await);
+            let gone_for_good = (h.answer(&mut gone).await, h.admit(2).await);
 
             let mut again = h.ready(2).await;
             h.settle_all(Kind::Loaded, 1).await;
@@ -737,7 +848,7 @@ fn a_config_that_outlives_the_cleanup_of_its_residency_leaves_no_fence_and_no_me
                 (
                     (ConfigAnswer::Applied, CleanupAnswer::Completed),
                     ConfigAnswer::Applied,
-                    (ConfigAnswer::NoResidency, FenceCheck::Holds),
+                    (ConfigAnswer::NoResidency, Admitted::Absent),
                     Readiness::Resident,
                     ConfigAnswer::Applied,
                 ),
@@ -1030,25 +1141,16 @@ fn a_later_generation_that_starts_no_load_is_answered_absent_and_leaves_the_held
         let mut later = h.config(2, 9).await;
         let mut earlier = h.config(0, 9).await;
         let configs = (h.answer(&mut later).await, h.answer(&mut earlier).await);
-        let checked = (h.check_fence(2).await, h.check_fence(0).await);
         let mut other = h.ready_of(session_named("sesn_other"), 1, None).await;
         let slot = h.readiness(&mut other).await;
         assert_eq!(
-            (
-                admitted,
-                configs,
-                checked,
-                slot,
-                h.held(),
-                h.readable(&handle).await
-            ),
+            (admitted, configs, slot, h.held(), h.readable(&handle).await),
             (
                 (Admitted::Absent, Admitted::Resident, Admitted::Mismatch),
                 (
                     ConfigAnswer::NoResidency,
                     ConfigAnswer::Rejected(ConfigRejection::BindingMismatch),
                 ),
-                (FenceCheck::Holds, FenceCheck::Mismatch),
                 Readiness::CapacityExceeded,
                 Held {
                     sessions: 1,
@@ -1420,4 +1522,57 @@ fn a_no_residency_answer_ends_the_memo_and_the_fence_of_its_residency_before_its
             h.close().await;
         });
     }
+}
+
+#[test]
+fn the_closed_end_of_an_earlier_life_of_a_thread_leaves_the_life_that_is_being_read() {
+    run(async {
+        let (mut h, loads) = Harness::holding_thread_loads();
+        let mut answer = h.ready(1).await;
+        h.settle_all(Kind::Loaded, 1).await;
+        let Ok(handle) = received(&mut answer, &h.signal).await else {
+            panic!("the session of this test loads");
+        };
+        let load = load_of(&session(), 1);
+        let waiter = h.root.spawn({
+            let (handle, load, signal) = (handle.clone(), load.clone(), h.signal.clone());
+            async move { handle.thread(load, &signal).await }
+        });
+        let being_read = (
+            h.readable(&handle).await,
+            loads.asked.load(Ordering::Relaxed),
+        );
+        let earlier = SessionCommand::ThreadEnded {
+            scope: load.scope.clone(),
+            attempt: 0,
+            end: Some(ThreadEnd {
+                exit: ThreadExit::Closed,
+                acknowledged: Vec::new(),
+            }),
+        };
+        let sent = handle.commands.send(earlier, &h.signal, None).await.is_ok();
+        let after = h.readable(&handle).await;
+        loads.released.set();
+        let read = match waiter.join().await {
+            Ok(Ok(ThreadReadiness::Failed(failure))) => Some(failure),
+            Ok(Ok(ThreadReadiness::Ready(_)) | Err(SessionGone)) | Err(_) => None,
+        };
+        assert_eq!(
+            (
+                being_read,
+                sent,
+                after,
+                loads.asked.load(Ordering::Relaxed),
+                read
+            ),
+            (
+                (Readiness::Resident, 1),
+                true,
+                Readiness::Resident,
+                1,
+                Some(THE_HELD_LOADS_END)
+            ),
+        );
+        h.close().await;
+    });
 }

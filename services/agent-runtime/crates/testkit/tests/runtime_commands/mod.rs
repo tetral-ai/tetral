@@ -275,6 +275,15 @@ impl Harness {
             .expect("the session's cold load installs it")
     }
 
+    pub fn threads_in_memory(&self) -> String {
+        self.metrics
+            .text()
+            .lines()
+            .find(|line| line.starts_with("runtime_active_threads "))
+            .unwrap_or("runtime_active_threads missing")
+            .to_owned()
+    }
+
     pub async fn active_sessions(&self) -> String {
         self.metrics
             .text()
@@ -525,6 +534,7 @@ pub fn thread_load(thread: &str, role: &str) -> agent_controller::LoadContextRes
             session_thread_id: thread.to_owned(),
             role: role.to_owned(),
             status: "idle".to_owned(),
+            task_name: (role == "subagent").then(|| "child".to_owned()),
             agent: (role == "subagent").then_some(
                 agent_controller::loaded_thread::Agent::SelfCopy(
                     agent_controller::SelfCopyAgent {},

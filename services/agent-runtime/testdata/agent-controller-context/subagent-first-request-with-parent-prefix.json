@@ -36,7 +36,7 @@
       "accept_order": "1"
     }
   ],
-  "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[{\"type\":\"tetral_agent_toolset\"}],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",
+  "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[{\"type\":\"tetral_agent_toolset\"}],\"mcpServers\":[],\"agents\":[{\"name\":\"worker\",\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"tools\":[{\"type\":\"tetral_agent_toolset\"}]}],\"inlineAgents\":false}",
   "retry_budgets": {
     "provider_reschedule": "3",
     "compaction_reschedule": "2"

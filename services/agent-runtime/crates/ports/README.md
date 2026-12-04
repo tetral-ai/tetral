@@ -17,7 +17,7 @@ implements it over the generated client, and the testkit's fake implements it
 in memory.
 
 `AgentControllerAdapter` wraps that seam and implements `ContextPort`,
-`TurnPort`, `MachineToolPort` and `ProcessPort`. It asks `LoadContext` once for a Session and its
+`TurnPort`, `MachineToolPort`, `SubAgentPort` and `ProcessPort`. It asks `LoadContext` once for a Session and its
 first thread, reads the pages of `ReadInputContent` that a load or an
 interrupt's receipt still owes, and decodes the whole answer into a
 `ThreadSnapshot` (`thread_load.rs`): a history that starts at the latest
@@ -52,6 +52,24 @@ call's row is already closed. A result that the Runtime writes itself, a
 denial or an error text, goes through `SettleToolResult`, and a command's end
 through `CommitTaskNotificationResult`, whose `parked` and `rejected` answers
 both read as an end that owes the model nothing.
+
+A call about a sub-agent is sent through eight methods
+(`sub_agent_adapter.rs`). `ListChildThreads` and `ReadAgentMail` are reads,
+and `AwaitChildInterrupt` is a wait without a deadline; each is sent again
+when the answer is `UNAVAILABLE` or `DEADLINE_EXCEEDED`. `CreateSubagentThread`,
+`DeliverInterAgentMail`, `AdmitChildInterrupt`, `MarkChildThreadActive` and
+`SettleSubAgentCall` are attempts of a durable write under the call's
+tool-use event, sent up to three times, and a `duplicate` answer reads as the
+first one. A mail's delivery ID is the call's event and the target thread. An
+inline child is created under its task name. A child row without a thread ID
+or a task name, and an answer without its outcome, make the answer malformed.
+A thread's idle write carries the completion mail of a child.
+
+A loaded sub-agent thread names its task, and one without a name makes the
+load malformed. An open call of `spawn_agent`, `send_message`,
+`interrupt_agent`, `close_agent` or `resume_agent` that may run is loaded as
+admitted, so the thread settles it and does not run it again. The entries a
+child inherits keep their kind, source, input key and model request.
 
 A stored tool result is a text or a list of one or more parts, each a text or
 a stored attachment with its media type (`tool_results.rs`); any other form
