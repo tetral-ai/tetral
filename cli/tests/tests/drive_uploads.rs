@@ -12,7 +12,7 @@ use tetral_tests::drives::{
     self, DRIVE, DriveMachine, FINAL_UPLOAD, READ_WRITE, commit, in_drive, outcome, sha256, write,
 };
 use tetral_tests::machine::answer_fault;
-use tetral_tests::tasks::{BINDING, SESSION, WAIT_CHECKED};
+use tetral_tests::tasks::{BINDING, REPLY_WAITING, SESSION, WAIT_CHECKED};
 
 /// The uploads the server has answered for the drive.
 fn uploads(machine: &DriveMachine) -> Vec<Value> {
@@ -485,6 +485,97 @@ fn a_commit_whose_answer_is_lost_is_sent_again_before_the_commit_of_the_rewrite(
     );
     case.observe(
         "once commits passed, the lost commit was sent again unchanged and made no version, then the rewrite was committed on the first content's base; f has two versions and no drive sync report was sent",
+    );
+    case.pass();
+}
+
+#[test]
+fn a_read_of_a_running_command_lists_at_the_end_of_its_wait_the_write_that_is_still_uploading() {
+    let record = tetral_tests::record!();
+    let mut case = record.case(
+        "a read of five seconds of a silent running command whose write no upload has passed",
+    );
+    let machine = DriveMachine::start(&mut case, &[(DRIVE, READ_WRITE)]);
+    let at = |name: &str| machine.project.join(name);
+    let seams = &machine.machine().seams;
+    let checked = seams.count(WAIT_CHECKED);
+    answer_fault(
+        &machine.engine,
+        json!({
+            "endpoint": "upload_content", "action": "error",
+            "code": "unavailable", "status": 503, "count": 1000,
+        }),
+    );
+    let writing = machine.start_background(
+        &format!(
+            "while [ ! -e '{}' ]; do sleep 0.05; done; printf kept > {}; touch '{}'; while [ ! -e '{}' ]; do sleep 0.05; done",
+            at("write").display(),
+            in_drive(DRIVE, "kept.txt"),
+            at("written").display(),
+            at("stop").display()
+        ),
+        250,
+    );
+    machine.wait_for_start(checked);
+    machine.step(Duration::from_millis(250));
+    let detached = machine.report(&writing, "running");
+    assert_eq!(
+        (
+            &detached["result"]["status"],
+            &detached["result"]["drive_sync"]
+        ),
+        (&json!("running"), &Value::Null),
+        "{detached}"
+    );
+    std::fs::write(at("write"), "").unwrap();
+    wait_until("the write", || at("written").exists());
+
+    let waiting = seams.count(REPLY_WAITING);
+    let read = machine.stdin(&writing, json!({"chars": "", "wait_ms": 5_000}));
+    seams.wait_for_count(REPLY_WAITING, waiting + 1);
+    machine.step(Duration::from_secs(5));
+    let reply = machine.reply(&read);
+    let listed = &reply["result"]["drive_sync"]["not_synced"];
+    let kept = format!("/drives/{DRIVE}/kept.txt");
+    assert_eq!(
+        (
+            &reply["result"]["status"],
+            listed.as_array().map(Vec::len),
+            &listed[0]["reason"],
+            listed[0]["path"].as_str().map(|path| path.ends_with(&kept)),
+            &reply["result"]["drive_sync"]["committed"],
+        ),
+        (
+            &json!("running"),
+            Some(1),
+            &json!("uploading"),
+            Some(true),
+            &json!(0)
+        ),
+        "{reply}"
+    );
+    let refused = uploads(&machine);
+    assert!(
+        !refused.is_empty() && refused.iter().all(|upload| upload["status"] == 503),
+        "{refused:?}"
+    );
+    case.observe(format!(
+        "the reply to the read came with the fifth second of its wait, said the command still runs and listed kept.txt as uploading; {} uploads were answered 503",
+        refused.len()
+    ));
+
+    answer_fault(&machine.engine, json!({"action": "clear"}));
+    std::fs::write(at("stop"), "").unwrap();
+    machine.advance_until(
+        "the command's result",
+        Duration::from_secs(5),
+        Duration::from_secs(120),
+        || {
+            machine
+                .reports(&writing)
+                .iter()
+                .any(|report| report["phase"] == "terminal")
+        },
     );
     case.pass();
 }

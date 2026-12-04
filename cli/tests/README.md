@@ -339,7 +339,11 @@ the isolated harness tests without starting the CLI.
   tried again only at the next sync point; a commit whose answer is lost is
   sent again unchanged before the commit of a rewrite made meanwhile; a
   removed drive's `applied` report comes 30 seconds after the instruction
-  with the change whose upload never ended in `lost_changes`.
+  with the change whose upload never ended in `lost_changes`; the reply to a
+  read of five seconds of a silent running command comes with the fifth
+  second, says the command still runs and lists as `uploading` the file the
+  command wrote after its `running` report, while every upload is answered
+  `503`.
 - `tests/drive_upload_limits.rs`: a file of 500,000,001 bytes, whose upload
   is answered `413`, is listed rejected for `limit` with the server's message
   as `rule`, while one of 500,000,000 bytes is committed and counted by a
