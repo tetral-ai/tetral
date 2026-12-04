@@ -30,6 +30,7 @@ type conversation struct {
 	gateway    *relay
 	runtime    *runtimeProcess
 	settings   []string
+	places     int
 }
 
 func newRelayedConversation(t *testing.T, settings ...string) *conversation {
@@ -38,6 +39,16 @@ func newRelayedConversation(t *testing.T, settings ...string) *conversation {
 }
 
 func newConversationWithTheRuntime(t *testing.T, program string, settings ...string) *conversation {
+	t.Helper()
+	return newConversationWith(t, program, 4, settings...)
+}
+
+func newRelayedConversationWithPlacesFor(t *testing.T, sessions int, settings ...string) *conversation {
+	t.Helper()
+	return newConversationWith(t, "", sessions, settings...)
+}
+
+func newConversationWith(t *testing.T, program string, places int, settings ...string) *conversation {
 	t.Helper()
 	c := newEngineChain(t)
 	c.runtime = program
@@ -48,7 +59,7 @@ func newConversationWithTheRuntime(t *testing.T, program string, settings ...str
 	c.env = append(c.env, settings...)
 	key := c.createWorkspace("first")
 	c.start()
-	v := &conversation{c: c, provider: provider, key: key, agent: c.createAgent(key, "agent"), settings: settings}
+	v := &conversation{c: c, provider: provider, key: key, agent: c.createAgent(key, "agent"), settings: settings, places: places}
 	v.controller = newRelay(t, c.address(10))
 	v.gateway = newRelay(t, c.address(12))
 	v.startRuntime()
@@ -57,7 +68,7 @@ func newConversationWithTheRuntime(t *testing.T, program string, settings ...str
 
 func (v *conversation) startRuntime(settings ...string) {
 	v.c.t.Helper()
-	v.runtime = v.c.startRuntime("runtime-1", 40, 41, 4, append([]string{
+	v.runtime = v.c.startRuntime("runtime-1", 40, 41, v.places, append([]string{
 		"TETRAL_AGENT_CONTROLLER_GRPC_ADDR=" + v.controller.address, "TETRAL_PROVIDER_GATEWAY_GRPC_ADDR=" + v.gateway.address,
 	}, append(slices.Clone(v.settings), settings...)...)...)
 }

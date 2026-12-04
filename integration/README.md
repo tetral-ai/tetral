@@ -162,7 +162,7 @@ yourself.
 | `TestFourSessionsOnOneMachineRunTheirToolsApartAndWhatOneOfThemDoesReachesNoOther` | `engine_chain_session_isolation_test.go` | four Sessions on one machine each start a command that gets the process number 1000; while one waits for the developer's answer and then holds an edit open, the others write to their own process 1000, view their own image and edit; that one's rejected command, interrupt and archive send the machine a cancel and a close for it alone, the others' commands run on and end, each model is asked with nothing of another Session, and each instruction went under its own Session's preparation |
 | `TestASessionIsRefusedTheMachineTheComputerAndTheImageOfAnotherWorkspaceAndTheImageOfAnotherSession` | `engine_chain_session_isolation_test.go` | a Session of a second workspace cannot be created on the first workspace's machine and its model's call of the first's computer is refused; a model request handed to the Gateway with another Session's image in place of its own, in the same workspace and in the other, asks the model with the notice that the image is no longer visible, and the next request shows the Session's own image again |
 | `TestWithOneDeliveryPlaceAndTwoPlacesOnTheRuntimeAnAnswerAnInterruptAndAWaitingSessionAllGetThroughAndNothingStaysHeld` | `engine_chain_session_isolation_test.go` | with one delivery place and a Runtime that holds two Sessions, a third Session's message waits; the developer's answer to the first and the interrupt of the second go through meanwhile, the archive of the first gives the third its place and its command runs, and after all three are archived no Session is placed, the Runtime holds no thread and the machine was told to close each |
-| `TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEveryCallWithOneResultAndNothingHeld` | `engine_chain_storm_test.go` | four Sessions on one machine, each with its own tool policy, are sent a seeded order of messages, answers, interrupts, refused requests, machine reports, a machine's stream opened again and Runtimes killed and stopped, while the fake provider's model answers by the same seed; when the order is through, what waits is answered and what runs is ended, and then every call the Sessions show has one result, every message is shown, no Session shows an error, the model recorded no violation, no call reached the machine twice, no edit reached it beside an open command of its Session, nothing is left stored as open and the Runtime holds no thread |
+| `TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEveryCallWithOneResultAndNothingHeld` | `engine_chain_storm_test.go` | nine Sessions (four on one machine of their developer, each with its own tool policy; two that lead sub-agents, one of them asking before every call; two on a cloud computer; one that is sent only interrupts) are sent a seeded order of messages, answers, interrupts, an interrupt with a message right after it, two interrupts in a row, refused requests, machine reports in many shapes of output, a machine's stream opened again, cloud machines claimed and then connected or failed, and Runtimes killed and stopped, while the fake provider's model answers by the same seed with calls on machines and all seven tools of sub-agents; when the order is through, what waits is answered, the machines asked for are provided and what runs is ended, and then every call the Sessions and their sub-agents show has one result, every message is shown, no Session shows an error, the model recorded no violation, no call reached a machine twice or a machine that is not its Session's, no edit reached a machine while a command of its thread had reported nothing, no Session had more than three sub-agents open, nothing is left stored as open and the Runtime holds no thread; over the seeds of one run each result the storm must reach is reached at least once |
 
 ## A test that talks to a model
 
@@ -197,19 +197,44 @@ provider's timeout would and is asked again.
 
 A test of many turns tells the fake provider a model instead of scripting each
 request: see "The model" in the [fake provider](fakeprovider/README.md). The
-storm does so. Its order of steps comes from `TETRAL_CHAOS_SEED`, a whole
-number, and from a seed of its own where that is not set:
+storm does so. It always runs its own seed, and after it each seed
+`TETRAL_CHAOS_SEED` holds, whole numbers set apart by commas or spaces, each
+as a subtest with a chain of its own:
 
 ```bash
-TETRAL_CHAOS_SEED=918273645 go test ./integration -count=1 -timeout 8m -v \
+TETRAL_CHAOS_SEED=918273645,7 go test ./integration -count=1 -timeout 15m -v \
   -run 'TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEveryCallWithOneResultAndNothingHeld'
 ```
 
+Every seed must end with no rule broken and nothing left. The results the
+storm must reach are counted over all seeds of the run, and one that no seed
+reached fails the run: a call sent to a machine, a reply of the model with
+calls and one that finishes a turn, an answer taken, an interrupt, a Runtime
+killed and one stopped, a refused request, a Session read from what is
+stored, a cloud machine claimed, one made ready and one failed, a call sent
+to a cloud machine, a call of each of the seven tools of sub-agents, an answer
+taken for a call of a sub-agent, a message sent right after an interrupt and
+two interrupts in a row. The storm's own seed reaches each of them.
+
+Its Runtime has a place for each of its Sessions: a Session that rests keeps
+its place until Agent Controller's idle release, and a Session without a
+place would wait for longer than the storm runs.
+
+Its machines answer every input they are sent: one for a command that runs
+within that command's case, and one that comes after the command ended or was
+cancelled as a CLI does, with `stdin_closed` for a write and
+`result_unavailable` for a read.
+
+A Session whose every message an interrupt cancelled before any turn began
+shows no status event; the storm takes it as at rest when all its messages
+are stored as cancelled and nothing is owed.
+
 It logs its trace whether it passes or fails: each step with its target, each
-instruction in the order the machine received it, where the Sessions and the
-machine stood when a Runtime was lost, and at the end how often each kind of
-step happened and what the model decided for each Session's requests in the
-order they arrived, with the requests it limited or cut. A seed that fails is kept: add it as a test of its own beside
+instruction in the order a machine received it, where the Sessions and the
+machines stood when a Runtime was lost, and at the end how often each kind of
+step happened, what was reached and what the model decided for each Session's
+requests, thread by thread, in the order they arrived, with the requests it
+limited or cut. A seed that fails is kept: add it as a test of its own beside
 the storm.
 
 A request a test means to be refused goes through

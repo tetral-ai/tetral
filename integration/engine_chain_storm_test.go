@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -21,21 +22,52 @@ const (
 	stormSeed        = 20261203
 	stormRounds      = 3
 	stormKey         = "test-anthropic-key-of-the-developer"
+	stormChildren    = 3
 )
+
+var stormSubAgentTools = []string{"spawn_agent", "send_message", "wait_agent", "interrupt_agent", "close_agent", "resume_agent", "list_agents"}
+
+func stormMustReach() []string {
+	reach := []string{
+		"calls sent to a machine", "requests the model answered with calls", "turns the model finished", "answers taken", "interrupts",
+		"Runtimes killed", "Runtimes stopped", "refused requests", "reads of a Session from what is stored",
+		"cloud machines claimed", "cloud machines made ready", "cloud machines failed", "calls sent to a cloud machine",
+	}
+	for _, tool := range stormSubAgentTools {
+		reach = append(reach, "calls of "+tool)
+	}
+	return append(reach, "answers taken for a call of a sub-agent", "messages sent right after an interrupt", "pairs of interrupts")
+}
 
 type stormSession struct {
 	marker, id, computer string
 	tools                []string
 	sent                 int
+	leads, cloud, silent bool
+	machine              *connectedMachine
+	refused              map[string]bool
+	asked                int
+}
+
+type stormClaim struct {
+	machine claimedMachine
+	session *stormSession
+	nth     int
 }
 
 type stormCall struct {
 	instruction toolInstruction
 	session     *stormSession
+	machine     *connectedMachine
 	followed    *enginetest.Reactions
+	thread      string
 	command     string
 	running     bool
 	tries       int
+}
+
+type stormWait struct {
+	use, child string
 }
 
 type storm struct {
@@ -44,14 +76,17 @@ type storm struct {
 	c        *engineChain
 	seed     uint64
 	random   *rand.Rand
-	machine  *connectedMachine
+	machines []*connectedMachine
 	sessions []*stormSession
 	open     []*stormCall
 	cancels  map[string]toolInstruction
 	executed map[string]string
-	answered int
+	inputs   map[string]bool
+	ended    map[string]bool
+	claimed  map[string]stormClaim
 	lines    []string
 	hits     map[string]int
+	reached  map[string]int
 	broken   []string
 }
 
@@ -74,6 +109,14 @@ func (s *storm) sessionOf(id any) *stormSession {
 	return nil
 }
 
+func (s *storm) spoken() *stormSession {
+	for {
+		if session := s.sessions[s.random.IntN(len(s.sessions))]; !session.silent {
+			return session
+		}
+	}
+}
+
 func decodedTool(t *testing.T, event enginetest.Event) toolInstruction {
 	t.Helper()
 	var envelope struct {
@@ -87,33 +130,55 @@ func decodedTool(t *testing.T, event enginetest.Event) toolInstruction {
 	return toolInstruction{event: event, kind: envelope.Type, message: envelope.MessageID, payload: envelope.Payload}
 }
 
-func (s *storm) takesWhatTheMachineWasSent() {
+func (s *storm) takesWhatTheMachinesWereSent() {
 	s.t.Helper()
-	for {
-		select {
-		case event := <-s.machine.tools:
-			s.arrives(decodedTool(s.t, event))
-		default:
-			return
+	for _, machine := range slices.Clone(s.machines) {
+		for more := true; more; {
+			select {
+			case event := <-machine.tools:
+				s.arrives(machine, decodedTool(s.t, event))
+			default:
+				more = false
+			}
 		}
 	}
 }
 
-func (s *storm) arrives(instruction toolInstruction) {
+func (s *storm) openOn(task string) *stormCall {
+	for _, call := range s.open {
+		if held, _ := call.instruction.payload["task_id"].(string); held == task {
+			return call
+		}
+	}
+	return nil
+}
+
+func (s *storm) arrives(machine *connectedMachine, instruction toolInstruction) {
 	s.t.Helper()
 	session := s.sessionOf(instruction.payload["session_id"])
 	task, _ := instruction.payload["task_id"].(string)
 	if session == nil {
-		s.breaks("the machine was sent %s for a Session the storm has not: %s", instruction.kind, instruction.event.Data)
+		s.breaks("a machine was sent %s for a Session the storm has not: %s", instruction.kind, instruction.event.Data)
 		return
 	}
-	if instruction.payload["binding_id"] != s.machine.preparedFor(session.id) {
+	if session.machine != machine {
+		s.breaks("%s of %s was sent to a machine that is not the one of its computer", instruction.kind, session.marker)
+		return
+	}
+	if instruction.payload["binding_id"] != machine.preparedFor(session.id) {
 		s.breaks("the machine was sent %s of %s under another Session's preparation", instruction.kind, session.marker)
 	}
 	switch instruction.kind {
 	case "tool.cancel":
 		s.cancels[task] = instruction
 		s.note("arrives", "tool.cancel for a call of %s", session.marker)
+	case "tool.stdin":
+		if s.inputs[instruction.message] {
+			s.note("arrives", "an input of %s again, under its identity", session.marker)
+			return
+		}
+		s.inputs[instruction.message] = true
+		s.takesInput(session, machine, s.openOn(task), instruction)
 	case "tool.execute":
 		use, _ := instruction.payload["tool_use_event_id"].(string)
 		if earlier, seen := s.executed[use]; seen {
@@ -124,20 +189,27 @@ func (s *storm) arrives(instruction toolInstruction) {
 			return
 		}
 		s.executed[use] = instruction.message
+		s.reached["calls sent to a machine"]++
+		if session.cloud {
+			s.reached["calls sent to a cloud machine"]++
+		}
 		tool, _ := instruction.payload["tool"].(string)
 		input, _ := instruction.payload["input"].(map[string]any)
-		call := &stormCall{instruction: instruction, session: session}
+		call := &stormCall{instruction: instruction, session: session, machine: machine}
+		if err := s.c.admin.QueryRow(`SELECT session_thread_id FROM session_tool_calls WHERE session_id = $1 AND tool_use_event_id = $2`, session.id, use).Scan(&call.thread); err != nil {
+			s.t.Fatalf("the thread of the call %s of %s: %v", use, session.marker, err)
+		}
 		call.command, _ = input["cmd"].(string)
 		what := call.command
 		if tool != "exec_command" {
 			what, _ = input["path"].(string)
 		}
-		s.note("arrives", "%s of %s: %s", tool, session.marker, what)
+		s.note("arrives", "%s of %s: %q", tool, session.marker, what)
 		if tool == "edit" {
 			for _, open := range s.open {
 				held, _ := open.instruction.payload["task_id"].(string)
-				if open.session == session && !open.running && !s.cancelled(held) {
-					s.breaks("the edit %s of %s reached the machine while its command %s had reported nothing and was not cancelled", what, session.marker, open.command)
+				if open.thread == call.thread && !open.running && !s.cancelled(held) {
+					s.breaks("the edit %s of %s reached the machine while the command %q of its thread had reported nothing and was not cancelled", what, session.marker, open.command)
 				}
 			}
 		}
@@ -147,15 +219,16 @@ func (s *storm) arrives(instruction toolInstruction) {
 				s.note("machine", "the edit of %s was cancelled before the machine made it; it is left unanswered", session.marker)
 				return
 			}
-			s.machine.edits(instruction)
+			machine.edits(instruction)
 		case "view_image":
 			if s.cancelled(task) {
 				s.note("machine", "the view of %s was cancelled before the machine made it; it is left unanswered", session.marker)
 				return
 			}
-			s.machine.views(instruction, picture(s.t, uint8(len(s.executed))), nil)
+			machine.views(instruction, picture(s.t, uint8(len(s.executed))), nil)
 		default:
-			followed, err := s.machine.machine.PlayAny(enginetest.CaseEnded, enginetest.CaseRanThenEnded, enginetest.CaseRejected, enginetest.CaseCancelled, enginetest.CaseCancelledEarly)
+			followed, err := machine.machine.PlayAny(enginetest.CaseEnded, enginetest.CaseRanThenEnded, enginetest.CaseRejected, enginetest.CaseCancelled,
+				enginetest.CaseCancelledEarly, enginetest.CaseTookInput, enginetest.CaseOutputRead)
 			if err == nil {
 				err = followed.Event(instruction.event)
 			}
@@ -168,6 +241,55 @@ func (s *storm) arrives(instruction toolInstruction) {
 	default:
 		s.breaks("the machine was sent %s, which no call of the storm asks for: %s", instruction.kind, instruction.event.Data)
 	}
+}
+
+func (s *storm) takesInput(session *stormSession, machine *connectedMachine, call *stormCall, input toolInstruction) {
+	s.t.Helper()
+	task, _ := input.payload["task_id"].(string)
+	chars, _ := input.payload["chars"].(string)
+	switch {
+	case call == nil && !s.ended[task]:
+		s.breaks("an input of %s came for a command its machine never had", session.marker)
+		return
+	case call == nil:
+		s.refusesInput(session, machine, input, "the machine has ended")
+		return
+	case !call.running:
+		s.breaks("an input of %s came for the command %q, which had reported nothing", session.marker, call.command)
+		return
+	case s.cancelled(task):
+		s.refusesInput(session, machine, input, "was cancelled")
+		return
+	}
+	if err := call.followed.Event(input.event); err != nil {
+		s.t.Fatal(err)
+	}
+	var took map[string]any
+	if chars != "" {
+		took = map[string]any{"written_bytes": len(chars)}
+	}
+	s.reports(call, "an answered input", controlReply(call.machine.machine.ConnectionID, call.instruction, input,
+		commandState("stdin", "running", task, nil, "took "+strconv.Quote(chars)+"\n", took), nil))
+	s.note("input", "%q to the running command %q of %s", chars, call.command, session.marker)
+	s.finishes(call, 2, "ended "+call.command)
+}
+
+func (s *storm) refusesInput(session *stormSession, machine *connectedMachine, input toolInstruction, why string) {
+	s.t.Helper()
+	task, _ := input.payload["task_id"].(string)
+	more, fault := map[string]any(nil), map[string]any{"code": "result_unavailable", "message": "the task's output is no longer kept"}
+	if chars, _ := input.payload["chars"].(string); chars != "" {
+		more, fault = map[string]any{"written_bytes": 0}, map[string]any{"code": "stdin_closed", "message": "task stdin is closed or not accepting input"}
+	}
+	report := controlReply(machine.machine.ConnectionID, input, input, commandState("stdin", "error", task, nil, "", more), fault)
+	answer, err := machine.machine.CLI.Post(context.Background(), "/v1/client/tool-status", report)
+	if err == nil {
+		_, err = answer.Acknowledgement()
+	}
+	if err != nil {
+		s.t.Fatalf("the machine's answer to an input of %s for a command that %s: %d %s: %v", session.marker, why, answer.Status, answer.Body, err)
+	}
+	s.note("input refused", "an input of %s came for a command that %s; the machine answers %v", session.marker, why, fault["code"])
 }
 
 func (s *storm) cancelled(task string) bool {
@@ -186,32 +308,75 @@ func (s *storm) reports(call *stormCall, what string, report []byte) {
 		_, err = answer.Acknowledgement()
 	}
 	if err != nil {
-		s.t.Fatalf("the machine's report of %s for %s (%s): %d %s: %v", what, call.session.marker, call.command, answer.Status, answer.Body, err)
+		s.t.Fatalf("the machine's report of %s for %s (%q): %d %s: %v", what, call.session.marker, call.command, answer.Status, answer.Body, err)
 	}
 }
 
-func (s *storm) ends(call *stormCall) {
+func (s *storm) ends(call *stormCall, how string) {
 	s.t.Helper()
 	played, err := call.followed.End()
 	if err != nil {
-		s.t.Fatalf("the call %s of %s: %v", call.command, call.session.marker, err)
+		s.t.Fatalf("the call %q of %s: %v", call.command, call.session.marker, err)
 	}
 	s.open = slices.DeleteFunc(s.open, func(open *stormCall) bool { return open == call })
-	s.note("machine", "%s of %s ends as %s", call.command, call.session.marker, played)
+	s.ended[fmt.Sprint(call.instruction.payload["task_id"])] = true
+	s.note("machine", "%q of %s ends as %s%s", call.command, call.session.marker, played, how)
+}
+
+func (s *storm) rollOf(call *stormCall, salt uint64) int {
+	return rand.New(rand.NewPCG(s.seed^salt, uint64(len(call.command))<<32|uint64(call.tries))).IntN(100) //nolint:gosec
+}
+
+func (s *storm) finishes(call *stormCall, seq int, words string) {
+	s.t.Helper()
+	task := call.instruction.payload["task_id"]
+	text, shape, asItsMachineWrites := words+"\n", "plain words", false
+	var driveSync map[string]any
+	switch roll := s.rollOf(call, 0x5eed); {
+	case roll < 40:
+	case roll < 50:
+		text, shape = "", "nothing"
+	case roll < 60:
+		text, shape = "\x1b[1;32m"+words+"\x1b[0m\n", "colours"
+	case roll < 70:
+		text, shape = words+"\r\nand a second line\r\n", "lines that end with a carriage return"
+	case roll < 80:
+		text, shape, asItsMachineWrites = words+" <b>R&D &amp; more</b>\n", "the marks & < >", true
+	case roll < 90:
+		text, shape = strings.Repeat(words+"\n", 1+48<<10/(len(words)+1)), "48 KiB"
+	default:
+		shape, asItsMachineWrites = "changes of a drive under a path with the marks & < >", true
+		driveSync = map[string]any{"committed": 1, "deleted": 0, "not_synced": []any{},
+			"rejected": []any{map[string]any{"path": "/drives/work/R&D/<" + call.session.marker + ">.txt", "change": "write", "reason": "conflict"}}}
+	}
+	ended := commandEnded(task, 0, text, "")
+	if driveSync != nil {
+		ended["drive_sync"] = driveSync
+	}
+	report := call.instruction.report(call.machine.machine.ConnectionID, "terminal", seq, ended)
+	if asItsMachineWrites {
+		report = asItsMachineWritesIt(report)
+	}
+	s.reports(call, "a command that ended", report)
+	s.hits["output of "+shape]++
+	s.ends(call, ", with an output of "+shape)
 }
 
 func (s *storm) works(call *stormCall, finish bool) {
 	s.t.Helper()
 	task, _ := call.instruction.payload["task_id"].(string)
-	connection := s.machine.machine.ConnectionID
+	connection := call.machine.machine.ConnectionID
 	if s.cancelled(task) {
 		var cancel toolInstruction
-		s.c.eventually("the cancel of "+call.command+" reaches the machine", 30*time.Second, func() (bool, string) {
-			s.takesWhatTheMachineWasSent()
+		s.c.eventually(fmt.Sprintf("the cancel of %q reaches the machine", call.command), 30*time.Second, func() (bool, string) {
+			s.takesWhatTheMachinesWereSent()
 			var arrived bool
 			cancel, arrived = s.cancels[task]
 			return arrived, call.session.marker
 		})
+		if s.openOn(task) != call {
+			return
+		}
 		if err := call.followed.Event(cancel.event); err != nil {
 			s.t.Fatal(err)
 		}
@@ -224,67 +389,170 @@ func (s *storm) works(call *stormCall, finish bool) {
 			seq = 2
 		}
 		s.reports(call, "a cancelled command's end", call.instruction.report(connection, "terminal", seq, killed))
-		s.ends(call)
+		s.ends(call, "")
 		return
 	}
 	if call.running {
 		if finish {
-			s.reports(call, "a command that ended", call.instruction.report(connection, "terminal", 2, commandEnded(task, 0, "ended "+call.command+"\n", "")))
-			s.ends(call)
+			s.finishes(call, 2, "ended "+call.command)
 		}
 		return
 	}
 	if strings.HasPrefix(call.command, "serve") {
 		s.reports(call, "a command that keeps running", call.instruction.report(connection, "running", 1, commandState("exec_command", "running", task, nil, "up "+call.command+"\n", nil)))
 		call.running = true
-		s.note("machine", "%s of %s keeps running", call.command, call.session.marker)
+		s.note("machine", "%q of %s keeps running", call.command, call.session.marker)
 		return
 	}
-	roll := rand.New(rand.NewPCG(s.seed, uint64(len(call.command))<<32|uint64(call.tries))).IntN(100) //nolint:gosec
+	roll := s.rollOf(call, 0)
 	call.tries++
 	switch {
 	case finish || roll < 60:
-		s.reports(call, "a command that ended", call.instruction.report(connection, "terminal", 1, commandEnded(task, 0, "did "+call.command+"\n", "")))
-		s.ends(call)
+		s.finishes(call, 1, "did "+call.command)
 	case roll < 75:
 		s.reports(call, "a rejected command", call.instruction.rejection(connection))
-		s.ends(call)
+		s.ends(call, "")
 	default:
-		s.note("machine", "%s of %s is left open", call.command, call.session.marker)
+		s.note("machine", "%q of %s is left open", call.command, call.session.marker)
 	}
 }
 
-func (s *storm) theMachineWorks(finish bool) {
+func (s *storm) theMachinesWork(finish bool) {
 	s.t.Helper()
-	s.takesWhatTheMachineWasSent()
+	s.takesWhatTheMachinesWereSent()
 	for _, call := range slices.Clone(s.open) {
-		if !call.running || finish {
+		if s.openOn(fmt.Sprint(call.instruction.payload["task_id"])) == call && (!call.running || finish) {
 			s.works(call, finish)
 		}
 	}
 }
 
-func (s *storm) waiting(session *stormSession) []string {
+func (s *storm) waiting(session *stormSession) []stormWait {
 	s.t.Helper()
-	events := s.c.sessionEvents(s.v.key, session.id)
-	for i := len(events) - 1; i >= 0; i-- {
-		kind, _ := events[i]["type"].(string)
-		if !strings.HasPrefix(kind, "session.status_") {
+	var asked []stormWait
+	settled := map[string]bool{}
+	for _, event := range s.c.sessionEvents(s.v.key, session.id) {
+		switch event["type"] {
+		case "agent.tool_use":
+			if event["evaluated_permission"] == "ask" {
+				use, _ := event["id"].(string)
+				child, _ := event["session_thread_id"].(string)
+				asked = append(asked, stormWait{use: use, child: child})
+			}
+		case "user.tool_confirmation", "agent.tool_result":
+			use, _ := event["tool_use_id"].(string)
+			settled[use] = true
+		}
+	}
+	ofChildren := map[string]map[string]bool{}
+	var waits []stormWait
+	for _, wait := range asked {
+		if settled[wait.use] {
 			continue
 		}
-		reason, _ := events[i]["stop_reason"].(map[string]any)
-		if kind != "session.status_idle" || reason["type"] != "requires_action" {
-			return nil
+		if wait.child != "" {
+			if ofChildren[wait.child] == nil {
+				ofChildren[wait.child] = map[string]bool{}
+				for _, event := range s.c.threadEvents(s.v.key, session.id, wait.child) {
+					if event["type"] == "agent.tool_result" {
+						ofChildren[wait.child][fmt.Sprint(event["tool_use_id"])] = true
+					}
+				}
+			}
+			if ofChildren[wait.child][wait.use] {
+				continue
+			}
 		}
-		var ids []string
-		listed, _ := reason["event_ids"].([]any)
-		for _, id := range listed {
-			text, _ := id.(string)
-			ids = append(ids, text)
-		}
-		return ids
+		waits = append(waits, wait)
 	}
-	return nil
+	return waits
+}
+
+func (s *storm) answers(session *stormSession, wait stormWait, result string, words *string, times int) {
+	s.t.Helper()
+	statuses := make([]int, times)
+	for at := range statuses {
+		statuses[at] = s.c.answerCall(s.v.key, session.id, wait.use, result, words).status
+		if statuses[at] >= http.StatusInternalServerError {
+			s.breaks("the answer %s to a call of %s was answered %d", result, session.marker, statuses[at])
+		}
+	}
+	whose := "its main thread"
+	if wait.child != "" {
+		whose = "a sub-agent"
+	}
+	if statuses[0] == http.StatusOK {
+		s.reached["answers taken"]++
+		if wait.child != "" {
+			s.reached["answers taken for a call of a sub-agent"]++
+		}
+	} else if session.refused[wait.use] {
+		return
+	} else {
+		session.refused[wait.use] = true
+	}
+	s.note("answer", "%s to a call of %s of %s: %v", result, whose, session.marker, statuses)
+}
+
+func (s *storm) theCloudWorks() int {
+	s.t.Helper()
+	c, key := s.c, s.v.key
+	claimed := make([]string, 0, len(s.claimed))
+	for request := range s.claimed {
+		claimed = append(claimed, request)
+	}
+	slices.Sort(claimed)
+	for _, request := range claimed {
+		claim := s.claimed[request]
+		delete(s.claimed, request)
+		session := claim.session
+		if claim.nth == 1 && rand.New(rand.NewPCG(s.seed, 0xc10d<<8|uint64(session.marker[len(session.marker)-1]))).IntN(100) < 50 { //nolint:gosec
+			ended := c.call(http.MethodPost, "/v1/instance_requests/"+request+"/fail", apiKey(key), nil)
+			if ended.status >= http.StatusInternalServerError {
+				s.breaks("the failure of machine %d asked for %s was answered %d", claim.nth, session.marker, ended.status)
+			}
+			if ended.status == http.StatusOK {
+				s.reached["cloud machines failed"]++
+			}
+			s.note("cloud", "machine %d asked for %s cannot be provided: %d", claim.nth, session.marker, ended.status)
+			continue
+		}
+		session.machine = c.connectMachineAs("cloud of "+session.marker, claim.machine.instance, claim.machine.credential, claim.machine.connectionKey)
+		s.machines = append(s.machines, session.machine)
+		s.reached["cloud machines made ready"]++
+		s.note("cloud", "machine %d asked for %s connects", claim.nth, session.marker)
+	}
+	asked := c.instanceRequests(key)
+	for _, request := range asked {
+		session := s.sessionOf(request.session)
+		if session == nil || !session.cloud {
+			s.breaks("a machine is asked for the Session %s, which has no cloud computer", request.session)
+			continue
+		}
+		answer := c.call(http.MethodPost, "/v1/instance_requests/"+request.id+"/claim", apiKey(key), map[string]any{"worker_id": "storm-worker"})
+		if answer.status != http.StatusOK {
+			if answer.status >= http.StatusInternalServerError {
+				s.breaks("the claim of a machine asked for %s was answered %d", session.marker, answer.status)
+			}
+			s.note("cloud", "a machine asked for %s is claimed: %d", session.marker, answer.status)
+			continue
+		}
+		session.asked++
+		claim := stormClaim{session: session, nth: session.asked}
+		bootstrap, _ := answer.json(s.t)["bootstrap"].(map[string]any)
+		claim.machine.instance, _ = bootstrap["instance_id"].(string)
+		claim.machine.credential, _ = bootstrap["credential_id"].(string)
+		claim.machine.connectionKey, _ = bootstrap["connection_key"].(string)
+		if claim.machine.instance == "" || claim.machine.credential == "" || claim.machine.connectionKey == "" {
+			s.breaks("the claim of machine %d asked for %s gave an instance: %v, a credential: %v, a connection key: %v; want all three",
+				claim.nth, session.marker, claim.machine.instance != "", claim.machine.credential != "", claim.machine.connectionKey != "")
+			continue
+		}
+		s.claimed[request.id] = claim
+		s.reached["cloud machines claimed"]++
+		s.note("cloud", "machine %d asked for %s is claimed", claim.nth, session.marker)
+	}
+	return len(claimed) + len(asked)
 }
 
 func (s *storm) rests() (bool, string) {
@@ -292,9 +560,12 @@ func (s *storm) rests() (bool, string) {
 	if state, err := s.v.provider.state(); err != nil || len(state.Violations) != 0 {
 		s.t.Fatalf("the fake provider recorded %q, %v", state.Violations, err)
 	}
-	s.takesWhatTheMachineWasSent()
+	s.takesWhatTheMachinesWereSent()
 	if len(s.open) != 0 {
-		return false, fmt.Sprintf("%d calls are open on the machine", len(s.open))
+		return false, fmt.Sprintf("%d calls are open on the machines", len(s.open))
+	}
+	if asked := s.c.instanceRequests(s.v.key); len(asked)+len(s.claimed) != 0 {
+		return false, fmt.Sprintf("%d machines are asked for and %d are claimed", len(asked), len(s.claimed))
 	}
 	for _, session := range s.sessions {
 		events := s.c.sessionEvents(s.v.key, session.id)
@@ -305,8 +576,8 @@ func (s *storm) rests() (bool, string) {
 				last = fmt.Sprintf("%s %v", kind, reason["type"])
 			}
 		}
-		if session.sent > 0 && last != "session.status_idle end_turn" {
-			return false, fmt.Sprintf("%s stands at %q", session.marker, last)
+		if session.sent > 0 && last != "session.status_idle end_turn" && (last != "" || !s.everyMessageWasCancelled(session)) {
+			return false, fmt.Sprintf("%s stands at %q: %s", session.marker, last, s.stored(session))
 		}
 		if state := s.c.inputs(session.id); !strings.Contains(state, "owed=0") {
 			return false, fmt.Sprintf("%s: %s", session.marker, state)
@@ -318,25 +589,57 @@ func (s *storm) rests() (bool, string) {
 	return true, ""
 }
 
+func (s *storm) everyMessageWasCancelled(session *stormSession) bool {
+	s.t.Helper()
+	return s.c.count(`SELECT count(*) FROM session_runtime_inbox WHERE session_id = $1 AND input_kind = 'messages' AND status <> 'cancelled'`, session.id) == 0
+}
+
 func (s *storm) leftOf(session *stormSession) string {
 	s.t.Helper()
-	var calls, results, tasks, inputs int
+	var calls, results, tasks, inputs, atWork int
 	if err := s.c.admin.QueryRow(`SELECT
 		(SELECT count(*) FROM session_tool_calls WHERE session_id = $1 AND result_event_id IS NULL),
 		(SELECT count(*) FROM session_runtime_tool_results WHERE session_id = $1 AND execution_state IN ('pending', 'terminal_unconsumed')),
 		(SELECT count(*) FROM session_background_tasks WHERE session_id = $1 AND status = 'running'),
-		(SELECT count(*) FROM session_runtime_inbox WHERE session_id = $1 AND status NOT IN ('committed', 'cancelled'))`, session.id).Scan(&calls, &results, &tasks, &inputs); err != nil {
+		(SELECT count(*) FROM session_runtime_inbox i WHERE i.session_id = $1 AND i.status NOT IN ('committed', 'cancelled') AND NOT EXISTS (
+			SELECT 1 FROM session_threads t WHERE t.session_id = i.session_id AND t.id = i.session_thread_id AND t.status = 'closed_for_runtime')),
+		(SELECT count(*) FROM session_threads WHERE session_id = $1 AND status IN ('running', 'rescheduling'))`, session.id).Scan(&calls, &results, &tasks, &inputs, &atWork); err != nil {
 		s.t.Fatal(err)
 	}
-	if calls+results+tasks+inputs == 0 {
+	if calls+results+tasks+inputs+atWork == 0 {
 		return ""
 	}
-	var open string
-	if err := s.c.admin.QueryRow(`SELECT COALESCE(string_agg(tool_name || ' ' || status || ' ' || COALESCE(decision, 'undecided') || ' ' || tool_use_event_id, '; ' ORDER BY created_at), '')
-		FROM session_tool_calls WHERE session_id = $1 AND result_event_id IS NULL`, session.id).Scan(&open); err != nil {
+	return fmt.Sprintf("%d calls without a result, %d machine results not read, %d commands running, %d inputs not taken, %d threads at work: %s", calls, results, tasks, inputs, atWork, s.stored(session))
+}
+
+func (s *storm) stored(session *stormSession) string {
+	s.t.Helper()
+	var open, unread, untaken, threads string
+	if err := s.c.admin.QueryRow(`SELECT
+		(SELECT COALESCE(string_agg(tool_name || ' ' || status || ' ' || COALESCE(decision, 'undecided') || ' ' || tool_use_event_id, '; ' ORDER BY created_at), '')
+			FROM session_tool_calls WHERE session_id = $1 AND result_event_id IS NULL),
+		(SELECT COALESCE(string_agg(tool_name || ' ' || tool_kind || ' ' || execution_state || ' ' || tool_use_event_id, '; ' ORDER BY created_at), '')
+			FROM session_runtime_tool_results WHERE session_id = $1 AND execution_state IN ('pending', 'terminal_unconsumed')),
+		(SELECT COALESCE(string_agg(input_kind || ' ' || status || ', delivery tried ' || delivery_tries || ' times, refused: ' || delivery_refused::text, '; ' ORDER BY accept_order), '')
+			FROM session_runtime_inbox WHERE session_id = $1 AND status NOT IN ('committed', 'cancelled')),
+		(SELECT COALESCE(string_agg(COALESCE(task_name, 'main') || ' ' || status || ' stopped by ' || COALESCE(stop_reason, 'nothing') || ', in a run: ' || (run_id IS NOT NULL)::text
+			|| ', recovered ' || recovery_tries || ' times, turn error ' || COALESCE(turn_error, 'none'), '; ' ORDER BY created_at), '')
+			FROM session_threads WHERE session_id = $1)`, session.id).Scan(&open, &unread, &untaken, &threads); err != nil {
 		s.t.Fatal(err)
 	}
-	return fmt.Sprintf("%d calls without a result (%s), %d machine results not read, %d commands running, %d inputs not taken; it waits for %v", calls, open, results, tasks, inputs, s.waiting(session))
+	return fmt.Sprintf("the calls without a result [%s], the machine results not read [%s], the inputs not taken [%s], the threads [%s]; it waits for %v", open, unread, untaken, threads, s.waiting(session))
+}
+
+func (s *storm) watchesTheSubAgents() {
+	s.t.Helper()
+	for _, session := range s.sessions {
+		if !session.leads {
+			continue
+		}
+		if open := s.c.count(`SELECT count(*) FROM session_threads WHERE session_id = $1 AND role = 'subagent' AND status NOT IN ('closed_for_runtime', 'terminated', 'failed')`, session.id); open > stormChildren {
+			s.breaks("%s has %d sub-agents open: %s; want at most %d", session.marker, open, s.c.storedChildren(session.id), stormChildren)
+		}
+	}
 }
 
 func (s *storm) pauses() {
@@ -344,7 +647,7 @@ func (s *storm) pauses() {
 	before := len(s.v.provider.arrivals())
 	deadline := time.Now().Add(400 * time.Millisecond)
 	for time.Now().Before(deadline) {
-		s.takesWhatTheMachineWasSent()
+		s.takesWhatTheMachinesWereSent()
 		if len(s.v.provider.arrivals()) != before {
 			return
 		}
@@ -362,7 +665,7 @@ var stormMessages = []func(marker string, n int) string{
 	},
 }
 
-func (s *storm) sends(session *stormSession, shape int) {
+func (s *storm) sends(session *stormSession, shape int) bool {
 	s.t.Helper()
 	answer := s.c.call(http.MethodPost, "/v1/sessions/"+session.id+"/events", apiKey(s.v.key), map[string]any{"events": []any{map[string]any{
 		"type": "user.message", "content": []any{map[string]any{"type": "text", "text": stormMessages[shape](session.marker, session.sent+1)}},
@@ -371,11 +674,13 @@ func (s *storm) sends(session *stormSession, shape int) {
 	case answer.status == http.StatusOK:
 		session.sent++
 		s.note("message", "message %d to %s, shape %d", session.sent, session.marker, shape)
+		return true
 	case answer.status == http.StatusConflict && strings.Contains(string(answer.body), "session has a pending approval"):
 		s.note("message refused", "%s waits for an answer", session.marker)
 	default:
 		s.breaks("a message to %s was answered %d %s", session.marker, answer.status, answer.body)
 	}
+	return false
 }
 
 func (s *storm) acts(action string) {
@@ -388,11 +693,19 @@ func (s *storm) acts(action string) {
 		if roll := s.random.IntN(10); roll >= 8 {
 			shape = roll - 7
 		}
-		s.sends(session, shape)
+		s.sends(s.spoken(), shape)
+	case "message to a lead":
+		var leads []*stormSession
+		for _, session := range s.sessions {
+			if session.leads {
+				leads = append(leads, session)
+			}
+		}
+		s.sends(leads[s.random.IntN(len(leads))], 0)
 	case "machine":
-		s.theMachineWorks(false)
+		s.theMachinesWork(false)
 	case "end":
-		s.takesWhatTheMachineWasSent()
+		s.takesWhatTheMachinesWereSent()
 		var running []*stormCall
 		for _, call := range s.open {
 			if call.running {
@@ -405,7 +718,7 @@ func (s *storm) acts(action string) {
 		}
 		s.works(running[s.random.IntN(len(running))], true)
 	case "answer":
-		var waits []string
+		var waits []stormWait
 		for _, at := range s.random.Perm(len(s.sessions)) {
 			if waits = s.waiting(s.sessions[at]); len(waits) != 0 {
 				session = s.sessions[at]
@@ -413,10 +726,10 @@ func (s *storm) acts(action string) {
 			}
 		}
 		if len(waits) == 0 {
-			s.note(action+" missed", "no Session waits for an answer")
+			s.note(action+" missed", "no call waits for an answer")
 			return
 		}
-		use, result := waits[s.random.IntN(len(waits))], "allow"
+		wait, result := waits[s.random.IntN(len(waits))], "allow"
 		var words *string
 		switch s.random.IntN(4) {
 		case 2:
@@ -426,29 +739,35 @@ func (s *storm) acts(action string) {
 			said := "not this one, " + session.marker
 			words = &said
 		}
-		first := c.answerCall(key, session.id, use, result, words)
-		statuses := []int{first.status}
+		times := 1
 		if s.random.IntN(4) == 0 {
-			statuses = append(statuses, c.answerCall(key, session.id, use, result, words).status)
+			times = 2
 		}
-		for _, status := range statuses {
-			if status >= http.StatusInternalServerError {
-				s.breaks("the answer %s to a call of %s was answered %d", result, session.marker, status)
-			}
-		}
-		if first.status == http.StatusOK {
-			s.answered++
-		}
-		s.note(action, "%s to a call of %s: %v", result, session.marker, statuses)
+		s.answers(session, wait, result, words, times)
 	case "interrupt":
 		c.interrupt(key, session.id)
+		s.reached["interrupts"]++
+		s.note(action, "%s", session.marker)
+	case "interrupt and message":
+		session = s.spoken()
+		c.interrupt(key, session.id)
+		s.reached["interrupts"]++
+		s.note(action, "%s", session.marker)
+		if s.sends(session, 0) {
+			s.reached["messages sent right after an interrupt"]++
+		}
+	case "two interrupts":
+		c.interrupt(key, session.id)
+		c.interrupt(key, session.id)
+		s.reached["interrupts"] += 2
+		s.reached["pairs of interrupts"]++
 		s.note(action, "%s", session.marker)
 	case "kill", "stop":
-		signal := syscall.SIGKILL
+		signal, what := syscall.SIGKILL, "Runtimes killed"
 		if action == "stop" {
-			signal = syscall.SIGTERM
+			signal, what = syscall.SIGTERM, "Runtimes stopped"
 		}
-		s.takesWhatTheMachineWasSent()
+		s.takesWhatTheMachinesWereSent()
 		stand := make([]string, len(s.sessions))
 		for at, each := range s.sessions {
 			if err := c.admin.QueryRow(`SELECT status FROM sessions WHERE id = $1`, each.id).Scan(&stand[at]); err != nil {
@@ -458,11 +777,17 @@ func (s *storm) acts(action string) {
 		s.v.runtime.signal(signal)
 		s.v.runtime.awaitExit(30 * time.Second)
 		s.v.startRuntime()
-		s.note(action, "the Runtime, with the Sessions at %v, %d calls open on the machine and %d requests at the model; another Runtime is started", stand, len(s.open), len(s.v.provider.arrivals()))
+		s.reached[what]++
+		s.note(action, "the Runtime, with the Sessions at %v, %d calls open on the machines and %d requests at the model; another Runtime is started", stand, len(s.open), len(s.v.provider.arrivals()))
 	case "resume":
-		s.takesWhatTheMachineWasSent()
-		s.machine.resumesItsStream()
-		s.note(action, "the machine's stream, with %d calls open on it", len(s.open))
+		s.takesWhatTheMachinesWereSent()
+		machine := s.machines[s.random.IntN(len(s.machines))]
+		machine.resumesItsStream()
+		s.note(action, "the stream of one of %d machines, with %d calls open on them", len(s.machines), len(s.open))
+	case "cloud":
+		if s.theCloudWorks() == 0 {
+			s.note(action+" missed", "no machine is asked for")
+		}
 	case "refused":
 		requests := []struct {
 			what, method, path string
@@ -480,29 +805,71 @@ func (s *storm) acts(action string) {
 		if answer.status < http.StatusBadRequest || answer.status >= http.StatusInternalServerError {
 			s.breaks("%s for %s was answered %d %s; want a refusal of the request", request.what, session.marker, answer.status, answer.body)
 		}
+		s.reached["refused requests"]++
 		s.note(action, "%s for %s: %d", request.what, session.marker, answer.status)
 	}
 }
 
 func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEveryCallWithOneResultAndNothingHeld(t *testing.T) {
-	seed := uint64(stormSeed)
-	if given := os.Getenv(stormSeedSetting); given != "" {
-		parsed, err := strconv.ParseUint(given, 10, 64)
+	seeds := []uint64{stormSeed}
+	for _, given := range strings.FieldsFunc(os.Getenv(stormSeedSetting), func(r rune) bool { return r == ',' || r == ' ' }) {
+		seed, err := strconv.ParseUint(given, 10, 64)
 		if err != nil {
-			t.Fatalf("%s=%q is no seed: %v", stormSeedSetting, given, err)
+			t.Fatalf("%s holds %q, which is no seed: %v", stormSeedSetting, given, err)
 		}
-		seed = parsed
+		if !slices.Contains(seeds, seed) {
+			seeds = append(seeds, seed)
+		}
 	}
-	v := newRelayedConversation(t, "TETRAL_RUNTIME_THREAD_IDLE_MS=600", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=150", "TETRAL_RUNTIME_DRAIN_TIMEOUT_MS=1000")
-	c := v.c
-	s := &storm{t: t, v: v, c: c, seed: seed, random: rand.New(rand.NewPCG(seed, seed)), machine: c.connectMachine(v.key, "laptop"), //nolint:gosec
-		cancels: map[string]toolInstruction{}, executed: map[string]string{}, hits: map[string]int{}}
-	t.Cleanup(func() {
-		t.Logf("the storm of seed %d, %d steps:\n%s", seed, len(s.lines), strings.Join(s.lines, "\n"))
-	})
+	reached := map[string]int{}
+	for _, seed := range seeds {
+		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
+			for what, count := range aStormOf(t, seed) {
+				reached[what] += count
+			}
+		})
+	}
+	if t.Failed() {
+		return
+	}
+	summary := make([]string, 0, len(reached))
+	for _, what := range stormMustReach() {
+		summary = append(summary, fmt.Sprintf("%s=%d", what, reached[what]))
+		if reached[what] == 0 {
+			t.Errorf("the storms of the seeds %v had no %s; want each at least once", seeds, what)
+		}
+	}
+	t.Logf("the storms of the seeds %v reached: %s", seeds, strings.Join(summary, ", "))
+}
+
+func aStormOf(t *testing.T, seed uint64) map[string]int {
+	t.Helper()
 	every := []string{"edit", "exec_command", "view_image", "write_stdin"}
 	asksBeforeAnEdit := map[string]map[string]any{"edit": {"permission_policy": map[string]any{"type": "always_ask"}}}
 	withoutImages := map[string]map[string]any{"view_image": {"enabled": false}}
+	shapes := []struct {
+		toolset              map[string]any
+		tools                []string
+		leads, cloud, silent bool
+	}{
+		{toolset: toolset("always_allow", nil), tools: every},
+		{toolset: toolset("always_ask", nil), tools: every},
+		{toolset: toolset("always_allow", asksBeforeAnEdit), tools: every},
+		{toolset: toolset("always_allow", withoutImages), tools: []string{"edit", "exec_command", "write_stdin"}},
+		{toolset: toolset("always_allow", nil), tools: every, leads: true},
+		{toolset: toolset("always_ask", nil), tools: every, leads: true},
+		{toolset: toolset("always_allow", nil), tools: every, cloud: true},
+		{toolset: toolset("always_allow", nil), tools: every, cloud: true},
+		{toolset: toolset("always_allow", nil), tools: every, silent: true},
+	}
+	v := newRelayedConversationWithPlacesFor(t, len(shapes), "TETRAL_RUNTIME_THREAD_IDLE_MS=600", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=150", "TETRAL_RUNTIME_DRAIN_TIMEOUT_MS=1000")
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	s := &storm{t: t, v: v, c: c, seed: seed, random: rand.New(rand.NewPCG(seed, seed)), machines: []*connectedMachine{laptop}, //nolint:gosec
+		cancels: map[string]toolInstruction{}, executed: map[string]string{}, inputs: map[string]bool{}, ended: map[string]bool{}, claimed: map[string]stormClaim{}, hits: map[string]int{}, reached: map[string]int{}}
+	t.Cleanup(func() {
+		t.Logf("the storm of seed %d, %d steps:\n%s", seed, len(s.lines), strings.Join(s.lines, "\n"))
+	})
 	made := func(what string, answer publicAnswer) map[string]any {
 		t.Helper()
 		if answer.status != http.StatusOK && answer.status != http.StatusCreated {
@@ -514,20 +881,20 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 	credential, _ := made("store the developer's own key", c.call(http.MethodPost, "/v1/vaults/"+vault+"/credentials", apiKey(v.key), map[string]any{
 		"auth": map[string]any{"type": "provider_api_key", "provider_id": "anthropic", "access_mode": "user_api_key", "token": stormKey},
 	}))["id"].(string)
-	for index, shape := range []struct {
-		toolset map[string]any
-		tools   []string
-	}{
-		{toolset("always_allow", nil), every},
-		{toolset("always_ask", nil), every},
-		{toolset("always_allow", asksBeforeAnEdit), every},
-		{toolset("always_allow", withoutImages), []string{"edit", "exec_command", "write_stdin"}},
-	} {
-		session := &stormSession{marker: fmt.Sprintf("storm-session-%d", index+1), tools: shape.tools}
-		agent := c.createAgentWithToolset(v.key, session.marker, shape.toolset)
+	for index, shape := range shapes {
+		session := &stormSession{marker: fmt.Sprintf("storm-session-%d", index+1), tools: shape.tools, leads: shape.leads, cloud: shape.cloud, silent: shape.silent, refused: map[string]bool{}}
+		agent := map[string]any{"name": session.marker, "model": anthropicModel, "tools": []any{shape.toolset}}
+		if session.leads {
+			agent["multiagent"] = subAgents("enabled")
+		}
+		computer := map[string]any{"type": "cloud"}
+		if !session.cloud {
+			session.machine = laptop
+			computer = map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/" + session.marker}
+		}
 		created := made("create the Session of "+session.marker, c.call(http.MethodPost, "/v1/sessions", apiKey(v.key), map[string]any{
-			"agent": agent, "vault_ids": []any{vault}, "providers": map[string]any{"anthropic": map[string]any{"credential_id": credential}},
-			"computers": []any{map[string]any{"type": "user", "instance_id": s.machine.instance, "working_directory": "/home/dev/" + session.marker}},
+			"agent": c.createAgentAs(v.key, agent), "vault_ids": []any{vault}, "providers": map[string]any{"anthropic": map[string]any{"credential_id": credential}},
+			"computers": []any{computer},
 		}))
 		session.id, _ = created["id"].(string)
 		held, _ := created["computers"].([]any)
@@ -540,7 +907,7 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 	told := map[string]any{"seed": seed, "max_tool_rounds": stormRounds, "rate_limit_percent": 6, "cut_percent": 6, "usage": map[string]any{"input_tokens": 1200, "output_tokens": 34}}
 	var sessions []any
 	for _, session := range s.sessions {
-		sessions = append(sessions, map[string]any{"marker": session.marker, "tools": session.tools, "credential": stormKey})
+		sessions = append(sessions, map[string]any{"marker": session.marker, "tools": session.tools, "credential": stormKey, "sub_agents": session.leads})
 	}
 	told["sessions"] = sessions
 	if status, body := v.provider.control(http.MethodPost, "/model", told, nil); status != http.StatusOK {
@@ -548,7 +915,8 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 	}
 
 	plan := []string{}
-	for action, count := range map[string]int{"message": 22, "machine": 30, "end": 8, "answer": 16, "interrupt": 5, "kill": 2, "stop": 1, "resume": 2, "refused": 5} {
+	for action, count := range map[string]int{"message": 30, "message to a lead": 14, "machine": 40, "end": 10, "answer": 26, "interrupt": 8, "interrupt and message": 5, "two interrupts": 4,
+		"kill": 2, "stop": 1, "resume": 2, "refused": 5, "cloud": 12} {
 		for range count {
 			plan = append(plan, action)
 		}
@@ -556,28 +924,56 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 	slices.Sort(plan)
 	s.random.Shuffle(len(plan), func(i, j int) { plan[i], plan[j] = plan[j], plan[i] })
 	for _, session := range s.sessions {
-		s.sends(session, 0)
+		if !session.silent {
+			s.sends(session, 0)
+		}
 	}
 	for _, action := range plan {
 		s.acts(action)
+		s.watchesTheSubAgents()
 		s.pauses()
 	}
 
-	s.note("quiet", "the storm ends; what waits is answered and what runs is ended")
-	c.eventually("every Session of the storm rests with nothing left", 2*time.Minute, func() (bool, string) {
+	s.note("quiet", "the storm ends; what waits is answered, the machines asked for connect and what runs is ended")
+	c.eventually("every Session of the storm rests with nothing left", 3*time.Minute, func() (bool, string) {
 		for _, session := range s.sessions {
-			for _, use := range s.waiting(session) {
-				status := c.answerCall(v.key, session.id, use, "allow", nil).status
-				if status == http.StatusOK {
-					s.answered++
-				}
-				s.note("quiet", "allow to a call of %s: %d", session.marker, status)
+			for _, wait := range s.waiting(session) {
+				s.answers(session, wait, "allow", nil, 1)
 			}
 		}
-		s.theMachineWorks(true)
+		s.theCloudWorks()
+		s.theMachinesWork(true)
+		s.watchesTheSubAgents()
 		return s.rests()
 	})
 	s.verifies()
+	return s.reached
+}
+
+func (s *storm) pairsEveryCallWithOneResult(whose string, events []map[string]any) {
+	s.t.Helper()
+	uses, results := map[string]int{}, map[string]int{}
+	for _, event := range events {
+		switch event["type"] {
+		case "agent.tool_use":
+			if _, ofAChild := event["session_thread_id"].(string); ofAChild && !strings.Contains(whose, "sub-agent") {
+				continue
+			}
+			id, _ := event["id"].(string)
+			uses[id]++
+		case "agent.tool_result":
+			id, _ := event["tool_use_id"].(string)
+			results[id]++
+			if uses[id] != 1 {
+				s.t.Errorf("%s shows a result of the call %s, which it showed %d times before it", whose, id, uses[id])
+			}
+		}
+	}
+	for id := range uses {
+		if results[id] != 1 {
+			s.t.Errorf("%s shows %d results of its call %s; want one", whose, results[id], id)
+		}
+	}
 }
 
 func (s *storm) verifies() {
@@ -594,26 +990,29 @@ func (s *storm) verifies() {
 	for _, arrival := range state.Arrivals {
 		kind := "calls"
 		switch {
-		case strings.HasPrefix(arrival.Decision, "finish"), arrival.Decision == "rate limit":
+		case arrival.Decision == "finish object" || arrival.Decision == "rate limit":
 			kind = arrival.Decision
+		case strings.HasPrefix(arrival.Decision, "finish"):
+			kind = "finish"
 		case strings.HasPrefix(arrival.Decision, "cut"):
 			kind = "cut"
 		}
 		decisions[kind]++
 	}
+	s.reached["requests the model answered with calls"] = decisions["calls"]
+	s.reached["turns the model finished"] = decisions["finish"]
+	children := 0
 	for _, session := range s.sessions {
-		uses, results, errors := map[string]int{}, map[string]int{}, []string{}
+		events := c.sessionEvents(v.key, session.id)
+		s.pairsEveryCallWithOneResult(session.marker, events)
+		errors := []string{}
 		messages := 0
-		for _, event := range c.sessionEvents(v.key, session.id) {
+		for _, event := range events {
 			switch event["type"] {
 			case "agent.tool_use":
-				id, _ := event["id"].(string)
-				uses[id]++
-			case "agent.tool_result":
-				id, _ := event["tool_use_id"].(string)
-				results[id]++
-				if uses[id] != 1 {
-					t.Errorf("%s shows a result of the call %s, which it showed %d times before it", session.marker, id, uses[id])
+				name, _ := event["name"].(string)
+				if _, ofAChild := event["session_thread_id"].(string); !ofAChild && slices.Contains(stormSubAgentTools, name) {
+					s.reached["calls of "+name]++
 				}
 			case "session.error":
 				failure, _ := event["error"].(map[string]any)
@@ -622,9 +1021,16 @@ func (s *storm) verifies() {
 				messages++
 			}
 		}
-		for id := range uses {
-			if results[id] != 1 {
-				t.Errorf("%s shows %d results of its call %s; want one", session.marker, results[id], id)
+		if session.sent > 0 && s.everyMessageWasCancelled(session) {
+			s.hits["Sessions whose every message an interrupt cancelled"]++
+		}
+		if session.leads {
+			main := c.mainThread(session.id)
+			for _, thread := range c.threads(v.key, session.id) {
+				if id, _ := thread["id"].(string); id != main {
+					children++
+					s.pairsEveryCallWithOneResult(fmt.Sprintf("the sub-agent %v of %s", thread["task_name"], session.marker), c.threadEvents(v.key, session.id, id))
+				}
 			}
 		}
 		if messages != session.sent {
@@ -636,6 +1042,7 @@ func (s *storm) verifies() {
 		if shown, _ := c.sessionShows(v.key, session.id); shown != "idle" {
 			t.Errorf("%s shows status %q; want idle", session.marker, shown)
 		}
+		s.reached["reads of a Session from what is stored"] += len(v.loadsOf(session.id))
 	}
 	c.awaitNoThreadInMemory()
 	var internal int
@@ -650,33 +1057,23 @@ func (s *storm) verifies() {
 	for _, problem := range s.broken {
 		t.Errorf("the storm broke a rule: %s", problem)
 	}
-	kinds := make([]string, 0, len(s.hits))
-	for kind, count := range s.hits {
-		kinds = append(kinds, fmt.Sprintf("%s=%d", kind, count))
+	count := func(of map[string]int) []string {
+		kinds := make([]string, 0, len(of))
+		for kind, count := range of {
+			kinds = append(kinds, fmt.Sprintf("%s=%d", kind, count))
+		}
+		slices.Sort(kinds)
+		return kinds
 	}
-	slices.Sort(kinds)
-	loads := 0
-	for _, session := range s.sessions {
-		loads += len(v.loadsOf(session.id))
-	}
-	t.Logf("seed %d: %d requests to the model %v; %d calls sent to the machine; %d answers taken; %d reads of a Session from what is stored; steps %v",
-		s.seed, len(state.Arrivals), decisions, len(s.executed), s.answered, loads, kinds)
+	t.Logf("seed %d: %d requests to the model %v; %d sub-agents; %d machines; steps %v; reached %v",
+		s.seed, len(state.Arrivals), decisions, children, len(s.machines), count(s.hits), count(s.reached))
 	for _, session := range s.sessions {
 		var decided []string
 		for _, arrival := range state.Arrivals {
 			if arrival.Session == session.marker {
-				decided = append(decided, fmt.Sprintf("%d %s", arrival.Sequence, arrival.Decision))
+				decided = append(decided, fmt.Sprintf("%d %s: %s", arrival.Sequence, arrival.Thread, arrival.Decision))
 			}
 		}
 		t.Logf("what the model decided for %s, by the order in which its requests arrived:\n\t%s", session.marker, strings.Join(decided, "\n\t"))
-	}
-	for what, count := range map[string]int{
-		"calls sent to the machine": len(s.executed), "requests the model answered with calls": decisions["calls"], "turns the model finished": decisions["finish"],
-		"answers taken": s.answered, "interrupts": s.hits["interrupt"], "Runtimes killed": s.hits["kill"], "Runtimes stopped": s.hits["stop"],
-		"refused requests": s.hits["refused"], "reads of a Session from what is stored": loads,
-	} {
-		if count == 0 {
-			t.Errorf("the storm had no %s; want each at least once", what)
-		}
 	}
 }
