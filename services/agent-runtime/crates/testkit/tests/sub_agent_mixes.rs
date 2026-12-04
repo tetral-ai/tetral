@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use runtime_commands::{
     BINDING_GENERATION, Call, Harness, MODEL, PROCESS, RUNTIME_ID, WORKSPACE, binding,
-    input_request, messages_command, start_with_every_call,
+    input_request, messages_command, non_starting_request, start_with_every_call,
 };
 use serde_json::{Value, json};
 use tetral_runtime_core::grpc_code::GrpcCode;
@@ -44,7 +44,7 @@ const ABOUT_CHILDREN: [&str; 8] = [
     "MarkChildThreadActive",
     "SettleSubAgentCall",
 ];
-const STEPS: u32 = 26;
+const STEPS: u32 = 34;
 const CLOSED: &str = "closed_for_runtime";
 const EXCLUSIVE: [&str; 6] = [
     "spawn_agent",
@@ -85,6 +85,18 @@ const MAIL_THEN_WAIT: &str = "a mail and then a wait with a time limit";
 const SAME_REPLY: &str = "a command, a spawn and a list in one reply";
 const DEPTH: &str = "a child's own call about a sub-agent is refused";
 const QUIET_END: &str = "a group ends with no call in flight and none queued";
+const TWO_INTERRUPTS: &str = "two interrupts of the parent, one behind the other, are both settled and leave a child at work as it is";
+const ENDED_AFTER_ITS_CLOSE: &str = "the end of a command that comes after the close of its child is parked, and after the reopening is stored once, by that child alone, for the call that started the command";
+const REPORT_OF_THE_PARENT: &str =
+    "a drive report sent to the parent while it has children is told once, by the parent alone";
+const REPORT_OF_A_CHILD: &str = "a drive report sent to a child is told once, by that child alone";
+const REPORT_MOVED: &str =
+    "a drive report its child had not told at its close is told once, by the parent alone";
+const APPROVALS_ON_TWO_THREADS: &str =
+    "approvals wait on two threads at once, and a call runs by the approval of its own thread";
+const APPROVED_IN_MEMORY: &str = "two approvals given to a thread in memory, whose calls wait together behind a third, start their calls in the order of the approvals, against the order of the calls";
+const APPROVED_AND_READ: &str = "two approvals read with their thread start their calls in the order of the calls, against the order of the approvals";
+const STEERED: &str = "a message that reaches the parent while its turn is at work is stored once, in the parent's history alone";
 const EARLIER_LIFE: &str =
     "the end of an earlier life of a thread reaches the Session after a later life was read";
 
@@ -122,6 +134,14 @@ enum Plan {
     StaysAtWork,
     LeavesACommandRunning,
     CallsAboutASubAgent,
+    AsksForThree,
+}
+
+#[derive(Default)]
+struct Life {
+    given: Vec<String>,
+    waited_together: BTreeSet<(String, String)>,
+    read: Vec<String>,
 }
 
 struct Child {
@@ -141,9 +161,21 @@ struct Child {
     mail_before_its_interrupt: BTreeSet<String>,
     command_left_running: bool,
     closing_in_a_reply: bool,
+    ended_while_closed: BTreeSet<String>,
+}
+
+struct Report {
+    input: String,
+    payload: String,
+    text: String,
+    owner: usize,
+    moved: bool,
+    sent_beside_a_child: bool,
 }
 
 enum Delivery {
+    Answer(agent_runtime::ResolveToolConfirmationRequest),
+    Notice(agent_runtime::AcceptNonStartingInputRequest),
     Input(agent_runtime::AcceptInputRequest),
     Mail(agent_runtime::AcceptAgentMailRequest),
     Interrupt(agent_runtime::InterruptRequest),
@@ -156,6 +188,11 @@ enum Step {
     EndChild(usize),
     FailChild(usize),
     InterruptParent,
+    InterruptParentTwice,
+    Steer,
+    DriveReport(usize),
+    Approve(usize, String),
+    ApproveBeforeTheRead(usize),
     CommandEnds(usize),
     AnswerTheClose(usize),
     ReleaseTheLists,
@@ -188,11 +225,25 @@ struct Family<'r, 'c> {
     parent_interrupted: bool,
     closed_at_the_limit: bool,
     waits_after_mail: BTreeSet<String>,
+    steered: Vec<String>,
+    reports: Vec<Report>,
+    lives: BTreeMap<String, Life>,
+    answer_orders: BTreeMap<(String, String), i64>,
+    answers_sent: Vec<agent_runtime::ResolveToolConfirmationRequest>,
+    commits_that_fail: BTreeMap<String, String>,
+    answered_beside_another_thread: BTreeSet<(usize, String)>,
+    interrupts_of_the_parent: Vec<agent_runtime::InterruptRequest>,
 }
 
 fn with_sub_agents() -> Value {
+    let tools = [
+        ("exec_command", true, "always_allow"),
+        ("write_stdin", true, "always_allow"),
+        ("edit", true, "always_ask"),
+        ("view_image", true, "always_allow"),
+    ];
     offering_sub_agents(
-        tool_config(1, MODEL, &every_tool("always_allow")),
+        tool_config(1, MODEL, &tools),
         json!([{"name": "Lead", "self": true, "description": "Leads."}]),
         true,
     )
@@ -200,6 +251,14 @@ fn with_sub_agents() -> Value {
 
 fn open(status: &str) -> bool {
     matches!(status, "running" | "rescheduling" | "idle")
+}
+
+fn unanswered(store: &StoredThread) -> Vec<&StoredCall> {
+    store
+        .calls()
+        .iter()
+        .filter(|call| call.permission == "ask" && call.decision.is_none() && call.result.is_none())
+        .collect()
 }
 
 fn runs(call: &StoredCall) -> bool {
@@ -246,6 +305,14 @@ impl<'r, 'c> Family<'r, 'c> {
             parent_interrupted: false,
             closed_at_the_limit: false,
             waits_after_mail: BTreeSet::new(),
+            steered: Vec::new(),
+            reports: Vec::new(),
+            lives: BTreeMap::new(),
+            answer_orders: BTreeMap::new(),
+            answers_sent: Vec::new(),
+            commits_that_fail: BTreeMap::new(),
+            answered_beside_another_thread: BTreeSet::new(),
+            interrupts_of_the_parent: Vec::new(),
         }
     }
 
@@ -330,9 +397,160 @@ impl<'r, 'c> Family<'r, 'c> {
         );
     }
 
+    fn store_of(&self, of: usize) -> (&StoredThread, &str) {
+        match of.checked_sub(1) {
+            None => (&self.parent, THREAD),
+            Some(child) => (&self.children[child].store, &self.children[child].thread),
+        }
+    }
+
+    fn stores(&self) -> usize {
+        self.children.len() + 1
+    }
+
+    fn thread_is_read(&mut self, thread: &str) {
+        let of = self.child_at(thread).map_or(0, |child| child + 1);
+        let (store, _) = self.store_of(of);
+        let read: Vec<String> = store
+            .calls()
+            .iter()
+            .filter(|call| {
+                call.permission == "ask"
+                    && call.decision.as_deref() == Some("allow")
+                    && call.machine.is_none()
+                    && call.result.is_none()
+            })
+            .map(|call| call.event.clone())
+            .collect();
+        let owed: Vec<agent_runtime::ResolveToolConfirmationRequest> = self
+            .answers_sent
+            .iter()
+            .filter(|sent| {
+                sent.session_thread_id == thread && !store.has_settled(&sent.runtime_input_id)
+            })
+            .cloned()
+            .collect();
+        self.outbox.extend(owed.into_iter().map(Delivery::Answer));
+        self.commits_that_fail.retain(|_, of| of != thread);
+        self.lives.insert(
+            thread.to_owned(),
+            Life {
+                given: Vec::new(),
+                waited_together: BTreeSet::new(),
+                read,
+            },
+        );
+    }
+
+    fn an_asked_call_starts(&mut self, thread: &str, event: &str) {
+        let of = self.child_at(thread).map_or(0, |child| child + 1);
+        let (store, _) = self.store_of(of);
+        let Some(call) = store.calls().iter().find(|call| call.event == event) else {
+            return;
+        };
+        if call.permission != "ask" {
+            return;
+        }
+        assert_eq!(
+            call.decision.as_deref(),
+            Some("allow"),
+            "{} of {thread} is sent to its computer and the approval its own thread holds for it is not an allowance",
+            call.call
+        );
+        let place_of = |event: &str| store.calls().iter().position(|call| call.event == event);
+        let waits = |event: &String| {
+            store
+                .calls()
+                .iter()
+                .any(|call| call.event == *event && call.machine.is_none() && call.result.is_none())
+        };
+        let answered_at = |event: &str| {
+            self.answer_orders
+                .get(&(thread.to_owned(), event.to_owned()))
+                .copied()
+        };
+        let Some(life) = self.lives.get(thread) else {
+            return;
+        };
+        if let Some(place) = life.read.iter().position(|read| read == event) {
+            let before: Vec<&String> = life.read[..place]
+                .iter()
+                .filter(|read| waits(read))
+                .collect();
+            assert!(
+                before.is_empty(),
+                "{} of {thread} starts while {before:?}, declared before it and approved when the thread was read, wait",
+                call.call
+            );
+            if life.read[..place]
+                .iter()
+                .any(|read| answered_at(read) > answered_at(event))
+            {
+                self.cells.hit(APPROVED_AND_READ);
+            }
+        } else if let Some(place) = life.given.iter().position(|given| given == event) {
+            let before: Vec<&String> = life.given[..place]
+                .iter()
+                .filter(|given| waits(given))
+                .collect();
+            assert!(
+                before.is_empty(),
+                "{} of {thread} starts while {before:?}, approved before it in memory, wait",
+                call.call
+            );
+            if life.given[..place].iter().any(|given| {
+                place_of(given) > place_of(event)
+                    && life
+                        .waited_together
+                        .contains(&(given.clone(), event.to_owned()))
+            }) {
+                self.cells.hit(APPROVED_IN_MEMORY);
+            }
+        }
+    }
+
     fn takes(&mut self, held: HeldCall) {
         let thread = thread_of(&held);
         let method = held.method;
+        match method {
+            "LoadContext" => self.thread_is_read(&thread),
+            "AdmitToolCall" => {
+                let event = held
+                    .request::<agent_controller::AdmitToolCallRequest>()
+                    .tool_use_event_id;
+                self.an_asked_call_starts(&thread, &event);
+            }
+            "AppendRuntimeNotification" => {
+                let key = held
+                    .request::<agent_controller::AppendRuntimeNotificationRequest>()
+                    .notice_key;
+                let teller = self.child_at(&thread).map_or(0, |child| child + 1);
+                let report = self
+                    .reports
+                    .iter()
+                    .find(|report| key.strip_prefix("input:") == Some(report.input.as_str()));
+                if let Some(report) = report {
+                    assert_eq!(
+                        teller, report.owner,
+                        "{}, the drive report of thread {} of the family, is told by {thread}",
+                        report.input, report.owner
+                    );
+                }
+            }
+            "CommitInputs" => {
+                let input = held
+                    .request::<agent_controller::CommitInputsRequest>()
+                    .runtime_input_id;
+                if self.commits_that_fail.contains_key(&input) {
+                    self.note(format!(
+                        "- {thread} CommitInputs of {input} is refused as unavailable"
+                    ));
+                    let _ = held.fail(GrpcCode::Unavailable);
+                    return;
+                }
+            }
+            _ => {}
+        }
         match self.child_at(&thread) {
             Some(at) => self.takes_of_a_child(at, held),
             None => self.takes_of_the_parent(held),
@@ -619,6 +837,7 @@ impl<'r, 'c> Family<'r, 'c> {
                 0..40 => Plan::StaysAtWork,
                 40..60 => Plan::LeavesACommandRunning,
                 60..70 => Plan::CallsAboutASubAgent,
+                70..82 => Plan::AsksForThree,
                 _ => Plan::AnswersAtOnce,
             };
             let mut request = input_request(
@@ -646,6 +865,7 @@ impl<'r, 'c> Family<'r, 'c> {
                 mail_before_its_interrupt: BTreeSet::new(),
                 command_left_running: false,
                 closing_in_a_reply: false,
+                ended_while_closed: BTreeSet::new(),
             });
         }
         for asked in mailed {
@@ -826,11 +1046,47 @@ impl<'r, 'c> Family<'r, 'c> {
                 stream.send(tool_use(&call, "list_agents", &json!({})));
                 stream.send(finished());
             }
+            Plan::AsksForThree => {
+                for path in ["/workspace/a", "/workspace/b", "/workspace/c"] {
+                    let call = self.name("asks");
+                    stream.send(tool_use(&call, "edit", &edit(CLOUD, path)));
+                }
+                stream.send(finished());
+            }
         }
     }
 
     async fn delivers(&mut self, delivery: Delivery) {
         match delivery {
+            Delivery::Answer(request) => {
+                self.note(format!(
+                    "deliver {} to {}",
+                    request.runtime_input_id, request.session_thread_id
+                ));
+                let call = {
+                    use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
+                    self.harness
+                        .served(request, |commands, request| async move {
+                            commands.resolve_tool_confirmation(request).await
+                        })
+                };
+                let _ = self.answered(call).await;
+            }
+            Delivery::Notice(request) => {
+                let thread = request.session_thread_id.clone();
+                let input = request.runtime_input_id.clone();
+                self.note(format!("deliver {input} to {thread}"));
+                let call = self.harness.accept_non_starting(request);
+                let answer = self.answered(call).await;
+                use agent_runtime::accept_non_starting_input_response::Outcome;
+                assert!(
+                    matches!(
+                        answer.as_ref().map(|answer| &answer.outcome),
+                        Ok(Some(Outcome::Accepted(_) | Outcome::Duplicate(_)))
+                    ),
+                    "the drive report {input} for {thread} is answered {answer:?}"
+                );
+            }
             Delivery::Input(request) => {
                 self.note(format!(
                     "deliver {} to {}",
@@ -921,7 +1177,26 @@ impl<'r, 'c> Family<'r, 'c> {
         }
     }
 
+    fn owes_an_interrupt(&self) -> bool {
+        let of_the_parent = self
+            .interrupts_of_the_parent
+            .iter()
+            .any(|sent| !self.parent.has_settled(&sent.runtime_input_id));
+        let of_a_child = self.children.iter().any(|child| {
+            child
+                .interrupts_sent
+                .iter()
+                .any(|sent| !child.store.has_settled(&sent.runtime_input_id))
+        });
+        of_the_parent || of_a_child
+    }
+
     fn delivers_again_the_interrupts_that_are_owed(&mut self) {
+        for sent in &self.interrupts_of_the_parent {
+            if !self.parent.has_settled(&sent.runtime_input_id) {
+                self.outbox.push_back(Delivery::Interrupt(sent.clone()));
+            }
+        }
         for child in &self.children {
             if child.answer_of_its_close.is_some() {
                 continue;
@@ -934,7 +1209,45 @@ impl<'r, 'c> Family<'r, 'c> {
         }
     }
 
+    fn moves_the_reports_of_closed_children(&mut self) {
+        for at in 0..self.reports.len() {
+            let report = &self.reports[at];
+            let Some(child) = report.owner.checked_sub(1) else {
+                continue;
+            };
+            let child = &mut self.children[child];
+            if child.store.status().0 != CLOSED || !child.store.withdraw_drive_report(&report.input)
+            {
+                continue;
+            }
+            let thread = child.thread.clone();
+            self.order += 1;
+            let report = &mut self.reports[at];
+            report.owner = 0;
+            report.moved = true;
+            self.parent.place_drive_report(
+                &report.input,
+                self.order,
+                &report.payload,
+                &report.text,
+            );
+            self.parent.deliver(&report.input);
+            let mut request = non_starting_request(
+                SESSION,
+                THREAD,
+                &report.input,
+                "drive_sync",
+                &report.payload,
+            );
+            request.input_order = self.order;
+            self.outbox.push_back(Delivery::Notice(request));
+            let moved = format!("  {} moves from {thread} to the parent", report.input);
+            self.note(moved);
+        }
+    }
+
     async fn rest(&mut self) {
+        self.moves_the_reports_of_closed_children();
         if self.dice.chance(25) {
             self.delivers_again_the_interrupts_that_are_owed();
         }
@@ -1008,6 +1321,49 @@ impl<'r, 'c> Family<'r, 'c> {
         self.script.is_some()
             || self.parent.status().0 != "idle"
             || !self.parent.unsettled_inputs().is_empty()
+            || !unanswered(&self.parent).is_empty()
+    }
+
+    fn answers(&mut self, of: usize, call: &str, decision: &'static str) {
+        let (store, thread) = self.store_of(of);
+        let thread = thread.to_owned();
+        let Some(event) = unanswered(store)
+            .into_iter()
+            .find(|waiting| waiting.call == call)
+            .map(|waiting| waiting.event.clone())
+        else {
+            return;
+        };
+        let input = self.name("rin_answer");
+        let order = self.next_order();
+        let store = match of.checked_sub(1) {
+            None => &mut self.parent,
+            Some(child) => &mut self.children[child].store,
+        };
+        store.place_answer(&input, order, &event, decision, None);
+        store.deliver(&input);
+        self.answer_orders
+            .insert((thread.clone(), event.clone()), order);
+        let request = agent_runtime::ResolveToolConfirmationRequest {
+            workspace_id: WORKSPACE.to_owned(),
+            session_id: SESSION.to_owned(),
+            session_thread_id: thread,
+            binding_id: binding(SESSION),
+            binding_generation: BINDING_GENERATION,
+            target_runtime_id: RUNTIME_ID.to_owned(),
+            runtime_input_id: input,
+            tool_use_event_id: event,
+            decision: match decision {
+                "allow" => agent_runtime::ToolConfirmationDecision::Allow,
+                _ => agent_runtime::ToolConfirmationDecision::Deny,
+            }
+            .into(),
+            deny_message: None,
+            runtime_process_id: PROCESS.to_owned(),
+            input_order: order,
+        };
+        self.answers_sent.push(request.clone());
+        self.outbox.push_back(Delivery::Answer(request));
     }
 
     fn a_reply(&mut self) -> Vec<(String, &'static str, Value)> {
@@ -1035,6 +1391,43 @@ impl<'r, 'c> Family<'r, 'c> {
             .collect();
         let named = |task: &str| json!({"task_name": task});
         let mut calls: Vec<(String, &'static str, Value)> = Vec::new();
+        let with_a_parked_end: Vec<String> = self
+            .children
+            .iter()
+            .filter(|child| {
+                child.store.status().0 == CLOSED && !child.store.parked_inputs().is_empty()
+            })
+            .map(|child| child.task.clone())
+            .collect();
+        let with_a_command: Vec<String> = self
+            .children
+            .iter()
+            .filter(|child| {
+                open(child.store.status().0)
+                    && child.store.commands().iter().any(|command| !command.ended)
+            })
+            .map(|child| child.task.clone())
+            .collect();
+        if !with_a_parked_end.is_empty() && self.dice.chance(60) {
+            let at = self.dice.below(with_a_parked_end.len() as u64) as usize;
+            calls.push((
+                self.name("c"),
+                "resume_agent",
+                named(&with_a_parked_end[at]),
+            ));
+            return calls;
+        }
+        if !with_a_command.is_empty() && self.dice.chance(40) {
+            let at = self.dice.below(with_a_command.len() as u64) as usize;
+            calls.push((self.name("c"), "close_agent", named(&with_a_command[at])));
+            return calls;
+        }
+        if self.dice.chance(8) {
+            for path in ["/workspace/a", "/workspace/b", "/workspace/c"] {
+                calls.push((self.name("c"), "edit", edit(CLOUD, path)));
+            }
+            return calls;
+        }
         let theme = self.dice.below(100);
         if theme < 14 {
             for _ in 0..4 + self.dice.below(3) {
@@ -1157,12 +1550,19 @@ impl<'r, 'c> Family<'r, 'c> {
         let mut choices = Vec::new();
         if !self.parent_is_busy() {
             choices.push((30, Step::ParentTurn));
-        } else if !self.parent_interrupted && self.parent.status().0 == "running" {
+        } else if self.parent.status().0 == "running" {
             let a_child_is_at_work = self.children.iter().any(|child| child.stream.is_some());
+            if !self.parent_interrupted {
+                choices.push((
+                    if a_child_is_at_work { 9 } else { 2 },
+                    Step::InterruptParent,
+                ));
+            }
             choices.push((
-                if a_child_is_at_work { 9 } else { 2 },
-                Step::InterruptParent,
+                if a_child_is_at_work { 5 } else { 1 },
+                Step::InterruptParentTwice,
             ));
+            choices.push((4, Step::Steer));
         }
         for (at, child) in self.children.iter().enumerate() {
             if child.stream.is_some() {
@@ -1172,13 +1572,12 @@ impl<'r, 'c> Family<'r, 'c> {
             if child.answer_of_its_close.is_some() {
                 choices.push((12, Step::AnswerTheClose(at)));
             }
-            if child.store.commands().iter().any(|command| !command.ended)
-                && child.store.status().0 != CLOSED
-            {
-                choices.push((
-                    if child.stream.is_some() { 14 } else { 5 },
-                    Step::CommandEnds(at),
-                ));
+            if child.store.commands().iter().any(|command| !command.ended) {
+                let weight = match (child.stream.is_some(), child.store.status().0 == CLOSED) {
+                    (true, _) | (_, true) => 14,
+                    _ => 5,
+                };
+                choices.push((weight, Step::CommandEnds(at)));
             }
             for call in child.store.calls().iter().filter(|call| runs(call)) {
                 choices.push((14, Step::EndACall(at + 1, call.call.clone())));
@@ -1189,6 +1588,23 @@ impl<'r, 'c> Family<'r, 'c> {
         }
         if self.parent.children.lists_waiting() > 0 {
             choices.push((10, Step::ReleaseTheLists));
+        }
+        for of in 0..self.stores() {
+            let (store, thread) = self.store_of(of);
+            let waiting = unanswered(store);
+            for call in &waiting {
+                choices.push((8, Step::Approve(of, call.call.clone())));
+            }
+            let failing = self.commits_that_fail.values().any(|of| of == thread);
+            if waiting.len() >= 2 && !failing {
+                choices.push((12, Step::ApproveBeforeTheRead(of)));
+            }
+        }
+        choices.push((3, Step::DriveReport(0)));
+        for (at, child) in self.children.iter().enumerate() {
+            if child.store.status().0 != CLOSED {
+                choices.push((2, Step::DriveReport(at + 1)));
+            }
         }
         choices.push((4, Step::PassTime));
         choices
@@ -1243,71 +1659,125 @@ impl<'r, 'c> Family<'r, 'c> {
                     stream.send(provider_error("provider_unavailable", false));
                 }
             }
-            Step::InterruptParent => {
-                self.looks();
-                let before: Vec<(bool, &'static str)> = self
-                    .children
-                    .iter()
-                    .map(|child| (child.stream.is_some(), child.store.status().0))
-                    .collect();
-                let quiet_children: Vec<bool> = self
-                    .children
-                    .iter()
-                    .map(|child| {
-                        child
-                            .interrupts
-                            .iter()
-                            .all(|(interrupt, _)| child.store.has_settled(interrupt))
-                    })
-                    .collect();
-                self.parent_interrupted = true;
-                self.script = None;
-                let interrupt = self.name("rin_stop");
+            Step::InterruptParent => self.interrupts_the_parent(1).await,
+            Step::InterruptParentTwice => self.interrupts_the_parent(2).await,
+            Step::Steer => {
+                let input = self.name("rin_steer");
                 let order = self.next_order();
-                self.parent.place_interrupt(&interrupt, order);
-                self.parent.deliver(&interrupt);
-                let request = agent_runtime::InterruptRequest {
-                    workspace_id: WORKSPACE.to_owned(),
-                    session_id: SESSION.to_owned(),
-                    session_thread_id: THREAD.to_owned(),
-                    binding_id: binding(SESSION),
-                    binding_generation: BINDING_GENERATION,
-                    target_runtime_id: RUNTIME_ID.to_owned(),
-                    runtime_input_id: interrupt.clone(),
-                    origin: agent_runtime::InterruptOrigin::User.into(),
-                    interrupt_ref: Some(agent_runtime::InterruptRef {
-                        call_id: format!("call_{interrupt}"),
-                    }),
-                    runtime_process_id: PROCESS.to_owned(),
-                    accept_order: order,
+                self.parent.place_in_mailbox(&input, order);
+                self.parent.deliver(&input);
+                let mut request =
+                    input_request(SESSION, THREAD, &input, &messages_command(&[&input]));
+                request.input_order = order;
+                self.steered.push(input);
+                self.outbox.push_back(Delivery::Input(request));
+            }
+            Step::Approve(of, call) => {
+                let waiting_threads = (0..self.stores())
+                    .filter(|of| !unanswered(self.store_of(*of).0).is_empty())
+                    .count();
+                let decision = if self.dice.chance(80) {
+                    "allow"
+                } else {
+                    "deny"
                 };
-                let commands_before = self.parent.children.commands.len();
-                let call = self.harness.interrupt(request);
-                let _ = self.answered(call).await;
-                self.rest().await;
-                if self.parent.children.commands.len() != commands_before {
+                let (store, thread) = self.store_of(of);
+                let thread = thread.to_owned();
+                let event = store.call(&call).map(|call| call.event.clone());
+                self.answers(of, &call, decision);
+                let Some(event) = event else {
                     return;
-                }
-                let mut left_at_work = false;
-                for (at, child) in self.children.iter().enumerate().take(before.len()) {
-                    if !quiet_children[at] || !before[at].0 {
-                        continue;
+                };
+                if decision == "allow" {
+                    let waiting: Vec<String> = self
+                        .store_of(of)
+                        .0
+                        .calls()
+                        .iter()
+                        .filter(|call| call.machine.is_none() && call.result.is_none())
+                        .map(|call| call.event.clone())
+                        .collect();
+                    let life = self.lives.entry(thread).or_default();
+                    let earlier: Vec<String> = life
+                        .given
+                        .iter()
+                        .filter(|given| waiting.contains(given))
+                        .cloned()
+                        .collect();
+                    for earlier in earlier {
+                        life.waited_together.insert((earlier, event.clone()));
                     }
-                    let Some(stream) = &child.stream else {
-                        continue;
-                    };
-                    assert!(
-                        !stream.is_dropped() && child.store.status().0 == before[at].1,
-                        "an interrupt of the parent ends the model request of {} or changes its status from {} to {}",
-                        child.thread,
-                        before[at].1,
-                        child.store.status().0
+                    life.given.push(event.clone());
+                }
+                if waiting_threads >= 2 {
+                    self.answered_beside_another_thread.insert((of, event));
+                }
+            }
+            Step::ApproveBeforeTheRead(of) => {
+                let (store, thread) = self.store_of(of);
+                let thread = thread.to_owned();
+                let waiting: Vec<String> = unanswered(store)
+                    .into_iter()
+                    .take(2)
+                    .map(|call| call.call.clone())
+                    .collect();
+                let before = self.answers_sent.len();
+                for call in waiting.iter().rev() {
+                    self.answers(of, call, "allow");
+                }
+                for sent in &self.answers_sent[before..] {
+                    self.commits_that_fail
+                        .insert(sent.runtime_input_id.clone(), thread.clone());
+                }
+                for _ in 0..40 {
+                    self.rest().await;
+                    if !self.commits_that_fail.values().any(|of| *of == thread) {
+                        break;
+                    }
+                    let next = either(
+                        self.harness.gateway.next(),
+                        self.harness.agent_controller.next(),
                     );
-                    left_at_work = true;
+                    match tokio::time::timeout(QUIET, next).await {
+                        Ok(Either::First(model)) => self.asked_by_the_model(model),
+                        Ok(Either::Second(held)) => self.takes(held),
+                        Err(_) => panic!(
+                            "{thread}, whose commit of an approval is refused as unavailable, is never read again"
+                        ),
+                    }
                 }
-                if left_at_work && self.parent.has_settled(&interrupt) {
-                    self.cells.hit(PARENT_INTERRUPTED);
-                }
+            }
+            Step::DriveReport(owner) => {
+                let input = format!("drive_sync:{}", self.name("dsr"));
+                let order = self.next_order();
+                let payload = json!({
+                    "task_id": null,
+                    "computer_id": CLOUD,
+                    "drive_sync": {"committed": 1, "deleted": 0, "rejected": [], "not_synced": []},
+                })
+                .to_string();
+                let text = format!("The drive report {input}.");
+                let (store, thread) = match owner.checked_sub(1) {
+                    None => (&mut self.parent, THREAD.to_owned()),
+                    Some(child) => {
+                        let child = &mut self.children[child];
+                        (&mut child.store, child.thread.clone())
+                    }
+                };
+                store.place_drive_report(&input, order, &payload, &text);
+                store.deliver(&input);
+                let mut request =
+                    non_starting_request(SESSION, &thread, &input, "drive_sync", &payload);
+                request.input_order = order;
+                self.reports.push(Report {
+                    input,
+                    payload,
+                    text,
+                    owner,
+                    moved: false,
+                    sent_beside_a_child: !self.children.is_empty(),
+                });
+                self.outbox.push_back(Delivery::Notice(request));
             }
             Step::CommandEnds(at) => {
                 let order = self.next_order();
@@ -1324,7 +1794,17 @@ impl<'r, 'c> Family<'r, 'c> {
                 let Some(input) = child.store.end_command(&task, order) else {
                     return;
                 };
-                child.store.deliver(&input);
+                let closed = child.store.status().0 == CLOSED;
+                if closed {
+                    assert!(
+                        child.store.parked_inputs().contains(&input),
+                        "the end of a command of the closed {} is parked",
+                        child.thread
+                    );
+                    child.ended_while_closed.insert(input.clone());
+                } else {
+                    child.store.deliver(&input);
+                }
                 let request = agent_runtime::AcceptTaskNotificationRequest {
                     workspace_id: WORKSPACE.to_owned(),
                     session_id: SESSION.to_owned(),
@@ -1338,7 +1818,9 @@ impl<'r, 'c> Family<'r, 'c> {
                     runtime_process_id: PROCESS.to_owned(),
                 };
                 child.ends_owed.insert(input, request.clone());
-                self.outbox.push_back(Delivery::Ended(request));
+                if !closed {
+                    self.outbox.push_back(Delivery::Ended(request));
+                }
             }
             Step::AnswerTheClose(at) => self.answers_the_close_of(at),
             Step::ReleaseTheLists => self.parent.release_the_lists(),
@@ -1369,6 +1851,86 @@ impl<'r, 'c> Family<'r, 'c> {
         }
     }
 
+    async fn interrupts_the_parent(&mut self, count: usize) {
+        self.looks();
+        let before: Vec<(bool, &'static str)> = self
+            .children
+            .iter()
+            .map(|child| (child.stream.is_some(), child.store.status().0))
+            .collect();
+        let quiet_children: Vec<bool> = self
+            .children
+            .iter()
+            .map(|child| {
+                child
+                    .interrupts
+                    .iter()
+                    .all(|(interrupt, _)| child.store.has_settled(interrupt))
+            })
+            .collect();
+        self.parent_interrupted = true;
+        self.script = None;
+        let mut interrupts = Vec::new();
+        let mut calls = Vec::new();
+        let commands_before = self.parent.children.commands.len();
+        for _ in 0..count {
+            let interrupt = self.name("rin_stop");
+            let order = self.next_order();
+            self.parent.place_interrupt(&interrupt, order);
+            self.parent.deliver(&interrupt);
+            let request = agent_runtime::InterruptRequest {
+                workspace_id: WORKSPACE.to_owned(),
+                session_id: SESSION.to_owned(),
+                session_thread_id: THREAD.to_owned(),
+                binding_id: binding(SESSION),
+                binding_generation: BINDING_GENERATION,
+                target_runtime_id: RUNTIME_ID.to_owned(),
+                runtime_input_id: interrupt.clone(),
+                origin: agent_runtime::InterruptOrigin::User.into(),
+                interrupt_ref: Some(agent_runtime::InterruptRef {
+                    call_id: format!("call_{interrupt}"),
+                }),
+                runtime_process_id: PROCESS.to_owned(),
+                accept_order: order,
+            };
+            self.interrupts_of_the_parent.push(request.clone());
+            calls.push(self.harness.interrupt(request));
+            interrupts.push(interrupt);
+        }
+        for call in calls {
+            let _ = self.answered(call).await;
+        }
+        self.rest().await;
+        if self.parent.children.commands.len() != commands_before {
+            return;
+        }
+        let mut left_at_work = false;
+        for (at, child) in self.children.iter().enumerate().take(before.len()) {
+            if !quiet_children[at] || !before[at].0 {
+                continue;
+            }
+            let Some(stream) = &child.stream else {
+                continue;
+            };
+            assert!(
+                !stream.is_dropped() && child.store.status().0 == before[at].1,
+                "an interrupt of the parent ends the model request of {} or changes its status from {} to {}",
+                child.thread,
+                before[at].1,
+                child.store.status().0
+            );
+            left_at_work = true;
+        }
+        let settled = interrupts
+            .iter()
+            .all(|interrupt| self.parent.has_settled(interrupt));
+        match (left_at_work && settled, count) {
+            (true, 1) => self.cells.hit(PARENT_INTERRUPTED),
+            (true, _) => self.cells.hit(TWO_INTERRUPTS),
+            _ => {}
+        }
+    }
+
     fn answers_the_close_of(&mut self, at: usize) {
         let child = &mut self.children[at];
         let Some(held) = child.answer_of_its_close.take() else {
@@ -1394,6 +1956,16 @@ impl<'r, 'c> Family<'r, 'c> {
                     stream.send(said(&said_event, "done"));
                     stream.send(finished());
                 }
+            }
+            let waiting: Vec<(usize, String)> = (0..self.stores())
+                .flat_map(|of| {
+                    unanswered(self.store_of(of).0)
+                        .into_iter()
+                        .map(move |call| (of, call.call.clone()))
+                })
+                .collect();
+            for (of, call) in waiting {
+                self.does(Step::Approve(of, call)).await;
             }
             let running: Vec<(usize, String)> = std::iter::once(&self.parent)
                 .chain(self.children.iter().map(|child| &child.store))
@@ -1425,7 +1997,10 @@ impl<'r, 'c> Family<'r, 'c> {
                                 && child.store.status().0 != CLOSED)
                             || child.store.calls().iter().any(runs)
                     }) || self.parent.calls().iter().any(runs)
-                        || !self.outbox.is_empty();
+                        || !self.outbox.is_empty()
+                        || self.owes_an_interrupt()
+                        || !self.commits_that_fail.is_empty()
+                        || (0..self.stores()).any(|of| !unanswered(self.store_of(of).0).is_empty());
                     if !unfinished {
                         return;
                     }
@@ -1510,6 +2085,80 @@ impl<'r, 'c> Family<'r, 'c> {
         if told_no_effect {
             self.cells.hit(NO_EFFECT);
         }
+        let mut ran_by_their_own_approval = 0;
+        for of in 0..self.stores() {
+            let (store, thread) = self.store_of(of);
+            for call in store.calls().iter().filter(|call| call.permission == "ask") {
+                let allowed = call.decision.as_deref() == Some("allow");
+                assert!(
+                    allowed || call.machine.is_none(),
+                    "{} of {thread} reached its computer and its approval is {:?}",
+                    call.call,
+                    call.decision
+                );
+                let beside = self
+                    .answered_beside_another_thread
+                    .contains(&(of, call.event.clone()));
+                if beside && allowed && call.machine.is_some() {
+                    ran_by_their_own_approval += 1;
+                }
+            }
+        }
+        for _ in 0..ran_by_their_own_approval {
+            self.cells.hit(APPROVALS_ON_TWO_THREADS);
+        }
+        for report in &self.reports {
+            let key = format!("input:{}", report.input);
+            let told_by: Vec<usize> = std::iter::once(&self.parent)
+                .chain(self.children.iter().map(|child| &child.store))
+                .map(|store| {
+                    store
+                        .entries()
+                        .iter()
+                        .filter(|entry| entry.notice_key.as_deref() == Some(key.as_str()))
+                        .count()
+                })
+                .collect();
+            let by_its_owner = told_by[report.owner];
+            assert!(
+                by_its_owner <= 1 && told_by.iter().sum::<usize>() == by_its_owner,
+                "{}, the drive report of thread {} of the family, is told {told_by:?} times by the parent and each child",
+                report.input,
+                report.owner
+            );
+            match (by_its_owner, report.moved, report.owner) {
+                (0, _, _) => {}
+                (_, true, _) => self.cells.hit(REPORT_MOVED),
+                (_, false, 0) if report.sent_beside_a_child => self.cells.hit(REPORT_OF_THE_PARENT),
+                (_, false, 0) => {}
+                _ => self.cells.hit(REPORT_OF_A_CHILD),
+            }
+        }
+        for steer in &self.steered {
+            let key = format!("{steer}:0");
+            let of = |store: &StoredThread| {
+                store
+                    .entries()
+                    .iter()
+                    .filter(|entry| entry.input_key.as_deref() == Some(key.as_str()))
+                    .count()
+            };
+            let elsewhere: usize = self.children.iter().map(|child| of(&child.store)).sum();
+            let taken = self
+                .parent
+                .committed_inputs()
+                .iter()
+                .filter(|input| *input == steer)
+                .count();
+            assert!(
+                of(&self.parent) <= 1 && taken <= 1 && elsewhere == 0,
+                "{steer}, sent to the parent at work, is stored {} times by the parent, committed {taken} times and stored {elsewhere} times by a child",
+                of(&self.parent)
+            );
+            if of(&self.parent) == 1 {
+                self.cells.hit(STEERED);
+            }
+        }
         for child in &self.children {
             let status = child.store.status().0;
             for (interrupt, closes) in &child.interrupts {
@@ -1545,6 +2194,61 @@ impl<'r, 'c> Family<'r, 'c> {
                 );
             }
         }
+        let stored_by = |store: &StoredThread, input: &str| {
+            let with_its_run = format!("{input}:0");
+            store
+                .entries()
+                .iter()
+                .filter_map(|entry| entry.input_key.as_deref())
+                .filter(|key| *key == input || *key == with_its_run)
+                .count()
+        };
+        let has_its_own = |store: &StoredThread, input: &str| {
+            store
+                .commands()
+                .iter()
+                .any(|command| input.strip_prefix("task_notification:") == Some(&command.task))
+        };
+        for (at, child) in self.children.iter().enumerate() {
+            for end in &child.ended_while_closed {
+                let elsewhere: usize = self
+                    .children
+                    .iter()
+                    .enumerate()
+                    .filter(|(other, _)| *other != at)
+                    .map(|(_, other)| &other.store)
+                    .chain(std::iter::once(&self.parent))
+                    .filter(|store| !has_its_own(store, end))
+                    .map(|store| stored_by(store, end))
+                    .sum();
+                let open_again = child.store.status().0 != CLOSED;
+                let stored = stored_by(&child.store, end);
+                let parked = child.store.parked_inputs().contains(end);
+                let started_by: Vec<&str> = child
+                    .store
+                    .calls()
+                    .iter()
+                    .filter(|call| {
+                        end.strip_prefix("task_notification:task_") == Some(call.event.as_str())
+                    })
+                    .map(|call| call.tool.as_str())
+                    .collect();
+                assert_eq!(
+                    (
+                        stored + usize::from(parked),
+                        elsewhere,
+                        open_again && parked,
+                        started_by,
+                    ),
+                    (1, 0, false, vec!["exec_command"]),
+                    "{end}, which came while {} was closed, is either parked or stored once by that child, by no other thread, and is not parked while the child is open",
+                    child.thread
+                );
+                if stored == 1 {
+                    self.cells.hit(ENDED_AFTER_ITS_CLOSE);
+                }
+            }
+        }
         let _ = self.recorded;
     }
 }
@@ -1572,6 +2276,15 @@ fn must_reach() -> BTreeSet<String> {
         SAME_REPLY,
         DEPTH,
         QUIET_END,
+        TWO_INTERRUPTS,
+        STEERED,
+        ENDED_AFTER_ITS_CLOSE,
+        REPORT_OF_THE_PARENT,
+        REPORT_OF_A_CHILD,
+        REPORT_MOVED,
+        APPROVALS_ON_TWO_THREADS,
+        APPROVED_IN_MEMORY,
+        APPROVED_AND_READ,
     ]
     .into_iter()
     .map(str::to_owned)

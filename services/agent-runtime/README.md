@@ -286,6 +286,14 @@ invariants on a paused clock. `TETRAL_CHAOS_SEED` sets the seed,
 replays one; a failure prints all three. Each run writes the states it
 reached to `target/tmp/tool-call-mix-cells.json`.
 
+Two more seeded tests on a paused clock take the same seed and fail when a
+state they must reach was reached by no mix:
+
+| Test | What it mixes | Its variables | Its report |
+| --- | --- | --- | --- |
+| `crates/testkit/tests/reply_stream_mixes.rs` | the shapes and ends of a reply, bursts of calls, replies of as many blocks as a request may hold and of one block more, held stores and settlements, reviews, approvals, interrupts, failures and a thread read again | `TETRAL_REPLY_MIX_GROUPS`, `TETRAL_REPLY_MIX_GROUP` | `target/tmp/reply-stream-mix-cells.json` |
+| `crates/testkit/tests/sub_agent_mixes.rs` | the seven sub-agent tools, closes and reopenings, mail, lost answers, approvals that wait on several threads (given in memory and read with the thread), drive reports for the parent and for children, a message and two interrupts in a row for a parent at work, and commands that end after the close of their child | `TETRAL_SUB_AGENT_MIX_GROUPS`, `TETRAL_SUB_AGENT_MIX_GROUP` | `target/tmp/sub-agent-mix-cells.json` |
+
 ### Sub-agent host
 
 A sub-agent is a thread of the same Session with the role `subagent`: it

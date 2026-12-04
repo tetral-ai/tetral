@@ -38,6 +38,7 @@ const CONFIRMATION: &str = "tool_confirmation";
 const TASK_NOTIFICATION: &str = "task_notification";
 const INTERRUPT: &str = "interrupt_control";
 const AGENT_MAIL: &str = "agent_mail";
+const DRIVE_SYNC: &str = "drive_sync";
 const PARKED: &str = "parked";
 const CLOSED: &str = "closed_for_runtime";
 const MACHINE_TOOL: &str = "machine_tool";
@@ -267,6 +268,25 @@ impl StoredThread {
         self.place_row(input, order, AGENT_MAIL, content.to_owned());
     }
 
+    pub fn place_drive_report(&mut self, input: &str, order: i64, payload: &str, text: &str) {
+        self.texts.insert(input.to_owned(), text.to_owned());
+        self.place_row(input, order, DRIVE_SYNC, payload.to_owned());
+    }
+
+    pub fn withdraw_drive_report(&mut self, input: &str) -> bool {
+        let untold = !self.settled.contains(input)
+            && self
+                .rows
+                .get(input)
+                .is_some_and(|row| row.kind == DRIVE_SYNC);
+        if untold {
+            self.rows.remove(input);
+            self.texts.remove(input);
+            self.mailbox.retain(|_, placed| placed != input);
+        }
+        untold
+    }
+
     pub fn commit_the_interrupt_of(&mut self, held: &HeldCall) {
         let asked = held.request::<agent_controller::CommitInputsRequest>();
         assert!(
@@ -419,6 +439,11 @@ impl StoredThread {
         self.mailbox
             .iter()
             .filter(|(_, input)| !self.settled.contains(*input))
+            .filter(|(_, input)| {
+                self.rows
+                    .get(*input)
+                    .is_none_or(|row| row.kind != DRIVE_SYNC)
+            })
             .map(|(order, input)| (*order, input.clone()))
             .collect()
     }
@@ -483,6 +508,9 @@ impl StoredThread {
                 "status": "completed",
             });
             self.place_row(&input, order, TASK_NOTIFICATION, content.to_string());
+            if self.facts.status == Some(CLOSED) {
+                self.stand(&input, PARKED);
+            }
             return Some(input);
         }
         let unannounced = self.calls.iter_mut().find_map(|call| {
@@ -1315,7 +1343,9 @@ impl StoredThread {
             .filter(|input| !self.settled.contains(input))
             .filter(|input| {
                 self.rows.get(input).is_none_or(|row| {
-                    row.kind != TASK_NOTIFICATION && (thread_closed || row.kind != AGENT_MAIL)
+                    row.kind != TASK_NOTIFICATION
+                        && row.kind != DRIVE_SYNC
+                        && (thread_closed || row.kind != AGENT_MAIL)
                 })
             })
             .collect();
