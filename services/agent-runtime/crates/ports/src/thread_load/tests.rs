@@ -563,11 +563,12 @@ fn the_queued_answer_of_a_call_loaded_with_its_decision_is_an_input_its_run_may_
                 ..input("rin_message", "queued", &text_message("M"))
             },
             answer("rin_denied", "evt_denied", "queued", 5),
+            answer("rin_of_an_undecided_call", "evt_unanswered", "queued", 6),
         ];
         if let Some(status) = interrupt {
             inputs.push(agent_controller::LoadedInput {
                 input_kind: "interrupt_control".to_owned(),
-                accept_order: 6,
+                accept_order: 7,
                 ..input("rin_stop", status, "")
             });
         }
@@ -595,6 +596,7 @@ fn the_queued_answer_of_a_call_loaded_with_its_decision_is_an_input_its_run_may_
         "rin_of_a_closed_call",
         "rin_message",
         "rin_denied",
+        "rin_of_an_undecided_call",
     ]
     .map(str::to_owned)
     .to_vec();
