@@ -5,6 +5,7 @@ import { createProviderClientRegistry } from "../../../services/gateway/packages
 import { createProviderTransport } from "../../../services/gateway/packages/provider-gateway/src/providers/transport.ts";
 import { validProviderRequest } from "../../../services/gateway/packages/provider-gateway/test/unit/fixtures.ts";
 import { throughLoopback } from "../gateway/loopback-transport.ts";
+import { SubAgentTools } from "../src/model.ts";
 import type { Model } from "../src/model.ts";
 import { scriptedProvider } from "./support.ts";
 import type { Scripted } from "./support.ts";
@@ -35,6 +36,9 @@ const textOf = (stream: string): string => stream.split("\n")
   .map((line) => JSON.parse(line.slice(5)) as { delta?: { type?: string; text?: string } })
   .map((frame) => frame.delta?.type === "text_delta" ? frame.delta.text ?? "" : "")
   .join("");
+
+const kindOf = (decision: string): string =>
+  decision === "finish object" || decision === "rate limit" ? decision : decision.startsWith("finish") ? "finish" : decision.startsWith("cut ") ? "cut" : "calls";
 
 const tell = async (model: Model): Promise<void> => {
   const answer = await fetch(`${fake.url}/_control/model`, { method: "POST", body: JSON.stringify(model) });
@@ -122,7 +126,7 @@ test("a turn that has had its rounds of calls is finished with text, and with an
   const schema = { type: "object", properties: { verdict: { type: "string", enum: ["allow", "deny"] }, count: { type: "integer" } }, required: ["verdict", "count"] };
   const object = textOf(await (await fetch(`${fake.url}/v1/messages`, asked("again from session-one", { output_config: { format: { type: "json_schema", schema } } }))).text());
   expect(JSON.parse(object)).toEqual({ verdict: "allow", count: 1 });
-  expect((await fake.state()).arrivals.map((arrival) => [arrival.session, arrival.decision])).toEqual([["session-one", "finish"], ["session-one", "finish object"]]);
+  expect((await fake.state()).arrivals.map((arrival) => [arrival.session, kindOf(arrival.decision)])).toEqual([["session-one", "finish"], ["session-one", "finish object"]]);
 });
 
 test("a request limited once is answered 429 with no wait, and the same request asked again is not limited", async () => {
@@ -155,12 +159,184 @@ test("a Session whose request was limited or cut is failed no further request un
   expect(await statusOf("session-two", 0)).toBe(429);
   expect(await statusOf("session-one", 1)).toBe(200);
   expect(await statusOf("session-one", 2)).toBe(200);
-  expect((await fake.state()).arrivals.map((arrival) => [arrival.session, arrival.decision.startsWith("finish") || arrival.decision === "rate limit" ? arrival.decision : "calls"])).toEqual([
+  expect((await fake.state()).arrivals.map((arrival) => [arrival.session, kindOf(arrival.decision)])).toEqual([
     ["session-one", "rate limit"], ["session-one", "calls"], ["session-two", "rate limit"], ["session-one", "calls"], ["session-one", "finish"],
   ]);
   const nextTurn = [{ role: "assistant", content: [{ type: "text", text: "Done." }] }, { role: "user", content: [{ type: "text", text: "and again" }] }];
   expect(await statusOf("session-one", 2, nextTurn)).toBe(429);
 });
+
+const everyTool = [...tools, ...SubAgentTools];
+const opensAChild = { name: "spawn_agent", description: "spawn_agent", input_schema: { type: "object", properties: { task_name: { type: "string" }, prompt: { type: "string" }, fork_turns: { type: "string" } }, required: ["task_name", "prompt"] } };
+const declaredByALead = (): unknown[] => [...declared(everyTool.filter((name) => name !== "spawn_agent")), opensAChild];
+const said = (text: string): unknown => ({ role: "user", content: [{ type: "text", text }] });
+const called = (id: string, name: string, input: Record<string, unknown>): unknown => ({ role: "assistant", content: [{ type: "tool_use", id, name, input }] });
+const resulted = (id: string, content: string, failed = false): unknown => ({ role: "user", content: [{ type: "tool_result", tool_use_id: id, content, ...(failed ? { is_error: true } : {}) }] });
+
+const decided = async (model: Model, requests: readonly RequestInit[]): Promise<{ readonly decisions: string[]; readonly violations: readonly string[]; readonly threads: string[] }> => {
+  const provider = await scriptedProvider();
+  try {
+    const told = await fetch(`${provider.url}/_control/model`, { method: "POST", body: JSON.stringify(model) });
+    expect(told.status).toBe(200);
+    for (const request of requests) await (await fetch(`${provider.url}/v1/messages`, request)).text();
+    const state = await provider.state();
+    return { decisions: state.arrivals.map((arrival) => arrival.decision), violations: state.violations, threads: state.arrivals.map((arrival) => arrival.thread) };
+  } finally {
+    await provider.close();
+  }
+};
+
+test("a sub-agent's request is decided as its own thread's: it takes none of its parent's decisions, and a failure of the one thread spends nothing of the other", async () => {
+  const model: Model = { seed: 11, sessions: [{ marker: "session-one", tools, sub_agents: true }], max_tool_rounds: 4, rate_limit_percent: 100 };
+  const ofTheLead = asked("message 1 of session-one", { tools: declaredByALead() });
+  const ofAChild = (task: string): RequestInit => asked(`[[thread ${task}]] do a part of the work of session-one`);
+  const limited = await decided(model, [ofTheLead, ofAChild("kid-1-0"), ofAChild("kid-1-1"), ofTheLead, ofAChild("kid-1-0")]);
+  expect(limited.violations).toEqual([]);
+  expect(limited.threads).toEqual(["main", "kid-1-0", "kid-1-1", "main", "kid-1-0"]);
+  expect(limited.decisions.map(kindOf)).toEqual(["rate limit", "rate limit", "rate limit", "calls", "calls"]);
+  const free = await decided({ ...model, rate_limit_percent: 0, max_tool_rounds: 9 }, Array.from({ length: 12 }, (_, at) => [
+    asked("unused", { messages: Array.from({ length: 2 * at + 1 }, (_, n) => n % 2 === 0 ? said(`[[thread kid-1-0]] part ${n} of session-one`) : { role: "assistant", content: [{ type: "text", text: "on it" }] }) }),
+    asked("unused", { messages: Array.from({ length: 2 * at + 1 }, (_, n) => n % 2 === 0 ? said(`[[thread kid-1-1]] part ${n} of session-one`) : { role: "assistant", content: [{ type: "text", text: "on it" }] }) }),
+  ]).flat());
+  expect(free.violations).toEqual([]);
+  const of = (thread: string): string[] => free.decisions.filter((_, at) => free.threads[at] === thread).map((decision) => decision.replaceAll(thread, "the child"));
+  expect(of("kid-1-0").length).toBe(12);
+  expect(of("kid-1-0")).not.toEqual(of("kid-1-1"));
+}, 30_000);
+
+test("the main thread of a Session with sub-agents must declare the seven sub-agent tools and a child none of them; a Session is named by its whole marker", async () => {
+  const model: Model = { seed: 1, sessions: [{ marker: "session-1", tools, sub_agents: true }, { marker: "session-10", tools }], max_tool_rounds: 0 };
+  const result = await decided(model, [
+    asked("message 1 of session-1", { tools: declaredByALead() }),
+    asked("message 1 of session-1"),
+    asked("[[thread kid-1-0]] do a part of the work of session-1"),
+    asked("[[thread kid-1-0]] do a part of the work of session-1", { tools: declaredByALead() }),
+    asked("message 1 of session-1", { tools: [...declared(everyTool.filter((name) => name !== "spawn_agent")), { ...opensAChild, input_schema: { type: "object", properties: { task_name: { type: "string" } }, required: ["task_name"] } }] }),
+    asked("message 1 of session-10"),
+    asked("message 1 of session-10", { tools: declaredByALead() }),
+  ]);
+  expect(result.decisions.map((decision) => decision === "" ? "refused" : kindOf(decision))).toEqual(["finish", "refused", "finish", "refused", "refused", "finish", "refused"]);
+  expect(result.violations).toEqual([
+    `a request of session-1 declared the tools [${[...tools].sort().join(", ")}]; want [${[...everyTool].sort().join(", ")}]`,
+    `a request of the thread kid-1-0 of session-1 declared the tools [${[...everyTool].sort().join(", ")}]; want [${[...tools].sort().join(", ")}]`,
+    "a request of session-1 declared spawn_agent with the required inputs [task_name]; want [prompt, task_name]",
+    `a request of session-10 declared the tools [${[...everyTool].sort().join(", ")}]; want [${[...tools].sort().join(", ")}]`,
+  ]);
+});
+
+test("a lead calls each of the seven sub-agent tools, opens four or five children in one reply, aims at the children its results show, and opens and writes to none in a turn that mail or the end of a command began", async () => {
+  const history = (messages: number): unknown[] => [
+    said("message 1 of session-one"),
+    { role: "assistant", content: [
+      { type: "tool_use", id: "c1", name: "spawn_agent", input: { task_name: "kid-open", prompt: "p" } },
+      { type: "tool_use", id: "c2", name: "spawn_agent", input: { task_name: "kid-closed", prompt: "p" } },
+      { type: "tool_use", id: "c3", name: "spawn_agent", input: { task_name: "kid-refused", prompt: "p" } },
+    ] },
+    { role: "user", content: [
+      { type: "tool_result", tool_use_id: "c1", content: "task_name: kid-open\nsession_thread_id: thr_1\nstatus: delivered" },
+      { type: "tool_result", tool_use_id: "c2", content: "task_name: kid-closed\nsession_thread_id: thr_2\nstatus: delivered" },
+      { type: "tool_result", tool_use_id: "c3", content: "Sub-agent limit reached", is_error: true },
+    ] },
+    called("c4", "close_agent", { task_name: "kid-closed" }),
+    resulted("c4", "task_name: kid-closed\nsession_thread_id: thr_2\nstatus: closed_for_runtime"),
+    { role: "assistant", content: [{ type: "text", text: "Done." }] },
+    ...Array.from({ length: messages }, (_, n) => n % 2 === 0 ? said(`message ${n + 2} of session-one`) : { role: "assistant", content: [{ type: "text", text: "Done." }] }),
+  ];
+  const model: Model = { seed: 3, sessions: [{ marker: "session-one", tools, sub_agents: true }], max_tool_rounds: 4 };
+  const asks = (messages: unknown[]): RequestInit => asked("unused", { tools: declaredByALead(), messages });
+  const told = await decided(model, Array.from({ length: 150 }, (_, at) => asks(history(2 * at + 1))));
+  expect(told.violations).toEqual([]);
+  const made = told.decisions.join(" + ");
+  for (const tool of SubAgentTools) expect(made).toContain(tool);
+  const aims = [...made.matchAll(/(send_message|wait_agent|interrupt_agent|close_agent|resume_agent) ([a-z-]+)/g)].map((match) => `${match[1]} ${match[2]}`);
+  const aimed = (tool: string, task: string): number => aims.filter((aim) => aim === `${tool} ${task}`).length;
+  expect(aimed("resume_agent", "kid-closed")).toBeGreaterThan(aimed("resume_agent", "kid-open") + aimed("resume_agent", "nobody"));
+  for (const tool of ["send_message", "wait_agent", "interrupt_agent", "close_agent"]) {
+    expect(aimed(tool, "kid-open")).toBeGreaterThan(aimed(tool, "kid-closed") + aimed(tool, "nobody"));
+  }
+  expect(made).not.toContain("kid-refused");
+  expect(told.decisions.filter((decision) => /^(spawn_agent [^+]+ \+ ){3,4}spawn_agent [^+]+$/.test(decision.replace(/, after .*$/, ""))).length).toBeGreaterThan(0);
+  expect(told.decisions.filter((decision) => decision.includes("exec_command") && decision.includes("edit") && decision.includes("view_image") && decision.includes("spawn_agent")).length).toBeGreaterThan(0);
+
+  for (const notStartedByADeveloper of [
+    "Message Type: FINAL_ANSWER\nTask name: main\nSender: kid-open\nPayload:\nDone for session-one after 3 messages.",
+    "Process with session ID 1000 has ended.\nWall time: 2 seconds\nProcess exited with code 0\nStdout:\nended serve session-one-3-0\n",
+  ]) {
+    const began = await decided(model, Array.from({ length: 150 }, (_, at) => asks([...history(2 * at + 1), { role: "assistant", content: [{ type: "text", text: "Done." }] }, said(notStartedByADeveloper), said("The previous response stopped before it was complete.")])));
+    expect(began.violations).toEqual([]);
+    const quiet = began.decisions.join(" + ");
+    for (const tool of ["spawn_agent", "send_message", "resume_agent", "interrupt_agent"]) expect(quiet).not.toContain(tool);
+    for (const tool of ["list_agents", "wait_agent", "close_agent"]) expect(quiet).toContain(tool);
+  }
+}, 60_000);
+
+test("replies come in each shape of thoughts and words before their calls, some with four to six calls, and a child calls no sub-agent tool but the one that opens a child", async () => {
+  const model: Model = { seed: 5, sessions: [{ marker: "session-one", tools }], max_tool_rounds: 9 };
+  const told = await decided(model, Array.from({ length: 200 }, (_, at) => asked("unused", {
+    messages: Array.from({ length: 2 * at + 1 }, (_, n) => n % 2 === 0 ? said(`[[thread kid-1-0]] part ${n} of session-one`) : { role: "assistant", content: [{ type: "text", text: "on it" }] }),
+  })));
+  expect(told.violations).toEqual([]);
+  const shapes = new Set(told.decisions.map((decision) => decision.startsWith("finish") ? decision : decision.match(/, after .*$/)?.[0] ?? ", after nothing"));
+  expect([...shapes].sort()).toEqual([", after a thought", ", after a thought and words", ", after a thought, words and a thought", ", after nothing", ", after two thoughts", "finish", "finish after a thought"]);
+  const counts = told.decisions.filter((decision) => !decision.startsWith("finish")).map((decision) => decision.split(" + ").length);
+  expect(Math.max(...counts)).toBeGreaterThanOrEqual(4);
+  expect(Math.max(...counts)).toBeLessThanOrEqual(6);
+  expect(counts.filter((count) => count <= 3).length).toBeGreaterThan(counts.filter((count) => count >= 4).length);
+  const made = told.decisions.join(" + ");
+  expect(made).toContain("spawn_agent");
+  for (const tool of SubAgentTools.filter((name) => name !== "spawn_agent")) expect(made).not.toContain(tool);
+  for (const shape of ["with no input", "escalated"]) expect(made).toContain(shape);
+
+  await tell({ ...model, seed: 6 });
+  const order: string[][] = [];
+  for (let at = 0; at < 40; at += 1) {
+    const stream = await (await fetch(`${fake.url}/v1/messages`, asked(`message ${at} of session-one`, { messages: Array.from({ length: 2 * at + 1 }, (_, n) => n % 2 === 0 ? said(`message ${n} of session-one`) : { role: "assistant", content: [{ type: "text", text: "on it" }] }) }))).text();
+    order.push(stream.split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)) as { type?: string; content_block?: { type?: string } })
+      .filter((frame) => frame.type === "content_block_start").map((frame) => frame.content_block?.type ?? ""));
+  }
+  const sent = new Set(order.map((blocks) => blocks.join(" ").replace(/( tool_use)+$/, " tool_use")));
+  for (const shape of ["thinking tool_use", "thinking thinking tool_use", "thinking text tool_use", "thinking text thinking tool_use", "thinking text", "text", "tool_use"]) expect([...sent]).toContain(shape);
+}, 60_000);
+
+test("a process that runs is written to until a reply has written to it, by the one thread of a Session without sub-agents, and its command comes with the texts a shell takes", async () => {
+  const runs = (messages: number, written: boolean): unknown[] => [
+    said("message 1 of session-one"),
+    called("c1", "exec_command", { cmd: "serve a" }),
+    resulted("c1", "Wall time: 1 seconds\nProcess running with session ID 1000\nStdout:\nup\n"),
+    called("c2", "exec_command", { cmd: "serve b" }),
+    resulted("c2", "Wall time: 1 seconds\nProcess running with session ID 1001\nStdout:\nup\n"),
+    ...(written ? [called("c3", "write_stdin", { session_id: 1000, chars: "" }), resulted("c3", "Wall time: 1 seconds\nProcess running with session ID 1000\nStdout:\n")] : []),
+    { role: "assistant", content: [{ type: "text", text: "Done." }] },
+    ...Array.from({ length: messages }, (_, n) => n % 2 === 0 ? said(`message ${n + 2} of session-one`) : { role: "assistant", content: [{ type: "text", text: "Done." }] }),
+  ];
+  const model: Model = { seed: 9, sessions: [{ marker: "session-one", tools }], max_tool_rounds: 4 };
+  const writes = (decisions: readonly string[], process: number): number => decisions.join(" + ").split(`write_stdin to the running process ${process}`).length - 1;
+  const fresh = await decided(model, Array.from({ length: 120 }, (_, at) => asked("unused", { messages: runs(2 * at + 1, false) })));
+  expect(fresh.violations).toEqual([]);
+  expect(writes(fresh.decisions, 1000)).toBeGreaterThan(0);
+  expect(writes(fresh.decisions, 1001)).toBeGreaterThan(0);
+  const afterAWrite = await decided(model, Array.from({ length: 120 }, (_, at) => asked("unused", { messages: runs(2 * at + 1, true) })));
+  expect([writes(afterAWrite.decisions, 1000), writes(afterAWrite.decisions, 1001) > 0]).toEqual([0, true]);
+  const ofALead = await decided({ ...model, sessions: [{ marker: "session-one", tools, sub_agents: true }] }, Array.from({ length: 120 }, (_, at) => asked("unused", { tools: declaredByALead(), messages: runs(2 * at + 1, false) })));
+  expect([ofALead.violations, writes(ofALead.decisions, 1000) + writes(ofALead.decisions, 1001)]).toEqual([[], 0]);
+
+  await tell({ ...model, seed: 10, max_tool_rounds: 9 });
+  let commands = "";
+  let inputs = "";
+  for (let at = 0; at < 80; at += 1) {
+    const stream = await (await fetch(`${fake.url}/v1/messages`, asked("unused", { messages: runs(2 * at + 1, false) }))).text();
+    const typed = stream.split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)) as { index?: number; delta?: { type?: string; partial_json?: string } })
+      .reduce((by, frame) => frame.delta?.type === "input_json_delta" ? by.set(frame.index ?? 0, (by.get(frame.index ?? 0) ?? "") + (frame.delta.partial_json ?? "")) : by, new Map<number, string>());
+    for (const input of typed.values()) {
+      inputs += ` ${input === "" ? "{}" : input}`;
+      commands += `\n${String((JSON.parse(input === "" ? "{}" : input) as { cmd?: string }).cmd ?? "")}`;
+    }
+  }
+  for (const text of ["&& echo \"<a> & <b>\" > out.txt", "\necho the second line", "<<'EOF'\nline one\nline two & <three>\nEOF", "# 构建 ✓ naïve"]) expect(commands).toContain(text);
+  expect(inputs).toContain(" {}");
+  expect(inputs).toContain("\"new_string\":\"\"");
+  expect(inputs).toContain("\"sandbox_permissions\":\"require_escalated\"");
+}, 60_000);
 
 test("the usage a reply states is the usage the production client reads", async () => {
   const transport = throughLoopback(createProviderTransport(), fake.url);

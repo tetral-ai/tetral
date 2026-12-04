@@ -98,37 +98,81 @@ request. It tells the fake provider a model once:
 ```json
 {"seed": 7, "max_tool_rounds": 3, "rate_limit_percent": 6, "cut_percent": 6,
  "usage": {"input_tokens": 1200, "output_tokens": 34},
- "sessions": [{"marker": "storm-session-1", "tools": ["edit", "exec_command"], "credential": "the-session's-key"}]}
+ "sessions": [{"marker": "storm-session-1", "tools": ["edit", "exec_command"],
+               "credential": "the-session's-key", "sub_agents": true}]}
 ```
 
 A request on the Messages route that matches no expectation is then answered
 by the model. The model reads the request itself:
 
 - the Session is the one whose `marker` the body holds, so a test puts the
-  marker into every message it sends; a body that holds no marker, or two, is
-  a violation;
-- the tools the request declares must be the Session's `tools`, and its key
-  the Session's `credential` when one is told; anything else is a violation
-  and is answered 599;
+  marker into every message it sends; a marker counts only where no digit
+  follows it, so `storm-session-1` is not named by `storm-session-12`; a body
+  that names no Session, or two, is a violation;
+- the thread is the one "Threads" above describes: the main thread, or the
+  child named by the last `[[thread <name>]]` mark a user message holds. The
+  model writes that mark into every prompt it gives a child;
+- the tools the request declares must be the Session's `tools`, and on the
+  main thread of a Session told with `sub_agents` also the seven tools of
+  sub-agents (`spawn_agent`, `send_message`, `wait_agent`, `interrupt_agent`,
+  `close_agent`, `resume_agent`, `list_agents`); a child's request declares
+  none of the seven. The declared `spawn_agent` must require `prompt` and
+  `task_name` and take `fork_turns`. The key must be the Session's
+  `credential` when one is told. Anything else is a violation and is answered
+  599;
 - the computers a call names are the `comp_…` IDs in the request's `system`;
+- the children a call names, the processes that still run and the ones that
+  ended are read from the results the request holds;
 - a turn that has had `max_tool_rounds` replies with calls since its last
   message is finished with a text, or with an object made from the schema
   where the request asks for one.
 
-What the model decides depends on the seed, the Session's marker, the number
-of messages in the request, how often that request came before and whether
-the Session's turn has had a failed request, and on nothing else: one seed
-decides the same requests of a Session the same way in every run, whatever
-arrives between them. A decision is a text that ends the turn, one to three
-tool calls, a 429 with `retry-after: 0`, or a reply cut by a disconnect. The
-last two are decided only the first time a request comes, and for one request
-of a Session at most until the model has finished that Session's turn: the
-engine counts every failed request of a turn against one budget, and a turn
-that the model failed more often would end with an error of the test's own
-making. About three calls in ten are out of bounds on purpose:
-a computer the Session has not, no computer, a process that is not, an
-escalated command, a required input left out, a tool the request did not
-declare. Each arrival in `/_control/state` holds its `session` and the
+What the model decides depends on the seed, the Session's marker, the thread,
+the number of messages in the request, how often that request came before and
+whether the thread's turn has had a failed request, and on nothing else: one
+seed decides the same requests of a thread the same way in every run, whatever
+arrives between them, and two threads of one Session whose requests hold the
+same number of messages are decided apart. A decision is a text that ends the
+turn, tool calls, a 429 with `retry-after: 0`, or a reply cut by a disconnect.
+The last two are decided only the first time a request comes, and for one
+request of a thread at most until the model has finished that thread's turn:
+the engine counts every failed request of a turn against one budget, and a
+turn that the model failed more often would end with an error of the test's
+own making.
+
+A reply is one of the shapes a model streams: a text or calls alone, or after
+a thought, two thoughts, a thought and words, or a thought, words and another
+thought. A cut can fall inside any block, a thought and a call included.
+
+A reply with calls holds one to three, and about one in twelve holds four to
+six. On a machine the calls are commands (plain, with `&`, `<` and `>`, of
+two lines, with a heredoc, with words outside ASCII), edits (one in five
+replaces with an empty text) and images; a command may ask to run escalated.
+The main thread of a Session without `sub_agents` also writes to a process
+that still runs and that no earlier reply wrote to: with an input or with
+none, which reads its output.
+About three calls in ten are out of bounds on purpose: a computer the Session
+has not, no computer, a process that ended or never was, an input of `{}`, a
+required input left out, a tool the request did not declare.
+
+The main thread of a Session with `sub_agents` also calls the seven tools: it
+opens children (with no more than the two required inputs, with `fork_turns`
+`none` or a number, with a `system` and `description` of the child's own),
+sends them messages, waits for them with no limit, none at all or a short one,
+interrupts, closes and reopens them and lists them. A call names a child that
+fits it most of the time and now and then one that does not: a closed child,
+an open one where a closed one is asked for, or nobody. One reply in ten opens
+four or five children at once, more than a Session may have open, and one in
+ten holds a command, an edit, an image and a child together. A child works
+on the machine like any thread and now and then calls `spawn_agent`, which it
+never declared.
+
+The model opens, messages, interrupts and reopens children only in a turn its
+developer began. A turn that a child's mail or the end of a command began
+lists, waits for and closes children and works on the machine, so that the
+work of a Session ends when its developer's messages do.
+
+Each arrival in `/_control/state` holds its `session`, its `thread` and the
 `decision` in words.
 
 ## Run its tests

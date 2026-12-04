@@ -1,12 +1,20 @@
 import type { Answer, ReplyEvent } from "./provider.ts";
+import { MainThread, threadMark, threadOf } from "./thread.ts";
 
 export interface Model {
   readonly seed: number;
-  readonly sessions: readonly { readonly marker: string; readonly tools: readonly string[]; readonly credential?: string }[];
+  readonly sessions: readonly ModelSession[];
   readonly max_tool_rounds: number;
   readonly rate_limit_percent?: number;
   readonly cut_percent?: number;
   readonly usage?: { readonly input_tokens: number; readonly output_tokens: number };
+}
+
+export interface ModelSession {
+  readonly marker: string;
+  readonly tools: readonly string[];
+  readonly credential?: string;
+  readonly sub_agents?: boolean;
 }
 
 export interface Remembered {
@@ -20,12 +28,24 @@ export type Decided =
   | { readonly session: string; readonly decision: string; readonly answer: Answer }
   | { readonly session: string; readonly violation: string };
 
+export const SubAgentTools = ["close_agent", "interrupt_agent", "list_agents", "resume_agent", "send_message", "spawn_agent", "wait_agent"] as const;
+
 interface Asked {
   readonly system?: unknown;
-  readonly tools?: readonly { readonly name?: string; readonly input_schema?: Schema }[];
-  readonly messages?: readonly { readonly role?: string; readonly content?: unknown }[];
+  readonly tools?: readonly Declared[];
+  readonly messages?: readonly Spoken[];
   readonly output_config?: { readonly format?: { readonly schema?: Schema } };
   readonly output_format?: { readonly schema?: Schema };
+}
+
+interface Declared {
+  readonly name?: string;
+  readonly input_schema?: Schema;
+}
+
+interface Spoken {
+  readonly role?: string;
+  readonly content?: unknown;
 }
 
 interface Schema {
@@ -40,10 +60,37 @@ interface Block {
   readonly type?: string;
   readonly id?: string;
   readonly tool_use_id?: string;
+  readonly name?: string;
+  readonly input?: Readonly<Record<string, unknown>>;
+  readonly text?: string;
+  readonly content?: unknown;
+  readonly is_error?: boolean;
+}
+
+interface Made {
+  readonly event: ReplyEvent;
+  readonly label: string;
+}
+
+interface Known {
+  readonly open: readonly string[];
+  readonly closed: readonly string[];
+  readonly running: readonly number[];
+  readonly ended: readonly number[];
+  readonly byItsDeveloper: boolean;
+}
+
+interface Speaker {
+  readonly random: () => number;
+  readonly declared: readonly Declared[];
+  readonly session: ModelSession;
+  readonly computers: readonly string[];
+  readonly known: Known;
 }
 
 const UnknownComputer = "comp_0000000000000000";
 const UnknownProcess = 4242;
+const Nobody = "nobody";
 const Commands = ["ls", "make", "serve", "serve", "check"];
 
 export function decide(model: Model, body: string, credential: string, remembered: Remembered): Decided {
@@ -53,41 +100,52 @@ export function decide(model: Model, body: string, credential: string, remembere
   } catch {
     return { session: "", violation: "a request to the model is no JSON" };
   }
-  const named = model.sessions.filter((session) => body.includes(session.marker));
+  const named = model.sessions.filter((session) => names(body, session.marker));
   if (named.length !== 1) {
     return { session: "", violation: `a request to the model names ${named.length} of the Sessions the test told of; want one` };
   }
   const session = named[0]!;
+  const thread = threadOf(body);
+  const who = thread === MainThread ? session.marker : `the thread ${thread} of ${session.marker}`;
   if (session.credential !== undefined && session.credential !== credential) {
-    return { session: session.marker, violation: `a request of ${session.marker} came with a key that is not the one the test told of` };
+    return { session: session.marker, violation: `a request of ${who} came with a key that is not the one the test told of` };
   }
+  const leads = thread === MainThread && session.sub_agents === true;
   const declared = (asked.tools ?? []).map((tool) => tool.name ?? "").sort();
-  const expected = [...session.tools].sort();
+  const expected = [...session.tools, ...(leads ? SubAgentTools : [])].sort();
   if (JSON.stringify(declared) !== JSON.stringify(expected)) {
-    return { session: session.marker, violation: `a request of ${session.marker} declared the tools [${declared.join(", ")}]; want [${expected.join(", ")}]` };
+    return { session: session.marker, violation: `a request of ${who} declared the tools [${declared.join(", ")}]; want [${expected.join(", ")}]` };
+  }
+  const opening = leads ? openingOfAChild(asked.tools ?? []) : undefined;
+  if (opening !== undefined) {
+    return { session: session.marker, violation: `a request of ${who} declared spawn_agent with ${opening}` };
   }
   const messages = asked.messages ?? [];
   const unpaired = unpairedIn(messages);
   if (unpaired !== undefined) {
-    return { session: session.marker, violation: `a request of ${session.marker} holds a history no model takes: ${unpaired}` };
+    return { session: session.marker, violation: `a request of ${who} holds a history no model takes: ${unpaired}` };
   }
-  const request = `${session.marker} ${messages.length}`;
+  const turn = `${session.marker} ${thread}`;
+  const request = `${turn} ${messages.length}`;
   const attempt = remembered.attempts.get(request) ?? 0;
   remembered.attempts.set(request, attempt + 1);
-  const mayFail = attempt === 0 && (remembered.failures.get(session.marker) ?? 0) === 0;
+  const mayFail = attempt === 0 && (remembered.failures.get(turn) ?? 0) === 0;
   const fails = (decided: Decided): Decided => {
-    remembered.failures.set(session.marker, 1);
+    remembered.failures.set(turn, 1);
     return decided;
   };
-  const random = generator(`${model.seed} ${session.marker} ${messages.length} ${attempt}`);
+  const random = generator(`${model.seed} ${request} ${attempt}`);
   const usage = model.usage === undefined ? {} : { usage: model.usage };
+  const mark = `${session.marker}-${thread === MainThread ? "" : `${thread}-`}${messages.length}`;
   const finish = (): Decided => {
-    remembered.failures.set(session.marker, 0);
+    remembered.failures.set(turn, 0);
     const schema = asked.output_config?.format?.schema ?? asked.output_format?.schema;
-    const event: ReplyEvent = schema === undefined
-      ? { type: "text", text: `Done for ${session.marker} after ${messages.length} messages.` }
-      : { type: "text", text: JSON.stringify(sample(schema, "value")) };
-    return { session: session.marker, decision: schema === undefined ? "finish" : "finish object", answer: { kind: "reply", events: [event], ...usage } };
+    if (schema !== undefined) {
+      return { session: session.marker, decision: "finish object", answer: { kind: "reply", events: [{ type: "text", text: JSON.stringify(sample(schema, "value")) }], ...usage } };
+    }
+    const said: ReplyEvent = { type: "text", text: `Done for ${session.marker} after ${messages.length} messages.` };
+    if (random() < 0.5) return { session: session.marker, decision: "finish", answer: { kind: "reply", events: [said], ...usage } };
+    return { session: session.marker, decision: "finish after a thought", answer: { kind: "reply", events: [{ type: "reasoning", text: `All of ${mark} is done.` }, said], ...usage } };
   };
   if (roundsOfTheTurn(messages) >= model.max_tool_rounds) return finish();
   const roll = random() * 100;
@@ -97,38 +155,208 @@ export function decide(model: Model, body: string, credential: string, remembere
     return fails({ session: session.marker, decision: "rate limit", answer: { kind: "error", status: 429, message: "The fake provider limits this request once.", headers: { "retry-after": "0" } } });
   }
   if (roll >= limited + cut && roll < limited + cut + 25) return finish();
-  const computers = [...new Set(JSON.stringify(asked.system ?? "").match(/comp_[0-9a-f]{16}/g) ?? [])].sort();
-  const ended = [...JSON.stringify(messages).matchAll(/Process with session ID (\d+) (?:has ended|ended)/g)].map((match) => Number(match[1]));
-  const calls: ReplyEvent[] = [];
-  const labels: string[] = [];
-  const count = 1 + Math.floor(random() * 3);
-  for (let index = 0; index < count; index += 1) {
-    const made = call(random, asked.tools ?? [], session.tools, computers, ended, `${session.marker}-${messages.length}-${index}`);
-    calls.push(made.event);
-    labels.push(made.label);
-  }
+  const speaker: Speaker = {
+    random, declared: asked.tools ?? [], session,
+    computers: [...new Set(JSON.stringify(asked.system ?? "").match(/comp_[0-9a-f]{16}/g) ?? [])].sort(),
+    known: knownFrom(messages, session.marker),
+  };
+  const made = leads ? callsOfALead(speaker, mark) : callsOfAWorker(speaker, mark, thread !== MainThread);
+  const before = thoughtsBefore(random, mark);
+  const events = [...before.events, ...made.map((call) => call.event)];
+  const decision = made.map((call) => call.label).join(" + ") + before.label;
   if (mayFail && roll >= limited && roll < limited + cut) {
-    const after = 1 + Math.floor(random() * 4);
-    return fails({ session: session.marker, decision: `cut after ${after} of ${labels.join(" + ")}`, answer: { kind: "reply", events: calls, cut: { kind: "disconnect", after_chunks: after } } });
+    const after = 1 + Math.floor(random() * (4 + 3 * events.length));
+    return fails({ session: session.marker, decision: `cut after ${after} of ${decision}`, answer: { kind: "reply", events, cut: { kind: "disconnect", after_chunks: after } } });
   }
-  return { session: session.marker, decision: labels.join(" + "), answer: { kind: "reply", events: calls, ...usage } };
+  return { session: session.marker, decision, answer: { kind: "reply", events, ...usage } };
 }
 
-function call(
-  random: () => number,
-  declared: readonly { readonly name?: string; readonly input_schema?: Schema }[],
-  enabled: readonly string[],
-  computers: readonly string[],
-  ended: readonly number[],
-  mark: string,
-): { readonly event: ReplyEvent; readonly label: string } {
+function names(body: string, marker: string): boolean {
+  for (let at = body.indexOf(marker); at !== -1; at = body.indexOf(marker, at + 1)) {
+    const next = body.charCodeAt(at + marker.length);
+    if (!(next >= 48 && next <= 57)) return true;
+  }
+  return false;
+}
+
+function openingOfAChild(declared: readonly Declared[]): string | undefined {
+  const schema = declared.find((tool) => tool.name === "spawn_agent")?.input_schema;
+  const required = [...(schema?.required ?? [])].sort();
+  if (JSON.stringify(required) !== JSON.stringify(["prompt", "task_name"])) return `the required inputs [${required.join(", ")}]; want [prompt, task_name]`;
+  if (schema?.properties?.["fork_turns"] === undefined) return "no input fork_turns";
+  return undefined;
+}
+
+function thoughtsBefore(random: () => number, mark: string): { readonly events: readonly ReplyEvent[]; readonly label: string } {
+  const thought = (n: number): ReplyEvent => ({ type: "reasoning", text: `Thought ${n} about ${mark}.` });
+  const words: ReplyEvent = { type: "text", text: `I work on ${mark}.` };
+  const shape = random();
+  if (shape < 0.3) return { events: [], label: "" };
+  if (shape < 0.55) return { events: [thought(1)], label: ", after a thought" };
+  if (shape < 0.7) return { events: [thought(1), thought(2)], label: ", after two thoughts" };
+  if (shape < 0.85) return { events: [thought(1), words], label: ", after a thought and words" };
+  return { events: [thought(1), words, thought(2)], label: ", after a thought, words and a thought" };
+}
+
+function knownFrom(messages: readonly Spoken[], marker: string): Known {
+  const calls = new Map<string, Block>();
+  const open: string[] = [];
+  const closed: string[] = [];
+  const running: number[] = [];
+  const ended: number[] = [];
+  const written: number[] = [];
+  let byItsDeveloper = true;
+  const leaves = (from: string[], task: string): void => {
+    const at = from.indexOf(task);
+    if (at !== -1) from.splice(at, 1);
+  };
+  for (const message of messages) {
+    const blocks = blocksOf(message.content);
+    if (message.role === "assistant") {
+      for (const block of blocks) {
+        if (block.type !== "tool_use") continue;
+        calls.set(block.id ?? "", block);
+        if (block.name === "write_stdin" && typeof block.input?.["session_id"] === "number") written.push(block.input["session_id"]);
+      }
+      continue;
+    }
+    for (const block of blocks) {
+      if (block.type === "tool_result") continue;
+      const text = block.text ?? "";
+      if (text.startsWith("Message Type: ") || text.startsWith("Process with session ID ")) byItsDeveloper = false;
+      else if (names(text, marker)) byItsDeveloper = true;
+    }
+    for (const block of blocks) {
+      if (block.type !== "tool_result") continue;
+      const text = JSON.stringify(block.content ?? "");
+      for (const match of text.matchAll(/Process running with session ID (\d+)/g)) running.push(Number(match[1]));
+      for (const match of text.matchAll(/Process with session ID (\d+) (?:has ended|ended)/g)) ended.push(Number(match[1]));
+      const call = calls.get(block.tool_use_id ?? "");
+      const task = call?.input?.["task_name"];
+      if (typeof task !== "string" || block.is_error === true) continue;
+      if (call?.name === "spawn_agent" || call?.name === "resume_agent") {
+        leaves(closed, task);
+        if (!open.includes(task)) open.push(task);
+      }
+      if (call?.name === "close_agent") {
+        leaves(open, task);
+        if (!closed.includes(task)) closed.push(task);
+      }
+    }
+  }
+  return {
+    open, closed, byItsDeveloper,
+    running: [...new Set(running)].filter((process) => !ended.includes(process) && !written.includes(process)),
+    ended: [...new Set(ended)],
+  };
+}
+
+function callsOfAWorker(speaker: Speaker, mark: string, isAChild: boolean): readonly Made[] {
+  const { random } = speaker;
+  const burst = random() < 0.08;
+  const count = burst ? 4 + Math.floor(random() * 3) : 1 + Math.floor(random() * 3);
+  const made: Made[] = [];
+  for (let index = 0; index < count; index += 1) {
+    if (isAChild && random() < 0.06) {
+      made.push(opens(speaker, `${mark}-${index}`));
+      continue;
+    }
+    made.push(callOnAMachine(speaker, `${mark}-${index}`, !isAChild && speaker.session.sub_agents !== true));
+  }
+  return made;
+}
+
+function callsOfALead(speaker: Speaker, mark: string): readonly Made[] {
+  const { random, known } = speaker;
+  const made: Made[] = [];
+  if (!known.byItsDeveloper) {
+    const count = 1 + Math.floor(random() * 2);
+    for (let index = 0; index < count; index += 1) {
+      const kind = random();
+      made.push(kind < 0.25 ? about(speaker, "list_agents") : kind < 0.45 ? about(speaker, "wait_agent") : kind < 0.6 ? about(speaker, "close_agent")
+        : callOnAMachine(speaker, `${mark}-${index}`, false));
+    }
+    return made;
+  }
+  const kind = random();
+  if (kind < 0.1) {
+    const count = 4 + Math.floor(random() * 2);
+    for (let index = 0; index < count; index += 1) made.push(opens(speaker, `${mark}-${index}`));
+    return made;
+  }
+  if (kind < 0.2) {
+    for (const [index, tool] of ["exec_command", "edit", "view_image"].entries()) {
+      if (speaker.session.tools.includes(tool)) made.push(callOnAMachine(speaker, `${mark}-${index}`, false, tool));
+    }
+    made.push(opens(speaker, `${mark}-3`));
+    return made;
+  }
+  const count = kind < 0.28 ? 4 + Math.floor(random() * 3) : 1 + Math.floor(random() * 3);
+  for (let index = 0; index < count; index += 1) {
+    const what = random() * 100;
+    made.push(what < 30 ? callOnAMachine(speaker, `${mark}-${index}`, false)
+      : what < 44 ? opens(speaker, `${mark}-${index}`)
+        : what < 56 ? about(speaker, "send_message", `${mark}-${index}`)
+          : what < 66 ? about(speaker, "wait_agent")
+            : what < 76 ? about(speaker, "interrupt_agent")
+              : what < 84 ? about(speaker, "close_agent")
+                : what < 94 ? about(speaker, "resume_agent")
+                  : about(speaker, "list_agents"));
+  }
+  return made;
+}
+
+function opens(speaker: Speaker, mark: string): Made {
+  const { random, session } = speaker;
+  const task = `kid-${mark.slice(session.marker.length + 1)}`;
+  const prompt = `${threadMark(task)} do a part of the work of ${session.marker}`;
+  const how = random();
+  const more: Record<string, unknown> =
+    how < 0.35 ? {}
+      : how < 0.55 ? { fork_turns: "none" }
+        : how < 0.7 ? { fork_turns: "2" }
+          : how < 0.9 ? { system: `You do one part of the work of ${session.marker}.`, description: `a worker of ${session.marker}` }
+            : { system: `You do one part of the work of ${session.marker}.`, fork_turns: "1" };
+  const told = "system" in more ? "with its own prompt" : "as its parent";
+  return { event: { type: "tool_call", name: "spawn_agent", arguments: { task_name: task, prompt, ...more } }, label: `spawn_agent ${task} ${told}, fork_turns ${String(more["fork_turns"] ?? "left out")}` };
+}
+
+function about(speaker: Speaker, tool: "send_message" | "wait_agent" | "interrupt_agent" | "close_agent" | "resume_agent" | "list_agents", mark = ""): Made {
+  const { random, known, session } = speaker;
+  if (tool === "list_agents") return { event: { type: "tool_call", name: tool, arguments: {} }, label: tool };
   const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!;
-  const candidates = enabled.filter((name) => name !== "write_stdin");
-  const name = candidates.length === 0 ? "exec_command" : pick(candidates);
+  const [fitting, other] = tool === "resume_agent" ? [known.closed, known.open] : [known.open, known.closed];
+  const task = fitting.length > 0 && random() < 0.85 ? pick(fitting) : other.length > 0 && random() < 0.6 ? pick(other) : Nobody;
+  if (tool === "send_message") {
+    return { event: { type: "tool_call", name: tool, arguments: { task_name: task, message: `${threadMark(task)} one more part of ${session.marker}, ${mark}` } }, label: `${tool} ${task}` };
+  }
+  if (tool === "wait_agent") {
+    const wait = random();
+    const limit: Record<string, unknown> = wait < 0.4 ? {} : wait < 0.8 ? { timeout_ms: 0 } : { timeout_ms: 300 };
+    return { event: { type: "tool_call", name: tool, arguments: { task_name: task, ...limit } }, label: `${tool} ${task}, timeout ${String(limit["timeout_ms"] ?? "none")}` };
+  }
+  return { event: { type: "tool_call", name: tool, arguments: { task_name: task } }, label: `${tool} ${task}` };
+}
+
+function commandOf(random: () => number, mark: string): string {
+  const word = Commands[Math.floor(random() * Commands.length)]!;
+  const shape = random();
+  if (shape < 0.6) return `${word} ${mark}`;
+  if (shape < 0.7) return `${word} ${mark} && echo "<a> & <b>" > out.txt`;
+  if (shape < 0.8) return `${word} ${mark}\necho the second line`;
+  if (shape < 0.9) return `${word} ${mark} <<'EOF'\nline one\nline two & <three>\nEOF`;
+  return `${word} ${mark} # 构建 ✓ naïve`;
+}
+
+function callOnAMachine(speaker: Speaker, mark: string, writesToRunning: boolean, only?: string): Made {
+  const { random, declared, session, computers, known } = speaker;
+  const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!;
+  const candidates = session.tools.filter((name) => name !== "write_stdin" && !(SubAgentTools as readonly string[]).includes(name));
+  const name = only ?? (candidates.length === 0 ? "exec_command" : pick(candidates));
   const computer = computers.length === 0 ? UnknownComputer : pick(computers);
   const built: Record<string, unknown> =
-    name === "exec_command" ? { cmd: `${pick(Commands)} ${mark}`, computer_id: computer }
-      : name === "edit" ? { path: `${mark}.txt`, old_string: "before", new_string: "after", computer_id: computer }
+    name === "exec_command" ? { cmd: commandOf(random, mark), computer_id: computer }
+      : name === "edit" ? { path: `${mark}.txt`, old_string: "before", new_string: random() < 0.2 ? "" : "after", computer_id: computer }
         : name === "view_image" ? { path: `${mark}.png`, computer_id: computer }
           : {};
   const schema = declared.find((tool) => tool.name === name)?.input_schema;
@@ -136,7 +364,16 @@ function call(
     if (!(required in built)) built[required] = sample(schema?.properties?.[required] ?? {}, required);
   }
   const bound = random();
-  if (bound >= 0.3) return { event: { type: "tool_call", name, arguments: built }, label: `${name} ${String(built["computer_id"])}` };
+  if (bound >= 0.42) return { event: { type: "tool_call", name, arguments: built }, label: `${name} ${String(built["computer_id"])}` };
+  if (bound >= 0.36 && writesToRunning && known.running.length > 0) {
+    const process = pick(known.running);
+    const chars = random() < 0.5 ? "" : `input ${mark}\n`;
+    return { event: { type: "tool_call", name: "write_stdin", arguments: { session_id: process, chars } }, label: `write_stdin to the running process ${process}` };
+  }
+  if (bound >= 0.3) {
+    if (name !== "exec_command") return { event: { type: "tool_call", name, arguments: built }, label: `${name} ${String(built["computer_id"])}` };
+    return { event: { type: "tool_call", name, arguments: { ...built, sandbox_permissions: "require_escalated", justification: `needs more for ${mark}` } }, label: "exec_command escalated" };
+  }
   const break_ = Math.floor(bound / 0.3 * 6);
   if (break_ === 0 && "computer_id" in built) {
     return { event: { type: "tool_call", name, arguments: { ...built, computer_id: UnknownComputer } }, label: `${name} on a computer the Session has not` };
@@ -146,15 +383,13 @@ function call(
     return { event: { type: "tool_call", name, arguments: without }, label: `${name} with no computer` };
   }
   if (break_ === 2) {
-    if (ended.length > 0) {
-      const process = pick(ended);
+    if (known.ended.length > 0) {
+      const process = pick(known.ended);
       return { event: { type: "tool_call", name: "write_stdin", arguments: { session_id: process, chars: `input ${mark}\n` } }, label: `write_stdin to the ended process ${process}` };
     }
     return { event: { type: "tool_call", name: "write_stdin", arguments: { session_id: UnknownProcess, chars: "" } }, label: "write_stdin to a process that is not" };
   }
-  if (break_ === 3 && name === "exec_command") {
-    return { event: { type: "tool_call", name, arguments: { ...built, sandbox_permissions: "require_escalated", justification: `needs more for ${mark}` } }, label: "exec_command escalated" };
-  }
+  if (break_ === 3) return { event: { type: "tool_call", name, arguments: {} }, label: `${name} with no input` };
   if (break_ === 4 && (schema?.required ?? []).length > 0) {
     const dropped = schema!.required![0]!;
     const { [dropped]: _, ...without } = built;
@@ -163,7 +398,7 @@ function call(
   return { event: { type: "tool_call", name: "undeclared_tool", arguments: { of: mark } }, label: "a tool the request did not declare" };
 }
 
-function roundsOfTheTurn(messages: readonly { readonly role?: string; readonly content?: unknown }[]): number {
+function roundsOfTheTurn(messages: readonly Spoken[]): number {
   let rounds = 0;
   for (let at = messages.length - 1; at >= 0; at -= 1) {
     const message = messages[at]!;
@@ -173,7 +408,7 @@ function roundsOfTheTurn(messages: readonly { readonly role?: string; readonly c
   return rounds;
 }
 
-function unpairedIn(messages: readonly { readonly role?: string; readonly content?: unknown }[]): string | undefined {
+function unpairedIn(messages: readonly Spoken[]): string | undefined {
   const declared = new Set<string>();
   let owed: string[] = [];
   for (const [at, message] of messages.entries()) {
