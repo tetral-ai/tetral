@@ -303,7 +303,10 @@ the turn asks the model again with the results. A request that failed after
 it named a call is asked again, or ends its run, only after that call has its
 result. An interrupt's receipt names the calls it closed with their results,
 and the thread places them; a call the receipt left open makes the thread
-leave memory and be loaded again.
+leave memory and be loaded again. So does a receipt that committed the end
+of a command for the run: the receipt does not name the command, and the
+loaded thread takes the session numbers of the commands that still run from
+what is stored.
 
 A command that outlives its call is known to the model by a session number.
 The thread keeps the task of each such number from the settlement that

@@ -29,6 +29,7 @@ use crate::ports::turn_port::{
 use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, TurnPort};
 use crate::prompt::{Announced, DriveSettings, StoredPrompt};
 use crate::scope::ThreadScope;
+use crate::thread::inputs::InputContent;
 use crate::thread::notices::{Owed, Telling, owed};
 use crate::thread::prompt_build::{build_prompt, current_state, drives_added, drives_changed};
 use crate::thread::snapshot::{
@@ -1187,8 +1188,15 @@ fn receive(
     for cancelled in &receipt.cancelled {
         thread.stored.inputs.cancel(cancelled);
     }
+    let mut ends_a_command = false;
     for entry in receipt.committed {
         for input in entry.committed_inputs() {
+            ends_a_command |= thread
+                .stored
+                .inputs
+                .accepted()
+                .iter()
+                .any(|held| held.id == input && held.content == InputContent::TaskNotification);
             thread.stored.inputs.confirm(&input);
         }
         thread.stored.history.place(entry);
@@ -1196,7 +1204,7 @@ fn receive(
     for closed in receipt.closed {
         give_result(thread, pressure, &closed.call, closed.part)?;
     }
-    if thread.stored.calls.open().is_empty() {
+    if thread.stored.calls.open().is_empty() && !ends_a_command {
         Ok(())
     } else {
         Err(Halt::Leaves(ThreadExit::Reload))

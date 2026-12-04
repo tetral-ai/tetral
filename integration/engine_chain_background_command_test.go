@@ -732,6 +732,76 @@ func TestAReadOfARunningCommandWaitsAtLeastFiveSecondsAndItsReplyTellsTheModelWh
 	laptop.wasSentNoOtherTool()
 }
 
+func TestACommandWhoseEndAnInterruptCommitsIsUnknownToTheNextTurnOfTheSameRuntimeAndOfTheNext(t *testing.T) {
+	for _, runtime := range []string{"the same Runtime", "the next Runtime"} {
+		t.Run(runtime, func(t *testing.T) {
+			v := newRelayedConversation(t)
+			c := v.c
+			delivery := v.reachTheRuntimeThroughARelay()
+			laptop := c.connectMachine(v.key, "laptop")
+			agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
+			session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+			v.provider.expect(providerExpectation{ID: "starts", Contains: "start it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
+				callOf("exec_command", map[string]any{"cmd": "serve", "computer_id": computers[0]}),
+			}}})
+			v.provider.expect(providerExpectation{ID: "runs", Contains: "it is up", Answer: textReply("It runs.")})
+			c.sendMessage(v.key, session, "start it")
+			server := laptop.plays(enginetest.CaseRanThenEnded, laptop.nextTool(30*time.Second))
+			server.keepsRunning("it is up\n")
+			v.provider.reached("runs", "finished", 30*time.Second)
+			c.awaitIdle(v.key, session, 1)
+
+			start := v.controller.hold("WriteEvent", beforeItsAnswer, writes(session, "session.status_running"))
+			interrupted := delivery.hold("Interrupt", beforeItsAnswer, nil)
+			server.ends(2, 0, "it is done\n")
+			start.await(30 * time.Second)
+			if claimed := c.count(`SELECT count(*) FROM session_runtime_inbox WHERE session_id=$1 AND input_kind='task_notification' AND run_id IS NOT NULL AND status<>'committed'`, session); claimed != 1 {
+				t.Fatalf("the run that the end of the command starts holds %d notifications that are not committed; want the one", claimed)
+			}
+			c.interrupt(v.key, session)
+			interrupted.await(30 * time.Second)
+			interrupted.release()
+			start.release()
+			c.awaitIdle(v.key, session, 2)
+			if got := c.notifications(session); !reflect.DeepEqual(got, []string{"committed"}) {
+				t.Fatalf("after the interrupt the thread's notifications are %v; want the one, committed", got)
+			}
+			if ended, ordinary := c.count(`SELECT count(*) FROM session_background_tasks WHERE session_id=$1 AND model_session_id=1000 AND terminal_event_id IS NOT NULL`, session), len(v.controller.callsOf("CommitTaskNotificationResult")); ended != 1 || ordinary != 0 {
+				t.Fatalf("the interrupt left %d ended commands with the number 1000 after %d commits of a notification by the Runtime; want the one command ended by the interrupt's own commit", ended, ordinary)
+			}
+			if runtime == "the next Runtime" {
+				v.killRuntime()
+				v.startRuntime()
+			}
+
+			v.provider.expect(providerExpectation{ID: "writes", Contains: "feed it", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
+				callOf("write_stdin", map[string]any{"session_id": 1000, "chars": "late"}),
+			}}})
+			v.provider.expect(providerExpectation{ID: "unknown", Contains: "Unknown process id 1000", Answer: textReply("It has ended.")})
+			c.sendMessage(v.key, session, "feed it")
+			asked := v.provider.reached("writes", "finished", 30*time.Second).asked(t)
+			ended := "user: Process with session ID 1000 has ended.\nWall time: N seconds\nProcess exited with code 0\nStdout:\nit is done\n"
+			if got := timeless(asked.history); len(got) != 6 || !reflect.DeepEqual(got[4:], []string{ended, "user: feed it"}) {
+				t.Fatalf("the turn after the interrupt asked the model with\n%s\nwant the first turn's four entries, then the end of the command once and the message", strings.Join(got, "\n"))
+			}
+			c.eventually("the write to the ended command's number has its result or went to the machine", 30*time.Second, func() (bool, string) {
+				results := c.results(v.key, session)
+				return len(results) >= 2 || len(laptop.tools) > 0, fmt.Sprint(results)
+			})
+			laptop.wasSentNoOtherTool()
+			v.provider.reached("unknown", "finished", 30*time.Second)
+			c.awaitIdle(v.key, session, 3)
+			if got, want := c.results(v.key, session)[1], "error Unknown process id 1000"; got != want {
+				t.Fatalf("the write to the ended command's number has the result %q; want %q", got, want)
+			}
+			if loads := len(v.loadsOf(session)); runtime == "the same Runtime" && loads != 2 {
+				t.Fatalf("the Runtime that applied the interrupt read the thread %d times; want twice, once more after the interrupt committed the end of a command", loads)
+			}
+			laptop.wasSentNoOtherTool()
+		})
+	}
+}
+
 func TestAnInterruptCancelsTheCommandThatHasReportedNothingAndLeavesTheCommandThatWasWrittenToRunning(t *testing.T) {
 	v := newConversation(t)
 	c := v.c
