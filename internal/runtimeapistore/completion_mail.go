@@ -3,7 +3,6 @@ package runtimeapistore
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
@@ -26,14 +25,11 @@ func appendSubagentMailEnvelopeTx(
 	content string,
 	now time.Time,
 ) (runtimecontrol.StoredAgentMailEnvelope, error) {
-	if deliveryID == "" || targetThreadID == "" || sourceToolUseEventID == "" || content == "" || len([]byte(content)) > runtimecontrol.AgentMailContentMaxBytes {
+	if deliveryID == "" || targetThreadID == "" || sourceToolUseEventID == "" || !validAgentMailText(content) {
 		return runtimecontrol.StoredAgentMailEnvelope{}, status.Error(codes.InvalidArgument, "agent mail identity and bounded content are required")
 	}
 	if deliveryID != runtimecontrol.AgentMailDeliveryID(sourceToolUseEventID, targetThreadID) {
 		return runtimecontrol.StoredAgentMailEnvelope{}, status.Error(codes.InvalidArgument, "agent mail delivery identity is invalid")
-	}
-	if content != strings.TrimSpace(content) {
-		return runtimecontrol.StoredAgentMailEnvelope{}, status.Error(codes.InvalidArgument, "agent mail content is not normalized")
 	}
 	if terminal, err := childControlSourceTerminalTx(ctx, tx, scope, sourceToolUseEventID); err != nil {
 		return runtimecontrol.StoredAgentMailEnvelope{}, err
@@ -100,7 +96,7 @@ func appendDeclaredSubagentInitialEnvelopeTx(
 	content string,
 	now time.Time,
 ) (runtimecontrol.StoredAgentMailEnvelope, error) {
-	if targetThreadID == "" || sourceToolUseEventID == "" || !validActorTaskName(targetTaskName) || !validActorInitialPrompt(content) {
+	if targetThreadID == "" || sourceToolUseEventID == "" || !validActorTaskName(targetTaskName) || !validAgentMailText(content) {
 		return runtimecontrol.StoredAgentMailEnvelope{}, status.Error(codes.InvalidArgument, "sub-agent initial input declaration is invalid")
 	}
 	var targetExists bool

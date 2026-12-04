@@ -26,7 +26,7 @@ const (
 	childCreateSourceSubagent        = "subagent_spawn"
 	childCreateSourceReviewerTrunk   = "reviewer_trunk_ensure"
 	childCreateSourceReviewerSidecar = "reviewer_sidecar_ensure"
-	actorTaskNameMaxBytes            = 128
+	actorTaskNameMaxCharacters       = 128
 	actorParentMessageRefsMax        = 8192
 	DefaultMaxOpenSubagents          = 3
 )
@@ -37,7 +37,7 @@ func (s *PostgreSQLStore) CreateSubagentThread(ctx context.Context, request *age
 		logActorBoundaryRejected(s.Logger, request.GetScope(), "create_subagent_thread", request.GetSourceToolUseEventId(), phase, resultErr)
 	}()
 	if request.GetScope() == nil || request.GetSourceToolUseEventId() == "" || !validActorTaskName(request.GetTaskName()) ||
-		!validRequestedAgent(request) || !validActorInitialPrompt(request.GetInitialPrompt()) {
+		!validRequestedAgent(request) || !validAgentMailText(request.GetInitialPrompt()) {
 		return nil, status.Error(codes.InvalidArgument, "sub-agent source Tool, task name, agent, initial prompt, and scope are required")
 	}
 	if !validParentMessageSequences(request.GetParentMessageSequences()) {
@@ -1520,11 +1520,11 @@ func validParentMessageSequences(values []int64) bool {
 }
 
 func validActorTaskName(value string) bool {
-	return value == strings.TrimSpace(value) && value != "" && utf8.ValidString(value) && len([]byte(value)) <= actorTaskNameMaxBytes
+	return value != "" && utf8.ValidString(value) && utf8.RuneCountInString(value) <= actorTaskNameMaxCharacters
 }
 
-func validActorInitialPrompt(value string) bool {
-	return value == strings.TrimSpace(value) && value != "" && utf8.ValidString(value) && len([]byte(value)) <= runtimecontrol.AgentMailContentMaxBytes
+func validAgentMailText(value string) bool {
+	return strings.TrimSpace(value) != "" && utf8.ValidString(value) && len([]byte(value)) <= runtimecontrol.AgentMailContentMaxBytes
 }
 
 func validRequestedAgent(request *agentcontrollerv1.CreateSubagentThreadRequest) bool {

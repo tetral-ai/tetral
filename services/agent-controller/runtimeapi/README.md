@@ -518,9 +518,15 @@ changes provider-context eligibility while retaining the original audit events.
   same transaction. The response returns only the declaring Thread's
   database-assigned stamps.
 - **Child creation authority.** Runtime interprets `spawn_agent` and declares
-  normalized child metadata plus the bounded initial prompt once, together
+  the child metadata plus the bounded initial prompt once, together
   with the exact ordered durable parent Message references selected from
-  public `fork_turns`.
+  public `fork_turns`. A task name is 1 to 128 characters of valid UTF-8,
+  whatever its bytes, as the tool's definition tells the model
+  (`validActorTaskName`). An initial prompt and the content of
+  `DeliverInterAgentMail` are valid UTF-8 of at most 2 MiB that is not empty
+  and not all white space (`validAgentMailText`); the text is stored and
+  handed to the child as it was given, with the white space and the
+  newlines at its ends.
   `CreateSubagentThread` verifies the exact public executable Tool route, live
   parent scope, reference custody and bounds, and source-event
   idempotency without parsing Tool business arguments. The Tool Use may belong

@@ -413,3 +413,125 @@ func TestAChildThatRunsAsAnEarlierVersionOfTheSessionsAgentIsLoadedAsThatListedA
 		t.Fatalf("the two children hold and are loaded as\n%+v\nwant the earlier version of the Session's agent as the agent the list names, and the Session's own version as a copy\n%+v", got, want)
 	}
 }
+
+func (h *heldThread) mailTexts() []string {
+	h.t.Helper()
+	rows, err := h.admin.QueryContext(h.ctx, `SELECT content_json FROM session_runtime_inbox
+		WHERE session_id = $1 AND session_thread_id = $2 AND input_kind = 'agent_mail' ORDER BY accept_order`, h.session, h.thread)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	texts := []string{}
+	for rows.Next() {
+		var content string
+		if err := rows.Scan(&content); err != nil {
+			h.t.Fatal(err)
+		}
+		var mails []struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		}
+		if err := json.Unmarshal([]byte(content), &mails); err != nil || len(mails) != 1 || len(mails[0].Content) != 1 || mails[0].Content[0].Type != "text" {
+			h.t.Fatalf("the mail %s is not one text: %v", content, err)
+		}
+		texts = append(texts, mails[0].Content[0].Text)
+	}
+	if err := rows.Err(); err != nil {
+		h.t.Fatal(err)
+	}
+	return texts
+}
+
+func TestATaskNameIsHeldToItsCharactersAndAPromptOrAMailIsKeptAsItWasGivenUnlessItIsBlank(t *testing.T) {
+	bench := newEngineBench(t)
+	h := bench.threadOf("given_texts")
+	h.store.MaxOpenSubagents = 8
+	h.startRun(h.say("split the work"))
+	creates := func(task, prompt string) (*heldThread, error) {
+		t.Helper()
+		request := inlineAgent(task)
+		request.InitialPrompt = prompt
+		use := h.calls("spawn_agent", "child_create", fmt.Sprintf("toolu_spawn_%d", h.eventsOf("agent.tool_use")))
+		before := h.everything()
+		created, err := h.creates(use, request)
+		if err != nil {
+			if h.everything() != before {
+				t.Fatalf("the refused creation of a task of %d characters left\n%s\nwant the rows as they were\n%s", len([]rune(task)), h.everything(), before)
+			}
+			return nil, err
+		}
+		if created.GetCommitted() == nil {
+			t.Fatalf("the creation of a task of %d characters: %v", len([]rune(task)), created)
+		}
+		return h.childOf(created.GetCommitted().GetChildThreadId()), nil
+	}
+	type outcome struct {
+		Code  codes.Code
+		Name  string
+		Texts []string
+	}
+	of := func(child *heldThread, err error) outcome {
+		if err != nil {
+			return outcome{Code: status.Code(err)}
+		}
+		var name string
+		if err := h.admin.QueryRowContext(h.ctx, `SELECT task_name FROM session_threads WHERE session_id = $1 AND id = $2`, h.session, child.thread).Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		return outcome{Name: name, Texts: child.mailTexts()}
+	}
+	sign := func(count int) string { return strings.Repeat("界", count) }
+	spaced := " lines \n\twith space\n"
+	got := []outcome{
+		of(creates(sign(43), "do it")),
+		of(creates(sign(128), "do it")),
+		of(creates(sign(129), "do it")),
+		of(creates(strings.Repeat("a", 129), "do it")),
+		of(creates(" spaced name ", "do it")),
+		of(creates("", "do it")),
+		of(creates("kept", spaced)),
+		of(creates("empty", "")),
+		of(creates("blank", " \n\t ")),
+	}
+	want := []outcome{
+		{Name: sign(43), Texts: []string{"do it"}},
+		{Name: sign(128), Texts: []string{"do it"}},
+		{Code: codes.InvalidArgument},
+		{Code: codes.InvalidArgument},
+		{Name: " spaced name ", Texts: []string{"do it"}},
+		{Code: codes.InvalidArgument},
+		{Name: "kept", Texts: []string{spaced}},
+		{Code: codes.InvalidArgument},
+		{Code: codes.InvalidArgument},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("the creations answered and stored\n%q\nwant a task name of 1 to 128 characters whatever its bytes, and a prompt kept as it was given unless it is empty or blank\n%q", got, want)
+	}
+
+	worker, err := creates("worker", "do it")
+	if err != nil {
+		t.Fatalf("the creation of the worker: %v", err)
+	}
+	var answers []string
+	for i, text := range []string{spaced, "", " \n\t ", "last"} {
+		use := h.calls("send_message", "child_message", fmt.Sprintf("toolu_sends_%d", i))
+		before := h.everything()
+		answer, err := h.sendsTo(use, worker, text)
+		switch {
+		case err != nil && h.everything() != before:
+			t.Fatalf("the refused mail %q left\n%s\nwant the rows as they were\n%s", text, h.everything(), before)
+		case err != nil:
+			answers = append(answers, status.Code(err).String())
+		case answer.GetCommitted() != nil:
+			answers = append(answers, "accepted")
+		default:
+			answers = append(answers, fmt.Sprint(answer))
+		}
+	}
+	if texts, want := [][]string{answers, worker.mailTexts()}, [][]string{{"accepted", "InvalidArgument", "InvalidArgument", "accepted"}, {"do it", spaced, "last"}}; !reflect.DeepEqual(texts, want) {
+		t.Fatalf("the four mails answered, and the worker holds\n%q\nwant the mail with space at its ends kept as it was given and the empty and the blank one refused\n%q", texts, want)
+	}
+}

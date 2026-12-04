@@ -145,9 +145,12 @@ func TestAChildThatRunsAsAnEarlierVersionOfTheSessionsAgentIsAskedWithThatVersio
 		v.provider.expect(providerExpectation{ID: kind, Thread: kind, Answer: textReply("Done by " + kind + ".")})
 	}
 	v.provider.expect(providerExpectation{ID: "waits", Thread: "main", Contains: "do the part of copy", Answer: calls(about("wait_agent", "earlier"), about("wait_agent", "copy"))})
-	v.provider.expect(providerExpectation{ID: "ends", Thread: "main", Contains: "Done by copy.", Answer: textReply("Both are done.")})
+	v.provider.expect(providerExpectation{ID: "ends", Thread: "main", Contains: "Done by copy.", Held: true, Answer: textReply("Both are done.")})
 	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "Both are done.", Answer: textReply("Noted.")})
 	c.sendMessage(v.key, session, "split the work")
+	v.provider.reached("ends", "arrived", 60*time.Second)
+	c.awaitMailsTakenByTheMainThread(session, 2)
+	v.provider.release("ends")
 	v.provider.reached("notes", "finished", 60*time.Second)
 	c.awaitRest(v.key, session)
 
@@ -175,6 +178,94 @@ func TestAChildThatRunsAsAnEarlierVersionOfTheSessionsAgentIsAskedWithThatVersio
 		"agent named lead, the Session's agent true, version 2, model anthropic/claude-opus-5-5, system You lead., idle",
 	}; !reflect.DeepEqual(listed, want) {
 		t.Errorf("the Session's threads are listed as\n%s\nwant\n%s", strings.Join(listed, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestATaskNameOfUpTo128CharactersOpensAChildWhateverItsBytesAndOneOf129CharactersIsRefusedToTheModel(t *testing.T) {
+	v := newConversation(t)
+	c := v.c
+	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
+	sign := func(count int) string { return strings.Repeat("界", count) }
+	opens := func(name, mark string) providerReplyEvent {
+		return callOf("spawn_agent", map[string]any{"task_name": name, "prompt": named(mark, "do the part of "+mark), "fork_turns": "none"})
+	}
+	marks, names := []string{"short", "long"}, []string{sign(43), sign(128)}
+	v.provider.expect(providerExpectation{ID: "opens three", Thread: "main", Contains: "split the work", Answer: calls(opens(names[0], "short"), opens(names[1], "long"), opens(sign(129), "over"))})
+	for _, mark := range marks {
+		v.provider.expect(providerExpectation{ID: mark, Thread: mark, Answer: textReply("Done by " + mark + ".")})
+	}
+	v.provider.expect(providerExpectation{ID: "waits", Thread: "main", Contains: "do the part of over", Answer: calls(
+		callOf("wait_agent", map[string]any{"task_name": names[0]}), callOf("wait_agent", map[string]any{"task_name": names[1]}))})
+	v.provider.expect(providerExpectation{ID: "ends", Thread: "main", Contains: "final_message", Held: true, Answer: textReply("Both are done.")})
+	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "Both are done.", Answer: textReply("Noted.")})
+	c.sendMessage(v.key, session, "split the work")
+	v.provider.reached("ends", "arrived", 60*time.Second)
+	c.awaitMailsTakenByTheMainThread(session, 2)
+	v.provider.release("ends")
+	noted := v.provider.reached("notes", "finished", 60*time.Second).asked(t)
+	c.awaitRest(v.key, session)
+
+	if got, want := []int{len(names[0]), len([]rune(names[0])), len([]rune(names[1]))}, []int{129, 43, 128}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the two task names are of %d bytes and of %d and %d characters; want %d", got[0], got[1], got[2], want)
+	}
+	ids := c.childrenByName(v.key, session, names...)
+	opened := resultsOf(noted.history, "spawn_agent")
+	slices.Sort(opened)
+	if got, want := opened, []string{
+		"failed: Invalid input for spawn_agent: task_name must be 1 to 128 characters long.",
+		"task_name: " + names[0] + "\nsession_thread_id: " + ids[names[0]] + "\nstatus: delivered",
+		"task_name: " + names[1] + "\nsession_thread_id: " + ids[names[1]] + "\nstatus: delivered",
+	}; !reflect.DeepEqual(got, want) {
+		t.Errorf("the results of spawn_agent are\n%q\nwant a child for the names of 43 and of 128 characters and the one of 129 refused\n%q", got, want)
+	}
+	if got, want := c.storedChildren(session), names[0]+" idle, "+names[1]+" idle"; got != want {
+		t.Errorf("the stored children are %q; want %q", got, want)
+	}
+	for index, mark := range marks {
+		asked := v.provider.reached(mark, "finished", 10*time.Second).asked(t)
+		if want := []string{"user: " + named(mark, "do the part of "+mark)}; !reflect.DeepEqual(asked.history, want) {
+			t.Errorf("the child %s is asked\n%q\nwant\n%q", mark, asked.history, want)
+		}
+		if answer := "user: " + finalAnswer(names[index], "Done by "+mark+"."); !slices.Contains(noted.history, answer) {
+			t.Errorf("the parent's last request holds no final answer of the child %s, %q, in\n%q", mark, answer, noted.history)
+		}
+	}
+}
+
+func TestAPromptAndAMessageWithSpaceAndNewlinesAtTheirEndsReachTheChildAsTheyWereGiven(t *testing.T) {
+	v := newConversation(t)
+	c := v.c
+	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
+	prompt := "  " + named("worker", "do the part of worker") + "\n\tand take care\n\n"
+	message := "\n" + named("worker", "one more thing") + "\n  on two lines\n"
+	v.provider.expect(providerExpectation{ID: "opens", Thread: "main", Contains: "start it", Answer: calls(
+		callOf("spawn_agent", map[string]any{"task_name": "worker", "prompt": prompt, "fork_turns": "none"}))})
+	v.provider.expect(providerExpectation{ID: "works", Thread: "worker", Answer: textReply("Worked.")})
+	v.provider.expect(providerExpectation{ID: "writes", Thread: "main", Contains: "do the part of worker", Held: true, Answer: calls(
+		callOf("send_message", map[string]any{"task_name": "worker", "message": message}))})
+	v.provider.expect(providerExpectation{ID: "works again", Thread: "worker", Contains: "one more thing", Answer: textReply("Worked again.")})
+	v.provider.expect(providerExpectation{ID: "ends", Thread: "main", Contains: "one more thing", Held: true, Answer: textReply("Both are sent.")})
+	v.provider.expect(providerExpectation{ID: "notes", Thread: "main", Contains: "Both are sent.", Answer: textReply("Noted.")})
+	c.sendMessage(v.key, session, "start it")
+	first := v.provider.reached("works", "finished", 60*time.Second).asked(t)
+	v.provider.reached("writes", "arrived", 60*time.Second)
+	c.awaitMailsTakenByTheMainThread(session, 1)
+	v.provider.release("writes")
+	second := v.provider.reached("works again", "finished", 60*time.Second).asked(t)
+	v.provider.reached("ends", "arrived", 60*time.Second)
+	c.awaitMailsTakenByTheMainThread(session, 2)
+	v.provider.release("ends")
+	noted := v.provider.reached("notes", "finished", 60*time.Second).asked(t)
+	c.awaitRest(v.key, session)
+
+	read := [][]string{first.history, second.history}
+	if want := [][]string{{"user: " + prompt}, {"user: " + prompt, "assistant: Worked.", "user: " + message}}; !reflect.DeepEqual(read, want) {
+		t.Errorf("the child's two requests hold\n%q\nwant the prompt and the message as they were given, with the space and the newlines at their ends\n%q", read, want)
+	}
+	worker := c.childrenByName(v.key, session, "worker")["worker"]
+	sent := append(resultsOf(noted.history, "spawn_agent"), resultsOf(noted.history, "send_message")...)
+	if want := []string{"task_name: worker\nsession_thread_id: " + worker + "\nstatus: delivered", "task_name: worker\nsession_thread_id: " + worker + "\nstatus: delivered"}; !reflect.DeepEqual(sent, want) {
+		t.Errorf("the results of spawn_agent and of send_message are\n%q\nwant both delivered\n%q", sent, want)
 	}
 }
 
