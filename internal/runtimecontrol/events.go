@@ -45,6 +45,11 @@ func (s ThreadMutationScope) PublicProjection(eventType string) (string, bool) {
 	}
 }
 
+func (s ThreadMutationScope) PublicProjectionOfACall(eventType string, evaluatedPermission string) (string, bool) {
+	visibility, sessionVisible := s.PublicProjection(eventType)
+	return visibility, sessionVisible || (visibility == "public" && evaluatedPermission == "ask")
+}
+
 func LockThreadMutationTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (ThreadMutationScope, error) {
 	if err := RequireThreadMutationAllowedTx(ctx, tx, scope); err != nil {
 		return ThreadMutationScope{}, err

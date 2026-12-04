@@ -220,6 +220,9 @@ func (s *PostgreSQLStore) WriteEvent(ctx context.Context, request *agentcontroll
 			runOpened = true
 		}
 		visibility, sessionVisible := threadScope.PublicProjection(durableEventType)
+		if toolDeclaration != nil {
+			visibility, sessionVisible = threadScope.PublicProjectionOfACall(durableEventType, toolProjection.EvaluatedPermission)
+		}
 		sequence, err := runtimecontrol.NextSessionEventSequenceTx(ctx, tx, request.GetScope())
 		if err != nil {
 			return err

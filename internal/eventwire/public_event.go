@@ -40,6 +40,10 @@ const (
 )
 
 func MarshalPublicEvent(id string, eventType string, payload json.RawMessage, processedAt *string, deliveryStatus string) ([]byte, error) {
+	return MarshalSessionStreamEvent(id, eventType, payload, processedAt, deliveryStatus, "")
+}
+
+func MarshalSessionStreamEvent(id string, eventType string, payload json.RawMessage, processedAt *string, deliveryStatus string, subAgentThreadID string) ([]byte, error) {
 	fields := map[string]json.RawMessage{}
 	if len(bytes.TrimSpace(payload)) > 0 {
 		if err := json.Unmarshal(payload, &fields); err != nil {
@@ -61,6 +65,13 @@ func MarshalPublicEvent(id string, eventType string, payload json.RawMessage, pr
 	processedAtJSON, err := json.Marshal(processedAt)
 	if err != nil {
 		return nil, err
+	}
+	if subAgentThreadID != "" && AsksTheClientOrAnswersIt(eventType) {
+		threadJSON, err := json.Marshal(subAgentThreadID)
+		if err != nil {
+			return nil, err
+		}
+		fields["session_thread_id"] = threadJSON
 	}
 	fields["id"] = idJSON
 	fields["type"] = typeJSON
@@ -111,10 +122,10 @@ var storedServedKeys = map[string][]string{
 	eventTypeUserMessage:                 {"content"},
 	eventTypeAgentMessage:                {"content"},
 	eventTypeUserInterrupt:               {"session_thread_id"},
-	eventTypeUserToolConfirmation:        {"tool_use_id", "result", "deny_message", "session_thread_id"},
-	eventTypeAgentToolUse:                {"name", "input", "evaluated_permission", "evaluation", "session_thread_id"},
+	eventTypeUserToolConfirmation:        {"tool_use_id", "result", "deny_message"},
+	eventTypeAgentToolUse:                {"name", "input", "evaluated_permission", "evaluation"},
 	eventTypeAgentToolResult:             {"tool_use_id", "content", "is_error"},
-	eventTypeAgentMCPToolUse:             {"name", "input", "mcp_server_name", "evaluated_permission", "evaluation", "session_thread_id"},
+	eventTypeAgentMCPToolUse:             {"name", "input", "mcp_server_name", "evaluated_permission", "evaluation"},
 	eventTypeAgentMCPToolResult:          {"mcp_tool_use_id", "content", "is_error"},
 	eventTypeSessionError:                {"error"},
 	eventTypeSessionComputerReplaced:     {"computer_id"},
@@ -127,6 +138,15 @@ var storedServedKeys = map[string][]string{
 	eventTypeSessionStatusRunning:        {},
 	eventTypeSessionStatusTerminated:     {},
 	eventTypeSpanModelRequestStart:       {},
+}
+
+func AsksTheClientOrAnswersIt(eventType string) bool {
+	switch eventType {
+	case eventTypeAgentToolUse, eventTypeAgentMCPToolUse, eventTypeUserToolConfirmation:
+		return true
+	default:
+		return false
+	}
 }
 
 func projectPublicPayload(eventType string, fields map[string]json.RawMessage) (map[string]json.RawMessage, error) {

@@ -54,7 +54,12 @@ holds the signed `session_events` page token.
 - Every public read returns only `visibility = 'public'` rows. Only the Session
   reads apply `session_visible = TRUE`; the Thread reads do not, so a public
   event hidden from the Session view (for example a sub-thread `agent.tool_use`
-  outside the allowlist) is still listed and counted by its Thread view.
+  that was allowed or denied) is still listed and counted by its Thread view.
+- A Session read marks an event of a thread other than the main thread with
+  that thread (`Event.SubAgentThreadOnSessionFeed`); a Thread read marks none.
+  `eventwire.MarshalSessionStreamEvent` serves the mark as `session_thread_id`
+  on an `agent.tool_use`, an `agent.mcp_tool_use` and a
+  `user.tool_confirmation`, the events of a call that waits for the client.
 - Non-public and `approval_reviewer` Threads are excluded per row by the Session
   reads, through the `session_threads` join, and once per read by the Thread
   reads, where such a Thread reads as not found (`ensureReadableThreadTx`).

@@ -159,8 +159,8 @@ func TestSessionEventIngressProjectsAllPublicChildEventVariants(t *testing.T) {
 		{
 			id:        "sevt_http_child_created",
 			eventType: "session.thread_created",
-			payload:   `{"session_thread_id":"sthr_created_distinct","parent_thread_id":"sthr_parent_distinct","role":"subagent","visibility":"public","task_name":"callable_created","agent_type":"worker"}`,
-			want:      map[string]any{"session_thread_id": "sthr_created_distinct", "agent_name": "callable_created", "workflow_run_id": nil},
+			payload:   `{"session_thread_id":"sthr_created_distinct","parent_thread_id":"sthr_parent_distinct","role":"subagent","visibility":"public","task_name":"callable_created","agent_name":"listed_worker"}`,
+			want:      map[string]any{"session_thread_id": "sthr_created_distinct", "agent_name": "listed_worker", "workflow_run_id": nil},
 		},
 		{
 			id:        "sevt_http_child_running",

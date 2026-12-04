@@ -25,17 +25,18 @@ const (
 )
 
 type Event struct {
-	ID             string          `json:"id"`
-	Type           string          `json:"type"`
-	SessionID      string          `json:"session_id"`
-	ThreadID       string          `json:"thread_id,omitempty"`
-	Payload        json.RawMessage `json:"payload"`
-	ProcessedAt    *string         `json:"processed_at"`
-	DeliveryStatus string          `json:"delivery_status,omitempty"`
+	ID                          string          `json:"id"`
+	Type                        string          `json:"type"`
+	SessionID                   string          `json:"session_id"`
+	ThreadID                    string          `json:"thread_id,omitempty"`
+	SubAgentThreadOnSessionFeed string          `json:"-"`
+	Payload                     json.RawMessage `json:"payload"`
+	ProcessedAt                 *string         `json:"processed_at"`
+	DeliveryStatus              string          `json:"delivery_status,omitempty"`
 }
 
 func (event Event) MarshalJSON() ([]byte, error) {
-	return eventwire.MarshalPublicEvent(event.ID, event.Type, event.Payload, event.ProcessedAt, event.DeliveryStatus)
+	return eventwire.MarshalSessionStreamEvent(event.ID, event.Type, event.Payload, event.ProcessedAt, event.DeliveryStatus, event.SubAgentThreadOnSessionFeed)
 }
 
 type ListOptions struct {

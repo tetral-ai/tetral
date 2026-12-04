@@ -532,7 +532,8 @@ func publicEventSessionVisible(eventType string, sessionThreadID string, mainThr
 		"session.thread_status_running",
 		"session.thread_status_idle",
 		"session.thread_status_rescheduled",
-		"session.thread_status_terminated":
+		"session.thread_status_terminated",
+		EventTypeUserToolConfirmation:
 		return true
 	default:
 		return false

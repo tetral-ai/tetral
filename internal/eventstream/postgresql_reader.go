@@ -146,7 +146,8 @@ func (r *PostgreSQLReader) ListSessionEvents(ctx context.Context, ws workspace.I
 		args = append(args, options.Limit+1)
 
 		query := fmt.Sprintf(
-			`SELECT e.event_id, COALESCE(e.session_thread_id, ''), e.sequence, e.insert_stream_position, e.type, e.payload_json, e.processed_at, COALESCE(e.delivery_status, '')
+			`SELECT e.event_id, COALESCE(e.session_thread_id, ''), e.sequence, e.insert_stream_position, e.type, e.payload_json, e.processed_at, COALESCE(e.delivery_status, ''),
+			        CASE WHEN t.role IS DISTINCT FROM 'main' THEN COALESCE(e.session_thread_id, '') ELSE '' END
 			   FROM session_events e
 			   LEFT JOIN session_threads t
 			     ON t.workspace_id = e.workspace_id
@@ -270,7 +271,7 @@ func (r *PostgreSQLReader) ListThreadEvents(ctx context.Context, ws workspace.ID
 		args = append(args, options.Limit+1)
 
 		query := fmt.Sprintf(
-			`SELECT e.event_id, COALESCE(e.session_thread_id, ''), e.sequence, e.sequence, e.type, e.payload_json, e.processed_at, COALESCE(e.delivery_status, '')
+			`SELECT e.event_id, COALESCE(e.session_thread_id, ''), e.sequence, e.sequence, e.type, e.payload_json, e.processed_at, COALESCE(e.delivery_status, ''), ''
 			   FROM session_events e
 			  WHERE e.workspace_id = $1
 			    AND e.session_id = $2
@@ -494,6 +495,9 @@ func (r *PostgreSQLReader) listEventChanges(ctx context.Context, scope ReadScope
 				return err
 			}
 			change.Event.SessionID = scope.SessionID
+			if scope.ThreadID == "" && change.ThreadRole != "main" {
+				change.Event.SubAgentThreadOnSessionFeed = change.Event.ThreadID
+			}
 			if payload.Valid {
 				change.Event.Payload = []byte(payload.String)
 			}
@@ -626,6 +630,7 @@ func scanEventRows(rows interface {
 			&payload,
 			&processedAt,
 			&event.DeliveryStatus,
+			&event.SubAgentThreadOnSessionFeed,
 		); err != nil {
 			return nil, nil, err
 		}

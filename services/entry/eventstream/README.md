@@ -260,8 +260,17 @@ and approval-reviewer threads are excluded from both.
 The session-visible cross-post set is closed: `agent.thread_message_sent`,
 `agent.thread_message_received`, `session.thread_created`,
 `session.thread_status_running`, `session.thread_status_idle`,
-`session.thread_status_rescheduled`, `session.thread_status_terminated`. All
-other child-thread events are written `session_visible = false`. A deleted
+`session.thread_status_rescheduled`, `session.thread_status_terminated`, a
+declared call (`agent.tool_use`, `agent.mcp_tool_use`) whose
+`evaluated_permission` is `ask`, and the `user.tool_confirmation` that answers
+it. All other child-thread events are
+written `session_visible = false`: a call that was allowed or denied, its
+result, the child's messages and its `session.error` are on the child's stream
+only. On the Session feed a declared call and a `user.tool_confirmation` of a
+thread other than the main thread carry `session_thread_id`, set to that
+thread; on the thread's own feed, and for the main thread on both feeds, they
+carry none. The reader sets the field from the row's thread, and no stored
+payload of these events may hold it. A deleted
 session reads as `404` when a stream opens, on lists and on every Thread read,
 and never confirms a foreign one (`ensureReadableSessionTx` /
 `ensureReadableThreadTx` gate those reads on `sessions.lifecycle_state`). An
@@ -387,8 +396,10 @@ its public event serves: the one feed writer
 (`internal/sessioneventwrite.InsertInitialTx`) refuses any other key through
 `eventwire.UnservedStoredKey`, so the projection serves such a payload as
 stored. It renders only where a public field differs from its stored one: the
-thread lineage names of `agent.thread_message_*` and `session.thread_*`, and the
-`stop_details` and `workflow_run_id` fields it adds.
+thread lineage names of `agent.thread_message_*` and `session.thread_*`, the
+`stop_details` and `workflow_run_id` fields it adds, and the `session_thread_id`
+of a sub-agent's waiting call and its answer, which
+`MarshalSessionStreamEvent` adds on the Session feed from the row's thread.
 
 - **Invariants a replacement must preserve**: no generic `payload` or
   `session_id`/`thread_id` envelope on the wire; row metadata wins over payload
@@ -396,7 +407,9 @@ thread lineage names of `agent.thread_message_*` and `session.thread_*`, and the
 - **Conformance**:
   `TestMarshalPublicEventFlattensPayloadAndKeepsRowMetadataAuthoritative`,
   `TestUnservedStoredKeyNamesAnInternalModelRequestEndField`,
-  `TestMarshalPublicEventOmitsPrimaryThreadAgentNameAliases`.
+  `TestMarshalPublicEventOmitsPrimaryThreadAgentNameAliases`,
+  `TestACallOfASubAgentThatAsksTheClientAndItsAnswerAreOnTheSessionsStreamWithTheirThreadAndEveryOtherEventOfItsTurnIsOnItsOwnStreamOnly`
+  (`internal/runtimeapistore`).
 
 ### Attachment rendering
 
