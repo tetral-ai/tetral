@@ -3,15 +3,16 @@
 //! processes, each on its own controlled clock, with real restricted
 //! processes and real directories: the reports and their sequence, the
 //! initial wait under `kill` and `detach`, its clamp and a start that never
-//! comes within it, a detached command's lifetime, the working directory and
-//! its errors, the environment, the descriptor limit the App Server raised,
+//! comes within it, a detached command's lifetime, the working directory, also
+//! one given as a link retargeted after the preparation, and its errors, the
+//! environment, the descriptor limit the App Server raised,
 //! the exit facts, the end of a task's processes, the metrics and the trace
 //! context of a task. The test seams
 //! these tests use are those `tetral_tests::tasks` and
 //! `tetral_tests::machine` name.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -155,6 +156,51 @@ fn a_command_runs_in_its_directory_with_the_cleaned_environment_and_separate_str
     expected["stderr"] = json!("err");
     assert_eq!(summary(&terminal), expected, "{terminal:#}");
     case.observe("FOO from env; TERM, NO_COLOR, PAGER and GIT_PAGER fixed; no name beginning with TETRAL_ in the command's environment, neither the App Server's nor the call's TETRAL_HOME and TETRAL_EXTRA; pwd the joined directory; stderr apart");
+    case.pass();
+}
+
+#[test]
+fn a_command_sent_with_a_link_retargeted_after_the_preparation_starts_in_the_links_new_target() {
+    let _socket_dir = socket_directory::isolated();
+    let record = tetral_tests::record!();
+    let mut case = record.case(
+        "a Session prepared through a link that then points elsewhere, and a command whose cwd is the link",
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let tasks = TaskMachine::start(&mut case, directory.path());
+    let base = directory.path().canonicalize().unwrap();
+    let target = |name: &str| {
+        let path = base.join(name);
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("marker"), name).unwrap();
+        path
+    };
+    let (first, second) = (target("first"), target("second"));
+    let link = base.join("link");
+    symlink(&first, &link).unwrap();
+    let prepared = tasks.prepare("sess_link", "bind_link", &link, None);
+    tasks.wait_prepared(&prepared);
+    let saved = tasks.session_report(&prepared)["cwd"].clone();
+
+    fs::remove_file(&link).unwrap();
+    symlink(&second, &link).unwrap();
+    tasks.execute_with(
+        "sess_link",
+        "bind_link",
+        "task_link",
+        json!({"cmd": "pwd -P; cat marker", "cwd": link}),
+        policy(&link, "disabled"),
+        None,
+    );
+    let terminal = tasks.terminal("task_link");
+
+    assert_eq!(saved, json!(first));
+    assert_eq!(
+        summary(&terminal),
+        exited(&format!("{}\nsecond", second.display())),
+        "{terminal:#}"
+    );
+    case.observe("the preparation reported the link's first target; after the link pointed at the second, the command sent with the link as its cwd printed the second directory and its marker");
     case.pass();
 }
 
