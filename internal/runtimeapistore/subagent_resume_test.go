@@ -3,6 +3,7 @@ package runtimeapistore
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -161,5 +162,32 @@ func TestAResumeIsNoInterruptForTheBarrierOfItsThread(t *testing.T) {
 	loaded, err := h.store.LoadContext(child.caller, &agentcontrollerv1.LoadContextRequest{Scope: child.scope})
 	if err != nil || loaded.GetThread().GetSettledInterruptOrder() != interrupt {
 		t.Fatalf("the child loads with the last committed interrupt at the order %d (%v); want %d, the interrupt's own, so that the mail at %d stands after it", loaded.GetThread().GetSettledInterruptOrder(), err, interrupt, mail)
+	}
+}
+
+func TestAnApprovalGivenBeforeTheResumeOfItsOpenChildIsLoadedBehindNoInterrupt(t *testing.T) {
+	bench := newEngineBench(t)
+	h := bench.threadOf("resume_after_approval")
+	child := h.parentOf("worker")[0]
+	asked := child.askedWith(commandOn(child.laptop.ComputerID, "toolu_ask", "make", "ask"))[0]
+	child.rest("requires_action", asked)
+	child.answer(asked, "allow", "")
+	if answer := resumeAnswer(h.resumes(h.calls("resume_agent", "child_resume", "toolu_resumes"), child)); answer != "committed ALREADY_ACTIVE" {
+		t.Fatalf("the resume of the open child answered %q", answer)
+	}
+	approval, resume := child.orderOf("tool_confirmation"), child.orderOf("resume_control")
+	if approval == 0 || approval >= resume {
+		t.Fatalf("the child's approval and resume rows have the orders %d and %d; the test needs the approval before the resume", approval, resume)
+	}
+	loaded, err := h.store.LoadContext(child.caller, &agentcontrollerv1.LoadContextRequest{Scope: child.scope})
+	if err != nil {
+		t.Fatalf("the load of the child: %v", err)
+	}
+	got := []string{fmt.Sprintf("last committed interrupt at %d", loaded.GetThread().GetSettledInterruptOrder())}
+	for _, input := range loaded.GetInputs() {
+		got = append(got, fmt.Sprintf("%s %s at %d", input.GetInputKind(), input.GetStatus(), input.GetAcceptOrder()))
+	}
+	if want := []string{"last committed interrupt at 0", fmt.Sprintf("tool_confirmation queued at %d", approval)}; !slices.Equal(got, want) {
+		t.Fatalf("the child loads with\n%q\nwant no interrupt and the approval\n%q\na resume at %d is no interrupt that the approval stands behind", got, want, resume)
 	}
 }
