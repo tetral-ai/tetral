@@ -2,6 +2,7 @@
 
 pub mod authorize;
 pub mod config;
+pub mod connected;
 pub mod grpc_server;
 pub mod handlers;
 pub mod http_server;

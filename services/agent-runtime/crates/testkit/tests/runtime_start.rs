@@ -6,6 +6,7 @@ use tetral_observability::{Cause, Metrics};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ports::TokenPort;
+use tetral_runtime_core::ports::reviewer_port::UnavailableReviewer;
 use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_client::AgentRuntimeServiceClient;
 use tetral_runtime_kernel::{
     CommandFailure, Instant, Mark, ProcessPhase, Scope, TaskFailure, now, sleep,
@@ -33,7 +34,8 @@ use tokio::sync::oneshot;
 use tonic::Code;
 use tonic::metadata::MetadataValue;
 
-type FakeLevel<T> = ServerLevel<FakeAgentControllerCalls, T, FakeGatewayStreams>;
+type FakeLevel<T> =
+    ServerLevel<FakeAgentControllerCalls, T, FakeGatewayStreams, UnavailableReviewer>;
 type Started = tetral_runtime_kernel::Task<Result<(), CommandFailure>>;
 type Sample = (String, Vec<(String, String)>, f64);
 
@@ -88,6 +90,7 @@ fn start_with<T: TokenPort>(
                 calls,
                 tokens,
                 gateway: fake_gateway().0,
+                reviewer: UnavailableReviewer,
             };
             let mut level = ServerLevel::new(config, ports, metrics);
             level.grpc_listen = grpc_listen;

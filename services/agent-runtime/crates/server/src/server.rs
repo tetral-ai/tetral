@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use tetral_observability::{Cause, FieldValue, Metrics, write_failure};
 use tetral_runtime_core::ids::RuntimeProcessId;
 use tetral_runtime_core::ports::process_port::ProcessPhase as ReportedPhase;
-use tetral_runtime_core::ports::reviewer_port::UnavailableReviewer;
+use tetral_runtime_core::ports::reviewer_port::ReviewerPort;
 use tetral_runtime_core::ports::{ProcessPort, TokenPort};
 use tetral_runtime_core::session::{
     BINDINGS_PER_CHECK, Handoff, Registration, RegistrySettings, SessionCapacity, SessionRegistry,
@@ -33,15 +33,16 @@ const COMPONENT: &str = "agent-runtime";
 const STARTUP_MESSAGE: &str = "runtime startup failed";
 pub const UNKNOWN_CAUSE: &str = "unknown";
 
-pub struct ServerPorts<B, T, G> {
+pub struct ServerPorts<B, T, G, V> {
     pub calls: B,
     pub tokens: T,
     pub gateway: G,
+    pub reviewer: V,
 }
 
-pub struct ServerLevel<B, T, G> {
+pub struct ServerLevel<B, T, G, V> {
     pub config: RuntimeConfig,
-    pub ports: ServerPorts<B, T, G>,
+    pub ports: ServerPorts<B, T, G, V>,
     pub grpc_listen: SocketAddr,
     pub http_listen: SocketAddr,
     state: (RuntimeState, RuntimeStateOwner),
@@ -76,12 +77,12 @@ impl CauseCategory {
     }
 }
 
-impl<B, T, G> ServerLevel<B, T, G> {
+impl<B, T, G, V> ServerLevel<B, T, G, V> {
     pub fn new(
         config: RuntimeConfig,
-        ports: ServerPorts<B, T, G>,
+        ports: ServerPorts<B, T, G, V>,
         metrics: &Metrics,
-    ) -> ServerLevel<B, T, G> {
+    ) -> ServerLevel<B, T, G, V> {
         ServerLevel {
             grpc_listen: config.grpc_listen,
             http_listen: config.http_listen,
@@ -96,7 +97,7 @@ impl<B, T, G> ServerLevel<B, T, G> {
     }
 }
 
-pub async fn start_server<B, T, G, L>(
+pub async fn start_server<B, T, G, V, L>(
     scope: Scope,
     mut start: ProcessStart,
     parsed: Result<RuntimeConfig, ConfigError>,
@@ -106,7 +107,8 @@ where
     B: AgentControllerCalls,
     T: TokenPort + Send + Sync + 'static,
     G: ProviderStreams,
-    L: FnOnce(RuntimeConfig, &Metrics) -> Result<ServerLevel<B, T, G>, StartFailure>,
+    V: ReviewerPort,
+    L: FnOnce(RuntimeConfig, &Metrics) -> Result<ServerLevel<B, T, G, V>, StartFailure>,
 {
     let config = match parsed {
         Ok(config) => config,
@@ -119,15 +121,16 @@ where
     }
 }
 
-async fn run_server<B, T, G>(
+async fn run_server<B, T, G, V>(
     scope: Scope,
     mut start: ProcessStart,
-    level: ServerLevel<B, T, G>,
+    level: ServerLevel<B, T, G, V>,
 ) -> Result<(), CommandFailure>
 where
     B: AgentControllerCalls,
     T: TokenPort + Send + Sync + 'static,
     G: ProviderStreams,
+    V: ReviewerPort,
 {
     let ServerLevel {
         config,
@@ -177,7 +180,7 @@ where
     );
     let registry = SessionRegistry::start(
         &root,
-        (agent_controller.clone(), model, UnavailableReviewer),
+        (agent_controller.clone(), model, ports.reviewer),
         &start.metrics,
         settings,
     );
