@@ -199,7 +199,8 @@ message LoadedThread {
   string session_thread_id = 1;
   string role = 2;
   string visibility = 3;
-  string agent_type = 4;
+  reserved 4;
+  reserved "agent_type";
   optional string parent_thread_id = 5;
   optional string task_name = 6;
   optional string parent_task_name = 7;
@@ -212,6 +213,21 @@ message LoadedThread {
   optional string retry_at = 14;
   IdleStopReason stop_reason = 15;
   int64 settled_interrupt_order = 16;
+  oneof agent {
+    PredefinedAgent predefined = 17;
+    SelfCopyAgent self_copy = 18;
+    InlineAgent inline = 19;
+  }
+}
+
+message PredefinedAgent {
+  string name = 1;
+}
+message SelfCopyAgent {}
+message InlineAgent {
+  string name = 1;
+  optional string description = 2;
+  optional string system = 3;
 }
 
 message IdleStopReason {
@@ -835,11 +851,15 @@ message CreateSubagentThreadRequest {
   RuntimeScope scope = 1;
   string source_tool_use_event_id = 2;
   string task_name = 3;
-  string agent_type = 4;
-  reserved 5;
-  reserved "fork_turns";
+  reserved 4, 5;
+  reserved "agent_type", "fork_turns";
   string initial_prompt = 6;
   repeated int64 parent_message_sequences = 7;
+  oneof agent {
+    PredefinedAgent predefined = 8;
+    SelfCopyAgent self_copy = 9;
+    InlineAgent inline = 10;
+  }
 }
 
 message CreateSubagentThreadResponse {
@@ -946,8 +966,10 @@ message ChildThreadFact {
   string role = 3;
   string visibility = 4;
   string task_name = 5;
-  string agent_type = 6;
+  reserved 6;
+  reserved "agent_type";
   string status = 7;
+  string agent_name = 8;
 }
 
 message DeliverInterAgentMailRequest {

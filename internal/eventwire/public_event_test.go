@@ -70,12 +70,12 @@ func TestMarshalPublicEventProjectsRuntimeAPIChildVariantsWithExactLineage(t *te
 			},
 		},
 		{
-			name:      "thread created uses callable task name",
+			name:      "thread created uses its agent's name",
 			eventType: "session.thread_created",
-			payload:   `{"type":"session.thread_created","session_thread_id":"sthr_created_distinct","parent_thread_id":"sthr_parent_distinct","role":"subagent","visibility":"public","agent_type":"worker","task_name":"callable_created","source_tool_use_event_id":"sevt_tool_created"}`,
+			payload:   `{"type":"session.thread_created","session_thread_id":"sthr_created_distinct","parent_thread_id":"sthr_parent_distinct","role":"subagent","visibility":"public","agent_name":"listed_worker","task_name":"callable_created","source_tool_use_event_id":"sevt_tool_created"}`,
 			want: map[string]any{
 				"session_thread_id": "sthr_created_distinct",
-				"agent_name":        "callable_created",
+				"agent_name":        "listed_worker",
 				"workflow_run_id":   nil,
 			},
 		},

@@ -3,7 +3,9 @@
     "session_thread_id": "thr_0000000000000001",
     "role": "subagent",
     "visibility": "public",
-    "agent_type": "worker",
+    "predefined": {
+      "name": "worker"
+    },
     "parent_thread_id": "thr_actor_production_parent",
     "task_name": "durable-child",
     "status": "idle"

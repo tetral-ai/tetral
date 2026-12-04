@@ -11,7 +11,7 @@ import (
 
 type ChildThread struct {
 	WorkspaceID, SessionID, ThreadID, ParentThreadID string
-	Role, Visibility, AgentType, TaskName            string
+	Role, Visibility, AgentJSON, TaskName            string
 	SourceToolUseEventID                             string
 	IsTrunk                                          bool
 	Now                                              time.Time
@@ -21,10 +21,10 @@ func InsertChildThreadTx(ctx context.Context, tx *dbconnect.Tx, child ChildThrea
 	_, err := tx.Exec(ctx,
 		`INSERT INTO session_threads (
 			workspace_id, id, session_id, parent_thread_id, role, visibility, status,
-			agent_type, title, task_name, source_tool_use_event_id, is_trunk, created_at, last_active_at, updated_at
+			agent_json, title, task_name, source_tool_use_event_id, is_trunk, created_at, last_active_at, updated_at
 		) VALUES ($1,$2,$3,$4,$5,$6,'idle',$7,$8,$9,$10,$11,$12,$12,$12)`,
 		child.WorkspaceID, child.ThreadID, child.SessionID, child.ParentThreadID,
-		child.Role, child.Visibility, child.AgentType, nullString(child.TaskName), nullString(child.TaskName),
+		child.Role, child.Visibility, nullString(child.AgentJSON), nullString(child.TaskName), nullString(child.TaskName),
 		nullString(child.SourceToolUseEventID), child.IsTrunk, child.Now,
 	)
 	return err

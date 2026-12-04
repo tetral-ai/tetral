@@ -342,8 +342,8 @@ func seedIdleSessions(t *testing.T, admin *sql.DB, ws workspace.ID, count int) {
 		 SELECT $1, 'sesn_' || $1 || '_' || i, 'thr_main_' || i, 'session', 'idle', 'active', 'agent_' || $1, 1, now(), now() FROM generate_series(1, $2::int) AS i`,
 		`INSERT INTO session_threads (workspace_id, id, session_id, role, visibility, status, created_at, last_active_at, updated_at)
 		 SELECT $1, 'thr_main_' || i, 'sesn_' || $1 || '_' || i, 'main', 'public', 'idle', now(), now(), now() FROM generate_series(1, $2::int) AS i`,
-		`INSERT INTO session_threads (workspace_id, id, session_id, parent_thread_id, role, visibility, status, task_name, created_at, last_active_at, updated_at)
-		 SELECT $1, 'thr_child_' || i, 'sesn_' || $1 || '_' || i, 'thr_main_' || i, 'subagent', 'public', 'idle', 'child', now(), now(), now() FROM generate_series(1, $2::int) AS i`,
+		`INSERT INTO session_threads (workspace_id, id, session_id, parent_thread_id, role, visibility, status, agent_json, task_name, created_at, last_active_at, updated_at)
+		 SELECT $1, 'thr_child_' || i, 'sesn_' || $1 || '_' || i, 'thr_main_' || i, 'subagent', 'public', 'idle', '{"type":"inline","name":"child","description":null,"system":null}', 'child', now(), now(), now() FROM generate_series(1, $2::int) AS i`,
 	} {
 		args := []any{string(ws)}
 		if strings.Contains(statement, "generate_series") {

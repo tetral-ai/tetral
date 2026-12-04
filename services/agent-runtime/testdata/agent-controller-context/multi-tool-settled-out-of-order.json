@@ -3,7 +3,6 @@
     "session_thread_id": "sthr_multi_tool_cold",
     "role": "main",
     "visibility": "public",
-    "agent_type": "default",
     "status": "idle"
   },
   "latest_ended_request": {

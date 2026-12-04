@@ -16,6 +16,20 @@ pub enum ThreadRole {
     Reviewer,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ThreadAgent {
+    Main,
+    Predefined {
+        name: String,
+    },
+    SelfCopy,
+    Inline {
+        name: String,
+        description: Option<String>,
+        system: Option<String>,
+    },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThreadStatus {
     Idle,
@@ -48,6 +62,7 @@ pub enum IdleStop {
 pub struct ThreadFacts {
     pub thread: SessionThreadId,
     pub role: ThreadRole,
+    pub agent: ThreadAgent,
     pub status: ThreadStatus,
     pub run: Option<OpenRun>,
     pub owed_error: Option<IdleStop>,

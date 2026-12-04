@@ -17,6 +17,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/runtimeinput"
+	"github.com/tetral-ai/tetral/internal/threadagent"
 
 	"github.com/tetral-ai/tetral/internal/runtimeconfig"
 
@@ -303,6 +304,32 @@ func loadThreadPromptTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 	return prompt, nil
 }
 
+func setLoadedThreadAgentTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, thread *agentcontrollerv1.LoadedThread, agentJSON string) error {
+	stored, err := threadagent.Parse(agentJSON)
+	if err != nil {
+		return err
+	}
+	if stored.Type == threadagent.TypeInline {
+		thread.Agent = &agentcontrollerv1.LoadedThread_Inline{Inline: &agentcontrollerv1.InlineAgent{
+			Name: stored.Name, Description: stored.Description, System: stored.System,
+		}}
+		return nil
+	}
+	var mainAgentID string
+	if err := tx.QueryRow(ctx,
+		`SELECT agent_id FROM sessions WHERE workspace_id = $1 AND id = $2`,
+		scope.GetWorkspaceId(), scope.GetSessionId(),
+	).Scan(&mainAgentID); err != nil {
+		return err
+	}
+	if stored.ID == mainAgentID {
+		thread.Agent = &agentcontrollerv1.LoadedThread_SelfCopy{SelfCopy: &agentcontrollerv1.SelfCopyAgent{}}
+		return nil
+	}
+	thread.Agent = &agentcontrollerv1.LoadedThread_Predefined{Predefined: &agentcontrollerv1.PredefinedAgent{Name: stored.Name}}
+	return nil
+}
+
 func loadThreadForContextTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (*agentcontrollerv1.LoadedThread, error) {
 	row, err := runtimecontrol.ReadThreadRowTx(ctx, tx, scope)
 	if err != nil {
@@ -312,7 +339,6 @@ func loadThreadForContextTx(ctx context.Context, tx *dbconnect.Tx, scope *agentc
 		SessionThreadId:    row.ThreadID,
 		Role:               row.Role,
 		Visibility:         row.Visibility,
-		AgentType:          row.AgentType,
 		Status:             row.Status,
 		RunInterrupted:     row.RunInterrupted,
 		ProviderAttempts:   int32(row.ProviderAttempts),
@@ -333,6 +359,11 @@ func loadThreadForContextTx(ctx context.Context, tx *dbconnect.Tx, scope *agentc
 	}
 	if row.TaskName.Valid {
 		thread.TaskName = &row.TaskName.String
+	}
+	if row.AgentJSON.Valid {
+		if err := setLoadedThreadAgentTx(ctx, tx, scope, thread, row.AgentJSON.String); err != nil {
+			return nil, err
+		}
 	}
 	if row.HasOpenRun() {
 		thread.RunId = &row.RunID

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/computer"
+	"github.com/tetral-ai/tetral/internal/threadagent"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -91,7 +92,7 @@ type Thread struct {
 	Role            ThreadRole
 	Visibility      ThreadVisibility
 	Status          ThreadStatus
-	AgentType       string
+	Agent           *threadagent.Stored
 	Title           *string
 	TaskName        *string
 	IsTrunk         bool

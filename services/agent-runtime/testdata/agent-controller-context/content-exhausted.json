@@ -3,7 +3,6 @@
     "session_thread_id": "thr_0000000000000001",
     "role": "main",
     "visibility": "public",
-    "agent_type": "default",
     "status": "idle",
     "stop_reason": {
       "type": "retries_exhausted"

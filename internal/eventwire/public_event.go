@@ -149,7 +149,10 @@ func projectPublicPayload(eventType string, fields map[string]json.RawMessage) (
 		projected["stop_details"] = json.RawMessage("null")
 		return projected, nil
 	case eventTypeSessionThreadCreated:
-		projected := projectThreadStatus(fields, false)
+		projected := retainFields(fields, "session_thread_id")
+		if agentName, ok := fields["agent_name"]; ok && publicOptionalStringPresent(agentName) {
+			projected["agent_name"] = agentName
+		}
 		projected["workflow_run_id"] = json.RawMessage("null")
 		return projected, nil
 	case eventTypeSessionThreadStatusRunning,
@@ -271,7 +274,9 @@ func servedNames(eventType string) map[string]string {
 		return map[string]string{"target_thread_id": "to_session_thread_id", "target_task_name": "to_agent_name", "message": "content"}
 	case eventTypeAgentThreadMessageReceived:
 		return map[string]string{"source_thread_id": "from_session_thread_id", "source_task_name": "from_agent_name", "message": "content"}
-	case eventTypeSessionThreadCreated, eventTypeSessionThreadStatusIdle, eventTypeSessionThreadStatusRunning,
+	case eventTypeSessionThreadCreated:
+		return map[string]string{"task_name": "agent_name", "agent_name": "agent_name"}
+	case eventTypeSessionThreadStatusIdle, eventTypeSessionThreadStatusRunning,
 		eventTypeSessionThreadStatusRescheduled, eventTypeSessionThreadStatusTerminated:
 		return map[string]string{"task_name": "agent_name"}
 	default:

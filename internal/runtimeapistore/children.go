@@ -16,7 +16,9 @@ import (
 	"github.com/tetral-ai/tetral/internal/childcontrol"
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/runtimeconfig"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
+	"github.com/tetral-ai/tetral/internal/threadagent"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
@@ -34,14 +36,14 @@ func (s *PostgreSQLStore) CreateSubagentThread(ctx context.Context, request *age
 		logActorBoundaryRejected(s.Logger, request.GetScope(), "create_subagent_thread", request.GetSourceToolUseEventId(), phase, resultErr)
 	}()
 	if request.GetScope() == nil || request.GetSourceToolUseEventId() == "" || !validActorTaskName(request.GetTaskName()) ||
-		!validActorIdentity(request.GetAgentType()) || !validActorInitialPrompt(request.GetInitialPrompt()) {
-		return nil, status.Error(codes.InvalidArgument, "sub-agent source Tool, task name, initial prompt, and scope are required")
+		!validRequestedAgent(request) || !validActorInitialPrompt(request.GetInitialPrompt()) {
+		return nil, status.Error(codes.InvalidArgument, "sub-agent source Tool, task name, agent, initial prompt, and scope are required")
 	}
 	if !validParentMessageSequences(request.GetParentMessageSequences()) {
 		return nil, status.Error(codes.InvalidArgument, "invalid sub-agent parent Message references")
 	}
 	parentMessageSequencesJSON, _ := json.Marshal(request.GetParentMessageSequences())
-	requestHash := runtimecontrol.RequestHash(runtimeAPIOpCreateChildThread, childCreateSourceSubagent, request.GetSourceToolUseEventId(), request.GetTaskName(), request.GetAgentType(), request.GetInitialPrompt(), string(parentMessageSequencesJSON))
+	requestHash := runtimecontrol.RequestHash(runtimeAPIOpCreateChildThread, childCreateSourceSubagent, request.GetSourceToolUseEventId(), request.GetTaskName(), requestedAgentIdentity(request), request.GetInitialPrompt(), string(parentMessageSequencesJSON))
 	now := s.now()
 	phase = "durable_transaction"
 	err := s.withScopeTx(ctx, request.GetScope(), "runtimeapi.create_subagent_thread", func(tx *dbconnect.Tx) error {
@@ -80,7 +82,11 @@ func (s *PostgreSQLStore) CreateSubagentThread(ctx context.Context, request *age
 		if err := verifyChildTaskNameAvailableTx(ctx, tx, request.GetScope(), parentThreadID, childThreadID, "subagent", request.GetTaskName()); err != nil {
 			return err
 		}
-		result, err := insertOwnedChildThreadTx(ctx, tx, request.GetScope(), childThreadID, parentThreadID, "subagent", "public", request.GetAgentType(), request.GetTaskName(), false, request.GetSourceToolUseEventId(), prefix, now)
+		agent, err := resolveRequestedAgentTx(ctx, tx, request)
+		if err != nil {
+			return err
+		}
+		result, err := insertOwnedChildThreadTx(ctx, tx, request.GetScope(), childThreadID, parentThreadID, "subagent", "public", &agent, request.GetTaskName(), false, request.GetSourceToolUseEventId(), prefix, now)
 		if err != nil {
 			return err
 		}
@@ -143,7 +149,7 @@ func (s *PostgreSQLStore) EnsureApprovalReviewerTrunk(ctx context.Context, reque
 			return err
 		}
 		childThreadID := id.New("thrd_aprv_")
-		result, err := insertOwnedChildThreadTx(ctx, tx, request.GetScope(), childThreadID, parentThreadID, "approval_reviewer", "internal", "approval_reviewer", "", true, "", nil, now)
+		result, err := insertOwnedChildThreadTx(ctx, tx, request.GetScope(), childThreadID, parentThreadID, "approval_reviewer", "internal", nil, "", true, "", nil, now)
 		if err != nil {
 			return err
 		}
@@ -197,7 +203,7 @@ func (s *PostgreSQLStore) EnsureApprovalReviewerSidecar(ctx context.Context, req
 			return err
 		}
 		childThreadID := id.New("thrd_aprv_sidecar_")
-		result, err := insertOwnedChildThreadTx(ctx, tx, request.GetScope(), childThreadID, parentThreadID, "approval_reviewer", "internal", "approval_reviewer", "", false, "", prefix, now)
+		result, err := insertOwnedChildThreadTx(ctx, tx, request.GetScope(), childThreadID, parentThreadID, "approval_reviewer", "internal", nil, "", false, "", prefix, now)
 		if err != nil {
 			return err
 		}
@@ -369,7 +375,7 @@ func (s *PostgreSQLStore) ListChildThreads(ctx context.Context, request *agentco
 			return err
 		}
 		rows, err := tx.Query(ctx,
-			`SELECT id, parent_thread_id, role, visibility, status, agent_type, task_name
+			`SELECT id, parent_thread_id, role, visibility, status, agent_json, task_name
 			   FROM session_threads
 			  WHERE workspace_id = $1
 			    AND session_id = $2
@@ -1593,6 +1599,52 @@ func validActorInitialPrompt(value string) bool {
 	return value == strings.TrimSpace(value) && value != "" && utf8.ValidString(value) && len([]byte(value)) <= runtimecontrol.AgentMailContentMaxBytes
 }
 
+func validRequestedAgent(request *agentcontrollerv1.CreateSubagentThreadRequest) bool {
+	switch agent := request.GetAgent().(type) {
+	case *agentcontrollerv1.CreateSubagentThreadRequest_Predefined:
+		return agent.Predefined.GetName() != "" && utf8.ValidString(agent.Predefined.GetName())
+	case *agentcontrollerv1.CreateSubagentThreadRequest_SelfCopy:
+		return true
+	case *agentcontrollerv1.CreateSubagentThreadRequest_Inline:
+		inline := agent.Inline
+		return inline.GetName() == request.GetTaskName() && utf8.ValidString(inline.GetDescription()) && utf8.ValidString(inline.GetSystem())
+	default:
+		return false
+	}
+}
+
+func requestedAgentIdentity(request *agentcontrollerv1.CreateSubagentThreadRequest) string {
+	var identity []any
+	switch agent := request.GetAgent().(type) {
+	case *agentcontrollerv1.CreateSubagentThreadRequest_Predefined:
+		identity = []any{"predefined", agent.Predefined.GetName()}
+	case *agentcontrollerv1.CreateSubagentThreadRequest_SelfCopy:
+		identity = []any{"self"}
+	case *agentcontrollerv1.CreateSubagentThreadRequest_Inline:
+		identity = []any{"inline", agent.Inline.GetName(), agent.Inline.Description, agent.Inline.System}
+	}
+	text, _ := json.Marshal(identity)
+	return string(text)
+}
+
+func resolveRequestedAgentTx(ctx context.Context, tx *dbconnect.Tx, request *agentcontrollerv1.CreateSubagentThreadRequest) (threadagent.Stored, error) {
+	if inline := request.GetInline(); inline != nil {
+		return threadagent.Inline(inline.GetName(), inline.Description, inline.System), nil
+	}
+	agents, err := runtimeconfig.ReadSessionAgentsTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId())
+	if err != nil {
+		return threadagent.Stored{}, err
+	}
+	if request.GetSelfCopy() != nil {
+		return threadagent.Agent(agents.Main.ID, agents.Main.Version, agents.Main.Name), nil
+	}
+	listed, ok := agents.Named(request.GetPredefined().GetName())
+	if !ok {
+		return threadagent.Stored{}, status.Error(codes.InvalidArgument, "the Session lists no agent of that name")
+	}
+	return threadagent.Agent(listed.ID, listed.Version, listed.Name), nil
+}
+
 func validActorIdentity(value string) bool {
 	return value != "" && utf8.ValidString(value) && len([]byte(value)) <= 128
 }
@@ -1684,22 +1736,30 @@ func insertOwnedChildThreadTx(
 	parentThreadID string,
 	role string,
 	visibility string,
-	agentType string,
+	agent *threadagent.Stored,
 	taskName string,
 	isTrunk bool,
 	sourceToolUseEventID string,
 	prefix *threadContextPrefixEnvelope,
 	now time.Time,
 ) (createChildThreadResult, error) {
+	agentJSON, agentName := "", ""
+	if agent != nil {
+		text, err := agent.JSON()
+		if err != nil {
+			return createChildThreadResult{}, err
+		}
+		agentJSON, agentName = text, agent.Name
+	}
 	if err := runtimecontrol.InsertChildThreadTx(ctx, tx, runtimecontrol.ChildThread{
 		WorkspaceID: parentScope.GetWorkspaceId(), SessionID: parentScope.GetSessionId(), ThreadID: childThreadID, ParentThreadID: parentThreadID,
-		Role: role, Visibility: visibility, AgentType: agentType, TaskName: taskName, SourceToolUseEventID: sourceToolUseEventID,
+		Role: role, Visibility: visibility, AgentJSON: agentJSON, TaskName: taskName, SourceToolUseEventID: sourceToolUseEventID,
 		IsTrunk: isTrunk, Now: now,
 	}); err != nil {
 		return createChildThreadResult{}, err
 	}
 	childScope := runtimecontrol.ScopeForThread(parentScope, childThreadID)
-	_, _, err := insertChildThreadCreatedEventTx(ctx, tx, childScope, taskName, now)
+	_, _, err := insertChildThreadCreatedEventTx(ctx, tx, childScope, taskName, agentName, now)
 	if err != nil {
 		return createChildThreadResult{}, err
 	}
@@ -1736,6 +1796,7 @@ func insertChildThreadCreatedEventTx(
 	tx *dbconnect.Tx,
 	scope *agentcontrollerv1.RuntimeScope,
 	taskName string,
+	agentName string,
 	now time.Time,
 ) (string, int64, error) {
 	threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, scope)
@@ -1747,6 +1808,7 @@ func insertChildThreadCreatedEventTx(
 		"type":              "session.thread_created",
 		"session_thread_id": scope.GetSessionThreadId(),
 		"task_name":         runtimecontrol.NullableJSONString(nullableSQLString(taskName)),
+		"agent_name":        runtimecontrol.NullableJSONString(nullableSQLString(agentName)),
 	})
 	if err != nil {
 		return "", 0, err
@@ -1790,7 +1852,7 @@ func (s *PostgreSQLStore) readChildThreadFact(ctx context.Context, scope *agentc
 		}
 		var err error
 		child, err = scanChildThreadFact(tx.QueryRow(ctx,
-			`SELECT id, parent_thread_id, role, visibility, status, agent_type, task_name
+			`SELECT id, parent_thread_id, role, visibility, status, agent_json, task_name
 			   FROM session_threads
 			  WHERE workspace_id=$1 AND session_id=$2 AND id=$3`,
 			scope.GetWorkspaceId(), scope.GetSessionId(), childThreadID,
@@ -1804,12 +1866,19 @@ func (s *PostgreSQLStore) readChildThreadFact(ctx context.Context, scope *agentc
 
 func scanChildThreadFact(scanner interface{ Scan(dest ...any) error }) (*agentcontrollerv1.ChildThreadFact, error) {
 	var child agentcontrollerv1.ChildThreadFact
-	var parentID, taskName sql.NullString
-	if err := scanner.Scan(&child.ChildThreadId, &parentID, &child.Role, &child.Visibility, &child.Status, &child.AgentType, &taskName); dbconnect.IsNoRows(err) {
+	var parentID, taskName, agentJSON sql.NullString
+	if err := scanner.Scan(&child.ChildThreadId, &parentID, &child.Role, &child.Visibility, &child.Status, &agentJSON, &taskName); dbconnect.IsNoRows(err) {
 		return nil, status.Error(codes.NotFound, "child thread not found")
 	} else if err != nil {
 		return nil, err
 	}
 	child.ParentThreadId, child.TaskName = parentID.String, taskName.String
+	if agentJSON.Valid {
+		agent, err := threadagent.Parse(agentJSON.String)
+		if err != nil {
+			return nil, err
+		}
+		child.AgentName = agent.Name
+	}
 	return &child, nil
 }

@@ -72,7 +72,7 @@ func TestBuildSessionConfigMatchesItsGoldenTextOnEveryBuild(t *testing.T) {
 		},
 		{
 			name: "listed_agents",
-			mainAgent: `{"name":"lead","model":"anthropic/claude-opus-5-5","system":"Lead the team.","tools":[],"mcp_servers":[],` +
+			mainAgent: `{"name":"lead","description":"Leads the team.","model":"anthropic/claude-opus-5-5","system":"Lead the team.","tools":[],"mcp_servers":[],` +
 				`"multiagent":{"type":"multiagent_20261001","subagents":{"type":"enabled","inline_agents":{"type":"enabled"},"predefined_agents":[{"type":"agent","id":"agent_listed_scout","version":2},{"type":"self"},{"type":"agent","id":"agent_listed_fixer","version":1}]}}}`,
 			installed: `{"tools":[],"mcp_servers":[]}`,
 			listed: []listedVersion{

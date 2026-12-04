@@ -19,6 +19,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
 	"github.com/tetral-ai/tetral/internal/sessioneventwrite"
 	"github.com/tetral-ai/tetral/internal/storage"
+	"github.com/tetral-ai/tetral/internal/threadagent"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -459,8 +460,13 @@ func (t *postgresqlTransaction) CreatePrimaryThread(ctx context.Context, thread 
 	if err := validateThreadStatus(thread.Status); err != nil {
 		return err
 	}
-	if thread.AgentType == "" {
-		thread.AgentType = "default"
+	var agentJSON *string
+	if thread.Agent != nil {
+		text, err := thread.Agent.JSON()
+		if err != nil {
+			return err
+		}
+		agentJSON = &text
 	}
 	if thread.CreatedAt.IsZero() {
 		thread.CreatedAt = storage.Now()
@@ -483,7 +489,7 @@ func (t *postgresqlTransaction) CreatePrimaryThread(ctx context.Context, thread 
 		Role:           string(thread.Role),
 		Visibility:     string(thread.Visibility),
 		Status:         string(thread.Status),
-		AgentType:      thread.AgentType,
+		AgentJSON:      agentJSON,
 		Title:          thread.Title,
 		TaskName:       thread.TaskName,
 		IsTrunk:        thread.IsTrunk,
@@ -1398,7 +1404,7 @@ func sessionSelectSQL(alias string) string {
 
 const threadSelectSQL = `SELECT
 	workspace_id, session_id, id, parent_thread_id, role, visibility, status,
-	agent_type, title, task_name, is_trunk, storage_sequence,
+	agent_json, title, task_name, is_trunk, storage_sequence,
 	created_at, last_active_at, closed_at, archived_at, updated_at
 	FROM session_threads`
 
@@ -1610,7 +1616,7 @@ func scanThread(scanner interface{ Scan(dest ...any) error }, ws workspace.ID) (
 		role             string
 		visibility       string
 		status           string
-		agentType        string
+		agentJSON        nullableString
 		title            nullableString
 		taskName         nullableString
 		isTrunk          bool
@@ -1623,7 +1629,7 @@ func scanThread(scanner interface{ Scan(dest ...any) error }, ws workspace.ID) (
 	)
 	err := scanner.Scan(
 		&workspaceIDValue, &sessionID, &threadID, &parentThreadID, &role, &visibility, &status,
-		&agentType, &title, &taskName, &isTrunk, &sequence,
+		&agentJSON, &title, &taskName, &isTrunk, &sequence,
 		&createdAt, &lastActiveAt, &closedAt, &archivedAt, &updatedAt,
 	)
 	if dbconnect.IsNoRows(err) {
@@ -1675,8 +1681,13 @@ func scanThread(scanner interface{ Scan(dest ...any) error }, ws workspace.ID) (
 	if err := validateThreadStatus(statusValue); err != nil {
 		return nil, err
 	}
-	if agentType == "" {
-		agentType = "default"
+	var agent *threadagent.Stored
+	if agentJSON.Valid {
+		parsed, err := threadagent.Parse(agentJSON.String)
+		if err != nil {
+			return nil, err
+		}
+		agent = &parsed
 	}
 	return &Thread{
 		ID:              threadID,
@@ -1686,7 +1697,7 @@ func scanThread(scanner interface{ Scan(dest ...any) error }, ws workspace.ID) (
 		Role:            roleValue,
 		Visibility:      visibilityValue,
 		Status:          statusValue,
-		AgentType:       agentType,
+		Agent:           agent,
 		Title:           titlePtr,
 		TaskName:        taskNamePtr,
 		IsTrunk:         isTrunk,

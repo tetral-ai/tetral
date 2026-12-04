@@ -78,7 +78,6 @@
             },
             "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",
             "thread": {
-              "agent_type": "default",
               "role": "main",
               "session_thread_id": "thread_0000000000000007",
               "status": "idle",

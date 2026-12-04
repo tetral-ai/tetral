@@ -25,7 +25,7 @@ use tetral_runtime_core::thread::inputs::{
 };
 use tetral_runtime_core::thread::snapshot::{
     EndedRequest, EstimateBase, IdleStop, OpenRequest, OpenRun, RequestFacts, RequestOutcomeKind,
-    RunStanding, ThreadFacts, ThreadRole, ThreadSnapshot, ThreadStatus,
+    RunStanding, ThreadAgent, ThreadFacts, ThreadRole, ThreadSnapshot, ThreadStatus,
 };
 use tetral_runtime_core::tools::calls::{CallTable, Decision, OpenCall, Standing};
 use tetral_runtime_core::tools::catalog::{Tool, ToolSpec};
@@ -70,7 +70,8 @@ pub fn thread_snapshot(
         "approval_reviewer" => ThreadRole::Reviewer,
         _ => return Err(MALFORMED),
     };
-    let facts = thread_facts(thread, role)?;
+    let agent = thread_agent(thread, role)?;
+    let facts = thread_facts(thread, role, agent)?;
     let calls = call_table(&response)?;
     let requests = request_facts(&response)?;
     let prompt = response
@@ -204,9 +205,34 @@ fn call_table(
     Ok(CallTable::of(open, processes))
 }
 
+fn thread_agent(
+    thread: &agent_controller::LoadedThread,
+    role: ThreadRole,
+) -> Result<ThreadAgent, RuntimeFailure> {
+    use agent_controller::loaded_thread::Agent;
+    match (role, thread.agent.as_ref()) {
+        (ThreadRole::Main | ThreadRole::Reviewer, None) => Ok(ThreadAgent::Main),
+        (ThreadRole::SubAgent, Some(Agent::Predefined(listed))) if !listed.name.is_empty() => {
+            Ok(ThreadAgent::Predefined {
+                name: listed.name.clone(),
+            })
+        }
+        (ThreadRole::SubAgent, Some(Agent::SelfCopy(_))) => Ok(ThreadAgent::SelfCopy),
+        (ThreadRole::SubAgent, Some(Agent::Inline(inline))) if !inline.name.is_empty() => {
+            Ok(ThreadAgent::Inline {
+                name: inline.name.clone(),
+                description: inline.description.clone(),
+                system: inline.system.clone(),
+            })
+        }
+        _ => Err(MALFORMED),
+    }
+}
+
 fn thread_facts(
     thread: &agent_controller::LoadedThread,
     role: ThreadRole,
+    agent: ThreadAgent,
 ) -> Result<ThreadFacts, RuntimeFailure> {
     let status = match thread.status.as_str() {
         "idle" => ThreadStatus::Idle,
@@ -238,6 +264,7 @@ fn thread_facts(
     Ok(ThreadFacts {
         thread: SessionThreadId(thread.session_thread_id.clone()),
         role,
+        agent,
         status,
         run,
         owed_error,

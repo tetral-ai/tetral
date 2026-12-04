@@ -525,6 +525,11 @@ pub fn thread_load(thread: &str, role: &str) -> agent_controller::LoadContextRes
             session_thread_id: thread.to_owned(),
             role: role.to_owned(),
             status: "idle".to_owned(),
+            agent: (role == "subagent").then_some(
+                agent_controller::loaded_thread::Agent::SelfCopy(
+                    agent_controller::SelfCopyAgent {},
+                ),
+            ),
             ..agent_controller::LoadedThread::default()
         }),
         ..loaded(

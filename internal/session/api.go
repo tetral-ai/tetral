@@ -7,6 +7,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/computer"
+	"github.com/tetral-ai/tetral/internal/threadagent"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -174,6 +175,17 @@ func (value ThreadAgentResponse) MarshalJSON() ([]byte, error) {
 	tools, err := agent.ProjectToolsetsForResponse(value.Tools)
 	if err != nil {
 		return nil, err
+	}
+	if value.Type == threadagent.TypeInline {
+		return json.Marshal(struct {
+			Type        string                 `json:"type"`
+			Name        string                 `json:"name"`
+			Model       ThreadAgentModelConfig `json:"model"`
+			System      *string                `json:"system"`
+			Description *string                `json:"description"`
+			Tools       agent.RawArray         `json:"tools"`
+			MCPServers  agent.RawArray         `json:"mcp_servers"`
+		}{value.Type, value.Name, value.Model, value.System, value.Description, tools, value.MCPServers})
 	}
 	type response ThreadAgentResponse
 	projected := response(value)

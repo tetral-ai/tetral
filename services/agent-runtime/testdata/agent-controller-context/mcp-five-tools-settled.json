@@ -3,7 +3,6 @@
     "session_thread_id": "thr_mcp_production_composition",
     "role": "main",
     "visibility": "public",
-    "agent_type": "default",
     "status": "idle"
   },
   "latest_ended_request": {

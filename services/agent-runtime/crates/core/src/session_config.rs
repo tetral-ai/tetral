@@ -115,6 +115,7 @@ pub enum ListedAgent {
     },
     Main {
         name: String,
+        description: Option<String>,
     },
 }
 
@@ -185,7 +186,10 @@ pub fn parse_session_config(text: &str) -> Result<SessionConfig, ConfigParseFail
     let mut agents = Vec::with_capacity(wire.agents.len());
     for agent in wire.agents {
         agents.push(match (agent.main, agent.model, agent.tools) {
-            (Some(true), _, _) => ListedAgent::Main { name: agent.name },
+            (Some(true), _, _) => ListedAgent::Main {
+                name: agent.name,
+                description: agent.description,
+            },
             (None, Some(model), Some(tools)) => ListedAgent::Version {
                 name: agent.name,
                 description: agent.description,

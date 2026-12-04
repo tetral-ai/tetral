@@ -60,7 +60,7 @@ const (
 		role TEXT NOT NULL DEFAULT 'main',
 		visibility TEXT NOT NULL DEFAULT 'public',
 		status TEXT NOT NULL,
-		agent_type TEXT NOT NULL DEFAULT 'default',
+		agent_json TEXT,
 		title TEXT,
 		task_name TEXT,
 		source_tool_use_event_id TEXT,
@@ -90,6 +90,10 @@ const (
 		FOREIGN KEY (workspace_id, session_id) REFERENCES sessions(workspace_id, id) ON DELETE CASCADE,
 		FOREIGN KEY (workspace_id, session_id, parent_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
 		CONSTRAINT session_threads_role_shape CHECK (role IN ('main', 'subagent', 'approval_reviewer')),
+		CONSTRAINT session_threads_agent_shape CHECK (
+			(role = 'subagent' AND agent_json IS NOT NULL AND agent_json <> '')
+			OR (role <> 'subagent' AND agent_json IS NULL)
+		),
 		CONSTRAINT session_threads_visibility_shape CHECK (visibility IN ('public', 'internal')),
 		CONSTRAINT session_threads_status_shape CHECK (status IN ('running', 'idle', 'closed_for_runtime', 'rescheduling', 'terminated', 'failed')),
 		CONSTRAINT session_threads_run_shape CHECK (
@@ -435,7 +439,7 @@ const (
 		delivery_call_id TEXT,
 		PRIMARY KEY (workspace_id, runtime_input_id),
 		FOREIGN KEY (workspace_id, session_id, session_thread_id) REFERENCES session_threads(workspace_id, session_id, id) ON DELETE CASCADE,
-		CONSTRAINT session_runtime_inbox_kind_shape CHECK (input_kind IN ('messages', 'interrupt_control', 'tool_confirmation', 'task_notification', 'agent_mail', 'approval_review', 'rejection', 'machine_message', 'drive_sync')),
+		CONSTRAINT session_runtime_inbox_kind_shape CHECK (input_kind IN ('messages', 'interrupt_control', 'resume_control', 'tool_confirmation', 'task_notification', 'agent_mail', 'approval_review', 'rejection', 'machine_message', 'drive_sync')),
 		CONSTRAINT session_runtime_inbox_status_shape CHECK (status IN ('queued', 'delivering', 'accepted', 'parked', 'committed', 'cancelled', 'dead_lettered')),
 		CONSTRAINT session_runtime_inbox_delivery_shape CHECK (
 			delivery_tries >= 0 AND (delivery_call_id IS NULL OR delivery_call_id <> '')
@@ -456,6 +460,9 @@ const (
 			(control_operation_id IS NULL AND control_action IS NULL AND control_disposition IS NULL AND control_source_tool_use_event_id IS NULL)
 			OR (input_kind = 'interrupt_control' AND control_operation_id <> '' AND control_action IN ('interrupt', 'close')
 				AND control_disposition IN ('pending_control', 'already_closed', 'preserved_failed', 'preserved_terminated')
+				AND control_source_tool_use_event_id <> '')
+			OR (input_kind = 'resume_control' AND status = 'committed' AND control_operation_id <> '' AND control_action = 'resume'
+				AND control_disposition IN ('resumed', 'already_active', 'preserved_failed', 'preserved_terminated')
 				AND control_source_tool_use_event_id <> '')
 		),
 		CONSTRAINT session_runtime_inbox_sequence_shape CHECK (

@@ -29,7 +29,7 @@ type ThreadRow struct {
 	ThreadID            string
 	Role                string
 	Visibility          string
-	AgentType           string
+	AgentJSON           sql.NullString
 	ParentThreadID      sql.NullString
 	TaskName            sql.NullString
 	Status              string
@@ -48,7 +48,7 @@ func (r ThreadRow) HasOpenRun() bool { return r.RunID != "" }
 
 func (r ThreadRow) HasTurnError() bool { return r.TurnError != "" }
 
-const threadRowSelectSQL = `SELECT id, role, visibility, agent_type, parent_thread_id, task_name, status,
+const threadRowSelectSQL = `SELECT id, role, visibility, agent_json, parent_thread_id, task_name, status,
 	COALESCE(run_id, ''), run_interrupted, COALESCE(turn_error, ''), COALESCE(turn_error_stop_reason, ''),
 	provider_attempts, compaction_attempts, retry_at, COALESCE(stop_reason, ''), stop_reason_event_ids
 	FROM session_threads
@@ -57,7 +57,7 @@ const threadRowSelectSQL = `SELECT id, role, visibility, agent_type, parent_thre
 func scanThreadRow(row interface{ Scan(...any) error }) (ThreadRow, error) {
 	var thread ThreadRow
 	err := row.Scan(
-		&thread.ThreadID, &thread.Role, &thread.Visibility, &thread.AgentType, &thread.ParentThreadID, &thread.TaskName, &thread.Status,
+		&thread.ThreadID, &thread.Role, &thread.Visibility, &thread.AgentJSON, &thread.ParentThreadID, &thread.TaskName, &thread.Status,
 		&thread.RunID, &thread.RunInterrupted, &thread.TurnError, &thread.TurnErrorStopReason,
 		&thread.ProviderAttempts, &thread.CompactionAttempts, &thread.RetryAt, &thread.StopReason, pgtype.NewMap().SQLScanner(&thread.StopReasonEventIDs),
 	)
@@ -370,7 +370,7 @@ type SessionThreadRow struct {
 	Role           string
 	Visibility     string
 	Status         string
-	AgentType      string
+	AgentJSON      *string
 	Title          *string
 	TaskName       *string
 	IsTrunk        bool
@@ -385,7 +385,7 @@ func InsertSessionThreadTx(ctx context.Context, tx *dbconnect.Tx, thread Session
 	_, err := tx.Exec(ctx,
 		`INSERT INTO session_threads (
 				workspace_id, id, session_id, parent_thread_id, role, visibility, status,
-				agent_type, title, task_name, is_trunk, created_at, last_active_at, closed_at, archived_at, updated_at
+				agent_json, title, task_name, is_trunk, created_at, last_active_at, closed_at, archived_at, updated_at
 			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
 		thread.WorkspaceID,
 		thread.ID,
@@ -394,7 +394,7 @@ func InsertSessionThreadTx(ctx context.Context, tx *dbconnect.Tx, thread Session
 		thread.Role,
 		thread.Visibility,
 		thread.Status,
-		thread.AgentType,
+		optionalText(thread.AgentJSON),
 		optionalText(thread.Title),
 		optionalText(thread.TaskName),
 		thread.IsTrunk,

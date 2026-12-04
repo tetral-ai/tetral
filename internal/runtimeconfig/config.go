@@ -51,8 +51,9 @@ type listedAgentEntry struct {
 }
 
 type selfAgentEntry struct {
-	Name string `json:"name"`
-	Self bool   `json:"self"`
+	Name        string  `json:"name"`
+	Description *string `json:"description"`
+	Self        bool    `json:"self"`
 }
 
 type versionConfig struct {
@@ -114,7 +115,7 @@ func BuildSessionConfigTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, se
 		object.InlineAgents = main.Multiagent.Subagents.InlineAgents
 		for _, listed := range main.Multiagent.Subagents.PredefinedAgents {
 			if listed.Self {
-				object.Agents = append(object.Agents, selfAgentEntry{Name: main.Name, Self: true})
+				object.Agents = append(object.Agents, selfAgentEntry{Name: main.Name, Description: main.Description, Self: true})
 				continue
 			}
 			entry, err := listedAgentTx(ctx, tx, workspaceID, listed)
@@ -131,6 +132,64 @@ func BuildSessionConfigTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, se
 		return SessionConfig{}, err
 	}
 	return SessionConfig{Generation: generation, Text: string(bytes.TrimSuffix(text.Bytes(), []byte("\n")))}, nil
+}
+
+type SessionAgent struct {
+	ID      string
+	Version int
+	Name    string
+}
+
+type SessionAgents struct {
+	Main   SessionAgent
+	Listed []SessionAgent
+}
+
+func (a SessionAgents) Named(name string) (SessionAgent, bool) {
+	for _, listed := range a.Listed {
+		if listed.Name == name {
+			return listed, true
+		}
+	}
+	return SessionAgent{}, false
+}
+
+func ReadSessionAgentsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID string) (SessionAgents, error) {
+	var agents SessionAgents
+	var mainJSON string
+	err := tx.QueryRow(ctx,
+		`SELECT av.agent_id, av.version, av.config_json
+		   FROM sessions s
+		   JOIN agent_versions av ON av.workspace_id = s.workspace_id AND av.id = s.agent_version_id
+		  WHERE s.workspace_id = $1 AND s.id = $2`,
+		workspaceID, sessionID,
+	).Scan(&agents.Main.ID, &agents.Main.Version, &mainJSON)
+	if dbconnect.IsNoRows(err) {
+		return SessionAgents{}, ErrSessionNotFound
+	}
+	if err != nil {
+		return SessionAgents{}, err
+	}
+	main, err := decodeVersionConfig(mainJSON)
+	if err != nil {
+		return SessionAgents{}, err
+	}
+	agents.Main.Name = main.Name
+	if main.Multiagent == nil || main.Multiagent.Subagents == nil {
+		return agents, nil
+	}
+	for _, listed := range main.Multiagent.Subagents.PredefinedAgents {
+		if listed.Self {
+			agents.Listed = append(agents.Listed, agents.Main)
+			continue
+		}
+		entry, err := listedAgentTx(ctx, tx, workspaceID, listed)
+		if err != nil {
+			return SessionAgents{}, err
+		}
+		agents.Listed = append(agents.Listed, SessionAgent{ID: listed.ID, Version: listed.Version, Name: entry.Name})
+	}
+	return agents, nil
 }
 
 func listedAgentTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, listed agent.PredefinedAgent) (listedAgentEntry, error) {

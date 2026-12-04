@@ -59,9 +59,10 @@ func SeedRuntimeAPIChildThread(t *testing.T, db *sql.DB, workspaceID string, ses
 	t.Helper()
 	if _, err := db.ExecContext(context.Background(),
 		`INSERT INTO session_threads (
-			workspace_id, id, session_id, parent_thread_id, role, visibility, status,
+			workspace_id, id, session_id, parent_thread_id, role, visibility, status, agent_json,
 			task_name, created_at, last_active_at, updated_at
 		) VALUES ($1, $2, $3, $4, 'subagent', 'public', 'idle',
+			json_build_object('type', 'inline', 'name', $5::text, 'description', NULL, 'system', NULL)::text,
 			$5, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
 		workspaceID,
 		childThreadID,

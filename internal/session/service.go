@@ -12,6 +12,7 @@ import (
 	"github.com/tetral-ai/tetral/internal/agent"
 	"github.com/tetral-ai/tetral/internal/computer"
 	"github.com/tetral-ai/tetral/internal/id"
+	"github.com/tetral-ai/tetral/internal/threadagent"
 	"github.com/tetral-ai/tetral/internal/workspace"
 )
 
@@ -210,15 +211,11 @@ func (s *Service) GetThread(ctx context.Context, ws workspace.ID, sessionID stri
 	if err != nil {
 		return nil, err
 	}
-	sess, err := s.store.Get(ctx, ws, sessionID)
+	responses, err := s.assembleThreads(ctx, ws, sessionID, []*Thread{thread})
 	if err != nil {
 		return nil, err
 	}
-	agentSnapshot, err := s.agents.GetVersion(ctx, ws, sess.AgentID, sess.AgentVersion)
-	if err != nil {
-		return nil, err
-	}
-	return assembleThreadResponse(thread, agentSnapshot, sess.RuntimeAgentConfig)
+	return responses[0], nil
 }
 
 func (s *Service) ArchiveThread(ctx context.Context, ws workspace.ID, sessionID string, threadID string) (*ThreadResponse, error) {
@@ -226,15 +223,11 @@ func (s *Service) ArchiveThread(ctx context.Context, ws workspace.ID, sessionID 
 	if err != nil {
 		return nil, err
 	}
-	sess, err := s.store.Get(ctx, ws, sessionID)
+	responses, err := s.assembleThreads(ctx, ws, sessionID, []*Thread{thread})
 	if err != nil {
 		return nil, err
 	}
-	agentSnapshot, err := s.agents.GetVersion(ctx, ws, sess.AgentID, sess.AgentVersion)
-	if err != nil {
-		return nil, err
-	}
-	return assembleThreadResponse(thread, agentSnapshot, sess.RuntimeAgentConfig)
+	return responses[0], nil
 }
 
 func (s *Service) Update(ctx context.Context, ws workspace.ID, sessionID string, request UpdateRequest) (*Response, error) {
@@ -683,7 +676,11 @@ func (s *Service) assembleThreads(ctx context.Context, ws workspace.ID, sessionI
 	}
 	responses := make([]*ThreadResponse, 0, len(threads))
 	for _, thread := range threads {
-		response, err := assembleThreadResponse(thread, agentSnapshot, sess.RuntimeAgentConfig)
+		threadAgent, err := s.threadAgent(ctx, ws, thread, agentSnapshot, sess.RuntimeAgentConfig)
+		if err != nil {
+			return nil, err
+		}
+		response, err := assembleThreadResponse(thread, threadAgent)
 		if err != nil {
 			return nil, err
 		}
@@ -692,7 +689,29 @@ func (s *Service) assembleThreads(ctx context.Context, ws workspace.ID, sessionI
 	return responses, nil
 }
 
-func assembleThreadResponse(thread *Thread, agentSnapshot *agent.Agent, runtimeAgentConfig *RuntimeAgentConfig) (*ThreadResponse, error) {
+func (s *Service) threadAgent(ctx context.Context, ws workspace.ID, thread *Thread, main *agent.Agent, runtimeAgentConfig *RuntimeAgentConfig) (ThreadAgentResponse, error) {
+	stored := thread.Agent
+	if stored == nil || (stored.Type == threadagent.TypeAgent && stored.ID == main.ID) {
+		return threadAgentResponse(main, runtimeAgentConfig), nil
+	}
+	if stored.Type == threadagent.TypeAgent {
+		listed, err := s.agents.GetVersion(ctx, ws, stored.ID, stored.Version)
+		if err != nil {
+			return ThreadAgentResponse{}, err
+		}
+		return threadAgentResponse(listed, nil), nil
+	}
+	inline := threadAgentResponse(main, runtimeAgentConfig)
+	inline.Type, inline.ID, inline.Version = threadagent.TypeInline, "", 0
+	inline.Name = stored.Name
+	inline.Description = cloneStringPointer(stored.Description)
+	if stored.System != nil {
+		inline.System = cloneStringPointer(stored.System)
+	}
+	return inline, nil
+}
+
+func assembleThreadResponse(thread *Thread, threadAgent ThreadAgentResponse) (*ThreadResponse, error) {
 	status, err := publicThreadStatus(thread.Status)
 	if err != nil {
 		return nil, err
@@ -702,7 +721,7 @@ func assembleThreadResponse(thread *Thread, agentSnapshot *agent.Agent, runtimeA
 		Type:           "session_thread",
 		SessionID:      thread.SessionID,
 		ParentThreadID: cloneStringPointer(thread.ParentThreadID),
-		Agent:          threadAgentResponse(agentSnapshot, runtimeAgentConfig),
+		Agent:          threadAgent,
 		Status:         status,
 		Usage: ThreadUsage{
 			InputTokens:          thread.Usage.InputTokens,

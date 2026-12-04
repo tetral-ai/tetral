@@ -57,11 +57,11 @@ func TestSessionThreadsSubAgentTaskNameShape(t *testing.T) {
 		}
 		_, err := admin.ExecContext(context.Background(),
 			`INSERT INTO session_threads (
-				workspace_id, id, session_id, parent_thread_id, role, visibility, status,
+				workspace_id, id, session_id, parent_thread_id, role, visibility, status, agent_json,
 				task_name, created_at, last_active_at, updated_at
 			) VALUES (
 				'workspace_subagent_task', $1, 'sesn_subagent_task', 'thr_parent',
-				'subagent', 'public', 'idle', $2,
+				'subagent', 'public', 'idle', '{"type":"inline","name":"child","description":null,"system":null}', $2,
 				'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
 			)`,
 			threadID,
@@ -141,11 +141,11 @@ func TestSessionMessagesInputKeyIsDurablyUnique(t *testing.T) {
 	}
 	if _, err := admin.ExecContext(context.Background(),
 		`INSERT INTO session_threads (
-			workspace_id, id, session_id, parent_thread_id, role, visibility, status, task_name,
+			workspace_id, id, session_id, parent_thread_id, role, visibility, status, agent_json, task_name,
 			created_at, last_active_at, updated_at
 		) VALUES (
 			'workspace_message_source', 'thr_message_source_other', 'sesn_message_source',
-			'thr_message_source', 'subagent', 'public', 'idle', 'child',
+			'thr_message_source', 'subagent', 'public', 'idle', '{"type":"inline","name":"child","description":null,"system":null}', 'child',
 			'2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'
 		)`,
 	); err != nil {

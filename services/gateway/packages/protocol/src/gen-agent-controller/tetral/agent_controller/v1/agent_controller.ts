@@ -587,7 +587,6 @@ export interface LoadedThread {
   sessionThreadId: string;
   role: string;
   visibility: string;
-  agentType: string;
   parentThreadId?: string | undefined;
   taskName?: string | undefined;
   parentTaskName?: string | undefined;
@@ -600,6 +599,22 @@ export interface LoadedThread {
   retryAt?: string | undefined;
   stopReason: IdleStopReason | undefined;
   settledInterruptOrder: number;
+  predefined?: PredefinedAgent | undefined;
+  selfCopy?: SelfCopyAgent | undefined;
+  inline?: InlineAgent | undefined;
+}
+
+export interface PredefinedAgent {
+  name: string;
+}
+
+export interface SelfCopyAgent {
+}
+
+export interface InlineAgent {
+  name: string;
+  description?: string | undefined;
+  system?: string | undefined;
 }
 
 export interface IdleStopReason {
@@ -1155,9 +1170,11 @@ export interface CreateSubagentThreadRequest {
   scope: RuntimeScope | undefined;
   sourceToolUseEventId: string;
   taskName: string;
-  agentType: string;
   initialPrompt: string;
   parentMessageSequences: number[];
+  predefined?: PredefinedAgent | undefined;
+  selfCopy?: SelfCopyAgent | undefined;
+  inline?: InlineAgent | undefined;
 }
 
 export interface CreateSubagentThreadResponse {
@@ -1272,8 +1289,8 @@ export interface ChildThreadFact {
   role: string;
   visibility: string;
   taskName: string;
-  agentType: string;
   status: string;
+  agentName: string;
 }
 
 export interface DeliverInterAgentMailRequest {
@@ -3549,7 +3566,6 @@ function createBaseLoadedThread(): LoadedThread {
     sessionThreadId: "",
     role: "",
     visibility: "",
-    agentType: "",
     parentThreadId: undefined,
     taskName: undefined,
     parentTaskName: undefined,
@@ -3562,6 +3578,9 @@ function createBaseLoadedThread(): LoadedThread {
     retryAt: undefined,
     stopReason: undefined,
     settledInterruptOrder: 0,
+    predefined: undefined,
+    selfCopy: undefined,
+    inline: undefined,
   };
 }
 
@@ -3575,9 +3594,6 @@ export const LoadedThread: MessageFns<LoadedThread> = {
     }
     if (message.visibility !== "") {
       writer.uint32(26).string(message.visibility);
-    }
-    if (message.agentType !== "") {
-      writer.uint32(34).string(message.agentType);
     }
     if (message.parentThreadId !== undefined) {
       writer.uint32(42).string(message.parentThreadId);
@@ -3615,6 +3631,15 @@ export const LoadedThread: MessageFns<LoadedThread> = {
     if (message.settledInterruptOrder !== 0) {
       writer.uint32(128).int64(message.settledInterruptOrder);
     }
+    if (message.predefined !== undefined) {
+      PredefinedAgent.encode(message.predefined, writer.uint32(138).fork()).join();
+    }
+    if (message.selfCopy !== undefined) {
+      SelfCopyAgent.encode(message.selfCopy, writer.uint32(146).fork()).join();
+    }
+    if (message.inline !== undefined) {
+      InlineAgent.encode(message.inline, writer.uint32(154).fork()).join();
+    }
     return writer;
   },
 
@@ -3647,14 +3672,6 @@ export const LoadedThread: MessageFns<LoadedThread> = {
           }
 
           message.visibility = reader.string();
-          continue;
-        }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.agentType = reader.string();
           continue;
         }
         case 5: {
@@ -3753,6 +3770,30 @@ export const LoadedThread: MessageFns<LoadedThread> = {
           message.settledInterruptOrder = longToNumber(reader.int64());
           continue;
         }
+        case 17: {
+          if (tag !== 138) {
+            break;
+          }
+
+          message.predefined = PredefinedAgent.decode(reader, reader.uint32());
+          continue;
+        }
+        case 18: {
+          if (tag !== 146) {
+            break;
+          }
+
+          message.selfCopy = SelfCopyAgent.decode(reader, reader.uint32());
+          continue;
+        }
+        case 19: {
+          if (tag !== 154) {
+            break;
+          }
+
+          message.inline = InlineAgent.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3771,11 +3812,6 @@ export const LoadedThread: MessageFns<LoadedThread> = {
         : "",
       role: isSet(object.role) ? globalThis.String(object.role) : "",
       visibility: isSet(object.visibility) ? globalThis.String(object.visibility) : "",
-      agentType: isSet(object.agentType)
-        ? globalThis.String(object.agentType)
-        : isSet(object.agent_type)
-        ? globalThis.String(object.agent_type)
-        : "",
       parentThreadId: isSet(object.parentThreadId)
         ? globalThis.String(object.parentThreadId)
         : isSet(object.parent_thread_id)
@@ -3832,6 +3868,13 @@ export const LoadedThread: MessageFns<LoadedThread> = {
         : isSet(object.settled_interrupt_order)
         ? globalThis.Number(object.settled_interrupt_order)
         : 0,
+      predefined: isSet(object.predefined) ? PredefinedAgent.fromJSON(object.predefined) : undefined,
+      selfCopy: isSet(object.selfCopy)
+        ? SelfCopyAgent.fromJSON(object.selfCopy)
+        : isSet(object.self_copy)
+        ? SelfCopyAgent.fromJSON(object.self_copy)
+        : undefined,
+      inline: isSet(object.inline) ? InlineAgent.fromJSON(object.inline) : undefined,
     };
   },
 
@@ -3845,9 +3888,6 @@ export const LoadedThread: MessageFns<LoadedThread> = {
     }
     if (message.visibility !== "") {
       obj.visibility = message.visibility;
-    }
-    if (message.agentType !== "") {
-      obj.agentType = message.agentType;
     }
     if (message.parentThreadId !== undefined) {
       obj.parentThreadId = message.parentThreadId;
@@ -3885,6 +3925,15 @@ export const LoadedThread: MessageFns<LoadedThread> = {
     if (message.settledInterruptOrder !== 0) {
       obj.settledInterruptOrder = Math.round(message.settledInterruptOrder);
     }
+    if (message.predefined !== undefined) {
+      obj.predefined = PredefinedAgent.toJSON(message.predefined);
+    }
+    if (message.selfCopy !== undefined) {
+      obj.selfCopy = SelfCopyAgent.toJSON(message.selfCopy);
+    }
+    if (message.inline !== undefined) {
+      obj.inline = InlineAgent.toJSON(message.inline);
+    }
     return obj;
   },
 
@@ -3896,7 +3945,6 @@ export const LoadedThread: MessageFns<LoadedThread> = {
     message.sessionThreadId = object.sessionThreadId ?? "";
     message.role = object.role ?? "";
     message.visibility = object.visibility ?? "";
-    message.agentType = object.agentType ?? "";
     message.parentThreadId = object.parentThreadId ?? undefined;
     message.taskName = object.taskName ?? undefined;
     message.parentTaskName = object.parentTaskName ?? undefined;
@@ -3913,6 +3961,208 @@ export const LoadedThread: MessageFns<LoadedThread> = {
       ? IdleStopReason.fromPartial(object.stopReason)
       : undefined;
     message.settledInterruptOrder = object.settledInterruptOrder ?? 0;
+    message.predefined = (object.predefined !== undefined && object.predefined !== null)
+      ? PredefinedAgent.fromPartial(object.predefined)
+      : undefined;
+    message.selfCopy = (object.selfCopy !== undefined && object.selfCopy !== null)
+      ? SelfCopyAgent.fromPartial(object.selfCopy)
+      : undefined;
+    message.inline = (object.inline !== undefined && object.inline !== null)
+      ? InlineAgent.fromPartial(object.inline)
+      : undefined;
+    return message;
+  },
+};
+
+function createBasePredefinedAgent(): PredefinedAgent {
+  return { name: "" };
+}
+
+export const PredefinedAgent: MessageFns<PredefinedAgent> = {
+  encode(message: PredefinedAgent, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PredefinedAgent {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBasePredefinedAgent();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): PredefinedAgent {
+    return { name: isSet(object.name) ? globalThis.String(object.name) : "" };
+  },
+
+  toJSON(message: PredefinedAgent): unknown {
+    const obj: any = {};
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PredefinedAgent>, I>>(base?: I): PredefinedAgent {
+    return PredefinedAgent.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PredefinedAgent>, I>>(object: I): PredefinedAgent {
+    const message = createBasePredefinedAgent();
+    message.name = object.name ?? "";
+    return message;
+  },
+};
+
+function createBaseSelfCopyAgent(): SelfCopyAgent {
+  return {};
+}
+
+export const SelfCopyAgent: MessageFns<SelfCopyAgent> = {
+  encode(_: SelfCopyAgent, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SelfCopyAgent {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSelfCopyAgent();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): SelfCopyAgent {
+    return {};
+  },
+
+  toJSON(_: SelfCopyAgent): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SelfCopyAgent>, I>>(base?: I): SelfCopyAgent {
+    return SelfCopyAgent.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SelfCopyAgent>, I>>(_: I): SelfCopyAgent {
+    const message = createBaseSelfCopyAgent();
+    return message;
+  },
+};
+
+function createBaseInlineAgent(): InlineAgent {
+  return { name: "", description: undefined, system: undefined };
+}
+
+export const InlineAgent: MessageFns<InlineAgent> = {
+  encode(message: InlineAgent, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.name !== "") {
+      writer.uint32(10).string(message.name);
+    }
+    if (message.description !== undefined) {
+      writer.uint32(18).string(message.description);
+    }
+    if (message.system !== undefined) {
+      writer.uint32(26).string(message.system);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InlineAgent {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseInlineAgent();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.description = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.system = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): InlineAgent {
+    return {
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      description: isSet(object.description) ? globalThis.String(object.description) : undefined,
+      system: isSet(object.system) ? globalThis.String(object.system) : undefined,
+    };
+  },
+
+  toJSON(message: InlineAgent): unknown {
+    const obj: any = {};
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.description !== undefined) {
+      obj.description = message.description;
+    }
+    if (message.system !== undefined) {
+      obj.system = message.system;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<InlineAgent>, I>>(base?: I): InlineAgent {
+    return InlineAgent.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<InlineAgent>, I>>(object: I): InlineAgent {
+    const message = createBaseInlineAgent();
+    message.name = object.name ?? "";
+    message.description = object.description ?? undefined;
+    message.system = object.system ?? undefined;
     return message;
   },
 };
@@ -13341,9 +13591,11 @@ function createBaseCreateSubagentThreadRequest(): CreateSubagentThreadRequest {
     scope: undefined,
     sourceToolUseEventId: "",
     taskName: "",
-    agentType: "",
     initialPrompt: "",
     parentMessageSequences: [],
+    predefined: undefined,
+    selfCopy: undefined,
+    inline: undefined,
   };
 }
 
@@ -13358,9 +13610,6 @@ export const CreateSubagentThreadRequest: MessageFns<CreateSubagentThreadRequest
     if (message.taskName !== "") {
       writer.uint32(26).string(message.taskName);
     }
-    if (message.agentType !== "") {
-      writer.uint32(34).string(message.agentType);
-    }
     if (message.initialPrompt !== "") {
       writer.uint32(50).string(message.initialPrompt);
     }
@@ -13369,6 +13618,15 @@ export const CreateSubagentThreadRequest: MessageFns<CreateSubagentThreadRequest
       writer.int64(v);
     }
     writer.join();
+    if (message.predefined !== undefined) {
+      PredefinedAgent.encode(message.predefined, writer.uint32(66).fork()).join();
+    }
+    if (message.selfCopy !== undefined) {
+      SelfCopyAgent.encode(message.selfCopy, writer.uint32(74).fork()).join();
+    }
+    if (message.inline !== undefined) {
+      InlineAgent.encode(message.inline, writer.uint32(82).fork()).join();
+    }
     return writer;
   },
 
@@ -13403,14 +13661,6 @@ export const CreateSubagentThreadRequest: MessageFns<CreateSubagentThreadRequest
           message.taskName = reader.string();
           continue;
         }
-        case 4: {
-          if (tag !== 34) {
-            break;
-          }
-
-          message.agentType = reader.string();
-          continue;
-        }
         case 6: {
           if (tag !== 50) {
             break;
@@ -13437,6 +13687,30 @@ export const CreateSubagentThreadRequest: MessageFns<CreateSubagentThreadRequest
 
           break;
         }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.predefined = PredefinedAgent.decode(reader, reader.uint32());
+          continue;
+        }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.selfCopy = SelfCopyAgent.decode(reader, reader.uint32());
+          continue;
+        }
+        case 10: {
+          if (tag !== 82) {
+            break;
+          }
+
+          message.inline = InlineAgent.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -13459,11 +13733,6 @@ export const CreateSubagentThreadRequest: MessageFns<CreateSubagentThreadRequest
         : isSet(object.task_name)
         ? globalThis.String(object.task_name)
         : "",
-      agentType: isSet(object.agentType)
-        ? globalThis.String(object.agentType)
-        : isSet(object.agent_type)
-        ? globalThis.String(object.agent_type)
-        : "",
       initialPrompt: isSet(object.initialPrompt)
         ? globalThis.String(object.initialPrompt)
         : isSet(object.initial_prompt)
@@ -13474,6 +13743,13 @@ export const CreateSubagentThreadRequest: MessageFns<CreateSubagentThreadRequest
         : globalThis.Array.isArray(object?.parent_message_sequences)
         ? object.parent_message_sequences.map((e: any) => globalThis.Number(e))
         : [],
+      predefined: isSet(object.predefined) ? PredefinedAgent.fromJSON(object.predefined) : undefined,
+      selfCopy: isSet(object.selfCopy)
+        ? SelfCopyAgent.fromJSON(object.selfCopy)
+        : isSet(object.self_copy)
+        ? SelfCopyAgent.fromJSON(object.self_copy)
+        : undefined,
+      inline: isSet(object.inline) ? InlineAgent.fromJSON(object.inline) : undefined,
     };
   },
 
@@ -13488,14 +13764,20 @@ export const CreateSubagentThreadRequest: MessageFns<CreateSubagentThreadRequest
     if (message.taskName !== "") {
       obj.taskName = message.taskName;
     }
-    if (message.agentType !== "") {
-      obj.agentType = message.agentType;
-    }
     if (message.initialPrompt !== "") {
       obj.initialPrompt = message.initialPrompt;
     }
     if (message.parentMessageSequences?.length) {
       obj.parentMessageSequences = message.parentMessageSequences.map((e) => Math.round(e));
+    }
+    if (message.predefined !== undefined) {
+      obj.predefined = PredefinedAgent.toJSON(message.predefined);
+    }
+    if (message.selfCopy !== undefined) {
+      obj.selfCopy = SelfCopyAgent.toJSON(message.selfCopy);
+    }
+    if (message.inline !== undefined) {
+      obj.inline = InlineAgent.toJSON(message.inline);
     }
     return obj;
   },
@@ -13510,9 +13792,17 @@ export const CreateSubagentThreadRequest: MessageFns<CreateSubagentThreadRequest
       : undefined;
     message.sourceToolUseEventId = object.sourceToolUseEventId ?? "";
     message.taskName = object.taskName ?? "";
-    message.agentType = object.agentType ?? "";
     message.initialPrompt = object.initialPrompt ?? "";
     message.parentMessageSequences = object.parentMessageSequences?.map((e) => e) || [];
+    message.predefined = (object.predefined !== undefined && object.predefined !== null)
+      ? PredefinedAgent.fromPartial(object.predefined)
+      : undefined;
+    message.selfCopy = (object.selfCopy !== undefined && object.selfCopy !== null)
+      ? SelfCopyAgent.fromPartial(object.selfCopy)
+      : undefined;
+    message.inline = (object.inline !== undefined && object.inline !== null)
+      ? InlineAgent.fromPartial(object.inline)
+      : undefined;
     return message;
   },
 };
@@ -15267,7 +15557,7 @@ export const ListChildThreadsCompleted: MessageFns<ListChildThreadsCompleted> = 
 };
 
 function createBaseChildThreadFact(): ChildThreadFact {
-  return { childThreadId: "", parentThreadId: "", role: "", visibility: "", taskName: "", agentType: "", status: "" };
+  return { childThreadId: "", parentThreadId: "", role: "", visibility: "", taskName: "", status: "", agentName: "" };
 }
 
 export const ChildThreadFact: MessageFns<ChildThreadFact> = {
@@ -15287,11 +15577,11 @@ export const ChildThreadFact: MessageFns<ChildThreadFact> = {
     if (message.taskName !== "") {
       writer.uint32(42).string(message.taskName);
     }
-    if (message.agentType !== "") {
-      writer.uint32(50).string(message.agentType);
-    }
     if (message.status !== "") {
       writer.uint32(58).string(message.status);
+    }
+    if (message.agentName !== "") {
+      writer.uint32(66).string(message.agentName);
     }
     return writer;
   },
@@ -15343,20 +15633,20 @@ export const ChildThreadFact: MessageFns<ChildThreadFact> = {
           message.taskName = reader.string();
           continue;
         }
-        case 6: {
-          if (tag !== 50) {
-            break;
-          }
-
-          message.agentType = reader.string();
-          continue;
-        }
         case 7: {
           if (tag !== 58) {
             break;
           }
 
           message.status = reader.string();
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.agentName = reader.string();
           continue;
         }
       }
@@ -15387,12 +15677,12 @@ export const ChildThreadFact: MessageFns<ChildThreadFact> = {
         : isSet(object.task_name)
         ? globalThis.String(object.task_name)
         : "",
-      agentType: isSet(object.agentType)
-        ? globalThis.String(object.agentType)
-        : isSet(object.agent_type)
-        ? globalThis.String(object.agent_type)
-        : "",
       status: isSet(object.status) ? globalThis.String(object.status) : "",
+      agentName: isSet(object.agentName)
+        ? globalThis.String(object.agentName)
+        : isSet(object.agent_name)
+        ? globalThis.String(object.agent_name)
+        : "",
     };
   },
 
@@ -15413,11 +15703,11 @@ export const ChildThreadFact: MessageFns<ChildThreadFact> = {
     if (message.taskName !== "") {
       obj.taskName = message.taskName;
     }
-    if (message.agentType !== "") {
-      obj.agentType = message.agentType;
-    }
     if (message.status !== "") {
       obj.status = message.status;
+    }
+    if (message.agentName !== "") {
+      obj.agentName = message.agentName;
     }
     return obj;
   },
@@ -15432,8 +15722,8 @@ export const ChildThreadFact: MessageFns<ChildThreadFact> = {
     message.role = object.role ?? "";
     message.visibility = object.visibility ?? "";
     message.taskName = object.taskName ?? "";
-    message.agentType = object.agentType ?? "";
     message.status = object.status ?? "";
+    message.agentName = object.agentName ?? "";
     return message;
   },
 };

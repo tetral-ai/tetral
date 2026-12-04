@@ -100,6 +100,7 @@ fn every_golden_object_of_the_builder_parses_into_its_whole_config() {
             },
             ListedAgent::Main {
                 name: "lead".to_owned(),
+                description: Some("Leads the team.".to_owned()),
             },
             ListedAgent::Version {
                 name: "fixer".to_owned(),

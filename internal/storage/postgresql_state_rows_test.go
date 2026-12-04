@@ -17,9 +17,10 @@ func TestStateRowsNeedTheirRequestAndOutliveTheirEvents(t *testing.T) {
 		{"thr_state_rows_child", "thr_state_rows", "subagent"},
 	} {
 		if _, err := admin.ExecContext(ctx, `INSERT INTO session_threads (
-			workspace_id, id, session_id, parent_thread_id, role, visibility, status, task_name,
+			workspace_id, id, session_id, parent_thread_id, role, visibility, status, agent_json, task_name,
 			created_at, last_active_at, updated_at
 		) VALUES ('workspace_state_rows', $1, 'sesn_state_rows', NULLIF($2, ''), $3, 'public', 'idle',
+			CASE WHEN $3 = 'subagent' THEN '{"type":"inline","name":"child","description":null,"system":null}' END,
 			CASE WHEN $3 = 'subagent' THEN 'child' END, now(), now(), now())`, thread.id, thread.parent, thread.role); err != nil {
 			t.Fatalf("seed thread %s: %v", thread.id, err)
 		}

@@ -180,8 +180,6 @@ pub struct LoadedThread {
     pub role: ::prost::alloc::string::String,
     #[prost(string, tag="3")]
     pub visibility: ::prost::alloc::string::String,
-    #[prost(string, tag="4")]
-    pub agent_type: ::prost::alloc::string::String,
     #[prost(string, optional, tag="5")]
     pub parent_thread_id: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(string, optional, tag="6")]
@@ -206,6 +204,37 @@ pub struct LoadedThread {
     pub stop_reason: ::core::option::Option<IdleStopReason>,
     #[prost(int64, tag="16")]
     pub settled_interrupt_order: i64,
+    #[prost(oneof="loaded_thread::Agent", tags="17, 18, 19")]
+    pub agent: ::core::option::Option<loaded_thread::Agent>,
+}
+/// Nested message and enum types in `LoadedThread`.
+pub mod loaded_thread {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Agent {
+        #[prost(message, tag="17")]
+        Predefined(super::PredefinedAgent),
+        #[prost(message, tag="18")]
+        SelfCopy(super::SelfCopyAgent),
+        #[prost(message, tag="19")]
+        Inline(super::InlineAgent),
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PredefinedAgent {
+    #[prost(string, tag="1")]
+    pub name: ::prost::alloc::string::String,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SelfCopyAgent {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct InlineAgent {
+    #[prost(string, tag="1")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(string, optional, tag="2")]
+    pub description: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="3")]
+    pub system: ::core::option::Option<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct IdleStopReason {
@@ -1159,12 +1188,24 @@ pub struct CreateSubagentThreadRequest {
     pub source_tool_use_event_id: ::prost::alloc::string::String,
     #[prost(string, tag="3")]
     pub task_name: ::prost::alloc::string::String,
-    #[prost(string, tag="4")]
-    pub agent_type: ::prost::alloc::string::String,
     #[prost(string, tag="6")]
     pub initial_prompt: ::prost::alloc::string::String,
     #[prost(int64, repeated, tag="7")]
     pub parent_message_sequences: ::prost::alloc::vec::Vec<i64>,
+    #[prost(oneof="create_subagent_thread_request::Agent", tags="8, 9, 10")]
+    pub agent: ::core::option::Option<create_subagent_thread_request::Agent>,
+}
+/// Nested message and enum types in `CreateSubagentThreadRequest`.
+pub mod create_subagent_thread_request {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Agent {
+        #[prost(message, tag="8")]
+        Predefined(super::PredefinedAgent),
+        #[prost(message, tag="9")]
+        SelfCopy(super::SelfCopyAgent),
+        #[prost(message, tag="10")]
+        Inline(super::InlineAgent),
+    }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CreateSubagentThreadResponse {
@@ -1366,10 +1407,10 @@ pub struct ChildThreadFact {
     pub visibility: ::prost::alloc::string::String,
     #[prost(string, tag="5")]
     pub task_name: ::prost::alloc::string::String,
-    #[prost(string, tag="6")]
-    pub agent_type: ::prost::alloc::string::String,
     #[prost(string, tag="7")]
     pub status: ::prost::alloc::string::String,
+    #[prost(string, tag="8")]
+    pub agent_name: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DeliverInterAgentMailRequest {

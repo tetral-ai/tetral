@@ -547,8 +547,8 @@ func TestPublicAuthorizationSessionLookupsPreserveMutationLifecycle(t *testing.T
 		{"thr_lookup_reviewer", "approval_reviewer", "public"},
 	} {
 		if _, err := admin.ExecContext(t.Context(),
-			`INSERT INTO session_threads (workspace_id, id, session_id, parent_thread_id, role, visibility, status, task_name, created_at, last_active_at, updated_at)
-			 VALUES ($1, $2, $3, $4, $5, $6, 'idle', $2, now(), now(), now())`,
+			`INSERT INTO session_threads (workspace_id, id, session_id, parent_thread_id, role, visibility, status, agent_json, task_name, created_at, last_active_at, updated_at)
+			 VALUES ($1, $2, $3, $4, $5, $6, 'idle', CASE WHEN $5 = 'subagent' THEN '{"type":"inline","name":"child","description":null,"system":null}' END, $2, now(), now(), now())`,
 			string(workspace.DefaultID), thread.id, created.ID, mainThreads[created.ID], thread.role, thread.visibility); err != nil {
 			t.Fatalf("seed thread %s: %v", thread.id, err)
 		}

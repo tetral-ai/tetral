@@ -191,13 +191,42 @@ pub fn load_context_response(value: &Value) -> agent_controller::LoadContextResp
     response
 }
 
+fn loaded_thread_agent(fields: &mut Fields<'_>) -> Option<agent_controller::loaded_thread::Agent> {
+    use agent_controller::loaded_thread::Agent;
+    let predefined = fields.message("predefined", |value| {
+        let mut fields = Fields::of(object(value));
+        let agent = agent_controller::PredefinedAgent {
+            name: fields.string("name"),
+        };
+        fields.done();
+        Agent::Predefined(agent)
+    });
+    let self_copy = fields.message("self_copy", |value| {
+        Fields::of(object(value)).done();
+        Agent::SelfCopy(agent_controller::SelfCopyAgent {})
+    });
+    let inline = fields.message("inline", |value| {
+        let mut fields = Fields::of(object(value));
+        let agent = agent_controller::InlineAgent {
+            name: fields.string("name"),
+            description: fields.optional_string("description"),
+            system: fields.optional_string("system"),
+        };
+        fields.done();
+        Agent::Inline(agent)
+    });
+    let mut given = [predefined, self_copy, inline].into_iter().flatten();
+    let agent = given.next();
+    assert!(given.next().is_none(), "a thread has one agent");
+    agent
+}
+
 fn loaded_thread(value: &Value) -> agent_controller::LoadedThread {
     let mut fields = Fields::of(object(value));
     let thread = agent_controller::LoadedThread {
         session_thread_id: fields.string("session_thread_id"),
         role: fields.string("role"),
         visibility: fields.string("visibility"),
-        agent_type: fields.string("agent_type"),
         parent_thread_id: fields.optional_string("parent_thread_id"),
         task_name: fields.optional_string("task_name"),
         parent_task_name: fields.optional_string("parent_task_name"),
@@ -212,6 +241,7 @@ fn loaded_thread(value: &Value) -> agent_controller::LoadedThread {
         retry_at: fields.optional_string("retry_at"),
         stop_reason: fields.message("stop_reason", stop_reason),
         settled_interrupt_order: fields.integer("settled_interrupt_order"),
+        agent: loaded_thread_agent(&mut fields),
     };
     fields.done();
     thread

@@ -311,7 +311,7 @@ func TestThreadResponseProjectsThreadUsageDTO(t *testing.T) {
 			},
 		},
 	}
-	response, err := assembleThreadResponse(thread, &agent.Agent{
+	response, err := assembleThreadResponse(thread, threadAgentResponse(&agent.Agent{
 		ID:      "agent_test",
 		Type:    "agent",
 		Version: 1,
@@ -321,7 +321,7 @@ func TestThreadResponseProjectsThreadUsageDTO(t *testing.T) {
 		},
 		CreatedAt: createdAt,
 		UpdatedAt: createdAt,
-	}, nil)
+	}, nil))
 	if err != nil {
 		t.Fatalf("assembleThreadResponse: %v", err)
 	}
@@ -368,10 +368,10 @@ func TestThreadResponseStatsAreNullThisStage(t *testing.T) {
 	response, err := assembleThreadResponse(&Thread{
 		ID: "thread_stats_null", SessionID: "sesn_stats_null", Status: ThreadStatusIdle,
 		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
-	}, &agent.Agent{
+	}, threadAgentResponse(&agent.Agent{
 		ID: "agent_stats_null", Type: "agent", Version: 1,
 		AgentConfig: agent.AgentConfig{Model: "openai/gpt-6.2-astra"},
-	}, nil)
+	}, nil))
 	if err != nil {
 		t.Fatalf("assembleThreadResponse: %v", err)
 	}
@@ -1286,7 +1286,6 @@ func TestPublicThreadAPIsProjectSDKShapeAndArchiveLifecycle(t *testing.T) {
 		Role:            ThreadRoleMain,
 		Visibility:      ThreadVisibilityPublic,
 		Status:          ThreadStatusIdle,
-		AgentType:       "default",
 		StorageSequence: 1,
 		CreatedAt:       fixed,
 		LastActiveAt:    fixed,
@@ -1301,7 +1300,6 @@ func TestPublicThreadAPIsProjectSDKShapeAndArchiveLifecycle(t *testing.T) {
 		Role:            ThreadRoleSubagent,
 		Visibility:      ThreadVisibilityPublic,
 		Status:          ThreadStatusClosedForRuntime,
-		AgentType:       "default",
 		StorageSequence: 2,
 		CreatedAt:       fixed.Add(time.Minute),
 		LastActiveAt:    fixed.Add(time.Minute),
@@ -1316,7 +1314,6 @@ func TestPublicThreadAPIsProjectSDKShapeAndArchiveLifecycle(t *testing.T) {
 		Role:            ThreadRoleApprovalReviewer,
 		Visibility:      ThreadVisibilityInternal,
 		Status:          ThreadStatusIdle,
-		AgentType:       "default",
 		StorageSequence: 3,
 		CreatedAt:       fixed,
 		LastActiveAt:    fixed,
@@ -1889,9 +1886,6 @@ func (tx *recordingSessionTx) CreatePrimaryThread(_ context.Context, thread *Thr
 	}
 	if thread.Status == "" {
 		thread.Status = ThreadStatusIdle
-	}
-	if thread.AgentType == "" {
-		thread.AgentType = "default"
 	}
 	if thread.LastActiveAt.IsZero() {
 		thread.LastActiveAt = thread.CreatedAt

@@ -18,7 +18,7 @@ use tetral_runtime_core::thread::inputs::{
     ThreadInputs, UserMessage, delivered_messages, stored_messages,
 };
 use tetral_runtime_core::thread::snapshot::{
-    EndedRequest, EstimateBase, OpenRequest, RequestFacts, RequestOutcomeKind,
+    EndedRequest, EstimateBase, OpenRequest, RequestFacts, RequestOutcomeKind, ThreadAgent,
 };
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
@@ -58,6 +58,9 @@ fn thread_of(role: &str) -> Option<agent_controller::LoadedThread> {
         session_thread_id: scope().thread.0,
         role: role.to_owned(),
         status: "idle".to_owned(),
+        agent: (role == "subagent").then_some(agent_controller::loaded_thread::Agent::SelfCopy(
+            agent_controller::SelfCopyAgent {},
+        )),
         ..agent_controller::LoadedThread::default()
     })
 }
@@ -906,5 +909,80 @@ fn a_loaded_thread_keeps_each_requests_identity_and_counts_and_not_the_providers
                 through: ContextSequence(4),
             }),
         }
+    );
+}
+
+#[test]
+fn a_thread_loads_as_the_agent_it_was_created_as_and_one_whose_role_and_agent_disagree_is_refused()
+{
+    use agent_controller::loaded_thread::Agent;
+    let predefined = || {
+        Agent::Predefined(agent_controller::PredefinedAgent {
+            name: "scout".to_owned(),
+        })
+    };
+    let own = || Agent::SelfCopy(agent_controller::SelfCopyAgent {});
+    let inline = |name: &str, system: Option<&str>| {
+        Agent::Inline(agent_controller::InlineAgent {
+            name: name.to_owned(),
+            description: Some("Reads the logs.".to_owned()),
+            system: system.map(str::to_owned),
+        })
+    };
+    let loaded = |role: &str, agent: Option<Agent>| {
+        let response = agent_controller::LoadContextResponse {
+            thread: Some(agent_controller::LoadedThread {
+                agent,
+                ..thread_of(role).unwrap()
+            }),
+            ..agent_controller::LoadContextResponse::default()
+        };
+        thread_snapshot(response, &load(), EncodedBytes(4096)).map(|snapshot| snapshot.facts.agent)
+    };
+    let refused = Err(RuntimeFailure::MalformedAgentControllerAnswer);
+    assert_eq!(
+        [
+            loaded("main", None),
+            loaded("approval_reviewer", None),
+            loaded("subagent", Some(predefined())),
+            loaded("subagent", Some(own())),
+            loaded("subagent", Some(inline("reader", Some("Read.")))),
+            loaded("subagent", Some(inline("reader", None))),
+            loaded("subagent", None),
+            loaded(
+                "subagent",
+                Some(Agent::Predefined(
+                    agent_controller::PredefinedAgent::default()
+                ))
+            ),
+            loaded("subagent", Some(inline("", None))),
+            loaded("main", Some(own())),
+            loaded("main", Some(predefined())),
+            loaded("approval_reviewer", Some(inline("reader", None))),
+        ],
+        [
+            Ok(ThreadAgent::Main),
+            Ok(ThreadAgent::Main),
+            Ok(ThreadAgent::Predefined {
+                name: "scout".to_owned()
+            }),
+            Ok(ThreadAgent::SelfCopy),
+            Ok(ThreadAgent::Inline {
+                name: "reader".to_owned(),
+                description: Some("Reads the logs.".to_owned()),
+                system: Some("Read.".to_owned()),
+            }),
+            Ok(ThreadAgent::Inline {
+                name: "reader".to_owned(),
+                description: Some("Reads the logs.".to_owned()),
+                system: None,
+            }),
+            refused.clone(),
+            refused.clone(),
+            refused.clone(),
+            refused.clone(),
+            refused.clone(),
+            refused,
+        ]
     );
 }
