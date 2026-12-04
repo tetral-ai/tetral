@@ -274,7 +274,7 @@ fn each_call_about_a_child_makes_its_one_change_and_answers_in_the_form_of_its_t
                 )],
                 vec![(
                     event("mail"),
-                    format!("{}:sthr_child_1", event("mail")),
+                    "delivery_1a51c622cab22010d7a48d7d4bbec910".to_owned(),
                     "sthr_child_1".to_owned(),
                     "More.".to_owned(),
                 )],

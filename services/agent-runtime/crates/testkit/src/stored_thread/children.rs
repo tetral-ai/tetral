@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
+use std::fmt::Write;
 
+use ring::digest::{SHA256, digest};
 use serde_json::json;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
@@ -164,6 +166,16 @@ impl StoredChildren {
             )),
         }
     }
+}
+
+pub fn delivery_named_by_the_controller(call: &str, target: &str) -> String {
+    let named = digest(&SHA256, format!("{call}:{target}:0").as_bytes());
+    named.as_ref()[..16]
+        .iter()
+        .fold(String::from("delivery_"), |mut delivery, byte| {
+            let _ = write!(delivery, "{byte:02x}");
+            delivery
+        })
 }
 
 fn operation_of(event: &str) -> String {
@@ -469,6 +481,15 @@ impl StoredThread {
             let _ = held.fail(GrpcCode::FailedPrecondition);
             return;
         };
+        if asked.delivery_id
+            != delivery_named_by_the_controller(
+                &asked.source_tool_use_event_id,
+                &asked.target_thread_id,
+            )
+        {
+            let _ = held.fail(GrpcCode::InvalidArgument);
+            return;
+        }
         let answer = |outcome| agent_controller::DeliverInterAgentMailResponse {
             outcome: Some(outcome),
         };

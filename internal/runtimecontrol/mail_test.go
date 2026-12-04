@@ -12,3 +12,9 @@ func TestCompletionDeliveryIdentityIsScopedToTheSettlingChild(t *testing.T) {
 		t.Fatal("completion delivery identity is not deterministic")
 	}
 }
+
+func TestTheDeliveryOfACallsMailIsNamedFromTheCallAndItsTarget(t *testing.T) {
+	if got, want := AgentMailDeliveryID("evt_4", "sthr_child_1"), "delivery_1a51c622cab22010d7a48d7d4bbec910"; got != want {
+		t.Fatalf("the mail of the call evt_4 for sthr_child_1 is named %s; want %s, the name the Runtime sends", got, want)
+	}
+}

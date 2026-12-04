@@ -1,5 +1,7 @@
+use std::fmt::Write;
 use std::sync::Arc;
 
+use ring::digest::{SHA256, digest};
 use tetral_runtime_core::context::ContextPart;
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{EventId, SessionThreadId, TaskName};
@@ -43,6 +45,15 @@ fn limit(
     u32::try_from(reached.limit)
         .map(OpenChildLimit)
         .map_err(|_| MALFORMED)
+}
+
+fn delivery_of(call: &EventId, target: &SessionThreadId) -> String {
+    let named = digest(&SHA256, format!("{}:{}:0", call.0, target.0).as_bytes());
+    let mut delivery = String::from("delivery_");
+    for byte in &named.as_ref()[..16] {
+        let _ = write!(delivery, "{byte:02x}");
+    }
+    delivery
 }
 
 fn resumption(disposition: i32) -> Result<Resumed, RuntimeFailure> {
@@ -157,7 +168,7 @@ impl<B: AgentControllerCalls> SubAgentPort for AgentControllerAdapter<B> {
     ) -> Result<Mailed, RuntimeFailure> {
         let request = agent_controller::DeliverInterAgentMailRequest {
             scope: Some(wire_scope(scope)),
-            delivery_id: format!("{}:{}", mail.call.0, mail.target.0),
+            delivery_id: delivery_of(&mail.call, &mail.target),
             target_thread_id: mail.target.0,
             source_tool_use_event_id: mail.call.0,
             content: mail.content.to_string(),
