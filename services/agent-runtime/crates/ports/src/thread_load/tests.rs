@@ -6,8 +6,8 @@ use serde_json::json;
 use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind, UserSource};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
-    BindingGeneration, BindingId, ContextSequence, InputKey, InputOrder, ModelRequestId, RunId,
-    RuntimeInputId, RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId, TaskName,
+    BindingGeneration, BindingId, ContextSequence, EventId, InputKey, InputOrder, ModelRequestId,
+    RunId, RuntimeInputId, RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId, TaskName,
     TokenCount, WorkspaceId,
 };
 use tetral_runtime_core::machine_table::parse_machine_message;
@@ -20,7 +20,7 @@ use tetral_runtime_core::thread::inputs::{
 use tetral_runtime_core::thread::snapshot::{
     EndedRequest, EstimateBase, OpenRequest, RequestFacts, RequestOutcomeKind, ThreadAgent,
 };
-use tetral_runtime_core::tools::calls::Standing;
+use tetral_runtime_core::tools::calls::{Decision, Standing};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 
@@ -622,6 +622,51 @@ fn the_queued_answer_of_a_call_loaded_with_its_decision_is_an_input_its_run_may_
             (every_row.clone(), none.clone()),
             (every_row, none),
         ]
+    );
+}
+
+#[test]
+fn an_approval_on_its_way_is_accepted_after_a_load_that_names_no_committed_interrupt_and_is_behind_an_interrupt_the_load_says_was_committed_after_it()
+ {
+    let answered_after = |last_committed_interrupt: i64| {
+        let mut inputs = inputs_of(&agent_controller::LoadContextResponse {
+            thread: thread_of("subagent").map(|thread| agent_controller::LoadedThread {
+                settled_interrupt_order: last_committed_interrupt,
+                ..thread
+            }),
+            waiting_calls: vec![agent_controller::LoadedToolCall {
+                tool_use_event_id: "evt_ask".to_owned(),
+                model_request_id: "mreq_1".to_owned(),
+                model_tool_call_id: "call_ask".to_owned(),
+                tool_name: "exec_command".to_owned(),
+                evaluated_permission: "ask".to_owned(),
+                decision: Some("allow".to_owned()),
+                ..agent_controller::LoadedToolCall::default()
+            }],
+            inputs: vec![agent_controller::LoadedInput {
+                input_kind: "tool_confirmation".to_owned(),
+                accept_order: 3,
+                ..input(
+                    "rin_allow",
+                    "delivering",
+                    r#"[{"tool_use_id":"evt_ask","result":"allow"}]"#,
+                )
+            }],
+            ..agent_controller::LoadContextResponse::default()
+        });
+        inputs.accept(placed(
+            "rin_allow",
+            3,
+            InputContent::Confirmation {
+                call: EventId("evt_ask".to_owned()),
+                decision: Decision::Allow,
+            },
+            None,
+        ))
+    };
+    assert_eq!(
+        [answered_after(0), answered_after(4)],
+        [Acceptance::Accepted, Acceptance::BehindInterrupt]
     );
 }
 
