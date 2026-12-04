@@ -101,6 +101,25 @@ value means.
   arbitration lock
   (`cancelSessionRuntimeCustodyForDelete`, `postgresql_store.go`).
 
+## The agent a thread runs as
+
+`GET /v1/sessions/{id}/threads` gives each thread the agent it runs as
+(`Service.threadAgent`, `service.go`). The main thread has no stored agent and
+runs as the Session's agent with the Session's copy of its tools. A sub-agent's
+row holds what its creation named, in `session_threads.agent_json`
+(`internal/threadagent` writes and reads the text; the table requires it of a
+sub-agent and forbids it elsewhere):
+
+| Stored | Listed as |
+| --- | --- |
+| nothing (the main thread), or an agent with the Session's agent's ID (a copy of the main agent) | the Session's agent with the Session's copy of its tools, `type: agent` |
+| another agent, with its ID and version | that version of that agent, read at the listing, with its own tools, `type: agent` |
+| an inline agent: a name, and maybe a description and a system prompt | `type: inline` with the stored name and description, the stored system prompt or else the Session's agent's, the Session's agent's model, and the Session's copy of its tools and MCP servers |
+
+An inline agent is no stored Agent, so its JSON holds no `id` and no `version`
+key (`ThreadAgentResponse.MarshalJSON`, `api.go`); the API description states
+the two forms as the union `BetaManagedAgentsSessionThreadAgent`.
+
 ## Configuration updates
 
 `RuntimeAgentConfig` (`runtime_agent_config.go`) is the Session's copy of its
@@ -146,5 +165,6 @@ machines in the same transaction.
 | Computers of a creation and of the add route | `computers.go`, `postgresql_computer_store.go` |
 | Drive bindings | `drives.go`, `postgresql_drive_store.go` |
 | The Session's copy of its tools | `runtime_agent_config.go` |
+| The agent a thread runs as | `Service.threadAgent` (`service.go`), `ThreadAgentResponse` (`api.go`), `internal/threadagent` |
 | The Session's usage | `usage.go` |
 | Signed page tokens | `pagination.go` |
