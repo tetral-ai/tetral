@@ -271,7 +271,9 @@ func (p *comparedPoint) isReturnedToAndMetByANewRuntime() {
 		c.t.Fatalf("returned to the point, the Session's stored rows are\n%s\nwant those the point held\n%s", again, p.rows)
 	}
 	c.start()
-	p.laptop.resumesItsStream()
+	if p.laptop != nil {
+		p.laptop.resumesItsStream()
+	}
 	p.v.startRuntime()
 }
 
@@ -283,24 +285,75 @@ func (p *comparedPoint) isSentAgain(open toolInstruction) {
 }
 
 func (p *comparedPoint) wasAskedTheSame(hot, cold providerArrival) {
+	p.v.c.t.Helper()
+	p.wasAskedTheSameRequests([]providerArrival{hot}, []providerArrival{cold})
+}
+
+func (p *comparedPoint) wasAskedTheSameRequests(hot, cold []providerArrival) {
 	t := p.v.c.t
 	t.Helper()
-	if hot.Expectation != "held in memory" || cold.Expectation != "loaded" || hot.Sequence == cold.Sequence || hot.Body == "" {
-		t.Fatalf("the compared requests are %d for %q and %d for %q; want one request of each Runtime", hot.Sequence, hot.Expectation, cold.Sequence, cold.Expectation)
+	p.comparesOneRequestOfEachRuntime(hot, cold)
+	for request := range hot {
+		if hot, cold := hot[request], cold[request]; hot.Body != cold.Body {
+			t.Fatalf("the provider received from the Runtime that loaded the Session\n%s %s\n%.3000s\nwant what the Runtime that held it sent, byte for byte\n%s %s\n%.3000s", cold.Method, cold.URL, cold.Body, hot.Method, hot.URL, hot.Body)
+		}
+	}
+	handed := p.handedOverForTheMainThread(2 * len(hot))
+	for request := range hot {
+		if held, loaded := handed[request], handed[len(hot)+request]; !proto.Equal(held, loaded) {
+			t.Fatalf("the Runtime that loaded the Session handed Gateway\n%v\nwant what the Runtime that held it handed\n%v", loaded, held)
+		}
+	}
+}
+
+func (p *comparedPoint) wasAskedTheSameButForTheResult(hot, cold providerArrival, held, loaded string) {
+	t := p.v.c.t
+	t.Helper()
+	p.comparesOneRequestOfEachRuntime([]providerArrival{hot}, []providerArrival{cold})
+	inTheBody := func(result string) string { return strings.Trim(quoted(result), `"`) }
+	if stood := strings.Count(hot.Body, inTheBody(held)); stood != 1 {
+		t.Fatalf("the request of the Runtime that held the Session holds the result %q %d times; want it once\n%.3000s", held, stood, hot.Body)
+	}
+	if want := strings.Replace(hot.Body, inTheBody(held), inTheBody(loaded), 1); cold.Body != want {
+		t.Fatalf("the provider received from the Runtime that loaded the Session\n%.3000s\nwant what the Runtime that held it sent with the result %q in the place of %q and every other byte the same\n%.3000s", cold.Body, loaded, held, want)
+	}
+	p.handedOverForTheMainThread(2)
+}
+
+func (p *comparedPoint) comparesOneRequestOfEachRuntime(hot, cold []providerArrival) {
+	t := p.v.c.t
+	t.Helper()
+	if len(hot) == 0 || len(hot) != len(cold) {
+		t.Fatalf("the compared requests are %d of the Runtime that held the Session and %d of the one that loaded it; want as many of each", len(hot), len(cold))
+	}
+	for request := range hot {
+		hot, cold := hot[request], cold[request]
+		if !strings.HasPrefix(hot.Expectation, "held in memory") || !strings.HasPrefix(cold.Expectation, "loaded") || hot.Sequence == cold.Sequence || hot.Body == "" {
+			t.Fatalf("the compared requests are %d for %q and %d for %q; want one request of each Runtime", hot.Sequence, hot.Expectation, cold.Sequence, cold.Expectation)
+		}
+		if hot.Method != cold.Method || hot.URL != cold.URL {
+			t.Fatalf("the Runtime that loaded the Session asked %s %s; want what the Runtime that held it asked, %s %s", cold.Method, cold.URL, hot.Method, hot.URL)
+		}
 	}
 	if loads := len(p.v.loadsOf(p.session)); loads <= p.loads {
 		t.Fatalf("the thread was read %d times, as often as before the point; want the new Runtime to have read it", loads)
 	}
-	if hot.Body != cold.Body || hot.Method != cold.Method || hot.URL != cold.URL {
-		t.Fatalf("the provider received from the Runtime that loaded the Session\n%s %s\n%.3000s\nwant what the Runtime that held it sent, byte for byte\n%s %s\n%.3000s", cold.Method, cold.URL, cold.Body, hot.Method, hot.URL, hot.Body)
+}
+
+func (p *comparedPoint) handedOverForTheMainThread(want int) []*providergatewayv1.ProviderRequest {
+	c := p.v.c
+	c.t.Helper()
+	mainThread := c.mainThread(p.session)
+	var handed []*providergatewayv1.ProviderRequest
+	for request := p.requests; request < len(p.v.gateway.callsOf("StreamProviderRequest")); request++ {
+		if one := p.v.handedOver(request); one.GetSessionThreadId() == mainThread {
+			handed = append(handed, one)
+		}
 	}
-	handed := p.v.gateway.callsOf("StreamProviderRequest")
-	if len(handed) != p.requests+2 {
-		t.Fatalf("the Runtimes made %d model requests after the point; want one each", len(handed)-p.requests)
+	if len(handed) != want {
+		c.t.Fatalf("the Runtimes made %d model requests for the main thread after the point; want %d, as many of each Runtime", len(handed), want)
 	}
-	if held, loaded := p.v.handedOver(p.requests), p.v.handedOver(p.requests+1); !proto.Equal(held, loaded) {
-		t.Fatalf("the Runtime that loaded the Session handed Gateway\n%v\nwant what the Runtime that held it handed\n%v", loaded, held)
-	}
+	return handed
 }
 
 func TestACallAllowedAfterItWaitedIsFollowedByTheSameModelRequestFromTheRuntimeThatHeldItsThreadAndFromOneThatLoadsIt(t *testing.T) {
