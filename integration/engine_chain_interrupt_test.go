@@ -18,6 +18,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/tetral-ai/tetral/integration/enginetest"
 	"github.com/tetral-ai/tetral/internal/launcher"
 	"github.com/tetral-ai/tetral/internal/roletoken"
 	"github.com/tetral-ai/tetral/internal/runtimecontrol"
@@ -580,5 +581,182 @@ func TestAnInterruptDeliveredAgainAfterItsThreadLeftMemoryAndWasReadAgainEndsNoL
 	}
 	if arrivals := v.provider.arrivals(); len(arrivals) != 3 {
 		t.Fatalf("the model was asked %d times; want the interrupted request, the refused one and the one asked again", len(arrivals))
+	}
+}
+
+func TestAnInterruptWithSeveralCallsOpenAndAMessageSentAtOnceGivesEveryCallOneResultAndTheMessageIsAnsweredWithTheSameRequestByTheRuntimeThatHeldTheThreadAndByOneThatLoadsIt(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "runs what it is asked", "always_allow")
+	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+	first := map[string]any{"cmd": "make first", "computer_id": computers[0]}
+	second := map[string]any{"cmd": "make second", "computer_id": computers[0]}
+	edit := map[string]any{"path": "a.txt", "old_string": "x", "new_string": "y", "computer_id": computers[0]}
+	v.provider.expect(providerExpectation{ID: "calls", Contains: "do three things", Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
+		callOf("exec_command", first), callOf("exec_command", second), callOf("edit", edit),
+	}}})
+	c.sendMessage(v.key, session, "do three things")
+	open := laptop.nextTools(2, 30*time.Second)
+	messages := func(sent []toolInstruction, kind string) []string {
+		var ids []string
+		for _, instruction := range sent {
+			if instruction.kind != kind {
+				t.Fatalf("the machine was sent %s; want %s", instruction.kind, kind)
+			}
+			ids = append(ids, fmt.Sprint(instruction.payload["task_id"]))
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	commands := messages(open, "tool.execute")
+	c.eventually("the three calls are declared and their request has ended", 30*time.Second, func() (bool, string) {
+		lines := transcript(c.sessionEvents(v.key, session))
+		return len(c.toolUses(v.key, session)) == 3 && lines[len(lines)-1] == "span.model_request_end is_error=false", strings.Join(lines, "\n")
+	})
+	laptop.wasSentNoOtherTool()
+	point := v.holdsThePoint(laptop, session)
+
+	redirected := func(expectation string) providerArrival {
+		t.Helper()
+		v.provider.expect(providerExpectation{ID: expectation, Contains: "go another way", Answer: textReply("Going another way.")})
+		c.interrupt(v.key, session)
+		c.sendMessage(v.key, session, "go another way")
+		if cancelled := messages(laptop.nextTools(2, 30*time.Second), "tool.cancel"); !reflect.DeepEqual(cancelled, commands) {
+			t.Fatalf("the interrupt cancelled the commands %v at the machine; want the two that were open, %v", cancelled, commands)
+		}
+		c.eventually("the interrupt is committed", 30*time.Second, func() (bool, string) {
+			got := statuses(c.inbox(session))
+			return slices.Contains(got, "interrupt_control committed"), strings.Join(got, ", ")
+		})
+		if got, want := c.results(v.key, session), []string{"error " + interruptedUnknown, "error " + interruptedUnknown, "error " + noEffect}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("with the interrupt committed the calls have the results %q; want one for each of the three, %q", got, want)
+		}
+		arrival := v.provider.reached(expectation, "finished", 90*time.Second)
+		c.awaitIdle(v.key, session, 2)
+		laptop.wasSentNoOtherTool()
+		return arrival
+	}
+	hot := redirected("held in memory")
+	point.wasContinuedInMemory()
+	point.isReturnedToAndMetByANewRuntime()
+	if again := messages(laptop.nextTools(2, 30*time.Second), "tool.execute"); !reflect.DeepEqual(again, commands) {
+		t.Fatalf("on its stream opened again the machine was sent the commands %v; want the two that were open at the point, %v", again, commands)
+	}
+	cold := redirected("loaded")
+	point.wasAskedTheSame(hot, cold)
+	if got, want := hot.asked(t).history, []string{
+		"user: do three things",
+		"assistant: calls exec_command " + quoted(first),
+		"assistant: calls exec_command " + quoted(second),
+		"assistant: calls edit " + quoted(edit),
+		"user: result of exec_command failed " + quoted(interruptedUnknown),
+		"user: result of exec_command failed " + quoted(interruptedUnknown),
+		"user: result of edit failed " + quoted(noEffect),
+		"user: go another way",
+	}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the message sent with the interrupt asked the model with\n%s\nwant each of the three calls with one result\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if got, want := statuses(c.inbox(session)), []string{"messages committed", "interrupt_control committed", "messages committed"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the Session's inputs are %q; want %q", got, want)
+	}
+}
+
+func TestTwoInterruptsCancelTheMessageThatWaitedBehindAnOpenCallAndKeepTheMailOfAChildAndTheEndOfACommandWhichTheNextRequestReadsOnce(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	session, computers := c.createSessionOn(v.key, c.createAgentAs(v.key, withToolsAndSubAgents("lead", "always_allow")), onTheLaptop(laptop))
+	opens := spawn("worker", map[string]any{"fork_turns": "none"})
+	serve := map[string]any{"cmd": "serve", "computer_id": computers[0]}
+	build := map[string]any{"cmd": "make", "computer_id": computers[0]}
+	main := func(id, contains string, answer providerAnswer) {
+		v.provider.expect(providerExpectation{ID: id, Thread: "main", Contains: contains, Answer: answer})
+	}
+	main("starts", "start it", calls(opens, callOf("exec_command", serve)))
+	main("started", "it is up", textReply("Started."))
+	v.provider.expect(providerExpectation{ID: "works", Thread: "worker", Held: true, Answer: textReply("Worked.")})
+	c.sendMessage(v.key, session, "start it")
+	server := laptop.plays(enginetest.CaseRanThenEnded, laptop.nextTool(30*time.Second))
+	server.keepsRunning("it is up\n")
+	v.provider.reached("started", "finished", 60*time.Second)
+	v.provider.reached("works", "arrived", 60*time.Second)
+	main("builds", "build it", calls(callOf("exec_command", build)))
+	c.sendMessage(v.key, session, "build it")
+	made := laptop.nextTool(30 * time.Second)
+	c.sendMessage(v.key, session, "also test it")
+	v.provider.release("works")
+	server.ends(2, 0, "bye\n")
+	waiting := []string{"messages committed", "agent_mail committed", "messages committed", "agent_mail accepted", "messages accepted", "task_notification committed"}
+	c.eventually("the message and the mail wait behind the open call and the end of the command is taken into the turn", 30*time.Second, func() (bool, string) {
+		got := statuses(c.inbox(session))
+		slices.Sort(got[3:])
+		return reflect.DeepEqual(got, waiting), strings.Join(got, ", ")
+	})
+	inbox := c.inbox(session)
+	steering := ""
+	for _, row := range inbox {
+		if row.kind == "messages" && row.status == "accepted" {
+			steering = row.id
+		}
+	}
+	asked := len(v.provider.arrivals())
+
+	firstCommit := v.controller.hold("CommitInputs", beforeTheCall, commitsAnInterrupt)
+	var both sync.WaitGroup
+	for range 2 {
+		both.Go(func() { c.interrupt(v.key, session) })
+	}
+	both.Wait()
+	firstCommit.await(30 * time.Second)
+	firstCommit.release()
+	if cancel := laptop.nextTool(30 * time.Second); cancel.kind != "tool.cancel" || cancel.payload["task_id"] != made.payload["task_id"] {
+		t.Fatalf("the interrupts sent the machine %s for the task %v; want a cancel of the open command, %v", cancel.kind, cancel.payload["task_id"], made.payload["task_id"])
+	}
+	c.eventually("both interrupts are committed", 30*time.Second, func() (bool, string) {
+		got := statuses(c.inbox(session))
+		return len(got) == 8 && got[6] == "interrupt_control committed" && got[7] == "interrupt_control committed", strings.Join(got, ", ")
+	})
+	stored := statuses(c.inbox(session))
+	slices.Sort(stored[3:])
+	if want := []string{"messages committed", "agent_mail committed", "messages committed",
+		"agent_mail committed", "interrupt_control committed", "interrupt_control committed", "messages cancelled", "task_notification committed"}; !reflect.DeepEqual(stored, want) {
+		t.Fatalf("with both interrupts committed the Session's inputs are stored %q; want the message that waited cancelled and the mail and the end of the command kept, %q", stored, want)
+	}
+	var cancelled []string
+	for _, commit := range v.interruptCommits(session) {
+		cancelled = append(cancelled, decoded(t, commit.answers[0], &agentcontrollerv1.CommitInputsResponse{}).GetCommitted().GetInterrupt().GetCancelledRuntimeInputIds()...)
+	}
+	if !reflect.DeepEqual(cancelled, []string{steering}) {
+		t.Fatalf("the interrupts cancelled %q; want the one message that waited, %s", cancelled, steering)
+	}
+	c.awaitRest(v.key, session)
+	if again := len(v.provider.arrivals()); again != asked {
+		t.Fatalf("the model was asked %d times between the interrupts and the next message; want never: the second interrupt ends the turn that the mail started", again-asked)
+	}
+
+	main("reads", "go on", textReply("Read both."))
+	c.sendMessage(v.key, session, "go on")
+	read := v.provider.reached("reads", "finished", 60*time.Second).asked(t)
+	c.awaitIdle(v.key, session, 3)
+	laptop.wasSentNoOtherTool()
+
+	worker := c.childrenByName(v.key, session, "worker")["worker"]
+	history := timeless(read.history)
+	if want := []string{
+		"user: start it",
+		"assistant: calls spawn_agent " + quoted(opens.Arguments),
+		"assistant: calls exec_command " + quoted(serve),
+		"user: result of spawn_agent " + quoted("task_name: worker\nsession_thread_id: "+worker+"\nstatus: delivered"),
+		"user: result of exec_command " + quoted("Wall time: N seconds\nProcess running with session ID 1000\nStdout:\nit is up\n"),
+		"assistant: Started.",
+		"user: build it",
+		"assistant: calls exec_command " + quoted(build),
+		"user: result of exec_command failed " + quoted(interruptedUnknown),
+		"user: Process with session ID 1000 has ended.\nWall time: N seconds\nProcess exited with code 0\nStdout:\nbye\n",
+		"user: " + finalAnswer("worker", "Worked."),
+		"user: go on",
+	}; !reflect.DeepEqual(history, want) {
+		t.Errorf("the message after the interrupts asked the model with\n%s\nwant the end of the command and the mail once each and not the message that waited\n%s", strings.Join(history, "\n"), strings.Join(want, "\n"))
 	}
 }
