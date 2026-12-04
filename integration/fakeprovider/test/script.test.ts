@@ -22,7 +22,7 @@ test("a request that no expectation matches is answered as a failure, recorded, 
   expect((await fake.reached("other", "arrived", 5_000)).status).toBe(409);
   expect(Date.now() - started).toBeLessThan(1_000);
   const state = await fake.state();
-  expect(state.violations).toEqual(["request 1 (POST ) arrived with no expectation left that it matches"]);
+  expect(state.violations).toEqual(["request 1, of the thread main, (POST ) arrived with no expectation left that it matches"]);
   expect(state.unmet).toEqual(["other"]);
 });
 
@@ -113,4 +113,29 @@ test("a scripted failure is answered with its status and headers in the envelope
     seen.push([route, answer.status, answer.headers.get("retry-after"), await answer.json()]);
   }
   expect(seen).toEqual(routes.map(([route, , envelope]) => [route, 429, "7", envelope]));
+});
+
+test("an expectation of a thread is met by the request whose last named prompt is that thread's, whatever its copied history holds", async () => {
+  const spawned = (task: string): unknown => ({ type: "tool_use", id: `toolu_${task}`, name: "spawn_agent", input: { task_name: task, prompt: `[[thread ${task}]] do your part` } });
+  const told = (task: string): unknown => ({ type: "tool_result", tool_use_id: `toolu_${task}`, content: [{ type: "text", text: `task_name: ${task}\nstatus: delivered` }] });
+  const copied = [
+    { role: "user", content: [{ type: "text", text: "split the work" }] },
+    { role: "assistant", content: [spawned("digger")] },
+    { role: "user", content: [told("digger")] },
+  ];
+  const asked = (path: string, body: unknown): Promise<string> =>
+    fetch(`${fake.url}${path}`, { method: "POST", headers: { "content-type": "application/json", "x-api-key": "key" }, body: JSON.stringify(body) }).then((answer) => answer.text());
+  for (const thread of ["digger", "filler", "main", "sorter", "packer"]) {
+    await fake.expect({ id: thread, thread, contains: "split the work", answer: { kind: "reply", events: [{ type: "text", text: `for ${thread}` }] } });
+  }
+  const messages = (extra: unknown[]): unknown => ({ model: "claude-opus-5-5", max_tokens: 64, stream: true, messages: [...copied, ...extra] });
+  await asked("/v1/messages", messages([{ role: "user", content: [{ type: "text", text: "[[thread filler]] do your part" }] }]));
+  await asked("/v1/messages", messages([{ role: "assistant", content: [spawned("filler")] }, { role: "user", content: [told("filler")] }]));
+  await asked("/v1/messages", { model: "claude-opus-5-5", max_tokens: 64, stream: true, messages: [copied[0], { role: "user", content: [{ type: "text", text: "[[thread digger]] do your part" }, { type: "text", text: "and hurry" }] }] });
+  await asked("/v1/responses", { model: "gpt-6.2-astra", stream: true, input: [{ role: "user", content: [{ type: "input_text", text: "split the work" }] }, { role: "user", content: [{ type: "input_text", text: "[[thread sorter]] do your part" }] }] });
+  await asked("/chat/completions", { model: "m", stream: true, messages: [{ role: "user", content: "split the work" }, { role: "user", content: "[[thread packer]] do your part" }] });
+  const state = await fake.state();
+  expect([state.arrivals.map((arrival) => [arrival.expectation, arrival.thread]), state.unmet, state.violations]).toEqual([
+    [["filler", "filler"], ["main", "main"], ["digger", "digger"], ["sorter", "sorter"], ["packer", "packer"]], [], [],
+  ]);
 });

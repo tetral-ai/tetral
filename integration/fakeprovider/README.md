@@ -50,7 +50,7 @@ A test scripts it through `/_control`:
 
 | Call | What it does |
 | --- | --- |
-| `POST /_control/expectations` | adds an expectation: an `id`, what the request must match (`route`, `credential`, `contains`: a text in its body), whether it is `held`, and its `answer` |
+| `POST /_control/expectations` | adds an expectation: an `id`, what the request must match (`route`, `credential`, `thread`, `contains`: a text in its body), whether it is `held`, and its `answer` |
 | `POST /_control/expectations/<id>/release` | lets a held request be answered, and a paused reply go on |
 | `POST /_control/expectations/<id>/cut` | ends the reply of the expectation's request where it stands, as a connection that broke |
 | `GET /_control/expectations/<id>/arrival?reached=<state>&within_ms=<n>` | waits until the expectation's request has `arrived`, has `finished`, or its caller has `disconnected`; answers 408 at the limit and 409 at once when a violation is recorded |
@@ -58,6 +58,17 @@ A test scripts it through `/_control`:
 | `POST /_control/model` | tells it the model that answers the requests no expectation matches: see "The model" below |
 
 A request takes the first expectation it matches that no request took before.
+
+Each request belongs to one thread of its Session, and the fake provider tells
+the threads apart by the request's own conversation, not by a text anywhere in
+its body. A test that opens a sub-agent writes `[[thread <name>]]` into the
+prompt it gives the child. A request's thread is the name in the last such
+mark among the texts of its user messages, and `main` when none holds one: a
+child's prompt is the last entry a child's request holds of them, the main
+thread's requests hold the marks only inside its own calls, and a child that
+starts with a copy of its parent's conversation holds its parent's entries
+before its own prompt. An expectation with `thread` is met only by a request
+of that thread; each recorded arrival, and each violation, names its thread.
 An answer is one of:
 
 - `reply`: reasoning, text and tool calls (`{"type": "tool_call", "name": …,

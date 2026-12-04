@@ -33,6 +33,17 @@ type providerReplyEvent struct {
 	Arguments map[string]any `json:"arguments,omitempty"`
 }
 
+func (e providerReplyEvent) MarshalJSON() ([]byte, error) {
+	if e.Type != "tool_call" {
+		return json.Marshal(map[string]any{"type": e.Type, "text": e.Text})
+	}
+	arguments := e.Arguments
+	if arguments == nil {
+		arguments = map[string]any{}
+	}
+	return json.Marshal(map[string]any{"type": e.Type, "name": e.Name, "arguments": arguments})
+}
+
 type providerCut struct {
 	Kind        string `json:"kind"`
 	AfterChunks int    `json:"after_chunks"`
@@ -54,6 +65,7 @@ type providerExpectation struct {
 	Route      string         `json:"route,omitempty"`
 	Credential string         `json:"credential,omitempty"`
 	Contains   string         `json:"contains,omitempty"`
+	Thread     string         `json:"thread,omitempty"`
 	Held       bool           `json:"held,omitempty"`
 	Answer     providerAnswer `json:"answer"`
 }
@@ -61,6 +73,7 @@ type providerExpectation struct {
 type providerArrival struct {
 	Expectation  string            `json:"expectation"`
 	Session      string            `json:"session"`
+	Thread       string            `json:"thread"`
 	Decision     string            `json:"decision"`
 	Sequence     int               `json:"sequence"`
 	URL          string            `json:"url"`
@@ -74,6 +87,7 @@ type providerArrival struct {
 }
 
 type askedModel struct {
+	model   string
 	system  []string
 	history []string
 	tools   []string
@@ -107,6 +121,7 @@ func resultContent(content json.RawMessage) string {
 func (a providerArrival) asked(t *testing.T) askedModel {
 	t.Helper()
 	var body struct {
+		Model  string `json:"model"`
 		System []struct {
 			Text string `json:"text"`
 		} `json:"system"`
@@ -135,7 +150,7 @@ func (a providerArrival) asked(t *testing.T) askedModel {
 	if err := json.Unmarshal([]byte(a.Body), &body); err != nil {
 		t.Fatalf("the request of expectation %s is no JSON the Messages route takes: %v", a.Expectation, err)
 	}
-	var asked askedModel
+	asked := askedModel{model: body.Model}
 	for _, segment := range body.System {
 		asked.system = append(asked.system, segment.Text)
 	}

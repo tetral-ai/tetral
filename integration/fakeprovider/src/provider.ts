@@ -2,6 +2,7 @@ import { createEmulator } from "emulate";
 
 import { AskedURLHeader } from "./asked-url.ts";
 import { decide, nothingRemembered, type Model } from "./model.ts";
+import { threadOf } from "./thread.ts";
 
 export type Route = "anthropic-messages" | "openai-responses" | "openai-chat";
 
@@ -20,6 +21,7 @@ export interface Expectation {
   readonly route?: Route;
   readonly credential?: string;
   readonly contains?: string;
+  readonly thread?: string;
   readonly held?: boolean;
   readonly answer: Answer;
 }
@@ -29,6 +31,7 @@ export type Reached = "arrived" | "disconnected" | "finished";
 export interface Arrival {
   readonly expectation: string;
   readonly session: string;
+  readonly thread: string;
   readonly decision: string;
   readonly sequence: number;
   readonly url: string;
@@ -110,7 +113,8 @@ export async function startFakeProvider(options: { readonly port: number; readon
     const asked = new URL(request.url);
     const route = routeOf(asked.pathname);
     const credential = credentialOf(request.headers);
-    let entry = scripted.find((candidate) => candidate.arrival === undefined && matches(candidate.expectation, route, credential, body));
+    const thread = threadOf(body);
+    let entry = scripted.find((candidate) => candidate.arrival === undefined && matches(candidate.expectation, route, credential, thread, body));
     let decided: { session: string; decision: string } = { session: "", decision: "" };
     let refused: string | undefined;
     if (entry === undefined && model !== undefined && route === "anthropic-messages") {
@@ -126,6 +130,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
     const arrival: Arrival = {
       expectation: entry?.expectation.id ?? "",
       session: decided.session,
+      thread,
       decision: decided.decision,
       sequence: arrivals.length + 1,
       url: request.headers.get(AskedURLHeader) ?? "",
@@ -139,7 +144,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
     };
     arrivals.push(arrival);
     if (entry === undefined) {
-      violations.push(refused ?? `request ${arrival.sequence} (${request.method} ${arrival.url}) arrived with no expectation left that it matches`);
+      violations.push(refused ?? `request ${arrival.sequence}, of the thread ${thread}, (${request.method} ${arrival.url}) arrived with no expectation left that it matches`);
       arrival.finished = true;
       notify();
       return Response.json({ error: "the fake provider holds no expectation for this request" }, { status: 599 });
@@ -334,9 +339,10 @@ function credentialOf(headers: Headers): string {
   return authorization.toLowerCase().startsWith("bearer ") ? authorization.slice(7) : authorization;
 }
 
-function matches(expectation: Expectation, route: Route | "", credential: string, body: string): boolean {
+function matches(expectation: Expectation, route: Route | "", credential: string, thread: string, body: string): boolean {
   return (expectation.route === undefined || expectation.route === route) &&
     (expectation.credential === undefined || expectation.credential === credential) &&
+    (expectation.thread === undefined || expectation.thread === thread) &&
     (expectation.contains === undefined || body.includes(expectation.contains));
 }
 
