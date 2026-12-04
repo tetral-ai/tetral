@@ -140,18 +140,23 @@ fn ten_shared_calls_of_one_reply_run_at_once_and_leave_no_place_held() {
         let mut stream = replying(&mut turns, "rin_1", &calls).await;
         stream.send(finished());
         turns
-            .until_stored(|stored| stored.awaited().len() == 10)
+            .until_stored(|stored| stored.calls().len() == 10 && stored.open_request().is_none())
             .await;
         turns.rest().await;
-        let together = gauges(&turns);
-        let running = admitted(&turns);
+        assert_eq!(
+            (
+                gauges(&turns),
+                admitted(&turns),
+                turns.stored.awaited().len()
+            ),
+            ((Some(10.0), Some(0.0)), names.clone(), 10),
+            "all ten calls of the reply hold a place at once and none waits for one"
+        );
         for name in names.iter().rev() {
             ends(&mut turns, name, output(name)).await;
         }
         closes_with_text(&mut turns, "done").await;
 
-        assert_eq!(together, (Some(10.0), Some(0.0)));
-        assert_eq!(running, names);
         assert_eq!(gauges(&turns), (Some(0.0), Some(0.0)));
         assert_eq!(results(&turns).len(), 10);
     });
