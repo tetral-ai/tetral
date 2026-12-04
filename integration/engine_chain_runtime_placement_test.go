@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"cmp"
 	"fmt"
 	"net"
 	"net/http"
@@ -62,7 +63,7 @@ func (c *engineChain) startRuntime(id string, grpcOffset, httpOffset, capacity i
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	cmd := exec.Command(filepath.Join(c.bin, "tetral-agent-runtime")) //nolint:gosec
+	cmd := exec.Command(cmp.Or(c.runtime, filepath.Join(c.bin, "tetral-agent-runtime"))) //nolint:gosec
 	cmd.Env = append([]string{
 		"PATH=" + os.Getenv("PATH"), "TETRAL_DEPLOYMENT_ENVIRONMENT=local", "TETRAL_SERVICE_VERSION=dev",
 		"TETRAL_DATABASE_URL=" + stored.DatabaseURL, roletoken.EnvPublicKey + "=" + secrets.RolePublicKey, roletoken.EnvToken + "=" + token,

@@ -40,6 +40,7 @@ type engineChain struct {
 	initArgs    []string
 	env         []string
 	developer   *enginetest.Developer
+	runtime     string
 }
 
 func engineBin(t *testing.T) string {

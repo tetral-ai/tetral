@@ -34,7 +34,13 @@ type conversation struct {
 
 func newRelayedConversation(t *testing.T, settings ...string) *conversation {
 	t.Helper()
+	return newConversationWithTheRuntime(t, "", settings...)
+}
+
+func newConversationWithTheRuntime(t *testing.T, program string, settings ...string) *conversation {
+	t.Helper()
 	c := newEngineChain(t)
+	c.runtime = program
 	c.developer = enginetest.NewDeveloper(t)
 	c.init()
 	provider := c.withModel()
