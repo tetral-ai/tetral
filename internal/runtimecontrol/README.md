@@ -127,7 +127,12 @@ a call whose row holds the client's decision `deny` writes the stored
 the API accepted is always written once. A machine call's result is rendered
 from its settlement record by `RenderMachineResult` (`machine_result.go`) and
 written by `SettleMachineCallResultTx`; the answer of every result write is the
-stored part.
+stored part. The 64 KiB limit of a `drive_sync` outcome is a rule of the
+message a machine sends: computer-hub applies it to the bytes the machine
+wrote, and the readers of a stored copy (`RenderMachineResult`,
+`DriveSyncNoticeTextTx`) read it with `protocol.DecodeDriveSyncOutcome`, which
+checks the outcome's relations and no size, since a stored copy may spell the
+same outcome in more bytes.
 
 Tool closeout writes the scalar Tool relation of `session_events`: the
 termination and shared terminal result writers set `tool_use_event_id` to the

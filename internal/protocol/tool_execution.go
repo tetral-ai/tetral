@@ -1377,13 +1377,17 @@ func (s DriveSyncOutcome) encode(e *encoder) {
 	e.endObject()
 }
 
-// checkDriveSyncOutcome applies the relations of a drive sync outcome: at
-// most 64 KiB, each total above its listed entries, no download past its
-// file's size.
+// checkDriveSyncOutcome applies the checks of a drive sync outcome that a
+// machine sent: at most 64 KiB as the machine wrote it, each total above its
+// listed entries, no download past its file's size.
 func checkDriveSyncOutcome(ptr string, s DriveSyncOutcome, v *value) error {
 	if compactSize(v) > DriveSyncJSONBytes {
 		return invalid(ptr, "drive_sync over 64 KiB")
 	}
+	return checkDriveSyncRelations(ptr, s)
+}
+
+func checkDriveSyncRelations(ptr string, s DriveSyncOutcome) error {
 	totals := []struct {
 		name   string
 		total  Optional[int64]
@@ -2233,8 +2237,8 @@ func DecodeDriveSyncReport(data []byte) (DriveSyncReport, error) {
 }
 
 func DecodeDriveSyncOutcome(data []byte) (DriveSyncOutcome, error) {
-	return toolChecked(data, driveSyncOutcome, func(outcome DriveSyncOutcome, v *value) error {
-		return checkDriveSyncOutcome("", outcome, v)
+	return toolChecked(data, driveSyncOutcome, func(outcome DriveSyncOutcome, _ *value) error {
+		return checkDriveSyncRelations("", outcome)
 	})
 }
 

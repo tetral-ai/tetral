@@ -1,16 +1,21 @@
 package integration
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+
 	"github.com/tetral-ai/tetral/integration/enginetest"
+	"github.com/tetral-ai/tetral/internal/protocol"
 )
 
 type toolInstruction struct {
@@ -250,6 +255,107 @@ func (c *engineChain) awaitTimelessTranscript(key, session string, limit time.Du
 		lines := timeless(transcript(c.sessionEvents(key, session)))
 		return reflect.DeepEqual(lines, want), fmt.Sprintf("%q; want %q", lines, want)
 	})
+}
+
+func asItsMachineWritesIt(encoded []byte) []byte {
+	for escaped, written := range map[string]string{`\u0026`: "&", `\u003c`: "<", `\u003e`: ">"} {
+		encoded = bytes.ReplaceAll(encoded, []byte(escaped), []byte(written))
+	}
+	return encoded
+}
+
+func conflictsOfTheLargestDriveSync(t *testing.T, folder string) (outcome map[string]any, paths []string) {
+	t.Helper()
+	const entries = 100
+	listed := func(tails []int) map[string]any {
+		rejected := make([]any, 0, entries)
+		paths = paths[:0]
+		for index, tail := range tails {
+			path := "/drives/work/" + folder + "/" + strings.Repeat("a", 200) + "/" + strings.Repeat("b", 200) + "/" + strings.Repeat("c", tail) + fmt.Sprintf("%03d", index)
+			paths = append(paths, path)
+			rejected = append(rejected, map[string]any{"path": path, "change": "write", "reason": "conflict"})
+		}
+		return map[string]any{"committed": 0, "deleted": 0, "rejected": rejected, "not_synced": []any{}}
+	}
+	written := func(outcome map[string]any) int {
+		encoded, err := json.Marshal(outcome)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(asItsMachineWritesIt(encoded))
+	}
+	tails := make([]int, entries)
+	missing := protocol.DriveSyncJSONBytes - written(listed(tails))
+	for index := range tails {
+		tails[index] = missing / entries
+		if index < missing%entries {
+			tails[index]++
+		}
+	}
+	outcome = listed(tails)
+	if size := written(outcome); size != protocol.DriveSyncJSONBytes || tails[0] > 200 {
+		t.Fatalf("the drive sync outcome is %d bytes as its machine writes it, with a last path part of %d bytes; want exactly %d bytes and parts of at most 200", size, tails[0], protocol.DriveSyncJSONBytes)
+	}
+	return outcome, paths
+}
+
+func TestADriveSyncOutcomeOfTheLargestSizeItsMachineMaySendIsToldToTheModelWhateverItsPathsHold(t *testing.T) {
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
+	for number, folder := range []string{"R-D", "R&D", "<D>"} {
+		session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "user", "instance_id": laptop.instance, "working_directory": "/home/dev/project"})
+		words, stdout := fmt.Sprintf("build number %d", number), fmt.Sprintf("built number %d\n", number)
+		v.provider.expect(providerExpectation{ID: "builds " + folder, Contains: words, Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{
+			callOf("exec_command", map[string]any{"cmd": "make", "computer_id": computers[0]}),
+		}}})
+		v.provider.expect(providerExpectation{ID: "told " + folder, Contains: "built number " + fmt.Sprint(number), Answer: textReply("Built.")})
+		c.sendMessage(v.key, session, words)
+		instruction := laptop.nextTool(30 * time.Second)
+
+		outcome, paths := conflictsOfTheLargestDriveSync(t, folder)
+		stored, err := json.Marshal(outcome)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if grows := len(stored) > protocol.DriveSyncJSONBytes; grows != (folder != "R-D") {
+			t.Fatalf("written again with its marks escaped, the outcome under %s is %d bytes; only the folders with such marks may pass the limit of %d", folder, len(stored), protocol.DriveSyncJSONBytes)
+		}
+		ended := commandEnded(instruction.payload["task_id"], 0, stdout, "")
+		ended["drive_sync"] = outcome
+		report := asItsMachineWritesIt(instruction.report(laptop.machine.ConnectionID, "terminal", 1, ended))
+		answers, err := laptop.machine.React(enginetest.CaseEnded, instruction.event, report)
+		if err != nil {
+			t.Fatalf("the machine's report of a command that ended under %s: %v", folder, err)
+		}
+		if _, err := answers[0].Acknowledgement(); err != nil {
+			t.Fatalf("the machine's report of a command that ended under %s = %d %s: %v", folder, answers[0].Status, answers[0].Body, err)
+		}
+
+		asked := v.provider.reached("told "+folder, "finished", 30*time.Second).asked(t)
+		c.awaitIdle(v.key, session, 1)
+		result := c.results(v.key, session)[0]
+		lost := ": the drive changed first; your change is lost. Read the file again and redo it if it still applies."
+		block := "Drive sync on computer " + computers[0] + ": saved 0 written and 0 deleted files to the drives\n" +
+			"Not saved; each path again holds the drive's version, or no file where the drive has none:\n" +
+			strings.Join(paths, lost+"\n") + lost
+		if !strings.HasPrefix(result, "ok ") || !strings.HasSuffix(result, block) {
+			t.Fatalf("the result of the command under %s is %d bytes and does not end with the %d conflicts of its drive sync, %d bytes", folder, len(result), len(paths), len(block))
+		}
+		if history, want := timeless(asked.history), "user: result of exec_command "+string(asItsMachineWritesIt([]byte(quoted(strings.TrimPrefix(result, "ok "))))); history[len(history)-1] != want {
+			t.Fatalf("the model was asked again under %s with a last entry of %d bytes; want the stored result of %d bytes", folder, len(history[len(history)-1]), len(want))
+		}
+		if loads := len(v.loadsOf(session)); loads != 1 {
+			t.Fatalf("the thread under %s was read %d times; want once", folder, loads)
+		}
+	}
+	for _, settlement := range v.controller.callsOf("SettleMachineCallResult") {
+		if settlement.code != codes.OK {
+			t.Fatalf("a settlement of a command's result was answered %s; want every one stored", settlement.code)
+		}
+	}
+	laptop.wasSentNoOtherTool()
 }
 
 func TestCallsThatWaitForTheDevelopersAnswerRunOnceWhenAllowedAndGetTheDevelopersWordsWhenDenied(t *testing.T) {
