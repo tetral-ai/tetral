@@ -153,28 +153,27 @@ func (s *PostgreSQLStore) AwaitChildInterrupt(ctx context.Context, request *agen
 	key := executionResultKey(scope, command.sourceToolUseEventID)
 	wake := hub.register(key)
 	defer hub.unregister(key)
-	for {
-		snapshot := wake.Snapshot()
-		var outcomes []*agentcontrollerv1.ChildInterruptTargetOutcome
+	var outcomes []*agentcontrollerv1.ChildInterruptTargetOutcome
+	var readErr error
+	if err := wake.Until(ctx, func() bool {
 		pending := false
-		if err := s.withScopeReadOnlyTx(ctx, scope, "runtimeapi.await_child_interrupt", func(tx *dbconnect.Tx) error {
+		readErr = s.withScopeReadOnlyTx(ctx, scope, "runtimeapi.await_child_interrupt", func(tx *dbconnect.Tx) error {
 			if err := verifyRuntimeReceiptScopeReadOnlyTx(ctx, tx, scope); err != nil {
 				return err
 			}
 			var err error
 			outcomes, pending, err = childCommandOutcomesTx(ctx, tx, scope, command)
 			return err
-		}); err != nil {
-			logThreadControlFailure(s.Logger, scope, request.GetControlOperationId(), "delivery", err)
-			return nil, err
-		}
-		if !pending {
-			return &agentcontrollerv1.AwaitChildInterruptResponse{Outcome: &agentcontrollerv1.AwaitChildInterruptResponse_Completed{Completed: &agentcontrollerv1.AwaitChildInterruptCompleted{Targets: outcomes}}}, nil
-		}
-		if err := wake.WaitForWake(ctx, snapshot); err != nil {
-			return nil, status.FromContextError(ctx.Err()).Err()
-		}
+		})
+		return readErr != nil || !pending
+	}); err != nil {
+		return nil, status.FromContextError(ctx.Err()).Err()
 	}
+	if readErr != nil {
+		logThreadControlFailure(s.Logger, scope, request.GetControlOperationId(), "delivery", readErr)
+		return nil, readErr
+	}
+	return &agentcontrollerv1.AwaitChildInterruptResponse{Outcome: &agentcontrollerv1.AwaitChildInterruptResponse_Completed{Completed: &agentcontrollerv1.AwaitChildInterruptCompleted{Targets: outcomes}}}, nil
 }
 
 func childCommandOutcomesTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, command childControlCommand) ([]*agentcontrollerv1.ChildInterruptTargetOutcome, bool, error) {

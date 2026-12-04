@@ -77,6 +77,18 @@ func (s *WakeSignal) WaitForWake(ctx context.Context, snapshot WakeSnapshot) err
 	return s.wait(ctx, nil, snapshot)
 }
 
+func (s *WakeSignal) Until(ctx context.Context, settled func() bool) error {
+	for {
+		snapshot := s.Snapshot()
+		if settled() {
+			return nil
+		}
+		if err := s.WaitForWake(ctx, snapshot); err != nil {
+			return err
+		}
+	}
+}
+
 func (s *WakeSignal) wait(ctx context.Context, timer <-chan time.Time, snapshot WakeSnapshot) error {
 	var ready <-chan struct{}
 	if s != nil {

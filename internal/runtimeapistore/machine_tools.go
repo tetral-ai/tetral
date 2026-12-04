@@ -224,8 +224,9 @@ func (s *PostgreSQLStore) AwaitToolCall(ctx context.Context, request *agentcontr
 	key := executionResultKey(scope, request.GetToolUseEventId())
 	wake := hub.register(key)
 	defer hub.unregister(key)
-	for {
-		snapshot := wake.Snapshot()
+	var answer *agentcontrollerv1.AwaitToolCallResponse
+	var readErr error
+	if err := wake.Until(ctx, func() bool {
 		var call runtimeToolResult
 		var found bool
 		err := s.withScopeReadOnlyTx(ctx, scope, "runtimeapi.await_tool_call", func(tx *dbconnect.Tx) error {
@@ -236,24 +237,22 @@ func (s *PostgreSQLStore) AwaitToolCall(ctx context.Context, request *agentcontr
 			call, found, err = readRuntimeToolReceiptReadOnlyTx(ctx, tx, scope, request.GetToolUseEventId())
 			return err
 		})
-		if runtimecontrol.IsScopeSupersededError(err) {
-			return &agentcontrollerv1.AwaitToolCallResponse{Outcome: &agentcontrollerv1.AwaitToolCallResponse_Stale{Stale: &agentcontrollerv1.ToolCallStale{}}}, nil
+		switch {
+		case runtimecontrol.IsScopeSupersededError(err):
+			answer = &agentcontrollerv1.AwaitToolCallResponse{Outcome: &agentcontrollerv1.AwaitToolCallResponse_Stale{Stale: &agentcontrollerv1.ToolCallStale{}}}
+		case err != nil:
+			readErr = err
+		case !found || (call.ToolKind != runtimeAPIToolKindMachineTool && call.ToolKind != runtimeAPIToolKindMachineControl):
+			readErr = status.Error(codes.FailedPrecondition, "no machine-bound tool call is admitted for this tool use")
+		case call.ExecutionState.String == "terminal_unconsumed":
+			answer = &agentcontrollerv1.AwaitToolCallResponse{Outcome: &agentcontrollerv1.AwaitToolCallResponse_Settled{
+				Settled: &agentcontrollerv1.ToolCallSettled{}}}
+		case call.ExecutionState.String == "consumed":
+			readErr = status.Error(codes.FailedPrecondition, "the tool call's result is already consumed")
 		}
-		if err != nil {
-			return nil, err
-		}
-		if !found || (call.ToolKind != runtimeAPIToolKindMachineTool && call.ToolKind != runtimeAPIToolKindMachineControl) {
-			return nil, status.Error(codes.FailedPrecondition, "no machine-bound tool call is admitted for this tool use")
-		}
-		switch call.ExecutionState.String {
-		case "terminal_unconsumed":
-			return &agentcontrollerv1.AwaitToolCallResponse{Outcome: &agentcontrollerv1.AwaitToolCallResponse_Settled{
-				Settled: &agentcontrollerv1.ToolCallSettled{}}}, nil
-		case "consumed":
-			return nil, status.Error(codes.FailedPrecondition, "the tool call's result is already consumed")
-		}
-		if err := wake.WaitForWake(ctx, snapshot); err != nil {
-			return nil, status.FromContextError(ctx.Err()).Err()
-		}
+		return answer != nil || readErr != nil
+	}); err != nil {
+		return nil, status.FromContextError(ctx.Err()).Err()
 	}
+	return answer, readErr
 }

@@ -268,7 +268,18 @@ func TestAWaitForAChildCommandEndsAtTheCommitOfItsLastTargetAndHoldsNoConnection
 	use, operation := h.accepted("interrupt_agent", "child_interrupt", twoWaits, interruptOf)
 	gate.readsOf(twoWaits.controlRowOf(operation))
 	waits := []<-chan commandWaited{h.waitingFor(h.caller, operation), h.waitingFor(h.caller, operation)}
+	noneHasAnswered := func() {
+		t.Helper()
+		for _, wait := range waits {
+			select {
+			case waited := <-wait:
+				t.Fatalf("a wait answered %s while its command's target has not committed its interrupt", outcomesOf(waited))
+			default:
+			}
+		}
+	}
 	until(t, "two waits for one command wait and hold no connection beside the listener's", func() bool {
+		noneHasAnswered()
 		return h.waiters(use) == 2 && bench.pool.Stats().InUse == 1
 	})
 	hub := h.store.executionResultWake()
@@ -285,13 +296,7 @@ func TestAWaitForAChildCommandEndsAtTheCommitOfItsLastTargetAndHoldsNoConnection
 		t.Fatalf("the notice of another call did not reach its own waiter: %v", err)
 	}
 	hub.unregister(other)
-	for _, wait := range waits {
-		select {
-		case waited := <-wait:
-			t.Fatalf("a wait answered %s while its command's target has not committed its interrupt", outcomesOf(waited))
-		default:
-		}
-	}
+	noneHasAnswered()
 	if waiting := h.waiters(use); waiting != 2 {
 		t.Fatalf("after the notice of another call %d waits wait for the command; want the two", waiting)
 	}

@@ -65,7 +65,9 @@ for that channel and routes each hint to the local `AwaitToolCall` waiters whose
 and every reconnect broadcast a catch-up wake to all local waiters. A waiter
 registers and takes its wake snapshot before its first verification read, so a
 commit landing during the read or between the read and blocking forces an
-immediate re-read instead of a missed wake. A hint is never a result: every
+immediate re-read instead of a missed wake. `dbnotify.WakeSignal.Until` is
+the one loop that keeps this order, snapshot and then read and then wait,
+for `AwaitToolCall` and for `AwaitChildInterrupt`. A hint is never a result: every
 wake leads through the durable verification read. There is no periodic result
 query within a wait, and `AwaitToolCall` sets no deadline of its own: when its
 RPC breaks, the Runtime calls again and the new wait begins
@@ -564,7 +566,10 @@ changes provider-context eligibility while retaining the original audit events.
   every writer that finishes a control row sends. `MarkChildThreadActive`
   stores what a resume did in a `resume_control` row that is `committed` when
   it is written (`resumed`, `already_active`, `preserved_failed` or
-  `preserved_terminated`), in the transaction that reopens a closed child and
+  `preserved_terminated`); a resume row is no interrupt, so the load of the
+  child gives the order of its last committed `interrupt_control` row alone
+  and an approval accepted before the resume is taken after it; the row is
+  written in the transaction that reopens a closed child and
   queues its parked task notifications again; only the reopening of a closed
   child counts against the limit of open sub-agents
   (`TETRAL_AGENT_CONTROLLER_MAX_OPEN_SUBAGENTS`, default 3), which a creation
