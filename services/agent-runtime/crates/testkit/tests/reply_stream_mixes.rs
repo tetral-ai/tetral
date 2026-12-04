@@ -9,6 +9,7 @@ use std::time::Duration;
 use runtime_commands::{Call, MODEL, start_reviewed};
 use serde_json::{Value, json};
 use tetral_runtime_core::grpc_code::GrpcCode;
+use tetral_runtime_core::ports::model_port::BLOCKS_OF_A_REPLY;
 use tetral_runtime_core::ports::reviewer_port::{ReasonCode, Review};
 use tetral_runtime_core::session::RegistrySettings;
 use tetral_runtime_kernel::{Either, either};
@@ -53,23 +54,33 @@ const THREAD_ENDED: &str = "a failure that ends the thread during a review";
 const INTERRUPTED_IN_A_STORE: &str = "an interrupt while the store of a block is held";
 const THREAD_ENDED_IN_A_STORE: &str =
     "a failure that ends the thread while the store of a block is held";
+const FULL_BEHIND_A_STORE: &str = "a reply of as many blocks as a request may hold is read to its end and outlasts the stream's time limit while the store of its first block is held";
+const FULL_BEHIND_A_REVIEW: &str = "a reply of as many blocks as a request may hold is read to its end and outlasts the stream's time limit while the review of its first call is awaited";
+const FULL_THEN_ENDED_BEHIND_A_STORE: &str = "a failure that ends the thread after as many blocks as a request may hold, while the store of its first block is held";
+const FULL_THEN_ENDED_BEHIND_A_REVIEW: &str = "a failure that ends the thread after as many blocks as a request may hold, while the review of its first call is awaited";
+const ONE_MORE_BEHIND_A_STORE: &str =
+    "a reply of one block more than a request may hold, while the store of its first block is held";
+const ONE_MORE_BEHIND_A_REVIEW: &str = "a reply of one block more than a request may hold, while the review of its first call is awaited";
 const READ_AGAIN: &str = "the thread is read again during a review";
 const CUSTODY_LOST: &str = "the thread loses its custody during a review";
 
-const SHAPES: [&str; 5] = [
+const SHAPES: [&str; 6] = [
     "thinking, tool use",
     "thinking twice, tool use",
     "thinking, text, tool use",
     "thinking, text, thinking, tool use",
     "thinking only, cut",
+    "thinking, then text up to the blocks a request may hold or one more",
 ];
+const TO_THE_LIMIT: usize = 5;
 const BURST: &str = "four to eight calls at once";
-const ENDS: [(End, &str); 5] = [
+const ENDS: [(End, &str); 6] = [
     (End::Finished, "finished"),
     (End::Retried, "a failure that is retried"),
     (End::EndsTheTurn, "a failure that ends the turn"),
     (End::EndsTheThread, "a failure that ends the thread"),
     (End::CutShort, "cut short"),
+    (End::PastItsBlocks, "one block more than a request may hold"),
 ];
 
 struct Dice(u64);
@@ -117,6 +128,26 @@ enum Theme {
     ReadAgain,
     CustodyLost,
     ThinkingOnly,
+    Full,
+    FullThenEnded,
+    OneBlockMore,
+}
+
+const AT_THE_LIMIT: [Theme; 3] = [Theme::Full, Theme::FullThenEnded, Theme::OneBlockMore];
+
+fn at_the_limit(theme: Theme) -> Option<(usize, End)> {
+    match theme {
+        Theme::Full => Some((BLOCKS_OF_A_REPLY, End::Finished)),
+        Theme::FullThenEnded => Some((BLOCKS_OF_A_REPLY, End::EndsTheThread)),
+        Theme::OneBlockMore => Some((BLOCKS_OF_A_REPLY + 1, End::PastItsBlocks)),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hold {
+    Store,
+    Review,
 }
 
 const THEMES: [Theme; 14] = [
@@ -157,6 +188,7 @@ enum End {
     EndsTheTurn,
     EndsTheThread,
     CutShort,
+    PastItsBlocks,
 }
 
 struct Script {
@@ -164,6 +196,7 @@ struct Script {
     end: End,
     shape: &'static str,
     burst_from: Option<usize>,
+    hold: Option<Hold>,
 }
 
 impl Script {
@@ -250,6 +283,28 @@ fn any_kind(dice: &mut Dice, asked_allowed: bool) -> Kind {
 }
 
 fn script_of(dice: &mut Dice, names: &mut Names, theme: Theme, line: usize) -> Script {
+    if let Some((count, end)) = at_the_limit(theme) {
+        let hold = if dice.chance(50) {
+            Hold::Store
+        } else {
+            Hold::Review
+        };
+        let mut blocks = vec![names.thinking()];
+        if hold == Hold::Review {
+            blocks.push(names.call(Kind::Reviewed));
+        }
+        let head = blocks.len();
+        while blocks.len() < count {
+            blocks.push(names.text());
+        }
+        return Script {
+            blocks,
+            end,
+            shape: SHAPES[TO_THE_LIMIT],
+            burst_from: Some(head),
+            hold: Some(hold),
+        };
+    }
     let shape = if theme == Theme::ThinkingOnly && line == MAIN {
         4
     } else {
@@ -329,6 +384,7 @@ fn script_of(dice: &mut Dice, names: &mut Names, theme: Theme, line: usize) -> S
         end,
         shape: SHAPES[shape],
         burst_from,
+        hold: None,
     }
 }
 
@@ -379,6 +435,8 @@ struct Line {
     left: bool,
     read_again: bool,
     limit_passed_with_a_store_held: bool,
+    limit_passed_behind_its_hold: bool,
+    ended_behind_its_hold: bool,
     failed_under_review: bool,
     interrupted_under_review: bool,
     started: bool,
@@ -412,6 +470,8 @@ impl Line {
             left: false,
             read_again: false,
             limit_passed_with_a_store_held: false,
+            limit_passed_behind_its_hold: false,
+            ended_behind_its_hold: false,
             failed_under_review: false,
             interrupted_under_review: false,
             started: false,
@@ -489,10 +549,10 @@ impl<'r, 'c> Mix<'r, 'c> {
         cells: &'c mut Cells,
         steps: Arc<Mutex<Vec<String>>>,
     ) -> Mix<'r, 'c> {
-        let theme = if dice.chance(30) {
-            Theme::Any
-        } else {
-            THEMES[dice.below(THEMES.len() as u64) as usize]
+        let theme = match dice.below(100) {
+            0..30 => Theme::Any,
+            drawn @ 30..36 => AT_THE_LIMIT[(drawn as usize - 30) / 2],
+            _ => THEMES[dice.below(THEMES.len() as u64) as usize],
         };
         let beside = theme == Theme::TwoThreads || (theme == Theme::Any && dice.chance(25));
         let may_interrupt = dice.chance(30);
@@ -562,9 +622,12 @@ impl<'r, 'c> Mix<'r, 'c> {
         };
         mix.note(format!("theme {theme:?}"));
         for line in &mix.lines {
+            let head = &line.script.blocks[..line.script.blocks.len().min(12)];
             mix.note(format!(
-                "{} says {:?} and ends {:?}",
-                line.thread, line.script.blocks, line.script.end
+                "{} says {} blocks, the first of them {head:?}, and ends {:?}",
+                line.thread,
+                line.script.blocks.len(),
+                line.script.end
             ));
         }
         let first = mix.turns.message("rin_first");
@@ -686,7 +749,10 @@ impl<'r, 'c> Mix<'r, 'c> {
             }
         }
         line.arrived.push(id.clone());
-        if line.arrived.len() == line.script.blocks.len() && line.script.burst_from.is_some() {
+        if line.arrived.len() == line.script.blocks.len()
+            && line.script.burst_from.is_some()
+            && line.script.hold.is_none()
+        {
             self.cells.hit(BURST);
         }
         true
@@ -727,6 +793,11 @@ impl<'r, 'c> Mix<'r, 'c> {
             assert_eq!(trailing, said_last, "the reasoning after the last block");
             if line.limit_passed_with_a_store_held {
                 self.cells.hit(STORE_HELD);
+            }
+            match (line.limit_passed_behind_its_hold, line.script.hold) {
+                (true, Some(Hold::Store)) => self.cells.hit(FULL_BEHIND_A_STORE),
+                (true, Some(Hold::Review)) => self.cells.hit(FULL_BEHIND_A_REVIEW),
+                _ => {}
             }
         } else {
             assert!(
@@ -769,6 +840,10 @@ impl<'r, 'c> Mix<'r, 'c> {
                 ));
                 let wanted = match self.theme {
                     Theme::StoreHeld => at == MAIN && !self.holds(at, method),
+                    Theme::Full | Theme::FullThenEnded | Theme::OneBlockMore => {
+                        let line = &self.lines[at];
+                        line.script.hold == Some(Hold::Store) && line.arrived.len() == 1
+                    }
                     Theme::ThreadEnded => self.dice.chance(30),
                     Theme::Any => self.dice.chance(8),
                     _ => false,
@@ -869,16 +944,51 @@ impl<'r, 'c> Mix<'r, 'c> {
                 }
             }
             "CommitRuntimeTermination" => {
+                let code = held
+                    .request::<agent_controller::CommitRuntimeTerminationRequest>()
+                    .failure
+                    .map(|failure| failure.code)
+                    .unwrap_or_default();
                 let line = &mut self.lines[at];
                 assert!(
                     line.ending,
                     "{} is terminated and no failure ended it",
                     line.thread
                 );
+                if line.script.end == End::PastItsBlocks {
+                    assert_eq!(
+                        code, "provider_stream_limit_exceeded",
+                        "{} is terminated for the block its request may not hold",
+                        line.thread
+                    );
+                }
                 line.terminated = true;
                 let uncut = !line.cut_before_its_end();
-                self.note(format!("- {} is terminated", self.lines[at].thread));
+                let behind = match (
+                    line.ended_behind_its_hold,
+                    line.script.end,
+                    line.script.hold,
+                ) {
+                    (true, End::EndsTheThread, Some(Hold::Store)) => {
+                        Some(FULL_THEN_ENDED_BEHIND_A_STORE)
+                    }
+                    (true, End::EndsTheThread, Some(Hold::Review)) => {
+                        Some(FULL_THEN_ENDED_BEHIND_A_REVIEW)
+                    }
+                    (true, End::PastItsBlocks, Some(Hold::Store)) => Some(ONE_MORE_BEHIND_A_STORE),
+                    (true, End::PastItsBlocks, Some(Hold::Review)) => {
+                        Some(ONE_MORE_BEHIND_A_REVIEW)
+                    }
+                    _ => None,
+                };
+                self.note(format!(
+                    "- {} is terminated for {code}",
+                    self.lines[at].thread
+                ));
                 if uncut {
+                    if let Some(cell) = behind {
+                        self.cells.hit(cell);
+                    }
                     self.reply_seen_to_its_end(at);
                 }
             }
@@ -1184,6 +1294,11 @@ impl<'r, 'c> Mix<'r, 'c> {
             return;
         };
         let under_review = line.live_review().is_some();
+        let behind_its_hold = match line.script.hold {
+            Some(Hold::Store) => store_held,
+            Some(Hold::Review) => under_review,
+            None => false,
+        };
         match next {
             Sent::Blocks(payloads, through) => {
                 let stream = line
@@ -1194,6 +1309,11 @@ impl<'r, 'c> Mix<'r, 'c> {
                     stream.send(payload);
                 }
                 line.blocks_sent = through;
+                if line.script.end == End::PastItsBlocks && through == line.script.blocks.len() {
+                    line.ending = true;
+                    line.cut_at = Some(line.arrived.len());
+                    line.ended_behind_its_hold = behind_its_hold;
+                }
             }
             Sent::End => {
                 line.all_sent = true;
@@ -1208,6 +1328,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                         ));
                         line.ending = true;
                         line.cut_at = Some(line.arrived.len());
+                        line.ended_behind_its_hold = behind_its_hold;
                         if under_review && !ended_before && !line.cut_before_its_end() {
                             self.cells.hit(THREAD_ENDED);
                         }
@@ -1220,13 +1341,26 @@ impl<'r, 'c> Mix<'r, 'c> {
                             stream.end();
                         }
                     }
+                    End::PastItsBlocks => {}
                 }
                 let line = &mut self.lines[at];
-                let fails = !matches!(line.script.end, End::Finished | End::EndsTheThread);
+                let fails = matches!(
+                    line.script.end,
+                    End::Retried | End::EndsTheTurn | End::CutShort
+                );
                 if under_review && fails && !line.cut() {
                     line.failed_under_review = true;
                 }
             }
+        }
+    }
+
+    fn keeps_its_hold(&self) -> bool {
+        let read = self.lines[MAIN].all_sent;
+        match self.theme {
+            Theme::Full => !read || !self.limit_passed,
+            Theme::FullThenEnded | Theme::OneBlockMore => !read,
+            _ => false,
         }
     }
 
@@ -1240,6 +1374,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                 choices.push((6, Step::Send(at)));
             }
             let waits_for_more = match self.theme {
+                Theme::Full | Theme::FullThenEnded | Theme::OneBlockMore => self.keeps_its_hold(),
                 Theme::Interrupted => !main.interrupted,
                 Theme::Failed | Theme::ThreadEnded => !main.all_sent,
                 Theme::Approved | Theme::ReadAgain | Theme::CustodyLost => {
@@ -1271,7 +1406,11 @@ impl<'r, 'c> Mix<'r, 'c> {
             }
         }
         for (index, (at, _)) in self.held.iter().enumerate() {
-            let weight = if self.lines[*at].all_sent { 3 } else { 1 };
+            let weight = match (self.keeps_its_hold(), self.lines[*at].all_sent) {
+                (true, _) => 0,
+                (false, true) => 3,
+                (false, false) => 1,
+            };
             choices.push((weight, Step::Release(index)));
         }
         if !main.gone() && !main.interrupted {
@@ -1434,8 +1573,17 @@ impl<'r, 'c> Mix<'r, 'c> {
                     let store_held = self.holds(at, "WriteEvent");
                     let line = &mut self.lines[at];
                     let read = line.stream.as_ref().is_some_and(OpenStream::is_dropped);
-                    if store_held && read && line.script.end == End::Finished && !line.cut() {
+                    let finishes = read && line.script.end == End::Finished && !line.cut();
+                    if store_held && finishes {
                         line.limit_passed_with_a_store_held = true;
+                    }
+                    let behind_its_hold = match line.script.hold {
+                        Some(Hold::Store) => store_held,
+                        Some(Hold::Review) => line.live_review().is_some(),
+                        None => false,
+                    };
+                    if behind_its_hold && finishes {
+                        line.limit_passed_behind_its_hold = true;
                     }
                 }
                 tokio::time::advance(PAST_THE_STREAM_LIMIT).await;
@@ -1630,6 +1778,12 @@ fn must_reach() -> BTreeSet<String> {
         READ_AGAIN,
         CUSTODY_LOST,
         BURST,
+        FULL_BEHIND_A_STORE,
+        FULL_BEHIND_A_REVIEW,
+        FULL_THEN_ENDED_BEHIND_A_STORE,
+        FULL_THEN_ENDED_BEHIND_A_REVIEW,
+        ONE_MORE_BEHIND_A_STORE,
+        ONE_MORE_BEHIND_A_REVIEW,
     ]
     .into_iter()
     .chain(SHAPES)
