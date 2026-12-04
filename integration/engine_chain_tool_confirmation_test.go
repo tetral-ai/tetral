@@ -1,7 +1,6 @@
 package integration
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -211,16 +210,9 @@ func TestCallsAllowedWhileNoRuntimeHoldsTheirThreadRunInTheModelsOrderWhenARunti
 	if got, want := statuses(answers), []string{"messages committed", "tool_confirmation queued", "tool_confirmation queued"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("with no Runtime the stored inputs are %q; want %q", got, want)
 	}
-	theEditsAnswer := v.controller.hold("CommitInputs", beforeTheCall, func(request []byte) bool {
-		return bytes.Contains(request, []byte(answers[2].id))
-	})
-	t.Cleanup(theEditsAnswer.release)
+	runsBefore := len(v.inputsOfTheRunsOf(session))
 
 	v.startRuntime()
-	theEditsAnswer.await(30 * time.Second)
-	if got, want := statuses(c.inbox(session)), []string{"messages committed", "tool_confirmation committed", "tool_confirmation delivering"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("when the Runtime is about to commit the edit's answer the stored inputs are %q; want %q, the command's answer committed alone", got, want)
-	}
 	c.eventually("both allowed calls stand at the gate of the run that resumes them", 30*time.Second, func() (bool, string) {
 		running, queued := c.measured(runtimeMetrics, "runtime_tools_in_progress"), c.measured(runtimeMetrics, "runtime_tools_queued")
 		return running+queued == 2 && len(laptop.tools) > 0, fmt.Sprint(running, " running, ", queued, " queued, ", len(laptop.tools), " instructions")
@@ -228,9 +220,11 @@ func TestCallsAllowedWhileNoRuntimeHoldsTheirThreadRunInTheModelsOrderWhenARunti
 	if running, queued := c.measured(runtimeMetrics, "runtime_tools_in_progress"), c.measured(runtimeMetrics, "runtime_tools_queued"); running != 1 || queued != 1 || len(laptop.tools) != 1 {
 		t.Fatalf("of the two resumed calls %v run and %v wait, and the machine holds %d instructions; want one running, one waiting behind it and one instruction", running, queued, len(laptop.tools))
 	}
+	if got, want := statuses(c.inbox(session)), []string{"messages committed", "tool_confirmation committed", "tool_confirmation committed"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("when the first resumed call runs the stored inputs are %q; want %q, both answers committed before either call starts", got, want)
+	}
 	first := laptop.nextTool(30 * time.Second)
 	laptop.isSent(first, uses[0], theEditSent)
-	theEditsAnswer.release()
 	laptop.edits(first)
 	second := laptop.nextTool(30 * time.Second)
 	laptop.isSent(second, uses[1], theCommandSent)
@@ -261,6 +255,12 @@ func TestCallsAllowedWhileNoRuntimeHoldsTheirThreadRunInTheModelsOrderWhenARunti
 	}
 	if loads := v.loadsOf(session); len(loads) != 2 {
 		t.Fatalf("the thread was read %d times; want once by the Runtime that was killed and once by the next", len(loads))
+	}
+	if resumed, want := v.inputsOfTheRunsOf(session)[runsBefore:], [][]string{{answers[1].id, answers[2].id}}; !reflect.DeepEqual(resumed, want) {
+		t.Fatalf("the Runtime that loaded the thread started the runs %v; want one run that takes both answers, %v", resumed, want)
+	}
+	if arrivals, requests := v.provider.arrivals(), v.gateway.callsOf("StreamProviderRequest"); len(arrivals) != 2 || len(requests) != 2 {
+		t.Fatalf("the model was asked %d times through %d requests to the Gateway; want twice, for the calls and once for their results", len(arrivals), len(requests))
 	}
 	laptop.wasSentNoOtherTool()
 }

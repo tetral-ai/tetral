@@ -2848,6 +2848,17 @@ fn a_recovered_run_that_holds_its_reply_is_only_closed_and_one_whose_last_reply_
             let mut load = load_in_a_run("evt_run", "running", 0);
             load.latest_ended_request =
                 Some(ended_request("mreq_earlier_1_0", "completed", replied_in));
+            if replied_in == "evt_earlier" {
+                load.inputs = vec![agent_controller::LoadedInput {
+                    run_id: Some("evt_run".to_owned()),
+                    accept_order: 2,
+                    ..notice_row(
+                        "rin_2",
+                        "messages",
+                        &json!([{"content": [{"type": "text", "text": "rin_2"}]}]).to_string(),
+                    )
+                }];
+            }
             held.answer(&load);
             let answered = recovery.answer().await;
             let asked_model = loop {
@@ -2874,7 +2885,7 @@ fn a_recovered_run_that_holds_its_reply_is_only_closed_and_one_whose_last_reply_
             seen,
             vec![
                 (recovery_accepted(), None),
-                (recovery_accepted(), Some("mreq_run_1_0".to_owned())),
+                (recovery_accepted(), Some("mreq_run_2_0".to_owned())),
             ]
         );
     });

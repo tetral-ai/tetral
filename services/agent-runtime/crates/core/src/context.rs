@@ -141,10 +141,15 @@ impl ContextEntry {
         self.kind == EntryKind::User && self.source == Some(UserSource::User)
     }
 
-    pub fn calls_a_tool(&self) -> bool {
-        self.parts
-            .iter()
-            .any(|part| matches!(part, ContextPart::ToolCall { .. }))
+    pub fn is_news_to_the_model(&self) -> bool {
+        match (self.kind, self.source) {
+            (EntryKind::Assistant, _) => self
+                .parts
+                .iter()
+                .any(|part| matches!(part, ContextPart::ToolResult { .. })),
+            (EntryKind::User, Some(UserSource::ToolConfirmation)) => false,
+            (EntryKind::User | EntryKind::Notification | EntryKind::Compaction, _) => true,
+        }
     }
 
     pub fn awaits_the_result_of(&self, call: &ModelToolCallId) -> bool {

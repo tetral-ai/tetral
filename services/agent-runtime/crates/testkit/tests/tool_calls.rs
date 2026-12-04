@@ -1126,51 +1126,127 @@ fn a_thread_loaded_after_a_crash_takes_each_open_call_at_the_step_its_stored_sta
     });
 }
 
+async fn two_calls_wait_for_their_answers(turns: &mut ToolTurns<'_>) {
+    let mut stream = replying(
+        turns,
+        "rin_1",
+        &[
+            ("change", "edit", edit(CLOUD, "/workspace/a")),
+            ("build", "exec_command", exec(CLOUD, "make")),
+        ],
+    )
+    .await;
+    stream.send(finished());
+    turns.through("FinishIdle").await;
+}
+
+fn the_edit_ran_before_the_command(turns: &ToolTurns<'_>) -> bool {
+    let change = turns
+        .stored
+        .call("change")
+        .and_then(|call| call.result.clone());
+    let build = turns
+        .stored
+        .call("build")
+        .and_then(|call| call.machine.clone());
+    admitted(turns) == ["change", "build"]
+        && change.map(|result| result.at) < build.map(|machine| machine.started)
+}
+
 #[test]
-fn two_calls_allowed_while_their_thread_was_out_of_memory_run_in_the_order_the_model_declared_them()
-{
+fn two_calls_allowed_while_their_thread_was_out_of_memory_run_in_the_models_order_in_one_run_that_asks_the_model_once()
+ {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
         let config = tool_config(1, MODEL, &every_tool("always_ask"));
         let mut turns = ToolTurns::start(&recorded, registry_settings(), config);
-        let mut stream = replying(
-            &mut turns,
-            "rin_1",
-            &[
-                ("change", "edit", edit(CLOUD, "/workspace/a")),
-                ("build", "exec_command", exec(CLOUD, "make")),
-            ],
-        )
-        .await;
-        stream.send(finished());
-        turns.through("FinishIdle").await;
+        two_calls_wait_for_their_answers(&mut turns).await;
         let later = turns.answer_call("rin_build", "build", "allow", None);
         let earlier = turns.answer_call("rin_change", "change", "allow", None);
+        turns.stored.start_delivery("rin_build");
+        turns.stored.await_delivery("rin_change");
+        let runs_before = turns.stored.runs_started();
 
         let mut turns = turns.restarted(registry_settings());
-        for request in [later, earlier] {
-            allowed_or_denied(&mut turns, request).await;
-        }
+        allowed_or_denied(&mut turns, later).await;
         turns
             .until_stored(|stored| stored.awaited().len() == 1)
             .await;
         turns.rest().await;
         let while_the_edit_runs = admitted(&turns);
-        assert_eq!(while_the_edit_runs, ["change"]);
+        let answers_committed = turns.stored.committed_inputs().to_vec();
         ends(&mut turns, "change", output("edited")).await;
         ends(&mut turns, "build", output("built")).await;
         closes_with_text(&mut turns, "done").await;
+        turns.stored.start_delivery("rin_change");
+        let resolved = turns.resolve(earlier);
+        let late = turns.answered(resolved).await.expect("it is answered");
+        turns.rest().await;
 
-        assert_eq!(admitted(&turns), ["change", "build"]);
-        let change = turns
-            .stored
-            .call("change")
-            .and_then(|call| call.result.clone());
-        let build = turns
-            .stored
-            .call("build")
-            .and_then(|call| call.machine.clone());
-        assert!(change.map(|result| result.at) < build.map(|machine| machine.started));
+        assert_eq!(while_the_edit_runs, ["change"]);
+        assert_eq!(answers_committed, ["rin_1", "rin_build", "rin_change"]);
+        assert!(the_edit_ran_before_the_command(&turns));
+        assert!(matches!(
+            late.outcome,
+            Some(agent_runtime::resolve_tool_confirmation_response::Outcome::Duplicate(_))
+        ));
+        assert_eq!(
+            (
+                turns.asked.len(),
+                turns.stored.runs_started() - runs_before,
+                turns.harness.gateway.try_next().is_none(),
+            ),
+            (2, 1, true)
+        );
+        assert_eq!(stop(&turns).1, Some("end_turn".to_owned()));
+    });
+}
+
+#[test]
+fn an_answer_delivered_after_its_call_has_its_result_is_committed_in_a_run_that_ends_without_asking_the_model()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let config = tool_config(1, MODEL, &every_tool("always_ask"));
+        let mut turns = ToolTurns::start(&recorded, registry_settings(), config);
+        two_calls_wait_for_their_answers(&mut turns).await;
+        let later = turns.answer_call("rin_build", "build", "allow", None);
+        let earlier = turns.answer_call("rin_change", "change", "allow", None);
+        turns.stored.start_delivery("rin_build");
+        turns.stored.start_delivery("rin_change");
+        let runs_before = turns.stored.runs_started();
+
+        let mut turns = turns.restarted(registry_settings());
+        allowed_or_denied(&mut turns, later).await;
+        ends(&mut turns, "change", output("edited")).await;
+        ends(&mut turns, "build", output("built")).await;
+        closes_with_text(&mut turns, "done").await;
+        let committed_by_the_first_run = turns.stored.committed_inputs().to_vec();
+        let resolved = turns.resolve(earlier);
+        let late = turns.answered(resolved).await.expect("it is answered");
+        turns.through("FinishIdle").await;
+        turns.rest().await;
+
+        assert_eq!(committed_by_the_first_run, ["rin_1", "rin_build"]);
+        assert!(the_edit_ran_before_the_command(&turns));
+        assert!(matches!(
+            late.outcome,
+            Some(agent_runtime::resolve_tool_confirmation_response::Outcome::Accepted(_))
+        ));
+        assert_eq!(
+            turns.stored.committed_inputs(),
+            ["rin_1", "rin_build", "rin_change"]
+        );
+        assert_eq!(
+            (
+                turns.asked.len(),
+                turns.stored.runs_started() - runs_before,
+                turns.harness.gateway.try_next().is_none(),
+            ),
+            (2, 2, true)
+        );
+        assert_eq!(stop(&turns).1, Some("end_turn".to_owned()));
     });
 }

@@ -533,6 +533,92 @@ fn a_held_or_committed_input_is_a_duplicate_but_at_the_first_delivery_of_a_row_a
 }
 
 #[test]
+fn the_queued_answer_of_a_call_loaded_with_its_decision_is_an_input_its_run_may_claim_unless_an_interrupt_is_owed()
+ {
+    let call = |event: &str, decision: Option<&str>| agent_controller::LoadedToolCall {
+        tool_use_event_id: event.to_owned(),
+        model_request_id: "mreq_1".to_owned(),
+        model_tool_call_id: format!("call_{event}"),
+        tool_name: "edit".to_owned(),
+        evaluated_permission: "ask".to_owned(),
+        decision: decision.map(str::to_owned),
+        ..agent_controller::LoadedToolCall::default()
+    };
+    let answer = |id: &str, event: &str, status: &str, order: i64| agent_controller::LoadedInput {
+        input_kind: "tool_confirmation".to_owned(),
+        accept_order: order,
+        ..input(
+            id,
+            status,
+            &format!(r#"[{{"tool_use_id":"{event}","result":"allow"}}]"#),
+        )
+    };
+    let loaded = |interrupt: Option<&str>| {
+        let mut inputs = vec![
+            answer("rin_allowed", "evt_allowed", "queued", 1),
+            answer("rin_on_its_way", "evt_on_its_way", "delivering", 2),
+            answer("rin_of_a_closed_call", "evt_closed", "queued", 3),
+            agent_controller::LoadedInput {
+                accept_order: 4,
+                ..input("rin_message", "queued", &text_message("M"))
+            },
+            answer("rin_denied", "evt_denied", "queued", 5),
+        ];
+        if let Some(status) = interrupt {
+            inputs.push(agent_controller::LoadedInput {
+                input_kind: "interrupt_control".to_owned(),
+                accept_order: 6,
+                ..input("rin_stop", status, "")
+            });
+        }
+        let inputs = inputs_of(&agent_controller::LoadContextResponse {
+            waiting_calls: vec![
+                call("evt_allowed", Some("allow")),
+                call("evt_on_its_way", Some("allow")),
+                call("evt_denied", Some("deny")),
+                call("evt_unanswered", None),
+            ],
+            inputs,
+            ..agent_controller::LoadContextResponse::default()
+        });
+        let held: Vec<String> = inputs
+            .accepted()
+            .iter()
+            .map(|held| held.id.0.clone())
+            .collect();
+        let claimable: Vec<String> = inputs.delivered().into_iter().map(|id| id.0).collect();
+        (held, claimable)
+    };
+    let every_row = [
+        "rin_allowed",
+        "rin_on_its_way",
+        "rin_of_a_closed_call",
+        "rin_message",
+        "rin_denied",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let none: Vec<String> = Vec::new();
+    assert_eq!(
+        [
+            loaded(None),
+            loaded(Some("queued")),
+            loaded(Some("delivering")),
+            loaded(Some("accepted")),
+        ],
+        [
+            (
+                every_row.clone(),
+                vec!["rin_allowed".to_owned(), "rin_denied".to_owned()]
+            ),
+            (every_row.clone(), none.clone()),
+            (every_row.clone(), none.clone()),
+            (every_row, none),
+        ]
+    );
+}
+
+#[test]
 fn a_loaded_interrupt_is_no_input_and_one_the_runtime_was_delivered_refuses_the_inputs_placed_before_it()
  {
     let row = |id: &str, kind: &str, status: &str, order: i64| agent_controller::LoadedInput {

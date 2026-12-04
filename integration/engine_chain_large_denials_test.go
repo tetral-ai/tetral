@@ -44,6 +44,18 @@ func (v *conversation) loadAnswersOf(session string) []relayedAnswer {
 	return answers
 }
 
+func (v *conversation) inputsOfTheRunsOf(session string) [][]string {
+	v.c.t.Helper()
+	var runs [][]string
+	for _, call := range v.controller.callsOf("WriteEvent") {
+		write := decoded(v.c.t, call.request, &agentcontrollerv1.WriteEventRequest{})
+		if call.code == codes.OK && write.GetScope().GetSessionId() == session && write.GetEventType() == "session.status_running" {
+			runs = append(runs, write.GetRunInputIds())
+		}
+	}
+	return runs
+}
+
 func TestAThreadWith129LargeDenialsIsLoadedWholeByARuntimeInAnswersOfBoundedSizeAndEndsItsTurnWithoutAskingTheModel(t *testing.T) {
 	v := newRelayedConversation(t)
 	c := v.c
@@ -79,7 +91,7 @@ func TestAThreadWith129LargeDenialsIsLoadedWholeByARuntimeInAnswersOfBoundedSize
 	if total <= sessionrpc.MaxAgentControllerGRPCMessageBytes {
 		t.Fatalf("the denials are %d bytes together; the test wants more than one answer of %d bytes holds", total, sessionrpc.MaxAgentControllerGRPCMessageBytes)
 	}
-	before := len(v.loadAnswersOf(session))
+	before, runsBefore := len(v.loadAnswersOf(session)), len(v.inputsOfTheRunsOf(session))
 	laptop.wasSentNoOtherTool()
 
 	v.startRuntime()
@@ -145,21 +157,17 @@ func TestAThreadWith129LargeDenialsIsLoadedWholeByARuntimeInAnswersOfBoundedSize
 	lines := timeless(transcript(events))
 	after := lines[slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "agent.tool_result ") })+count:]
 	ending := []string{"span.model_request_start", "span.model_request_end is_error=true", "session.error unknown_error: internal error", "session.status_idle end_turn"}
-	endings := 0
-	for rest := after; len(rest) > 0; endings++ {
-		if endings > 0 {
-			if rest[0] != "session.status_running" {
-				t.Fatalf("after the results the events are %q; want runs that each end as %q", after, ending)
-			}
-			rest = rest[1:]
-		}
-		if len(rest) < len(ending) || !slices.Equal(rest[:len(ending)], ending) {
-			t.Fatalf("after the results the events are %q; want runs that each end as %q", after, ending)
-		}
-		rest = rest[len(ending):]
+	if !slices.Equal(after, ending) {
+		t.Fatalf("after the results the events are %q; want the one run of every answer ended once, as %q", after, ending)
 	}
-	if endings < 1 || endings > count {
-		t.Fatalf("after the results the turn ended %d times; want once, and at most once more for each answer committed after an end", endings)
+	var denials []string
+	for _, row := range c.inbox(session) {
+		if row.kind == "tool_confirmation" {
+			denials = append(denials, row.id)
+		}
+	}
+	if resumed := v.inputsOfTheRunsOf(session)[runsBefore:]; len(resumed) != 1 || len(denials) != count || !slices.Equal(resumed[0], denials) {
+		t.Fatalf("the Runtime that loaded the thread started %d runs, the first with %d inputs; want one run that takes the %d denials in the order they were given", len(resumed), len(slices.Concat(resumed...)), count)
 	}
 	if arrivals := v.provider.arrivals(); len(arrivals) != 1 {
 		t.Fatalf("the model was asked %d times; want once, for the reply that declared the calls", len(arrivals))

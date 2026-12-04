@@ -224,7 +224,7 @@ where
             close(desk, thread, commands, run, turn_stop(stop)).await?;
             return Ok(Turn::Closed);
         }
-        if ended_by_its_reply(thread, run) {
+        if !has_work_for_the_model(thread, run) {
             close(desk, thread, commands, run, TurnStop::EndTurn).await?;
             return Ok(Turn::Closed);
         }
@@ -267,24 +267,21 @@ fn turn_stop(stop: IdleStop) -> TurnStop {
     }
 }
 
-fn ended_by_its_reply(thread: &Resident, run: &RunId) -> bool {
-    let Some(ended) = thread.stored.requests.latest_ended.as_ref() else {
-        return false;
-    };
-    thread.stored.requests.open.is_none()
-        && ended.outcome == RequestOutcomeKind::Completed
-        && ended.run.as_ref() == Some(run)
-        && !thread
-            .stored
-            .history
-            .reply_of(&ended.id)
-            .is_some_and(|reply| reply.calls_a_tool())
-        && !thread
+fn has_work_for_the_model(thread: &Resident, run: &RunId) -> bool {
+    let latest = thread.stored.requests.latest_ended.as_ref();
+    let owes_a_retry = latest.is_some_and(|ended| {
+        ended.outcome == RequestOutcomeKind::Failed && ended.run.as_ref() == Some(run)
+    });
+    let brings_an_input = !thread.stored.inputs.claimed_by(run).is_empty();
+    let seen = latest.map_or(ContextSequence(0), |ended| ended.through);
+    owes_a_retry
+        || brings_an_input
+        || thread
             .stored
             .history
             .view()
             .iter()
-            .any(|entry| entry.sequence > ended.through && entry.kind != EntryKind::Assistant)
+            .any(|entry| entry.sequence > seen && entry.is_news_to_the_model())
 }
 
 pub(super) fn applied<T>(result: WriteResult<T>, refusal: Refusal) -> Result<T, Halt> {

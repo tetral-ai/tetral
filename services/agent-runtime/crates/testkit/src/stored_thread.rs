@@ -117,7 +117,7 @@ pub struct BackgroundCommand {
 struct InboxRow {
     kind: &'static str,
     content: String,
-    delivered: bool,
+    status: &'static str,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -162,6 +162,8 @@ pub struct StoredThread {
     conflicts: Vec<String>,
     cancels: Vec<String>,
     run_interrupted: bool,
+    runs: usize,
+    committed: Vec<String>,
 }
 
 impl StoredThread {
@@ -252,14 +254,26 @@ impl StoredThread {
             InboxRow {
                 kind,
                 content,
-                delivered: false,
+                status: "queued",
             },
         );
     }
 
     pub fn deliver(&mut self, input: &str) {
+        self.stand(input, "accepted");
+    }
+
+    pub fn start_delivery(&mut self, input: &str) {
+        self.stand(input, "delivering");
+    }
+
+    pub fn await_delivery(&mut self, input: &str) {
+        self.stand(input, "queued");
+    }
+
+    fn stand(&mut self, input: &str, status: &'static str) {
         if let Some(row) = self.rows.get_mut(input) {
-            row.delivered = true;
+            row.status = status;
         }
     }
 
@@ -336,6 +350,14 @@ impl StoredThread {
 
     pub fn has_settled(&self, input: &str) -> bool {
         self.settled.contains(input)
+    }
+
+    pub fn runs_started(&self) -> usize {
+        self.runs
+    }
+
+    pub fn committed_inputs(&self) -> &[String] {
+        &self.committed
     }
 
     pub fn awaited(&self) -> Vec<String> {
@@ -997,11 +1019,7 @@ impl StoredThread {
                 agent_controller::LoadedInput {
                     runtime_input_id: input.clone(),
                     input_kind: row.map_or(MESSAGES, |row| row.kind).to_owned(),
-                    status: if row.is_some_and(|row| row.delivered) {
-                        "accepted".to_owned()
-                    } else {
-                        "queued".to_owned()
-                    },
+                    status: row.map_or("queued", |row| row.status).to_owned(),
                     run_id: facts.run.clone().filter(|_| self.claimed.contains(input)),
                     content_bytes: content.len() as i64,
                     content_json: Some(content),
@@ -1111,6 +1129,7 @@ impl StoredThread {
     fn input_entry(&mut self, input: &str) -> agent_controller::LoadedEntry {
         let sequence = self.place();
         self.settled.insert(input.to_owned());
+        self.committed.push(input.to_owned());
         let answer = self
             .rows
             .get(input)
@@ -1252,6 +1271,7 @@ impl StoredThread {
                 let event_id = asked.preallocated_event_id.unwrap_or_else(|| self.event());
                 match asked.event_type.as_str() {
                     "session.status_running" => {
+                        self.runs += 1;
                         self.facts.run = Some(event_id.clone());
                         self.facts.status = Some("running");
                         self.facts.stop = None;

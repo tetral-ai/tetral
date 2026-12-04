@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -84,7 +84,13 @@ pub fn thread_snapshot(
     if thread.settled_interrupt_order > 0 {
         held.settle(InputOrder(thread.settled_interrupt_order));
     }
-    let inputs = thread_inputs(&response.inputs, role, held, load, delivery)?;
+    let answered = response
+        .waiting_calls
+        .iter()
+        .filter(|call| call.decision.is_some())
+        .map(|call| EventId(call.tool_use_event_id.clone()))
+        .collect();
+    let inputs = thread_inputs(&response.inputs, role, held, load, delivery, &answered)?;
     let mut own = whole.view().to_vec();
     let compaction = own
         .iter()
@@ -571,9 +577,14 @@ fn thread_inputs(
     mut inputs: ThreadInputs,
     load: &ThreadLoad,
     delivery: EncodedBytes,
+    answered: &BTreeSet<EventId>,
 ) -> Result<ThreadInputs, RuntimeFailure> {
     let scope = &load.scope;
     let mut selection = Selection::Taking;
+    let an_interrupt_is_owed = rows.iter().any(|row| {
+        row.input_kind == "interrupt_control"
+            && matches!(row.status.as_str(), "queued" | "delivering" | "accepted")
+    });
     for row in rows {
         let id = RuntimeInputId(row.runtime_input_id.clone());
         let notice = notice_kind(&row.input_kind);
@@ -605,9 +616,14 @@ fn thread_inputs(
             }
             continue;
         }
+        let answers_a_restored_call = row.input_kind == CONFIRMATION
+            && row.status == "queued"
+            && !an_interrupt_is_owed
+            && confirmation(content).is_ok_and(|(call, _)| answered.contains(&call));
         let delivered = matches!(row.status.as_str(), "accepted" | "committed")
             || row.run_id.is_some()
-            || load.acknowledged.contains(&id);
+            || load.acknowledged.contains(&id)
+            || answers_a_restored_call;
         if selection == Selection::HeldBack && !delivered {
             continue;
         }
