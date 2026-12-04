@@ -6,7 +6,9 @@ use std::time::Duration;
 use runtime_commands::{MODEL, start_reviewed};
 use serde_json::{Value, json};
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ports::reviewer_port::{ReasonCode, Review};
+use tetral_runtime_core::ids::ReviewToken;
+use tetral_runtime_core::ports::reviewer_port::{ReasonCode, Review, ReviewInput};
+use tetral_runtime_core::thread::snapshot::ThreadAgent;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
@@ -444,8 +446,8 @@ fn a_call_the_gate_refuses_is_declared_with_its_reason_and_no_evaluation_and_run
 }
 
 #[test]
-fn a_review_is_asked_before_the_call_is_declared_and_holds_no_place_and_its_answer_is_the_calls_one_decision()
- {
+fn a_review_waits_for_the_results_of_the_calls_before_it_and_its_answer_is_the_calls_one_decision()
+{
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
@@ -472,34 +474,97 @@ fn a_review_is_asked_before_the_call_is_declared_and_holds_no_place_and_its_answ
         )
         .await;
         stream.send(finished());
-        let review = turns.serving(reviewer.next()).await;
+        turns
+            .until_stored(|stored| {
+                stored
+                    .call("plain")
+                    .is_some_and(|call| call.machine.is_some())
+            })
+            .await;
+        turns.rest().await;
+        let while_the_first_runs = (
+            turns.stored.calls().len(),
+            gauges(&turns),
+            reviewer.try_next().map(|review| review.input.call),
+            stream.is_dropped(),
+        );
+        assert_eq!(
+            while_the_first_runs,
+            (1, (Some(1.0), Some(0.0)), None, true)
+        );
+        ends(&mut turns, "plain", output("listed")).await;
+        let first = turns.serving(reviewer.next()).await;
         turns.rest().await;
         let under_review = (turns.stored.calls().len(), gauges(&turns), admitted(&turns));
-        let asked_of_the_reviewer = review.input.clone();
-        review.answer(Review::Allow);
-        let review = turns.serving(reviewer.next()).await;
+        let asked_first = first.input.clone();
+        first.answer(Review::Allow);
+        turns
+            .until_stored(|stored| {
+                stored
+                    .call("fetch")
+                    .is_some_and(|call| call.machine.is_some())
+            })
+            .await;
         turns.rest().await;
-        let after_the_first = admitted(&turns);
-        review.answer(denial(
+        let while_the_second_runs = (
+            admitted(&turns),
+            reviewer.try_next().map(|review| review.input.call),
+        );
+        ends(&mut turns, "fetch", output("fetched")).await;
+        let second = turns.serving(reviewer.next()).await;
+        let asked_second = second.input.clone();
+        second.answer(denial(
             ReasonCode::HighRisk,
             "This would erase the computer.",
         ));
-        ends(&mut turns, "plain", output("listed")).await;
-        ends(&mut turns, "fetch", output("fetched")).await;
         closes_with_text(&mut turns, "done").await;
 
         assert_eq!(
             under_review,
-            (1, (Some(1.0), Some(0.0)), vec!["plain".to_owned()])
+            (1, (Some(0.0), Some(0.0)), vec!["plain".to_owned()])
         );
         assert_eq!(
-            (
-                asked_of_the_reviewer.tool.as_ref(),
-                asked_of_the_reviewer.computer.0.as_str()
-            ),
-            ("exec_command", LAPTOP)
+            while_the_second_runs,
+            (vec!["plain".to_owned(), "fetch".to_owned()], None)
         );
-        assert_eq!(after_the_first, ["plain", "fetch"]);
+        let seen = |asked: &ReviewInput| {
+            (
+                asked.scope.thread.0.clone(),
+                asked.call.0.clone(),
+                asked.review_token,
+                asked.agent.clone(),
+                asked.tool.to_string(),
+                asked.computer.0.clone(),
+                results_in(&asked.history),
+            )
+        };
+        assert_eq!(
+            (seen(&asked_first), seen(&asked_second)),
+            (
+                (
+                    THREAD.to_owned(),
+                    "fetch".to_owned(),
+                    ReviewToken(1),
+                    ThreadAgent::Main,
+                    "exec_command".to_owned(),
+                    LAPTOP.to_owned(),
+                    vec![("plain".to_owned(), "listed".to_owned())],
+                ),
+                (
+                    THREAD.to_owned(),
+                    "wipe".to_owned(),
+                    ReviewToken(2),
+                    ThreadAgent::Main,
+                    "exec_command".to_owned(),
+                    LAPTOP.to_owned(),
+                    vec![
+                        ("plain".to_owned(), "listed".to_owned()),
+                        ("fetch".to_owned(), "fetched".to_owned()),
+                    ],
+                ),
+            )
+        );
+        assert_eq!(asked_first.request, asked_second.request);
         let decided: Vec<(&str, &str, Option<&str>, Option<&str>)> = turns
             .stored
             .calls()

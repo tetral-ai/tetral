@@ -5,7 +5,7 @@ use serde_json::{Map, Value, json};
 
 use crate::ids::{ComputerId, ModelSessionId, TaskId};
 use crate::machine_table::{MachineKind, MachineRow};
-use crate::ports::reviewer_port::{ReasonCode, Review, ReviewInput};
+use crate::ports::reviewer_port::{ReasonCode, Review, ReviewSubject};
 use crate::session_config::{PermissionPolicy, SessionConfig};
 use crate::thread::snapshot::ThreadRole;
 use crate::tools::catalog::{
@@ -69,7 +69,7 @@ pub enum Judgement {
     Run(SandboxPolicy),
     RunUngated,
     Ask(SandboxPolicy),
-    Review(ReviewInput),
+    Review(ReviewSubject),
     Deny(Denial),
 }
 
@@ -186,7 +186,7 @@ fn judge_a_machine_call(input: &GateInput<'_>, tool: Tool) -> Judged {
             evaluation: Some(Evaluation::AlwaysAsk),
         },
         (PermissionPolicy::Auto, None) => Judged {
-            judgement: Judgement::Review(ReviewInput {
+            judgement: Judgement::Review(ReviewSubject {
                 tool: tool.name().into(),
                 input: input.input.to_string().into(),
                 computer: machine.computer_id.clone(),

@@ -269,6 +269,13 @@ Invariants a replacement must preserve:
 - No call leaves the sandbox of a cloud computer's policy, and a call leaves
   a user computer's baseline only with a developer's allow or an automatic
   review's allow.
+- A reply is read to its end whatever holds back its storing, and its blocks
+  are stored in the order the model said them. The stream's time limit ends
+  no write, no settlement and no review.
+- A thread awaits one review at a time, asked after every earlier call of
+  the thread has its result. A review that a started call, an interrupt, a
+  failure that ends the thread or the thread's leaving ended decides
+  nothing, whenever its answer comes.
 - A fault of the engine gives its call the result `The tool call was not
   executed.`; the fault's cause is only in the `tool.dispatch_fault` record.
 

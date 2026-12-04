@@ -4,9 +4,11 @@
 )]
 
 use std::pin::pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tetral_runtime_core::context::{ContextEntry, ContextPart, ToolOutput};
 use tetral_runtime_core::session::RegistrySettings;
 use tetral_runtime_kernel::{Either, either};
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
@@ -98,6 +100,50 @@ pub fn said(event: &str, text: &str) -> Payload {
     })
 }
 
+pub fn thinking_started(event: &str) -> Payload {
+    Payload::ThinkingStarted(gateway::ProviderThinkingStartedPayload {
+        provider_part_id: "part".to_owned(),
+        event_id: event.to_owned(),
+    })
+}
+
+pub fn reasoning(thinking: &str, text: &str) -> Payload {
+    Payload::ReasoningComplete(gateway::ProviderReasoningCompletePayload {
+        provider_part_id: "part".to_owned(),
+        thinking_event_id: thinking.to_owned(),
+        text: text.to_owned(),
+        provider_metadata_json: "{}".to_owned(),
+    })
+}
+
+pub fn escalated(computer: &str, command: &str) -> Value {
+    json!({
+        "cmd": command,
+        "computer_id": computer,
+        "sandbox_permissions": "require_escalated",
+        "justification": "needs the network",
+    })
+}
+
+pub fn reply_parts(request: &gateway::ProviderRequest) -> Vec<(String, String)> {
+    use gateway::provider_context_item::Value as Item;
+    request
+        .context
+        .iter()
+        .filter(|entry| entry.role == i32::from(gateway::ProviderContextRole::Assistant))
+        .flat_map(|entry| entry.content.iter())
+        .filter_map(|item| match item.value.as_ref()? {
+            Item::Reasoning(reasoning) => Some(("reasoning".to_owned(), reasoning.text.clone())),
+            Item::Text(text) => Some(("text".to_owned(), text.text.clone())),
+            Item::ToolCall(call) => Some(("call".to_owned(), call.model_tool_call_id.clone())),
+            Item::ToolResult(result) => {
+                Some(("result".to_owned(), result.model_tool_call_id.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 pub fn finished() -> Payload {
     Payload::Finish(gateway::ProviderFinishPayload {
         reason: gateway::ProviderFinishReason::Stop.into(),
@@ -117,6 +163,20 @@ pub fn exec(computer: &str, command: &str) -> Value {
 
 pub fn edit(computer: &str, path: &str) -> Value {
     json!({"path": path, "old_string": "a", "new_string": "b", "computer_id": computer})
+}
+
+pub fn provider_error_that_ends_the_thread(code: &str) -> Payload {
+    Payload::ProviderError(gateway::ProviderErrorPayload {
+        error: Some(gateway::ProviderError {
+            code: code.to_owned(),
+            message: format!("the provider said {code}"),
+            retryable: false,
+            fatal: true,
+            status_code: 400,
+            retry_after_ms: 0,
+        }),
+        metadata_json: String::new(),
+    })
 }
 
 pub fn provider_error(code: &str, retryable: bool) -> Payload {
@@ -335,6 +395,12 @@ impl<'r> ToolTurns<'r> {
         }
     }
 
+    pub async fn next_before_quiet(&mut self) -> Option<HeldCall> {
+        tokio::time::timeout(QUIET, self.harness.agent_controller.next())
+            .await
+            .ok()
+    }
+
     pub async fn until(&mut self, method: &str) -> HeldCall {
         loop {
             let held = self.next_call(method).await;
@@ -353,6 +419,19 @@ impl<'r> ToolTurns<'r> {
     pub async fn until_stored(&mut self, reached: impl Fn(&StoredThread) -> bool) {
         while !reached(&self.stored) {
             let held = self.next_call("the awaited stored state").await;
+            self.serve(held);
+        }
+    }
+
+    pub async fn until_the_child_stored(&mut self, reached: impl Fn(&StoredThread) -> bool) {
+        while !self
+            .child
+            .as_ref()
+            .is_some_and(|(_, stored)| reached(stored))
+        {
+            let held = self
+                .next_call("the awaited stored state of the child")
+                .await;
             self.serve(held);
         }
     }
@@ -727,6 +806,21 @@ pub async fn one_call_turn(
         ends(turns, &name, end).await;
     }
     closes_with_text(turns, "noted").await;
+}
+
+pub fn results_in(history: &[Arc<ContextEntry>]) -> Vec<(String, String)> {
+    history
+        .iter()
+        .flat_map(|entry| entry.parts.iter())
+        .filter_map(|part| match part {
+            ContextPart::ToolResult {
+                call,
+                output: ToolOutput::Text(text),
+                ..
+            } => Some((call.0.clone(), text.to_string())),
+            _ => None,
+        })
+        .collect()
 }
 
 pub fn result_of(turns: &ToolTurns<'_>, model_call: &str) -> Option<(Value, bool)> {

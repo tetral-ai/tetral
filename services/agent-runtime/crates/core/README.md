@@ -18,7 +18,7 @@ names a gRPC method, a proto message or a field of one.
 | `ModelPort` | `request`, which answers a `ModelStream` whose `next` gives one `ModelEvent` at a time | `ModelFailure` |
 | `MachineToolPort` | `admit`, `control`, `await_call`, `settle`, `cancel` | `RuntimeFailure` |
 | `SubAgentPort` | `children`, `create`, `mail`, `latest_mail_of`, `admit_command`, `await_command`, `resume`, `settle_sub_agent_call` | `RuntimeFailure` |
-| `ReviewerPort` | `review` | none: a review answers `Allow`, or `Deny` with a reason code and the message the model reads |
+| `ReviewerPort` | `review`, given the thread, the model request, the call, a review token, the thread's agent, the thread's history and the call's tool, input and computer | none: a review answers `Allow`, or `Deny` with a reason code and the message the model reads |
 | `ProcessPort` | `register`, `report`, `check_bindings`, `release_binding` | `RuntimeFailure` |
 | `TokenPort` | `outbound_token`, `runtime_id`, `role_of` | none: `role_of` answers the role a token verifies with, or none |
 
@@ -185,12 +185,25 @@ write; the thread leaves memory and is loaded again, so the next run is
 named after its own first input and reads the history that is stored. Drive settings that cannot be read, or an answer that lacks an asked
 drive, fail the model request as `runtime_persistence_error` without a call to
 the Gateway; the request is retried within the provider retry budget. The
-turn then starts a model request and reads its stream. A
-thinking block's start and a text block are written as they arrive; a
-reasoning block is written with the text that follows it, and one that no
-text follows with the request's end. The stream is bounded by the thread's
-stream limit, and one that passes it is dropped and counts as a stream that
-ended early.
+turn then starts a model request. A task of its own reads the stream to its
+end (`thread/reply_reader.rs`) and hands each block on, in the order it
+arrived, to the thread's task, which stores them one at a time
+(`thread/reply.rs`): a thinking block's start, a text block and a tool call
+are written in the order the model said them; a reasoning block is written
+with the text or the tool call that follows it, and one that nothing follows
+with the request's end. A write that is out, the settlement of a call and a
+review hold back the storing and never the reading. The thread's stream
+limit bounds the asking and the reading up to the stream's last event or
+its failure, and nothing after them; a stream that passes it is dropped and
+counts as a stream that ended early. The reader holds at most 1024 blocks
+that are not stored yet and reads no further until one is taken.
+
+| The reply meets | What is stored |
+| --- | --- |
+| its last event, or a failure that does not end the thread | every block that was read, and then the one end of the request; a failed reply keeps no reasoning that nothing followed |
+| a failure that ends the thread | the block whose write is out, and no block after it; a review that is awaited is ended at once |
+| an interrupt | the block whose write is out as Agent Controller answers it, and no block after it; a review that is awaited is ended |
+| a thread that leaves memory, by a lost custody, a load that is owed or a stop | nothing more; a review that is awaited is ended, and the thread is not terminated for it |
 
 Each write's identity is derived from what is stored, so a turn that runs
 again after a reload names the same writes: `run:<first input>` for a run,
@@ -242,6 +255,23 @@ config and no load judges a declared call again.
 | asks to leave its sandbox (`sandbox_permissions: "require_escalated"`) on a cloud computer, or under `always_allow` | denied |
 | asks to leave its sandbox on a user computer under `always_ask` | waits for the developer's answer |
 | asks the same under `auto` | is reviewed through `ReviewerPort`, and runs or is denied with the review's message |
+
+A call is judged under the config that its model request was sent with, and
+with the machine table and the running commands the thread holds when the
+call is declared.
+
+A thread asks for one review at a time (`thread/reviews.rs`), for the first
+call of the reply that is not declared yet, and declares nothing after that
+call until the review has answered. The review starts when no call of the
+thread stands at the gate and every denied call has its result, so its
+history holds each of them; calls that need no review and follow a reviewed
+call are declared and started beside it. Each review takes a new token of
+its thread. A call that starts while a review is awaited, as an `edit` the
+developer allows does, ends that review: its answer decides nothing whenever
+it comes, and the call is reviewed again, with a new token, after the
+started call has its result. A review that was ended writes nothing. While
+the thread waits for Agent Controller's answer to a write, a review that is
+to be ended goes on until that answer.
 
 A call that runs on a computer carries one `SandboxPolicy` (`tools/sandbox.rs`):
 a cloud computer's, a user computer's baseline (its working directory

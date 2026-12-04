@@ -1,7 +1,10 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use crate::ids::ComputerId;
+use crate::context::ContextEntry;
+use crate::ids::{ComputerId, ModelRequestId, ModelToolCallId, ReviewToken};
+use crate::scope::ThreadScope;
+use crate::thread::snapshot::ThreadAgent;
 
 const WORKAROUND_WARNING: &str = "The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy circumvention. Proceed only with a materially safer alternative, or if the user explicitly approves the action after being informed of the risk. Otherwise, stop and request user input.";
 const UNAVAILABLE: &str = "approval reviewer decision is unavailable";
@@ -28,7 +31,20 @@ pub enum TurnBreaker {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewSubject {
+    pub tool: Arc<str>,
+    pub input: Arc<str>,
+    pub computer: ComputerId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewInput {
+    pub scope: ThreadScope,
+    pub request: ModelRequestId,
+    pub call: ModelToolCallId,
+    pub review_token: ReviewToken,
+    pub agent: ThreadAgent,
+    pub history: Arc<[Arc<ContextEntry>]>,
     pub tool: Arc<str>,
     pub input: Arc<str>,
     pub computer: ComputerId,

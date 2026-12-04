@@ -10,7 +10,7 @@ use tetral_runtime_kernel::{
 };
 
 use crate::ids::{
-    ContextSequence, EventId, InputOrder, RecoveryId, RescheduleBudget, RuntimeInputId,
+    ContextSequence, EventId, InputOrder, RecoveryId, RescheduleBudget, ReviewToken, RuntimeInputId,
 };
 use crate::machine_table::MachineRow;
 use crate::ports::context_port::InterruptIdentity;
@@ -359,6 +359,7 @@ where
         yielding: None,
         activity: Activity::Resting,
         held_since,
+        reviews_begun: ReviewToken(0),
     };
     (
         ThreadHandle {
@@ -395,6 +396,7 @@ pub(super) struct Resident {
     yielding: Option<Vec<QueueSender<()>>>,
     pub(super) activity: Activity,
     pub(super) held_since: BTreeMap<EventId, Instant>,
+    reviews_begun: ReviewToken,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -579,6 +581,11 @@ async fn paused<W: Future>(
 impl Resident {
     pub(super) fn yields(&self) -> bool {
         self.yielding.is_some()
+    }
+
+    pub(super) fn next_review_token(&mut self) -> ReviewToken {
+        self.reviews_begun = ReviewToken(self.reviews_begun.0 + 1);
+        self.reviews_begun
     }
 
     async fn rested(&mut self, signal: &StopSignal) {
