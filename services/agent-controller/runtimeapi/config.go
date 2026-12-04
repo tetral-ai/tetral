@@ -24,6 +24,8 @@ const EnvDatabaseURL = "TETRAL_DATABASE_URL"
 
 const EnvAttachmentLifetimeSeconds = "TETRAL_AGENT_CONTROLLER_ATTACHMENT_LIFETIME_SECONDS"
 
+const EnvMaxOpenSubagents = "TETRAL_AGENT_CONTROLLER_MAX_OPEN_SUBAGENTS"
+
 type Env interface {
 	Getenv(string) string
 }
@@ -32,13 +34,14 @@ type Config struct {
 	agentcontroller.Shared
 	LifecyclePolicy    runtimeapistore.LifecyclePolicy
 	AttachmentLifetime time.Duration
+	MaxOpenSubagents   int
 }
 
 func ConfigFromEnv(env Env, shared agentcontroller.Shared) (Config, error) {
 	if env == nil {
 		return Config{}, workload.NewConfigError("environment is required")
 	}
-	cfg := Config{Shared: shared, AttachmentLifetime: runtimeapistore.DefaultAttachmentLifetime}
+	cfg := Config{Shared: shared, AttachmentLifetime: runtimeapistore.DefaultAttachmentLifetime, MaxOpenSubagents: runtimeapistore.DefaultMaxOpenSubagents}
 	poolConfig, poolErr := dbconnect.PoolConfigFromEnv(env.Getenv)
 	if poolErr != nil {
 		return Config{}, workload.NewConfigError("database pool config invalid: " + poolErr.Error())
@@ -52,6 +55,13 @@ func ConfigFromEnv(env Env, shared agentcontroller.Shared) (Config, error) {
 			return Config{}, workload.NewConfigError(EnvAttachmentLifetimeSeconds + " must be a positive integer")
 		}
 		cfg.AttachmentLifetime = time.Duration(seconds) * time.Second
+	}
+	if raw := strings.TrimSpace(env.Getenv(EnvMaxOpenSubagents)); raw != "" {
+		limit, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil || limit <= 0 {
+			return Config{}, workload.NewConfigError(EnvMaxOpenSubagents + " must be a positive integer")
+		}
+		cfg.MaxOpenSubagents = int(limit)
 	}
 	var err error
 	if cfg.LifecyclePolicy, err = runtimeapistore.LifecyclePolicyFromEnv(env.Getenv); err != nil {
@@ -108,6 +118,7 @@ func NewServingStore(dependencies ServingStoreDependencies) *runtimeapistore.Pos
 	store.SessionIdleCleanup = dependencies.Config.SessionIdleCleanup
 	store.AttachmentBlobStore = dependencies.Blobs
 	store.AttachmentLifetime = dependencies.Config.AttachmentLifetime
+	store.MaxOpenSubagents = dependencies.Config.MaxOpenSubagents
 	return store
 }
 

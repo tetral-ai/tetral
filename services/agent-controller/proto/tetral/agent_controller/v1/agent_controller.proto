@@ -27,7 +27,6 @@ service AgentControllerService {
   rpc ReadAgentMail(ReadAgentMailRequest) returns (ReadAgentMailResponse);
   rpc AdmitChildInterrupt(AdmitChildInterruptRequest) returns (AdmitChildInterruptResponse);
   rpc AwaitChildInterrupt(AwaitChildInterruptRequest) returns (AwaitChildInterruptResponse);
-  rpc CloseChildControl(CloseChildControlRequest) returns (CloseChildControlResponse);
   rpc CloseApprovalReviewer(CloseApprovalReviewerRequest) returns (CloseApprovalReviewerResponse);
   rpc MarkChildThreadActive(MarkChildThreadActiveRequest) returns (MarkChildThreadActiveResponse);
   rpc AdmitToolCall(AdmitToolCallRequest) returns (AdmitToolCallResponse);
@@ -35,6 +34,7 @@ service AgentControllerService {
   rpc CancelToolCall(CancelToolCallRequest) returns (CancelToolCallResponse);
   rpc AwaitToolCall(AwaitToolCallRequest) returns (AwaitToolCallResponse);
   rpc SettleMachineCallResult(SettleMachineCallResultRequest) returns (SettleMachineCallResultResponse);
+  rpc SettleSubAgentCall(SettleSubAgentCallRequest) returns (SettleSubAgentCallResponse);
   rpc ResolveTransientAttachment(ResolveTransientAttachmentRequest) returns (ResolveTransientAttachmentResponse);
   rpc ResolveAttachment(ResolveAttachmentRequest) returns (ResolveAttachmentResponse);
   rpc ClaimMcpToolResult(ClaimMcpToolResultRequest) returns (ClaimMcpToolResultResponse);
@@ -407,6 +407,7 @@ message CommitInputsInterruptApplication {
   repeated RuntimeInterruptToolResult interrupt_tool_results = 1;
   repeated string cancelled_runtime_input_ids = 2;
   repeated LoadedEntry committed_entries = 3;
+  bool thread_closed = 4;
 }
 
 message CommitInputsCommitted {
@@ -866,13 +867,23 @@ message CreateSubagentThreadResponse {
   oneof outcome {
     CreateSubagentThreadCommitted committed = 1;
     CreateSubagentThreadDuplicate duplicate = 2;
+    SubAgentLimitReached limit_reached = 3;
   }
 }
 message CreateSubagentThreadCommitted {
   string child_thread_id = 1;
+  RuntimeContextToolResult result = 2;
 }
 message CreateSubagentThreadDuplicate {
   string child_thread_id = 1;
+  RuntimeContextToolResult result = 2;
+}
+message SubAgentLimitReached {
+  int32 limit = 1;
+}
+message SubAgentClosing {}
+message SubAgentNotReceivable {
+  string status = 1;
 }
 
 message EnsureApprovalReviewerTrunkRequest {
@@ -984,10 +995,16 @@ message DeliverInterAgentMailResponse {
   oneof outcome {
     DeliverInterAgentMailCommitted committed = 1;
     DeliverInterAgentMailDuplicate duplicate = 2;
+    SubAgentClosing closing = 3;
+    SubAgentNotReceivable not_receivable = 4;
   }
 }
-message DeliverInterAgentMailCommitted {}
-message DeliverInterAgentMailDuplicate {}
+message DeliverInterAgentMailCommitted {
+  RuntimeContextToolResult result = 1;
+}
+message DeliverInterAgentMailDuplicate {
+  RuntimeContextToolResult result = 1;
+}
 
 message ReadAgentMailRequest {
   RuntimeScope scope = 1;
@@ -1024,6 +1041,7 @@ message AdmitChildInterruptResponse {
   oneof outcome {
     AdmitChildInterruptCommitted committed = 1;
     AdmitChildInterruptDuplicate duplicate = 2;
+    SubAgentClosing closing = 3;
   }
 }
 message AdmitChildInterruptCommitted {
@@ -1052,25 +1070,6 @@ message AwaitChildInterruptResponse {
 message AwaitChildInterruptCompleted {
   repeated ChildInterruptTargetOutcome targets = 1;
 }
-
-message CloseChildControlRequest {
-  RuntimeScope scope = 1;
-  string control_operation_id = 2;
-}
-message CloseChildControlResponse {
-  oneof outcome {
-    CloseChildControlCommitted committed = 1;
-    CloseChildControlDuplicate duplicate = 2;
-    CloseChildControlStale stale = 3;
-  }
-}
-message CloseChildControlCommitted {
-  repeated ChildLifecycleResult children = 1;
-}
-message CloseChildControlDuplicate {
-  repeated ChildLifecycleResult children = 1;
-}
-message CloseChildControlStale {}
 
 message CloseApprovalReviewerRequest {
   RuntimeScope scope = 1;
@@ -1112,6 +1111,8 @@ message MarkChildThreadActiveResponse {
     MarkChildThreadActiveCommitted committed = 1;
     MarkChildThreadActiveDuplicate duplicate = 2;
     MarkChildThreadActiveStale stale = 3;
+    SubAgentLimitReached limit_reached = 4;
+    SubAgentClosing closing = 5;
   }
 }
 message MarkChildThreadActiveCommitted {
@@ -1223,6 +1224,22 @@ message SettleMachineCallResultResponse {
 message MachineCallResultSettled {
   RuntimeContextToolResult result = 1;
   optional int64 model_session_id = 2;
+}
+
+message SettleSubAgentCallRequest {
+  RuntimeScope scope = 1;
+  string tool_use_event_id = 2;
+}
+
+message SettleSubAgentCallResponse {
+  oneof outcome {
+    SubAgentCallSettled settled = 1;
+    ToolCallStale stale = 2;
+  }
+}
+
+message SubAgentCallSettled {
+  RuntimeContextToolResult result = 1;
 }
 
 enum RuntimeProcessPhase {

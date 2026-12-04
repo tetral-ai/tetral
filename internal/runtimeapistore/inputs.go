@@ -289,6 +289,7 @@ func commitInterruptInputTx(ctx context.Context, tx *dbconnect.Tx, scope *agentc
 		return nil, err
 	}
 	result.cancelledRuntimeInputIDs = commit.CancelledRuntimeInputIDs
+	result.threadClosed = commit.ThreadClosed
 	sequences := make([]int64, 0)
 	for _, input := range commit.CommittedInputs {
 		sequences = append(sequences, input.Sequences...)
@@ -364,6 +365,7 @@ type commitInputsTypedResult struct {
 	interruptToolResults     []*agentcontrollerv1.RuntimeInterruptToolResult
 	cancelledRuntimeInputIDs []string
 	committedEntries         []*agentcontrollerv1.LoadedEntry
+	threadClosed             bool
 }
 
 func committedContextEntriesTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, sequences []int64) ([]*agentcontrollerv1.LoadedEntry, error) {
@@ -420,6 +422,7 @@ func unmarshalCommitInputsReplay(inputKind string, raw string) (*commitInputsTyp
 		result.interruptToolResults = append([]*agentcontrollerv1.RuntimeInterruptToolResult(nil), application.Interrupt.GetInterruptToolResults()...)
 		result.cancelledRuntimeInputIDs = append([]string(nil), application.Interrupt.GetCancelledRuntimeInputIds()...)
 		result.committedEntries = append([]*agentcontrollerv1.LoadedEntry(nil), application.Interrupt.GetCommittedEntries()...)
+		result.threadClosed = application.Interrupt.GetThreadClosed()
 	default:
 		return nil, status.Error(codes.FailedPrecondition, "commit inputs replay facts are invalid")
 	}
@@ -433,6 +436,7 @@ func commitInputsCommittedResult(inputKind string, result *commitInputsTypedResu
 				InterruptToolResults:     result.interruptToolResults,
 				CancelledRuntimeInputIds: result.cancelledRuntimeInputIDs,
 				CommittedEntries:         result.committedEntries,
+				ThreadClosed:             result.threadClosed,
 			},
 		}}
 	}

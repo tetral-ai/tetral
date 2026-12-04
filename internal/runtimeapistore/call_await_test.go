@@ -18,14 +18,17 @@ import (
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
+const readOfACallsExecution = "mcp_claim_lease_expires_at"
+
 type heldRead struct {
-	mu      sync.Mutex
-	toolUse string
-	after   bool
-	reached chan struct{}
-	release chan struct{}
-	counted string
-	reads   int
+	statement string
+	mu        sync.Mutex
+	toolUse   string
+	after     bool
+	reached   chan struct{}
+	release   chan struct{}
+	counted   string
+	reads     int
 }
 
 type heldReadKey struct{}
@@ -39,10 +42,10 @@ func (g *heldRead) hold(toolUse string, after bool) (reached <-chan struct{}, re
 
 func (g *heldRead) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	g.mu.Lock()
-	if g.counted != "" && strings.Contains(data.SQL, "mcp_claim_lease_expires_at") && slices.Contains(data.Args, any(g.counted)) {
+	if g.counted != "" && strings.Contains(data.SQL, g.statement) && slices.Contains(data.Args, any(g.counted)) {
 		g.reads++
 	}
-	held := g.toolUse != "" && strings.Contains(data.SQL, "mcp_claim_lease_expires_at") && slices.Contains(data.Args, any(g.toolUse))
+	held := g.toolUse != "" && strings.Contains(data.SQL, g.statement) && slices.Contains(data.Args, any(g.toolUse))
 	after, reached, release := g.after, g.reached, g.release
 	if held {
 		g.toolUse = ""
@@ -123,7 +126,7 @@ func settledWithin(t *testing.T, what string, answered <-chan awaited) {
 }
 
 func TestAWaitForAMachineCallEndsAtItsSettlementAndAtNothingElseAndHoldsNoConnectionWhileItWaits(t *testing.T) {
-	gate := &heldRead{}
+	gate := &heldRead{statement: readOfACallsExecution}
 	bench := newEngineBench(t, gate)
 	h := bench.threadOf("waits")
 	h.startRun(h.say("build everything"))

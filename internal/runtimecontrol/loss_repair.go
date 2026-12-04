@@ -89,6 +89,9 @@ func repairLostThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 	if err != nil {
 		return false, err
 	}
+	if err := settleLostSubAgentCallsTx(ctx, tx, scope, thread, now); err != nil {
+		return false, err
+	}
 	facts, err := ThreadFactsTx(ctx, tx, scope, thread)
 	if err != nil {
 		return false, err
@@ -120,6 +123,24 @@ func repairLostThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 		}
 	}
 	return lostThreadStillOwesARuntimeTx(ctx, tx, scope)
+}
+
+func settleLostSubAgentCallsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, thread ThreadRow, now time.Time) error {
+	calls, err := UnfinishedCallsTx(ctx, tx, scope, nil)
+	if err != nil {
+		return err
+	}
+	for _, call := range calls {
+		if !SubAgentRouteChangesAChild(call.RouteCapability) || call.Status != "resolving" || call.Decision.String != "allow" {
+			continue
+		}
+		if _, err := SettleSubAgentCallTx(ctx, tx, SubAgentCallSettlement{
+			Scope: scope, Thread: thread.MutationScope(), ToolUseEventID: call.ToolUseEventID, Turn: SubAgentTurnGoesOn, Now: now,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func lostThreadStillOwesARuntimeTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (bool, error) {

@@ -113,7 +113,7 @@ func (playedRuntime) AcceptInput(context.Context, runtimecontrol.RuntimeTarget, 
 }
 
 func (playedRuntime) AcceptAgentMail(context.Context, runtimecontrol.RuntimeTarget, *agentruntimev1.AcceptAgentMailRequest) (*agentruntimev1.AcceptAgentMailResponse, error) {
-	return nil, fmt.Errorf("the bench plays no mail")
+	return &agentruntimev1.AcceptAgentMailResponse{Outcome: &agentruntimev1.AcceptAgentMailResponse_Accepted{Accepted: &agentruntimev1.AcceptAgentMailAccepted{}}}, nil
 }
 
 func (playedRuntime) AcceptTaskNotification(context.Context, runtimecontrol.RuntimeTarget, *agentruntimev1.AcceptTaskNotificationRequest) (*agentruntimev1.AcceptTaskNotificationResponse, error) {

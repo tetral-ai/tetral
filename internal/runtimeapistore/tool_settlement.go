@@ -220,6 +220,49 @@ func (s *PostgreSQLStore) SettleMachineCallResult(
 	return &agentcontrollerv1.SettleMachineCallResultResponse{Outcome: &agentcontrollerv1.SettleMachineCallResultResponse_Settled{Settled: answer}}, nil
 }
 
+func (s *PostgreSQLStore) SettleSubAgentCall(
+	ctx context.Context,
+	request *agentcontrollerv1.SettleSubAgentCallRequest,
+) (*agentcontrollerv1.SettleSubAgentCallResponse, error) {
+	scope := request.GetScope()
+	if err := validateDurableToolTarget(scope, request.GetToolUseEventId()); err != nil {
+		return nil, err
+	}
+	now := s.now()
+	var result *agentcontrollerv1.RuntimeContextToolResult
+	if err := s.withScopeTx(ctx, scope, "runtimeapi.settle_sub_agent_call", func(tx *dbconnect.Tx) error {
+		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId()); err != nil {
+			return err
+		}
+		if err := verifyRuntimeDeclarationCaller(ctx, scope); err != nil {
+			return err
+		}
+		proof, err := lockRuntimeReceiptScopeTx(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		if err := proof.requireCurrent(tx); err != nil {
+			return err
+		}
+		threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		result, err = runtimecontrol.SettleSubAgentCallTx(ctx, tx, runtimecontrol.SubAgentCallSettlement{
+			Scope: scope, Thread: threadScope, ToolUseEventID: request.GetToolUseEventId(),
+			Turn: runtimecontrol.SubAgentTurnGoesOn, Now: now,
+		})
+		return err
+	}); err != nil {
+		if runtimecontrol.IsScopeSupersededError(err) {
+			return &agentcontrollerv1.SettleSubAgentCallResponse{Outcome: &agentcontrollerv1.SettleSubAgentCallResponse_Stale{Stale: &agentcontrollerv1.ToolCallStale{}}}, nil
+		}
+		return nil, err
+	}
+	return &agentcontrollerv1.SettleSubAgentCallResponse{Outcome: &agentcontrollerv1.SettleSubAgentCallResponse_Settled{
+		Settled: &agentcontrollerv1.SubAgentCallSettled{Result: result}}}, nil
+}
+
 func durableToolResultExistsTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,

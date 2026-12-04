@@ -236,7 +236,7 @@ called by Agent Controller:
 | --- | --- | --- |
 | `running` | Thread status write | `running` / `thread_status_running` |
 | `idle` | idle or finalization | `idle` / `thread_status_idle` |
-| `closed_for_runtime` | `CloseChildControl` (`close_agent`) | `idle`; `resume_agent` resumes it |
+| `closed_for_runtime` | the commit of the interrupt that a `close_agent` starts with | `idle`; `resume_agent` resumes it |
 | `rescheduling` | retry settlement | `rescheduling` / `thread_status_rescheduled` |
 | `terminated` | terminal closeout for a cause other than the Thread's own failure | `terminated` / `thread_status_terminated` |
 | `failed` | terminal closeout for the Thread's own unrecoverable failure | `terminated` / `thread_status_terminated` |
@@ -361,7 +361,10 @@ One accepted input for one thread. Besides its status, `run_id`,
 command's control row: `control_operation_id`, `control_action` (`interrupt` or
 `close`), the target's `control_disposition` and the asking call in
 `control_source_tool_use_event_id`; the four are set together, on an
-`interrupt_control` row only. A task notification that Agent Controller refused is
+`interrupt_control` row and on a `resume_control` row only. A `resume_control`
+row is what a `resume_agent` call did to its child (`control_action` is
+`resume`); it is `committed` when it is written, takes no delivery and is no
+interrupt for the thread's order of settled interrupts. A task notification that Agent Controller refused is
 `dead_lettered` with the refusal's code in `rejection_reason_code`, which is how
 Agent Controller's replay tells a refusal from spent deliveries.
 

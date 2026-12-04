@@ -2,8 +2,8 @@
 
 The no-new-work fence that public input admission and Agent Controller's runtime writers
 share for a child Thread that an interrupt or a close addresses. It keeps no
-state of its own; it reads the Thread rows, the mailbox rows and the call rows
-that already exist.
+state of its own; it reads the Thread rows and the mailbox rows that already
+exist.
 
 ## The fence (`fence.go`)
 
@@ -12,8 +12,6 @@ The mailbox rows are read without a row lock: a control row is inserted only
 under that lock, and a row that stops fencing while the read runs only keeps
 the answer on the side that refuses new work. The read therefore needs no
 `UPDATE` grant on `session_runtime_inbox`, which Computer Hub's role lacks.
-The call rows are read the same way, so each producer's role needs only
-`SELECT` on `session_tool_calls`; Computer Hub's role holds it for this read.
 
 | Function | A Thread is fenced when |
 | --- | --- |
@@ -31,9 +29,9 @@ delivered and committed as usual.
 A failed or terminated Thread is never fenced. Each pending interrupt or close
 of the Thread or an ancestor is one candidate: its control row, the mailbox row
 of kind `interrupt_control` whose `control_disposition` is `pending_control`,
-with its target Thread, its `control_action` and the Tool Use that asked for it
-(`control_source_tool_use_event_id`). A candidate fences while its row is
-`queued`, `delivering`, `accepted` or `parked`. Once the row is `committed`, it
-stops fencing when the asking call's `session_tool_calls` row has its
-`result_event_id`, or, for a close, when the target Thread is
-`closed_for_runtime`. A cancelled or dead-lettered row never fences.
+with its target Thread, its `control_action` and its command
+(`control_operation_id`). A candidate fences while its row is
+`queued`, `delivering`, `accepted` or `parked`. A `committed` row of an
+interrupt no longer fences; a `committed` row of a close fences while another
+control row of the same command is not finished. A cancelled or dead-lettered
+row never fences.

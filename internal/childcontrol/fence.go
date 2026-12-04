@@ -7,10 +7,9 @@ import (
 )
 
 type fenceCandidate struct {
-	targetThreadID string
-	action         string
-	sourceID       string
-	inboxStatus    string
+	action      string
+	operationID string
+	inboxStatus string
 }
 
 func ThreadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, threadID string) (bool, error) {
@@ -59,7 +58,7 @@ func threadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 		SELECT parent.id,parent.parent_thread_id,parent.status FROM session_threads parent JOIN ancestors child ON child.parent_thread_id=parent.id
 		 WHERE parent.workspace_id=$1 AND parent.session_id=$2
 	)
-	SELECT inbox.session_thread_id, inbox.control_action, inbox.control_source_tool_use_event_id, inbox.status
+	SELECT inbox.control_action, inbox.control_operation_id, inbox.status
 	  FROM session_runtime_inbox inbox
 	  JOIN ancestors ON ancestors.id=inbox.session_thread_id
 	 WHERE inbox.workspace_id=$1 AND inbox.session_id=$2
@@ -73,7 +72,7 @@ func threadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 	var candidates []fenceCandidate
 	for rows.Next() {
 		var candidate fenceCandidate
-		if err := rows.Scan(&candidate.targetThreadID, &candidate.action, &candidate.sourceID, &candidate.inboxStatus); err != nil {
+		if err := rows.Scan(&candidate.action, &candidate.operationID, &candidate.inboxStatus); err != nil {
 			return false, err
 		}
 		candidates = append(candidates, candidate)
@@ -89,21 +88,14 @@ func threadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 		case "queued", "delivering", "accepted", "parked":
 			return true, nil
 		case "committed":
-			terminal, err := sourceToolTerminalTx(ctx, tx, workspaceID, sessionID, candidate.sourceID)
-			if err != nil {
-				return false, err
-			}
-			if terminal {
-				continue
-			}
 			if candidate.action != "close" {
 				continue
 			}
-			closed, err := closeDoneTx(ctx, tx, workspaceID, sessionID, candidate.targetThreadID)
+			unfinished, err := commandHasUnfinishedTargetTx(ctx, tx, workspaceID, sessionID, candidate.operationID)
 			if err != nil {
 				return false, err
 			}
-			if !closed {
+			if unfinished {
 				return true, nil
 			}
 		}
@@ -111,17 +103,11 @@ func threadOrAncestorClosingTx(ctx context.Context, tx *dbconnect.Tx, workspaceI
 	return false, nil
 }
 
-func sourceToolTerminalTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, sourceID string) (bool, error) {
-	var terminal bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_tool_calls
-		WHERE workspace_id=$1 AND session_id=$2 AND tool_use_event_id=$3 AND result_event_id IS NOT NULL)`,
-		workspaceID, sessionID, sourceID).Scan(&terminal)
-	return terminal, err
-}
-
-func closeDoneTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, targetThreadID string) (bool, error) {
-	var done bool
-	err := tx.QueryRow(ctx, `SELECT status = 'closed_for_runtime' FROM session_threads WHERE workspace_id=$1 AND session_id=$2 AND id=$3`,
-		workspaceID, sessionID, targetThreadID).Scan(&done)
-	return done, err
+func commandHasUnfinishedTargetTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, operationID string) (bool, error) {
+	var unfinished bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_runtime_inbox
+		WHERE workspace_id=$1 AND session_id=$2 AND control_operation_id=$3
+		  AND status IN ('queued','delivering','accepted','parked'))`,
+		workspaceID, sessionID, operationID).Scan(&unfinished)
+	return unfinished, err
 }

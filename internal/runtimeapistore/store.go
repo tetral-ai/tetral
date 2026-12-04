@@ -37,7 +37,6 @@ const (
 	runtimeAPIOpDeliverInterAgentMail    = "deliver_inter_agent_mail"
 	runtimeAPIOpResolveChildThread       = "resolve_child_thread"
 	runtimeAPIOpListChildThreads         = "list_child_threads"
-	runtimeAPIOpCloseChildControl        = "close_child_control"
 	runtimeAPIOpCloseApprovalReviewer    = "close_approval_reviewer"
 	runtimeAPIOpMarkChildThreadActive    = "mark_child_thread_active"
 	runtimeAPIOpReadCommandResult        = "read_command_result"
@@ -80,6 +79,7 @@ type PostgreSQLStore struct {
 	ProviderRescheduleBudget   int64
 	CompactionRescheduleBudget int64
 	SessionIdleCleanup         time.Duration
+	MaxOpenSubagents           int
 
 	executionResultHubOnce sync.Once
 	executionResultHub     *executionResultWakeHub
@@ -109,6 +109,7 @@ func NewPostgreSQLStore(client *dbconnect.Client) *PostgreSQLStore {
 		ProviderRescheduleBudget:   runtimecontrol.DefaultProviderRescheduleBudget,
 		CompactionRescheduleBudget: runtimecontrol.DefaultCompactionRescheduleBudget,
 		SessionIdleCleanup:         runtimecontrol.DefaultSessionIdleCleanup,
+		MaxOpenSubagents:           DefaultMaxOpenSubagents,
 	}
 }
 

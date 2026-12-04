@@ -2,6 +2,7 @@ package runtimecontrol
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -18,6 +19,7 @@ type InterruptCommit struct {
 	CancelledRuntimeInputIDs []string
 	CommittedInputs          []CommittedInput
 	IdleEventID              string
+	ThreadClosed             bool
 }
 
 func InterruptStopsRun(state string) bool {
@@ -62,6 +64,18 @@ func CommitInterruptTx(
 		return InterruptCommit{}, err
 	}
 	commit := InterruptCommit{StateBefore: facts.State()}
+	command, err := childCommandOfInputTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), interrupt.RuntimeInputID)
+	if err != nil {
+		return InterruptCommit{}, err
+	}
+	completesClose := false
+	if command.Action == ChildCommandClose {
+		pending, err := childCommandHasAnotherUnfinishedTargetTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), command, interrupt.RuntimeInputID)
+		if err != nil {
+			return InterruptCommit{}, err
+		}
+		completesClose = !pending
+	}
 	switch {
 	case InterruptStopsRun(commit.StateBefore):
 		if err := InterruptThreadRunTx(ctx, tx, scope, interrupt.RuntimeInputID, now); err != nil {
@@ -92,13 +106,15 @@ func CommitInterruptTx(
 		if err := ClearTurnErrorTx(ctx, tx, scope, now); err != nil {
 			return InterruptCommit{}, err
 		}
-		if commit.IdleEventID, err = WriteThreadIdleTx(ctx, tx, ThreadIdle{
-			Scope: scope, Thread: thread, StopReason: StopReasonEndTurn, RuntimeWriteID: interrupt.RuntimeInputID, SessionIdle: sessionIdle, Now: now,
-		}); err != nil {
-			return InterruptCommit{}, err
-		}
-		if err := WriteFurtherSessionIdleTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now); err != nil {
-			return InterruptCommit{}, err
+		if !completesClose {
+			if commit.IdleEventID, err = WriteThreadIdleTx(ctx, tx, ThreadIdle{
+				Scope: scope, Thread: thread, StopReason: StopReasonEndTurn, RuntimeWriteID: interrupt.RuntimeInputID, SessionIdle: sessionIdle, Now: now,
+			}); err != nil {
+				return InterruptCommit{}, err
+			}
+			if err := WriteFurtherSessionIdleTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now); err != nil {
+				return InterruptCommit{}, err
+			}
 		}
 	}
 	if commit.StateBefore == ThreadDeleted {
@@ -111,6 +127,22 @@ func CommitInterruptTx(
 		return InterruptCommit{}, err
 	}
 	if err := MarkEventsProcessedTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), interrupt.EventIDs, now); err != nil {
+		return InterruptCommit{}, err
+	}
+	if completesClose {
+		closed, err := closeCommandTargetsTx(ctx, tx, scope, command, sessionIdle, now)
+		if err != nil {
+			return InterruptCommit{}, err
+		}
+		commit.ThreadClosed = slices.Contains(closed.ClosedThreadIDs, scope.GetSessionThreadId())
+		commit.CancelledRuntimeInputIDs = append(commit.CancelledRuntimeInputIDs, closed.CancelledRuntimeInputIDs...)
+		if InterruptEndsWait(commit.StateBefore) {
+			if err := WriteFurtherSessionIdleTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now); err != nil {
+				return InterruptCommit{}, err
+			}
+		}
+	}
+	if err := NotifyChildCommandWaitersTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), []string{scope.GetSessionThreadId()}); err != nil {
 		return InterruptCommit{}, err
 	}
 	return commit, nil

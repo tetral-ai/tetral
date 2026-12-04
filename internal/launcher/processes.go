@@ -59,6 +59,7 @@ func (p plan) programs(runtimes []RuntimeFile) []program {
 			"TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL",
 			"TETRAL_AGENT_CONTROLLER_SESSION_IDLE_CLEANUP_MS",
 			"TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS",
+			"TETRAL_AGENT_CONTROLLER_MAX_OPEN_SUBAGENTS",
 		}, env: map[string]string{
 			"TETRAL_AGENT_CONTROLLER_GRPC_ADDR":     p.addr(portAgentControllerGRPC),
 			"TETRAL_AGENT_CONTROLLER_HTTP_ADDR":     p.addr(portAgentControllerHTTP),

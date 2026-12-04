@@ -35,7 +35,6 @@ type Store interface {
 	ReadAgentMail(context.Context, *agentcontrollerv1.ReadAgentMailRequest) (*agentcontrollerv1.ReadAgentMailResponse, error)
 	AdmitChildInterrupt(context.Context, *agentcontrollerv1.AdmitChildInterruptRequest) (*agentcontrollerv1.AdmitChildInterruptResponse, error)
 	AwaitChildInterrupt(context.Context, *agentcontrollerv1.AwaitChildInterruptRequest) (*agentcontrollerv1.AwaitChildInterruptResponse, error)
-	CloseChildControl(context.Context, *agentcontrollerv1.CloseChildControlRequest) (*agentcontrollerv1.CloseChildControlResponse, error)
 	CloseApprovalReviewer(context.Context, *agentcontrollerv1.CloseApprovalReviewerRequest) (*agentcontrollerv1.CloseApprovalReviewerResponse, error)
 	MarkChildThreadActive(context.Context, *agentcontrollerv1.MarkChildThreadActiveRequest) (*agentcontrollerv1.MarkChildThreadActiveResponse, error)
 	AdmitToolCall(context.Context, *agentcontrollerv1.AdmitToolCallRequest) (*agentcontrollerv1.AdmitToolCallResponse, error)
@@ -43,6 +42,7 @@ type Store interface {
 	CancelToolCall(context.Context, *agentcontrollerv1.CancelToolCallRequest) (*agentcontrollerv1.CancelToolCallResponse, error)
 	AwaitToolCall(context.Context, *agentcontrollerv1.AwaitToolCallRequest) (*agentcontrollerv1.AwaitToolCallResponse, error)
 	SettleMachineCallResult(context.Context, *agentcontrollerv1.SettleMachineCallResultRequest) (*agentcontrollerv1.SettleMachineCallResultResponse, error)
+	SettleSubAgentCall(context.Context, *agentcontrollerv1.SettleSubAgentCallRequest) (*agentcontrollerv1.SettleSubAgentCallResponse, error)
 	ResolveTransientAttachment(context.Context, *agentcontrollerv1.ResolveTransientAttachmentRequest) (*agentcontrollerv1.ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(context.Context, *agentcontrollerv1.ResolveAttachmentRequest) (*agentcontrollerv1.ResolveAttachmentResponse, error)
 	ClaimMcpToolResult(context.Context, *agentcontrollerv1.ClaimMcpToolResultRequest) (*agentcontrollerv1.ClaimMcpToolResultResponse, error)
@@ -320,14 +320,6 @@ func (s Server) AwaitChildInterrupt(ctx context.Context, request *agentcontrolle
 	return store.AwaitChildInterrupt(ctx, request)
 }
 
-func (s Server) CloseChildControl(ctx context.Context, request *agentcontrollerv1.CloseChildControlRequest) (*agentcontrollerv1.CloseChildControlResponse, error) {
-	store, err := s.requireStore()
-	if err != nil {
-		return nil, err
-	}
-	return store.CloseChildControl(ctx, request)
-}
-
 func (s Server) CloseApprovalReviewer(ctx context.Context, request *agentcontrollerv1.CloseApprovalReviewerRequest) (*agentcontrollerv1.CloseApprovalReviewerResponse, error) {
 	store, err := s.requireStore()
 	if err != nil {
@@ -382,6 +374,14 @@ func (s Server) SettleMachineCallResult(ctx context.Context, request *agentcontr
 		return nil, err
 	}
 	return store.SettleMachineCallResult(ctx, request)
+}
+
+func (s Server) SettleSubAgentCall(ctx context.Context, request *agentcontrollerv1.SettleSubAgentCallRequest) (*agentcontrollerv1.SettleSubAgentCallResponse, error) {
+	store, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	return store.SettleSubAgentCall(ctx, request)
 }
 
 func (s Server) ResolveTransientAttachment(ctx context.Context, request *agentcontrollerv1.ResolveTransientAttachmentRequest) (*agentcontrollerv1.ResolveTransientAttachmentResponse, error) {

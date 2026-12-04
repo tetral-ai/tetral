@@ -514,6 +514,8 @@ pub struct CommitInputsInterruptApplication {
     pub cancelled_runtime_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     #[prost(message, repeated, tag="3")]
     pub committed_entries: ::prost::alloc::vec::Vec<LoadedEntry>,
+    #[prost(bool, tag="4")]
+    pub thread_closed: bool,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CommitInputsCommitted {
@@ -1209,7 +1211,7 @@ pub mod create_subagent_thread_request {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CreateSubagentThreadResponse {
-    #[prost(oneof="create_subagent_thread_response::Outcome", tags="1, 2")]
+    #[prost(oneof="create_subagent_thread_response::Outcome", tags="1, 2, 3")]
     pub outcome: ::core::option::Option<create_subagent_thread_response::Outcome>,
 }
 /// Nested message and enum types in `CreateSubagentThreadResponse`.
@@ -1220,17 +1222,36 @@ pub mod create_subagent_thread_response {
         Committed(super::CreateSubagentThreadCommitted),
         #[prost(message, tag="2")]
         Duplicate(super::CreateSubagentThreadDuplicate),
+        #[prost(message, tag="3")]
+        LimitReached(super::SubAgentLimitReached),
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CreateSubagentThreadCommitted {
     #[prost(string, tag="1")]
     pub child_thread_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="2")]
+    pub result: ::core::option::Option<RuntimeContextToolResult>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CreateSubagentThreadDuplicate {
     #[prost(string, tag="1")]
     pub child_thread_id: ::prost::alloc::string::String,
+    #[prost(message, optional, tag="2")]
+    pub result: ::core::option::Option<RuntimeContextToolResult>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SubAgentLimitReached {
+    #[prost(int32, tag="1")]
+    pub limit: i32,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SubAgentClosing {
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SubAgentNotReceivable {
+    #[prost(string, tag="1")]
+    pub status: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct EnsureApprovalReviewerTrunkRequest {
@@ -1425,26 +1446,34 @@ pub struct DeliverInterAgentMailRequest {
     #[prost(string, tag="5")]
     pub content: ::prost::alloc::string::String,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DeliverInterAgentMailResponse {
-    #[prost(oneof="deliver_inter_agent_mail_response::Outcome", tags="1, 2")]
+    #[prost(oneof="deliver_inter_agent_mail_response::Outcome", tags="1, 2, 3, 4")]
     pub outcome: ::core::option::Option<deliver_inter_agent_mail_response::Outcome>,
 }
 /// Nested message and enum types in `DeliverInterAgentMailResponse`.
 pub mod deliver_inter_agent_mail_response {
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
     pub enum Outcome {
         #[prost(message, tag="1")]
         Committed(super::DeliverInterAgentMailCommitted),
         #[prost(message, tag="2")]
         Duplicate(super::DeliverInterAgentMailDuplicate),
+        #[prost(message, tag="3")]
+        Closing(super::SubAgentClosing),
+        #[prost(message, tag="4")]
+        NotReceivable(super::SubAgentNotReceivable),
     }
 }
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DeliverInterAgentMailCommitted {
+    #[prost(message, optional, tag="1")]
+    pub result: ::core::option::Option<RuntimeContextToolResult>,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct DeliverInterAgentMailDuplicate {
+    #[prost(message, optional, tag="1")]
+    pub result: ::core::option::Option<RuntimeContextToolResult>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ReadAgentMailRequest {
@@ -1504,7 +1533,7 @@ pub struct AdmitChildInterruptRequest {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct AdmitChildInterruptResponse {
-    #[prost(oneof="admit_child_interrupt_response::Outcome", tags="1, 2")]
+    #[prost(oneof="admit_child_interrupt_response::Outcome", tags="1, 2, 3")]
     pub outcome: ::core::option::Option<admit_child_interrupt_response::Outcome>,
 }
 /// Nested message and enum types in `AdmitChildInterruptResponse`.
@@ -1515,6 +1544,8 @@ pub mod admit_child_interrupt_response {
         Committed(super::AdmitChildInterruptCommitted),
         #[prost(message, tag="2")]
         Duplicate(super::AdmitChildInterruptDuplicate),
+        #[prost(message, tag="3")]
+        Closing(super::SubAgentClosing),
     }
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1560,43 +1591,6 @@ pub mod await_child_interrupt_response {
 pub struct AwaitChildInterruptCompleted {
     #[prost(message, repeated, tag="1")]
     pub targets: ::prost::alloc::vec::Vec<ChildInterruptTargetOutcome>,
-}
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct CloseChildControlRequest {
-    #[prost(message, optional, tag="1")]
-    pub scope: ::core::option::Option<RuntimeScope>,
-    #[prost(string, tag="2")]
-    pub control_operation_id: ::prost::alloc::string::String,
-}
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct CloseChildControlResponse {
-    #[prost(oneof="close_child_control_response::Outcome", tags="1, 2, 3")]
-    pub outcome: ::core::option::Option<close_child_control_response::Outcome>,
-}
-/// Nested message and enum types in `CloseChildControlResponse`.
-pub mod close_child_control_response {
-    #[derive(Clone, PartialEq, ::prost::Oneof)]
-    pub enum Outcome {
-        #[prost(message, tag="1")]
-        Committed(super::CloseChildControlCommitted),
-        #[prost(message, tag="2")]
-        Duplicate(super::CloseChildControlDuplicate),
-        #[prost(message, tag="3")]
-        Stale(super::CloseChildControlStale),
-    }
-}
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct CloseChildControlCommitted {
-    #[prost(message, repeated, tag="1")]
-    pub children: ::prost::alloc::vec::Vec<ChildLifecycleResult>,
-}
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct CloseChildControlDuplicate {
-    #[prost(message, repeated, tag="1")]
-    pub children: ::prost::alloc::vec::Vec<ChildLifecycleResult>,
-}
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct CloseChildControlStale {
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct CloseApprovalReviewerRequest {
@@ -1655,7 +1649,7 @@ pub struct MarkChildThreadActiveRequest {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct MarkChildThreadActiveResponse {
-    #[prost(oneof="mark_child_thread_active_response::Outcome", tags="1, 2, 3")]
+    #[prost(oneof="mark_child_thread_active_response::Outcome", tags="1, 2, 3, 4, 5")]
     pub outcome: ::core::option::Option<mark_child_thread_active_response::Outcome>,
 }
 /// Nested message and enum types in `MarkChildThreadActiveResponse`.
@@ -1668,6 +1662,10 @@ pub mod mark_child_thread_active_response {
         Duplicate(super::MarkChildThreadActiveDuplicate),
         #[prost(message, tag="3")]
         Stale(super::MarkChildThreadActiveStale),
+        #[prost(message, tag="4")]
+        LimitReached(super::SubAgentLimitReached),
+        #[prost(message, tag="5")]
+        Closing(super::SubAgentClosing),
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1858,6 +1856,33 @@ pub struct MachineCallResultSettled {
     pub result: ::core::option::Option<RuntimeContextToolResult>,
     #[prost(int64, optional, tag="2")]
     pub model_session_id: ::core::option::Option<i64>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SettleSubAgentCallRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, tag="2")]
+    pub tool_use_event_id: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SettleSubAgentCallResponse {
+    #[prost(oneof="settle_sub_agent_call_response::Outcome", tags="1, 2")]
+    pub outcome: ::core::option::Option<settle_sub_agent_call_response::Outcome>,
+}
+/// Nested message and enum types in `SettleSubAgentCallResponse`.
+pub mod settle_sub_agent_call_response {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        Settled(super::SubAgentCallSettled),
+        #[prost(message, tag="2")]
+        Stale(super::ToolCallStale),
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SubAgentCallSettled {
+    #[prost(message, optional, tag="1")]
+    pub result: ::core::option::Option<RuntimeContextToolResult>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RegisterRuntimeProcessRequest {

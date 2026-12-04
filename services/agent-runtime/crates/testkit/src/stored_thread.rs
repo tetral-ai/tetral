@@ -1218,6 +1218,7 @@ impl StoredThread {
             interrupt_tool_results: self.close_out(),
             cancelled_runtime_input_ids,
             committed_entries,
+            thread_closed: false,
         };
         self.receipts.insert(interrupt.to_owned(), receipt.clone());
         receipt

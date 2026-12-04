@@ -112,14 +112,8 @@
   {
     "method": "AwaitChildInterrupt",
     "path": "/tetral.agent_controller.v1.AgentControllerService/AwaitChildInterrupt",
-    "timeoutMs": 3000,
-    "kind": "fixed"
-  },
-  {
-    "method": "CloseChildControl",
-    "path": "/tetral.agent_controller.v1.AgentControllerService/CloseChildControl",
-    "timeoutMs": 3000,
-    "kind": "fixed"
+    "timeoutMs": null,
+    "kind": "no_deadline"
   },
   {
     "method": "CloseApprovalReviewer",
@@ -160,6 +154,12 @@
   {
     "method": "SettleMachineCallResult",
     "path": "/tetral.agent_controller.v1.AgentControllerService/SettleMachineCallResult",
+    "timeoutMs": 3000,
+    "kind": "fixed"
+  },
+  {
+    "method": "SettleSubAgentCall",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/SettleSubAgentCall",
     "timeoutMs": 3000,
     "kind": "fixed"
   },

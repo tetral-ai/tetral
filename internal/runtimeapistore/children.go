@@ -28,6 +28,7 @@ const (
 	childCreateSourceReviewerSidecar = "reviewer_sidecar_ensure"
 	actorTaskNameMaxBytes            = 128
 	actorParentMessageRefsMax        = 8192
+	DefaultMaxOpenSubagents          = 3
 )
 
 func (s *PostgreSQLStore) CreateSubagentThread(ctx context.Context, request *agentcontrollerv1.CreateSubagentThreadRequest) (response *agentcontrollerv1.CreateSubagentThreadResponse, resultErr error) {
@@ -61,18 +62,28 @@ func (s *PostgreSQLStore) CreateSubagentThread(ctx context.Context, request *age
 			if err != nil {
 				return err
 			}
-			response = &agentcontrollerv1.CreateSubagentThreadResponse{Outcome: &agentcontrollerv1.CreateSubagentThreadResponse_Duplicate{Duplicate: &agentcontrollerv1.CreateSubagentThreadDuplicate{ChildThreadId: result.ChildThreadID}}}
+			stored, err := storedSubAgentCallResultTx(ctx, tx, request.GetScope(), request.GetSourceToolUseEventId())
+			if err != nil {
+				return err
+			}
+			response = &agentcontrollerv1.CreateSubagentThreadResponse{Outcome: &agentcontrollerv1.CreateSubagentThreadResponse_Duplicate{Duplicate: &agentcontrollerv1.CreateSubagentThreadDuplicate{ChildThreadId: result.ChildThreadID, Result: stored}}}
 			return nil
 		}
 		if err := proof.requireCurrent(tx); err != nil {
 			return err
 		}
-		if err := lockExecutableToolRouteTx(ctx, tx, request.GetScope(), request.GetSourceToolUseEventId(), "child_create"); err != nil {
+		if err := lockExecutableToolRouteTx(ctx, tx, request.GetScope(), request.GetSourceToolUseEventId(), runtimecontrol.RouteChildCreate); err != nil {
 			return err
 		}
 		parentThreadID := request.GetScope().GetSessionThreadId()
 		if err := requireOpenChildParentTx(ctx, tx, request.GetScope(), parentThreadID); err != nil {
 			return err
+		}
+		if limit, reached, err := s.openSubagentLimitReachedTx(ctx, tx, request.GetScope()); err != nil {
+			return err
+		} else if reached {
+			response = &agentcontrollerv1.CreateSubagentThreadResponse{Outcome: &agentcontrollerv1.CreateSubagentThreadResponse_LimitReached{LimitReached: limit}}
+			return nil
 		}
 		prefix, err := loadDeclaredSubagentPrefixTx(ctx, tx, request.GetScope(), request.GetSourceToolUseEventId(), request.GetParentMessageSequences())
 		if err != nil {
@@ -103,7 +114,11 @@ func (s *PostgreSQLStore) CreateSubagentThread(ctx context.Context, request *age
 		if err := persistCreatedChildOperationTx(ctx, tx, request.GetScope(), childCreateSourceSubagent, request.GetSourceToolUseEventId(), requestHash, result, now); err != nil {
 			return err
 		}
-		response = &agentcontrollerv1.CreateSubagentThreadResponse{Outcome: &agentcontrollerv1.CreateSubagentThreadResponse_Committed{Committed: &agentcontrollerv1.CreateSubagentThreadCommitted{ChildThreadId: childThreadID}}}
+		stored, err := writeSubAgentDeliveredResultTx(ctx, tx, request.GetScope(), request.GetSourceToolUseEventId(), request.GetTaskName(), childThreadID, now)
+		if err != nil {
+			return err
+		}
+		response = &agentcontrollerv1.CreateSubagentThreadResponse{Outcome: &agentcontrollerv1.CreateSubagentThreadResponse_Committed{Committed: &agentcontrollerv1.CreateSubagentThreadCommitted{ChildThreadId: childThreadID, Result: stored}}}
 		return nil
 	})
 	return response, err
@@ -435,16 +450,24 @@ func (s *PostgreSQLStore) DeliverInterAgentMail(ctx context.Context, request *ag
 			if existing.RequestHash != requestHash {
 				return status.Error(codes.AlreadyExists, "agent mail delivery idempotency conflict")
 			}
-			response = &agentcontrollerv1.DeliverInterAgentMailResponse{Outcome: &agentcontrollerv1.DeliverInterAgentMailResponse_Duplicate{Duplicate: &agentcontrollerv1.DeliverInterAgentMailDuplicate{}}}
+			stored, err := storedSubAgentCallResultTx(ctx, tx, request.GetScope(), request.GetSourceToolUseEventId())
+			if err != nil {
+				return err
+			}
+			response = &agentcontrollerv1.DeliverInterAgentMailResponse{Outcome: &agentcontrollerv1.DeliverInterAgentMailResponse_Duplicate{Duplicate: &agentcontrollerv1.DeliverInterAgentMailDuplicate{Result: stored}}}
 			return nil
 		}
 		if err := proof.requireCurrent(tx); err != nil {
 			return err
 		}
-		if err := lockExecutableToolRouteTx(ctx, tx, request.GetScope(), request.GetSourceToolUseEventId(), "child_message"); err != nil {
+		if err := lockExecutableToolRouteTx(ctx, tx, request.GetScope(), request.GetSourceToolUseEventId(), runtimecontrol.RouteChildMessage); err != nil {
 			return err
 		}
-		closing, err := childcontrol.ThreadOrAncestorClosingTx(
+		target, err := lockOwnedSubagentTx(ctx, tx, request.GetScope(), request.GetTargetThreadId())
+		if err != nil {
+			return err
+		}
+		closing, err := childcontrol.ThreadOrAncestorCloseInProgressTx(
 			ctx,
 			tx,
 			request.GetScope().GetWorkspaceId(),
@@ -455,7 +478,12 @@ func (s *PostgreSQLStore) DeliverInterAgentMail(ctx context.Context, request *ag
 			return err
 		}
 		if closing {
-			return status.Error(codes.FailedPrecondition, "agent mail target is closing")
+			response = &agentcontrollerv1.DeliverInterAgentMailResponse{Outcome: &agentcontrollerv1.DeliverInterAgentMailResponse_Closing{Closing: &agentcontrollerv1.SubAgentClosing{}}}
+			return nil
+		}
+		if !target.open() {
+			response = &agentcontrollerv1.DeliverInterAgentMailResponse{Outcome: &agentcontrollerv1.DeliverInterAgentMailResponse_NotReceivable{NotReceivable: &agentcontrollerv1.SubAgentNotReceivable{Status: target.status}}}
+			return nil
 		}
 		envelope, err := appendSubagentMailEnvelopeTx(
 			ctx,
@@ -495,7 +523,11 @@ func (s *PostgreSQLStore) DeliverInterAgentMail(ctx context.Context, request *ag
 		}); err != nil {
 			return err
 		}
-		response = &agentcontrollerv1.DeliverInterAgentMailResponse{Outcome: &agentcontrollerv1.DeliverInterAgentMailResponse_Committed{Committed: &agentcontrollerv1.DeliverInterAgentMailCommitted{}}}
+		stored, err := writeSubAgentDeliveredResultTx(ctx, tx, request.GetScope(), request.GetSourceToolUseEventId(), target.taskName, request.GetTargetThreadId(), now)
+		if err != nil {
+			return err
+		}
+		response = &agentcontrollerv1.DeliverInterAgentMailResponse{Outcome: &agentcontrollerv1.DeliverInterAgentMailResponse_Committed{Committed: &agentcontrollerv1.DeliverInterAgentMailCommitted{Result: stored}}}
 		return nil
 	}); err != nil {
 		return nil, err
@@ -565,43 +597,6 @@ func (s *PostgreSQLStore) ReadAgentMail(ctx context.Context, request *agentcontr
 		return nil, err
 	}
 	return response, nil
-}
-
-func (s *PostgreSQLStore) CloseChildControl(ctx context.Context, request *agentcontrollerv1.CloseChildControlRequest) (response *agentcontrollerv1.CloseChildControlResponse, resultErr error) {
-	phase := "validate"
-	defer func() {
-		logActorBoundaryRejected(s.Logger, request.GetScope(), "close_child_control", request.GetControlOperationId(), phase, resultErr)
-	}()
-	if request.GetScope() == nil || !validActorIdentity(request.GetControlOperationId()) {
-		return nil, status.Error(codes.InvalidArgument, "child close control operation is required")
-	}
-	var childThreadID string
-	phase = "derive_authority"
-	if err := s.withScopeTx(ctx, request.GetScope(), "runtimeapi.derive_child_close", func(tx *dbconnect.Tx) error {
-		command, err := loadCommittedChildControlCommandTx(ctx, tx, request.GetScope(), request.GetControlOperationId())
-		if err != nil {
-			return err
-		}
-		if command.action != agentcontrollerv1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE || !command.includeDescendants {
-			return status.Error(codes.FailedPrecondition, "control operation is not a child close")
-		}
-		childThreadID = command.rootChildThreadID
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-	phase = "durable_transaction"
-	result, err := s.closeChildLifecycle(ctx, request.GetScope(), childThreadID, "tool_use", request.GetControlOperationId(), runtimeAPIOpCloseChildControl, nil)
-	if err != nil {
-		return nil, err
-	}
-	if result.stale {
-		return &agentcontrollerv1.CloseChildControlResponse{Outcome: &agentcontrollerv1.CloseChildControlResponse_Stale{Stale: &agentcontrollerv1.CloseChildControlStale{}}}, nil
-	}
-	if result.duplicate {
-		return &agentcontrollerv1.CloseChildControlResponse{Outcome: &agentcontrollerv1.CloseChildControlResponse_Duplicate{Duplicate: &agentcontrollerv1.CloseChildControlDuplicate{Children: result.children}}}, nil
-	}
-	return &agentcontrollerv1.CloseChildControlResponse{Outcome: &agentcontrollerv1.CloseChildControlResponse_Committed{Committed: &agentcontrollerv1.CloseChildControlCommitted{Children: result.children}}}, nil
 }
 
 func (s *PostgreSQLStore) CloseApprovalReviewer(ctx context.Context, request *agentcontrollerv1.CloseApprovalReviewerRequest) (response *agentcontrollerv1.CloseApprovalReviewerResponse, resultErr error) {
@@ -697,11 +692,6 @@ func (s *PostgreSQLStore) closeChildLifecycle(
 		}
 		if err := runtimecontrol.LockActiveInputsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), targetIDs); err != nil {
 			return err
-		}
-		if command.sourceKind == "tool_use" {
-			if err := validateChildCloseCensusTx(ctx, tx, scope, childThreadID, targetIDs, command.sourceCommandID); err != nil {
-				return err
-			}
 		}
 		if err := proof.requireCurrent(tx); err != nil {
 			return err
@@ -855,113 +845,82 @@ func (s *PostgreSQLStore) MarkChildThreadActive(ctx context.Context, request *ag
 	defer func() {
 		logActorBoundaryRejected(s.Logger, request.GetScope(), "mark_child_thread_active", request.GetSourceToolUseEventId(), phase, resultErr)
 	}()
-	if request.GetScope() == nil || request.GetSourceToolUseEventId() == "" || !validActorIdentity(request.GetTargetChildThreadId()) {
+	scope := request.GetScope()
+	if scope == nil || request.GetSourceToolUseEventId() == "" || !validActorIdentity(request.GetTargetChildThreadId()) {
 		return nil, status.Error(codes.InvalidArgument, "child resume scope, source Tool identity, and target are required")
 	}
 	now := s.now()
-	var (
-		childThreadID string
-		command       childLifecycleCommand
-		duplicate     bool
-		results       []*agentcontrollerv1.ChildLifecycleResult
-	)
+	childThreadID := request.GetTargetChildThreadId()
 	phase = "durable_transaction"
-	err := s.withScopeTx(ctx, request.GetScope(), "runtimeapi."+runtimeAPIOpMarkChildThreadActive, func(tx *dbconnect.Tx) error {
-		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId()); err != nil {
+	err := s.withScopeTx(ctx, scope, "runtimeapi."+runtimeAPIOpMarkChildThreadActive, func(tx *dbconnect.Tx) error {
+		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId()); err != nil {
 			return err
 		}
-		if err := verifyRuntimeDeclarationCaller(ctx, request.GetScope()); err != nil {
+		if err := verifyRuntimeDeclarationCaller(ctx, scope); err != nil {
 			return err
 		}
-		proof, err := lockRuntimeReceiptScopeTx(ctx, tx, request.GetScope())
+		proof, err := lockRuntimeReceiptScopeTx(ctx, tx, scope)
 		if err != nil {
 			return err
 		}
-		childThreadID = request.GetTargetChildThreadId()
-		if err := validateDeclaredPublicSubagentTargetTx(ctx, tx, request.GetScope(), childThreadID); err != nil {
-			return err
-		}
-		command, err = parseChildLifecycleCommand(
-			request.GetScope(), childThreadID, now, "tool_use", request.GetSourceToolUseEventId(),
-			runtimeAPIOpMarkChildThreadActive, "resume", nil,
-		)
+		child, err := lockOwnedSubagentTx(ctx, tx, scope, childThreadID)
 		if err != nil {
 			return err
 		}
-		childScope := runtimecontrol.ScopeForThread(request.GetScope(), childThreadID)
-		if existingResults, ok, err := readChildLifecycleOperationResultSetTx(
-			ctx,
-			tx,
-			request.GetScope(),
-			command,
-			runtimeAPIOpMarkChildThreadActive,
-		); err != nil {
+		if stored, found, err := runtimecontrol.ResumeCommandOfCallTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), request.GetSourceToolUseEventId()); err != nil {
 			return err
-		} else if ok {
-			if len(existingResults) != 1 {
-				return status.Error(codes.FailedPrecondition, "child resume stored result set is invalid")
+		} else if found {
+			disposition := childResumeDisposition(stored.Disposition)
+			if stored.ChildThreadID != childThreadID || disposition == agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_UNSPECIFIED {
+				return status.Error(codes.AlreadyExists, "child resume idempotency conflict")
 			}
-			results = existingResults
-			duplicate = true
+			response = &agentcontrollerv1.MarkChildThreadActiveResponse{Outcome: &agentcontrollerv1.MarkChildThreadActiveResponse_Duplicate{Duplicate: &agentcontrollerv1.MarkChildThreadActiveDuplicate{Disposition: disposition}}}
 			return nil
 		}
 		if err := proof.requireCurrent(tx); err != nil {
 			return err
 		}
-		if err := lockExecutableToolRouteTx(ctx, tx, request.GetScope(), request.GetSourceToolUseEventId(), "child_resume"); err != nil {
+		if err := lockExecutableToolRouteTx(ctx, tx, scope, request.GetSourceToolUseEventId(), runtimecontrol.RouteChildResume); err != nil {
 			return err
 		}
-		threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, childScope)
-		if err != nil {
-			return err
-		}
-		if threadScope.Role == "main" {
-			return status.Error(codes.FailedPrecondition, "main thread cannot be marked as child")
-		}
-		if closing, err := childcontrol.ThreadOrAncestorClosingTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), childThreadID); err != nil {
+		if closing, err := childcontrol.ThreadOrAncestorCloseInProgressTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), childThreadID); err != nil {
 			return err
 		} else if closing {
-			return status.Error(codes.FailedPrecondition, "child thread is closing")
+			response = &agentcontrollerv1.MarkChildThreadActiveResponse{Outcome: &agentcontrollerv1.MarkChildThreadActiveResponse_Closing{Closing: &agentcontrollerv1.SubAgentClosing{}}}
+			return nil
 		}
-		disposition := agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_ALREADY_ACTIVE
-		switch threadScope.Status {
+		disposition := runtimecontrol.ResumeAlreadyActive
+		switch child.status {
 		case "failed":
-			disposition = agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_PRESERVED_FAILED
+			disposition = runtimecontrol.ResumePreservedFailed
 		case "terminated":
-			disposition = agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_PRESERVED_TERMINATED
+			disposition = runtimecontrol.ResumePreservedTerminated
 		case "closed_for_runtime":
-			reopened, err := runtimecontrol.ReopenClosedChildThreadTx(ctx, tx, request.GetScope().GetWorkspaceId(), request.GetScope().GetSessionId(), childThreadID, command.requestedTime, now)
+			if limit, reached, err := s.openSubagentLimitReachedTx(ctx, tx, scope); err != nil {
+				return err
+			} else if reached {
+				response = &agentcontrollerv1.MarkChildThreadActiveResponse{Outcome: &agentcontrollerv1.MarkChildThreadActiveResponse_LimitReached{LimitReached: limit}}
+				return nil
+			}
+			reopened, err := runtimecontrol.ReopenClosedChildThreadTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), childThreadID, now, now)
 			if err != nil {
 				return err
 			}
 			if !reopened {
 				return status.Error(codes.FailedPrecondition, "child resume status update failed")
 			}
-			disposition = agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_RESUMED
-		}
-		if disposition == agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_RESUMED {
-			if err := resumeTaskNotificationsTx(ctx, tx, childScope, now); err != nil {
+			if err := resumeTaskNotificationsTx(ctx, tx, runtimecontrol.ScopeForThread(scope, childThreadID), now); err != nil {
 				return err
 			}
+			disposition = runtimecontrol.ResumeResumed
 		}
-		resultJSON, err := runtimecontrol.MarshalJSON(childLifecycleStoredResult{ChildThreadID: childThreadID, Disposition: disposition.String()})
-		if err != nil {
+		if err := runtimecontrol.InsertResumeCommandTx(ctx, tx, runtimecontrol.ResumeCommand{
+			WorkspaceID: scope.GetWorkspaceId(), SessionID: scope.GetSessionId(), ChildThreadID: childThreadID,
+			SourceToolUseEventID: request.GetSourceToolUseEventId(), Disposition: disposition, Now: now,
+		}); err != nil {
 			return err
 		}
-		if err := insertRuntimeAPIDeclarationOperationTx(
-			ctx,
-			tx,
-			childScope,
-			runtimeAPIOpMarkChildThreadActive,
-			command.operationSourceKind,
-			command.operationID,
-			command.declarationDigest,
-			resultJSON,
-			now,
-		); err != nil {
-			return err
-		}
-		results = []*agentcontrollerv1.ChildLifecycleResult{{ChildThreadId: childThreadID, Disposition: disposition}}
+		response = &agentcontrollerv1.MarkChildThreadActiveResponse{Outcome: &agentcontrollerv1.MarkChildThreadActiveResponse_Committed{Committed: &agentcontrollerv1.MarkChildThreadActiveCommitted{Disposition: childResumeDisposition(disposition)}}}
 		return nil
 	})
 	if err != nil {
@@ -970,14 +929,21 @@ func (s *PostgreSQLStore) MarkChildThreadActive(ctx context.Context, request *ag
 		}
 		return nil, err
 	}
-	if len(results) != 1 || results[0].GetDisposition() == agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_UNSPECIFIED {
-		return nil, status.Error(codes.FailedPrecondition, "child resume disposition is invalid")
+	return response, nil
+}
+
+func childResumeDisposition(stored string) agentcontrollerv1.ChildLifecycleDisposition {
+	switch stored {
+	case runtimecontrol.ResumeResumed:
+		return agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_RESUMED
+	case runtimecontrol.ResumeAlreadyActive:
+		return agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_ALREADY_ACTIVE
+	case runtimecontrol.ResumePreservedFailed:
+		return agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_PRESERVED_FAILED
+	case runtimecontrol.ResumePreservedTerminated:
+		return agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_PRESERVED_TERMINATED
 	}
-	disposition := results[0].GetDisposition()
-	if !duplicate {
-		return &agentcontrollerv1.MarkChildThreadActiveResponse{Outcome: &agentcontrollerv1.MarkChildThreadActiveResponse_Committed{Committed: &agentcontrollerv1.MarkChildThreadActiveCommitted{Disposition: disposition}}}, nil
-	}
-	return &agentcontrollerv1.MarkChildThreadActiveResponse{Outcome: &agentcontrollerv1.MarkChildThreadActiveResponse_Duplicate{Duplicate: &agentcontrollerv1.MarkChildThreadActiveDuplicate{Disposition: disposition}}}, nil
+	return agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_UNSPECIFIED
 }
 
 func resumeTaskNotificationsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, now time.Time) error {
@@ -989,7 +955,7 @@ func resumeTaskNotificationsTx(ctx context.Context, tx *dbconnect.Tx, scope *age
 		 AND inbox.runtime_input_id='task_notification:' || task.task_id
 		WHERE inbox.workspace_id=$1 AND inbox.session_id=$2 AND inbox.session_thread_id=$3
 		 AND inbox.input_kind='task_notification' AND inbox.status='parked'
-		 AND task.terminal_event_id IS NULL
+		 AND task.model_session_id IS NOT NULL AND task.terminal_event_id IS NULL
 		ORDER BY inbox.accept_order
 		FOR UPDATE OF inbox`, scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId())
 	if err != nil {
@@ -1061,24 +1027,14 @@ func parseChildLifecycleCommand(
 	reviewerCloseAuthority *approvalReviewerCloseAuthority,
 ) (childLifecycleCommand, error) {
 	requestedAt := requestedTime.UTC().Format(time.RFC3339Nano)
-	if sourceKind != "tool_use" && sourceKind != "approval_review" {
+	if sourceKind != "approval_review" || action != "close" {
 		return childLifecycleCommand{}, status.Error(codes.InvalidArgument, "child lifecycle source is required")
 	}
 	if sourceCommandID == "" {
 		return childLifecycleCommand{}, status.Error(codes.InvalidArgument, "child lifecycle source identity is required")
 	}
 	operationSourceKind := "child_close_command"
-	operationIDParts := []string{"child_tree_close", sourceCommandID, childThreadID}
-	operationID := ""
-	if action == "resume" {
-		operationSourceKind = "child_resume_command"
-		operationIDParts = []string{"child_resume", sourceCommandID}
-	} else if sourceKind == "tool_use" {
-		operationID = sourceCommandID
-	}
-	if operationID == "" {
-		operationID = runtimecontrol.StableRuntimeID(operationIDParts...)
-	}
+	operationID := runtimecontrol.StableRuntimeID("child_tree_close", sourceCommandID, childThreadID)
 	settlementKind := ""
 	settlementEventID := ""
 	if reviewerCloseAuthority != nil {
@@ -1157,36 +1113,7 @@ func validateChildLifecycleSourceTx(
 		}
 		return nil
 	}
-	var role, visibility, parentThreadID string
-	if err := tx.QueryRow(ctx,
-		`SELECT role, visibility, parent_thread_id
-		   FROM session_threads
-		  WHERE workspace_id = $1
-		    AND session_id = $2
-		    AND id = $3
-		  FOR SHARE`,
-		scope.GetWorkspaceId(),
-		scope.GetSessionId(),
-		childThreadID,
-	).Scan(&role, &visibility, &parentThreadID); dbconnect.IsNoRows(err) {
-		return status.Error(codes.FailedPrecondition, "child lifecycle target is missing")
-	} else if err != nil {
-		return err
-	}
-	if role != "subagent" || visibility != "public" || parentThreadID != scope.GetSessionThreadId() {
-		return status.Error(codes.FailedPrecondition, "child lifecycle tool source does not own the durable child")
-	}
-	if command.action == "close" {
-		control, err := loadCommittedChildControlCommandTx(ctx, tx, scope, command.sourceCommandID)
-		if err != nil {
-			return err
-		}
-		if control.rootChildThreadID != childThreadID || control.action != agentcontrollerv1.ChildControlAction_CHILD_CONTROL_ACTION_CLOSE || !control.includeDescendants {
-			return status.Error(codes.FailedPrecondition, "child lifecycle control operation does not own the durable child")
-		}
-		return nil
-	}
-	return nil
+	return status.Error(codes.FailedPrecondition, "child lifecycle source is not a review")
 }
 
 func validateSettledApprovalReviewerCloseTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, childThreadID, reviewID string, authority approvalReviewerCloseAuthority) error {
@@ -1301,7 +1228,7 @@ func readChildLifecycleOperationResultSetTx(
 		if declarationDigest != command.declarationDigest || receiptJSON == "" {
 			return nil, false, status.Error(codes.AlreadyExists, "child lifecycle idempotency conflict")
 		}
-		result, err := unmarshalChildLifecycleStoredResult(receiptJSON, targetID, command.action)
+		result, err := unmarshalChildLifecycleStoredResult(receiptJSON, targetID)
 		if err != nil {
 			return nil, false, err
 		}
@@ -1313,7 +1240,7 @@ func readChildLifecycleOperationResultSetTx(
 	return results, len(results) > 0, nil
 }
 
-func unmarshalChildLifecycleStoredResult(raw, targetID, action string) (*agentcontrollerv1.ChildLifecycleResult, error) {
+func unmarshalChildLifecycleStoredResult(raw, targetID string) (*agentcontrollerv1.ChildLifecycleResult, error) {
 	var stored childLifecycleStoredResult
 	if err := json.Unmarshal([]byte(raw), &stored); err != nil || stored.ChildThreadID != targetID {
 		return nil, status.Error(codes.FailedPrecondition, "child lifecycle result is invalid")
@@ -1321,13 +1248,8 @@ func unmarshalChildLifecycleStoredResult(raw, targetID, action string) (*agentco
 	disposition := agentcontrollerv1.ChildLifecycleDisposition(agentcontrollerv1.ChildLifecycleDisposition_value[stored.Disposition])
 	valid := disposition == agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_PRESERVED_FAILED ||
 		disposition == agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_PRESERVED_TERMINATED
-	if action == "close" {
-		valid = valid || disposition == agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_CLOSED ||
-			disposition == agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_ALREADY_CLOSED
-	} else {
-		valid = valid || disposition == agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_RESUMED ||
-			disposition == agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_ALREADY_ACTIVE
-	}
+	valid = valid || disposition == agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_CLOSED ||
+		disposition == agentcontrollerv1.ChildLifecycleDisposition_CHILD_LIFECYCLE_DISPOSITION_ALREADY_CLOSED
 	if !valid {
 		return nil, status.Error(codes.FailedPrecondition, "child lifecycle result is invalid")
 	}
@@ -1484,8 +1406,14 @@ func loadDeclaredSubagentPrefixTx(ctx context.Context, tx *dbconnect.Tx, scope *
 		if err := rows.Err(); err != nil {
 			return nil, err
 		}
-		if len(entries) != len(messageSequences) {
-			return nil, status.Error(codes.FailedPrecondition, "sub-agent parent Message reference is missing or outside the source boundary")
+		beforeBoundary := 0
+		for _, sequence := range messageSequences {
+			if sequence < boundarySequence {
+				beforeBoundary++
+			}
+		}
+		if len(entries) != beforeBoundary {
+			return nil, status.Error(codes.FailedPrecondition, "sub-agent parent Message reference is missing")
 		}
 	}
 	return &threadContextPrefixEnvelope{
@@ -1881,4 +1809,71 @@ func scanChildThreadFact(scanner interface{ Scan(dest ...any) error }) (*agentco
 		child.AgentName = agent.Name
 	}
 	return &child, nil
+}
+
+type ownedSubagent struct {
+	status   string
+	taskName string
+}
+
+func (c ownedSubagent) open() bool {
+	return c.status == "running" || c.status == "rescheduling" || c.status == "idle"
+}
+
+func lockOwnedSubagentTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, childThreadID string) (ownedSubagent, error) {
+	var child ownedSubagent
+	var role, visibility string
+	var parentThreadID, taskName sql.NullString
+	if err := tx.QueryRow(ctx,
+		`SELECT role, visibility, parent_thread_id, task_name, status FROM session_threads
+		  WHERE workspace_id = $1 AND session_id = $2 AND id = $3 FOR UPDATE`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), childThreadID,
+	).Scan(&role, &visibility, &parentThreadID, &taskName, &child.status); dbconnect.IsNoRows(err) {
+		return ownedSubagent{}, status.Error(codes.NotFound, "child thread not found")
+	} else if err != nil {
+		return ownedSubagent{}, err
+	}
+	if role != "subagent" || visibility != "public" || parentThreadID.String != scope.GetSessionThreadId() || taskName.String == "" {
+		return ownedSubagent{}, status.Error(codes.FailedPrecondition, "target is not a sub-agent of the calling thread")
+	}
+	child.taskName = taskName.String
+	return child, nil
+}
+
+func (s *PostgreSQLStore) openSubagentLimitReachedTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (*agentcontrollerv1.SubAgentLimitReached, bool, error) {
+	open, err := runtimecontrol.OpenSubagentCountTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId())
+	if err != nil {
+		return nil, false, err
+	}
+	if open < s.MaxOpenSubagents {
+		return nil, false, nil
+	}
+	return &agentcontrollerv1.SubAgentLimitReached{Limit: int32(s.MaxOpenSubagents)}, true, nil
+}
+
+func writeSubAgentDeliveredResultTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID, taskName, childThreadID string, now time.Time) (*agentcontrollerv1.RuntimeContextToolResult, error) {
+	threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, scope)
+	if err != nil {
+		return nil, err
+	}
+	written, err := runtimecontrol.WriteToolResultTx(ctx, tx, runtimecontrol.ToolResultWrite{
+		Scope: scope, Thread: threadScope, ToolUseEventID: toolUseEventID,
+		Result:     runtimecontrol.TextToolResult(runtimecontrol.SubAgentDeliveredText(taskName, childThreadID)),
+		CallStatus: runtimecontrol.ToolCallResolved, Now: now,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return written.Result, nil
+}
+
+func storedSubAgentCallResultTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, toolUseEventID string) (*agentcontrollerv1.RuntimeContextToolResult, error) {
+	stored, found, err := runtimecontrol.StoredToolResultTx(ctx, tx, scope, toolUseEventID)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, status.Error(codes.FailedPrecondition, "the stored result of a sub-agent call is missing")
+	}
+	return stored, nil
 }

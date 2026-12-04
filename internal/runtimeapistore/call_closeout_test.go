@@ -222,7 +222,7 @@ func (h *heldThread) interrupt() {
 	if err := h.post(sessionevent.IncomingEvent{Type: "user.interrupt"}); err != nil {
 		h.t.Fatalf("the interrupt: %v", err)
 	}
-	for _, owed := range h.owed() {
+	for _, owed := range h.owedHere() {
 		if owed.InputKind == "interrupt_control" {
 			result := h.carry(owed)
 			if h.keeps && result.ErrorKind == "interrupt_closeout_pending" {

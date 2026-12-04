@@ -355,7 +355,10 @@ func cancelRuntimeTerminationInputsTx(
 	}
 	_ = rows.Close()
 	if !sessionWide {
-		return transitions, nil
+		return transitions, NotifyChildCommandWaitersTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), []string{threadID})
+	}
+	if err := NotifyChildCommandWaitersTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), nil); err != nil {
+		return transitions, err
 	}
 	return transitions, ClearSessionOwedRecoveriesTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), now)
 }

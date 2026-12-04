@@ -1663,6 +1663,7 @@ fn receipt_of(cancelled: &[&str]) -> agent_controller::CommitInputsCommitted {
                     input_key: Some("rin_taken:0".to_owned()),
                     ..Default::default()
                 }],
+                thread_closed: false,
             },
         )),
     }

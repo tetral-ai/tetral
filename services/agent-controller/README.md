@@ -141,6 +141,7 @@ milliseconds.
 | `TETRAL_RUNTIME_BINDING_TOKEN_HMAC_KEY` | | signs the per-thread token a Runtime shows the gateway |
 | `TETRAL_AGENT_CONTROLLER_SESSION_IDLE_CLEANUP_MS` | 1800000 | how long a Session stays bound after it goes idle |
 | `TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS` | 8 (at most 256) | Sessions with calls out at once; a place is given up between a Session's turns, in the order asked |
+| `TETRAL_AGENT_CONTROLLER_MAX_OPEN_SUBAGENTS` | 3 | the sub-agents of one Session that are open at once (`running`, `rescheduling` or `idle`); a creation or the reopening of a closed sub-agent at the limit is refused |
 | `TETRAL_AGENT_CONTROLLER_DELIVERY_SCAN_INTERVAL_MS` | 2000 | the periodic scan, beside the wake by notification |
 | `TETRAL_AGENT_CONTROLLER_ADMISSION_TIMEOUT_MS` | 3000 | the commit of a tool call's admission |
 | `TETRAL_AGENT_CONTROLLER_RELEASE_RUNTIME_BINDING_TIMEOUT_MS` | 5000 | one `ReleaseRuntimeBinding` |

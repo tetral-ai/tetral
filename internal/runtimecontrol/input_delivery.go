@@ -225,10 +225,10 @@ func DeadLetterInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessi
 		    AND run_id IS NULL`,
 		workspaceID, sessionID, runtimeInputID, now, reasonCode,
 	)
-	if err != nil {
+	if err != nil || !RowsAffected(result) {
 		return false, err
 	}
-	return RowsAffected(result), nil
+	return true, notifyChildCommandWaiterOfInputTx(ctx, tx, workspaceID, sessionID, runtimeInputID)
 }
 
 func CancelActiveInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, runtimeInputID, inputKind string, now time.Time) (bool, error) {
@@ -239,10 +239,10 @@ func CancelActiveInputTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, ses
 		    AND input_kind=$5 AND status IN ('queued','delivering','accepted')`,
 		workspaceID, sessionID, runtimeInputID, now, inputKind,
 	)
-	if err != nil {
+	if err != nil || !RowsAffected(result) {
 		return false, err
 	}
-	return RowsAffected(result), nil
+	return true, notifyChildCommandWaiterOfInputTx(ctx, tx, workspaceID, sessionID, runtimeInputID)
 }
 
 func DeferInputDeliveryTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, sessionID, runtimeInputID, inputKind string, now time.Time) (bool, error) {

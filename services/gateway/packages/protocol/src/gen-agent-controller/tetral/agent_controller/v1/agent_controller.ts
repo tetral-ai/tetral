@@ -784,6 +784,7 @@ export interface CommitInputsInterruptApplication {
   interruptToolResults: RuntimeInterruptToolResult[];
   cancelledRuntimeInputIds: string[];
   committedEntries: LoadedEntry[];
+  threadClosed: boolean;
 }
 
 export interface CommitInputsCommitted {
@@ -1180,14 +1181,28 @@ export interface CreateSubagentThreadRequest {
 export interface CreateSubagentThreadResponse {
   committed?: CreateSubagentThreadCommitted | undefined;
   duplicate?: CreateSubagentThreadDuplicate | undefined;
+  limitReached?: SubAgentLimitReached | undefined;
 }
 
 export interface CreateSubagentThreadCommitted {
   childThreadId: string;
+  result: RuntimeContextToolResult | undefined;
 }
 
 export interface CreateSubagentThreadDuplicate {
   childThreadId: string;
+  result: RuntimeContextToolResult | undefined;
+}
+
+export interface SubAgentLimitReached {
+  limit: number;
+}
+
+export interface SubAgentClosing {
+}
+
+export interface SubAgentNotReceivable {
+  status: string;
 }
 
 export interface EnsureApprovalReviewerTrunkRequest {
@@ -1304,12 +1319,16 @@ export interface DeliverInterAgentMailRequest {
 export interface DeliverInterAgentMailResponse {
   committed?: DeliverInterAgentMailCommitted | undefined;
   duplicate?: DeliverInterAgentMailDuplicate | undefined;
+  closing?: SubAgentClosing | undefined;
+  notReceivable?: SubAgentNotReceivable | undefined;
 }
 
 export interface DeliverInterAgentMailCommitted {
+  result: RuntimeContextToolResult | undefined;
 }
 
 export interface DeliverInterAgentMailDuplicate {
+  result: RuntimeContextToolResult | undefined;
 }
 
 export interface ReadAgentMailRequest {
@@ -1348,6 +1367,7 @@ export interface AdmitChildInterruptRequest {
 export interface AdmitChildInterruptResponse {
   committed?: AdmitChildInterruptCommitted | undefined;
   duplicate?: AdmitChildInterruptDuplicate | undefined;
+  closing?: SubAgentClosing | undefined;
 }
 
 export interface AdmitChildInterruptCommitted {
@@ -1375,28 +1395,6 @@ export interface AwaitChildInterruptResponse {
 
 export interface AwaitChildInterruptCompleted {
   targets: ChildInterruptTargetOutcome[];
-}
-
-export interface CloseChildControlRequest {
-  scope: RuntimeScope | undefined;
-  controlOperationId: string;
-}
-
-export interface CloseChildControlResponse {
-  committed?: CloseChildControlCommitted | undefined;
-  duplicate?: CloseChildControlDuplicate | undefined;
-  stale?: CloseChildControlStale | undefined;
-}
-
-export interface CloseChildControlCommitted {
-  children: ChildLifecycleResult[];
-}
-
-export interface CloseChildControlDuplicate {
-  children: ChildLifecycleResult[];
-}
-
-export interface CloseChildControlStale {
 }
 
 export interface CloseApprovalReviewerRequest {
@@ -1437,6 +1435,8 @@ export interface MarkChildThreadActiveResponse {
   committed?: MarkChildThreadActiveCommitted | undefined;
   duplicate?: MarkChildThreadActiveDuplicate | undefined;
   stale?: MarkChildThreadActiveStale | undefined;
+  limitReached?: SubAgentLimitReached | undefined;
+  closing?: SubAgentClosing | undefined;
 }
 
 export interface MarkChildThreadActiveCommitted {
@@ -1543,6 +1543,20 @@ export interface SettleMachineCallResultResponse {
 export interface MachineCallResultSettled {
   result: RuntimeContextToolResult | undefined;
   modelSessionId?: number | undefined;
+}
+
+export interface SettleSubAgentCallRequest {
+  scope: RuntimeScope | undefined;
+  toolUseEventId: string;
+}
+
+export interface SettleSubAgentCallResponse {
+  settled?: SubAgentCallSettled | undefined;
+  stale?: ToolCallStale | undefined;
+}
+
+export interface SubAgentCallSettled {
+  result: RuntimeContextToolResult | undefined;
 }
 
 export interface RegisterRuntimeProcessRequest {
@@ -7038,7 +7052,7 @@ export const CommitInputsContextApplication: MessageFns<CommitInputsContextAppli
 };
 
 function createBaseCommitInputsInterruptApplication(): CommitInputsInterruptApplication {
-  return { interruptToolResults: [], cancelledRuntimeInputIds: [], committedEntries: [] };
+  return { interruptToolResults: [], cancelledRuntimeInputIds: [], committedEntries: [], threadClosed: false };
 }
 
 export const CommitInputsInterruptApplication: MessageFns<CommitInputsInterruptApplication> = {
@@ -7051,6 +7065,9 @@ export const CommitInputsInterruptApplication: MessageFns<CommitInputsInterruptA
     }
     for (const v of message.committedEntries) {
       LoadedEntry.encode(v!, writer.uint32(26).fork()).join();
+    }
+    if (message.threadClosed !== false) {
+      writer.uint32(32).bool(message.threadClosed);
     }
     return writer;
   },
@@ -7086,6 +7103,14 @@ export const CommitInputsInterruptApplication: MessageFns<CommitInputsInterruptA
           message.committedEntries.push(LoadedEntry.decode(reader, reader.uint32()));
           continue;
         }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.threadClosed = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -7112,6 +7137,11 @@ export const CommitInputsInterruptApplication: MessageFns<CommitInputsInterruptA
         : globalThis.Array.isArray(object?.committed_entries)
         ? object.committed_entries.map((e: any) => LoadedEntry.fromJSON(e))
         : [],
+      threadClosed: isSet(object.threadClosed)
+        ? globalThis.Boolean(object.threadClosed)
+        : isSet(object.thread_closed)
+        ? globalThis.Boolean(object.thread_closed)
+        : false,
     };
   },
 
@@ -7125,6 +7155,9 @@ export const CommitInputsInterruptApplication: MessageFns<CommitInputsInterruptA
     }
     if (message.committedEntries?.length) {
       obj.committedEntries = message.committedEntries.map((e) => LoadedEntry.toJSON(e));
+    }
+    if (message.threadClosed !== false) {
+      obj.threadClosed = message.threadClosed;
     }
     return obj;
   },
@@ -7142,6 +7175,7 @@ export const CommitInputsInterruptApplication: MessageFns<CommitInputsInterruptA
       [];
     message.cancelledRuntimeInputIds = object.cancelledRuntimeInputIds?.map((e) => e) || [];
     message.committedEntries = object.committedEntries?.map((e) => LoadedEntry.fromPartial(e)) || [];
+    message.threadClosed = object.threadClosed ?? false;
     return message;
   },
 };
@@ -13808,7 +13842,7 @@ export const CreateSubagentThreadRequest: MessageFns<CreateSubagentThreadRequest
 };
 
 function createBaseCreateSubagentThreadResponse(): CreateSubagentThreadResponse {
-  return { committed: undefined, duplicate: undefined };
+  return { committed: undefined, duplicate: undefined, limitReached: undefined };
 }
 
 export const CreateSubagentThreadResponse: MessageFns<CreateSubagentThreadResponse> = {
@@ -13818,6 +13852,9 @@ export const CreateSubagentThreadResponse: MessageFns<CreateSubagentThreadRespon
     }
     if (message.duplicate !== undefined) {
       CreateSubagentThreadDuplicate.encode(message.duplicate, writer.uint32(18).fork()).join();
+    }
+    if (message.limitReached !== undefined) {
+      SubAgentLimitReached.encode(message.limitReached, writer.uint32(26).fork()).join();
     }
     return writer;
   },
@@ -13845,6 +13882,14 @@ export const CreateSubagentThreadResponse: MessageFns<CreateSubagentThreadRespon
           message.duplicate = CreateSubagentThreadDuplicate.decode(reader, reader.uint32());
           continue;
         }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.limitReached = SubAgentLimitReached.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -13858,6 +13903,11 @@ export const CreateSubagentThreadResponse: MessageFns<CreateSubagentThreadRespon
     return {
       committed: isSet(object.committed) ? CreateSubagentThreadCommitted.fromJSON(object.committed) : undefined,
       duplicate: isSet(object.duplicate) ? CreateSubagentThreadDuplicate.fromJSON(object.duplicate) : undefined,
+      limitReached: isSet(object.limitReached)
+        ? SubAgentLimitReached.fromJSON(object.limitReached)
+        : isSet(object.limit_reached)
+        ? SubAgentLimitReached.fromJSON(object.limit_reached)
+        : undefined,
     };
   },
 
@@ -13868,6 +13918,9 @@ export const CreateSubagentThreadResponse: MessageFns<CreateSubagentThreadRespon
     }
     if (message.duplicate !== undefined) {
       obj.duplicate = CreateSubagentThreadDuplicate.toJSON(message.duplicate);
+    }
+    if (message.limitReached !== undefined) {
+      obj.limitReached = SubAgentLimitReached.toJSON(message.limitReached);
     }
     return obj;
   },
@@ -13883,18 +13936,24 @@ export const CreateSubagentThreadResponse: MessageFns<CreateSubagentThreadRespon
     message.duplicate = (object.duplicate !== undefined && object.duplicate !== null)
       ? CreateSubagentThreadDuplicate.fromPartial(object.duplicate)
       : undefined;
+    message.limitReached = (object.limitReached !== undefined && object.limitReached !== null)
+      ? SubAgentLimitReached.fromPartial(object.limitReached)
+      : undefined;
     return message;
   },
 };
 
 function createBaseCreateSubagentThreadCommitted(): CreateSubagentThreadCommitted {
-  return { childThreadId: "" };
+  return { childThreadId: "", result: undefined };
 }
 
 export const CreateSubagentThreadCommitted: MessageFns<CreateSubagentThreadCommitted> = {
   encode(message: CreateSubagentThreadCommitted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.childThreadId !== "") {
       writer.uint32(10).string(message.childThreadId);
+    }
+    if (message.result !== undefined) {
+      RuntimeContextToolResult.encode(message.result, writer.uint32(18).fork()).join();
     }
     return writer;
   },
@@ -13914,6 +13973,14 @@ export const CreateSubagentThreadCommitted: MessageFns<CreateSubagentThreadCommi
           message.childThreadId = reader.string();
           continue;
         }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -13930,6 +13997,7 @@ export const CreateSubagentThreadCommitted: MessageFns<CreateSubagentThreadCommi
         : isSet(object.child_thread_id)
         ? globalThis.String(object.child_thread_id)
         : "",
+      result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined,
     };
   },
 
@@ -13937,6 +14005,9 @@ export const CreateSubagentThreadCommitted: MessageFns<CreateSubagentThreadCommi
     const obj: any = {};
     if (message.childThreadId !== "") {
       obj.childThreadId = message.childThreadId;
+    }
+    if (message.result !== undefined) {
+      obj.result = RuntimeContextToolResult.toJSON(message.result);
     }
     return obj;
   },
@@ -13949,18 +14020,24 @@ export const CreateSubagentThreadCommitted: MessageFns<CreateSubagentThreadCommi
   ): CreateSubagentThreadCommitted {
     const message = createBaseCreateSubagentThreadCommitted();
     message.childThreadId = object.childThreadId ?? "";
+    message.result = (object.result !== undefined && object.result !== null)
+      ? RuntimeContextToolResult.fromPartial(object.result)
+      : undefined;
     return message;
   },
 };
 
 function createBaseCreateSubagentThreadDuplicate(): CreateSubagentThreadDuplicate {
-  return { childThreadId: "" };
+  return { childThreadId: "", result: undefined };
 }
 
 export const CreateSubagentThreadDuplicate: MessageFns<CreateSubagentThreadDuplicate> = {
   encode(message: CreateSubagentThreadDuplicate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.childThreadId !== "") {
       writer.uint32(10).string(message.childThreadId);
+    }
+    if (message.result !== undefined) {
+      RuntimeContextToolResult.encode(message.result, writer.uint32(18).fork()).join();
     }
     return writer;
   },
@@ -13980,6 +14057,14 @@ export const CreateSubagentThreadDuplicate: MessageFns<CreateSubagentThreadDupli
           message.childThreadId = reader.string();
           continue;
         }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -13996,6 +14081,7 @@ export const CreateSubagentThreadDuplicate: MessageFns<CreateSubagentThreadDupli
         : isSet(object.child_thread_id)
         ? globalThis.String(object.child_thread_id)
         : "",
+      result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined,
     };
   },
 
@@ -14003,6 +14089,9 @@ export const CreateSubagentThreadDuplicate: MessageFns<CreateSubagentThreadDupli
     const obj: any = {};
     if (message.childThreadId !== "") {
       obj.childThreadId = message.childThreadId;
+    }
+    if (message.result !== undefined) {
+      obj.result = RuntimeContextToolResult.toJSON(message.result);
     }
     return obj;
   },
@@ -14015,6 +14104,168 @@ export const CreateSubagentThreadDuplicate: MessageFns<CreateSubagentThreadDupli
   ): CreateSubagentThreadDuplicate {
     const message = createBaseCreateSubagentThreadDuplicate();
     message.childThreadId = object.childThreadId ?? "";
+    message.result = (object.result !== undefined && object.result !== null)
+      ? RuntimeContextToolResult.fromPartial(object.result)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseSubAgentLimitReached(): SubAgentLimitReached {
+  return { limit: 0 };
+}
+
+export const SubAgentLimitReached: MessageFns<SubAgentLimitReached> = {
+  encode(message: SubAgentLimitReached, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.limit !== 0) {
+      writer.uint32(8).int32(message.limit);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SubAgentLimitReached {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSubAgentLimitReached();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.limit = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SubAgentLimitReached {
+    return { limit: isSet(object.limit) ? globalThis.Number(object.limit) : 0 };
+  },
+
+  toJSON(message: SubAgentLimitReached): unknown {
+    const obj: any = {};
+    if (message.limit !== 0) {
+      obj.limit = Math.round(message.limit);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SubAgentLimitReached>, I>>(base?: I): SubAgentLimitReached {
+    return SubAgentLimitReached.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SubAgentLimitReached>, I>>(object: I): SubAgentLimitReached {
+    const message = createBaseSubAgentLimitReached();
+    message.limit = object.limit ?? 0;
+    return message;
+  },
+};
+
+function createBaseSubAgentClosing(): SubAgentClosing {
+  return {};
+}
+
+export const SubAgentClosing: MessageFns<SubAgentClosing> = {
+  encode(_: SubAgentClosing, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SubAgentClosing {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSubAgentClosing();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): SubAgentClosing {
+    return {};
+  },
+
+  toJSON(_: SubAgentClosing): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SubAgentClosing>, I>>(base?: I): SubAgentClosing {
+    return SubAgentClosing.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SubAgentClosing>, I>>(_: I): SubAgentClosing {
+    const message = createBaseSubAgentClosing();
+    return message;
+  },
+};
+
+function createBaseSubAgentNotReceivable(): SubAgentNotReceivable {
+  return { status: "" };
+}
+
+export const SubAgentNotReceivable: MessageFns<SubAgentNotReceivable> = {
+  encode(message: SubAgentNotReceivable, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.status !== "") {
+      writer.uint32(10).string(message.status);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SubAgentNotReceivable {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSubAgentNotReceivable();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.status = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SubAgentNotReceivable {
+    return { status: isSet(object.status) ? globalThis.String(object.status) : "" };
+  },
+
+  toJSON(message: SubAgentNotReceivable): unknown {
+    const obj: any = {};
+    if (message.status !== "") {
+      obj.status = message.status;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SubAgentNotReceivable>, I>>(base?: I): SubAgentNotReceivable {
+    return SubAgentNotReceivable.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SubAgentNotReceivable>, I>>(object: I): SubAgentNotReceivable {
+    const message = createBaseSubAgentNotReceivable();
+    message.status = object.status ?? "";
     return message;
   },
 };
@@ -15867,7 +16118,7 @@ export const DeliverInterAgentMailRequest: MessageFns<DeliverInterAgentMailReque
 };
 
 function createBaseDeliverInterAgentMailResponse(): DeliverInterAgentMailResponse {
-  return { committed: undefined, duplicate: undefined };
+  return { committed: undefined, duplicate: undefined, closing: undefined, notReceivable: undefined };
 }
 
 export const DeliverInterAgentMailResponse: MessageFns<DeliverInterAgentMailResponse> = {
@@ -15877,6 +16128,12 @@ export const DeliverInterAgentMailResponse: MessageFns<DeliverInterAgentMailResp
     }
     if (message.duplicate !== undefined) {
       DeliverInterAgentMailDuplicate.encode(message.duplicate, writer.uint32(18).fork()).join();
+    }
+    if (message.closing !== undefined) {
+      SubAgentClosing.encode(message.closing, writer.uint32(26).fork()).join();
+    }
+    if (message.notReceivable !== undefined) {
+      SubAgentNotReceivable.encode(message.notReceivable, writer.uint32(34).fork()).join();
     }
     return writer;
   },
@@ -15904,6 +16161,22 @@ export const DeliverInterAgentMailResponse: MessageFns<DeliverInterAgentMailResp
           message.duplicate = DeliverInterAgentMailDuplicate.decode(reader, reader.uint32());
           continue;
         }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.closing = SubAgentClosing.decode(reader, reader.uint32());
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.notReceivable = SubAgentNotReceivable.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -15917,6 +16190,12 @@ export const DeliverInterAgentMailResponse: MessageFns<DeliverInterAgentMailResp
     return {
       committed: isSet(object.committed) ? DeliverInterAgentMailCommitted.fromJSON(object.committed) : undefined,
       duplicate: isSet(object.duplicate) ? DeliverInterAgentMailDuplicate.fromJSON(object.duplicate) : undefined,
+      closing: isSet(object.closing) ? SubAgentClosing.fromJSON(object.closing) : undefined,
+      notReceivable: isSet(object.notReceivable)
+        ? SubAgentNotReceivable.fromJSON(object.notReceivable)
+        : isSet(object.not_receivable)
+        ? SubAgentNotReceivable.fromJSON(object.not_receivable)
+        : undefined,
     };
   },
 
@@ -15927,6 +16206,12 @@ export const DeliverInterAgentMailResponse: MessageFns<DeliverInterAgentMailResp
     }
     if (message.duplicate !== undefined) {
       obj.duplicate = DeliverInterAgentMailDuplicate.toJSON(message.duplicate);
+    }
+    if (message.closing !== undefined) {
+      obj.closing = SubAgentClosing.toJSON(message.closing);
+    }
+    if (message.notReceivable !== undefined) {
+      obj.notReceivable = SubAgentNotReceivable.toJSON(message.notReceivable);
     }
     return obj;
   },
@@ -15944,16 +16229,25 @@ export const DeliverInterAgentMailResponse: MessageFns<DeliverInterAgentMailResp
     message.duplicate = (object.duplicate !== undefined && object.duplicate !== null)
       ? DeliverInterAgentMailDuplicate.fromPartial(object.duplicate)
       : undefined;
+    message.closing = (object.closing !== undefined && object.closing !== null)
+      ? SubAgentClosing.fromPartial(object.closing)
+      : undefined;
+    message.notReceivable = (object.notReceivable !== undefined && object.notReceivable !== null)
+      ? SubAgentNotReceivable.fromPartial(object.notReceivable)
+      : undefined;
     return message;
   },
 };
 
 function createBaseDeliverInterAgentMailCommitted(): DeliverInterAgentMailCommitted {
-  return {};
+  return { result: undefined };
 }
 
 export const DeliverInterAgentMailCommitted: MessageFns<DeliverInterAgentMailCommitted> = {
-  encode(_: DeliverInterAgentMailCommitted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: DeliverInterAgentMailCommitted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.result !== undefined) {
+      RuntimeContextToolResult.encode(message.result, writer.uint32(10).fork()).join();
+    }
     return writer;
   },
 
@@ -15964,6 +16258,14 @@ export const DeliverInterAgentMailCommitted: MessageFns<DeliverInterAgentMailCom
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -15973,30 +16275,41 @@ export const DeliverInterAgentMailCommitted: MessageFns<DeliverInterAgentMailCom
     return message;
   },
 
-  fromJSON(_: any): DeliverInterAgentMailCommitted {
-    return {};
+  fromJSON(object: any): DeliverInterAgentMailCommitted {
+    return { result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined };
   },
 
-  toJSON(_: DeliverInterAgentMailCommitted): unknown {
+  toJSON(message: DeliverInterAgentMailCommitted): unknown {
     const obj: any = {};
+    if (message.result !== undefined) {
+      obj.result = RuntimeContextToolResult.toJSON(message.result);
+    }
     return obj;
   },
 
   create<I extends Exact<DeepPartial<DeliverInterAgentMailCommitted>, I>>(base?: I): DeliverInterAgentMailCommitted {
     return DeliverInterAgentMailCommitted.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<DeliverInterAgentMailCommitted>, I>>(_: I): DeliverInterAgentMailCommitted {
+  fromPartial<I extends Exact<DeepPartial<DeliverInterAgentMailCommitted>, I>>(
+    object: I,
+  ): DeliverInterAgentMailCommitted {
     const message = createBaseDeliverInterAgentMailCommitted();
+    message.result = (object.result !== undefined && object.result !== null)
+      ? RuntimeContextToolResult.fromPartial(object.result)
+      : undefined;
     return message;
   },
 };
 
 function createBaseDeliverInterAgentMailDuplicate(): DeliverInterAgentMailDuplicate {
-  return {};
+  return { result: undefined };
 }
 
 export const DeliverInterAgentMailDuplicate: MessageFns<DeliverInterAgentMailDuplicate> = {
-  encode(_: DeliverInterAgentMailDuplicate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: DeliverInterAgentMailDuplicate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.result !== undefined) {
+      RuntimeContextToolResult.encode(message.result, writer.uint32(10).fork()).join();
+    }
     return writer;
   },
 
@@ -16007,6 +16320,14 @@ export const DeliverInterAgentMailDuplicate: MessageFns<DeliverInterAgentMailDup
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -16016,20 +16337,28 @@ export const DeliverInterAgentMailDuplicate: MessageFns<DeliverInterAgentMailDup
     return message;
   },
 
-  fromJSON(_: any): DeliverInterAgentMailDuplicate {
-    return {};
+  fromJSON(object: any): DeliverInterAgentMailDuplicate {
+    return { result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined };
   },
 
-  toJSON(_: DeliverInterAgentMailDuplicate): unknown {
+  toJSON(message: DeliverInterAgentMailDuplicate): unknown {
     const obj: any = {};
+    if (message.result !== undefined) {
+      obj.result = RuntimeContextToolResult.toJSON(message.result);
+    }
     return obj;
   },
 
   create<I extends Exact<DeepPartial<DeliverInterAgentMailDuplicate>, I>>(base?: I): DeliverInterAgentMailDuplicate {
     return DeliverInterAgentMailDuplicate.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<DeliverInterAgentMailDuplicate>, I>>(_: I): DeliverInterAgentMailDuplicate {
+  fromPartial<I extends Exact<DeepPartial<DeliverInterAgentMailDuplicate>, I>>(
+    object: I,
+  ): DeliverInterAgentMailDuplicate {
     const message = createBaseDeliverInterAgentMailDuplicate();
+    message.result = (object.result !== undefined && object.result !== null)
+      ? RuntimeContextToolResult.fromPartial(object.result)
+      : undefined;
     return message;
   },
 };
@@ -16584,7 +16913,7 @@ export const AdmitChildInterruptRequest: MessageFns<AdmitChildInterruptRequest> 
 };
 
 function createBaseAdmitChildInterruptResponse(): AdmitChildInterruptResponse {
-  return { committed: undefined, duplicate: undefined };
+  return { committed: undefined, duplicate: undefined, closing: undefined };
 }
 
 export const AdmitChildInterruptResponse: MessageFns<AdmitChildInterruptResponse> = {
@@ -16594,6 +16923,9 @@ export const AdmitChildInterruptResponse: MessageFns<AdmitChildInterruptResponse
     }
     if (message.duplicate !== undefined) {
       AdmitChildInterruptDuplicate.encode(message.duplicate, writer.uint32(18).fork()).join();
+    }
+    if (message.closing !== undefined) {
+      SubAgentClosing.encode(message.closing, writer.uint32(26).fork()).join();
     }
     return writer;
   },
@@ -16621,6 +16953,14 @@ export const AdmitChildInterruptResponse: MessageFns<AdmitChildInterruptResponse
           message.duplicate = AdmitChildInterruptDuplicate.decode(reader, reader.uint32());
           continue;
         }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.closing = SubAgentClosing.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -16634,6 +16974,7 @@ export const AdmitChildInterruptResponse: MessageFns<AdmitChildInterruptResponse
     return {
       committed: isSet(object.committed) ? AdmitChildInterruptCommitted.fromJSON(object.committed) : undefined,
       duplicate: isSet(object.duplicate) ? AdmitChildInterruptDuplicate.fromJSON(object.duplicate) : undefined,
+      closing: isSet(object.closing) ? SubAgentClosing.fromJSON(object.closing) : undefined,
     };
   },
 
@@ -16644,6 +16985,9 @@ export const AdmitChildInterruptResponse: MessageFns<AdmitChildInterruptResponse
     }
     if (message.duplicate !== undefined) {
       obj.duplicate = AdmitChildInterruptDuplicate.toJSON(message.duplicate);
+    }
+    if (message.closing !== undefined) {
+      obj.closing = SubAgentClosing.toJSON(message.closing);
     }
     return obj;
   },
@@ -16658,6 +17002,9 @@ export const AdmitChildInterruptResponse: MessageFns<AdmitChildInterruptResponse
       : undefined;
     message.duplicate = (object.duplicate !== undefined && object.duplicate !== null)
       ? AdmitChildInterruptDuplicate.fromPartial(object.duplicate)
+      : undefined;
+    message.closing = (object.closing !== undefined && object.closing !== null)
+      ? SubAgentClosing.fromPartial(object.closing)
       : undefined;
     return message;
   },
@@ -17091,353 +17438,6 @@ export const AwaitChildInterruptCompleted: MessageFns<AwaitChildInterruptComplet
   fromPartial<I extends Exact<DeepPartial<AwaitChildInterruptCompleted>, I>>(object: I): AwaitChildInterruptCompleted {
     const message = createBaseAwaitChildInterruptCompleted();
     message.targets = object.targets?.map((e) => ChildInterruptTargetOutcome.fromPartial(e)) || [];
-    return message;
-  },
-};
-
-function createBaseCloseChildControlRequest(): CloseChildControlRequest {
-  return { scope: undefined, controlOperationId: "" };
-}
-
-export const CloseChildControlRequest: MessageFns<CloseChildControlRequest> = {
-  encode(message: CloseChildControlRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.scope !== undefined) {
-      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
-    }
-    if (message.controlOperationId !== "") {
-      writer.uint32(18).string(message.controlOperationId);
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): CloseChildControlRequest {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseCloseChildControlRequest();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.scope = RuntimeScope.decode(reader, reader.uint32());
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.controlOperationId = reader.string();
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): CloseChildControlRequest {
-    return {
-      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
-      controlOperationId: isSet(object.controlOperationId)
-        ? globalThis.String(object.controlOperationId)
-        : isSet(object.control_operation_id)
-        ? globalThis.String(object.control_operation_id)
-        : "",
-    };
-  },
-
-  toJSON(message: CloseChildControlRequest): unknown {
-    const obj: any = {};
-    if (message.scope !== undefined) {
-      obj.scope = RuntimeScope.toJSON(message.scope);
-    }
-    if (message.controlOperationId !== "") {
-      obj.controlOperationId = message.controlOperationId;
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<CloseChildControlRequest>, I>>(base?: I): CloseChildControlRequest {
-    return CloseChildControlRequest.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<CloseChildControlRequest>, I>>(object: I): CloseChildControlRequest {
-    const message = createBaseCloseChildControlRequest();
-    message.scope = (object.scope !== undefined && object.scope !== null)
-      ? RuntimeScope.fromPartial(object.scope)
-      : undefined;
-    message.controlOperationId = object.controlOperationId ?? "";
-    return message;
-  },
-};
-
-function createBaseCloseChildControlResponse(): CloseChildControlResponse {
-  return { committed: undefined, duplicate: undefined, stale: undefined };
-}
-
-export const CloseChildControlResponse: MessageFns<CloseChildControlResponse> = {
-  encode(message: CloseChildControlResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.committed !== undefined) {
-      CloseChildControlCommitted.encode(message.committed, writer.uint32(10).fork()).join();
-    }
-    if (message.duplicate !== undefined) {
-      CloseChildControlDuplicate.encode(message.duplicate, writer.uint32(18).fork()).join();
-    }
-    if (message.stale !== undefined) {
-      CloseChildControlStale.encode(message.stale, writer.uint32(26).fork()).join();
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): CloseChildControlResponse {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseCloseChildControlResponse();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.committed = CloseChildControlCommitted.decode(reader, reader.uint32());
-          continue;
-        }
-        case 2: {
-          if (tag !== 18) {
-            break;
-          }
-
-          message.duplicate = CloseChildControlDuplicate.decode(reader, reader.uint32());
-          continue;
-        }
-        case 3: {
-          if (tag !== 26) {
-            break;
-          }
-
-          message.stale = CloseChildControlStale.decode(reader, reader.uint32());
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): CloseChildControlResponse {
-    return {
-      committed: isSet(object.committed) ? CloseChildControlCommitted.fromJSON(object.committed) : undefined,
-      duplicate: isSet(object.duplicate) ? CloseChildControlDuplicate.fromJSON(object.duplicate) : undefined,
-      stale: isSet(object.stale) ? CloseChildControlStale.fromJSON(object.stale) : undefined,
-    };
-  },
-
-  toJSON(message: CloseChildControlResponse): unknown {
-    const obj: any = {};
-    if (message.committed !== undefined) {
-      obj.committed = CloseChildControlCommitted.toJSON(message.committed);
-    }
-    if (message.duplicate !== undefined) {
-      obj.duplicate = CloseChildControlDuplicate.toJSON(message.duplicate);
-    }
-    if (message.stale !== undefined) {
-      obj.stale = CloseChildControlStale.toJSON(message.stale);
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<CloseChildControlResponse>, I>>(base?: I): CloseChildControlResponse {
-    return CloseChildControlResponse.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<CloseChildControlResponse>, I>>(object: I): CloseChildControlResponse {
-    const message = createBaseCloseChildControlResponse();
-    message.committed = (object.committed !== undefined && object.committed !== null)
-      ? CloseChildControlCommitted.fromPartial(object.committed)
-      : undefined;
-    message.duplicate = (object.duplicate !== undefined && object.duplicate !== null)
-      ? CloseChildControlDuplicate.fromPartial(object.duplicate)
-      : undefined;
-    message.stale = (object.stale !== undefined && object.stale !== null)
-      ? CloseChildControlStale.fromPartial(object.stale)
-      : undefined;
-    return message;
-  },
-};
-
-function createBaseCloseChildControlCommitted(): CloseChildControlCommitted {
-  return { children: [] };
-}
-
-export const CloseChildControlCommitted: MessageFns<CloseChildControlCommitted> = {
-  encode(message: CloseChildControlCommitted, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    for (const v of message.children) {
-      ChildLifecycleResult.encode(v!, writer.uint32(10).fork()).join();
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): CloseChildControlCommitted {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseCloseChildControlCommitted();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.children.push(ChildLifecycleResult.decode(reader, reader.uint32()));
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): CloseChildControlCommitted {
-    return {
-      children: globalThis.Array.isArray(object?.children)
-        ? object.children.map((e: any) => ChildLifecycleResult.fromJSON(e))
-        : [],
-    };
-  },
-
-  toJSON(message: CloseChildControlCommitted): unknown {
-    const obj: any = {};
-    if (message.children?.length) {
-      obj.children = message.children.map((e) => ChildLifecycleResult.toJSON(e));
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<CloseChildControlCommitted>, I>>(base?: I): CloseChildControlCommitted {
-    return CloseChildControlCommitted.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<CloseChildControlCommitted>, I>>(object: I): CloseChildControlCommitted {
-    const message = createBaseCloseChildControlCommitted();
-    message.children = object.children?.map((e) => ChildLifecycleResult.fromPartial(e)) || [];
-    return message;
-  },
-};
-
-function createBaseCloseChildControlDuplicate(): CloseChildControlDuplicate {
-  return { children: [] };
-}
-
-export const CloseChildControlDuplicate: MessageFns<CloseChildControlDuplicate> = {
-  encode(message: CloseChildControlDuplicate, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    for (const v of message.children) {
-      ChildLifecycleResult.encode(v!, writer.uint32(10).fork()).join();
-    }
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): CloseChildControlDuplicate {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseCloseChildControlDuplicate();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
-            break;
-          }
-
-          message.children.push(ChildLifecycleResult.decode(reader, reader.uint32()));
-          continue;
-        }
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(object: any): CloseChildControlDuplicate {
-    return {
-      children: globalThis.Array.isArray(object?.children)
-        ? object.children.map((e: any) => ChildLifecycleResult.fromJSON(e))
-        : [],
-    };
-  },
-
-  toJSON(message: CloseChildControlDuplicate): unknown {
-    const obj: any = {};
-    if (message.children?.length) {
-      obj.children = message.children.map((e) => ChildLifecycleResult.toJSON(e));
-    }
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<CloseChildControlDuplicate>, I>>(base?: I): CloseChildControlDuplicate {
-    return CloseChildControlDuplicate.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<CloseChildControlDuplicate>, I>>(object: I): CloseChildControlDuplicate {
-    const message = createBaseCloseChildControlDuplicate();
-    message.children = object.children?.map((e) => ChildLifecycleResult.fromPartial(e)) || [];
-    return message;
-  },
-};
-
-function createBaseCloseChildControlStale(): CloseChildControlStale {
-  return {};
-}
-
-export const CloseChildControlStale: MessageFns<CloseChildControlStale> = {
-  encode(_: CloseChildControlStale, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    return writer;
-  },
-
-  decode(input: BinaryReader | Uint8Array, length?: number): CloseChildControlStale {
-    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
-    const end = length === undefined ? reader.len : reader.pos + length;
-    const message = createBaseCloseChildControlStale();
-    while (reader.pos < end) {
-      const tag = reader.uint32();
-      switch (tag >>> 3) {
-      }
-      if ((tag & 7) === 4 || tag === 0) {
-        break;
-      }
-      reader.skip(tag & 7);
-    }
-    return message;
-  },
-
-  fromJSON(_: any): CloseChildControlStale {
-    return {};
-  },
-
-  toJSON(_: CloseChildControlStale): unknown {
-    const obj: any = {};
-    return obj;
-  },
-
-  create<I extends Exact<DeepPartial<CloseChildControlStale>, I>>(base?: I): CloseChildControlStale {
-    return CloseChildControlStale.fromPartial(base ?? ({} as any));
-  },
-  fromPartial<I extends Exact<DeepPartial<CloseChildControlStale>, I>>(_: I): CloseChildControlStale {
-    const message = createBaseCloseChildControlStale();
     return message;
   },
 };
@@ -17996,7 +17996,7 @@ export const MarkChildThreadActiveRequest: MessageFns<MarkChildThreadActiveReque
 };
 
 function createBaseMarkChildThreadActiveResponse(): MarkChildThreadActiveResponse {
-  return { committed: undefined, duplicate: undefined, stale: undefined };
+  return { committed: undefined, duplicate: undefined, stale: undefined, limitReached: undefined, closing: undefined };
 }
 
 export const MarkChildThreadActiveResponse: MessageFns<MarkChildThreadActiveResponse> = {
@@ -18009,6 +18009,12 @@ export const MarkChildThreadActiveResponse: MessageFns<MarkChildThreadActiveResp
     }
     if (message.stale !== undefined) {
       MarkChildThreadActiveStale.encode(message.stale, writer.uint32(26).fork()).join();
+    }
+    if (message.limitReached !== undefined) {
+      SubAgentLimitReached.encode(message.limitReached, writer.uint32(34).fork()).join();
+    }
+    if (message.closing !== undefined) {
+      SubAgentClosing.encode(message.closing, writer.uint32(42).fork()).join();
     }
     return writer;
   },
@@ -18044,6 +18050,22 @@ export const MarkChildThreadActiveResponse: MessageFns<MarkChildThreadActiveResp
           message.stale = MarkChildThreadActiveStale.decode(reader, reader.uint32());
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.limitReached = SubAgentLimitReached.decode(reader, reader.uint32());
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.closing = SubAgentClosing.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -18058,6 +18080,12 @@ export const MarkChildThreadActiveResponse: MessageFns<MarkChildThreadActiveResp
       committed: isSet(object.committed) ? MarkChildThreadActiveCommitted.fromJSON(object.committed) : undefined,
       duplicate: isSet(object.duplicate) ? MarkChildThreadActiveDuplicate.fromJSON(object.duplicate) : undefined,
       stale: isSet(object.stale) ? MarkChildThreadActiveStale.fromJSON(object.stale) : undefined,
+      limitReached: isSet(object.limitReached)
+        ? SubAgentLimitReached.fromJSON(object.limitReached)
+        : isSet(object.limit_reached)
+        ? SubAgentLimitReached.fromJSON(object.limit_reached)
+        : undefined,
+      closing: isSet(object.closing) ? SubAgentClosing.fromJSON(object.closing) : undefined,
     };
   },
 
@@ -18071,6 +18099,12 @@ export const MarkChildThreadActiveResponse: MessageFns<MarkChildThreadActiveResp
     }
     if (message.stale !== undefined) {
       obj.stale = MarkChildThreadActiveStale.toJSON(message.stale);
+    }
+    if (message.limitReached !== undefined) {
+      obj.limitReached = SubAgentLimitReached.toJSON(message.limitReached);
+    }
+    if (message.closing !== undefined) {
+      obj.closing = SubAgentClosing.toJSON(message.closing);
     }
     return obj;
   },
@@ -18090,6 +18124,12 @@ export const MarkChildThreadActiveResponse: MessageFns<MarkChildThreadActiveResp
       : undefined;
     message.stale = (object.stale !== undefined && object.stale !== null)
       ? MarkChildThreadActiveStale.fromPartial(object.stale)
+      : undefined;
+    message.limitReached = (object.limitReached !== undefined && object.limitReached !== null)
+      ? SubAgentLimitReached.fromPartial(object.limitReached)
+      : undefined;
+    message.closing = (object.closing !== undefined && object.closing !== null)
+      ? SubAgentClosing.fromPartial(object.closing)
       : undefined;
     return message;
   },
@@ -19834,6 +19874,228 @@ export const MachineCallResultSettled: MessageFns<MachineCallResultSettled> = {
       ? RuntimeContextToolResult.fromPartial(object.result)
       : undefined;
     message.modelSessionId = object.modelSessionId ?? undefined;
+    return message;
+  },
+};
+
+function createBaseSettleSubAgentCallRequest(): SettleSubAgentCallRequest {
+  return { scope: undefined, toolUseEventId: "" };
+}
+
+export const SettleSubAgentCallRequest: MessageFns<SettleSubAgentCallRequest> = {
+  encode(message: SettleSubAgentCallRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.toolUseEventId !== "") {
+      writer.uint32(18).string(message.toolUseEventId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SettleSubAgentCallRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSettleSubAgentCallRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.toolUseEventId = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SettleSubAgentCallRequest {
+    return {
+      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
+      toolUseEventId: isSet(object.toolUseEventId)
+        ? globalThis.String(object.toolUseEventId)
+        : isSet(object.tool_use_event_id)
+        ? globalThis.String(object.tool_use_event_id)
+        : "",
+    };
+  },
+
+  toJSON(message: SettleSubAgentCallRequest): unknown {
+    const obj: any = {};
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    if (message.toolUseEventId !== "") {
+      obj.toolUseEventId = message.toolUseEventId;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SettleSubAgentCallRequest>, I>>(base?: I): SettleSubAgentCallRequest {
+    return SettleSubAgentCallRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SettleSubAgentCallRequest>, I>>(object: I): SettleSubAgentCallRequest {
+    const message = createBaseSettleSubAgentCallRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    message.toolUseEventId = object.toolUseEventId ?? "";
+    return message;
+  },
+};
+
+function createBaseSettleSubAgentCallResponse(): SettleSubAgentCallResponse {
+  return { settled: undefined, stale: undefined };
+}
+
+export const SettleSubAgentCallResponse: MessageFns<SettleSubAgentCallResponse> = {
+  encode(message: SettleSubAgentCallResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.settled !== undefined) {
+      SubAgentCallSettled.encode(message.settled, writer.uint32(10).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      ToolCallStale.encode(message.stale, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SettleSubAgentCallResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSettleSubAgentCallResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.settled = SubAgentCallSettled.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.stale = ToolCallStale.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SettleSubAgentCallResponse {
+    return {
+      settled: isSet(object.settled) ? SubAgentCallSettled.fromJSON(object.settled) : undefined,
+      stale: isSet(object.stale) ? ToolCallStale.fromJSON(object.stale) : undefined,
+    };
+  },
+
+  toJSON(message: SettleSubAgentCallResponse): unknown {
+    const obj: any = {};
+    if (message.settled !== undefined) {
+      obj.settled = SubAgentCallSettled.toJSON(message.settled);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = ToolCallStale.toJSON(message.stale);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SettleSubAgentCallResponse>, I>>(base?: I): SettleSubAgentCallResponse {
+    return SettleSubAgentCallResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SettleSubAgentCallResponse>, I>>(object: I): SettleSubAgentCallResponse {
+    const message = createBaseSettleSubAgentCallResponse();
+    message.settled = (object.settled !== undefined && object.settled !== null)
+      ? SubAgentCallSettled.fromPartial(object.settled)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? ToolCallStale.fromPartial(object.stale)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseSubAgentCallSettled(): SubAgentCallSettled {
+  return { result: undefined };
+}
+
+export const SubAgentCallSettled: MessageFns<SubAgentCallSettled> = {
+  encode(message: SubAgentCallSettled, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.result !== undefined) {
+      RuntimeContextToolResult.encode(message.result, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SubAgentCallSettled {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSubAgentCallSettled();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SubAgentCallSettled {
+    return { result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined };
+  },
+
+  toJSON(message: SubAgentCallSettled): unknown {
+    const obj: any = {};
+    if (message.result !== undefined) {
+      obj.result = RuntimeContextToolResult.toJSON(message.result);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SubAgentCallSettled>, I>>(base?: I): SubAgentCallSettled {
+    return SubAgentCallSettled.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SubAgentCallSettled>, I>>(object: I): SubAgentCallSettled {
+    const message = createBaseSubAgentCallSettled();
+    message.result = (object.result !== undefined && object.result !== null)
+      ? RuntimeContextToolResult.fromPartial(object.result)
+      : undefined;
     return message;
   },
 };
@@ -22591,17 +22853,6 @@ export const AgentControllerServiceService = {
       Buffer.from(AwaitChildInterruptResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): AwaitChildInterruptResponse => AwaitChildInterruptResponse.decode(value),
   },
-  closeChildControl: {
-    path: "/tetral.agent_controller.v1.AgentControllerService/CloseChildControl" as const,
-    requestStream: false as const,
-    responseStream: false as const,
-    requestSerialize: (value: CloseChildControlRequest): Buffer =>
-      Buffer.from(CloseChildControlRequest.encode(value).finish()),
-    requestDeserialize: (value: Buffer): CloseChildControlRequest => CloseChildControlRequest.decode(value),
-    responseSerialize: (value: CloseChildControlResponse): Buffer =>
-      Buffer.from(CloseChildControlResponse.encode(value).finish()),
-    responseDeserialize: (value: Buffer): CloseChildControlResponse => CloseChildControlResponse.decode(value),
-  },
   closeApprovalReviewer: {
     path: "/tetral.agent_controller.v1.AgentControllerService/CloseApprovalReviewer" as const,
     requestStream: false as const,
@@ -22677,6 +22928,17 @@ export const AgentControllerServiceService = {
       Buffer.from(SettleMachineCallResultResponse.encode(value).finish()),
     responseDeserialize: (value: Buffer): SettleMachineCallResultResponse =>
       SettleMachineCallResultResponse.decode(value),
+  },
+  settleSubAgentCall: {
+    path: "/tetral.agent_controller.v1.AgentControllerService/SettleSubAgentCall" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: SettleSubAgentCallRequest): Buffer =>
+      Buffer.from(SettleSubAgentCallRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): SettleSubAgentCallRequest => SettleSubAgentCallRequest.decode(value),
+    responseSerialize: (value: SettleSubAgentCallResponse): Buffer =>
+      Buffer.from(SettleSubAgentCallResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): SettleSubAgentCallResponse => SettleSubAgentCallResponse.decode(value),
   },
   resolveTransientAttachment: {
     path: "/tetral.agent_controller.v1.AgentControllerService/ResolveTransientAttachment" as const,
@@ -22826,7 +23088,6 @@ export interface AgentControllerServiceServer extends UntypedServiceImplementati
   readAgentMail: handleUnaryCall<ReadAgentMailRequest, ReadAgentMailResponse>;
   admitChildInterrupt: handleUnaryCall<AdmitChildInterruptRequest, AdmitChildInterruptResponse>;
   awaitChildInterrupt: handleUnaryCall<AwaitChildInterruptRequest, AwaitChildInterruptResponse>;
-  closeChildControl: handleUnaryCall<CloseChildControlRequest, CloseChildControlResponse>;
   closeApprovalReviewer: handleUnaryCall<CloseApprovalReviewerRequest, CloseApprovalReviewerResponse>;
   markChildThreadActive: handleUnaryCall<MarkChildThreadActiveRequest, MarkChildThreadActiveResponse>;
   admitToolCall: handleUnaryCall<AdmitToolCallRequest, AdmitToolCallResponse>;
@@ -22834,6 +23095,7 @@ export interface AgentControllerServiceServer extends UntypedServiceImplementati
   cancelToolCall: handleUnaryCall<CancelToolCallRequest, CancelToolCallResponse>;
   awaitToolCall: handleUnaryCall<AwaitToolCallRequest, AwaitToolCallResponse>;
   settleMachineCallResult: handleUnaryCall<SettleMachineCallResultRequest, SettleMachineCallResultResponse>;
+  settleSubAgentCall: handleUnaryCall<SettleSubAgentCallRequest, SettleSubAgentCallResponse>;
   resolveTransientAttachment: handleUnaryCall<ResolveTransientAttachmentRequest, ResolveTransientAttachmentResponse>;
   resolveAttachment: handleUnaryCall<ResolveAttachmentRequest, ResolveAttachmentResponse>;
   claimMcpToolResult: handleUnaryCall<ClaimMcpToolResultRequest, ClaimMcpToolResultResponse>;
@@ -23177,21 +23439,6 @@ export interface AgentControllerServiceClient extends Client {
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: AwaitChildInterruptResponse) => void,
   ): ClientUnaryCall;
-  closeChildControl(
-    request: CloseChildControlRequest,
-    callback: (error: ServiceError | null, response: CloseChildControlResponse) => void,
-  ): ClientUnaryCall;
-  closeChildControl(
-    request: CloseChildControlRequest,
-    metadata: Metadata,
-    callback: (error: ServiceError | null, response: CloseChildControlResponse) => void,
-  ): ClientUnaryCall;
-  closeChildControl(
-    request: CloseChildControlRequest,
-    metadata: Metadata,
-    options: Partial<CallOptions>,
-    callback: (error: ServiceError | null, response: CloseChildControlResponse) => void,
-  ): ClientUnaryCall;
   closeApprovalReviewer(
     request: CloseApprovalReviewerRequest,
     callback: (error: ServiceError | null, response: CloseApprovalReviewerResponse) => void,
@@ -23296,6 +23543,21 @@ export interface AgentControllerServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: SettleMachineCallResultResponse) => void,
+  ): ClientUnaryCall;
+  settleSubAgentCall(
+    request: SettleSubAgentCallRequest,
+    callback: (error: ServiceError | null, response: SettleSubAgentCallResponse) => void,
+  ): ClientUnaryCall;
+  settleSubAgentCall(
+    request: SettleSubAgentCallRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: SettleSubAgentCallResponse) => void,
+  ): ClientUnaryCall;
+  settleSubAgentCall(
+    request: SettleSubAgentCallRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: SettleSubAgentCallResponse) => void,
   ): ClientUnaryCall;
   resolveTransientAttachment(
     request: ResolveTransientAttachmentRequest,

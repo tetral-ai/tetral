@@ -41,7 +41,6 @@ const (
 	AgentControllerService_ReadAgentMail_FullMethodName                 = "/tetral.agent_controller.v1.AgentControllerService/ReadAgentMail"
 	AgentControllerService_AdmitChildInterrupt_FullMethodName           = "/tetral.agent_controller.v1.AgentControllerService/AdmitChildInterrupt"
 	AgentControllerService_AwaitChildInterrupt_FullMethodName           = "/tetral.agent_controller.v1.AgentControllerService/AwaitChildInterrupt"
-	AgentControllerService_CloseChildControl_FullMethodName             = "/tetral.agent_controller.v1.AgentControllerService/CloseChildControl"
 	AgentControllerService_CloseApprovalReviewer_FullMethodName         = "/tetral.agent_controller.v1.AgentControllerService/CloseApprovalReviewer"
 	AgentControllerService_MarkChildThreadActive_FullMethodName         = "/tetral.agent_controller.v1.AgentControllerService/MarkChildThreadActive"
 	AgentControllerService_AdmitToolCall_FullMethodName                 = "/tetral.agent_controller.v1.AgentControllerService/AdmitToolCall"
@@ -49,6 +48,7 @@ const (
 	AgentControllerService_CancelToolCall_FullMethodName                = "/tetral.agent_controller.v1.AgentControllerService/CancelToolCall"
 	AgentControllerService_AwaitToolCall_FullMethodName                 = "/tetral.agent_controller.v1.AgentControllerService/AwaitToolCall"
 	AgentControllerService_SettleMachineCallResult_FullMethodName       = "/tetral.agent_controller.v1.AgentControllerService/SettleMachineCallResult"
+	AgentControllerService_SettleSubAgentCall_FullMethodName            = "/tetral.agent_controller.v1.AgentControllerService/SettleSubAgentCall"
 	AgentControllerService_ResolveTransientAttachment_FullMethodName    = "/tetral.agent_controller.v1.AgentControllerService/ResolveTransientAttachment"
 	AgentControllerService_ResolveAttachment_FullMethodName             = "/tetral.agent_controller.v1.AgentControllerService/ResolveAttachment"
 	AgentControllerService_ClaimMcpToolResult_FullMethodName            = "/tetral.agent_controller.v1.AgentControllerService/ClaimMcpToolResult"
@@ -87,7 +87,6 @@ type AgentControllerServiceClient interface {
 	ReadAgentMail(ctx context.Context, in *ReadAgentMailRequest, opts ...grpc.CallOption) (*ReadAgentMailResponse, error)
 	AdmitChildInterrupt(ctx context.Context, in *AdmitChildInterruptRequest, opts ...grpc.CallOption) (*AdmitChildInterruptResponse, error)
 	AwaitChildInterrupt(ctx context.Context, in *AwaitChildInterruptRequest, opts ...grpc.CallOption) (*AwaitChildInterruptResponse, error)
-	CloseChildControl(ctx context.Context, in *CloseChildControlRequest, opts ...grpc.CallOption) (*CloseChildControlResponse, error)
 	CloseApprovalReviewer(ctx context.Context, in *CloseApprovalReviewerRequest, opts ...grpc.CallOption) (*CloseApprovalReviewerResponse, error)
 	MarkChildThreadActive(ctx context.Context, in *MarkChildThreadActiveRequest, opts ...grpc.CallOption) (*MarkChildThreadActiveResponse, error)
 	AdmitToolCall(ctx context.Context, in *AdmitToolCallRequest, opts ...grpc.CallOption) (*AdmitToolCallResponse, error)
@@ -95,6 +94,7 @@ type AgentControllerServiceClient interface {
 	CancelToolCall(ctx context.Context, in *CancelToolCallRequest, opts ...grpc.CallOption) (*CancelToolCallResponse, error)
 	AwaitToolCall(ctx context.Context, in *AwaitToolCallRequest, opts ...grpc.CallOption) (*AwaitToolCallResponse, error)
 	SettleMachineCallResult(ctx context.Context, in *SettleMachineCallResultRequest, opts ...grpc.CallOption) (*SettleMachineCallResultResponse, error)
+	SettleSubAgentCall(ctx context.Context, in *SettleSubAgentCallRequest, opts ...grpc.CallOption) (*SettleSubAgentCallResponse, error)
 	ResolveTransientAttachment(ctx context.Context, in *ResolveTransientAttachmentRequest, opts ...grpc.CallOption) (*ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(ctx context.Context, in *ResolveAttachmentRequest, opts ...grpc.CallOption) (*ResolveAttachmentResponse, error)
 	ClaimMcpToolResult(ctx context.Context, in *ClaimMcpToolResultRequest, opts ...grpc.CallOption) (*ClaimMcpToolResultResponse, error)
@@ -335,16 +335,6 @@ func (c *agentControllerServiceClient) AwaitChildInterrupt(ctx context.Context, 
 	return out, nil
 }
 
-func (c *agentControllerServiceClient) CloseChildControl(ctx context.Context, in *CloseChildControlRequest, opts ...grpc.CallOption) (*CloseChildControlResponse, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(CloseChildControlResponse)
-	err := c.cc.Invoke(ctx, AgentControllerService_CloseChildControl_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 func (c *agentControllerServiceClient) CloseApprovalReviewer(ctx context.Context, in *CloseApprovalReviewerRequest, opts ...grpc.CallOption) (*CloseApprovalReviewerResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CloseApprovalReviewerResponse)
@@ -409,6 +399,16 @@ func (c *agentControllerServiceClient) SettleMachineCallResult(ctx context.Conte
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SettleMachineCallResultResponse)
 	err := c.cc.Invoke(ctx, AgentControllerService_SettleMachineCallResult_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *agentControllerServiceClient) SettleSubAgentCall(ctx context.Context, in *SettleSubAgentCallRequest, opts ...grpc.CallOption) (*SettleSubAgentCallResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SettleSubAgentCallResponse)
+	err := c.cc.Invoke(ctx, AgentControllerService_SettleSubAgentCall_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -541,7 +541,6 @@ type AgentControllerServiceServer interface {
 	ReadAgentMail(context.Context, *ReadAgentMailRequest) (*ReadAgentMailResponse, error)
 	AdmitChildInterrupt(context.Context, *AdmitChildInterruptRequest) (*AdmitChildInterruptResponse, error)
 	AwaitChildInterrupt(context.Context, *AwaitChildInterruptRequest) (*AwaitChildInterruptResponse, error)
-	CloseChildControl(context.Context, *CloseChildControlRequest) (*CloseChildControlResponse, error)
 	CloseApprovalReviewer(context.Context, *CloseApprovalReviewerRequest) (*CloseApprovalReviewerResponse, error)
 	MarkChildThreadActive(context.Context, *MarkChildThreadActiveRequest) (*MarkChildThreadActiveResponse, error)
 	AdmitToolCall(context.Context, *AdmitToolCallRequest) (*AdmitToolCallResponse, error)
@@ -549,6 +548,7 @@ type AgentControllerServiceServer interface {
 	CancelToolCall(context.Context, *CancelToolCallRequest) (*CancelToolCallResponse, error)
 	AwaitToolCall(context.Context, *AwaitToolCallRequest) (*AwaitToolCallResponse, error)
 	SettleMachineCallResult(context.Context, *SettleMachineCallResultRequest) (*SettleMachineCallResultResponse, error)
+	SettleSubAgentCall(context.Context, *SettleSubAgentCallRequest) (*SettleSubAgentCallResponse, error)
 	ResolveTransientAttachment(context.Context, *ResolveTransientAttachmentRequest) (*ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(context.Context, *ResolveAttachmentRequest) (*ResolveAttachmentResponse, error)
 	ClaimMcpToolResult(context.Context, *ClaimMcpToolResultRequest) (*ClaimMcpToolResultResponse, error)
@@ -635,9 +635,6 @@ func (UnimplementedAgentControllerServiceServer) AdmitChildInterrupt(context.Con
 func (UnimplementedAgentControllerServiceServer) AwaitChildInterrupt(context.Context, *AwaitChildInterruptRequest) (*AwaitChildInterruptResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AwaitChildInterrupt not implemented")
 }
-func (UnimplementedAgentControllerServiceServer) CloseChildControl(context.Context, *CloseChildControlRequest) (*CloseChildControlResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method CloseChildControl not implemented")
-}
 func (UnimplementedAgentControllerServiceServer) CloseApprovalReviewer(context.Context, *CloseApprovalReviewerRequest) (*CloseApprovalReviewerResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CloseApprovalReviewer not implemented")
 }
@@ -658,6 +655,9 @@ func (UnimplementedAgentControllerServiceServer) AwaitToolCall(context.Context, 
 }
 func (UnimplementedAgentControllerServiceServer) SettleMachineCallResult(context.Context, *SettleMachineCallResultRequest) (*SettleMachineCallResultResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SettleMachineCallResult not implemented")
+}
+func (UnimplementedAgentControllerServiceServer) SettleSubAgentCall(context.Context, *SettleSubAgentCallRequest) (*SettleSubAgentCallResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SettleSubAgentCall not implemented")
 }
 func (UnimplementedAgentControllerServiceServer) ResolveTransientAttachment(context.Context, *ResolveTransientAttachmentRequest) (*ResolveTransientAttachmentResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveTransientAttachment not implemented")
@@ -1107,24 +1107,6 @@ func _AgentControllerService_AwaitChildInterrupt_Handler(srv interface{}, ctx co
 	return interceptor(ctx, in, info, handler)
 }
 
-func _AgentControllerService_CloseChildControl_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CloseChildControlRequest)
-	if err := dec(in); err != nil {
-		return nil, err
-	}
-	if interceptor == nil {
-		return srv.(AgentControllerServiceServer).CloseChildControl(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: AgentControllerService_CloseChildControl_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AgentControllerServiceServer).CloseChildControl(ctx, req.(*CloseChildControlRequest))
-	}
-	return interceptor(ctx, in, info, handler)
-}
-
 func _AgentControllerService_CloseApprovalReviewer_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CloseApprovalReviewerRequest)
 	if err := dec(in); err != nil {
@@ -1247,6 +1229,24 @@ func _AgentControllerService_SettleMachineCallResult_Handler(srv interface{}, ct
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AgentControllerServiceServer).SettleMachineCallResult(ctx, req.(*SettleMachineCallResultRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AgentControllerService_SettleSubAgentCall_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SettleSubAgentCallRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentControllerServiceServer).SettleSubAgentCall(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentControllerService_SettleSubAgentCall_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentControllerServiceServer).SettleSubAgentCall(ctx, req.(*SettleSubAgentCallRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1527,10 +1527,6 @@ var AgentControllerService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _AgentControllerService_AwaitChildInterrupt_Handler,
 		},
 		{
-			MethodName: "CloseChildControl",
-			Handler:    _AgentControllerService_CloseChildControl_Handler,
-		},
-		{
 			MethodName: "CloseApprovalReviewer",
 			Handler:    _AgentControllerService_CloseApprovalReviewer_Handler,
 		},
@@ -1557,6 +1553,10 @@ var AgentControllerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SettleMachineCallResult",
 			Handler:    _AgentControllerService_SettleMachineCallResult_Handler,
+		},
+		{
+			MethodName: "SettleSubAgentCall",
+			Handler:    _AgentControllerService_SettleSubAgentCall_Handler,
 		},
 		{
 			MethodName: "ResolveTransientAttachment",

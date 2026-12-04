@@ -98,6 +98,20 @@ func CloseOutCallTx(
 		}
 		return ClosedCall{ToolUseEventID: call.ToolUseEventID, Result: settled.Result}, nil
 	}
+	if IsSubAgentRoute(call.RouteCapability) && call.Status == "resolving" && call.Decision.String != "deny" {
+		noEffect := MessageNoEffect
+		if cause == CancelArchive {
+			noEffect = MessageArchivedNoEffect
+		}
+		result, err := SettleSubAgentCallTx(ctx, tx, SubAgentCallSettlement{
+			Scope: scope, Thread: thread, ToolUseEventID: call.ToolUseEventID, Turn: SubAgentTurnStops,
+			NoEffectMessage: noEffect, RuntimeWriteID: runtimeWriteID, Now: now,
+		})
+		if err != nil {
+			return ClosedCall{}, err
+		}
+		return ClosedCall{ToolUseEventID: call.ToolUseEventID, Result: result}, nil
+	}
 	message, callStatus := closeoutText(call, cause, waiting)
 	written, err := WriteToolResultTx(ctx, tx, ToolResultWrite{
 		Scope: scope, Thread: thread, ToolUseEventID: call.ToolUseEventID, Result: ErrorToolResult(message),
