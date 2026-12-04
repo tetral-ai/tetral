@@ -661,6 +661,62 @@ impl<'r> ToolTurns<'r> {
         }
     }
 
+    pub fn close_request(&mut self, interrupt: &str) -> agent_runtime::InterruptRequest {
+        let order = self.next_order();
+        self.stored.place_close(interrupt, order);
+        self.stored.deliver(interrupt);
+        agent_runtime::InterruptRequest {
+            workspace_id: WORKSPACE.to_owned(),
+            session_id: SESSION.to_owned(),
+            session_thread_id: THREAD.to_owned(),
+            binding_id: binding(SESSION),
+            binding_generation: BINDING_GENERATION,
+            target_runtime_id: RUNTIME_ID.to_owned(),
+            runtime_input_id: interrupt.to_owned(),
+            origin: agent_runtime::InterruptOrigin::Agent.into(),
+            interrupt_ref: Some(agent_runtime::InterruptRef {
+                call_id: format!("call_{interrupt}"),
+            }),
+            runtime_process_id: PROCESS.to_owned(),
+            accept_order: order,
+        }
+    }
+
+    pub fn mail_request(
+        &mut self,
+        delivery: &str,
+        content: &str,
+    ) -> agent_runtime::AcceptAgentMailRequest {
+        let order = self.next_order();
+        let input = format!("agent_mail:{delivery}");
+        self.stored.place_mail(&input, order, content);
+        self.stored.deliver(&input);
+        agent_runtime::AcceptAgentMailRequest {
+            workspace_id: WORKSPACE.to_owned(),
+            session_id: SESSION.to_owned(),
+            session_thread_id: THREAD.to_owned(),
+            binding_id: binding(SESSION),
+            binding_generation: BINDING_GENERATION,
+            target_runtime_id: RUNTIME_ID.to_owned(),
+            runtime_input_id: input,
+            delivery_id: delivery.to_owned(),
+            content: content.to_owned(),
+            runtime_process_id: PROCESS.to_owned(),
+            input_order: order,
+        }
+    }
+
+    pub fn mail(
+        &self,
+        request: agent_runtime::AcceptAgentMailRequest,
+    ) -> Call<agent_runtime::AcceptAgentMailResponse> {
+        use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
+        self.harness
+            .served(request, |commands, request| async move {
+                commands.accept_agent_mail(request).await
+            })
+    }
+
     pub fn apply_config(
         &mut self,
         config: Value,

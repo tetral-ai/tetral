@@ -37,6 +37,7 @@ const MESSAGES: &str = "messages";
 const CONFIRMATION: &str = "tool_confirmation";
 const TASK_NOTIFICATION: &str = "task_notification";
 const INTERRUPT: &str = "interrupt_control";
+const AGENT_MAIL: &str = "agent_mail";
 const PARKED: &str = "parked";
 const CLOSED: &str = "closed_for_runtime";
 const MACHINE_TOOL: &str = "machine_tool";
@@ -260,6 +261,31 @@ impl StoredThread {
 
     pub fn place_task_end(&mut self, input: &str, order: i64, payload: &str) {
         self.place_row(input, order, TASK_NOTIFICATION, payload.to_owned());
+    }
+
+    pub fn place_mail(&mut self, input: &str, order: i64, content: &str) {
+        self.place_row(input, order, AGENT_MAIL, content.to_owned());
+    }
+
+    pub fn commit_the_interrupt_of(&mut self, held: &HeldCall) {
+        let asked = held.request::<agent_controller::CommitInputsRequest>();
+        assert!(
+            held.method == "CommitInputs" && asked.interrupt_ref.is_some(),
+            "the store commits ahead of its answer only the commit of an interrupt"
+        );
+        self.interrupt_receipt(&asked.runtime_input_id);
+    }
+
+    pub fn parked_inputs(&self) -> Vec<String> {
+        self.mailbox
+            .values()
+            .filter(|input| {
+                self.rows
+                    .get(*input)
+                    .is_some_and(|row| row.status == PARKED)
+            })
+            .cloned()
+            .collect()
     }
 
     pub fn reopen(&mut self) {
@@ -1201,8 +1227,21 @@ impl StoredThread {
             .get(input)
             .filter(|row| row.kind == CONFIRMATION)
             .map(|row| parsed(&row.content));
-        let entry = match answer {
-            Some(answer) => {
+        let mail = self
+            .rows
+            .get(input)
+            .filter(|row| row.kind == AGENT_MAIL)
+            .map(|row| parsed(&row.content));
+        let entry = match (answer, mail) {
+            (_, Some(mail)) => agent_controller::LoadedEntry {
+                sequence,
+                kind: "user".to_owned(),
+                source: Some("agent_message".to_owned()),
+                input_key: Some(input.to_owned()),
+                parts_json: vec![json!({"type": "text", "text": mail["text"]}).to_string()],
+                ..Default::default()
+            },
+            (Some(answer), None) => {
                 let text = match (
                     answer[0]["result"].as_str(),
                     answer[0]["deny_message"].as_str(),
@@ -1222,7 +1261,7 @@ impl StoredThread {
                     ..Default::default()
                 }
             }
-            None => {
+            (None, None) => {
                 let parts_json = match self.parts.get(input) {
                     Some(parts) => parts.clone(),
                     None => {
