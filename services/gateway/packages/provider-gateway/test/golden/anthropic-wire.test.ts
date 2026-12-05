@@ -225,7 +225,7 @@ describe("provider golden fixture provenance", () => {
 		}
 	});
 
-	test("sends the output schema of an openai/gpt-6-luna request as a JSON schema format", async () => {
+	test("sends the output schema of an openai/gpt-6-luna request as a strict JSON schema format that requires every field", async () => {
 		const outputSchemaJson = await readFile(ApprovalReviewerOutputSchemaUrl, "utf8");
 		const mock = createMockAnthropicServer(await readFile(OpenAIFixtureUrl, "utf8"));
 		const registry = new ProviderClientRegistry({ fetch: mock.fetch });
@@ -245,9 +245,21 @@ describe("provider golden fixture provenance", () => {
 			expect(mock.requests).toHaveLength(1);
 			const { body } = mock.requests[0]!;
 			expect(body.model).toBe("gpt-6-luna");
-			expect((body.text as Record<string, unknown> | undefined)?.format).toMatchObject({
+			expect((body.text as Record<string, unknown> | undefined)?.format).toEqual({
 				type: "json_schema",
-				schema: JSON.parse(outputSchemaJson),
+				strict: true,
+				name: "response",
+				schema: {
+					type: "object",
+					additionalProperties: false,
+					required: ["outcome", "risk_level", "user_authorization", "rationale"],
+					properties: {
+						outcome: { type: "string", enum: ["allow", "deny"] },
+						risk_level: { type: "string", enum: ["low", "medium", "high", "critical"] },
+						user_authorization: { type: "string", enum: ["unknown", "low", "medium", "high"] },
+						rationale: { type: "string" },
+					},
+				},
 			});
 		} finally {
 			await mock.close();

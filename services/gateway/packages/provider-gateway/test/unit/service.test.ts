@@ -21,6 +21,7 @@ import { ProviderRequestLoweringError, ProviderStreamTimeoutError } from "@tetra
 import { ProviderGatewayServiceShell } from "../../src/service.js";
 import { writeProviderStreamEvents } from "../../src/grpc-server.js";
 import { unusedProviderFetch, validProviderRequest, writtenLogs } from "./fixtures.js";
+import type { FetchFunction } from "@ai-sdk/provider-utils";
 import { ExpiredDocumentNote, ExpiredImageNote } from "../../src/media.js";
 import type { MediaFetchInput, RequestMediaSource } from "../../src/media.js";
 import { createJsonLogger, providerGatewayDeclarations } from "../../src/logger.js";
@@ -40,6 +41,11 @@ const approvalReviewerOutputSchemaJson = await readFile(
   new URL("../../../../../agent-runtime/assets/approval-reviewer-output-schema.json", import.meta.url),
   "utf8",
 );
+const answerSchemaOfAReview = '{"type":"object","additionalProperties":false,"required":["outcome"],"properties":{"outcome":{"enum":["allow","deny"]},"risk_level":{"enum":["low","medium","high","critical"]},"user_authorization":{"enum":["unknown","low","medium","high"]},"rationale":{"type":"string"}}}';
+const answersOfTheProviders = {
+  "/responses": await readFile(new URL("../golden/fixtures/openai-gpt-5.5-responses-live-2026-07-06.sse", import.meta.url), "utf8"),
+  "/messages": await readFile(new URL("../golden/fixtures/anthropic-claude-opus-4-8-live-2026-07-03.sse", import.meta.url), "utf8"),
+};
 
 describe("ProviderGatewayServiceShell", () => {
   test("preview factory follows validation and binding admission and never gates complete frames", async () => {
@@ -202,6 +208,142 @@ describe("ProviderGatewayServiceShell", () => {
       await expectGrpcCode(collectEvents(service.streamProviderRequest(request, metadata())), status.INVALID_ARGUMENT);
     }
     expect(pool.selectCalls).toBe(0);
+  });
+
+  test("a reviewer thread's request leaves the Gateway with the effort that it names or, when its model does not list that effort, with the model's default, and another thread's request that names one never leaves", async () => {
+    const providers = scriptedProviders();
+    const logs: unknown[] = [];
+    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
+      logger: writtenLogs(logs),
+      credentialResolver: platformCredentialResolver(new RecordingPlatformCredentialPool(["pfk_reviewer"])),
+      providerStreamer: new ProviderClientRegistry({ fetch: providers.fetch }),
+    });
+    const review = ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER;
+    const summaryOfAReview = ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER_COMPACTION;
+    const main = ProviderRequestKind.PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST;
+    const summary = ProviderRequestKind.PROVIDER_REQUEST_KIND_COMPACTION_SUMMARY;
+    const asks = (requestKind: ProviderRequestKind, providerId: string, modelId: string, variant: string) => validProviderRequest({
+      requestKind,
+      model: { providerId, modelId, variant },
+      outputSchemaJson: requestKind === review ? answerSchemaOfAReview : undefined,
+    });
+    const leavesWith = async (request: ProviderRequest) => {
+      const before = providers.sent.length;
+      const events = await collectEvents(service.streamProviderRequest(request, metadata()));
+      expect(events.filter((event) => event.providerError !== undefined)).toEqual([]);
+      expect(events.at(-1)?.type).toBe(ProviderStreamEventType.PROVIDER_STREAM_EVENT_TYPE_FINISH);
+      expect(providers.sent).toHaveLength(before + 1);
+      return providers.sent[before]!.effort;
+    };
+
+    expect(await leavesWith(asks(review, "anthropic", "claude-opus-5-5", "low"))).toBe("low");
+    expect(await leavesWith(asks(review, "anthropic", "claude-opus-5-5", "none"))).toBe("medium");
+    expect(await leavesWith(asks(review, "openai", "gpt-6-luna", "low"))).toBe("low");
+    expect(await leavesWith(asks(review, "openai", "gpt-6-luna", "max"))).toBe("medium");
+    expect(await leavesWith(asks(summaryOfAReview, "openai", "gpt-6-luna", "low"))).toBe("low");
+    expect(await leavesWith(asks(summaryOfAReview, "openai", "gpt-6-luna", "max"))).toBe("medium");
+    expect(await leavesWith(asks(summaryOfAReview, "anthropic", "claude-opus-5-5", "high"))).toBe("high");
+    expect(await leavesWith(asks(summaryOfAReview, "anthropic", "claude-opus-5-5", "none"))).toBe("medium");
+    expect(await leavesWith(asks(main, "openai", "gpt-6-luna", ""))).toBe("medium");
+    expect(await leavesWith(asks(main, "anthropic", "claude-opus-5-5", ""))).toBe("medium");
+
+    const left = providers.sent.length;
+    logs.length = 0;
+    const refused = [
+      asks(main, "openai", "gpt-6-luna", "low"),
+      asks(summary, "openai", "gpt-6-luna", "low"),
+      asks(main, "anthropic", "claude-opus-5-5", "low"),
+      asks(review, "openai", "gpt-6-luna", "e".repeat(129)),
+      asks(summaryOfAReview, "openai", "gpt-6-luna", "e".repeat(129)),
+    ];
+    for (const request of refused) {
+      await expectGrpcCode(collectEvents(service.streamProviderRequest(request, metadata())), status.INVALID_ARGUMENT);
+    }
+    expect(providers.sent).toHaveLength(left);
+    expect(logs.map((record) => (record as Record<string, unknown>)["error.code"])).toEqual(refused.map(() => "unsupported_model_variant"));
+    await expectGrpcCode(collectEvents(service.streamProviderRequest({ ...asks(summaryOfAReview, "openai", "gpt-6-luna", "low"), outputSchemaJson: answerSchemaOfAReview }, metadata())), status.INVALID_ARGUMENT);
+    expect(providers.sent).toHaveLength(left);
+    expect((logs.at(-1) as Record<string, unknown>)["error.code"]).toBe("invalid_output_schema");
+  });
+
+  test("the answer schema of a review leaves for OpenAI as a strict schema that requires each of its four fields and for Anthropic as the review carries it", async () => {
+    expect(approvalReviewerOutputSchemaJson).toBe(`${answerSchemaOfAReview}\n`);
+    const providers = scriptedProviders();
+    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
+      credentialResolver: platformCredentialResolver(new RecordingPlatformCredentialPool(["pfk_reviewer"])),
+      providerStreamer: new ProviderClientRegistry({ fetch: providers.fetch }),
+    });
+    const review = (providerId: string, modelId: string, outputSchemaJson: string) => validProviderRequest({
+      requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+      model: { providerId, modelId, variant: "low" },
+      outputSchemaJson,
+    });
+    const fields = {
+      outcome: ["allow", "deny"],
+      risk_level: ["low", "medium", "high", "critical"],
+      user_authorization: ["unknown", "low", "medium", "high"],
+    };
+
+    await collectEvents(service.streamProviderRequest(review("openai", "gpt-6-luna", answerSchemaOfAReview), metadata()));
+    await collectEvents(service.streamProviderRequest(review("anthropic", "claude-opus-5-5", answerSchemaOfAReview), metadata()));
+    await collectEvents(service.streamProviderRequest(review("openai", "gpt-6-luna", JSON.stringify({
+      type: "object",
+      properties: { verdict: { type: "object", properties: { outcome: { enum: ["allow", "deny"] }, notes: { type: "array", items: { type: "object", properties: { text: { type: "string" } } } } } } },
+    })), metadata()));
+
+    expect(providers.sent.map((request) => request.answerFormat)).toEqual([
+      {
+        type: "json_schema",
+        strict: true,
+        name: "response",
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["outcome", "risk_level", "user_authorization", "rationale"],
+          properties: {
+            outcome: { type: "string", enum: fields.outcome },
+            risk_level: { type: "string", enum: fields.risk_level },
+            user_authorization: { type: "string", enum: fields.user_authorization },
+            rationale: { type: "string" },
+          },
+        },
+      },
+      {
+        type: "json_schema",
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["outcome"],
+          properties: {
+            outcome: { enum: fields.outcome },
+            risk_level: { enum: fields.risk_level },
+            user_authorization: { enum: fields.user_authorization },
+            rationale: { type: "string" },
+          },
+        },
+      },
+      {
+        type: "json_schema",
+        strict: true,
+        name: "response",
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          required: ["verdict"],
+          properties: {
+            verdict: {
+              type: "object",
+              additionalProperties: false,
+              required: ["outcome", "notes"],
+              properties: {
+                outcome: { type: "string", enum: fields.outcome },
+                notes: { type: "array", items: { type: "object", additionalProperties: false, required: ["text"], properties: { text: { type: "string" } } } },
+              },
+            },
+          },
+        },
+      },
+    ]);
   });
 
   test("invalid requests log each independently bounded identity and validation class", async () => {
@@ -2112,6 +2254,33 @@ function createService(
     logger: logger ?? { info: () => undefined, error: () => undefined },
     ...shellOverrides,
   });
+}
+
+function scriptedProviders(): {
+  readonly sent: Array<{ readonly effort: unknown; readonly answerFormat: unknown }>;
+  readonly fetch: FetchFunction;
+} {
+  const sent: Array<{ readonly effort: unknown; readonly answerFormat: unknown }> = [];
+  const fetch: FetchFunction = Object.assign(
+    async (input: Parameters<FetchFunction>[0], init?: Parameters<FetchFunction>[1]): Promise<Response> => {
+      const request = new Request(input, init);
+      const route = (["/responses", "/messages"] as const).find((path) => new URL(request.url).pathname.endsWith(path));
+      if (route === undefined) {
+        throw new Error(`no provider is scripted at ${new URL(request.url).pathname}`);
+      }
+      const body = await request.json() as {
+        readonly reasoning?: { readonly effort?: unknown };
+        readonly text?: { readonly format?: unknown };
+        readonly output_config?: { readonly effort?: unknown; readonly format?: unknown };
+      };
+      sent.push(route === "/responses"
+        ? { effort: body.reasoning?.effort, answerFormat: body.text?.format }
+        : { effort: body.output_config?.effort, answerFormat: body.output_config?.format });
+      return new Response(answersOfTheProviders[route], { headers: { "content-type": "text/event-stream" } });
+    },
+    { preconnect: () => {} },
+  );
+  return { sent, fetch };
 }
 
 function platformCredentialResolver(pool: PlatformCredentialPool): ProviderCredentialResolver {

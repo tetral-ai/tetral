@@ -20,6 +20,7 @@ import {
 export const MaxIdBytes = 128;
 export const MaxTokenBytes = 1024;
 export const MaxTextBytes = 64 * 1024;
+export const MaxApprovalReviewInstructionsBytes = MaxTextBytes + 4 * 1024;
 export const MaxProviderContextTextJsonBytes = ContentLimits.MaxProviderContextTextJsonBytes;
 export const MaxProviderRequestToolOutputJsonBytes = ContentLimits.MaxProviderRequestToolOutputJsonBytes;
 const MaxProviderToolCallInputJsonBytes = ContentLimits.MaxProviderToolCallInputJsonBytes;
@@ -45,6 +46,14 @@ export function validProviderToolCallInputJson(value: string): boolean {
 }
 export function validProviderMetadataJson(value: string): boolean {
   return validMetadata(value);
+}
+
+export function reviewerThreadRequest(kind: ProviderRequestKind): boolean {
+	return (
+		kind === ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER ||
+		kind ===
+			ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER_COMPACTION
+	);
 }
 
 export type ValidationResult =
@@ -113,7 +122,11 @@ export function validateProviderRequest(
 	) {
 		return invalidRequest("invalid_model", "model");
 	}
-	if (request.model.variant !== "") {
+	if (
+		request.model.variant !== "" &&
+		(!reviewerThreadRequest(request.requestKind) ||
+			invalidBytes(request.model.variant, MaxIdBytes))
+	) {
 		return invalidRequest("unsupported_model_variant", "model.variant");
 	}
 	for (const segment of request.system) {
@@ -133,7 +146,13 @@ export function validateProviderRequest(
 				SystemCacheHint.SYSTEM_CACHE_HINT_SESSION,
 				SystemCacheHint.SYSTEM_CACHE_HINT_NONE,
 			) ||
-			invalidBytes(segment.text, MaxTextBytes)
+			invalidBytes(
+				segment.text,
+				segment.kind ===
+					SystemSegmentKind.SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY
+					? MaxApprovalReviewInstructionsBytes
+					: MaxTextBytes,
+			)
 		) {
 			return invalidRequest("invalid_system_segment", "system");
 		}

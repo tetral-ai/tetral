@@ -34,6 +34,13 @@ const approvalReviewerOutputSchemaJson = await readFile(
 	),
 	"utf8",
 );
+const reviewMaterialGuide = await readFile(
+	new URL(
+		"../../../../../agent-runtime/assets/approval-reviewer-material.md",
+		import.meta.url,
+	),
+	"utf8",
+);
 
 describe("Gateway protocol bounds", () => {
   test("preserves real AgentController Start ACK identity separately from new Gateway content IDs", () => {
@@ -276,6 +283,89 @@ describe("Gateway protocol bounds", () => {
 					}),
 				),
 			).toEqual({ ok: true });
+		}
+	});
+
+	test("a request names an effort only when it is a reviewer thread's, and no longer than an identifier", () => {
+		const refusal = {
+			ok: false,
+			message: "invalid internal request",
+			code: "unsupported_model_variant",
+			member: "model.variant",
+		} as const;
+		const named = (requestKind: ProviderRequestKind, variant: string) =>
+			validateProviderRequest(
+				validProviderRequest({
+					requestKind,
+					model: { providerId: "openai", modelId: "gpt-6-luna", variant },
+					outputSchemaJson:
+						requestKind ===
+						ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER
+							? approvalReviewerOutputSchemaJson
+							: undefined,
+				}),
+			);
+		for (const requestKind of [
+			ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+			ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER_COMPACTION,
+		]) {
+			expect(named(requestKind, "low")).toEqual({ ok: true });
+			expect(named(requestKind, "an effort that no model lists")).toEqual({
+				ok: true,
+			});
+			expect(named(requestKind, "e".repeat(128))).toEqual({ ok: true });
+			expect(named(requestKind, "e".repeat(129))).toEqual(refusal);
+			expect(named(requestKind, "é".repeat(64))).toEqual({ ok: true });
+			expect(named(requestKind, `${"é".repeat(64)}e`)).toEqual(refusal);
+		}
+		for (const requestKind of [
+			ProviderRequestKind.PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST,
+			ProviderRequestKind.PROVIDER_REQUEST_KIND_COMPACTION_SUMMARY,
+		]) {
+			expect(named(requestKind, "")).toEqual({ ok: true });
+			expect(named(requestKind, "low")).toEqual(refusal);
+		}
+	});
+
+	test("the review instructions hold the longest policy an operator may give and the guide, and every other segment keeps the bound of a text", () => {
+		const refusal = {
+			ok: false,
+			message: "invalid internal request",
+			code: "invalid_system_segment",
+			member: "system",
+		} as const;
+		const segment = (kind: SystemSegmentKind, text: string) =>
+			validateProviderRequest(
+				validProviderRequest({
+					requestKind:
+						ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+					outputSchemaJson: approvalReviewerOutputSchemaJson,
+					system: [
+						{ kind, text, cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE },
+					],
+				}),
+			);
+		const reviewInstructions =
+			SystemSegmentKind.SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY;
+		const longestPolicy = `${"p".repeat(65_536)}\n\n${reviewMaterialGuide}`;
+		expect(reviewMaterialGuide.length).toBeGreaterThan(1_000);
+		expect(segment(reviewInstructions, longestPolicy)).toEqual({ ok: true });
+		expect(segment(reviewInstructions, "p".repeat(65_536 + 4_096))).toEqual({
+			ok: true,
+		});
+		expect(
+			segment(reviewInstructions, "p".repeat(65_536 + 4_096 + 1)),
+		).toEqual(refusal);
+		for (const kind of [
+			SystemSegmentKind.SYSTEM_SEGMENT_KIND_BASE,
+			SystemSegmentKind.SYSTEM_SEGMENT_KIND_TOOL_GUIDANCE,
+			SystemSegmentKind.SYSTEM_SEGMENT_KIND_AGENT,
+			SystemSegmentKind.SYSTEM_SEGMENT_KIND_DRIVES,
+			SystemSegmentKind.SYSTEM_SEGMENT_KIND_COMPUTERS,
+		]) {
+			expect(segment(kind, "p".repeat(65_536))).toEqual({ ok: true });
+			expect(segment(kind, "p".repeat(65_537))).toEqual(refusal);
+			expect(segment(kind, longestPolicy)).toEqual(refusal);
 		}
 	});
 

@@ -260,8 +260,8 @@ session-key only.
 | --- | --- | --- |
 | `agent_provider_request` | Bound `session_provider_auth` credential by `(workspace_id, session_id, provider_id)` of the request's model when present; else platform pool for a `platformHosted` provider | A bound credential that is missing/revoked/archived/wrong-provider/undecryptable/refresh-failed fails closed with **no** fallback to platform access; a no-credential request on a non-hosted provider → `credential_required` |
 | `compaction_summary` | Resolved identically to `agent_provider_request` — the session's current model on the session's own credential path | Same as above; failure follows the compaction failure path |
-| `approval_reviewer` | Platform-owned reviewer credential from the pool; its request schema is lowered by the selected route's `native_json_schema` or `json_object` capability | Unsupported routes fail before provider construction; Reviewer failure never touches the user's session credential |
-| `approval_reviewer_compaction` | Resolved identically to `approval_reviewer` (platform reviewer credential); lowered like a compaction otherwise | Never falls back to the session credential |
+| `approval_reviewer` | Platform-owned reviewer credential from the pool; its request schema is lowered by the selected route's `native_json_schema` or `json_object` capability, and the effort that its model variant names is sent when the model's rules list it | Unsupported routes fail before provider construction; Reviewer failure never touches the user's session credential |
+| `approval_reviewer_compaction` | Resolved identically to `approval_reviewer` (platform reviewer credential); lowered like a compaction otherwise, with the effort of its model variant as `approval_reviewer` has it | Never falls back to the session credential |
 
 Decrypted plaintext exists only in process memory and inside TLS to the
 provider — never logged, never in any `ProviderStreamEvent`, never returned to
@@ -401,7 +401,14 @@ it preserves the stated invariants and passes the named suites.
   a negative value is malformed.
 - **Field bounds.** Short free text (system segments, tool descriptions, source
   paths, provider-error messages) has a fixed 64 KiB sanity bound that is sized
-  to no payload; message text and reasoning are bounded by
+  to no payload. The one exception is the segment of the review instructions
+  (`SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY`), bounded at 64 KiB plus
+  4 KiB (`MaxApprovalReviewInstructionsBytes`): it holds an operator's review
+  policy of at most 64 KiB, a blank line and the Runtime's material guide. A
+  model variant is accepted only on a request of a reviewer thread
+  (`approval_reviewer`, `approval_reviewer_compaction`), at most 128 bytes
+  long; every other request that names one is refused with
+  `unsupported_model_variant`. Message text and reasoning are bounded by
   `MaxProviderContextTextJsonBytes` instead, measured, as the Runtime measures
   it, on the text's JSON string form so that escape-dense content meets one
   limit. A tool result holds its output as one text or as a list of parts,
@@ -479,7 +486,13 @@ it preserves the stated invariants and passes the named suites.
   keep a result's media inside the result; the openai-compatible family gets
   the result's text parts joined with a line feed, and the media of an
   Assistant turn's results in one user message directly after them. Lowering
-  holds no result text of its own. The ten-model set is closed.
+  holds no result text of its own. A reviewer thread's request that names an
+  effort its model's rules do not list leaves with the model's default effort
+  and no error; any other request with such a variant is a protocol error. The
+  output schema of a review goes to the OpenAI family with every property of
+  each object required and no other property allowed, the form that the
+  Responses API's strict JSON schema format accepts, and to every other family
+  as the request carries it. The ten-model set is closed.
 - **Conformance.** `packages/lowering/test/unit/*-request.test.ts` (per-rule,
   table-driven), `stream.test.ts`, `usage.test.ts`, `errors.test.ts`,
   `rules-invariants.test.ts`; the golden wire suite pins outbound bytes.

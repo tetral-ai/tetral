@@ -3,6 +3,7 @@ import type { SQLSource } from "@tetral/ts-dbconnect";
 import {
   ProviderRequestKind,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import { reviewerThreadRequest } from "@tetral/gateway-protocol/src/bounds.js";
 import { normalizeProviderError } from "@tetral/gateway-lowering/src/errors.js";
 import { lookupGatewayModel } from "./catalog.js";
 import { decryptAES256GCM } from "./crypto.js";
@@ -274,10 +275,7 @@ export class ProviderCredentialResolver {
     if (entry === undefined) {
       return failClosed("provider_unavailable", "Provider model is not approved by the Gateway catalog.");
     }
-    if (
-      request.requestKind === ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER ||
-      request.requestKind === ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER_COMPACTION
-    ) {
+    if (reviewerThreadRequest(request.requestKind)) {
       return await this.resolvePlatform(entry, options);
     }
     if (

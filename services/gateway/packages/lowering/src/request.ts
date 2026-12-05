@@ -41,6 +41,7 @@ import type {
   RuntimeToolDefinition,
   SystemSegment,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
+import { reviewerThreadRequest } from "@tetral/gateway-protocol/src/bounds.js";
 import { ProviderRequestLoweringError } from "./errors.js";
 import type { ProviderRules } from "./rules/rules.js";
 
@@ -214,9 +215,12 @@ const PdfFilename = "document.pdf";
  * Tool schemas and the request-level structured
  * output schema use the selected schema strategy; the latter is accepted only
  * for an approval-reviewer request on a model that enables it. Provider options
- * retain the model's frozen defaults for an empty variant, validate any nonempty
- * effort variant, and either omit or clamp the output-token field as directed by
- * the rules.
+ * retain the model's frozen defaults for an empty variant and for a variant that
+ * a reviewer thread's request names and the rules do not list, validate any other
+ * nonempty effort variant, and either omit or clamp the output-token field as
+ * directed by the rules. The output schema of a request for the OpenAI family
+ * requires every property of each object and allows no other, the form that its
+ * strict JSON schema format accepts.
  *
  * @param request - Validated protocol snapshot for one provider invocation.
  * @param rules - Closed provider/model behavior selected for `request.model`.
@@ -674,10 +678,44 @@ function lowerRequestStructuredOutput(request: ProviderRequest, rules: ProviderR
   if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
     throw invalidReviewerOutputSchema("Approval reviewer output schema must be a JSON object.");
   }
+  const lowered = lowerJsonSchema(schema, rules);
   return {
     strategy: rules.structuredOutputStrategy,
-    schema: wrapJsonSchema(lowerJsonSchema(schema, rules)),
+    schema: wrapJsonSchema(rules.providerFamily === "openai" ? requireEveryProperty(lowered) : lowered),
   };
+}
+
+function requireEveryProperty(schema: unknown): unknown {
+  if (Array.isArray(schema)) {
+    return schema.map(requireEveryProperty);
+  }
+  if (typeof schema !== "object" || schema === null) {
+    return schema;
+  }
+  const output: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    switch (key) {
+      case "properties":
+      case "$defs":
+      case "definitions":
+        output[key] = Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([name, member]) => [name, requireEveryProperty(member)]));
+        break;
+      case "items":
+      case "anyOf":
+      case "oneOf":
+      case "allOf":
+        output[key] = requireEveryProperty(value);
+        break;
+      default:
+        output[key] = value;
+        break;
+    }
+  }
+  if (output.type === "object") {
+    output.required = Object.keys(output.properties as Record<string, unknown>);
+    output.additionalProperties = false;
+  }
+  return output;
 }
 
 function invalidReviewerOutputSchema(message: string): ProviderRequestLoweringError {
@@ -693,7 +731,7 @@ function invalidReviewerOutputSchema(message: string): ProviderRequestLoweringEr
 function lowerProviderOptions(request: ProviderRequest, rules: ProviderRules, options: LowerProviderRequestOptions): LoweredProviderOptions {
   const providerOptions = applyRequestProviderOptions(
     applyDynamicProviderOptions(
-      mergeProviderOptionEffort(rules.providerOptions, request.model?.variant ?? "", rules),
+      mergeProviderOptionEffort(rules.providerOptions, request, rules),
       request,
       options,
       rules,
@@ -780,9 +818,10 @@ function providerToolOptions(toolOptions: NonNullable<ProviderRules["toolOptions
 
 function mergeProviderOptionEffort(
   providerOptions: Readonly<Record<string, unknown>>,
-  variant: string,
+  request: ProviderRequest,
   rules: ProviderRules,
 ): Readonly<Record<string, unknown>> {
+  const variant = request.model?.variant ?? "";
   if (rules.effort === undefined) {
     return providerOptions;
   }
@@ -791,6 +830,9 @@ function mergeProviderOptionEffort(
   }
   const effort = variant;
   if (!rules.effort.allowed.includes(effort)) {
+    if (reviewerThreadRequest(request.requestKind)) {
+      return providerOptions;
+    }
     throw new Error("gateway_protocol_error: unsupported model variant for provider");
   }
   const providerValue = providerOptions[rules.effort.providerKey];
