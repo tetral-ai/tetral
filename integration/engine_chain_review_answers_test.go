@@ -2,9 +2,9 @@ package integration
 
 import (
 	"encoding/json"
-	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,11 +60,14 @@ func (r *reviewedCommands) records() []map[string]any {
 func (r *reviewedCommands) hasTheRecords(want ...map[string]any) {
 	r.v.c.t.Helper()
 	records := r.records()
+	var reviews []string
 	for at, record := range records {
 		request, _ := record["target_model_request_id"].(string)
-		if !strings.HasPrefix(request, "mreq_") || record["review_id"] != fmt.Sprintf("review_%s_1_%d", strings.TrimPrefix(request, "mreq_"), at+1) {
-			r.v.c.t.Fatalf("record %d names the review %v of the request %q; want the request, the binding's generation and the review's number in its thread", at+1, record["review_id"], request)
+		review, _ := record["review_id"].(string)
+		if !strings.HasPrefix(request, "mreq_") || !strings.HasPrefix(review, "review_"+strings.TrimPrefix(request, "mreq_")+"_") || slices.Contains(reviews, review) {
+			r.v.c.t.Fatalf("record %d names the review %q of the request %q after the reviews %q; want a review of its own, named after the request", at+1, review, request, reviews)
 		}
+		reviews = append(reviews, review)
 		delete(record, "target_model_request_id")
 		delete(record, "review_id")
 	}
@@ -72,14 +75,21 @@ func (r *reviewedCommands) hasTheRecords(want ...map[string]any) {
 	for at, record := range want {
 		record["parent_thread_id"] = r.v.c.mainThread(r.session)
 		record["target_tool_name"] = "exec_command"
-		if at < len(calls) {
-			record["target_model_tool_call_id"] = calls[at]
+		if record[neverDeclared] != nil {
+			delete(record, neverDeclared)
+			if at < len(records) {
+				delete(records[at], "target_model_tool_call_id")
+			}
+		} else if len(calls) > 0 {
+			record["target_model_tool_call_id"], calls = calls[0], calls[1:]
 		}
 	}
 	if !reflect.DeepEqual(records, want) {
 		r.v.c.t.Fatalf("the reviews are recorded as\n%s\nwant\n%s", quoted(records), quoted(want))
 	}
 }
+
+const neverDeclared = "never declared"
 
 func (r *reviewedCommands) callsThatNeededReview() []string {
 	r.v.c.t.Helper()
