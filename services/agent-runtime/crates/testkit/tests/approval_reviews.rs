@@ -1,120 +1,17 @@
+mod review_turns;
 mod runtime_commands;
 mod tool_turns;
 
 use serde_json::{Value, json};
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
-use tetral_runtime_testkit::runtime_harness::{Recorded, recorded_telemetry};
+use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::stored_reviews::{StoredClose, trunk_of};
 use tetral_runtime_testkit::{REVIEWER_EFFORT, REVIEWER_MODEL, TestClock, registry_settings, run};
 
+use review_turns::*;
 use runtime_commands::MODEL;
-use std::time::Duration;
-
 use tetral_runtime_core::review::answer::denial_text;
-use tetral_runtime_testkit::fake_gateway::OpenStream;
-use tetral_runtime_testkit::stored_thread::StoredThread;
 use tool_turns::*;
-
-const PAST_THE_REVIEW_DEADLINE: Duration = Duration::from_millis(90_001);
-const DEADLINE_DENIAL: &str = "The automatic permission approval review did not finish before its deadline. Do not assume the action is unsafe based on the timeout alone. You may retry once, or ask the user for guidance or explicit approval.";
-
-fn turns_of<'r>(recorded: &'r Recorded) -> ToolTurns<'r> {
-    let config = tool_config(1, MODEL, &every_tool("auto"));
-    ToolTurns::start(recorded, registry_settings(), config)
-}
-
-fn trunk<'t>(turns: &'t ToolTurns<'_>) -> &'t StoredThread {
-    turns
-        .reviews
-        .thread(&trunk_of(THREAD))
-        .expect("the trunk is ensured")
-}
-
-fn records(turns: &ToolTurns<'_>) -> Vec<(String, Value)> {
-    trunk(turns)
-        .review_records()
-        .iter()
-        .map(|row| {
-            let mut fields = row.payload.clone();
-            for common in [
-                "type",
-                "review_id",
-                "parent_thread_id",
-                "target_model_request_id",
-                "target_tool_name",
-            ] {
-                fields.as_object_mut().expect("an object").remove(common);
-            }
-            (row.event_type.clone(), fields)
-        })
-        .collect()
-}
-
-fn decisions(turns: &ToolTurns<'_>) -> Vec<(String, String, Option<String>, Option<String>)> {
-    turns
-        .stored
-        .calls()
-        .iter()
-        .map(|call| {
-            (
-                call.call.clone(),
-                call.permission.clone(),
-                call.evaluation.clone(),
-                call.deny_message.clone(),
-            )
-        })
-        .collect()
-}
-
-fn reviewer_requests(turns: &ToolTurns<'_>) -> Vec<(String, String, Option<String>)> {
-    trunk(turns)
-        .ended_requests()
-        .iter()
-        .map(|request| {
-            (
-                request.request_kind.clone(),
-                request.state.clone(),
-                request.error_kind.clone(),
-            )
-        })
-        .collect()
-}
-
-fn auto(permission: &str, reason: Option<&str>) -> Option<String> {
-    let mut evaluated = json!({"type": permission});
-    if let Some(reason) = reason {
-        evaluated["reason_code"] = json!(reason);
-    }
-    Some(json!({"type": "auto", "evaluated_permission": evaluated}).to_string())
-}
-
-async fn reviewer_is_asked(turns: &mut ToolTurns<'_>) -> (gateway::ProviderRequest, OpenStream) {
-    let model = turns.until_asked().await;
-    let request = model.request();
-    assert_eq!(
-        request.request_kind(),
-        gateway::ProviderRequestKind::ApprovalReviewer,
-        "the next request is the reviewer's"
-    );
-    (request, model.open())
-}
-
-async fn reviewer_answers(turns: &mut ToolTurns<'_>, text: &str) -> gateway::ProviderRequest {
-    let (request, mut answer) = reviewer_is_asked(turns).await;
-    answer.send(said("evt_verdict", text));
-    answer.send(finished());
-    request
-}
-
-fn decision(outcome: &str, risk: &str, rationale: &str) -> String {
-    json!({
-        "outcome": outcome,
-        "risk_level": risk,
-        "user_authorization": "unknown",
-        "rationale": rationale,
-    })
-    .to_string()
-}
 
 #[test]
 fn a_review_asks_the_reviewer_model_on_its_trunk_and_its_allow_is_recorded_before_the_call_runs() {

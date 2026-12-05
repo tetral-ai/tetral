@@ -59,6 +59,7 @@ pub enum AdmissionAnswer {
     Stale,
     Fails(GrpcCode),
     RecordedThenConflicts,
+    RecordedThenFails(GrpcCode),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1002,7 +1003,10 @@ impl StoredThread {
                 };
                 return;
             }
-            Some(AdmissionAnswer::RecordedThenConflicts) | None => {}
+            Some(
+                AdmissionAnswer::RecordedThenConflicts | AdmissionAnswer::RecordedThenFails(_),
+            )
+            | None => {}
         }
         let task = format!("task_{event}");
         call.machine = Some(MachineCall {
@@ -1017,6 +1021,10 @@ impl StoredThread {
         });
         if refusal == Some(AdmissionAnswer::RecordedThenConflicts) {
             let _ = held.fail(GrpcCode::AlreadyExists);
+            return;
+        }
+        if let Some(AdmissionAnswer::RecordedThenFails(code)) = refusal {
+            let _ = held.fail(code);
             return;
         }
         let _ = held.answer_encoded(admitted(&task, false));
