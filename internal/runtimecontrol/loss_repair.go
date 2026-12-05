@@ -8,7 +8,6 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
 	"github.com/tetral-ai/tetral/internal/workload"
-	"github.com/tetral-ai/tetral/internal/workspace"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
@@ -89,6 +88,9 @@ func repairLostThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 	if err != nil {
 		return false, err
 	}
+	if thread.Role == "approval_reviewer" {
+		return false, repairLostReviewerThreadTx(ctx, tx, scope, thread, now)
+	}
 	if err := settleLostSubAgentCallsTx(ctx, tx, scope, thread, now); err != nil {
 		return false, err
 	}
@@ -96,11 +98,7 @@ func repairLostThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 	if err != nil {
 		return false, err
 	}
-	state := facts.State()
-	if thread.Role == "approval_reviewer" {
-		return false, repairLostReviewerThreadTx(ctx, tx, scope, thread, state, now)
-	}
-	switch state {
+	switch facts.State() {
 	case ThreadRunRequestOpen:
 		if err := repairLostOpenRequestTx(ctx, tx, scope, thread, facts, budgets, sessionIdle, now); err != nil {
 			return false, err
@@ -238,7 +236,7 @@ func writeLostRuntimeRescheduledTx(ctx context.Context, tx *dbconnect.Tx, scope 
 	return RefreshSessionStatusTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), sessionIdle, now)
 }
 
-func repairLostReviewerThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, thread ThreadRow, state string, now time.Time) error {
+func repairLostReviewerThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, thread ThreadRow, now time.Time) error {
 	if _, err := tx.Exec(ctx,
 		`UPDATE session_runtime_inbox SET status = 'cancelled', updated_at = $7
 		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
@@ -248,9 +246,6 @@ func repairLostReviewerThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *ag
 		scope.GetBinding().GetBindingId(), scope.GetBinding().GetBindingGeneration(), scope.GetBinding().GetTargetRuntimeId(), now,
 	); err != nil {
 		return err
-	}
-	if state == ThreadRunStopPending || state == ThreadWaitStopPending {
-		return nil
 	}
 	requests, err := ThreadModelRequestsTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId(), []string{scope.GetSessionThreadId()}, ModelRequestOpen, true)
 	if err != nil {
@@ -264,35 +259,12 @@ func repairLostReviewerThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *ag
 			return err
 		}
 	}
-	rows, err := tx.Query(ctx,
-		`SELECT tool_use_event_id FROM session_runtime_tool_results
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3
-		    AND tool_kind IN ('machine_tool', 'machine_control') AND execution_state = 'pending'
-		  ORDER BY created_at, tool_use_event_id`,
-		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
-	)
+	calls, err := UnfinishedCallsTx(ctx, tx, scope, nil)
 	if err != nil {
 		return err
 	}
-	toolUseEventIDs := make([]string, 0)
-	for rows.Next() {
-		var toolUseEventID string
-		if err := rows.Scan(&toolUseEventID); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		toolUseEventIDs = append(toolUseEventIDs, toolUseEventID)
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	_ = rows.Close()
-	for _, toolUseEventID := range toolUseEventIDs {
-		if _, err := CancelToolCallTx(ctx, tx, ToolCallKey{
-			WorkspaceID: workspace.ID(scope.GetWorkspaceId()), SessionID: scope.GetSessionId(),
-			SessionThreadID: scope.GetSessionThreadId(), ToolUseEventID: toolUseEventID,
-		}, CancelTurnEnd); err != nil {
+	for _, call := range calls {
+		if _, err := CloseOutCallTx(ctx, tx, scope, thread.MutationScope(), call, CancelTurnEnd, false, "", now); err != nil {
 			return err
 		}
 	}

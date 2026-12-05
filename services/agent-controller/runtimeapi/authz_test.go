@@ -69,6 +69,7 @@ func TestRuntimeAPIMethodAuthorizerPreservesRuntimePrivileges(t *testing.T) {
 		agentcontrollerv1.AgentControllerService_CancelToolCall_FullMethodName,
 		agentcontrollerv1.AgentControllerService_AwaitToolCall_FullMethodName,
 		agentcontrollerv1.AgentControllerService_SettleMachineCallResult_FullMethodName,
+		agentcontrollerv1.AgentControllerService_CloseOutApprovalReviewerCall_FullMethodName,
 	} {
 		if err := MethodAuthorizer(caller, method); err != nil {
 			t.Fatalf("Runtime %s: %v", method, err)

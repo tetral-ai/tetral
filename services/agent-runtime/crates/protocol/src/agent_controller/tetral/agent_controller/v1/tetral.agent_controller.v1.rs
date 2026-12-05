@@ -1877,6 +1877,33 @@ pub struct MachineCallResultSettled {
     pub model_session_id: ::core::option::Option<i64>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CloseOutApprovalReviewerCallRequest {
+    #[prost(message, optional, tag="1")]
+    pub scope: ::core::option::Option<RuntimeScope>,
+    #[prost(string, tag="2")]
+    pub tool_use_event_id: ::prost::alloc::string::String,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CloseOutApprovalReviewerCallResponse {
+    #[prost(oneof="close_out_approval_reviewer_call_response::Outcome", tags="1, 2")]
+    pub outcome: ::core::option::Option<close_out_approval_reviewer_call_response::Outcome>,
+}
+/// Nested message and enum types in `CloseOutApprovalReviewerCallResponse`.
+pub mod close_out_approval_reviewer_call_response {
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Outcome {
+        #[prost(message, tag="1")]
+        ClosedOut(super::ApprovalReviewerCallClosedOut),
+        #[prost(message, tag="2")]
+        Stale(super::ToolCallStale),
+    }
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ApprovalReviewerCallClosedOut {
+    #[prost(message, optional, tag="1")]
+    pub result: ::core::option::Option<RuntimeContextToolResult>,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct SettleSubAgentCallRequest {
     #[prost(message, optional, tag="1")]
     pub scope: ::core::option::Option<RuntimeScope>,

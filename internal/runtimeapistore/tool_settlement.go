@@ -220,6 +220,66 @@ func (s *PostgreSQLStore) SettleMachineCallResult(
 	return &agentcontrollerv1.SettleMachineCallResultResponse{Outcome: &agentcontrollerv1.SettleMachineCallResultResponse_Settled{Settled: answer}}, nil
 }
 
+func (s *PostgreSQLStore) CloseOutApprovalReviewerCall(
+	ctx context.Context,
+	request *agentcontrollerv1.CloseOutApprovalReviewerCallRequest,
+) (*agentcontrollerv1.CloseOutApprovalReviewerCallResponse, error) {
+	scope := request.GetScope()
+	if err := validateDurableToolTarget(scope, request.GetToolUseEventId()); err != nil {
+		return nil, err
+	}
+	now := s.now()
+	var result *agentcontrollerv1.RuntimeContextToolResult
+	if err := s.withScopeTx(ctx, scope, "runtimeapi.close_out_approval_reviewer_call", func(tx *dbconnect.Tx) error {
+		if err := runtimecontrol.LockRuntimeMutationSessionTx(ctx, tx, scope.GetWorkspaceId(), scope.GetSessionId()); err != nil {
+			return err
+		}
+		if err := verifyRuntimeDeclarationCaller(ctx, scope); err != nil {
+			return err
+		}
+		proof, err := lockRuntimeReceiptScopeTx(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		if err := proof.requireCurrent(tx); err != nil {
+			return err
+		}
+		threadScope, err := runtimecontrol.LockThreadMutationRowTx(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		if threadScope.Role != "approval_reviewer" || threadScope.Visibility != "internal" {
+			return status.Error(codes.FailedPrecondition, "the call is not a reviewer thread's")
+		}
+		unfinished, err := runtimecontrol.UnfinishedCallsTx(ctx, tx, scope, []string{request.GetToolUseEventId()})
+		if err != nil {
+			return err
+		}
+		if len(unfinished) == 1 {
+			closed, err := runtimecontrol.CloseOutCallTx(ctx, tx, scope, threadScope, unfinished[0], runtimecontrol.CancelTurnEnd, false, "", now)
+			result = closed.Result
+			return err
+		}
+		stored, found, err := runtimecontrol.StoredToolResultTx(ctx, tx, scope, request.GetToolUseEventId())
+		if err != nil {
+			return err
+		}
+		if !found {
+			return status.Error(codes.FailedPrecondition, "tool call is missing")
+		}
+		result = stored
+		return nil
+	}); err != nil {
+		if runtimecontrol.IsScopeSupersededError(err) {
+			return &agentcontrollerv1.CloseOutApprovalReviewerCallResponse{Outcome: &agentcontrollerv1.CloseOutApprovalReviewerCallResponse_Stale{Stale: &agentcontrollerv1.ToolCallStale{}}}, nil
+		}
+		return nil, err
+	}
+	return &agentcontrollerv1.CloseOutApprovalReviewerCallResponse{Outcome: &agentcontrollerv1.CloseOutApprovalReviewerCallResponse_ClosedOut{
+		ClosedOut: &agentcontrollerv1.ApprovalReviewerCallClosedOut{Result: result},
+	}}, nil
+}
+
 func (s *PostgreSQLStore) SettleSubAgentCall(
 	ctx context.Context,
 	request *agentcontrollerv1.SettleSubAgentCallRequest,

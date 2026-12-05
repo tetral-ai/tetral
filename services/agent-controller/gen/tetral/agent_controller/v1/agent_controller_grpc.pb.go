@@ -48,6 +48,7 @@ const (
 	AgentControllerService_CancelToolCall_FullMethodName                = "/tetral.agent_controller.v1.AgentControllerService/CancelToolCall"
 	AgentControllerService_AwaitToolCall_FullMethodName                 = "/tetral.agent_controller.v1.AgentControllerService/AwaitToolCall"
 	AgentControllerService_SettleMachineCallResult_FullMethodName       = "/tetral.agent_controller.v1.AgentControllerService/SettleMachineCallResult"
+	AgentControllerService_CloseOutApprovalReviewerCall_FullMethodName  = "/tetral.agent_controller.v1.AgentControllerService/CloseOutApprovalReviewerCall"
 	AgentControllerService_SettleSubAgentCall_FullMethodName            = "/tetral.agent_controller.v1.AgentControllerService/SettleSubAgentCall"
 	AgentControllerService_ResolveTransientAttachment_FullMethodName    = "/tetral.agent_controller.v1.AgentControllerService/ResolveTransientAttachment"
 	AgentControllerService_ResolveAttachment_FullMethodName             = "/tetral.agent_controller.v1.AgentControllerService/ResolveAttachment"
@@ -94,6 +95,7 @@ type AgentControllerServiceClient interface {
 	CancelToolCall(ctx context.Context, in *CancelToolCallRequest, opts ...grpc.CallOption) (*CancelToolCallResponse, error)
 	AwaitToolCall(ctx context.Context, in *AwaitToolCallRequest, opts ...grpc.CallOption) (*AwaitToolCallResponse, error)
 	SettleMachineCallResult(ctx context.Context, in *SettleMachineCallResultRequest, opts ...grpc.CallOption) (*SettleMachineCallResultResponse, error)
+	CloseOutApprovalReviewerCall(ctx context.Context, in *CloseOutApprovalReviewerCallRequest, opts ...grpc.CallOption) (*CloseOutApprovalReviewerCallResponse, error)
 	SettleSubAgentCall(ctx context.Context, in *SettleSubAgentCallRequest, opts ...grpc.CallOption) (*SettleSubAgentCallResponse, error)
 	ResolveTransientAttachment(ctx context.Context, in *ResolveTransientAttachmentRequest, opts ...grpc.CallOption) (*ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(ctx context.Context, in *ResolveAttachmentRequest, opts ...grpc.CallOption) (*ResolveAttachmentResponse, error)
@@ -405,6 +407,16 @@ func (c *agentControllerServiceClient) SettleMachineCallResult(ctx context.Conte
 	return out, nil
 }
 
+func (c *agentControllerServiceClient) CloseOutApprovalReviewerCall(ctx context.Context, in *CloseOutApprovalReviewerCallRequest, opts ...grpc.CallOption) (*CloseOutApprovalReviewerCallResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CloseOutApprovalReviewerCallResponse)
+	err := c.cc.Invoke(ctx, AgentControllerService_CloseOutApprovalReviewerCall_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *agentControllerServiceClient) SettleSubAgentCall(ctx context.Context, in *SettleSubAgentCallRequest, opts ...grpc.CallOption) (*SettleSubAgentCallResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SettleSubAgentCallResponse)
@@ -548,6 +560,7 @@ type AgentControllerServiceServer interface {
 	CancelToolCall(context.Context, *CancelToolCallRequest) (*CancelToolCallResponse, error)
 	AwaitToolCall(context.Context, *AwaitToolCallRequest) (*AwaitToolCallResponse, error)
 	SettleMachineCallResult(context.Context, *SettleMachineCallResultRequest) (*SettleMachineCallResultResponse, error)
+	CloseOutApprovalReviewerCall(context.Context, *CloseOutApprovalReviewerCallRequest) (*CloseOutApprovalReviewerCallResponse, error)
 	SettleSubAgentCall(context.Context, *SettleSubAgentCallRequest) (*SettleSubAgentCallResponse, error)
 	ResolveTransientAttachment(context.Context, *ResolveTransientAttachmentRequest) (*ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(context.Context, *ResolveAttachmentRequest) (*ResolveAttachmentResponse, error)
@@ -655,6 +668,9 @@ func (UnimplementedAgentControllerServiceServer) AwaitToolCall(context.Context, 
 }
 func (UnimplementedAgentControllerServiceServer) SettleMachineCallResult(context.Context, *SettleMachineCallResultRequest) (*SettleMachineCallResultResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SettleMachineCallResult not implemented")
+}
+func (UnimplementedAgentControllerServiceServer) CloseOutApprovalReviewerCall(context.Context, *CloseOutApprovalReviewerCallRequest) (*CloseOutApprovalReviewerCallResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CloseOutApprovalReviewerCall not implemented")
 }
 func (UnimplementedAgentControllerServiceServer) SettleSubAgentCall(context.Context, *SettleSubAgentCallRequest) (*SettleSubAgentCallResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SettleSubAgentCall not implemented")
@@ -1233,6 +1249,24 @@ func _AgentControllerService_SettleMachineCallResult_Handler(srv interface{}, ct
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AgentControllerService_CloseOutApprovalReviewerCall_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CloseOutApprovalReviewerCallRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AgentControllerServiceServer).CloseOutApprovalReviewerCall(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AgentControllerService_CloseOutApprovalReviewerCall_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AgentControllerServiceServer).CloseOutApprovalReviewerCall(ctx, req.(*CloseOutApprovalReviewerCallRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AgentControllerService_SettleSubAgentCall_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SettleSubAgentCallRequest)
 	if err := dec(in); err != nil {
@@ -1553,6 +1587,10 @@ var AgentControllerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SettleMachineCallResult",
 			Handler:    _AgentControllerService_SettleMachineCallResult_Handler,
+		},
+		{
+			MethodName: "CloseOutApprovalReviewerCall",
+			Handler:    _AgentControllerService_CloseOutApprovalReviewerCall_Handler,
 		},
 		{
 			MethodName: "SettleSubAgentCall",

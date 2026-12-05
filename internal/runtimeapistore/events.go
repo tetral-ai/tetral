@@ -74,6 +74,10 @@ func (s *PostgreSQLStore) WriteEvent(ctx context.Context, request *agentcontroll
 	if toolDeclaration == nil && !json.Valid([]byte(request.GetPayloadJson())) {
 		return nil, status.Error(codes.InvalidArgument, "event payload must be JSON")
 	}
+	review, err := parseReviewRecord(request)
+	if err != nil {
+		return nil, err
+	}
 	if toolDeclaration == nil && slices.Contains(eventwire.PublicEventTypes(), request.GetEventType()) {
 		key, err := eventwire.UnservedStoredKey(request.GetEventType(), json.RawMessage(request.GetPayloadJson()))
 		if err != nil {
@@ -182,6 +186,22 @@ func (s *PostgreSQLStore) WriteEvent(ctx context.Context, request *agentcontroll
 		evidence.ThreadRole = threadScope.Role
 		if threadScope.Status == "closed_for_runtime" || threadScope.Status == "failed" || threadScope.Status == "terminated" {
 			return status.Error(codes.FailedPrecondition, "thread does not accept new Runtime events")
+		}
+		if review != nil {
+			if err := requireReviewRecordScopeTx(ctx, tx, request.GetScope(), threadScope, review); err != nil {
+				evidence.Kind = "lineage"
+				return err
+			}
+		}
+		if requestStart != nil && requestStart.RequestKind == runtimecontrol.RequestKindApprovalReviewer && threadScope.Role != "approval_reviewer" {
+			evidence.Kind = "lineage"
+			return status.Error(codes.FailedPrecondition, "a reviewer request starts only in a reviewer thread")
+		}
+		if toolDeclaration != nil && threadScope.Role == "approval_reviewer" {
+			if err := requireReviewerCommandDeclarationTx(ctx, tx, request.GetScope(), request.GetModelRequestId(), toolProjection); err != nil {
+				evidence.Kind = "lineage"
+				return err
+			}
 		}
 		if assistantContextDelta != nil || eventType == "agent.thinking" {
 			if err := runtimecontrol.RequireModelRequestOpenTx(ctx, tx, request.GetScope(), request.GetModelRequestId()); err != nil {

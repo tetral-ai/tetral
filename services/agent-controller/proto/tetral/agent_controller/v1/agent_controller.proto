@@ -34,6 +34,7 @@ service AgentControllerService {
   rpc CancelToolCall(CancelToolCallRequest) returns (CancelToolCallResponse);
   rpc AwaitToolCall(AwaitToolCallRequest) returns (AwaitToolCallResponse);
   rpc SettleMachineCallResult(SettleMachineCallResultRequest) returns (SettleMachineCallResultResponse);
+  rpc CloseOutApprovalReviewerCall(CloseOutApprovalReviewerCallRequest) returns (CloseOutApprovalReviewerCallResponse);
   rpc SettleSubAgentCall(SettleSubAgentCallRequest) returns (SettleSubAgentCallResponse);
   rpc ResolveTransientAttachment(ResolveTransientAttachmentRequest) returns (ResolveTransientAttachmentResponse);
   rpc ResolveAttachment(ResolveAttachmentRequest) returns (ResolveAttachmentResponse);
@@ -1235,6 +1236,22 @@ message SettleMachineCallResultResponse {
 message MachineCallResultSettled {
   RuntimeContextToolResult result = 1;
   optional int64 model_session_id = 2;
+}
+
+message CloseOutApprovalReviewerCallRequest {
+  RuntimeScope scope = 1;
+  string tool_use_event_id = 2;
+}
+
+message CloseOutApprovalReviewerCallResponse {
+  oneof outcome {
+    ApprovalReviewerCallClosedOut closed_out = 1;
+    ToolCallStale stale = 2;
+  }
+}
+
+message ApprovalReviewerCallClosedOut {
+  RuntimeContextToolResult result = 1;
 }
 
 message SettleSubAgentCallRequest {

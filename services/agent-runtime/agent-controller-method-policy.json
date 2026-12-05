@@ -158,6 +158,12 @@
     "kind": "fixed"
   },
   {
+    "method": "CloseOutApprovalReviewerCall",
+    "path": "/tetral.agent_controller.v1.AgentControllerService/CloseOutApprovalReviewerCall",
+    "timeoutMs": 3000,
+    "kind": "fixed"
+  },
+  {
     "method": "SettleSubAgentCall",
     "path": "/tetral.agent_controller.v1.AgentControllerService/SettleSubAgentCall",
     "timeoutMs": 3000,

@@ -42,6 +42,7 @@ type Store interface {
 	CancelToolCall(context.Context, *agentcontrollerv1.CancelToolCallRequest) (*agentcontrollerv1.CancelToolCallResponse, error)
 	AwaitToolCall(context.Context, *agentcontrollerv1.AwaitToolCallRequest) (*agentcontrollerv1.AwaitToolCallResponse, error)
 	SettleMachineCallResult(context.Context, *agentcontrollerv1.SettleMachineCallResultRequest) (*agentcontrollerv1.SettleMachineCallResultResponse, error)
+	CloseOutApprovalReviewerCall(context.Context, *agentcontrollerv1.CloseOutApprovalReviewerCallRequest) (*agentcontrollerv1.CloseOutApprovalReviewerCallResponse, error)
 	SettleSubAgentCall(context.Context, *agentcontrollerv1.SettleSubAgentCallRequest) (*agentcontrollerv1.SettleSubAgentCallResponse, error)
 	ResolveTransientAttachment(context.Context, *agentcontrollerv1.ResolveTransientAttachmentRequest) (*agentcontrollerv1.ResolveTransientAttachmentResponse, error)
 	ResolveAttachment(context.Context, *agentcontrollerv1.ResolveAttachmentRequest) (*agentcontrollerv1.ResolveAttachmentResponse, error)
@@ -374,6 +375,14 @@ func (s Server) SettleMachineCallResult(ctx context.Context, request *agentcontr
 		return nil, err
 	}
 	return store.SettleMachineCallResult(ctx, request)
+}
+
+func (s Server) CloseOutApprovalReviewerCall(ctx context.Context, request *agentcontrollerv1.CloseOutApprovalReviewerCallRequest) (*agentcontrollerv1.CloseOutApprovalReviewerCallResponse, error) {
+	store, err := s.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	return store.CloseOutApprovalReviewerCall(ctx, request)
 }
 
 func (s Server) SettleSubAgentCall(ctx context.Context, request *agentcontrollerv1.SettleSubAgentCallRequest) (*agentcontrollerv1.SettleSubAgentCallResponse, error) {

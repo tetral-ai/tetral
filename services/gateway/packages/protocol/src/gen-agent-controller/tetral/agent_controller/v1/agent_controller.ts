@@ -1556,6 +1556,20 @@ export interface MachineCallResultSettled {
   modelSessionId?: number | undefined;
 }
 
+export interface CloseOutApprovalReviewerCallRequest {
+  scope: RuntimeScope | undefined;
+  toolUseEventId: string;
+}
+
+export interface CloseOutApprovalReviewerCallResponse {
+  closedOut?: ApprovalReviewerCallClosedOut | undefined;
+  stale?: ToolCallStale | undefined;
+}
+
+export interface ApprovalReviewerCallClosedOut {
+  result: RuntimeContextToolResult | undefined;
+}
+
 export interface SettleSubAgentCallRequest {
   scope: RuntimeScope | undefined;
   toolUseEventId: string;
@@ -20097,6 +20111,242 @@ export const MachineCallResultSettled: MessageFns<MachineCallResultSettled> = {
   },
 };
 
+function createBaseCloseOutApprovalReviewerCallRequest(): CloseOutApprovalReviewerCallRequest {
+  return { scope: undefined, toolUseEventId: "" };
+}
+
+export const CloseOutApprovalReviewerCallRequest: MessageFns<CloseOutApprovalReviewerCallRequest> = {
+  encode(message: CloseOutApprovalReviewerCallRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.scope !== undefined) {
+      RuntimeScope.encode(message.scope, writer.uint32(10).fork()).join();
+    }
+    if (message.toolUseEventId !== "") {
+      writer.uint32(18).string(message.toolUseEventId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CloseOutApprovalReviewerCallRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseCloseOutApprovalReviewerCallRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.scope = RuntimeScope.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.toolUseEventId = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): CloseOutApprovalReviewerCallRequest {
+    return {
+      scope: isSet(object.scope) ? RuntimeScope.fromJSON(object.scope) : undefined,
+      toolUseEventId: isSet(object.toolUseEventId)
+        ? globalThis.String(object.toolUseEventId)
+        : isSet(object.tool_use_event_id)
+        ? globalThis.String(object.tool_use_event_id)
+        : "",
+    };
+  },
+
+  toJSON(message: CloseOutApprovalReviewerCallRequest): unknown {
+    const obj: any = {};
+    if (message.scope !== undefined) {
+      obj.scope = RuntimeScope.toJSON(message.scope);
+    }
+    if (message.toolUseEventId !== "") {
+      obj.toolUseEventId = message.toolUseEventId;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CloseOutApprovalReviewerCallRequest>, I>>(
+    base?: I,
+  ): CloseOutApprovalReviewerCallRequest {
+    return CloseOutApprovalReviewerCallRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CloseOutApprovalReviewerCallRequest>, I>>(
+    object: I,
+  ): CloseOutApprovalReviewerCallRequest {
+    const message = createBaseCloseOutApprovalReviewerCallRequest();
+    message.scope = (object.scope !== undefined && object.scope !== null)
+      ? RuntimeScope.fromPartial(object.scope)
+      : undefined;
+    message.toolUseEventId = object.toolUseEventId ?? "";
+    return message;
+  },
+};
+
+function createBaseCloseOutApprovalReviewerCallResponse(): CloseOutApprovalReviewerCallResponse {
+  return { closedOut: undefined, stale: undefined };
+}
+
+export const CloseOutApprovalReviewerCallResponse: MessageFns<CloseOutApprovalReviewerCallResponse> = {
+  encode(message: CloseOutApprovalReviewerCallResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.closedOut !== undefined) {
+      ApprovalReviewerCallClosedOut.encode(message.closedOut, writer.uint32(10).fork()).join();
+    }
+    if (message.stale !== undefined) {
+      ToolCallStale.encode(message.stale, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CloseOutApprovalReviewerCallResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseCloseOutApprovalReviewerCallResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.closedOut = ApprovalReviewerCallClosedOut.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.stale = ToolCallStale.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): CloseOutApprovalReviewerCallResponse {
+    return {
+      closedOut: isSet(object.closedOut)
+        ? ApprovalReviewerCallClosedOut.fromJSON(object.closedOut)
+        : isSet(object.closed_out)
+        ? ApprovalReviewerCallClosedOut.fromJSON(object.closed_out)
+        : undefined,
+      stale: isSet(object.stale) ? ToolCallStale.fromJSON(object.stale) : undefined,
+    };
+  },
+
+  toJSON(message: CloseOutApprovalReviewerCallResponse): unknown {
+    const obj: any = {};
+    if (message.closedOut !== undefined) {
+      obj.closedOut = ApprovalReviewerCallClosedOut.toJSON(message.closedOut);
+    }
+    if (message.stale !== undefined) {
+      obj.stale = ToolCallStale.toJSON(message.stale);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CloseOutApprovalReviewerCallResponse>, I>>(
+    base?: I,
+  ): CloseOutApprovalReviewerCallResponse {
+    return CloseOutApprovalReviewerCallResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CloseOutApprovalReviewerCallResponse>, I>>(
+    object: I,
+  ): CloseOutApprovalReviewerCallResponse {
+    const message = createBaseCloseOutApprovalReviewerCallResponse();
+    message.closedOut = (object.closedOut !== undefined && object.closedOut !== null)
+      ? ApprovalReviewerCallClosedOut.fromPartial(object.closedOut)
+      : undefined;
+    message.stale = (object.stale !== undefined && object.stale !== null)
+      ? ToolCallStale.fromPartial(object.stale)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseApprovalReviewerCallClosedOut(): ApprovalReviewerCallClosedOut {
+  return { result: undefined };
+}
+
+export const ApprovalReviewerCallClosedOut: MessageFns<ApprovalReviewerCallClosedOut> = {
+  encode(message: ApprovalReviewerCallClosedOut, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.result !== undefined) {
+      RuntimeContextToolResult.encode(message.result, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ApprovalReviewerCallClosedOut {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseApprovalReviewerCallClosedOut();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.result = RuntimeContextToolResult.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ApprovalReviewerCallClosedOut {
+    return { result: isSet(object.result) ? RuntimeContextToolResult.fromJSON(object.result) : undefined };
+  },
+
+  toJSON(message: ApprovalReviewerCallClosedOut): unknown {
+    const obj: any = {};
+    if (message.result !== undefined) {
+      obj.result = RuntimeContextToolResult.toJSON(message.result);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ApprovalReviewerCallClosedOut>, I>>(base?: I): ApprovalReviewerCallClosedOut {
+    return ApprovalReviewerCallClosedOut.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ApprovalReviewerCallClosedOut>, I>>(
+    object: I,
+  ): ApprovalReviewerCallClosedOut {
+    const message = createBaseApprovalReviewerCallClosedOut();
+    message.result = (object.result !== undefined && object.result !== null)
+      ? RuntimeContextToolResult.fromPartial(object.result)
+      : undefined;
+    return message;
+  },
+};
+
 function createBaseSettleSubAgentCallRequest(): SettleSubAgentCallRequest {
   return { scope: undefined, toolUseEventId: "" };
 }
@@ -23148,6 +23398,19 @@ export const AgentControllerServiceService = {
     responseDeserialize: (value: Buffer): SettleMachineCallResultResponse =>
       SettleMachineCallResultResponse.decode(value),
   },
+  closeOutApprovalReviewerCall: {
+    path: "/tetral.agent_controller.v1.AgentControllerService/CloseOutApprovalReviewerCall" as const,
+    requestStream: false as const,
+    responseStream: false as const,
+    requestSerialize: (value: CloseOutApprovalReviewerCallRequest): Buffer =>
+      Buffer.from(CloseOutApprovalReviewerCallRequest.encode(value).finish()),
+    requestDeserialize: (value: Buffer): CloseOutApprovalReviewerCallRequest =>
+      CloseOutApprovalReviewerCallRequest.decode(value),
+    responseSerialize: (value: CloseOutApprovalReviewerCallResponse): Buffer =>
+      Buffer.from(CloseOutApprovalReviewerCallResponse.encode(value).finish()),
+    responseDeserialize: (value: Buffer): CloseOutApprovalReviewerCallResponse =>
+      CloseOutApprovalReviewerCallResponse.decode(value),
+  },
   settleSubAgentCall: {
     path: "/tetral.agent_controller.v1.AgentControllerService/SettleSubAgentCall" as const,
     requestStream: false as const,
@@ -23314,6 +23577,10 @@ export interface AgentControllerServiceServer extends UntypedServiceImplementati
   cancelToolCall: handleUnaryCall<CancelToolCallRequest, CancelToolCallResponse>;
   awaitToolCall: handleUnaryCall<AwaitToolCallRequest, AwaitToolCallResponse>;
   settleMachineCallResult: handleUnaryCall<SettleMachineCallResultRequest, SettleMachineCallResultResponse>;
+  closeOutApprovalReviewerCall: handleUnaryCall<
+    CloseOutApprovalReviewerCallRequest,
+    CloseOutApprovalReviewerCallResponse
+  >;
   settleSubAgentCall: handleUnaryCall<SettleSubAgentCallRequest, SettleSubAgentCallResponse>;
   resolveTransientAttachment: handleUnaryCall<ResolveTransientAttachmentRequest, ResolveTransientAttachmentResponse>;
   resolveAttachment: handleUnaryCall<ResolveAttachmentRequest, ResolveAttachmentResponse>;
@@ -23762,6 +24029,21 @@ export interface AgentControllerServiceClient extends Client {
     metadata: Metadata,
     options: Partial<CallOptions>,
     callback: (error: ServiceError | null, response: SettleMachineCallResultResponse) => void,
+  ): ClientUnaryCall;
+  closeOutApprovalReviewerCall(
+    request: CloseOutApprovalReviewerCallRequest,
+    callback: (error: ServiceError | null, response: CloseOutApprovalReviewerCallResponse) => void,
+  ): ClientUnaryCall;
+  closeOutApprovalReviewerCall(
+    request: CloseOutApprovalReviewerCallRequest,
+    metadata: Metadata,
+    callback: (error: ServiceError | null, response: CloseOutApprovalReviewerCallResponse) => void,
+  ): ClientUnaryCall;
+  closeOutApprovalReviewerCall(
+    request: CloseOutApprovalReviewerCallRequest,
+    metadata: Metadata,
+    options: Partial<CallOptions>,
+    callback: (error: ServiceError | null, response: CloseOutApprovalReviewerCallResponse) => void,
   ): ClientUnaryCall;
   settleSubAgentCall(
     request: SettleSubAgentCallRequest,

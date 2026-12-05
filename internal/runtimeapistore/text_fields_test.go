@@ -252,6 +252,7 @@ var runtimeAPITextFields = map[string]string{
 	"CancelToolCallRequest.tool_use_event_id":                      "identifier",
 	"AwaitToolCallRequest.tool_use_event_id":                       "identifier",
 	"SettleMachineCallResultRequest.tool_use_event_id":             "identifier",
+	"CloseOutApprovalReviewerCallRequest.tool_use_event_id":        "identifier",
 	"RegisterRuntimeProcessRequest.runtime_process_id":             "identifier",
 	"RegisterRuntimeProcessRequest.address":                        "identifier",
 	"RegisterRuntimeProcessResponse.runtime_process_id":            "identifier",
