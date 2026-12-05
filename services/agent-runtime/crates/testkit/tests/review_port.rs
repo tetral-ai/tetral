@@ -300,9 +300,9 @@ fn a_review_beside_the_trunk_is_given_its_thread_its_input_and_its_opening_under
             opening.method,
             opening.request::<agent_controller::CommitInputsRequest>(),
         );
-        let opened = opening.answered(&committed(vec![4, 5])).await;
+        let opened = opening.answered(&committed(vec![4])).await;
         let mut refused = Vec::new();
-        for sequences in [vec![4], vec![4, 4], vec![5, 4], vec![0, 4]] {
+        for sequences in [vec![], vec![4, 5], vec![0], vec![-4]] {
             refused.push(
                 asked(
                     &mut controller,
@@ -367,7 +367,7 @@ fn a_review_beside_the_trunk_is_given_its_thread_its_input_and_its_opening_under
                         interrupt_ref: None,
                     }
                 ),
-                Ok(Opened::At(vec![ContextSequence(4), ContextSequence(5)])),
+                Ok(Opened::At(ContextSequence(4))),
                 vec![Err(RuntimeFailure::MalformedAgentControllerAnswer); 4],
                 Ok(Opened::Stale),
             )

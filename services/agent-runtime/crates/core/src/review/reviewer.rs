@@ -377,8 +377,8 @@ where
             .calls
             .open_review(owner, &reviewer, &opening, held.texts.clone())
             .await;
-        let sequences = match answered(opened)? {
-            Opened::At(sequences) => sequences,
+        let sequence = match answered(opened)? {
+            Opened::At(sequence) => sequence,
             Opened::Stale => return Err(End::CustodyLost),
         };
         held.input = InputLeft::Committed;
@@ -387,17 +387,19 @@ where
             .as_ref()
             .map(|conversation| conversation.history.clone())
             .unwrap_or_default();
-        for (part, sequence) in material.opening.iter().zip(sequences) {
-            history.push(Arc::new(ContextEntry {
-                sequence,
-                kind: EntryKind::User,
-                source: Some(UserSource::ApprovalReview),
-                input: None,
-                notice: None,
-                request: None,
-                parts: part.sent.clone(),
-            }));
-        }
+        history.push(Arc::new(ContextEntry {
+            sequence,
+            kind: EntryKind::User,
+            source: Some(UserSource::ApprovalReview),
+            input: None,
+            notice: None,
+            request: None,
+            parts: material
+                .opening
+                .iter()
+                .flat_map(|part| part.sent.iter().cloned())
+                .collect(),
+        }));
         let command = self.toolbox.reviewer_command();
         let mut requests = 0_u32;
         let answer = loop {

@@ -104,7 +104,7 @@ session event is.
 | `ensure_trunk` | `EnsureApprovalReviewerTrunk`, under the key `reviewer_trunk:<reviewed thread>` | reviewed thread | the reviewer thread, or stale |
 | `ensure_sidecar` | `EnsureApprovalReviewerSidecar`, under the review's ID | reviewed thread | the reviewer thread, or stale |
 | `admit_review` | `AdmitApprovalReviewInput` | reviewed thread | the input, or stale |
-| `open_review` | `CommitInputs` with the opening texts | reviewer thread | one context sequence for each text, or stale |
+| `open_review` | `CommitInputs` with the opening texts | reviewer thread | the context sequence of the one entry that holds the texts, or stale |
 | `write_record` | `WriteEvent` of `approval_review.decision` or `approval_review.failure`, under the write `rwrite_<review>_decision` or `rwrite_<review>_failure` | reviewer thread | the event |
 | `close_out_call` | `CloseOutApprovalReviewerCall` | reviewer thread | the call's stored result, or stale |
 | `close_reviewer` | `CloseApprovalReviewer`, naming the record or the request end that settled the review | reviewed thread | closed, refused, or stale |

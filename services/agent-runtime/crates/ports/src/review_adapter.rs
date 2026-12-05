@@ -177,7 +177,6 @@ impl<B: AgentControllerCalls> ReviewPort for AgentControllerAdapter<B> {
         input: &RuntimeInputId,
         texts: Vec<String>,
     ) -> Result<Opened, RuntimeFailure> {
-        let parts = texts.len();
         let request = agent_controller::CommitInputsRequest {
             scope: Some(wire_scope(reviewer)),
             runtime_input_id: input.0.clone(),
@@ -195,16 +194,10 @@ impl<B: AgentControllerCalls> ReviewPort for AgentControllerAdapter<B> {
         else {
             return Err(MALFORMED);
         };
-        let sequences = context.assigned_context_sequences;
-        if sequences.len() != parts
-            || !sequences.iter().all(|sequence| is_sequence(*sequence))
-            || !sequences.windows(2).all(|pair| pair[0] < pair[1])
-        {
-            return Err(MALFORMED);
+        match context.assigned_context_sequences[..] {
+            [sequence] if is_sequence(sequence) => Ok(Opened::At(ContextSequence(sequence))),
+            _ => Err(MALFORMED),
         }
-        Ok(Opened::At(
-            sequences.into_iter().map(ContextSequence).collect(),
-        ))
     }
 
     async fn write_record(

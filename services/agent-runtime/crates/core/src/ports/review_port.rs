@@ -27,7 +27,7 @@ pub enum ReviewAdmission {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Opened {
-    At(Vec<ContextSequence>),
+    At(ContextSequence),
     Stale,
 }
 

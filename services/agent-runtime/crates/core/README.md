@@ -644,7 +644,9 @@ program. One review, top to bottom:
    the review as `Unavailable` before anything is admitted.
 4. A review beside the trunk gets its own thread
    (`EnsureApprovalReviewerSidecar`). `AdmitApprovalReviewInput` admits the
-   review's input and `CommitInputs` stores the opening's texts.
+   review's input and `CommitInputs` stores the opening's texts as the parts
+   of one `user` entry, which the conversation then holds under the one
+   sequence the answer gives.
 5. Each request of the reviewer is started as `approval_reviewer`, sent with
    the review instructions, the answer schema and the reviewer's one command,
    and ended like a thread's request. A tool use that is not `exec_command`,

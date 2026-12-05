@@ -678,21 +678,19 @@ impl StoredThread {
         if let Some(opened) = self.opened_reviews.get(input) {
             return opened.clone();
         }
-        let sequences: Vec<i64> = texts
-            .iter()
-            .map(|text| {
-                let sequence = self.place();
-                self.entries.push(agent_controller::LoadedEntry {
-                    sequence,
-                    kind: "user".to_owned(),
-                    source: Some("approval_review".to_owned()),
-                    input_key: Some(format!("{input}:{sequence}")),
-                    parts_json: vec![json!({"type": "text", "text": text}).to_string()],
-                    ..Default::default()
-                });
-                sequence
-            })
-            .collect();
+        let sequence = self.place();
+        self.entries.push(agent_controller::LoadedEntry {
+            sequence,
+            kind: "user".to_owned(),
+            source: Some("approval_review".to_owned()),
+            input_key: Some(input.to_owned()),
+            parts_json: texts
+                .iter()
+                .map(|text| json!({"type": "text", "text": text}).to_string())
+                .collect(),
+            ..Default::default()
+        });
+        let sequences = vec![sequence];
         self.opened_reviews
             .insert(input.to_owned(), sequences.clone());
         self.committed.push(input.to_owned());
