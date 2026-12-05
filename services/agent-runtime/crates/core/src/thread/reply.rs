@@ -359,10 +359,6 @@ where
                 thread.review_seat.release(completed, leaves);
             }
         };
-        if work.has_a_call_in_flight() {
-            unseat(thread, None);
-            continue;
-        }
         if let Some(stop) = stopped(desk, thread, hearing) {
             unseat(thread, None);
             return stop;
