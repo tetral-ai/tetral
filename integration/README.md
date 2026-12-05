@@ -224,7 +224,7 @@ yourself.
 | `TestACloseAcceptedBeforeItsRuntimeIsLostEndsWithTheResultOfItsEndUnderTheRuntimeThatHeldItAndWithTheResultThatItWasAcceptedUnderTheRepairAndEverythingElseIsTheSame` | `engine_chain_sub_agent_recovery_test.go` | a `close_agent` whose control row is stored and whose result is not: under the Runtime that held it the call ends with the result of the close, under the repair after the Runtime's loss with the result that it was accepted, the close stands in the inbox once, and everything else is the same |
 | `TestAReopeningAcceptedBeforeItsRuntimeIsLostEndsWithTheResultOfItsEndUnderTheRuntimeThatHeldItAndWithTheResultThatItWasAcceptedUnderTheRepairAndEverythingElseIsTheSame` | `engine_chain_sub_agent_recovery_test.go` | the same for a `resume_agent` whose reopening is stored and whose answer is not given |
 | `TestTheLossOfARuntimeAndTheStopOfTheNextWhileOneSubAgentWaitsForItsDeveloperAndTheMainThreadWaitsForOneAtWorkAreFollowedByTheSameModelRequestsAsUnderTheRuntimeThatKeptThem` | `engine_chain_sub_agent_recovery_test.go` | one child waits for its developer and the main thread waits for a child at work when the Runtime is killed, and the next Runtime is told to stop: after the loss the rows and events are those of the point apart from the children set to work again, the stopped Runtime ends well after one release of its binding with the reply of the child at work stored to its end, and after the developer's answer the model is asked the same requests as under a Runtime that kept the Session |
-| `TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEveryCallWithOneResultAndNothingHeld` | `engine_chain_storm_test.go` | nine Sessions (four on one machine of their developer, each with its own tool policy; two that lead sub-agents, one of them asking before every call; two on a cloud computer; one that is sent only interrupts) are sent a seeded order of messages, answers, interrupts, an interrupt with a message right after it, two interrupts in a row, refused requests, machine reports in many shapes of output, a machine's stream opened again, cloud machines claimed and then connected or failed, and Runtimes killed and stopped, while the fake provider's model answers by the same seed with calls on machines and all seven tools of sub-agents; when the order is through, what waits is answered, the machines asked for are provided and what runs is ended, and then every call the Sessions and their sub-agents show has one result, every message is shown, no Session shows an error, the model recorded no violation, no call reached a machine twice or a machine that is not its Session's, no edit reached a machine while a command of its thread had reported nothing, no Session had more than three sub-agents open, nothing is left stored as open and the Runtime holds no thread; over the seeds of one run each result the storm must reach is reached at least once |
+| `TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEveryCallWithOneResultAndNothingHeld` | `engine_chain_storm_test.go` | thirteen Sessions (four whose commands that ask for more a reviewer judges: one plain, one that asks its developer before an edit, one that leads sub-agents, one whose reviewer denies everything; four on one machine of their developer, each with its own tool policy; two that lead sub-agents, one of them asking before every call; two on a cloud computer; one that is sent only interrupts) are sent a seeded order of messages, answers, interrupts, an interrupt with a message right after it, two interrupts in a row, refused requests, machine reports in many shapes of output, a machine's stream opened again, cloud machines claimed and then connected or failed, Runtimes killed and stopped, and, each while a review is asked, answers, interrupts, messages taken back by an interrupt, further messages, a machine's stream opened again, a Runtime killed and one stopped, with the reviewers' policy file rewritten in between, while the fake provider's model answers by the same seed with calls on machines, commands that ask for more and all seven tools of sub-agents, and answers each review with an allow, a denial, a verdict in a code fence, JSON cut short, no text, a failure, silence, an answer it holds until the storm releases it, or one or two read-only commands first; when the order is through, what waits is answered, the machines asked for are provided and what runs is ended, and then every call the Sessions and their sub-agents show has one result, every message is shown, no Session shows an error, the model recorded no violation, no call reached a machine twice or a machine that is not its Session's, no edit reached a machine while a command of its thread had reported nothing, no Session had more than three sub-agents open, nothing is left stored as open and the Runtime holds no thread; and of the reviews: no command that asked for more reached its machine without an allow recorded for it before, each stored judgement of such a command is its last record's, each answer and each record is about the action its request asked about, no reviewer was asked past its run's limit of denials or under a policy the file did not hold, no review of a call that came after the Runtime had taken an interrupt was given a message that interrupt took back, no client was shown a review, a reviewer's thread or a reviewer's command in a list or a stream, and no reviewer's request or command is left open; over the seeds of one run each result the storm must reach is reached at least once, and the verifier of the reviews, given the storm's facts with two answers or two records of different threads swapped, with an agent's request counted as a reviewer's, or with every stop or every kill of a Runtime left out, names what is wrong |
 
 ## A test that talks to a model
 
@@ -261,10 +261,12 @@ A test of many turns tells the fake provider a model instead of scripting each
 request: see "The model" in the [fake provider](fakeprovider/README.md). The
 storm does so. It always runs its own seed, and after it each seed
 `TETRAL_CHAOS_SEED` holds, whole numbers set apart by commas or spaces, each
-as a subtest with a chain of its own:
+as a subtest with a chain of its own. A run of fewer than three seeds draws
+the missing ones from the clock, so every run holds seeds nobody chose, and
+logs them:
 
 ```bash
-TETRAL_CHAOS_SEED=918273645,7 go test ./integration -count=1 -timeout 15m -v \
+TETRAL_CHAOS_SEED=918273645,7 go test ./integration -count=1 -timeout 40m -v \
   -run 'TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEveryCallWithOneResultAndNothingHeld'
 ```
 
@@ -276,7 +278,36 @@ killed and one stopped, a refused request, a Session read from what is
 stored, a cloud machine claimed, one made ready and one failed, a call sent
 to a cloud machine, a call of each of the seven tools of sub-agents, an answer
 taken for a call of a sub-agent, a message sent right after an interrupt and
-two interrupts in a row. The storm's own seed reaches each of them.
+two interrupts in a row. These count the Sessions' own traffic only: a
+reviewer's request at the model and a reviewer's command at a machine are in
+none of them.
+
+Fifteen more are of reviews, and each is counted only where the stored rows,
+the Runtime's request to the Gateway, the request at the provider and what the
+machine received agree about one review of one call:
+
+| Counted | When |
+| --- | --- |
+| `reviews allowed` | the provider answered an allow, the allow is recorded, the call is stored as allowed by its review |
+| `reviews denied (high_risk)` | the provider answered a denial, a denial of high risk is recorded, the call is stored as denied and reached no machine |
+| `reviews timed out` | a timeout is recorded, the provider had answered nothing and was left by its asker, and the Gateway reported no timeout of its own |
+| `reviews parse-failed` | the provider answered JSON cut short and a parse failure is recorded |
+| `reviews provider-failed` | the provider answered a failure, the request is stored as failed by its provider before the review's deadline, and the record says the verdict is unavailable |
+| `reviewer read-only exec calls` | a reviewer's command reached the machine of the call read-only and the reviewer's next request holds one command more |
+| `reviewer calls cancelled` | the machine received a cancel for a reviewer's command it had not answered |
+| `reviews invalidated by hot approval` | a review ended with no record while an answer to another call of its thread was taken, and the same call was reviewed again |
+| `reviews aborted by interrupt` | a review ended with no record while an interrupt was taken, and its command reached no machine |
+| `reviews with concurrent parent-child mail` | while a review was asked, its thread sent or was sent a message of a main thread to its child, or a child's final answer to its main thread; both kinds must occur |
+| `reviews after cancelled user message` | the first review of a thread whose call came in a reply the model was asked for after the Runtime had taken the interrupt that took a message back; its reviewer was given none of that message |
+| `turn breaker trips` | a review was refused at the limit of denials with no request to its reviewer, after three denied calls of its run |
+| `policy file hot reloads` | a review was asked under a policy the storm wrote while it ran, and under that one policy to its end |
+| `reviews across Runtime SIGKILL` | a reviewer's request was open when a Runtime was killed, and is ended with its call holding one result |
+| `reviews across Runtime SIGTERM` | the same for a Runtime that was stopped |
+
+The reviews have a deadline of 2.5 seconds in the storm, far below the
+Gateway's 30 seconds to a first byte, so a silent reviewer is a timeout of the
+review and never of the transport; the storm counts the Gateway's own timeouts
+apart.
 
 Its Runtime has a place for each of its Sessions: a Session that rests keeps
 its place until Agent Controller's idle release, and a Session without a

@@ -95,6 +95,7 @@ type providerArrival struct {
 	Review       *arrivedReview    `json:"review"`
 	Decision     string            `json:"decision"`
 	Sequence     int               `json:"sequence"`
+	At           int64             `json:"at"`
 	URL          string            `json:"url"`
 	Method       string            `json:"method"`
 	Route        string            `json:"route"`

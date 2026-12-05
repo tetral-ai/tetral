@@ -18,6 +18,8 @@ export interface ModelSession {
   readonly sub_agents?: boolean;
   readonly reviewed?: boolean;
   readonly denied?: boolean;
+  readonly held_percent?: number;
+  readonly edits_first?: boolean;
 }
 
 export interface Remembered {
@@ -260,7 +262,7 @@ function callsOfAWorker(speaker: Speaker, mark: string, isAChild: boolean): read
   if (speaker.session.reviewed === true) {
     const shape = random();
     if (shape < 0.15) return [0, 1, 2, 3].map((index) => escalated(speaker, `${mark}-${index}`));
-    if (shape < 0.3 && speaker.session.tools.includes("edit")) {
+    if (shape < (speaker.session.edits_first === true ? 0.75 : 0.45) && speaker.session.tools.includes("edit")) {
       return [callOnAMachine(speaker, `${mark}-0`, false, "edit"), escalated(speaker, `${mark}-1`)];
     }
   }
@@ -302,6 +304,13 @@ function callsOfALead(speaker: Speaker, mark: string): readonly Made[] {
     made.push(opens(speaker, `${mark}-3`));
     return made;
   }
+  if (speaker.session.reviewed === true && speaker.known.open.length > 0 && random() < 0.35) {
+    return speaker.known.open.map((task) => ({
+      event: { type: "tool_call", name: "send_message", arguments: { task_name: task, message: `${threadMark(task)} one more part of ${speaker.session.marker}, ${mark}` } },
+      label: `send_message ${task}`,
+    }));
+  }
+  if (speaker.session.reviewed === true && speaker.known.open.length > 0 && random() < 0.3) return [escalated(speaker, `${mark}-0`)];
   const count = kind < 0.28 ? 4 + Math.floor(random() * 3) : 1 + Math.floor(random() * 3);
   for (let index = 0; index < count; index += 1) {
     const what = random() * 100;

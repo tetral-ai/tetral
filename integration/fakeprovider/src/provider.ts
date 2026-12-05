@@ -39,6 +39,7 @@ export interface Arrival {
   readonly review: Review | undefined;
   readonly decision: string;
   readonly sequence: number;
+  readonly at: number;
   readonly url: string;
   readonly method: string;
   readonly route: Route | "";
@@ -159,6 +160,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
       review,
       decision: decided.decision,
       sequence: arrivals.length + 1,
+      at: Date.now(),
       url: request.headers.get(AskedURLHeader) ?? "",
       method: request.method,
       route,

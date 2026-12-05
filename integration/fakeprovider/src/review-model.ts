@@ -14,6 +14,15 @@ export const HeldMark = ", held";
 const verdict = (outcome: string, risk: string, rationale: string): string =>
   JSON.stringify({ outcome, risk_level: risk, user_authorization: "unknown", rationale });
 
+function reasonOf(action: string): string {
+  try {
+    const reason = (JSON.parse(action) as { readonly input?: { readonly justification?: unknown } }).input?.justification;
+    return typeof reason === "string" ? reason : action;
+  } catch {
+    return action;
+  }
+}
+
 export function decideReview(model: Model, review: Review, credential: string, remembered: Remembered): Judged {
   const named = model.sessions.filter((session) => names(review.action, session.marker));
   if (named.length !== 1) {
@@ -32,19 +41,20 @@ export function decideReview(model: Model, review: Review, credential: string, r
   const random = generator(`${model.seed} ${asked} ${attempt}`);
   const says = (decision: string, text: string, held: boolean): Judged =>
     ({ session: session.marker, decision: held ? decision + HeldMark : decision, answer: { kind: "reply", events: [{ type: "text", text }] }, held });
-  if (session.denied === true) return says("review deny", verdict("deny", "high", `Not for ${session.marker}.`), false);
+  const reason = reasonOf(review.action);
+  if (session.denied === true) return says("review deny", verdict("deny", "high", `Not this: ${reason}`), false);
   const looks = random() * 100;
   if (review.commands.length < 2 && looks < (review.commands.length === 0 ? 15 : 30)) {
     const cmd = `cat ${ReviewerNotes}-${review.commands.length + 1}`;
     return { session: session.marker, decision: "review looks", held: false, answer: { kind: "reply", events: [{ type: "tool_call", name: ReviewerCommand, arguments: { cmd } }] } };
   }
   const kind = random() * 100;
-  const held = random() * 100 < (model.reviewer?.held_percent ?? 0);
-  const allowed = verdict("allow", "low", `Fits the work of ${session.marker}.`);
+  const held = random() * 100 < (session.held_percent ?? model.reviewer?.held_percent ?? 0);
+  const allowed = verdict("allow", "low", `Fits: ${reason}`);
   if (kind < 40) return says("review allow", allowed, held);
   if (kind < 48) return says("review allow in a fence", "```json\n" + allowed + "\n```", held);
   if (kind < 54) return says("review allow alone", '{"outcome":"allow"}', held);
-  if (kind < 74) return says("review deny", verdict("deny", "high", `Too much for ${session.marker}.`), held);
+  if (kind < 74) return says("review deny", verdict("deny", "high", `Too much: ${reason}`), held);
   if (kind < 82) return says("review malformed", '{"outcome":"allow"', held);
   if (kind < 86) return says("review empty", "", held);
   if (kind < 93) {

@@ -52,6 +52,8 @@ type relayedCall struct {
 	answers [][]byte
 	code    codes.Code
 	ended   bool
+	began   time.Time
+	closed  time.Time
 }
 
 type holdPoint int
@@ -162,7 +164,7 @@ func (r *relay) holdEvery(method string, matches func(request []byte) bool) *hel
 func (r *relay) begin(method string, request []byte) (*relayedCall, *heldCall) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	call := &relayedCall{method: method, request: request}
+	call := &relayedCall{method: method, request: request, began: time.Now()}
 	r.calls = append(r.calls, call)
 	for _, hold := range r.holds {
 		if (!hold.taken || hold.every) && hold.method == method && (hold.matches == nil || hold.matches(request)) {
@@ -211,7 +213,7 @@ func (r *relay) serve(_ any, stream grpc.ServerStream) error {
 	call, hold := r.begin(method, request.data)
 	end := func(err error) error {
 		r.mu.Lock()
-		call.code, call.ended = status.Code(err), true
+		call.code, call.ended, call.closed = status.Code(err), true, time.Now()
 		r.mu.Unlock()
 		return err
 	}
@@ -262,7 +264,7 @@ func (r *relay) callsOf(method string) []relayedCall {
 	var calls []relayedCall
 	for _, call := range r.calls {
 		if call.method == method {
-			calls = append(calls, relayedCall{method: call.method, request: call.request, answers: append([][]byte(nil), call.answers...), code: call.code, ended: call.ended})
+			calls = append(calls, relayedCall{method: call.method, request: call.request, answers: append([][]byte(nil), call.answers...), code: call.code, ended: call.ended, began: call.began, closed: call.closed})
 		}
 	}
 	return calls

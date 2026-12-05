@@ -18,7 +18,7 @@ const told = (more: Partial<Model> = {}): Model => ({
 const tell = async (model: Model): Promise<void> => {
   expect((await fetch(`${fake.url}/_control/model`, { method: "POST", body: JSON.stringify(model) })).status).toBe(200);
 };
-const action = (cmd: string): string => JSON.stringify({ tool: "exec_command", input: { cmd } });
+const action = (cmd: string): string => JSON.stringify({ tool: "exec_command", input: { cmd, justification: `needs more for ${cmd}` } });
 const asksOf = (provider: Scripted, cmd: string, commands = 0, init: (request: RequestInit) => RequestInit = (request) => request): Promise<Response> => {
   const looked = Array.from({ length: commands }, (_, at) => [called(`call_${at}`, `cat notes ${at}`), resulted(`call_${at}`, "notes\n")]).flat();
   return fetch(`${provider.url}/v1/responses`, init(review([reviewed(["[1] user: build"], action(cmd)), ...looked])));
@@ -54,6 +54,11 @@ test("the model answers a reviewed Session's reviews by its seed in each kind, a
   state.arrivals.forEach((arrival, at) => kinds.set(arrival.decision, [...(kinds.get(arrival.decision) ?? []), answered[at]!]));
   expect([...kinds.keys()].sort()).toEqual(["review allow", "review allow alone", "review allow in a fence", "review deny", "review empty", "review error", "review looks", "review malformed", "review silent"]);
   const each = (kind: string, holds: (status: number, body: string) => boolean): boolean => kinds.get(kind)!.every(([status, body]) => holds(status, body));
+  const rationales = (kind: string): string[] => kinds.get(kind)!.map(([, body]) => (JSON.parse(textOf(body)) as { rationale: string }).rationale);
+  const asked = (kind: string, said: string): string[] => state.arrivals.filter((arrival) => arrival.decision === kind)
+    .map((arrival) => `${said}: needs more for ${(JSON.parse(arrival.review!.action) as { input: { cmd: string } }).input.cmd}`);
+  expect(rationales("review allow")).toEqual(asked("review allow", "Fits"));
+  expect(rationales("review deny")).toEqual(asked("review deny", "Too much"));
   expect(each("review allow", (status, body) => status === 200 && JSON.parse(textOf(body)).outcome === "allow" && JSON.parse(textOf(body)).risk_level === "low")).toBe(true);
   expect(each("review allow in a fence", (_, body) => textOf(body).startsWith("```json\n{") && textOf(body).endsWith("}\n```"))).toBe(true);
   expect(each("review allow alone", (_, body) => textOf(body) === '{"outcome":"allow"}')).toBe(true);
@@ -80,11 +85,15 @@ test("the model answers a reviewed Session's reviews by its seed in each kind, a
 
 test("a review of the same action asked again is decided anew, and a Session told as denied has each of its reviews denied", async () => {
   await tell(told());
-  for (let index = 0; index < 12; index += 1) await (await asks("make session-one-0")).text();
+  for (let index = 0; index < 12; index += 1) await answeredOrLeft(fake, index, "make session-one-0", 0);
   for (let index = 0; index < 6; index += 1) await (await asks(`make session-three-${index}`)).text();
   const decisions = (await fake.state()).arrivals.map((arrival) => arrival.decision);
   expect(new Set(decisions.slice(0, 12)).size).toBeGreaterThan(1);
   expect(decisions.slice(12)).toEqual(Array.from({ length: 6 }, () => "review deny"));
+  const before = Date.now();
+  await (await asks("make session-three-9")).text();
+  const last = (await fake.state()).arrivals.at(-1)!;
+  expect([last.at >= before, last.at <= Date.now()]).toEqual([true, true]);
 }, 30_000);
 
 test("a held review is answered when the test releases it, and a silent one never: it ends when its asker goes", async () => {
@@ -156,7 +165,7 @@ test("a reviewed Session's replies ask for escalation in half of their plain com
     }
   };
   const plain = { seed: 5, max_tool_rounds: 40, sessions: [{ marker: "session-one", tools }] };
-  const reviewedToo = { ...plain, sessions: [{ marker: "session-one", tools }, { marker: "session-nine", tools, reviewed: true }] };
+  const reviewedToo = { ...plain, sessions: [{ marker: "session-one", tools }, { marker: "session-nine", tools, reviewed: true }, { marker: "session-six", tools, reviewed: true, edits_first: true }] };
   const before = await decided(plain, "session-one");
   expect((await decided(reviewedToo, "session-one")).decisions).toEqual(before.decisions);
   const reviewedSession = await decided(reviewedToo, "session-nine");
@@ -167,4 +176,69 @@ test("a reviewed Session's replies ask for escalation in half of their plain com
   const asked = reviewedSession.decisions.reduce((sum, decision) => sum + escalations(decision), 0);
   expect(asked).toBeGreaterThan(4 * before.decisions.reduce((sum, decision) => sum + escalations(decision), 0) + 20);
   expect(reviewedSession.bodies.join("\n")).toContain("require_escalated");
+  const afterAnEdit = (decisions: readonly string[]): number => count(decisions, (decision) => /^edit [^+]+ \+ exec_command escalated/.test(decision));
+  expect(afterAnEdit((await decided(reviewedToo, "session-six")).decisions)).toBeGreaterThan(afterAnEdit(reviewedSession.decisions) + 15);
+}, 120_000);
+
+test("a review of a Session told its own share is held that often, and one of another Session as often as the test told for all", async () => {
+  await tell({ seed: 11, max_tool_rounds: 3, reviewer: { credential: reviewerKey, held_percent: 0 },
+    sessions: [{ marker: "session-one", tools, reviewed: true }, { marker: "session-four", tools, reviewed: true, held_percent: 100 }] });
+  const leaves: AbortController[] = [];
+  const asking = (cmd: string): void => {
+    const leave = new AbortController();
+    leaves.push(leave);
+    void asks(cmd, 2, (request) => ({ ...request, signal: leave.signal })).then((answer) => answer.text(), () => "left");
+  };
+  for (let index = 0; index < 30; index += 1) {
+    asking(`make session-four-${index}-0`);
+    asking(`make session-one-${index}-0`);
+  }
+  for (;;) {
+    if ((await fake.state()).arrivals.length === 60) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const arrivals = (await fake.state()).arrivals;
+  const held = (withItsOwnShare: boolean): boolean[] => arrivals
+    .filter((arrival) => (arrival.session === "session-four") === withItsOwnShare && arrival.decision !== "review error" && arrival.decision !== "review silent")
+    .map((arrival) => arrival.decision.endsWith(", held"));
+  expect([new Set(held(true)), new Set(held(false))]).toEqual([new Set([true]), new Set([false])]);
+  for (const leave of leaves) leave.abort();
+}, 30_000);
+
+test("the lead of a reviewed Session writes to each child it has open in one reply, in about a third of its replies, and asks for one escalated command alone in about a fifth", async () => {
+  const lead = [...tools, "spawn_agent", "send_message", "wait_agent", "interrupt_agent", "close_agent", "resume_agent", "list_agents"];
+  const properties = (name: string): Record<string, unknown> => name === "spawn_agent" ? { task_name: { type: "string" }, prompt: { type: "string" }, fork_turns: { type: "string" } } : { cmd: { type: "string" } };
+  const required = (name: string): string[] => name === "spawn_agent" ? ["task_name", "prompt"] : name === "exec_command" ? ["cmd"] : [];
+  const history = (marker: string, messages: number): unknown[] => [
+    { role: "user", content: [{ type: "text", text: `message 1 of ${marker}` }] },
+    { role: "assistant", content: [
+      { type: "tool_use", id: "c1", name: "spawn_agent", input: { task_name: "kid-a", prompt: "p" } },
+      { type: "tool_use", id: "c2", name: "spawn_agent", input: { task_name: "kid-b", prompt: "p" } },
+    ] },
+    { role: "user", content: [
+      { type: "tool_result", tool_use_id: "c1", content: "task_name: kid-a\nsession_thread_id: thr_1\nstatus: delivered" },
+      { type: "tool_result", tool_use_id: "c2", content: "task_name: kid-b\nsession_thread_id: thr_2\nstatus: delivered" },
+    ] },
+    { role: "assistant", content: [{ type: "text", text: "Done." }] },
+    ...Array.from({ length: messages }, (_, n) => n % 2 === 0 ? { role: "user", content: [{ type: "text", text: `message ${n + 2} of ${marker}` }] } : { role: "assistant", content: [{ type: "text", text: "Done." }] }),
+  ];
+  const writesToBoth = async (marker: string): Promise<[number, number]> => {
+    for (let at = 0; at < 150; at += 1) {
+      const answer = await fetch(`${fake.url}/v1/messages`, {
+        method: "POST", headers: { "content-type": "application/json", "x-api-key": "a key" },
+        body: JSON.stringify({ model: "claude-opus-5-5", max_tokens: 4096, stream: true, system: [{ type: "text", text: "The computers: comp_00000000000000aa (user)." }],
+          tools: lead.map((name) => ({ name, description: name, input_schema: { type: "object", properties: properties(name), required: required(name) } })),
+          messages: history(marker, 2 * at + 1) }),
+      });
+      await answer.text();
+    }
+    const state = await fake.state();
+    expect(state.violations).toEqual([]);
+    const decided = state.arrivals.filter((arrival) => arrival.session === marker).map((arrival) => arrival.decision.replace(/, after .*$/, ""));
+    return [decided.filter((decision) => decision === "send_message kid-a + send_message kid-b").length, decided.filter((decision) => decision === "exec_command escalated").length];
+  };
+  await tell({ seed: 9, max_tool_rounds: 40, sessions: [{ marker: "session-one", tools, sub_agents: true, reviewed: true }, { marker: "session-two", tools, sub_agents: true }] });
+  const [written, escalated] = await writesToBoth("session-one");
+  const [plainlyWritten, plainlyEscalated] = await writesToBoth("session-two");
+  expect([written > 25, written < 80, plainlyWritten < 4, escalated > 12, escalated < 60, plainlyEscalated < 4]).toEqual([true, true, true, true, true, true]);
 }, 120_000);

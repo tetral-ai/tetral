@@ -54,7 +54,8 @@ A test scripts it through `/_control`:
 | `POST /_control/expectations/<id>/release` | lets a held request be answered, and a paused reply go on |
 | `POST /_control/expectations/<id>/cut` | ends the reply of the expectation's request where it stands, as a connection that broke |
 | `GET /_control/expectations/<id>/arrival?reached=<state>&within_ms=<n>` | waits until the expectation's request has `arrived`, has `finished`, or its caller has `disconnected`; answers 408 at the limit and 409 at once when a violation is recorded |
-| `GET /_control/state` | every request that arrived, the expectations no request met, and the violations |
+| `GET /_control/state` | every request that arrived, each with the time it arrived at (`at`, in milliseconds), the expectations no request met, and the violations |
+| `POST /_control/arrivals/<sequence>/release` | lets a reviewer's request that the model holds be answered; 404 for an arrival the model does not hold |
 | `POST /_control/model` | tells it the model that answers the requests no expectation matches: see "The model" below |
 
 A request takes the first expectation it matches that no request took before.
@@ -133,13 +134,21 @@ so a review asked again is decided anew. The kinds, by their labels in
 deny` (risk `high`), `review malformed`, `review empty`, `review error` (HTTP
 500), `review silent` (never answered: it ends when its asker leaves) and
 `review looks` (one `exec_command` that reads `notes-of-a-review-N`, at most
-two a review). A Session told as `denied` has every review denied. With
+two a review). An allow and a denial give as their rationale the
+justification of the action they judge, after `Fits: `, `Too much: ` or, in a
+Session told as `denied`, `Not this: `, so a verdict shows which action it
+answers. A Session told as `denied` has every review denied. With
 `reviewer.held_percent`, that share of the answers waits, labelled with the
-suffix `, held`, until `POST /_control/arrivals/<sequence>/release`.
+suffix `, held`, until `POST /_control/arrivals/<sequence>/release`;
+a Session's own `held_percent` is that share for its reviews.
 
 A `reviewed` Session's replies ask for escalation in half of their plain
 commands; some replies are four escalated commands, and some an edit followed
-by one escalated command. A reviewed Session's commands carry the count of the
+by one escalated command, which a Session told as `edits_first` does in most
+of its replies. The lead of a `reviewed` Session writes, in about a
+third of the replies of a turn its developer began, one message to each child
+it has open, and in about a fifth one escalated command alone, so its own
+review is asked while its children work. A reviewed Session's commands carry the count of the
 attempt after the first, so each escalated command of a Session is named once.
 
 ## The model
