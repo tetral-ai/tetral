@@ -73,7 +73,9 @@ func (r *reviewedCommands) hasTheRecords(want ...map[string]any) {
 	}
 	calls := r.callsThatNeededReview()
 	for at, record := range want {
-		record["parent_thread_id"] = r.v.c.mainThread(r.session)
+		if record["parent_thread_id"] == nil {
+			record["parent_thread_id"] = r.v.c.mainThread(r.session)
+		}
 		record["target_tool_name"] = "exec_command"
 		if record[neverDeclared] != nil {
 			delete(record, neverDeclared)
@@ -93,7 +95,7 @@ const neverDeclared = "never declared"
 
 func (r *reviewedCommands) callsThatNeededReview() []string {
 	r.v.c.t.Helper()
-	rows, err := r.v.c.admin.Query(`SELECT model_tool_call_id FROM session_events WHERE session_id = $1 AND type = 'agent.tool_use' AND payload_json LIKE '%require_escalated%' ORDER BY sequence`, r.session)
+	rows, err := r.v.c.admin.Query(`SELECT model_tool_call_id FROM session_events WHERE session_id = $1 AND type = 'agent.tool_use' AND payload_json LIKE '%require_escalated%' ORDER BY created_at, sequence`, r.session)
 	if err != nil {
 		r.v.c.t.Fatalf("the declared calls are not read: %v", err)
 	}
