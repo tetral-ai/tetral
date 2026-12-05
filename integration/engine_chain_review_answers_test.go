@@ -296,7 +296,7 @@ func TestTheFourthCommandThatNeedsReviewInARunOfThreeDenialsIsDeniedWithNoReview
 	wordy, silent, risky := r.willBeAnswered(first, textReply("I would allow this.")), r.willBeJudged(second, allowing()), r.willBeAnswered(third, denying("Too risky."))
 	r.asks("after three denials", "Too risky.", callOf("exec_command", fourth), callOf("exec_command", free))
 	r.replies("do it", first, second, third)
-	r.v.provider.reached(silent.id, "disconnected", 30*time.Second)
+	r.v.provider.reached(silent.id, "disconnected", 15*time.Second)
 	running := r.atTheMachine(60*time.Second, "make free")
 	r.reviewerIsAsked(3)
 	twoFailed := with(saidBeforeTheCommands, calling(first), resulting(notJSON), calling(second), resulting(pastTheDeadline))

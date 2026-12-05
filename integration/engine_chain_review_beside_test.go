@@ -85,12 +85,12 @@ func TestAMessageOfTheMainThreadToAChildWhoseReviewIsAwaitedIsDeliveredAndTheRev
 	r.asThread("fresh", "fresh calls", "do the part of fresh", calls(callOf("exec_command", once)))
 	awaited := r.willBeJudged(once, denying("Not yet."))
 	v.provider.expect(providerExpectation{ID: "writes", Thread: "main", Contains: "do the part of fresh", Held: true, Answer: calls(callOf("send_message", map[string]any{"task_name": "fresh", "message": written}))})
-	r.asThread("main", "waits", "and mind the tests", calls(about("wait_agent", "fresh")))
+	r.asThread("main", "rests", "and mind the tests", textReply("Written."))
 	c.sendMessage(v.key, session, "split the work")
 	v.provider.reached(awaited.id, "arrived", 60*time.Second)
 	v.provider.reached("writes", "arrived", 60*time.Second)
 	v.provider.release("writes")
-	v.provider.reached("waits", "finished", 60*time.Second)
+	v.provider.reached("rests", "finished", 60*time.Second)
 	prompt := `[{"content":[{"text":"` + named("fresh", "do the part of fresh") + `","type":"text"}]}]`
 	c.eventually("the message is given to the Runtime of the child, whose review is awaited", 30*time.Second, func() (bool, string) {
 		mails := r.mails()
@@ -101,8 +101,7 @@ func TestAMessageOfTheMainThreadToAChildWhoseReviewIsAwaitedIsDeliveredAndTheRev
 	}
 
 	r.asThread("fresh", "fresh ends", "Not yet.", textReply("Done by fresh."))
-	r.asThread("main", "ends", "Done by fresh.", textReply("Stopped."))
-	r.asThread("main", "notes", "Stopped.", textReply("Noted."))
+	r.asThread("main", "notes", "Done by fresh.", textReply("Noted."))
 	v.provider.expect(providerExpectation{ID: "fresh takes the message", Thread: "fresh", Contains: "and mind the tests", Held: true, Answer: calls(callOf("exec_command", twice))})
 	r.answers(awaited)
 	v.provider.reached("notes", "finished", 60*time.Second)

@@ -492,7 +492,7 @@ func TestAReviewThatIsAwaitedIsEndedAtOnceWhenTheGatewayEndsTheReplyForGoodBehin
 	if want := (map[string]int{"tool_call_complete": 1, "text_complete": blocks - 1, "provider_error provider_stream_limit_exceeded retryable=false": 1}); !reflect.DeepEqual(sent, want) {
 		t.Fatalf("the Gateway sent the Runtime the frames %v; want as many blocks as a request may hold and then its own final failure, %v", sent, want)
 	}
-	r.v.provider.reached(review.id, "disconnected", 30*time.Second)
+	r.v.provider.reached(review.id, "disconnected", 10*time.Second)
 	r.v.c.eventually("the Gateway's final failure has ended the thread", 30*time.Second, func() (bool, string) {
 		shown := transcript(r.v.c.sessionEvents(r.v.key, r.session))
 		return shown[len(shown)-1] == "session.status_terminated", shown[len(shown)-1]
