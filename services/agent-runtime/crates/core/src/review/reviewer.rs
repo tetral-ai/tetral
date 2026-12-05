@@ -79,7 +79,6 @@ enum RequestLeft {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CallLeft {
     Declared,
-    AdmissionUnknown,
     Admitted,
     Reported,
     Consumed,
@@ -645,7 +644,6 @@ where
             &SandboxPolicy::ReviewerReadOnly,
             WaitExpiry::Kill,
         );
-        held.stands_at(&call, CallLeft::AdmissionUnknown);
         let part = match answered(self.calls.admit(owner, reviewer, command).await)? {
             Admission::Admitted(_) | Admission::Duplicate(_) => {
                 held.stands_at(&call, CallLeft::Admitted);
@@ -666,7 +664,6 @@ where
             | Admission::ComputerNotAttached
             | Admission::Refused
             | Admission::Conflict => {
-                held.stands_at(&call, CallLeft::Declared);
                 let closed = self.calls.close_out_call(owner, reviewer, &call).await;
                 match answered(closed)? {
                     ClosedOut::With(part) => part,
@@ -710,7 +707,7 @@ where
         for (call, state) in &held.calls {
             let stale = match state {
                 CallLeft::Consumed => false,
-                CallLeft::Declared | CallLeft::AdmissionUnknown => matches!(
+                CallLeft::Declared => matches!(
                     self.calls.close_out_call(owner, &reviewer, call).await,
                     Ok(ClosedOut::Stale) | Err(RuntimeFailure::CustodyLost)
                 ),
