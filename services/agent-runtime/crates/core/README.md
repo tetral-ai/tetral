@@ -19,6 +19,7 @@ names a gRPC method, a proto message or a field of one.
 | `MachineToolPort` | `admit`, `control`, `await_call`, `settle`, `cancel` | `RuntimeFailure` |
 | `SubAgentPort` | `children`, `create`, `mail`, `latest_mail_of`, `admit_command`, `await_command`, `resume`, `settle_sub_agent_call` | `RuntimeFailure` |
 | `ReviewerPort` | `review`, given the thread, the model request, the call, a review token, the thread's agent, the thread's history and the call's tool, input and computer | none: a review answers `Allow`, or `Deny` with a reason code and the message the model reads |
+| `ReviewPort` | `ensure_trunk`, `ensure_sidecar`, `admit_review`, `open_review`, `write_record`, `close_out_call`, `close_reviewer` | `RuntimeFailure`; `write_record` answers as a turn write |
 | `ReviewPolicyPort` | `read`, at the start of a review: the operator's review policy, or the word that the built-in text stands | none: an operator's text that cannot be used answers as the built-in one |
 | `ProcessPort` | `register`, `report`, `check_bindings`, `release_binding` | `RuntimeFailure` |
 | `TokenPort` | `outbound_token`, `runtime_id`, `role_of` | none: `role_of` answers the role a token verifies with, or none |
@@ -569,6 +570,20 @@ sent as its attachment and stored as `[Image <attachment>, <size> bytes]`;
 any other image is the line `[Image <attachment>, <size> bytes: not shown
 because the reviewer model does not accept images.]`. Nothing fills the list
 yet.
+
+### Review instructions
+
+`instructions_of` (`review/instructions.rs`) joins the review policy and the
+material guide with one blank line between them. The policy is the
+operator's text, unchanged, or the built-in
+`assets/approval-reviewer-policy.md`; the guide is
+`assets/approval-reviewer-material.md`. `answer_schema` is
+`assets/approval-reviewer-output-schema.json`, the form of the reviewer's
+final text. `Toolbox::reviewer_command` is the one tool a reviewer is
+offered: `exec_command` with `cmd`, `workdir`, `yield_time_ms` and
+`max_output_tokens` only, each under the text that the main definition gives
+it, described as `Runs a read-only command on the computer of the action
+under review.`
 
 ### Answer of a review
 

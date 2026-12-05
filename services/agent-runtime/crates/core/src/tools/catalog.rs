@@ -11,6 +11,10 @@ const DEFINITIONS: &str = include_str!("../../../../assets/tool-definitions.json
 const MODEL_MEDIA: &str =
     include_str!("../../../../../gateway/packages/protocol/src/model-media.json");
 const VIEWED_IMAGES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const REVIEWER_COMMAND_PROPERTIES: [&str; 4] =
+    ["cmd", "workdir", "yield_time_ms", "max_output_tokens"];
+const REVIEWER_COMMAND_DESCRIPTION: &str =
+    "Runs a read-only command on the computer of the action under review.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tool {
@@ -441,6 +445,35 @@ impl Toolbox {
             .into_iter()
             .map(|tool| self.definition(tool, config).spec)
             .collect()
+    }
+
+    pub fn reviewer_command(&self) -> ToolDefinition {
+        let whole = self.fixed(Tool::ExecCommand);
+        let Ok(Value::Object(mut schema)) = serde_json::from_str::<Value>(&whole.spec.input_schema)
+        else {
+            panic!("the definition of exec_command holds its schema as a JSON object");
+        };
+        let kept = |name: &str| REVIEWER_COMMAND_PROPERTIES.contains(&name);
+        if let Some(Value::Object(properties)) = schema.get_mut("properties") {
+            properties.retain(|name, _| kept(name));
+        }
+        if let Some(Value::Array(required)) = schema.get_mut("required") {
+            required.retain(|name| name.as_str().is_some_and(kept));
+        }
+        ToolDefinition {
+            tool: Tool::ExecCommand,
+            spec: ToolSpec {
+                name: Arc::clone(&whole.spec.name),
+                description: REVIEWER_COMMAND_DESCRIPTION.into(),
+                input_schema: Value::Object(schema).to_string().into(),
+            },
+            properties: whole
+                .properties
+                .iter()
+                .filter(|property| kept(&property.name))
+                .cloned()
+                .collect(),
+        }
     }
 
     pub fn accepts_media(&self, model: &str, mime: &str) -> bool {

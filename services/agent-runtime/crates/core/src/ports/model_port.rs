@@ -7,11 +7,26 @@ use crate::ports::turn_port::{ReasoningBlock, RequestErrorKind, Usage};
 use crate::prompt::FrozenPrompt;
 use crate::scope::ThreadScope;
 use crate::thread::snapshot::ThreadRole;
+use crate::tools::catalog::ToolSpec;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModelLimits {
     pub max_output: Option<TokenCount>,
     pub timeout: Option<Milliseconds>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReviewInstructions<'a> {
+    pub text: &'a str,
+    pub effort: &'a str,
+    pub answer_schema: &'a str,
+    pub command: Option<&'a ToolSpec>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Instructions<'a> {
+    OfAThread(&'a FrozenPrompt),
+    OfAReview(ReviewInstructions<'a>),
 }
 
 pub struct ModelRequest<'a> {
@@ -20,7 +35,7 @@ pub struct ModelRequest<'a> {
     pub start_event: &'a EventId,
     pub model: &'a str,
     pub role: ThreadRole,
-    pub prompt: &'a FrozenPrompt,
+    pub instructions: Instructions<'a>,
     pub history: &'a [Arc<ContextEntry>],
     pub limits: ModelLimits,
 }

@@ -32,10 +32,17 @@ pub struct RunStarted {
     pub run: RunId,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestKind {
+    OfAnAgent,
+    OfAReview,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RequestStart {
     pub write: WriteId,
     pub request: ModelRequestId,
+    pub kind: RequestKind,
     pub through: ContextSequence,
 }
 
@@ -190,6 +197,15 @@ pub enum RequestOutcome {
     Interrupted {
         interrupt: InterruptIdentity,
     },
+    Unfinished {
+        cause: Unfinished,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unfinished {
+    Failed(RequestErrorKind),
+    Stopped,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

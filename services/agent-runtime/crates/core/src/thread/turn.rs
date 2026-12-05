@@ -17,12 +17,12 @@ use crate::ports::context_port::{
     NoticeCommit, PromptStore, PromptWrite,
 };
 use crate::ports::model_port::{
-    FailureClass, FailureOrigin, ModelFailure, ModelLimits, ModelRequest,
+    FailureClass, FailureOrigin, Instructions, ModelFailure, ModelLimits, ModelRequest,
 };
 use crate::ports::turn_port::{
-    CompletionMail, ErrorType, ReasoningBlock, RequestEnd, RequestEnded, RequestOutcome,
-    RequestStart, RunStart, Termination, TerminationCause, TurnError, TurnStop, Usage, WriteAnswer,
-    WriteResult,
+    CompletionMail, ErrorType, ReasoningBlock, RequestEnd, RequestEnded, RequestKind,
+    RequestOutcome, RequestStart, RunStart, Termination, TerminationCause, TurnError, TurnStop,
+    Usage, WriteAnswer, WriteResult,
 };
 use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, SubAgentPort, TurnPort};
 use crate::prompt::{Announced, DriveSettings, StoredPrompt};
@@ -607,6 +607,7 @@ where
     let id = request_id(thread, run);
     let through_sequence = thread.stored.history.through();
     let start = RequestStart {
+        kind: RequestKind::OfAnAgent,
         write: WriteId(format!("{}:start", id.0)),
         request: id.clone(),
         through: through_sequence,
@@ -657,7 +658,7 @@ where
             start_event: &started.event,
             model: &judged_under.model,
             role,
-            prompt: &prompt,
+            instructions: Instructions::OfAThread(&prompt),
             history: &history,
             limits: ModelLimits {
                 max_output: None,

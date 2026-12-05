@@ -8,11 +8,13 @@ use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{EventId, Milliseconds, ModelToolCallId, TokenCount};
 use tetral_runtime_core::ports::ModelPort;
 use tetral_runtime_core::ports::model_port::{
-    ModelEvent, ModelFailure, ModelRequest, ModelStream, ProviderFailure, Retryability,
+    Instructions, ModelEvent, ModelFailure, ModelRequest, ModelStream, ProviderFailure,
+    Retryability,
 };
 use tetral_runtime_core::ports::turn_port::{ReasoningBlock, RequestErrorKind, Usage};
 use tetral_runtime_core::prompt::{CacheHint, SegmentKind};
 use tetral_runtime_core::thread::snapshot::ThreadRole;
+use tetral_runtime_core::tools::catalog::ToolSpec;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_protocol::tetral::provider_gateway::v1::{
@@ -215,10 +217,46 @@ fn encoded(
     };
     let (role, visibility) = thread_role(request.role);
     let scope = request.scope;
+    let tool = |tool: &ToolSpec| gateway::RuntimeToolDefinition {
+        name: tool.name.to_string(),
+        description: tool.description.to_string(),
+        function: Some(gateway::RuntimeFunctionToolDefinition {
+            input_schema_json: tool.input_schema.to_string(),
+            output_schema_json: None,
+        }),
+    };
+    let (kind, variant, system, tools, answer_schema) = match request.instructions {
+        Instructions::OfAThread(prompt) => (
+            gateway::ProviderRequestKind::AgentProviderRequest,
+            String::new(),
+            prompt
+                .segments
+                .iter()
+                .map(|segment| gateway::SystemSegment {
+                    kind: segment_kind(segment.kind).into(),
+                    text: segment.text.to_string(),
+                    cache_hint: cache_hint(segment.cache).into(),
+                })
+                .collect(),
+            prompt.tools.iter().map(tool).collect(),
+            None,
+        ),
+        Instructions::OfAReview(review) => (
+            gateway::ProviderRequestKind::ApprovalReviewer,
+            review.effort.to_owned(),
+            vec![gateway::SystemSegment {
+                kind: gateway::SystemSegmentKind::ApprovalReviewerPolicy.into(),
+                text: review.text.to_owned(),
+                cache_hint: gateway::SystemCacheHint::Stable.into(),
+            }],
+            review.command.into_iter().map(tool).collect(),
+            Some(review.answer_schema.to_owned()),
+        ),
+    };
     let wire = gateway::ProviderRequest {
         request_id: request.request.0.clone(),
         model_request_id: request.request.0.clone(),
-        request_kind: gateway::ProviderRequestKind::AgentProviderRequest.into(),
+        request_kind: kind.into(),
         workspace_id: scope.workspace.0.clone(),
         session_id: scope.session.0.clone(),
         session_thread_id: scope.thread.0.clone(),
@@ -228,36 +266,15 @@ fn encoded(
         model: Some(gateway::ModelRef {
             provider_id: provider.to_owned(),
             model_id: model.to_owned(),
-            variant: String::new(),
+            variant,
         }),
-        system: request
-            .prompt
-            .segments
-            .iter()
-            .map(|segment| gateway::SystemSegment {
-                kind: segment_kind(segment.kind).into(),
-                text: segment.text.to_string(),
-                cache_hint: cache_hint(segment.cache).into(),
-            })
-            .collect(),
+        system,
         context: request
             .history
             .iter()
             .map(|entry| context_entry(entry))
             .collect(),
-        tools: request
-            .prompt
-            .tools
-            .iter()
-            .map(|tool| gateway::RuntimeToolDefinition {
-                name: tool.name.to_string(),
-                description: tool.description.to_string(),
-                function: Some(gateway::RuntimeFunctionToolDefinition {
-                    input_schema_json: tool.input_schema.to_string(),
-                    output_schema_json: None,
-                }),
-            })
-            .collect(),
+        tools,
         limits: Some(gateway::ProviderRequestLimits {
             max_output_tokens: request
                 .limits
@@ -268,7 +285,7 @@ fn encoded(
                 .timeout
                 .map_or(i32::MAX, |limit| i32::try_from(limit.0).unwrap_or(i32::MAX)),
         }),
-        output_schema_json: None,
+        output_schema_json: answer_schema,
         runtime_process_id: scope.binding.process.0.clone(),
         output_contract_version: OUTPUT_CONTRACT_VERSION,
         model_request_start_event_id: request.start_event.0.clone(),

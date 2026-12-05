@@ -6,10 +6,10 @@ use tetral_runtime_core::ids::{ContextSequence, EventId, RunId};
 use tetral_runtime_core::ports::context_port::InterruptCommit;
 use tetral_runtime_core::ports::turn_port::{
     BlockWrite, BlockWritten, ChildRoute, CompletedBlock, CompletionMail, ErrorType, IdleWritten,
-    OwnResult, Permission, ReasoningBlock, RequestEnd, RequestEnded, RequestErrorKind,
+    OwnResult, Permission, ReasoningBlock, RequestEnd, RequestEnded, RequestErrorKind, RequestKind,
     RequestOutcome, RequestStart, RequestStarted, Route, RunStart, RunStarted, Terminated,
-    Termination, TerminationCause, ToolDeclaration, ToolResultWrite, TurnStop, Usage, WriteAnswer,
-    WriteResult,
+    Termination, TerminationCause, ToolDeclaration, ToolResultWrite, TurnStop, Unfinished, Usage,
+    WriteAnswer, WriteResult,
 };
 use tetral_runtime_core::ports::{ContextPort, TurnPort};
 use tetral_runtime_core::retry_policies::session_event_writer_retry_policy;
@@ -41,6 +41,7 @@ const REQUEST_STARTED: &str = "span.model_request_start";
 const THINKING: &str = "agent.thinking";
 const MESSAGE: &str = "agent.message";
 const AGENT_REQUEST: &str = "agent_provider_request";
+const REVIEW_REQUEST: &str = "approval_reviewer";
 const INTERRUPTED: &str = "runtime_interrupted";
 const INTERNAL_ERROR: &str = "internal error";
 
@@ -263,6 +264,10 @@ fn without_sequence(answer: WrittenEvent) -> Result<EventId, TurnWriteError> {
     }
 }
 
+pub(crate) fn event_written(answer: WriteAnswer<WrittenEvent>) -> WriteResult<EventId> {
+    mapped(answer, without_sequence)
+}
+
 enum Disposition {
     Ordinary(Option<i64>),
     Rescheduled(String),
@@ -405,7 +410,11 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
             type_only(REQUEST_STARTED),
         );
         request.model_request_id = start.request.0;
-        request.request_kind = AGENT_REQUEST.to_owned();
+        request.request_kind = match start.kind {
+            RequestKind::OfAnAgent => AGENT_REQUEST,
+            RequestKind::OfAReview => REVIEW_REQUEST,
+        }
+        .to_owned();
         request.context_through_message_sequence = Some(start.through.0);
         mapped(self.write_event(owner, request).await?, |answer| {
             Ok(RequestStarted {
@@ -487,9 +496,9 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
         };
         let (asked, settled) = match &end.outcome {
             RequestOutcome::Rescheduled { .. } => (Asked::ARetry, None),
-            RequestOutcome::Completed { .. } | RequestOutcome::Failed { .. } => {
-                (Asked::AnEnd, None)
-            }
+            RequestOutcome::Completed { .. }
+            | RequestOutcome::Failed { .. }
+            | RequestOutcome::Unfinished { .. } => (Asked::AnEnd, None),
             RequestOutcome::Interrupted { interrupt } => (Asked::AnEnd, Some(interrupt.clone())),
         };
         match end.outcome {
@@ -535,6 +544,14 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
                     retry_status: retry_status(&turn_error.stop).to_owned(),
                     stop_reason: stop_name(&turn_error.stop).to_owned(),
                 });
+            }
+            RequestOutcome::Unfinished { cause } => {
+                request.is_error = true;
+                request.error_kind = match cause {
+                    Unfinished::Failed(error) => error_kind(error),
+                    Unfinished::Stopped => INTERRUPTED,
+                }
+                .to_owned();
             }
             RequestOutcome::Interrupted { interrupt } => {
                 request.is_error = true;

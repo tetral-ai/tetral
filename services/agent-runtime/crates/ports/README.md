@@ -87,6 +87,36 @@ A termination is sent in one of the three forms that Agent Controller admits:
 a provider failure with its code and message, `runtime_invalid_sequence` and
 `runtime_persistence_exhausted`.
 
+A request's start names its kind: `agent_provider_request` for a thread's
+turn and `approval_reviewer` for a request of a review. A request of a review
+that does not finish ends as `Unfinished`: an error with its kind, or
+`runtime_interrupted` for one that was stopped, with no turn error, no retry
+and no interrupt.
+
+`ReviewPort` is seven operations of a review (`review_adapter.rs`). Each is
+sent up to three times, again when the answer is `UNAVAILABLE` or
+`DEADLINE_EXCEEDED`; an attempt is bounded by its method's deadline and, once
+begun, is awaited to its end. `write_record` is sent as every write of a
+session event is.
+
+| Operation | Method | Scope | Answer |
+| --- | --- | --- | --- |
+| `ensure_trunk` | `EnsureApprovalReviewerTrunk`, under the key `reviewer_trunk:<reviewed thread>` | reviewed thread | the reviewer thread, or stale |
+| `ensure_sidecar` | `EnsureApprovalReviewerSidecar`, under the review's ID | reviewed thread | the reviewer thread, or stale |
+| `admit_review` | `AdmitApprovalReviewInput` | reviewed thread | the input, or stale |
+| `open_review` | `CommitInputs` with the opening texts | reviewer thread | one context sequence for each text, or stale |
+| `write_record` | `WriteEvent` of `approval_review.decision` or `approval_review.failure`, under the write `rwrite_<review>_decision` or `rwrite_<review>_failure` | reviewer thread | the event |
+| `close_out_call` | `CloseOutApprovalReviewerCall` | reviewer thread | the call's stored result, or stale |
+| `close_reviewer` | `CloseApprovalReviewer`, naming the record or the request end that settled the review | reviewed thread | closed, refused, or stale |
+
+A `committed` and a `duplicate` answer read the same. An answer without its
+outcome, without the thread or the input it names, without a result, or with
+sequences that are not one for each text in rising order is malformed. The
+record's payload names the review, the reviewed thread, the model request,
+the call and its tool, then the decision's four fields or the failure's kind
+and message. `FAILED_PRECONDITION` of `CloseApprovalReviewer` reads as
+refused; every other failure is the call's.
+
 ## Gateway
 
 `ProviderStreams` is the one seam to `ProviderGatewayService`:
@@ -102,6 +132,10 @@ the bound reaches no Gateway.
 asks `RefreshRuntimeBindingToken` for the thread's binding, builds the
 `ProviderRequest` from the frozen prompt, the offered tools and the history,
 and streams it. A tool result is sent as its text or as its parts.
+A request of a review is of the kind `APPROVAL_REVIEWER`: its model carries
+the review's effort as the variant, its system is the one segment
+`APPROVAL_REVIEWER_POLICY` with the stable cache hint, its output schema is
+the answer schema, and it offers the reviewer's read-only command or no tool.
 Each frame must carry the sequence after the one before it. A provider error
 becomes a `ModelFailure` of the provider, retryable when the Gateway says
 `retryable` and not `fatal`; an unreachable Gateway is retryable; a refusal

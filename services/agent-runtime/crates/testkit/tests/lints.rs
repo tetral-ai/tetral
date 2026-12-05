@@ -1029,6 +1029,9 @@ impl ProbeCopy {
             "services/gateway/packages/protocol/src/content-limits.json",
             "services/gateway/packages/protocol/src/model-media.json",
             "services/agent-runtime/assets/tool-definitions.json",
+            "services/agent-runtime/assets/approval-reviewer-policy.md",
+            "services/agent-runtime/assets/approval-reviewer-material.md",
+            "services/agent-runtime/assets/approval-reviewer-output-schema.json",
         ] {
             let target = root.join(shared);
             fs::create_dir_all(target.parent().expect("a shared file has a directory"))
