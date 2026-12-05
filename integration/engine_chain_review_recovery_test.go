@@ -334,7 +334,7 @@ func (r *reviewedCommands) requestsOfReviewers() string {
 	if err != nil {
 		r.v.c.t.Fatalf("the reviewers' requests are not read: %v", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var states []string
 	for rows.Next() {
 		var state string

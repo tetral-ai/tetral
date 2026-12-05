@@ -41,7 +41,7 @@ func (r *reviewedCommands) records() []map[string]any {
 	if err != nil {
 		r.v.c.t.Fatalf("the records of the reviews are not read: %v", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var records []map[string]any
 	for rows.Next() {
 		var payload string
@@ -99,7 +99,7 @@ func (r *reviewedCommands) callsThatNeededReview() []string {
 	if err != nil {
 		r.v.c.t.Fatalf("the declared calls are not read: %v", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var calls []string
 	for rows.Next() {
 		var call string

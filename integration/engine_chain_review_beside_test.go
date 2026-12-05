@@ -61,7 +61,7 @@ func (r *reviewedCommands) mails() string {
 	if err != nil {
 		r.v.c.t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var mails []string
 	for rows.Next() {
 		var mail string

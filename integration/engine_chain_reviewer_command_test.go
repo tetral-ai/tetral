@@ -53,7 +53,7 @@ func (r *reviewedCommands) theReviewerThreadShows(want ...string) {
 	if err != nil {
 		r.v.c.t.Fatalf("the events of the reviewer are not read: %v", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var events []map[string]any
 	for rows.Next() {
 		var payload string
