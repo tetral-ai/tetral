@@ -300,7 +300,11 @@ func (s *storm) actsOnReviews(action string) bool {
 			s.note(action, "the stream of the machine of %s", found.session.marker)
 		}
 	case "kill beside a review", "stop beside a review":
-		if _, ok := s.besideAReview(4*time.Second, nil, nil); !ok {
+		asked := false
+		for round := 0; round < 6 && !asked; round++ {
+			_, asked = s.besideAReview(4*time.Second, s.aReviewed(), func(open openReview) bool { return open.lasting })
+		}
+		if !asked {
 			s.note(action+" missed", "no review is asked; the Runtime is lost all the same")
 		}
 		signal := syscall.SIGKILL
@@ -1105,7 +1109,7 @@ func judgeTheReviews(f reviewFacts) reviewVerdict {
 		wants := map[string]string{"review allow": "decision allow", "review allow in a fence": "decision allow", "review allow alone": "decision allow", "review deny": "decision deny",
 			"review malformed": "failure parse_failure", "review empty": "failure runtime_failure", "review error": "failure runtime_failure", "review silent": "failure timeout", "review looks": "failure timeout"}[kind]
 		got := strings.TrimSpace(record.kind + " " + record.outcome + record.failure)
-		if got != wants && !(got == "failure timeout" && (held || !arrival.finished)) {
+		if got != wants && (got != "failure timeout" || (!held && arrival.finished)) {
 			wrong("the review %s of %s was answered %q by the provider and is recorded as %q; want %q", r.id, marker, arrival.label, got, wants)
 			continue
 		}

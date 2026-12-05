@@ -299,13 +299,18 @@ func (c *engineChain) withFakeProvider() *fakeProvider {
 			c.t.Errorf("the fake provider ended with violations %v and expectations no request met %v", state.Violations, state.Unmet)
 		}
 	})
+	ended := func() string {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return stderr.String()
+	}
 	select {
 	case line := <-ready:
 		if line != "ready "+address {
-			c.t.Fatalf("the fake provider printed %q; want its ready line for %s\n%s", line, address, stderr.String())
+			c.t.Fatalf("the fake provider printed %q; want its ready line for %s\n%s", line, address, ended())
 		}
 	case <-time.After(30 * time.Second):
-		c.t.Fatalf("the fake provider is not ready within 30s\n%s", stderr.String())
+		c.t.Fatalf("the fake provider is not ready within 30s\n%s", ended())
 	}
 	c.bin = private
 	return p
