@@ -1,0 +1,170 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+
+import type { Model } from "../src/model.ts";
+import { called, resulted, review, reviewed, reviewerKey } from "./reviewer-request.ts";
+import { scriptedProvider } from "./support.ts";
+import type { Scripted } from "./support.ts";
+
+let fake: Scripted;
+beforeEach(async () => { fake = await scriptedProvider(); });
+afterEach(async () => { await fake.close(); });
+
+const tools = ["edit", "exec_command", "view_image", "write_stdin"];
+const told = (more: Partial<Model> = {}): Model => ({
+  seed: 11, max_tool_rounds: 3, reviewer: { credential: reviewerKey },
+  sessions: [{ marker: "session-one", tools, reviewed: true }, { marker: "session-two", tools }, { marker: "session-three", tools, reviewed: true, denied: true }],
+  ...more,
+});
+const tell = async (model: Model): Promise<void> => {
+  expect((await fetch(`${fake.url}/_control/model`, { method: "POST", body: JSON.stringify(model) })).status).toBe(200);
+};
+const action = (cmd: string): string => JSON.stringify({ tool: "exec_command", input: { cmd } });
+const asksOf = (provider: Scripted, cmd: string, commands = 0, init: (request: RequestInit) => RequestInit = (request) => request): Promise<Response> => {
+  const looked = Array.from({ length: commands }, (_, at) => [called(`call_${at}`, `cat notes ${at}`), resulted(`call_${at}`, "notes\n")]).flat();
+  return fetch(`${provider.url}/v1/responses`, init(review([reviewed(["[1] user: build"], action(cmd)), ...looked])));
+};
+const asks = (cmd: string, commands = 0, init: (request: RequestInit) => RequestInit = (request) => request): Promise<Response> => asksOf(fake, cmd, commands, init);
+const answeredOrLeft = async (provider: Scripted, nth: number, cmd: string, commands: number): Promise<[number, string]> => {
+  const leave = new AbortController();
+  const asked = asksOf(provider, cmd, commands, (request) => ({ ...request, signal: leave.signal }))
+    .then(async (answer): Promise<[number, string]> => [answer.status, await answer.text()], (): [number, string] => [0, "left"]);
+  for (;;) {
+    const arrival = (await provider.state()).arrivals[nth];
+    if (arrival !== undefined) {
+      if (arrival.decision === "review silent") leave.abort();
+      return asked;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+};
+const textOf = (stream: string): string => stream.split("\n")
+  .filter((line) => line.startsWith("data:"))
+  .map((line) => JSON.parse(line.slice(5)) as { type?: string; delta?: string })
+  .map((frame) => frame.type === "response.output_text.delta" ? frame.delta ?? "" : "")
+  .join("");
+
+test("the model answers a reviewed Session's reviews by its seed in each kind, and each answer is of the kind it was decided as", async () => {
+  await tell(told());
+  const answered: [number, string][] = [];
+  for (let index = 0; index < 160; index += 1) answered.push(await answeredOrLeft(fake, index, `make session-one-${index}`, index % 3));
+  const state = await fake.state();
+  expect(state.violations).toEqual([]);
+  expect(state.arrivals.every((arrival) => arrival.role === "reviewer" && arrival.session === "session-one")).toBe(true);
+  const kinds = new Map<string, [number, string][]>();
+  state.arrivals.forEach((arrival, at) => kinds.set(arrival.decision, [...(kinds.get(arrival.decision) ?? []), answered[at]!]));
+  expect([...kinds.keys()].sort()).toEqual(["review allow", "review allow alone", "review allow in a fence", "review deny", "review empty", "review error", "review looks", "review malformed", "review silent"]);
+  const each = (kind: string, holds: (status: number, body: string) => boolean): boolean => kinds.get(kind)!.every(([status, body]) => holds(status, body));
+  expect(each("review allow", (status, body) => status === 200 && JSON.parse(textOf(body)).outcome === "allow" && JSON.parse(textOf(body)).risk_level === "low")).toBe(true);
+  expect(each("review allow in a fence", (_, body) => textOf(body).startsWith("```json\n{") && textOf(body).endsWith("}\n```"))).toBe(true);
+  expect(each("review allow alone", (_, body) => textOf(body) === '{"outcome":"allow"}')).toBe(true);
+  expect(each("review deny", (_, body) => JSON.parse(textOf(body)).outcome === "deny" && JSON.parse(textOf(body)).risk_level === "high")).toBe(true);
+  expect(each("review malformed", (_, body) => textOf(body) === '{"outcome":"allow"')).toBe(true);
+  expect(each("review empty", (status, body) => status === 200 && textOf(body) === "")).toBe(true);
+  expect(each("review error", (status) => status === 500)).toBe(true);
+  expect(each("review silent", (status, body) => status === 0 && body === "left")).toBe(true);
+  expect(state.arrivals.filter((arrival) => arrival.decision === "review silent").every((arrival) => arrival.disconnected && !arrival.finished)).toBe(true);
+  expect(each("review looks", (_, body) => body.includes("function_call") && body.includes("notes-of-a-review"))).toBe(true);
+  const looked = state.arrivals.filter((arrival) => arrival.decision === "review looks").map((arrival) => arrival.review?.commands.length);
+  expect([Math.min(...looked as number[]), Math.max(...looked as number[])]).toEqual([0, 1]);
+
+  const again = await scriptedProvider();
+  try {
+    expect((await fetch(`${again.url}/_control/model`, { method: "POST", body: JSON.stringify(told()) })).status).toBe(200);
+    for (let index = 0; index < 20; index += 1) await answeredOrLeft(again, index, `make session-one-${index * 3}`, 0);
+    const first = state.arrivals.filter((_, at) => at % 3 === 0).slice(0, 20).map((arrival) => arrival.decision);
+    expect((await again.state()).arrivals.map((arrival) => arrival.decision)).toEqual(first);
+  } finally {
+    await again.close();
+  }
+}, 60_000);
+
+test("a review of the same action asked again is decided anew, and a Session told as denied has each of its reviews denied", async () => {
+  await tell(told());
+  for (let index = 0; index < 12; index += 1) await (await asks("make session-one-0")).text();
+  for (let index = 0; index < 6; index += 1) await (await asks(`make session-three-${index}`)).text();
+  const decisions = (await fake.state()).arrivals.map((arrival) => arrival.decision);
+  expect(new Set(decisions.slice(0, 12)).size).toBeGreaterThan(1);
+  expect(decisions.slice(12)).toEqual(Array.from({ length: 6 }, () => "review deny"));
+}, 30_000);
+
+test("a held review is answered when the test releases it, and a silent one never: it ends when its asker goes", async () => {
+  await tell(told({ reviewer: { credential: reviewerKey, held_percent: 100 } }));
+  const waiting = new Map<number, { answer: Promise<string>; leave: AbortController }>();
+  for (let index = 0; index < 40; index += 1) {
+    const leave = new AbortController();
+    waiting.set(index + 1, { leave, answer: asks(`make session-one-${index}`, 2, (request) => ({ ...request, signal: leave.signal })).then((answer) => answer.text(), () => "left") });
+  }
+  const arrived = async (): Promise<readonly { sequence: number; decision: string; finished: boolean; disconnected: boolean }[]> => (await fake.state()).arrivals;
+  for (;;) {
+    if ((await arrived()).length === 40) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const kinds = (await arrived()).map((arrival) => arrival.decision);
+  const held = (await arrived()).filter((arrival) => arrival.decision.endsWith(", held"));
+  const silent = (await arrived()).filter((arrival) => arrival.decision === "review silent");
+  expect([held.length > 0, silent.length > 0, kinds.every((kind) => kind.endsWith(", held") || kind === "review silent" || kind === "review error")]).toEqual([true, true, true]);
+  expect([...held, ...silent].every((arrival) => !arrival.finished)).toBe(true);
+  expect((await fetch(`${fake.url}/_control/arrivals/${held[0]!.sequence}/release`, { method: "POST" })).status).toBe(200);
+  const answer = await waiting.get(held[0]!.sequence)!.answer;
+  expect(held[0]!.decision.startsWith("review empty") ? answer.includes("response.completed") : textOf(answer) !== "").toBe(true);
+  expect((await fetch(`${fake.url}/_control/arrivals/4000/release`, { method: "POST" })).status).toBe(404);
+  for (const [, { leave }] of waiting) leave.abort();
+  await Promise.all([...waiting.values()].map(({ answer }) => answer));
+  for (;;) {
+    const left = (await arrived()).filter((arrival) => arrival.decision === "review silent");
+    if (left.every((arrival) => arrival.disconnected)) {
+      expect(left.every((arrival) => !arrival.finished)).toBe(true);
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}, 60_000);
+
+test("a reviewer's request for a Session that is not reviewed, for no told Session, or with another key is a violation and is not answered", async () => {
+  await tell(told());
+  expect((await asks("make session-two-1")).status).toBe(599);
+  expect((await asks("make something")).status).toBe(599);
+  expect((await asks("make session-one-1", 0, (request) => ({ ...request, headers: { "content-type": "application/json", authorization: "Bearer another key" } }))).status).toBe(599);
+  expect((await fake.state()).violations).toEqual([
+    "a reviewer's request came for session-two, whose commands the test told are not reviewed",
+    "a reviewer's request is about an action that names 0 of the Sessions the test told of; want one",
+    "a reviewer's request for session-one came with a key that is not the one the test told of",
+  ]);
+});
+
+test("a reviewed Session's replies ask for escalation in half of their plain commands, four at once in some replies and right after an edit in others; another Session's stay as they were", async () => {
+  const messages = (index: number, marker: string): unknown[] =>
+    Array.from({ length: 2 * index + 1 }, (_, at) => ({ role: at % 2 === 0 ? "user" : "assistant", content: [{ type: "text", text: `message ${at} of ${marker}` }] }));
+  const decided = async (model: Model, marker: string): Promise<{ decisions: string[]; bodies: string[] }> => {
+    const provider = await scriptedProvider();
+    try {
+      expect((await fetch(`${provider.url}/_control/model`, { method: "POST", body: JSON.stringify(model) })).status).toBe(200);
+      const bodies: string[] = [];
+      for (let index = 0; index < 120; index += 1) {
+        bodies.push(await (await fetch(`${provider.url}/v1/messages`, {
+          method: "POST", headers: { "content-type": "application/json", "x-api-key": "a key" },
+          body: JSON.stringify({ model: "claude-opus-5-5", max_tokens: 4096, stream: true, system: [{ type: "text", text: "The computers: comp_00000000000000aa (user)." }],
+            tools: tools.map((name) => ({ name, description: name, input_schema: { type: "object", properties: { cmd: { type: "string" } }, required: name === "exec_command" ? ["cmd"] : [] } })),
+            messages: messages(index, marker) }),
+        })).text());
+      }
+      const state = await provider.state();
+      expect(state.violations).toEqual([]);
+      return { decisions: state.arrivals.map((arrival) => arrival.decision), bodies };
+    } finally {
+      await provider.close();
+    }
+  };
+  const plain = { seed: 5, max_tool_rounds: 40, sessions: [{ marker: "session-one", tools }] };
+  const reviewedToo = { ...plain, sessions: [{ marker: "session-one", tools }, { marker: "session-nine", tools, reviewed: true }] };
+  const before = await decided(plain, "session-one");
+  expect((await decided(reviewedToo, "session-one")).decisions).toEqual(before.decisions);
+  const reviewedSession = await decided(reviewedToo, "session-nine");
+  const count = (decisions: readonly string[], holds: (decision: string) => boolean): number => decisions.filter(holds).length;
+  const escalations = (decision: string): number => decision.split("exec_command escalated").length - 1;
+  expect(count(reviewedSession.decisions, (decision) => decision.startsWith("exec_command escalated + exec_command escalated + exec_command escalated + exec_command escalated"))).toBeGreaterThan(5);
+  expect(count(reviewedSession.decisions, (decision) => /^edit comp_[0-9a-f]+ \+ exec_command escalated/.test(decision))).toBeGreaterThan(5);
+  const asked = reviewedSession.decisions.reduce((sum, decision) => sum + escalations(decision), 0);
+  expect(asked).toBeGreaterThan(4 * before.decisions.reduce((sum, decision) => sum + escalations(decision), 0) + 20);
+  expect(reviewedSession.bodies.join("\n")).toContain("require_escalated");
+}, 120_000);

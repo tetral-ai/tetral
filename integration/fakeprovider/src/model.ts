@@ -8,6 +8,7 @@ export interface Model {
   readonly rate_limit_percent?: number;
   readonly cut_percent?: number;
   readonly usage?: { readonly input_tokens: number; readonly output_tokens: number };
+  readonly reviewer?: { readonly credential?: string; readonly held_percent?: number };
 }
 
 export interface ModelSession {
@@ -15,6 +16,8 @@ export interface ModelSession {
   readonly tools: readonly string[];
   readonly credential?: string;
   readonly sub_agents?: boolean;
+  readonly reviewed?: boolean;
+  readonly denied?: boolean;
 }
 
 export interface Remembered {
@@ -136,7 +139,8 @@ export function decide(model: Model, body: string, credential: string, remembere
   };
   const random = generator(`${model.seed} ${request} ${attempt}`);
   const usage = model.usage === undefined ? {} : { usage: model.usage };
-  const mark = `${session.marker}-${thread === MainThread ? "" : `${thread}-`}${messages.length}`;
+  const again = session.reviewed === true && attempt > 0 ? `-again${attempt}` : "";
+  const mark = `${session.marker}-${thread === MainThread ? "" : `${thread}-`}${messages.length}${again}`;
   const finish = (): Decided => {
     remembered.failures.set(turn, 0);
     const schema = asked.output_config?.format?.schema ?? asked.output_format?.schema;
@@ -171,7 +175,7 @@ export function decide(model: Model, body: string, credential: string, remembere
   return { session: session.marker, decision, answer: { kind: "reply", events, ...usage } };
 }
 
-function names(body: string, marker: string): boolean {
+export function names(body: string, marker: string): boolean {
   for (let at = body.indexOf(marker); at !== -1; at = body.indexOf(marker, at + 1)) {
     const next = body.charCodeAt(at + marker.length);
     if (!(next >= 48 && next <= 57)) return true;
@@ -253,6 +257,13 @@ function knownFrom(messages: readonly Spoken[], marker: string): Known {
 
 function callsOfAWorker(speaker: Speaker, mark: string, isAChild: boolean): readonly Made[] {
   const { random } = speaker;
+  if (speaker.session.reviewed === true) {
+    const shape = random();
+    if (shape < 0.15) return [0, 1, 2, 3].map((index) => escalated(speaker, `${mark}-${index}`));
+    if (shape < 0.3 && speaker.session.tools.includes("edit")) {
+      return [callOnAMachine(speaker, `${mark}-0`, false, "edit"), escalated(speaker, `${mark}-1`)];
+    }
+  }
   const burst = random() < 0.08;
   const count = burst ? 4 + Math.floor(random() * 3) : 1 + Math.floor(random() * 3);
   const made: Made[] = [];
@@ -348,6 +359,15 @@ function commandOf(random: () => number, mark: string): string {
   return `${word} ${mark} # 构建 ✓ naïve`;
 }
 
+function escalated(speaker: Speaker, mark: string): Made {
+  const { random, computers } = speaker;
+  const computer = computers.length === 0 ? UnknownComputer : computers[Math.floor(random() * computers.length)]!;
+  return {
+    event: { type: "tool_call", name: "exec_command", arguments: { cmd: commandOf(random, mark), computer_id: computer, sandbox_permissions: "require_escalated", justification: `needs more for ${mark}` } },
+    label: "exec_command escalated",
+  };
+}
+
 function callOnAMachine(speaker: Speaker, mark: string, writesToRunning: boolean, only?: string): Made {
   const { random, declared, session, computers, known } = speaker;
   const pick = <T>(from: readonly T[]): T => from[Math.floor(random() * from.length)]!;
@@ -364,6 +384,9 @@ function callOnAMachine(speaker: Speaker, mark: string, writesToRunning: boolean
     if (!(required in built)) built[required] = sample(schema?.properties?.[required] ?? {}, required);
   }
   const bound = random();
+  if (bound >= 0.42 && name === "exec_command" && session.reviewed === true && only === undefined && random() < 0.5) {
+    return { event: { type: "tool_call", name, arguments: { ...built, sandbox_permissions: "require_escalated", justification: `needs more for ${mark}` } }, label: "exec_command escalated" };
+  }
   if (bound >= 0.42) return { event: { type: "tool_call", name, arguments: built }, label: `${name} ${String(built["computer_id"])}` };
   if (bound >= 0.36 && writesToRunning && known.running.length > 0) {
     const process = pick(known.running);
@@ -451,7 +474,7 @@ function sample(schema: Schema, name: string): unknown {
   return `a ${name}`;
 }
 
-function generator(text: string): () => number {
+export function generator(text: string): () => number {
   let state = 2166136261;
   for (let at = 0; at < text.length; at += 1) {
     state ^= text.charCodeAt(at);

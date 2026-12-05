@@ -2,6 +2,7 @@ import { createEmulator } from "emulate";
 
 import { AskedURLHeader } from "./asked-url.ts";
 import { decide, nothingRemembered, type Model } from "./model.ts";
+import { decideReview } from "./review-model.ts";
 import { matchesReview, readReview, type Review, type ReviewMatch, type ReviewRead } from "./review.ts";
 import { threadOf } from "./thread.ts";
 
@@ -76,6 +77,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
   const scripted: Scripted[] = [];
   const arrivals: Arrival[] = [];
   const violations: string[] = [];
+  const heldByTheModel = new Map<number, Scripted>();
   let remembered = nothingRemembered();
   let model: Model | undefined;
   let changed: (() => void)[] = [];
@@ -136,6 +138,17 @@ export async function startFakeProvider(options: { readonly port: number; readon
       } else {
         decided = { session: made.session, decision: made.decision };
         entry = { expectation: { id: `model ${arrivals.length + 1}`, answer: made.answer }, arrival: undefined, release: undefined, released: false, cut: undefined, resume: undefined, wasCut: false };
+      }
+    }
+    if (entry === undefined && refused === undefined && model !== undefined && read.kind === "reviewer") {
+      const made = decideReview(model, read.review, credential, remembered);
+      if ("violation" in made) {
+        decided = { session: made.session, decision: "" };
+        refused = made.violation;
+      } else {
+        decided = { session: made.session, decision: made.decision };
+        entry = { expectation: { id: `model ${arrivals.length + 1}`, held: made.held, answer: made.answer }, arrival: undefined, release: undefined, released: false, cut: undefined, resume: undefined, wasCut: false };
+        if (made.held) heldByTheModel.set(arrivals.length + 1, entry);
       }
     }
     const arrival: Arrival = {
@@ -279,6 +292,13 @@ export async function startFakeProvider(options: { readonly port: number; readon
         return Response.json({ error: "an expectation needs an ID no other expectation has" }, { status: 400 });
       }
       scripted.push({ expectation, arrival: undefined, release: undefined, released: false, cut: undefined, resume: undefined, wasCut: false });
+      return Response.json({});
+    }
+    if (request.method === "POST" && path.length === 3 && path[0] === "arrivals" && path[2] === "release") {
+      const held = heldByTheModel.get(Number(path[1]));
+      if (held === undefined) return Response.json({ error: "the model holds no reply for this arrival" }, { status: 404 });
+      held.released = true;
+      held.release?.();
       return Response.json({});
     }
     const entry = scripted.find((candidate) => candidate.expectation.id === path[1]);

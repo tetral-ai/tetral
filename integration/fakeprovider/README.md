@@ -118,6 +118,30 @@ fails the test when a violation is recorded or an expectation was never met.
 Requests are held and answered apart, so two Sessions' requests can be open at
 the same time, and a caller that goes away is recorded on its request.
 
+
+### A reviewer's request under the model
+
+With a model told, a reviewer's request that meets no expectation is answered
+by the model too. The request must be about an action whose command names
+exactly one told Session, that Session must be told as `reviewed`, and the key
+must be the model's `reviewer.credential`; anything else is a violation. The
+answer is decided by the seed, the Session, the action, the count of read-only
+commands the request holds and how often that same request was asked before,
+so a review asked again is decided anew. The kinds, by their labels in
+`decision`: `review allow`, `review allow in a fence` (the verdict in a
+`json` code fence), `review allow alone` (`{"outcome":"allow"}`), `review
+deny` (risk `high`), `review malformed`, `review empty`, `review error` (HTTP
+500), `review silent` (never answered: it ends when its asker leaves) and
+`review looks` (one `exec_command` that reads `notes-of-a-review-N`, at most
+two a review). A Session told as `denied` has every review denied. With
+`reviewer.held_percent`, that share of the answers waits, labelled with the
+suffix `, held`, until `POST /_control/arrivals/<sequence>/release`.
+
+A `reviewed` Session's replies ask for escalation in half of their plain
+commands; some replies are four escalated commands, and some an edit followed
+by one escalated command. A reviewed Session's commands carry the count of the
+attempt after the first, so each escalated command of a Session is named once.
+
 ## The model
 
 A test that sends many Sessions through many turns does not script each

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 
+import { called, command, decided, fields, resulted, review, reviewed, reviewerKey } from "./reviewer-request.ts";
+import type { Shape } from "./reviewer-request.ts";
 import { scriptedProvider } from "./support.ts";
 import type { Scripted } from "./support.ts";
 
@@ -7,47 +9,7 @@ let fake: Scripted;
 beforeEach(async () => { fake = await scriptedProvider(); });
 afterEach(async () => { await fake.close(); });
 
-const reviewerKey = "key-of-the-reviewer";
-const fields = ["outcome", "risk_level", "user_authorization", "rationale"];
 const allow = { kind: "reply", events: [{ type: "text", text: '{"outcome":"allow"}' }] } as const;
-
-interface Shape {
-  readonly strict?: unknown;
-  readonly required?: readonly string[];
-  readonly additionalProperties?: unknown;
-  readonly tools?: readonly unknown[];
-  readonly reasoning?: unknown;
-}
-
-const command = (properties: readonly string[], name = "exec_command"): unknown => ({
-  type: "function", name, parameters: { type: "object", properties: Object.fromEntries(properties.map((property) => [property, { type: "string" }])) },
-});
-
-const reviewed = (texts: readonly string[], action: string): unknown => ({
-  role: "user", content: [...texts.map((text) => ({ type: "input_text", text })), { type: "input_text", text: `[Action under review]\n${action}` }],
-});
-
-const called = (id: string, cmd: string): unknown => ({ type: "function_call", call_id: id, name: "exec_command", arguments: JSON.stringify({ cmd }) });
-const resulted = (id: string, output: string): unknown => ({ type: "function_call_output", call_id: id, output });
-const decided = (outcome: string): unknown => ({ role: "assistant", content: [{ type: "output_text", text: JSON.stringify({ outcome }) }] });
-
-const review = (input: readonly unknown[], shape: Shape = {}): RequestInit => ({
-  method: "POST",
-  headers: { "content-type": "application/json", authorization: `Bearer ${reviewerKey}` },
-  body: JSON.stringify({
-    model: "a-reviewer-model",
-    stream: true,
-    input: [{ role: "developer", content: "You judge one action." }, ...input],
-    text: { format: { type: "json_schema", name: "response", strict: "strict" in shape ? shape.strict : true, schema: {
-      type: "object",
-      properties: Object.fromEntries(fields.map((field) => [field, { type: "string" }])),
-      required: shape.required ?? fields,
-      additionalProperties: "additionalProperties" in shape ? shape.additionalProperties : false,
-    } } },
-    reasoning: "reasoning" in shape ? shape.reasoning : { effort: "low" },
-    tools: shape.tools ?? [command(["cmd", "workdir", "yield_time_ms", "max_output_tokens"])],
-  }),
-});
 
 const agent = (text: string): RequestInit => ({
   method: "POST",
