@@ -226,16 +226,10 @@ fn command_input(command: &ToolDefinition, tool: &str, input: &str) -> Option<Ma
     if misfit(command, &value).is_some() {
         return None;
     }
-    let Value::Object(object) = value else {
-        return None;
-    };
-    let listed = |name: &String| {
-        command
-            .properties
-            .iter()
-            .any(|property| property.name.as_ref() == name.as_str())
-    };
-    object.keys().all(listed).then_some(object)
+    match value {
+        Value::Object(object) => Some(object),
+        _ => None,
+    }
 }
 
 fn reasoning_part(block: ReasoningBlock) -> ContextPart {
@@ -281,7 +275,7 @@ where
         };
         held.trunk = Some(scope_of(&input.scope, trunk.clone()));
         let (verdict, completes) = match self.examined(owner, input, cancel, held).await {
-            Ok((decision, completes)) => (Ok(decision), completes),
+            Ok((decision, completes)) => (Ok(decision), Some(completes)),
             Err(End::Failed(failure)) => (Err(failure), None),
             Err(End::Late) => (Err(ReviewFailure::PastItsDeadline), None),
             Err(End::Cut) => return Staged::Cut,
@@ -304,7 +298,7 @@ where
         input: &ReviewInput,
         cancel: &Mark,
         held: &mut Held,
-    ) -> Result<(Decision, Option<Arc<Conversation>>), End> {
+    ) -> Result<(Decision, Arc<Conversation>), End> {
         let watch = Watch {
             signal: owner.signal(),
             cancel,
@@ -432,11 +426,9 @@ where
             }
         };
         let decision = decision_of(&answer).map_err(End::Failed)?;
-        let completes = (input.place == Place::Trunk).then(|| {
-            Arc::new(Conversation {
-                history,
-                cursors: material.completes,
-            })
+        let completes = Arc::new(Conversation {
+            history,
+            cursors: material.completes,
         });
         Ok((decision, completes))
     }
