@@ -11,6 +11,7 @@ use crate::ids::{
     RescheduleBudget, RuntimeInputId, TaskId,
 };
 use crate::prompt::{Announced, DriveSettings, FrozenPrompt};
+use crate::review::messages::LoadedMessages;
 use crate::scope::ThreadScope;
 use crate::thread::snapshot::ThreadSnapshot;
 
@@ -171,6 +172,12 @@ pub trait ContextPort: Clone + Send + Sync + 'static {
         scope: &ThreadScope,
         interrupt: &InterruptIdentity,
     ) -> impl Future<Output = Result<InterruptCommit, RuntimeFailure>> + Send;
+
+    fn read_developer_messages(
+        &self,
+        signal: &StopSignal,
+        scope: &ThreadScope,
+    ) -> impl Future<Output = Result<LoadedMessages, RuntimeFailure>> + Send;
 
     fn store_prompt(
         &self,

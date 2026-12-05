@@ -172,11 +172,13 @@ where
         thread_sweep_interval: config.thread_sweep_interval,
         thread_idle: config.thread_idle,
         provider_stream_limit: config.provider_stream_timeout,
+        developer_message_budget: config.approval_review.developer_message_budget(),
     };
     let model = GatewayModel::new(ports.calls.clone(), ports.gateway);
     let agent_controller = AgentControllerAdapter::new(
         ports.calls,
         EncodedBytes(runtime_command_message_bytes() as u64),
+        config.approval_review.developer_message_budget(),
     );
     let registry = SessionRegistry::start(
         &root,

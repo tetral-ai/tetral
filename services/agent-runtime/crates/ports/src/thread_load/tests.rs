@@ -12,13 +12,16 @@ use tetral_runtime_core::ids::{
 };
 use tetral_runtime_core::machine_table::parse_machine_message;
 use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
+use tetral_runtime_core::review::messages::{EarlierMessages, LoadedMessages, MessageRow};
+use tetral_runtime_core::review::settings::DenialCount;
 use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::thread::inputs::{
     Acceptance, AcceptedInput, DraftFailure, InputContent, MessagePart, NoticeBody, QueuedNotice,
     ThreadInputs, UserMessage, delivered_messages, stored_messages,
 };
 use tetral_runtime_core::thread::snapshot::{
-    EndedRequest, EstimateBase, OpenRequest, RequestFacts, RequestOutcomeKind, ThreadAgent,
+    EndedRequest, EstimateBase, OpenRequest, OpenRun, RequestFacts, RequestOutcomeKind,
+    RunStanding, ThreadAgent,
 };
 use tetral_runtime_core::tools::calls::{Decision, Standing};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
@@ -1325,6 +1328,127 @@ fn an_open_call_that_changes_a_child_stands_admitted_and_one_that_only_reads_chi
             ("wait_agent".to_owned(), Standing::Runnable),
             ("list_agents".to_owned(), Standing::Runnable),
             ("exec_command".to_owned(), Standing::Runnable),
+        ]
+    );
+}
+
+fn developer_message(
+    id: &str,
+    order: i64,
+    stored: i64,
+    content: &str,
+) -> agent_controller::LoadedDeveloperMessage {
+    agent_controller::LoadedDeveloperMessage {
+        runtime_input_id: id.to_owned(),
+        accept_order: order,
+        stored_bytes: stored,
+        content_json: content.to_owned(),
+    }
+}
+
+fn loaded_with(
+    change: impl FnOnce(&mut agent_controller::LoadContextResponse),
+) -> Result<(LoadedMessages, Option<OpenRun>), RuntimeFailure> {
+    let mut response = agent_controller::LoadContextResponse {
+        thread: thread_of("main"),
+        ..agent_controller::LoadContextResponse::default()
+    };
+    change(&mut response);
+    thread_snapshot(response, &load(), EncodedBytes(4096))
+        .map(|stored| (stored.developer_messages, stored.facts.run))
+}
+
+#[test]
+fn a_load_gives_the_recent_developer_messages_as_whole_rows_with_their_stored_bytes_and_the_automatic_denials_of_the_open_run()
+ {
+    let batch = json!([
+        {"type": "user.message", "content": [{"type": "text", "text": "first"}]},
+        {"type": "user.message", "content": [{"type": "text", "text": "second"}]},
+    ])
+    .to_string();
+    let with_an_open_run = loaded_with(|response| {
+        response.recent_developer_messages = vec![
+            developer_message("rin_batch", 4, 4_194_305, &batch),
+            developer_message("rin_one", 9, 1, &text_message("third")),
+        ];
+        response.has_earlier_developer_messages = true;
+        response.current_run_auto_denials = 2;
+        if let Some(thread) = response.thread.as_mut() {
+            thread.status = "running".to_owned();
+            thread.run_id = Some("evt_run".to_owned());
+        }
+    });
+    let with_no_run = loaded_with(|response| response.current_run_auto_denials = 0);
+    assert_eq!(
+        (with_an_open_run, with_no_run),
+        (
+            Ok((
+                LoadedMessages {
+                    rows: vec![
+                        MessageRow {
+                            input: RuntimeInputId("rin_batch".to_owned()),
+                            order: InputOrder(4),
+                            stored: ByteCount(4_194_305),
+                            items: vec![
+                                (InputKey("rin_batch:0".to_owned()), text_draft("first")),
+                                (InputKey("rin_batch:1".to_owned()), text_draft("second")),
+                            ],
+                        },
+                        MessageRow {
+                            input: RuntimeInputId("rin_one".to_owned()),
+                            order: InputOrder(9),
+                            stored: ByteCount(1),
+                            items: vec![(InputKey("rin_one:0".to_owned()), text_draft("third"))],
+                        },
+                    ],
+                    earlier: EarlierMessages::SomeNotListed,
+                },
+                Some(OpenRun {
+                    id: RunId("evt_run".to_owned()),
+                    standing: RunStanding::Open,
+                    auto_denials: DenialCount(2),
+                }),
+            )),
+            Ok((LoadedMessages::default(), None)),
+        )
+    );
+}
+
+#[test]
+fn a_load_whose_developer_messages_or_count_of_denials_cannot_be_read_is_malformed() {
+    let message = text_message("kept");
+    let refused = |rows: Vec<agent_controller::LoadedDeveloperMessage>| {
+        loaded_with(|response| response.recent_developer_messages = rows).map(|_| ())
+    };
+    assert_eq!(
+        [
+            refused(vec![developer_message("rin_a", 1, -1, &message)]),
+            refused(vec![developer_message("", 1, 5, &message)]),
+            refused(vec![developer_message("rin_a", 1, 5, "{}")]),
+            refused(vec![
+                developer_message("rin_a", 2, 5, &message),
+                developer_message("rin_b", 2, 5, &message),
+            ]),
+            refused(vec![
+                developer_message("rin_b", 3, 5, &message),
+                developer_message("rin_a", 2, 5, &message),
+            ]),
+            loaded_with(|response| response.current_run_auto_denials = -1).map(|_| ()),
+            refused(vec![developer_message("rin_a", 2, 0, &message)]),
+            refused(vec![
+                developer_message("rin_a", 2, 1, &message),
+                developer_message("rin_b", 3, 5, &message),
+            ]),
+        ],
+        [
+            Err(RuntimeFailure::MalformedAgentControllerAnswer),
+            Err(RuntimeFailure::MalformedAgentControllerAnswer),
+            Err(RuntimeFailure::MalformedAgentControllerAnswer),
+            Err(RuntimeFailure::MalformedAgentControllerAnswer),
+            Err(RuntimeFailure::MalformedAgentControllerAnswer),
+            Err(RuntimeFailure::MalformedAgentControllerAnswer),
+            Err(RuntimeFailure::MalformedAgentControllerAnswer),
+            Ok(()),
         ]
     );
 }

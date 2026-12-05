@@ -19,6 +19,8 @@ use tetral_runtime_core::ports::context_port::ThreadLoad;
 use tetral_runtime_core::prompt::{
     Announced, CacheHint, FrozenPrompt, SegmentKind, StoredPrompt, SystemSegment,
 };
+use tetral_runtime_core::review::messages::{EarlierMessages, LoadedMessages, MessageRow};
+use tetral_runtime_core::review::settings::DenialCount;
 use tetral_runtime_core::session_config::{Access, DriveAccess};
 use tetral_runtime_core::thread::inputs::{
     AcceptedInput, Delivery, InputContent, NoticeBody, NoticeKind, QueuedNotice, ThreadInputs,
@@ -74,7 +76,8 @@ pub fn thread_snapshot(
         _ => return Err(MALFORMED),
     };
     let agent = thread_agent(thread, role)?;
-    let facts = thread_facts(thread, role, agent)?;
+    let facts = thread_facts(thread, role, agent, response.current_run_auto_denials)?;
+    let developer_messages = developer_messages(&response)?;
     let calls = call_table(&response)?;
     let requests = request_facts(&response)?;
     let prompt = response
@@ -115,6 +118,40 @@ pub fn thread_snapshot(
         prompt,
         inputs,
         calls,
+        developer_messages,
+    })
+}
+
+pub(crate) fn developer_messages(
+    response: &agent_controller::LoadContextResponse,
+) -> Result<LoadedMessages, RuntimeFailure> {
+    let rows = response
+        .recent_developer_messages
+        .iter()
+        .map(|row| {
+            let stored = u64::try_from(row.stored_bytes).map_err(|_| MALFORMED)?;
+            let messages = stored_messages(&row.content_json).map_err(|_| MALFORMED)?;
+            if row.runtime_input_id.is_empty() || stored == 0 {
+                return Err(MALFORMED);
+            }
+            Ok(MessageRow::of(
+                RuntimeInputId(row.runtime_input_id.clone()),
+                InputOrder(row.accept_order),
+                ByteCount(stored),
+                messages,
+            ))
+        })
+        .collect::<Result<Vec<_>, RuntimeFailure>>()?;
+    if rows.windows(2).any(|pair| pair[0].order >= pair[1].order) {
+        return Err(MALFORMED);
+    }
+    Ok(LoadedMessages {
+        rows,
+        earlier: if response.has_earlier_developer_messages {
+            EarlierMessages::SomeNotListed
+        } else {
+            EarlierMessages::AllListed
+        },
     })
 }
 
@@ -239,7 +276,9 @@ fn thread_facts(
     thread: &agent_controller::LoadedThread,
     role: ThreadRole,
     agent: ThreadAgent,
+    auto_denials: i32,
 ) -> Result<ThreadFacts, RuntimeFailure> {
+    let auto_denials = DenialCount(u32::try_from(auto_denials).map_err(|_| MALFORMED)?);
     let status = match thread.status.as_str() {
         "idle" => ThreadStatus::Idle,
         "running" => ThreadStatus::Running,
@@ -255,6 +294,7 @@ fn thread_facts(
         } else {
             RunStanding::Open
         },
+        auto_denials,
     });
     let owed_error = thread
         .turn_error

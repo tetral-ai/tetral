@@ -592,6 +592,7 @@ impl<'r, 'c> Mix<'r, 'c> {
         );
         let settings = RegistrySettings {
             provider_stream_limit: STREAM_LIMIT,
+            developer_message_budget: tetral_runtime_core::ids::ByteCount(80_000),
             ..registry_settings()
         };
         let (port, reviewer) = fake_reviewer();

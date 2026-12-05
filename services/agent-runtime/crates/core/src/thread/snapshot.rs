@@ -7,6 +7,8 @@ use crate::ids::{
     TokenCount,
 };
 use crate::prompt::StoredPrompt;
+use crate::review::messages::LoadedMessages;
+use crate::review::settings::DenialCount;
 use crate::thread::inputs::ThreadInputs;
 use crate::tools::calls::CallTable;
 
@@ -50,6 +52,7 @@ pub enum RunStanding {
 pub struct OpenRun {
     pub id: RunId,
     pub standing: RunStanding,
+    pub auto_denials: DenialCount,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,4 +121,5 @@ pub struct ThreadSnapshot {
     pub prompt: Option<StoredPrompt>,
     pub inputs: ThreadInputs,
     pub calls: CallTable,
+    pub developer_messages: LoadedMessages,
 }

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -9,7 +10,7 @@ use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{
-    ContextSequence, DriveId, PromptVersion, RescheduleBudget, RuntimeInputId, TaskId,
+    ByteCount, ContextSequence, DriveId, PromptVersion, RescheduleBudget, RuntimeInputId, TaskId,
 };
 use tetral_runtime_core::ports::ContextPort;
 use tetral_runtime_core::ports::context_port::{
@@ -19,6 +20,7 @@ use tetral_runtime_core::ports::context_port::{
 };
 use tetral_runtime_core::prompt::{Announced, CacheHint, DriveSettings, FrozenPrompt, SegmentKind};
 use tetral_runtime_core::retry_policies::input_commit_retry_policy;
+use tetral_runtime_core::review::messages::LoadedMessages;
 use tetral_runtime_core::scope::ThreadScope;
 use tetral_runtime_core::thread::snapshot::ThreadSnapshot;
 use tetral_runtime_kernel::{StopSignal, race, retry};
@@ -37,7 +39,7 @@ use crate::agent_controller_methods::{
 };
 use crate::load_assembly::LoadAssembly;
 use crate::scope_wire::wire_scope;
-use crate::thread_load::{announced_json, context_entry, thread_snapshot};
+use crate::thread_load::{announced_json, context_entry, developer_messages, thread_snapshot};
 use crate::tool_results::closed_calls;
 
 const MALFORMED: RuntimeFailure = RuntimeFailure::MalformedAgentControllerAnswer;
@@ -47,9 +49,13 @@ pub(crate) fn is_sequence(sequence: i64) -> bool {
     (1..=LARGEST_SAFE_INTEGER).contains(&sequence)
 }
 
-fn load_request(load: &ThreadLoad) -> agent_controller::LoadContextRequest {
+fn load_request(
+    load: &ThreadLoad,
+    developer_messages: ByteCount,
+) -> agent_controller::LoadContextRequest {
     let mut request = agent_controller::LoadContextRequest {
         scope: Some(wire_scope(&load.scope)),
+        developer_message_budget_bytes: i64::try_from(developer_messages.0).unwrap_or(i64::MAX),
         ..agent_controller::LoadContextRequest::default()
     };
     if let LoadCause::Recovery {
@@ -252,7 +258,9 @@ impl<B: AgentControllerCalls> ContextPort for AgentControllerAdapter<B> {
         load: ThreadLoad,
     ) -> impl Future<Output = Result<SessionLoad<FirstThreadLoad>, RuntimeFailure>> + Send + 'static
     {
-        let call = self.calls.call::<LoadContext>(load_request(&load), None);
+        let call = self
+            .calls
+            .call::<LoadContext>(load_request(&load, self.developer_messages), None);
         async move {
             let mut response = call.await?;
             let budgets = response.retry_budgets.take().ok_or(MALFORMED)?;
@@ -276,10 +284,11 @@ impl<B: AgentControllerCalls> ContextPort for AgentControllerAdapter<B> {
     ) -> impl Future<Output = Result<ThreadSnapshot, RuntimeFailure>> + Send + 'static {
         let calls = self.calls.clone();
         let delivery = self.delivery;
+        let request = load_request(&load, self.developer_messages);
         async move {
             let response = match first {
                 Some(FirstThreadLoad(response)) => response,
-                None => calls.call::<LoadContext>(load_request(&load), None).await?,
+                None => calls.call::<LoadContext>(request, None).await?,
             };
             let mut assembly = LoadAssembly::start(response)?;
             while let Some(continuation) = assembly.continuation() {
@@ -427,6 +436,25 @@ impl<B: AgentControllerCalls> ContextPort for AgentControllerAdapter<B> {
             }
             Some(_) | None => Err(MALFORMED),
         }
+    }
+
+    async fn read_developer_messages(
+        &self,
+        signal: &StopSignal,
+        scope: &ThreadScope,
+    ) -> Result<LoadedMessages, RuntimeFailure> {
+        let load = ThreadLoad {
+            scope: scope.clone(),
+            cause: LoadCause::Delivery,
+            acknowledged: BTreeSet::new(),
+        };
+        let request = load_request(&load, self.developer_messages);
+        let response = race(signal, self.calls.call::<LoadContext>(request, None))
+            .await
+            .unwrap_or(Err(RuntimeFailure::AgentControllerCall(
+                GrpcCode::Cancelled,
+            )))?;
+        developer_messages(&response)
     }
 
     async fn store_prompt(

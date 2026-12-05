@@ -1013,6 +1013,7 @@ fn a_provider_stream_that_runs_past_its_time_limit_is_dropped_and_its_request_is
     run(TestClock::Paused, async {
         let settings = tetral_runtime_core::session::RegistrySettings {
             provider_stream_limit: Duration::from_millis(60_000),
+            developer_message_budget: tetral_runtime_core::ids::ByteCount(80_000),
             ..registry_settings()
         };
         let harness = start_with_every_call(&recorded, settings);

@@ -26,6 +26,8 @@ use crate::ports::turn_port::{
 };
 use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, SubAgentPort, TurnPort};
 use crate::prompt::{Announced, DriveSettings, StoredPrompt};
+use crate::review::messages::{DeveloperMessages, Withdrawal};
+use crate::review::settings::DenialCount;
 use crate::scope::ThreadScope;
 use crate::session::child_status::ChildStatuses;
 use crate::thread::completion::{RunEnding, completion_mail};
@@ -56,6 +58,7 @@ pub(super) struct Desk<B, M, R> {
     pub(super) reviewer: R,
     pub(super) pressure: ToolPressure,
     pub(super) child_statuses: ChildStatuses,
+    pub(super) developer_messages: DeveloperMessages,
     pub(super) owner: Spawner,
     pub(super) signal: StopSignal,
     pub(super) provider_retries: RescheduleBudget,
@@ -344,6 +347,7 @@ where
     let started = applied(started, Refusal::OfATurnWrite)?;
     thread.stored.inputs.claim(&inputs, &started.run);
     thread.stored.facts.run = Some(OpenRun {
+        auto_denials: DenialCount(0),
         id: started.run.clone(),
         standing: RunStanding::Open,
     });
@@ -958,6 +962,42 @@ fn receive(
     }
 }
 
+async fn withdraw_messages<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+    receipt: &InterruptReceipt,
+) where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    if thread.stored.facts.role != ThreadRole::Main || receipt.cancelled.is_empty() {
+        return;
+    }
+    let messages = &desk.developer_messages;
+    let withdrawal = messages
+        .withdrawn(receipt.cancelled.clone(), &desk.signal)
+        .await;
+    let Ok(Withdrawal::OwesARead) = withdrawal else {
+        return;
+    };
+    let Ok(mark) = messages.mark(&desk.signal).await else {
+        return;
+    };
+    let read = through(
+        thread,
+        commands,
+        &desk.signal,
+        desk.calls
+            .read_developer_messages(&desk.signal, &desk.scope),
+    )
+    .await;
+    if let Ok(loaded) = read {
+        messages.loaded(loaded, mark, &desk.signal).await;
+    }
+}
+
 async fn stopped_by_its_interrupt<B, M, R>(
     desk: &Desk<B, M, R>,
     thread: &mut Resident,
@@ -1019,6 +1059,7 @@ where
     let Some(receipt) = receipt else {
         return Err(Halt::Leaves(ThreadExit::Reload));
     };
+    withdraw_messages(desk, thread, commands, &receipt).await;
     receive(thread, &desk.pressure, receipt)?;
     thread.stored.inputs.settle(delivered.order);
     thread.stored.facts.retry_in = None;

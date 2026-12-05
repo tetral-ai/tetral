@@ -36,6 +36,7 @@ const PAST_THE_STREAM_LIMIT: Duration = Duration::from_millis(2_500);
 fn with_a_short_stream_limit() -> RegistrySettings {
     RegistrySettings {
         provider_stream_limit: STREAM_LIMIT,
+        developer_message_budget: tetral_runtime_core::ids::ByteCount(80_000),
         ..registry_settings()
     }
 }

@@ -10,17 +10,19 @@ use tetral_runtime_kernel::{
 };
 
 use crate::ids::{
-    ContextSequence, EventId, InputOrder, RecoveryId, RescheduleBudget, ReviewToken, RuntimeInputId,
+    ByteCount, ContextSequence, EventId, InputOrder, RecoveryId, RescheduleBudget, ReviewToken,
+    RuntimeInputId,
 };
 use crate::machine_table::MachineRow;
 use crate::ports::context_port::InterruptIdentity;
 use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, SubAgentPort, TurnPort};
+use crate::review::messages::{DeveloperMessages, MessageRow};
 use crate::scope::ThreadScope;
 use crate::session::child_status::ChildStatuses;
 use crate::session_config::SessionConfig;
 use crate::thread::agent_config::config_of;
 use crate::thread::inputs::{
-    Acceptance, AcceptedInput, InterruptStanding, NoticeKind, QueuedNotice,
+    Acceptance, AcceptedInput, InputContent, InterruptStanding, NoticeKind, QueuedNotice,
 };
 use crate::thread::notices::CatchUp;
 use crate::thread::snapshot::{ThreadRole, ThreadSnapshot, ThreadStatus};
@@ -113,6 +115,7 @@ pub struct DeliveredInterrupt {
 pub(super) enum ThreadCommand {
     Accept {
         input: AcceptedInput,
+        stored: Option<ByteCount>,
         reply: QueueSender<Acceptance>,
         slot: Slot,
     },
@@ -155,7 +158,32 @@ impl ThreadHandle {
         deadline: Option<Instant>,
     ) -> Result<Acceptance, ThreadGone> {
         self.ask_in_slot(
-            |reply, slot| ThreadCommand::Accept { input, reply, slot },
+            |reply, slot| ThreadCommand::Accept {
+                input,
+                stored: None,
+                reply,
+                slot,
+            },
+            signal,
+            deadline,
+        )
+        .await
+    }
+
+    pub async fn accept_messages(
+        &self,
+        input: AcceptedInput,
+        stored: ByteCount,
+        signal: &StopSignal,
+        deadline: Option<Instant>,
+    ) -> Result<Acceptance, ThreadGone> {
+        self.ask_in_slot(
+            |reply, slot| ThreadCommand::Accept {
+                input,
+                stored: Some(stored),
+                reply,
+                slot,
+            },
             signal,
             deadline,
         )
@@ -304,6 +332,7 @@ pub struct ThreadSetup<B, M, R> {
     pub toolbox: Arc<Toolbox>,
     pub pressure: ToolPressure,
     pub child_statuses: ChildStatuses,
+    pub developer_messages: DeveloperMessages,
     pub owner: Spawner,
 }
 
@@ -328,6 +357,7 @@ where
         reviewer: setup.reviewer,
         pressure: setup.pressure,
         child_statuses: setup.child_statuses,
+        developer_messages: setup.developer_messages.clone(),
         owner: setup.owner,
         signal,
         provider_retries: setup.provider_retries,
@@ -360,6 +390,7 @@ where
         activity: Activity::Resting,
         held_since,
         reviews_begun: ReviewToken(0),
+        developer_messages: setup.developer_messages,
     };
     (
         ThreadHandle {
@@ -397,6 +428,7 @@ pub(super) struct Resident {
     pub(super) activity: Activity,
     pub(super) held_since: BTreeMap<EventId, Instant>,
     reviews_begun: ReviewToken,
+    developer_messages: DeveloperMessages,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -614,10 +646,26 @@ impl Resident {
 
     async fn handle(&mut self, command: ThreadCommand, signal: &StopSignal) -> Step {
         match command {
-            ThreadCommand::Accept { input, reply, slot } => {
+            ThreadCommand::Accept {
+                input,
+                stored,
+                reply,
+                slot,
+            } => {
                 self.first_turn = FirstTurn::Unheld;
+                let delivered = match (&input.content, stored, self.stored.facts.role) {
+                    (InputContent::Messages(messages), Some(stored), ThreadRole::Main) => Some(
+                        MessageRow::of(input.id.clone(), input.order, stored, messages.clone()),
+                    ),
+                    _ => None,
+                };
                 let acceptance = self.stored.inputs.accept(input);
                 self.admitted(acceptance);
+                if let (Some(row), Acceptance::Accepted | Acceptance::Duplicate) =
+                    (delivered, acceptance)
+                {
+                    self.developer_messages.delivered(row, signal).await;
+                }
                 drop(slot);
                 answer(&reply, acceptance, signal).await;
             }

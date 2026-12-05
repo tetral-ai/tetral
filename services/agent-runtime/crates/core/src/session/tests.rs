@@ -119,6 +119,14 @@ impl ContextPort for CannedAgentController {
         panic!("{ONLY_THE_COLD_LOAD}")
     }
 
+    async fn read_developer_messages(
+        &self,
+        _signal: &StopSignal,
+        _scope: &ThreadScope,
+    ) -> Result<crate::review::messages::LoadedMessages, RuntimeFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
     async fn store_prompt(
         &self,
         _scope: &ThreadScope,
@@ -553,6 +561,7 @@ impl Harness {
             thread_sweep_interval: Duration::from_millis(60_000),
             thread_idle: Duration::from_millis(1_800_000),
             provider_stream_limit: Duration::from_millis(1_800_000),
+            developer_message_budget: crate::ids::ByteCount(80_000),
         };
         let registry = Registry::new(
             &root.spawner(),

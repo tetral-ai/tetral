@@ -25,7 +25,15 @@ compaction, the inputs that fit a delivery, and a 32-byte digest in place of a
 notice's payload. A row that would not fit a delivery is held back with every
 row after it (`command_measure.rs`). The stored prompt's announced state is
 decoded into its generation, drives, computers and tools, and one that does not
-decode makes the load malformed. A notice append is sent up to three times
+decode makes the load malformed. Every `LoadContext` names the bytes of
+developer messages that the Runtime lists (`developer_message_budget_bytes`),
+and the load gives the rows that Agent Controller answers under it, each with
+its input, its accept order, its stored bytes and its messages, with the word
+that earlier rows were left out, and the automatic denials of the thread's
+open run. A row with no input ID, no stored bytes, a content that does not
+parse, or an order that does not rise makes the load malformed.
+`read_developer_messages` asks the same `LoadContext` for a thread's scope and
+reads only those rows. A notice append is sent up to three times
 under the same key; its entry holds the text that Agent Controller answers,
 or the sent text when the answer names none.
 

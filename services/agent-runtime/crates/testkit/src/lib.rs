@@ -62,6 +62,9 @@ pub fn run<F: Future>(clock: TestClock, future: F) -> F::Output {
     runtime.block_on(future)
 }
 
+pub const DEVELOPER_MESSAGE_BUDGET: tetral_runtime_core::ids::ByteCount =
+    tetral_runtime_core::ids::ByteCount(80_000);
+
 pub fn registry_settings() -> RegistrySettings {
     RegistrySettings {
         capacity: SessionCapacity(256),
@@ -69,11 +72,16 @@ pub fn registry_settings() -> RegistrySettings {
         thread_sweep_interval: Duration::from_millis(60_000),
         thread_idle: Duration::from_millis(1_800_000),
         provider_stream_limit: Duration::from_millis(1_800_000),
+        developer_message_budget: DEVELOPER_MESSAGE_BUDGET,
     }
 }
 
 pub fn agent_controller_adapter<B: AgentControllerCalls>(calls: B) -> AgentControllerAdapter<B> {
-    AgentControllerAdapter::new(calls, EncodedBytes(runtime_command_message_bytes() as u64))
+    AgentControllerAdapter::new(
+        calls,
+        EncodedBytes(runtime_command_message_bytes() as u64),
+        DEVELOPER_MESSAGE_BUDGET,
+    )
 }
 
 pub fn session_ports<B: AgentControllerCalls, G: ProviderStreams>(

@@ -35,7 +35,7 @@ use runtime_commands::*;
 
 const REGISTRY_TASKS: usize = 2;
 const HARNESS_TASKS: usize = 1;
-const TASKS_OF_A_RESIDENT_SESSION: usize = 3;
+const TASKS_OF_A_RESIDENT_SESSION: usize = 4;
 const S_BUDGETS: RetryBudgets = RetryBudgets {
     provider_reschedule: RescheduleBudget(5),
     compaction_reschedule: RescheduleBudget(7),

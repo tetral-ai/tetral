@@ -12,9 +12,9 @@ use tetral_runtime_kernel::{
 use crate::failures::RuntimeFailure;
 use crate::grpc_code::GrpcCode;
 use crate::ids::{
-    BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest, HandoffId,
-    RegistrationReceipt, ReleaseOperationId, RequestIdentity, RescheduleBudget, RuntimeInputId,
-    RuntimeProcessId, SessionId, SessionThreadId, WorkspaceId,
+    BindingGeneration, BindingId, ByteCount, CleanupOperationId, ConfigGeneration, ContentDigest,
+    HandoffId, RegistrationReceipt, ReleaseOperationId, RequestIdentity, RescheduleBudget,
+    RuntimeInputId, RuntimeProcessId, SessionId, SessionThreadId, WorkspaceId,
 };
 use crate::machine_table::{
     MachineMessage, MachineRow, apply_machine_message, parse_machine_table,
@@ -27,6 +27,7 @@ use crate::ports::{
 use crate::retry_policies::{
     FailedReloads, a_thread_read_that_failed_is_asked_again, wait_before_a_thread_is_read_again,
 };
+use crate::review::messages::{DeveloperMessages, LoadMark};
 use crate::scope::ThreadScope;
 use crate::session::child_status::ChildStatuses;
 use crate::session_config::{ConfigParseFailure, SessionConfig, parse_session_config};
@@ -142,6 +143,7 @@ pub struct RegistrySettings {
     pub thread_sweep_interval: Duration,
     pub thread_idle: Duration,
     pub provider_stream_limit: Duration,
+    pub developer_message_budget: ByteCount,
 }
 
 #[derive(Clone)]
@@ -1655,6 +1657,7 @@ where
         owed_reloads: BTreeMap::new(),
         next_attempt: 0,
         machine_messages: BTreeMap::new(),
+        developer_messages: DeveloperMessages::kept_in(session, settings.developer_message_budget),
     };
     drop(state.load_of_a_thread(load, Some(first), FirstTurn::AfterItsDelivery));
     let task = session.spawn(state.run(receiver));
@@ -1706,6 +1709,7 @@ struct Session<B: ContextPort, M, R> {
     owed_reloads: BTreeMap<SessionThreadId, OwedReload>,
     next_attempt: u64,
     machine_messages: BTreeMap<RuntimeInputId, ContentDigest>,
+    developer_messages: DeveloperMessages,
 }
 
 impl<B, M, R> Session<B, M, R>
@@ -1927,6 +1931,7 @@ where
                 },
                 thread_scope.signal(),
                 self.commands.clone(),
+                self.developer_messages.clone(),
                 attempt,
             ),
         );
@@ -1995,6 +2000,7 @@ where
             toolbox: Arc::clone(&self.shared.toolbox),
             pressure: self.shared.pressure.clone(),
             child_statuses: self.child_statuses.clone(),
+            developer_messages: self.developer_messages.clone(),
             owner: owner.clone(),
         });
         slot.state = ThreadSlotState::Resident(handle.clone());
@@ -2127,6 +2133,7 @@ async fn load_thread<B: ContextPort>(
     start: ThreadStart<B::First>,
     signal: StopSignal,
     session: QueueSender<SessionCommand>,
+    developer_messages: DeveloperMessages,
     attempt: u64,
 ) -> Result<ThreadHandle, RuntimeFailure> {
     let ThreadStart {
@@ -2136,9 +2143,18 @@ async fn load_thread<B: ContextPort>(
     } = start;
     let cancelled = || RuntimeFailure::AgentControllerCall(GrpcCode::Cancelled);
     let scope = load.scope.clone();
-    let stored = race(&signal, calls.load_thread(load, first))
+    let mark = match &first {
+        Some(_) => LoadMark::default(),
+        None => developer_messages
+            .mark(&signal)
+            .await
+            .map_err(|_| cancelled())?,
+    };
+    let mut stored = race(&signal, calls.load_thread(load, first))
         .await
         .unwrap_or_else(|_| Err(cancelled()))?;
+    let loaded = std::mem::take(&mut stored.developer_messages);
+    developer_messages.loaded(loaded, mark, &signal).await;
     session
         .ask_before(
             |reply| SessionCommand::ThreadRead {

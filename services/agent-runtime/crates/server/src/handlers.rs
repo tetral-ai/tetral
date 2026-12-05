@@ -8,7 +8,7 @@ use ring::digest::{SHA256, digest};
 
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
-    BindingGeneration, BindingId, CleanupOperationId, ConfigGeneration, ContentDigest,
+    BindingGeneration, BindingId, ByteCount, CleanupOperationId, ConfigGeneration, ContentDigest,
     DeliveryCallId, EventId, HandoffId, InputOrder, RecoveryId, RequestIdentity, RuntimeInputId,
     RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId, WorkspaceId,
 };
@@ -291,7 +291,9 @@ fn valid_accept_input(request: &agent_runtime::AcceptInputRequest) -> bool {
     valid_id(&request.runtime_input_id)
         && valid_input_order(request.input_order)
         && match &request.content {
-            Some(Content::MessagesJson(messages)) => delivered_messages(messages).is_some(),
+            Some(Content::MessagesJson(messages)) => {
+                request.stored_content_bytes > 0 && delivered_messages(messages).is_some()
+            }
             Some(Content::Rejection(rejection)) => matches!(
                 Reason::try_from(rejection.reason),
                 Ok(Reason::PayloadTooLarge | Reason::RuntimeRejected)
@@ -421,6 +423,16 @@ fn accepted_input(request: &agent_runtime::AcceptInputRequest) -> AcceptedInput 
         order: InputOrder(request.input_order),
         content,
         run: None,
+    }
+}
+
+fn stored_bytes(request: &agent_runtime::AcceptInputRequest) -> Option<ByteCount> {
+    use agent_runtime::accept_input_request::Content;
+    match &request.content {
+        Some(Content::MessagesJson(_)) => u64::try_from(request.stored_content_bytes)
+            .ok()
+            .map(ByteCount),
+        Some(Content::Rejection(_)) | None => None,
     }
 }
 
@@ -824,7 +836,17 @@ impl AgentRuntimeService for RuntimeCommands {
                 |_| LoadCause::Delivery,
                 |message, thread, signal, deadline| {
                     let input = accepted_input(message);
-                    async move { thread.accept(input, &signal, deadline).await }
+                    let stored = stored_bytes(message);
+                    async move {
+                        match stored {
+                            Some(stored) => {
+                                thread
+                                    .accept_messages(input, stored, &signal, deadline)
+                                    .await
+                            }
+                            None => thread.accept(input, &signal, deadline).await,
+                        }
+                    }
                 },
             )
             .await?;

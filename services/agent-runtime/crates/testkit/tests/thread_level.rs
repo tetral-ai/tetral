@@ -504,6 +504,10 @@ fn thread_alone(
         toolbox: std::sync::Arc::new(Toolbox::embedded()),
         pressure: ToolPressure::of(metrics),
         child_statuses: ChildStatuses::kept_in(&root.spawner()),
+        developer_messages: tetral_runtime_core::review::messages::DeveloperMessages::kept_in(
+            &root.spawner(),
+            tetral_runtime_testkit::DEVELOPER_MESSAGE_BUDGET,
+        ),
         owner: root.spawner(),
     });
     (handle, commands, agent_controller, gateway)

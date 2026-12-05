@@ -13,7 +13,7 @@ names a gRPC method, a proto message or a field of one.
 
 | Trait | Operations | Error |
 | --- | --- | --- |
-| `ContextPort` | `load_session`, `load_thread`, `commit_input`, `commit_task_notification`, `commit_interrupt`, `store_prompt`, `append_notice`, `read_drive_settings` | `RuntimeFailure` |
+| `ContextPort` | `load_session`, `load_thread`, `commit_input`, `commit_task_notification`, `commit_interrupt`, `read_developer_messages`, `store_prompt`, `append_notice`, `read_drive_settings` | `RuntimeFailure` |
 | `TurnPort` | `start_run`, `start_request`, `write_block`, `end_request`, `finish_idle`, `write_tool_result`, `terminate` | `TurnWriteError` |
 | `ModelPort` | `request`, which answers a `ModelStream` whose `next` gives one `ModelEvent` at a time | `ModelFailure` |
 | `MachineToolPort` | `admit`, `control`, `await_call`, `settle`, `cancel` | `RuntimeFailure` |
@@ -456,6 +456,40 @@ has the same attempts and spacing, for a `RuntimeFailure` whose outcome is
 unknown in the same sense. `machine_call_retry_policy` has the same attempts
 and spacing for an admission, a control, a settlement, a cancellation and
 the wait for a call, of `UNAVAILABLE` and `DEADLINE_EXCEEDED` only.
+
+## Approval review
+
+### Developer messages
+
+A Session lists the developer messages that a review may be given
+(`review/messages.rs`). One task of the Session's Scope owns the list, and a
+thread reaches it only by messages to its queue. A row of the list is one
+stored row of messages: its input, its accept order, its stored bytes and its
+messages, each named `<input>:<place>` with the places counted from zero. The
+list keeps whole rows in the order of their accept order: always its newest
+row, and before it the rows whose stored bytes fit
+`RegistrySettings.developer_message_budget` together with it; the first row
+that does not fit is left out with every row before it, and the list then
+says that earlier rows are not listed.
+
+| What reaches the list | What the list does |
+| --- | --- |
+| a load of a thread, with the rows that Agent Controller answered | takes those rows in place of every row that was listed when the load began, keeps the rows delivered since, and counts the load; a load that began before one already taken is ignored |
+| a row of messages that the main thread accepts, with its stored bytes | lists it once, at the place of its order |
+| the inputs that an interrupt of the main thread cancelled | removes their rows for good: a later delivery or load does not list them again |
+
+The main thread tells the list of an accepted row before it answers the
+delivery, and of the cancelled inputs of an interrupt's receipt before it
+applies the receipt, so the two reach the list in the thread's order. When
+the list does not list its earlier rows, a cancellation may have changed which
+rows fit: the thread then reads the rows again through
+`read_developer_messages`, and the list takes them as a load, so a list in
+memory equals the one a load would build. A reader of the list gets one
+unchanging view: the rows, whether earlier rows are left out, the cancelled
+inputs and the count of loads.
+
+The automatic denials of a thread's open run (`OpenRun.auto_denials`) come
+with the thread's load, and a run that the thread opens starts with none.
 
 ## Values
 
