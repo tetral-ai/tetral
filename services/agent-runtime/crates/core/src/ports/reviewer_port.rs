@@ -1,13 +1,24 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use tetral_runtime_kernel::{Mark, Spawner};
+
 use crate::context::ContextEntry;
-use crate::ids::{ComputerId, ModelRequestId, ModelToolCallId, ReviewToken};
+use crate::failures::RuntimeFailure;
+use crate::ids::{
+    ComputerId, EventId, ModelRequestId, ModelToolCallId, ReviewId, ReviewToken, SessionThreadId,
+};
+use crate::machine_table::MachineRow;
+use crate::ports::review_port::ReviewRecord;
+use crate::ports::turn_port::WriteResult;
+use crate::review::answer::{Decision, Outcome, ReviewFailure, denial_text};
+use crate::review::conversation::{Conversation, Leaves, Place};
+use crate::review::list::ReviewList;
+use crate::review::material::OpenTurn;
+use crate::review::messages::MessageView;
+use crate::review::settings::DenialCount;
 use crate::scope::ThreadScope;
 use crate::thread::snapshot::ThreadAgent;
-
-const WORKAROUND_WARNING: &str = "The agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy circumvention. Proceed only with a materially safer alternative, or if the user explicitly approves the action after being informed of the risk. Otherwise, stop and request user input.";
-const UNAVAILABLE: &str = "approval reviewer decision is unavailable";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReasonCode {
@@ -24,12 +35,6 @@ impl ReasonCode {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TurnBreaker {
-    Closed,
-    Tripped,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewSubject {
     pub tool: Arc<str>,
@@ -37,17 +42,24 @@ pub struct ReviewSubject {
     pub computer: ComputerId,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ReviewInput {
     pub scope: ThreadScope,
     pub request: ModelRequestId,
     pub call: ModelToolCallId,
     pub review_token: ReviewToken,
     pub agent: ThreadAgent,
+    pub system: Option<Arc<str>>,
     pub history: Arc<[Arc<ContextEntry>]>,
+    pub open_turn: OpenTurn,
     pub tool: Arc<str>,
     pub input: Arc<str>,
-    pub computer: ComputerId,
+    pub machine: MachineRow,
+    pub messages: Arc<MessageView>,
+    pub results: Arc<ReviewList>,
+    pub place: Place,
+    pub from: Option<Arc<Conversation>>,
+    pub auto_denials: DenialCount,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,29 +68,74 @@ pub enum Review {
     Deny {
         reason_code: ReasonCode,
         message: Arc<str>,
-        breaker: TurnBreaker,
     },
 }
 
-pub trait ReviewerPort: Clone + Send + Sync + 'static {
-    fn review(&self, input: ReviewInput) -> impl Future<Output = Review> + Send + 'static;
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct UnavailableReviewer;
-
-impl ReviewerPort for UnavailableReviewer {
-    fn review(&self, input: ReviewInput) -> impl Future<Output = Review> + Send + 'static {
-        let message = format!(
-            "Permission to use {} has been denied. Automatic approval review failed: {UNAVAILABLE}\n{WORKAROUND_WARNING}",
-            input.tool
-        );
-        async move {
-            Review::Deny {
+impl Review {
+    pub fn of(verdict: &Result<Decision, ReviewFailure>, tool: &str) -> Review {
+        match verdict {
+            Ok(decision) => match decision.outcome {
+                Outcome::Allow => Review::Allow,
+                Outcome::Deny => Review::Deny {
+                    reason_code: ReasonCode::HighRisk,
+                    message: denial_text(tool, &decision.rationale).into(),
+                },
+            },
+            Err(failure) => Review::Deny {
                 reason_code: ReasonCode::Indeterminate,
-                message: message.into(),
-                breaker: TurnBreaker::Closed,
-            }
+                message: failure.denial_text(tool).into(),
+            },
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StagedReview {
+    pub reviewer: SessionThreadId,
+    pub review: ReviewId,
+    pub verdict: Result<Decision, ReviewFailure>,
+    pub completes: Option<Arc<Conversation>>,
+    pub leaves: Leaves,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Staged {
+    Decided(StagedReview),
+    CustodyLost,
+    Unwritable(RuntimeFailure),
+    Cut,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Recorded {
+    Decision(EventId),
+    Failure(EventId),
+    Nothing,
+}
+
+pub trait ReviewerPort: Clone + Send + Sync + 'static {
+    type Held: Send + 'static;
+
+    fn review(
+        &self,
+        owner: &Spawner,
+        input: ReviewInput,
+        cancel: Mark,
+    ) -> impl Future<Output = (Staged, Self::Held)> + Send + 'static;
+
+    fn record(
+        &self,
+        owner: &Spawner,
+        reviewer: &ThreadScope,
+        record: ReviewRecord,
+    ) -> impl Future<Output = WriteResult<EventId>> + Send;
+
+    fn clean<W>(
+        &self,
+        owner: &Spawner,
+        held: Self::Held,
+        recorded: W,
+    ) -> impl Future<Output = ()> + Send + 'static
+    where
+        W: Future<Output = Recorded> + Send + 'static;
 }

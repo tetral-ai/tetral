@@ -12,13 +12,14 @@ use runtime_commands::{
 };
 use serde_json::{Value, json};
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ports::reviewer_port::{ReasonCode, Review};
 use tetral_runtime_kernel::{Either, either};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_testkit::fake_agent_controller::HeldCall;
 use tetral_runtime_testkit::fake_gateway::{HeldRequest, OpenStream};
-use tetral_runtime_testkit::fake_reviewer::{FakeReviewer, HeldReview, denial, fake_reviewer};
+use tetral_runtime_testkit::fake_reviewer::{
+    FakeReviewer, HeldReview, allowed, deny, fake_reviewer,
+};
 use tetral_runtime_testkit::runtime_harness::{Recorded, recorded_telemetry};
 use tetral_runtime_testkit::stored_thread::{
     AdmissionAnswer, MachineEnd, StoredCall, StoredThread,
@@ -984,10 +985,10 @@ impl<'r, 'c> Mix<'r, 'c> {
                 let review = self.reviews.swap_remove(0);
                 if self.dice.chance(50) {
                     self.cells.hit("under review", "allowed");
-                    review.answer(Review::Allow);
+                    review.answer(allowed());
                 } else {
                     self.cells.hit("under review", "denied");
-                    review.answer(denial(ReasonCode::HighRisk, "too risky"));
+                    review.answer(deny("too risky"));
                 }
             }
             "message" => {
@@ -1124,7 +1125,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                 continue;
             }
             if !self.reviews.is_empty() {
-                self.reviews.swap_remove(0).answer(Review::Allow);
+                self.reviews.swap_remove(0).answer(allowed());
                 continue;
             }
             if let Some(call) = self.unanswered_calls().first().cloned() {

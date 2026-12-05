@@ -1,14 +1,16 @@
 use std::fmt::Write as _;
 use std::net::SocketAddr;
+use std::sync::Arc;
 
 use tetral_observability::{Cause, FieldValue, Metrics, write_failure};
 use tetral_runtime_core::ids::RuntimeProcessId;
 use tetral_runtime_core::ports::process_port::ProcessPhase as ReportedPhase;
-use tetral_runtime_core::ports::reviewer_port::ReviewerPort;
 use tetral_runtime_core::ports::{ProcessPort, TokenPort};
+use tetral_runtime_core::review::reviewer::ApprovalReviewer;
 use tetral_runtime_core::session::{
     BINDINGS_PER_CHECK, Handoff, Registration, RegistrySettings, SessionCapacity, SessionRegistry,
 };
+use tetral_runtime_core::tools::catalog::Toolbox;
 use tetral_runtime_kernel::{
     ColdStartFailure, ColdStartPhase, CommandFailure, Either, ProcessPhase, ProcessStart, Scope,
     either, now, race, within,
@@ -18,6 +20,7 @@ use tetral_runtime_ports::agent_controller_calls::AgentControllerCalls;
 use tetral_runtime_ports::agent_controller_policy::EncodedBytes;
 use tetral_runtime_ports::gateway_client::ProviderStreams;
 use tetral_runtime_ports::model_adapter::GatewayModel;
+use tetral_runtime_ports::policy_file::PolicyFile;
 use tetral_runtime_ports::transport::runtime_command_message_bytes;
 use tokio::net::TcpListener;
 
@@ -33,16 +36,15 @@ const COMPONENT: &str = "agent-runtime";
 const STARTUP_MESSAGE: &str = "runtime startup failed";
 pub const UNKNOWN_CAUSE: &str = "unknown";
 
-pub struct ServerPorts<B, T, G, V> {
+pub struct ServerPorts<B, T, G> {
     pub calls: B,
     pub tokens: T,
     pub gateway: G,
-    pub reviewer: V,
 }
 
-pub struct ServerLevel<B, T, G, V> {
+pub struct ServerLevel<B, T, G> {
     pub config: RuntimeConfig,
-    pub ports: ServerPorts<B, T, G, V>,
+    pub ports: ServerPorts<B, T, G>,
     pub grpc_listen: SocketAddr,
     pub http_listen: SocketAddr,
     state: (RuntimeState, RuntimeStateOwner),
@@ -77,12 +79,12 @@ impl CauseCategory {
     }
 }
 
-impl<B, T, G, V> ServerLevel<B, T, G, V> {
+impl<B, T, G> ServerLevel<B, T, G> {
     pub fn new(
         config: RuntimeConfig,
-        ports: ServerPorts<B, T, G, V>,
+        ports: ServerPorts<B, T, G>,
         metrics: &Metrics,
-    ) -> ServerLevel<B, T, G, V> {
+    ) -> ServerLevel<B, T, G> {
         ServerLevel {
             grpc_listen: config.grpc_listen,
             http_listen: config.http_listen,
@@ -97,7 +99,7 @@ impl<B, T, G, V> ServerLevel<B, T, G, V> {
     }
 }
 
-pub async fn start_server<B, T, G, V, L>(
+pub async fn start_server<B, T, G, L>(
     scope: Scope,
     mut start: ProcessStart,
     parsed: Result<RuntimeConfig, ConfigError>,
@@ -107,8 +109,7 @@ where
     B: AgentControllerCalls,
     T: TokenPort + Send + Sync + 'static,
     G: ProviderStreams,
-    V: ReviewerPort,
-    L: FnOnce(RuntimeConfig, &Metrics) -> Result<ServerLevel<B, T, G, V>, StartFailure>,
+    L: FnOnce(RuntimeConfig, &Metrics) -> Result<ServerLevel<B, T, G>, StartFailure>,
 {
     let config = match parsed {
         Ok(config) => config,
@@ -121,16 +122,15 @@ where
     }
 }
 
-async fn run_server<B, T, G, V>(
+async fn run_server<B, T, G>(
     scope: Scope,
     mut start: ProcessStart,
-    level: ServerLevel<B, T, G, V>,
+    level: ServerLevel<B, T, G>,
 ) -> Result<(), CommandFailure>
 where
     B: AgentControllerCalls,
     T: TokenPort + Send + Sync + 'static,
     G: ProviderStreams,
-    V: ReviewerPort,
 {
     let ServerLevel {
         config,
@@ -180,9 +180,16 @@ where
         EncodedBytes(runtime_command_message_bytes() as u64),
         config.approval_review.developer_message_budget(),
     );
+    let reviewer = ApprovalReviewer::new(
+        agent_controller.clone(),
+        model.clone(),
+        PolicyFile::kept_in(&root, config.approval_reviewer_policy_file.clone()),
+        Arc::new(config.approval_review.clone()),
+        Arc::new(Toolbox::embedded()),
+    );
     let registry = SessionRegistry::start(
         &root,
-        (agent_controller.clone(), model, ports.reviewer),
+        (agent_controller.clone(), model, reviewer),
         &start.metrics,
         settings,
     );

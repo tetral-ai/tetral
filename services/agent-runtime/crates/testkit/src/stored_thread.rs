@@ -175,7 +175,18 @@ pub struct StoredThread {
     closes: BTreeSet<String>,
     kin: Option<Kin>,
     completion_mails: Vec<String>,
+    review_records: Vec<ReviewRecordRow>,
+    opened_reviews: BTreeMap<String, Vec<i64>>,
+    ended_requests: Vec<agent_controller::LoadedModelRequest>,
     pub children: StoredChildren,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReviewRecordRow {
+    pub event: String,
+    pub write: String,
+    pub event_type: String,
+    pub payload: Value,
 }
 
 struct Kin {
@@ -617,6 +628,77 @@ impl StoredThread {
             })
     }
 
+    fn closing_result(&self, index: usize) -> (Value, bool) {
+        let call = &self.calls[index];
+        match call.machine.as_ref().map(|machine| &machine.end) {
+            None if call.is_denied() => (json!(denial_text(call)), true),
+            None => match self.accepted_text_of(index) {
+                Some(text) => (json!(text), false),
+                None => (json!(NO_EFFECT_TEXT), true),
+            },
+            Some(Some(MachineEnd::Completed { output, is_error })) => (output.clone(), *is_error),
+            Some(Some(MachineEnd::Rejected)) => (json!(REJECTED_TEXT), true),
+            Some(Some(MachineEnd::NotExecuted)) => (json!(NOT_EXECUTED_TEXT), true),
+            Some(Some(MachineEnd::Running | MachineEnd::UnknownOutcome) | None) => {
+                (json!(UNKNOWN_OUTCOME_TEXT), true)
+            }
+        }
+    }
+
+    pub fn close_out_call(
+        &mut self,
+        event: &str,
+    ) -> Option<agent_controller::RuntimeContextToolResult> {
+        let index = self.index_of(event)?;
+        if let Some(stored) = self.stored_result(index) {
+            return Some(stored);
+        }
+        let (output, is_error) = self.closing_result(index);
+        let result = self.give_result(index, output, is_error, None);
+        let waiting = std::mem::take(&mut self.awaiting);
+        for (awaited, held) in waiting {
+            if awaited == event {
+                let _ = held.fail(GrpcCode::FailedPrecondition);
+            } else {
+                self.awaiting.push((awaited, held));
+            }
+        }
+        Some(result)
+    }
+
+    pub fn review_records(&self) -> &[ReviewRecordRow] {
+        &self.review_records
+    }
+
+    pub fn ended_requests(&self) -> &[agent_controller::LoadedModelRequest] {
+        &self.ended_requests
+    }
+
+    fn open_review(&mut self, input: &str, texts: &[String]) -> Vec<i64> {
+        if let Some(opened) = self.opened_reviews.get(input) {
+            return opened.clone();
+        }
+        let sequences: Vec<i64> = texts
+            .iter()
+            .map(|text| {
+                let sequence = self.place();
+                self.entries.push(agent_controller::LoadedEntry {
+                    sequence,
+                    kind: "user".to_owned(),
+                    source: Some("approval_review".to_owned()),
+                    input_key: Some(format!("{input}:{sequence}")),
+                    parts_json: vec![json!({"type": "text", "text": text}).to_string()],
+                    ..Default::default()
+                });
+                sequence
+            })
+            .collect();
+        self.opened_reviews
+            .insert(input.to_owned(), sequences.clone());
+        self.committed.push(input.to_owned());
+        sequences
+    }
+
     fn close_out(&mut self) -> Vec<agent_controller::RuntimeInterruptToolResult> {
         let mut closed = Vec::new();
         for index in 0..self.calls.len() {
@@ -624,21 +706,7 @@ impl StoredThread {
             if call.result.is_some() {
                 continue;
             }
-            let (output, is_error) = match call.machine.as_ref().map(|machine| &machine.end) {
-                None if call.is_denied() => (json!(denial_text(call)), true),
-                None => match self.accepted_text_of(index) {
-                    Some(text) => (json!(text), false),
-                    None => (json!(NO_EFFECT_TEXT), true),
-                },
-                Some(Some(MachineEnd::Completed { output, is_error })) => {
-                    (output.clone(), *is_error)
-                }
-                Some(Some(MachineEnd::Rejected)) => (json!(REJECTED_TEXT), true),
-                Some(Some(MachineEnd::NotExecuted)) => (json!(NOT_EXECUTED_TEXT), true),
-                Some(Some(MachineEnd::Running | MachineEnd::UnknownOutcome) | None) => {
-                    (json!(UNKNOWN_OUTCOME_TEXT), true)
-                }
-            };
+            let (output, is_error) = self.closing_result(index);
             let tool_use_event_id = call.event.clone();
             let result = self.give_result(index, output, is_error, None);
             closed.push(agent_controller::RuntimeInterruptToolResult {
@@ -1422,7 +1490,23 @@ impl StoredThread {
                     self.extend_entry(sequence, delta_parts(delta));
                     sequence
                 });
-                let event_id = asked.preallocated_event_id.unwrap_or_else(|| self.event());
+                let recorded = self
+                    .review_records
+                    .iter()
+                    .find(|row| row.write == asked.runtime_write_id)
+                    .map(|row| row.event.clone());
+                let event_id = recorded
+                    .clone()
+                    .or(asked.preallocated_event_id)
+                    .unwrap_or_else(|| self.event());
+                if asked.event_type.starts_with("approval_review.") && recorded.is_none() {
+                    self.review_records.push(ReviewRecordRow {
+                        event: event_id.clone(),
+                        write: asked.runtime_write_id.clone(),
+                        event_type: asked.event_type.clone(),
+                        payload: parsed(&asked.payload_json),
+                    });
+                }
                 match asked.event_type.as_str() {
                     "session.status_running" => {
                         self.runs += 1;
@@ -1463,6 +1547,16 @@ impl StoredThread {
                     Some(_) => commit_inputs_committed::Application::Interrupt(
                         self.interrupt_receipt(&asked.runtime_input_id),
                     ),
+                    None if !asked.approval_review_text.is_empty() => {
+                        let assigned_context_sequences =
+                            self.open_review(&asked.runtime_input_id, &asked.approval_review_text);
+                        commit_inputs_committed::Application::Context(
+                            agent_controller::CommitInputsContextApplication {
+                                assigned_context_sequences,
+                                ..Default::default()
+                            },
+                        )
+                    }
                     None => {
                         let entry = self.input_entry(&asked.runtime_input_id);
                         commit_inputs_committed::Application::Context(
@@ -1578,6 +1672,7 @@ impl StoredThread {
                 if !asked.is_error {
                     self.facts.completed = ended.clone();
                 }
+                self.ended_requests.extend(ended.clone());
                 self.facts.ended = ended;
                 let disposition = match asked.reschedule {
                     Some(reschedule) => {

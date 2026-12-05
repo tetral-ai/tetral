@@ -7,13 +7,13 @@ use runtime_commands::{MODEL, start_reviewed};
 use serde_json::{Value, json};
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::ReviewToken;
-use tetral_runtime_core::ports::reviewer_port::{ReasonCode, Review, ReviewInput};
+use tetral_runtime_core::ports::reviewer_port::ReviewInput;
 use tetral_runtime_core::thread::snapshot::ThreadAgent;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_testkit::fake_agent_controller::HeldCall;
-use tetral_runtime_testkit::fake_reviewer::{denial, fake_reviewer};
+use tetral_runtime_testkit::fake_reviewer::{allowed, denial_message, deny, fake_reviewer};
 use tetral_runtime_testkit::runtime_harness::{
     FLUSH_BUDGET, recorded_telemetry, recorded_telemetry_keeping_repeats,
 };
@@ -497,7 +497,7 @@ fn a_review_waits_for_the_results_of_the_calls_before_it_and_its_answer_is_the_c
         turns.rest().await;
         let under_review = (turns.stored.calls().len(), gauges(&turns), admitted(&turns));
         let asked_first = first.input.clone();
-        first.answer(Review::Allow);
+        first.answer(allowed());
         turns
             .until_stored(|stored| {
                 stored
@@ -513,10 +513,7 @@ fn a_review_waits_for_the_results_of_the_calls_before_it_and_its_answer_is_the_c
         ends(&mut turns, "fetch", output("fetched")).await;
         let second = turns.serving(reviewer.next()).await;
         let asked_second = second.input.clone();
-        second.answer(denial(
-            ReasonCode::HighRisk,
-            "This would erase the computer.",
-        ));
+        second.answer(deny("This would erase the computer."));
         closes_with_text(&mut turns, "done").await;
 
         assert_eq!(
@@ -534,7 +531,7 @@ fn a_review_waits_for_the_results_of_the_calls_before_it_and_its_answer_is_the_c
                 asked.review_token,
                 asked.agent.clone(),
                 asked.tool.to_string(),
-                asked.computer.0.clone(),
+                asked.machine.computer_id.0.clone(),
                 results_in(&asked.history),
             )
         };
@@ -578,6 +575,7 @@ fn a_review_waits_for_the_results_of_the_calls_before_it_and_its_answer_is_the_c
                 )
             })
             .collect();
+        let wiped = denial_message("exec_command", "This would erase the computer.");
         assert_eq!(
             decided,
             [
@@ -599,7 +597,7 @@ fn a_review_waits_for_the_results_of_the_calls_before_it_and_its_answer_is_the_c
                     Some(
                         r#"{"type":"auto","evaluated_permission":{"type":"deny","reason_code":"high_risk"}}"#
                     ),
-                    Some("This would erase the computer.")
+                    Some(wiped.as_str())
                 ),
             ]
         );
@@ -660,46 +658,6 @@ fn an_interrupt_ends_a_review_and_the_reviewed_call_is_never_declared() {
         assert_eq!(turns.stored.calls(), []);
         assert_eq!(stop(&turns).1.as_deref(), Some("end_turn"));
         assert_eq!(gauges(&turns), (Some(0.0), Some(0.0)));
-    });
-}
-
-#[test]
-fn with_no_reviewer_an_escalation_under_the_automatic_policy_is_denied_as_undecided() {
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let config = tool_config(1, MODEL, &every_tool("auto"));
-        let mut turns = ToolTurns::start(&recorded, registry_settings(), config);
-        let mut stream = replying(
-            &mut turns,
-            "rin_1",
-            &[(
-                "fetch",
-                "exec_command",
-                json!({"cmd": "curl", "computer_id": LAPTOP, "sandbox_permissions": "require_escalated"}),
-            )],
-        )
-        .await;
-        stream.send(finished());
-        closes_with_text(&mut turns, "noted").await;
-
-        let call = turns.stored.call("fetch").expect("declared");
-        assert_eq!(
-            (call.permission.as_str(), call.evaluation.as_deref()),
-            (
-                "deny",
-                Some(
-                    r#"{"type":"auto","evaluated_permission":{"type":"deny","reason_code":"indeterminate"}}"#
-                )
-            )
-        );
-        assert_eq!(
-            call.deny_message.as_deref(),
-            Some(
-                "Permission to use exec_command has been denied. Automatic approval review failed: approval reviewer decision is unavailable\nThe agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy circumvention. Proceed only with a materially safer alternative, or if the user explicitly approves the action after being informed of the risk. Otherwise, stop and request user input."
-            )
-        );
-        assert_eq!(admitted(&turns), Vec::<String>::new());
     });
 }
 

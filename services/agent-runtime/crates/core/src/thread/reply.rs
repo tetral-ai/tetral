@@ -5,20 +5,25 @@ use serde_json::Value;
 use tetral_runtime_kernel::{Either, Mark, either, now, within};
 
 use crate::context::{ContextEntry, ContextPart, EntryKind};
-use crate::ids::{ContextSequence, ModelRequestId, WriteId};
+use crate::ids::{ContextSequence, ModelRequestId, RunId, WriteId};
 use crate::ports::model_port::{ModelFailure, ModelRequest};
-use crate::ports::reviewer_port::{Review, ReviewInput, ReviewSubject};
+use crate::ports::review_port::ReviewRecord;
+use crate::ports::reviewer_port::{Recorded, Review, ReviewInput, ReviewSubject, Staged};
 use crate::ports::turn_port::{
     BlockWrite, ChildRoute, CompletedBlock, Permission, ReasoningBlock, Route, ToolDeclaration,
     Usage,
 };
 use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, SubAgentPort, TurnPort};
+use crate::review::conversation::Place;
+use crate::review::material::OpenTurn;
+use crate::review::settings::DenialCount;
+use crate::scope::ThreadScope;
 use crate::session_config::SessionConfig;
 use crate::thread::reply_reader::{Heard, Listening, Said, Spoken, StreamEnd};
 use crate::thread::reviews::Reviews;
 use crate::thread::task::{Cut, Resident, ThreadExit, Yielding, through, until_cut};
 use crate::thread::tool_calls::{Woke, Work, attend, tend};
-use crate::thread::turn::{Commands, Desk, Halt, Refusal, applied};
+use crate::thread::turn::{Commands, Desk, Halt, Refusal, applied, failed_call};
 use crate::tools::calls::{OpenCall, Standing};
 use crate::tools::catalog::Tool;
 use crate::tools::permission::{GateInput, Judgement, judge};
@@ -256,25 +261,50 @@ where
                 Woke::Yielded => panic!("a wait for the calls before a review ends for no yield"),
             }
         }
-        let history = thread
+        let Ok(messages) = desk.developer_messages.read(&desk.signal).await else {
+            return Err(Halt::Leaves(ThreadExit::Stopped));
+        };
+        let cleaned = Mark::default();
+        let taken = thread.review_seat.take(&messages.withdrawn, &cleaned);
+        let place = taken.place;
+        let history: Arc<[Arc<ContextEntry>]> = thread
             .stored
             .inherited
             .iter()
             .chain(thread.stored.history.view())
             .cloned()
             .collect();
+        let Some(machine) = thread
+            .machine_table
+            .iter()
+            .find(|row| row.computer_id == subject.computer)
+            .cloned()
+        else {
+            panic!("a call under review addresses a computer of its thread's table");
+        };
+        let review_token = thread.next_review_token();
+        let Some(run) = thread.stored.facts.run.as_ref() else {
+            panic!("a call is reviewed in a run");
+        };
         let input = ReviewInput {
             scope: desk.scope.clone(),
             request: hearing.request.clone(),
             call: said.call.clone(),
-            review_token: thread.next_review_token(),
+            review_token,
             agent: thread.stored.facts.agent.clone(),
+            system: hearing.judged_under.system.as_deref().map(Arc::from),
+            open_turn: open_turn(&history, &run.id),
             history,
             tool: Arc::clone(&subject.tool),
             input: Arc::clone(&subject.input),
-            computer: subject.computer.clone(),
+            machine,
+            messages,
+            results: Arc::clone(&thread.review_list),
+            place,
+            from: taken.from,
+            auto_denials: run.auto_denials,
         };
-        hearing.reviews.begin(&desk.reviewer, input);
+        hearing.reviews.begin(&desk.reviewer, input, cleaned);
         let decided = loop {
             let woken = {
                 let mut answered = pin!(either(
@@ -298,7 +328,7 @@ where
                 }
                 Woke::Output(Either::Second(Some(verdict))) => {
                     if hearing.reviews.awaits(&verdict) {
-                        break Some(verdict.review);
+                        break Some(verdict);
                     }
                 }
                 Woke::Tended => {
@@ -311,11 +341,105 @@ where
                 Woke::Yielded => panic!("a review ends for no yield"),
             }
         };
-        match decided {
-            Some(review) => return Ok(Reviewed::Decided(review)),
-            None => hearing.reviews.cancel(),
+        let Some(verdict) = decided else {
+            hearing.reviews.cancel();
+            continue;
+        };
+        let staged = match verdict.staged {
+            Staged::Decided(staged) => staged,
+            Staged::Cut => return Err(Halt::Leaves(ThreadExit::Stopped)),
+            Staged::CustodyLost => return Err(Halt::Leaves(ThreadExit::CustodyLost)),
+            Staged::Unwritable(failure) => {
+                return Err(failed_call(&failure, Refusal::OfATurnWrite));
+            }
+        };
+        let leaves = staged.leaves;
+        let unseat = |thread: &mut Resident, completed| {
+            if place == Place::Trunk {
+                thread.review_seat.release(completed, leaves);
+            }
+        };
+        if work.has_a_call_in_flight() {
+            unseat(thread, None);
+            continue;
         }
+        if let Some(stop) = stopped(desk, thread, hearing) {
+            unseat(thread, None);
+            return stop;
+        }
+        let reviewer = ThreadScope {
+            thread: staged.reviewer,
+            ..desk.scope.clone()
+        };
+        let record = ReviewRecord {
+            review: staged.review,
+            reviewed: desk.scope.thread.clone(),
+            request: hearing.request.clone(),
+            call: said.call.clone(),
+            tool: Arc::clone(&subject.tool),
+            outcome: staged.verdict.clone(),
+        };
+        let written = through(
+            thread,
+            commands,
+            &desk.signal,
+            desk.reviewer.record(&desk.owner, &reviewer, record),
+        )
+        .await;
+        let event = match applied(written, Refusal::OfATurnWrite) {
+            Ok(event) => event,
+            Err(halt) => {
+                unseat(thread, None);
+                return match halt {
+                    Halt::Barrier => Ok(Reviewed::Cut),
+                    halt => Err(halt),
+                };
+            }
+        };
+        let recorded = match &staged.verdict {
+            Ok(_) => Recorded::Decision(event),
+            Err(_) => Recorded::Failure(event),
+        };
+        drop(verdict.recorded.send(recorded, &desk.signal, None).await);
+        if let Some(stop) = stopped(desk, thread, hearing) {
+            unseat(thread, None);
+            return stop;
+        }
+        unseat(thread, staged.completes);
+        return Ok(Reviewed::Decided(Review::of(
+            &staged.verdict,
+            &subject.tool,
+        )));
     }
+}
+
+fn stopped<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &Resident,
+    hearing: &Hearing<'_>,
+) -> Option<Result<Reviewed, Halt>> {
+    if desk.signal.is_stopped() {
+        return Some(Err(Halt::Leaves(ThreadExit::Stopped)));
+    }
+    if hearing.end_of_the_thread.is_set() {
+        return Some(Ok(Reviewed::EndsTheThread));
+    }
+    thread.interrupt.is_some().then_some(Ok(Reviewed::Cut))
+}
+
+fn open_turn(history: &[Arc<ContextEntry>], run: &RunId) -> OpenTurn {
+    let run = run.0.strip_prefix("evt_").unwrap_or(&run.0);
+    let of_the_run = format!("mreq_{run}_");
+    history
+        .iter()
+        .position(|entry| {
+            entry.kind == EntryKind::Assistant
+                && entry
+                    .request
+                    .as_ref()
+                    .is_some_and(|request| request.0.starts_with(&of_the_run))
+        })
+        .map_or(OpenTurn::None, OpenTurn::From)
 }
 
 async fn declare<B, M, R>(
@@ -347,12 +471,14 @@ where
         })
     };
     let mut verdict = judged(thread, None);
+    let mut reviewed_and_denied = false;
     if let Judgement::Review(subject) = &verdict.judgement {
         let review = match reviewed(desk, thread, commands, work, hearing, &said, subject).await? {
             Reviewed::Decided(review) => review,
             Reviewed::Cut => return Ok(Stored::Cut),
             Reviewed::EndsTheThread => return Ok(Stored::EndsTheThread),
         };
+        reviewed_and_denied = matches!(review, Review::Deny { .. });
         verdict = judged(thread, Some(&review));
     }
     let (permission, standing, deny_message) = match verdict.judgement {
@@ -404,6 +530,9 @@ where
         input: said.input,
     });
     extend_reply(thread, request, written.sequence, parts);
+    if reviewed_and_denied && let Some(run) = thread.stored.facts.run.as_mut() {
+        run.auto_denials = DenialCount(run.auto_denials.0.saturating_add(1));
+    }
     thread.held_since.insert(written.event.clone(), now());
     thread.stored.calls.declare(OpenCall {
         event: written.event,

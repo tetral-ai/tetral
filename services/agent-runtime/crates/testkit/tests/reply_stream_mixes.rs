@@ -10,7 +10,6 @@ use runtime_commands::{Call, MODEL, start_reviewed};
 use serde_json::{Value, json};
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ports::model_port::BLOCKS_OF_A_REPLY;
-use tetral_runtime_core::ports::reviewer_port::{ReasonCode, Review};
 use tetral_runtime_core::session::RegistrySettings;
 use tetral_runtime_kernel::{Either, either};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
@@ -21,7 +20,9 @@ use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::provider_gateway::v1::provider_stream_event::Payload;
 use tetral_runtime_testkit::fake_agent_controller::HeldCall;
 use tetral_runtime_testkit::fake_gateway::{HeldRequest, OpenStream};
-use tetral_runtime_testkit::fake_reviewer::{FakeReviewer, HeldReview, denial, fake_reviewer};
+use tetral_runtime_testkit::fake_reviewer::{
+    FakeReviewer, HeldReview, allowed, deny, fake_reviewer,
+};
 use tetral_runtime_testkit::runtime_harness::{Recorded, recorded_telemetry};
 use tetral_runtime_testkit::stored_thread::{StoredCall, StoredThread, answer_stale, thread_of};
 use tetral_runtime_testkit::{TestClock, registry_settings, run};
@@ -1100,7 +1101,7 @@ impl<'r, 'c> Mix<'r, 'c> {
             (
                 input.tool.as_ref(),
                 serde_json::from_str::<Value>(&input.input).ok(),
-                input.computer.0.as_str()
+                input.machine.computer_id.0.as_str()
             ),
             ("exec_command", Some(escalated(LAPTOP, "curl")), LAPTOP),
             "the review of {call} holds what the call said"
@@ -1245,7 +1246,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                         asked.ended_by_an_approval = overtaken && !cut;
                         ended.push(format!("the review {} of {call} is ended", asked.token));
                         if let Some(held) = asked.held.take() {
-                            held.answer(Review::Allow);
+                            held.answer(allowed());
                         }
                         asked.allowed = Some(true);
                     } else {
@@ -1528,9 +1529,9 @@ impl<'r, 'c> Mix<'r, 'c> {
                     last.allowed = Some(allow);
                     last.answered_in_time = !held.is_dropped();
                     held.answer(if allow {
-                        Review::Allow
+                        allowed()
                     } else {
-                        denial(ReasonCode::HighRisk, "Not this command.")
+                        deny("Not this command.")
                     });
                 }
             }

@@ -8,7 +8,6 @@ use serde_json::json;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::ReviewToken;
 use tetral_runtime_core::ports::model_port::BLOCKS_OF_A_REPLY;
-use tetral_runtime_core::ports::reviewer_port::{ReasonCode, Review};
 use tetral_runtime_core::session::RegistrySettings;
 use tetral_runtime_core::thread::snapshot::ThreadAgent;
 use tetral_runtime_protocol::tetral::agent_controller::v1::loaded_thread::Agent as LoadedAgent;
@@ -16,7 +15,9 @@ use tetral_runtime_protocol::tetral::agent_controller::v1::{
     CommitRuntimeTerminationRequest, SelfCopyAgent,
 };
 use tetral_runtime_testkit::fake_gateway::OpenStream;
-use tetral_runtime_testkit::fake_reviewer::{HeldReview, denial, fake_reviewer};
+use tetral_runtime_testkit::fake_reviewer::{
+    HeldReview, allowed, denial_message, deny, fake_reviewer,
+};
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::stored_thread::{StoredThread, answer_stale};
 use tetral_runtime_testkit::{TestClock, registry_settings, run};
@@ -196,7 +197,7 @@ fn a_reply_is_read_to_its_end_while_a_review_is_awaited_and_the_review_is_not_en
         past_the_streams_time_limit(&mut turns).await;
         let still_reviewed = (review.is_dropped(), turns.stored.open_request().is_some());
         assert_eq!(still_reviewed, (false, true));
-        review.answer(Review::Allow);
+        review.answer(allowed());
         admitted_call(&mut turns, "third").await;
         ends(&mut turns, "fetch", output("fetched")).await;
         ends(&mut turns, "second", output("listed")).await;
@@ -241,7 +242,7 @@ fn a_call_that_needs_no_review_starts_beside_a_reviewed_one_and_the_next_review_
         .await;
         stream.send(finished());
         let first = turns.serving(reviewer.next()).await;
-        first.answer(Review::Allow);
+        first.answer(allowed());
         admitted_call(&mut turns, "plain").await;
         let both_at_work = (
             admitted(&turns),
@@ -279,7 +280,7 @@ fn a_call_that_needs_no_review_starts_beside_a_reviewed_one_and_the_next_review_
             second.input.review_token,
             results_in(&second.input.history),
         );
-        second.answer(denial(ReasonCode::HighRisk, "This pushes to the remote."));
+        second.answer(deny("This pushes to the remote."));
         closes_with_text(&mut turns, "done").await;
 
         assert_eq!(
@@ -333,7 +334,7 @@ fn a_review_that_an_approved_call_overtakes_is_ended_and_asked_again_after_that_
             .expect("the answer is accepted");
         admitted_call(&mut turns, "change").await;
         let ended_by_the_edit = first.is_dropped();
-        first.answer(Review::Allow);
+        first.answer(allowed());
         turns.rest().await;
         let while_the_edit_runs = (
             ended_by_the_edit,
@@ -348,7 +349,7 @@ fn a_review_that_an_approved_call_overtakes_is_ended_and_asked_again_after_that_
         ends(&mut turns, "change", output("edited")).await;
         let second = turns.serving(reviewer.next()).await;
         let asked_second = (second.input.review_token, results_in(&second.input.history));
-        second.answer(denial(ReasonCode::HighRisk, "Not after that edit."));
+        second.answer(deny("Not after that edit."));
         closes_with_text(&mut turns, "done").await;
 
         assert_eq!(asked_first, (ReviewToken(1), vec![]));
@@ -369,7 +370,7 @@ fn a_review_that_an_approved_call_overtakes_is_ended_and_asked_again_after_that_
             (
                 vec!["change".to_owned()],
                 "deny",
-                Some("Not after that edit.")
+                Some(denial_message("exec_command", "Not after that edit.").as_str())
             )
         );
     });
@@ -398,7 +399,7 @@ fn the_answer_of_a_review_that_was_ended_decides_nothing_when_it_was_given_befor
         let allow = turns.answer_call("rin_allow", "change", "allow", None);
         let resolved = turns.resolve(allow);
         let commit = turns.until("CommitInputs").await;
-        first.answer(Review::Allow);
+        first.answer(allowed());
         turns.rest().await;
         let answered_before_the_edit = turns.stored.calls().len();
         turns.serve(commit);
@@ -415,7 +416,7 @@ fn the_answer_of_a_review_that_was_ended_decides_nothing_when_it_was_given_befor
             (1, 1)
         );
         let asked_second = (second.input.review_token, results_in(&second.input.history));
-        second.answer(denial(ReasonCode::HighRisk, "Not after that edit."));
+        second.answer(deny("Not after that edit."));
         closes_with_text(&mut turns, "done").await;
 
         assert_eq!(
@@ -435,7 +436,7 @@ fn the_answer_of_a_review_that_was_ended_decides_nothing_when_it_was_given_befor
             (
                 vec!["change".to_owned()],
                 "deny",
-                Some("Not after that edit.")
+                Some(denial_message("exec_command", "Not after that edit.").as_str())
             )
         );
     });
@@ -496,7 +497,7 @@ fn an_interrupt_ends_a_review_at_once_and_nothing_the_reply_said_from_the_review
             )
         );
         let writes = turns.methods.len();
-        review.answer(Review::Allow);
+        review.answer(allowed());
         turns.rest().await;
         let written_by_the_late_answer = turns.methods.len() - writes;
         let delivery = turns.message("rin_2");
@@ -542,7 +543,7 @@ fn a_reply_that_fails_while_a_review_is_awaited_keeps_the_review_and_ends_once_a
         );
         assert_eq!(while_reviewed, (true, false, 0, 0));
         let from = turns.methods.len();
-        review.answer(Review::Allow);
+        review.answer(allowed());
         admitted_call(&mut turns, "plain").await;
         let stored_in_order = stores(&turns.methods[from..]);
         ends(&mut turns, "fetch", output("fetched")).await;
@@ -597,7 +598,7 @@ fn a_failure_that_the_thread_cannot_outlive_ends_a_review_at_once_and_nothing_th
         );
         assert_eq!(after_the_failure, (true, 0, 1));
         let writes = turns.methods.len();
-        review.answer(Review::Allow);
+        review.answer(allowed());
         turns.rest().await;
 
         assert_eq!(turns.methods.len() - writes, 0);
@@ -637,7 +638,7 @@ fn a_thread_that_loses_its_custody_while_a_review_is_awaited_ends_the_review_and
         );
         assert_eq!(after_the_loss, (true, Vec::<String>::new(), 0));
         let writes = turns.methods.len();
-        review.answer(Review::Allow);
+        review.answer(allowed());
         turns.rest().await;
         drop(resolved);
 
@@ -677,17 +678,14 @@ fn the_review_after_a_denied_call_holds_that_denial_and_only_one_review_is_await
         turns.rest().await;
         let beside_the_first = reviewer.try_next().map(|review| review.input.call);
         assert_eq!(beside_the_first, None);
-        first.answer(denial(
-            ReasonCode::HighRisk,
-            "This would erase the computer.",
-        ));
+        first.answer(deny("This would erase the computer."));
         let second = turns.serving(reviewer.next()).await;
         let asked_second = (
             second.input.call.0.clone(),
             second.input.review_token,
             results_in(&second.input.history),
         );
-        second.answer(Review::Allow);
+        second.answer(allowed());
         ends(&mut turns, "fetch", output("fetched")).await;
         closes_with_text(&mut turns, "done").await;
 
@@ -698,7 +696,7 @@ fn the_review_after_a_denied_call_holds_that_denial_and_only_one_review_is_await
                 ReviewToken(2),
                 vec![(
                     "wipe".to_owned(),
-                    "This would erase the computer.".to_owned()
+                    denial_message("exec_command", "This would erase the computer.")
                 )]
             )
         );
@@ -770,7 +768,7 @@ fn a_thread_and_its_child_are_reviewed_at_once_for_the_same_command_each_with_it
         let same_subject = (
             of_the_parent.input.tool == of_the_child.input.tool,
             of_the_parent.input.input == of_the_child.input.input,
-            of_the_parent.input.computer == of_the_child.input.computer,
+            of_the_parent.input.machine.computer_id == of_the_child.input.machine.computer_id,
         );
         let interrupt = turns.interrupt_request("rin_stop");
         let interrupted = turns.harness.interrupt(interrupt);
@@ -780,8 +778,8 @@ fn a_thread_and_its_child_are_reviewed_at_once_for_the_same_command_each_with_it
             .expect("the interrupt is accepted");
         turns.rest().await;
         let after_the_interrupt = (of_the_parent.is_dropped(), of_the_child.is_dropped());
-        of_the_parent.answer(Review::Allow);
-        of_the_child.answer(Review::Allow);
+        of_the_parent.answer(allowed());
+        of_the_child.answer(allowed());
         turns
             .until_the_child_stored(|stored| {
                 stored
@@ -857,7 +855,7 @@ fn a_thread_that_is_read_again_while_a_review_is_awaited_ends_the_review_and_is_
             counted(&turns.methods, "CommitRuntimeTermination"),
         );
         assert_eq!(before_the_load, (true, true, Vec::<String>::new(), 0));
-        review.answer(Review::Allow);
+        review.answer(allowed());
         turns.serve(load.expect("the thread is read again"));
         ends(&mut turns, "change", output("edited")).await;
         let asked = closes_with_text(&mut turns, "done").await;
@@ -1086,7 +1084,7 @@ fn a_failure_that_the_thread_cannot_outlive_after_as_many_blocks_as_a_request_ma
             (true, true, 0, "provider_stream_limit_exceeded")
         );
         let writes = turns.methods.len();
-        review.answer(Review::Allow);
+        review.answer(allowed());
         turns.rest().await;
 
         assert_eq!(turns.methods.len() - writes, 0);
@@ -1125,7 +1123,7 @@ fn a_reply_of_one_block_more_than_a_request_may_hold_is_ended_as_past_its_limit_
             (true, true, 0, "provider_stream_limit_exceeded")
         );
         let writes = turns.methods.len();
-        review.answer(Review::Allow);
+        review.answer(allowed());
         turns.rest().await;
 
         assert_eq!(turns.methods.len() - writes, 0);

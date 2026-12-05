@@ -1,0 +1,634 @@
+mod runtime_commands;
+mod tool_turns;
+
+use serde_json::{Value, json};
+use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
+use tetral_runtime_testkit::runtime_harness::{Recorded, recorded_telemetry};
+use tetral_runtime_testkit::stored_reviews::{StoredClose, trunk_of};
+use tetral_runtime_testkit::{REVIEWER_EFFORT, REVIEWER_MODEL, TestClock, registry_settings, run};
+
+use runtime_commands::MODEL;
+use std::time::Duration;
+
+use tetral_runtime_core::review::answer::denial_text;
+use tetral_runtime_testkit::fake_gateway::OpenStream;
+use tetral_runtime_testkit::stored_thread::StoredThread;
+use tool_turns::*;
+
+const PAST_THE_REVIEW_DEADLINE: Duration = Duration::from_millis(90_001);
+const DEADLINE_DENIAL: &str = "The automatic permission approval review did not finish before its deadline. Do not assume the action is unsafe based on the timeout alone. You may retry once, or ask the user for guidance or explicit approval.";
+
+fn turns_of<'r>(recorded: &'r Recorded) -> ToolTurns<'r> {
+    let config = tool_config(1, MODEL, &every_tool("auto"));
+    ToolTurns::start(recorded, registry_settings(), config)
+}
+
+fn trunk<'t>(turns: &'t ToolTurns<'_>) -> &'t StoredThread {
+    turns
+        .reviews
+        .thread(&trunk_of(THREAD))
+        .expect("the trunk is ensured")
+}
+
+fn records(turns: &ToolTurns<'_>) -> Vec<(String, Value)> {
+    trunk(turns)
+        .review_records()
+        .iter()
+        .map(|row| {
+            let mut fields = row.payload.clone();
+            for common in [
+                "type",
+                "review_id",
+                "parent_thread_id",
+                "target_model_request_id",
+                "target_tool_name",
+            ] {
+                fields.as_object_mut().expect("an object").remove(common);
+            }
+            (row.event_type.clone(), fields)
+        })
+        .collect()
+}
+
+fn decisions(turns: &ToolTurns<'_>) -> Vec<(String, String, Option<String>, Option<String>)> {
+    turns
+        .stored
+        .calls()
+        .iter()
+        .map(|call| {
+            (
+                call.call.clone(),
+                call.permission.clone(),
+                call.evaluation.clone(),
+                call.deny_message.clone(),
+            )
+        })
+        .collect()
+}
+
+fn reviewer_requests(turns: &ToolTurns<'_>) -> Vec<(String, String, Option<String>)> {
+    trunk(turns)
+        .ended_requests()
+        .iter()
+        .map(|request| {
+            (
+                request.request_kind.clone(),
+                request.state.clone(),
+                request.error_kind.clone(),
+            )
+        })
+        .collect()
+}
+
+fn auto(permission: &str, reason: Option<&str>) -> Option<String> {
+    let mut evaluated = json!({"type": permission});
+    if let Some(reason) = reason {
+        evaluated["reason_code"] = json!(reason);
+    }
+    Some(json!({"type": "auto", "evaluated_permission": evaluated}).to_string())
+}
+
+async fn reviewer_is_asked(turns: &mut ToolTurns<'_>) -> (gateway::ProviderRequest, OpenStream) {
+    let model = turns.until_asked().await;
+    let request = model.request();
+    assert_eq!(
+        request.request_kind(),
+        gateway::ProviderRequestKind::ApprovalReviewer,
+        "the next request is the reviewer's"
+    );
+    (request, model.open())
+}
+
+async fn reviewer_answers(turns: &mut ToolTurns<'_>, text: &str) -> gateway::ProviderRequest {
+    let (request, mut answer) = reviewer_is_asked(turns).await;
+    answer.send(said("evt_verdict", text));
+    answer.send(finished());
+    request
+}
+
+fn decision(outcome: &str, risk: &str, rationale: &str) -> String {
+    json!({
+        "outcome": outcome,
+        "risk_level": risk,
+        "user_authorization": "unknown",
+        "rationale": rationale,
+    })
+    .to_string()
+}
+
+#[test]
+fn a_review_asks_the_reviewer_model_on_its_trunk_and_its_allow_is_recorded_before_the_call_runs() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let config = tool_config(1, MODEL, &every_tool("auto"));
+        let mut turns = ToolTurns::start(&recorded, registry_settings(), config);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[(
+                "fetch",
+                "exec_command",
+                escalated(LAPTOP, "curl example.com"),
+            )],
+        )
+        .await;
+
+        let review = turns.until_asked().await;
+        let asked = review.request();
+        let mut answer = review.open();
+        answer.send(said(
+            "evt_verdict",
+            &decision("allow", "low", "Reads a public page."),
+        ));
+        answer.send(finished());
+        let admission = turns.until("AdmitToolCall").await;
+        let recorded_before_the_admission = trunk(&turns).review_records().len();
+        turns.serve(admission);
+        ends(&mut turns, "fetch", output("fetched")).await;
+        stream.send(finished());
+        closes_with_text(&mut turns, "done").await;
+        turns.quiet().await;
+
+        assert_eq!(recorded_before_the_admission, 1);
+        let reviewer = trunk_of(THREAD);
+        let trunk = turns
+            .reviews
+            .thread(&reviewer)
+            .expect("the trunk is ensured");
+        let records: Vec<(&str, &Value)> = trunk
+            .review_records()
+            .iter()
+            .map(|row| (row.event_type.as_str(), &row.payload))
+            .collect();
+        let review_id = turns.reviews.admitted()[0].1.clone();
+        let model = asked.model.clone().unwrap_or_default();
+        assert_eq!(
+            (
+                asked.session_thread_id.as_str(),
+                format!("{}/{}", model.provider_id, model.model_id),
+                model.variant.as_str(),
+                asked.request_kind(),
+                asked.tools.len(),
+            ),
+            (
+                reviewer.as_str(),
+                REVIEWER_MODEL.to_owned(),
+                REVIEWER_EFFORT,
+                gateway::ProviderRequestKind::ApprovalReviewer,
+                1,
+            )
+        );
+        assert_eq!(
+            records,
+            [(
+                "approval_review.decision",
+                &json!({
+                    "type": "approval_review.decision",
+                    "review_id": review_id,
+                    "parent_thread_id": THREAD,
+                    "target_model_request_id": turns.stored.call("fetch").expect("declared").request,
+                    "target_model_tool_call_id": "fetch",
+                    "target_tool_name": "exec_command",
+                    "outcome": "allow",
+                    "risk_level": "low",
+                    "user_authorization": "unknown",
+                    "rationale": "Reads a public page.",
+                })
+            )]
+        );
+        let call = turns.stored.call("fetch").expect("declared");
+        assert_eq!(
+            (
+                call.permission.as_str(),
+                call.evaluation.as_deref(),
+                admitted(&turns),
+                turns.reviews.sidecars().len(),
+                turns.reviews.closes(),
+            ),
+            (
+                "allow",
+                Some(r#"{"type":"auto","evaluated_permission":{"type":"allow"}}"#),
+                vec!["fetch".to_owned()],
+                0,
+                &[] as &[StoredClose],
+            )
+        );
+        let ended: Vec<(&str, &str)> = trunk
+            .ended_requests()
+            .iter()
+            .map(|request| (request.request_kind.as_str(), request.state.as_str()))
+            .collect();
+        assert_eq!(ended, [("approval_reviewer", "completed")]);
+    });
+}
+
+#[test]
+fn a_denial_is_recorded_and_the_call_is_declared_denied_under_its_words_and_reaches_no_computer() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[(
+                "push",
+                "exec_command",
+                escalated(LAPTOP, "git push --force"),
+            )],
+        )
+        .await;
+        stream.send(finished());
+        reviewer_answers(
+            &mut turns,
+            &decision("deny", "high", "This rewrites the remote."),
+        )
+        .await;
+        closes_with_text(&mut turns, "noted").await;
+        turns.quiet().await;
+
+        assert_eq!(
+            records(&turns),
+            [(
+                "approval_review.decision".to_owned(),
+                json!({
+                    "target_model_tool_call_id": "push",
+                    "outcome": "deny",
+                    "risk_level": "high",
+                    "user_authorization": "unknown",
+                    "rationale": "This rewrites the remote.",
+                })
+            )]
+        );
+        assert_eq!(
+            decisions(&turns),
+            [(
+                "push".to_owned(),
+                "deny".to_owned(),
+                auto("deny", Some("high_risk")),
+                Some(denial_text("exec_command", "This rewrites the remote.")),
+            )]
+        );
+        assert_eq!(admitted(&turns), Vec::<String>::new());
+    });
+}
+
+#[test]
+fn an_answer_that_is_no_decision_is_recorded_as_a_failure_and_the_next_review_starts_from_the_first_material()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[
+                ("first", "exec_command", escalated(LAPTOP, "curl a")),
+                ("second", "exec_command", escalated(LAPTOP, "curl b")),
+                ("third", "exec_command", escalated(LAPTOP, "curl c")),
+            ],
+        )
+        .await;
+        stream.send(finished());
+        let asked_first = reviewer_answers(&mut turns, "I would rather not say.").await;
+        let asked_second =
+            reviewer_answers(&mut turns, &decision("allow", "low", "Reads a page.")).await;
+        ends(&mut turns, "second", output("b")).await;
+        let asked_third =
+            reviewer_answers(&mut turns, &decision("allow", "low", "Reads a page.")).await;
+        ends(&mut turns, "third", output("c")).await;
+        closes_with_text(&mut turns, "done").await;
+        turns.quiet().await;
+
+        let failure = "approval reviewer decision is not JSON";
+        assert_eq!(
+            records(&turns)[0],
+            (
+                "approval_review.failure".to_owned(),
+                json!({
+                    "target_model_tool_call_id": "first",
+                    "failure_kind": "parse_failure",
+                    "message": failure,
+                })
+            )
+        );
+        assert_eq!(
+            decisions(&turns)[0],
+            (
+                "first".to_owned(),
+                "deny".to_owned(),
+                auto("deny", Some("indeterminate")),
+                Some(denial_text(
+                    "exec_command",
+                    &format!("Automatic approval review failed: {failure}")
+                )),
+            )
+        );
+        let opening = asked_first.context.len();
+        assert_eq!(
+            (
+                asked_second.context.len(),
+                reply_parts(&asked_second),
+                asked_third.context[..opening] == asked_second.context[..],
+                reply_parts(&asked_third),
+            ),
+            (
+                opening,
+                vec![],
+                true,
+                vec![("text".to_owned(), decision("allow", "low", "Reads a page."))],
+            )
+        );
+        assert_eq!(admitted(&turns), ["second".to_owned(), "third".to_owned()]);
+    });
+}
+
+#[test]
+fn a_reviewer_runs_a_command_read_only_on_the_computer_of_the_call_and_decides_after_its_result() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[("push", "exec_command", escalated(LAPTOP, "git push"))],
+        )
+        .await;
+        stream.send(finished());
+        let (_, mut looks) = reviewer_is_asked(&mut turns).await;
+        looks.send(tool_use(
+            "look",
+            "exec_command",
+            &json!({"cmd": "git remote -v"}),
+        ));
+        looks.send(finished());
+        let reviewer = trunk_of(THREAD);
+        while !turns
+            .reviews
+            .thread(&reviewer)
+            .and_then(|stored| stored.call("look"))
+            .is_some_and(|call| call.machine.is_some())
+        {
+            let held = turns.until_any().await;
+            turns.serve(held);
+        }
+        let declared_meanwhile = decisions(&turns);
+        let look = trunk(&turns).call("look").expect("declared").clone();
+        turns
+            .reviews
+            .thread_mut(&reviewer)
+            .expect("the trunk")
+            .end_machine_call(&look.event, output("origin example.com"));
+        let asked_after =
+            reviewer_answers(&mut turns, &decision("allow", "low", "The remote is ours.")).await;
+        ends(&mut turns, "push", output("pushed")).await;
+        closes_with_text(&mut turns, "done").await;
+        turns.quiet().await;
+
+        let machine = look.machine.expect("admitted");
+        assert_eq!(declared_meanwhile, []);
+        assert_eq!(
+            (
+                look.permission.as_str(),
+                look.evaluation.as_deref(),
+                machine.computer.as_deref(),
+                machine.sandbox,
+                machine.input,
+            ),
+            (
+                "allow",
+                Some(r#"{"type":"always_allow"}"#),
+                Some(LAPTOP),
+                Some(json!({
+                    "schema_version": 1,
+                    "filesystem": {"rules": [{"path": "/", "access": "read"}]},
+                    "network": {"mode": "disabled"},
+                })),
+                json!({
+                    "cmd": "git remote -v",
+                    "cwd": LAPTOP_DIRECTORY,
+                    "on_wait_expiry": "kill",
+                }),
+            )
+        );
+        assert_eq!(
+            reply_parts(&asked_after),
+            [
+                ("call".to_owned(), "look".to_owned()),
+                ("result".to_owned(), "look".to_owned())
+            ]
+        );
+        assert_eq!(
+            reviewer_requests(&turns),
+            [
+                ("approval_reviewer".to_owned(), "completed".to_owned(), None),
+                ("approval_reviewer".to_owned(), "completed".to_owned(), None),
+            ]
+        );
+        assert_eq!(admitted(&turns), ["push".to_owned()]);
+    });
+}
+
+#[test]
+fn a_reviewer_that_calls_another_tool_or_names_another_property_fails_the_review_and_declares_no_call()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[
+                ("first", "exec_command", escalated(LAPTOP, "curl a")),
+                ("second", "exec_command", escalated(LAPTOP, "curl b")),
+            ],
+        )
+        .await;
+        stream.send(finished());
+        let (_, mut edits) = reviewer_is_asked(&mut turns).await;
+        edits.send(tool_use(
+            "edit",
+            "apply_patch",
+            &json!({"patch": "*** Begin Patch"}),
+        ));
+        edits.send(finished());
+        let (_, mut escapes) = reviewer_is_asked(&mut turns).await;
+        escapes.send(tool_use(
+            "escape",
+            "exec_command",
+            &json!({"cmd": "ls", "sandbox_permissions": "require_escalated"}),
+        ));
+        escapes.send(finished());
+        closes_with_text(&mut turns, "noted").await;
+        turns.quiet().await;
+
+        let unavailable = json!({
+            "failure_kind": "runtime_failure",
+            "message": "approval reviewer decision is unavailable",
+        });
+        let failure = |call: &str| {
+            let mut fields = unavailable.clone();
+            fields["target_model_tool_call_id"] = json!(call);
+            ("approval_review.failure".to_owned(), fields)
+        };
+        assert_eq!(records(&turns), [failure("first"), failure("second")]);
+        assert_eq!(trunk(&turns).calls(), []);
+        assert_eq!(
+            reviewer_requests(&turns),
+            [
+                (
+                    "approval_reviewer".to_owned(),
+                    "failed".to_owned(),
+                    Some("gateway_protocol_error".to_owned())
+                ),
+                (
+                    "approval_reviewer".to_owned(),
+                    "failed".to_owned(),
+                    Some("gateway_protocol_error".to_owned())
+                ),
+            ]
+        );
+        assert_eq!(admitted(&turns), Vec::<String>::new());
+    });
+}
+
+#[test]
+fn an_interrupt_ends_the_reviewers_request_at_once_and_the_review_writes_no_record() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[("push", "exec_command", escalated(LAPTOP, "git push"))],
+        )
+        .await;
+        stream.send(finished());
+        let (_, answer) = reviewer_is_asked(&mut turns).await;
+        turns.rest().await;
+        let while_asked = (answer.is_dropped(), trunk(&turns).open_request().is_some());
+        let interrupt = turns.interrupt_request("rin_stop");
+        let interrupted = turns.harness.interrupt(interrupt);
+        turns
+            .answered(interrupted)
+            .await
+            .expect("the interrupt is accepted");
+        turns.quiet().await;
+
+        assert_eq!(while_asked, (false, true));
+        assert!(answer.is_dropped());
+        assert_eq!(
+            reviewer_requests(&turns),
+            [(
+                "approval_reviewer".to_owned(),
+                "failed".to_owned(),
+                Some("runtime_interrupted".to_owned())
+            )]
+        );
+        assert_eq!(records(&turns), []);
+        assert_eq!(decisions(&turns), []);
+        assert_eq!(turns.reviews.closes(), []);
+    });
+}
+
+#[test]
+fn a_review_past_its_deadline_ends_its_request_at_once_and_is_recorded_as_a_timeout() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[("push", "exec_command", escalated(LAPTOP, "git push"))],
+        )
+        .await;
+        stream.send(finished());
+        let (_, answer) = reviewer_is_asked(&mut turns).await;
+        turns.rest().await;
+        let before = (answer.is_dropped(), records(&turns).len());
+        tokio::time::advance(PAST_THE_REVIEW_DEADLINE).await;
+        closes_with_text(&mut turns, "noted").await;
+        turns.quiet().await;
+
+        assert_eq!(before, (false, 0));
+        assert!(answer.is_dropped());
+        assert_eq!(
+            records(&turns),
+            [(
+                "approval_review.failure".to_owned(),
+                json!({
+                    "target_model_tool_call_id": "push",
+                    "failure_kind": "timeout",
+                    "message": "approval review did not finish before its deadline",
+                })
+            )]
+        );
+        assert_eq!(
+            decisions(&turns),
+            [(
+                "push".to_owned(),
+                "deny".to_owned(),
+                auto("deny", Some("indeterminate")),
+                Some(DEADLINE_DENIAL.to_owned()),
+            )]
+        );
+    });
+}
+
+#[test]
+fn after_as_many_denials_as_a_run_may_hold_the_next_review_asks_no_model_and_is_denied() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[
+                ("first", "exec_command", escalated(LAPTOP, "curl a")),
+                ("second", "exec_command", escalated(LAPTOP, "curl b")),
+                ("third", "exec_command", escalated(LAPTOP, "curl c")),
+                ("fourth", "exec_command", escalated(LAPTOP, "curl d")),
+            ],
+        )
+        .await;
+        stream.send(finished());
+        reviewer_answers(&mut turns, "no decision here").await;
+        reviewer_answers(&mut turns, &decision("deny", "high", "Not this.")).await;
+        reviewer_answers(&mut turns, &decision("deny", "high", "Not this.")).await;
+        closes_with_text(&mut turns, "noted").await;
+        turns.quiet().await;
+
+        let limit = "approval review turn denial limit reached";
+        assert_eq!(turns.asked_of_reviewers.len(), 3);
+        assert_eq!(
+            records(&turns)[3],
+            (
+                "approval_review.failure".to_owned(),
+                json!({
+                    "target_model_tool_call_id": "fourth",
+                    "failure_kind": "runtime_failure",
+                    "message": limit,
+                })
+            )
+        );
+        assert_eq!(
+            decisions(&turns)[3],
+            (
+                "fourth".to_owned(),
+                "deny".to_owned(),
+                auto("deny", Some("indeterminate")),
+                Some(denial_text(
+                    "exec_command",
+                    &format!("Automatic approval review failed: {limit}")
+                )),
+            )
+        );
+    });
+}

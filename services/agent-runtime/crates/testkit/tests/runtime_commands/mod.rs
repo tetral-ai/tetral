@@ -13,7 +13,7 @@ use tetral_runtime_core::ids::{
     TargetRuntimeId, WorkspaceId,
 };
 use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
-use tetral_runtime_core::ports::reviewer_port::{ReviewerPort, UnavailableReviewer};
+use tetral_runtime_core::ports::reviewer_port::ReviewerPort;
 use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::session::{
     BindingFence, RegistrySettings, RetryBudgets, SessionHandle, SessionKey, SessionRegistry,
@@ -27,11 +27,13 @@ use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_server::config::agent_controller_method_policies;
 use tetral_runtime_server::grpc_server::RequestScope;
 use tetral_runtime_server::handlers::RuntimeCommands;
-use tetral_runtime_testkit::fake_agent_controller::{FakeAgentController, fake_agent_controller};
-use tetral_runtime_testkit::fake_gateway::{FakeGateway, fake_gateway};
-use tetral_runtime_testkit::registry_settings;
+use tetral_runtime_testkit::fake_agent_controller::{
+    FakeAgentController, FakeAgentControllerCalls, fake_agent_controller,
+};
+use tetral_runtime_testkit::fake_gateway::{FakeGateway, FakeGatewayStreams, fake_gateway};
 use tetral_runtime_testkit::runtime_harness::{FLUSH_BUDGET, Recorded, shaped};
 use tetral_runtime_testkit::stored_thread::{TurnWrites, apart_from_turn_writes};
+use tetral_runtime_testkit::{Reviewer, registry_settings};
 use tonic::{Response, Status};
 
 pub const WORKSPACE: &str = "default";
@@ -107,7 +109,9 @@ pub fn start_reviewed(
     settings: RegistrySettings,
     reviewer: impl ReviewerPort,
 ) -> Harness {
-    start_under(recorded, settings, (RUNTIME_ID, PROCESS), None, reviewer)
+    start_under(recorded, settings, (RUNTIME_ID, PROCESS), None, |_| {
+        reviewer
+    })
 }
 
 fn start_taking(
@@ -116,21 +120,17 @@ fn start_taking(
     identity: (&str, &str),
     turn_writes: Option<TurnWrites>,
 ) -> Harness {
-    start_under(
-        recorded,
-        settings,
-        identity,
-        turn_writes,
-        UnavailableReviewer,
-    )
+    start_under(recorded, settings, identity, turn_writes, |reviewer| {
+        reviewer
+    })
 }
 
-fn start_under(
+fn start_under<R: ReviewerPort>(
     recorded: &Recorded,
     settings: RegistrySettings,
     (runtime, process): (&str, &str),
     turn_writes: Option<TurnWrites>,
-    reviewer: impl ReviewerPort,
+    reviewer: impl FnOnce(Reviewer<FakeAgentControllerCalls, FakeGatewayStreams>) -> R,
 ) -> Harness {
     let root = Scope::root();
     let (calls, agent_controller) = fake_agent_controller(agent_controller_method_policies());
@@ -144,10 +144,11 @@ fn start_under(
     };
     let (streams, gateway) = fake_gateway();
     let metrics = recorded.telemetry.metrics();
-    let (agent_controller_port, model, _) = tetral_runtime_testkit::session_ports(calls, streams);
+    let (agent_controller_port, model, real) =
+        tetral_runtime_testkit::session_ports(calls, streams);
     let registry = SessionRegistry::start(
         &root.spawner(),
-        (agent_controller_port, model, reviewer),
+        (agent_controller_port, model, reviewer(real)),
         &metrics,
         settings,
     );

@@ -300,7 +300,7 @@ fn within(policy: PermissionPolicy, sandbox: SandboxPolicy) -> Judged {
     }
 }
 
-fn misfit(definition: &ToolDefinition, input: &Value) -> Option<String> {
+pub(crate) fn misfit(definition: &ToolDefinition, input: &Value) -> Option<String> {
     let Some(object) = input.as_object() else {
         return Some("the input must be a JSON object.".to_owned());
     };

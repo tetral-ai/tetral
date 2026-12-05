@@ -21,7 +21,8 @@ use crate::ports::model_port::{ModelEvent, ModelFailure, ModelRequest, ModelStre
 use crate::ports::process_port::{
     BindingRelease, ProcessPhase, ProcessRegistration, ProcessReport,
 };
-use crate::ports::reviewer_port::UnavailableReviewer;
+use crate::ports::review_port::ReviewRecord;
+use crate::ports::reviewer_port::{Recorded, ReviewInput, ReviewerPort, Staged};
 use crate::ports::sub_agent_port::{
     CallSettlement, Child, ChildCommand, CommandAdmission, CommandId, Created, Creation, Mail,
     Mailed, Resumed, TargetOutcome,
@@ -457,6 +458,45 @@ enum Admitted {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct UnaskedReviewer;
+
+impl ReviewerPort for UnaskedReviewer {
+    type Held = ();
+
+    fn review(
+        &self,
+        _owner: &Spawner,
+        _input: ReviewInput,
+        _cancel: Mark,
+    ) -> impl Future<Output = (Staged, ())> + Send + 'static {
+        std::future::poll_fn(|_| -> std::task::Poll<(Staged, ())> {
+            panic!("no thread of these tests asks for a review")
+        })
+    }
+
+    async fn record(
+        &self,
+        _owner: &Spawner,
+        _reviewer: &ThreadScope,
+        _record: ReviewRecord,
+    ) -> WriteResult<EventId> {
+        panic!("no thread of these tests records a review")
+    }
+
+    fn clean<W>(
+        &self,
+        _owner: &Spawner,
+        (): (),
+        _recorded: W,
+    ) -> impl Future<Output = ()> + Send + 'static
+    where
+        W: Future<Output = Recorded> + Send + 'static,
+    {
+        std::future::ready(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Held {
     sessions: usize,
     draining: usize,
@@ -464,7 +504,7 @@ struct Held {
 
 struct Harness {
     root: Scope,
-    registry: Registry<CannedAgentController, CannedAgentController, UnavailableReviewer>,
+    registry: Registry<CannedAgentController, CannedAgentController, UnaskedReviewer>,
     inbox: QueueReceiver<RegistryMessage>,
     held: Vec<RegistryMessage>,
     signal: StopSignal,
@@ -565,7 +605,7 @@ impl Harness {
         };
         let registry = Registry::new(
             &root.spawner(),
-            (calls.clone(), calls, UnavailableReviewer),
+            (calls.clone(), calls, UnaskedReviewer),
             &telemetry.metrics(),
             messages,
             settings,

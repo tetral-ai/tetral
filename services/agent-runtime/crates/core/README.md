@@ -18,7 +18,7 @@ names a gRPC method, a proto message or a field of one.
 | `ModelPort` | `request`, which answers a `ModelStream` whose `next` gives one `ModelEvent` at a time | `ModelFailure` |
 | `MachineToolPort` | `admit`, `control`, `await_call`, `settle`, `cancel` | `RuntimeFailure` |
 | `SubAgentPort` | `children`, `create`, `mail`, `latest_mail_of`, `admit_command`, `await_command`, `resume`, `settle_sub_agent_call` | `RuntimeFailure` |
-| `ReviewerPort` | `review`, given the thread, the model request, the call, a review token, the thread's agent, the thread's history and the call's tool, input and computer | none: a review answers `Allow`, or `Deny` with a reason code and the message the model reads |
+| `ReviewerPort` | `review`, given a `ReviewInput` and the mark that ends it, answers what it staged and what it still holds; `record` writes a staged review's record on the reviewer thread; `clean` settles what the review left, given the word of what was recorded | `review`: none, a review that cannot be staged says why (`CustodyLost`, `Unwritable`, `Cut`); `record`: `TurnWriteError` |
 | `ReviewPort` | `ensure_trunk`, `ensure_sidecar`, `admit_review`, `open_review`, `write_record`, `close_out_call`, `close_reviewer` | `RuntimeFailure`; `write_record` answers as a turn write |
 | `ReviewPolicyPort` | `read`, at the start of a review: the operator's review policy, or the word that the built-in text stands | none: an operator's text that cannot be used answers as the built-in one |
 | `ProcessPort` | `register`, `report`, `check_bindings`, `release_binding` | `RuntimeFailure` |
@@ -289,6 +289,30 @@ it comes, and the call is reviewed again, with a new token, after the
 started call has its result. A review that was ended writes nothing. While
 the thread waits for Agent Controller's answer to a write, a review that is
 to be ended goes on until that answer.
+
+A review runs as a task of the reviewed thread's Scope and stages its answer:
+it writes no record and changes nothing of the thread. The thread alone
+admits a staged answer (`reviewed` in `thread/reply.rs`), in four steps:
+
+1. It checks that the answer is of the review it awaits, that no call of the
+   thread is running, and that the thread has no interrupt, no end of the
+   thread from its reply and no stop. An answer that fails the check is
+   dropped: no record, no declaration, no count.
+2. It writes the review's record on the reviewer thread, `approval_review.decision`
+   or `approval_review.failure`, and waits for Agent Controller's answer. A
+   write with no known end reloads the thread; a refused one terminates it.
+3. With the answer in hand it checks the interrupt, the end of the thread and
+   the stop again, because each can arrive during the wait. When one has, the
+   record stays as written and decides nothing: the thread keeps nothing of
+   the review, declares nothing and counts nothing.
+4. It keeps what the review read (below), tells the review's task which
+   record was written, and declares the call under the answer. A denial that
+   a review or its failure gave is counted in the run (`auto_denials`) once
+   Agent Controller has answered its declaration.
+
+After step 1 fails, or step 2 or 3 stops, the review's task still settles
+what the review left (`clean`), and a thread that leaves memory waits for
+that task with the rest of its Scope.
 
 A call that runs on a computer carries one `SandboxPolicy` (`tools/sandbox.rs`):
 a cloud computer's, a user computer's baseline (its working directory
@@ -584,6 +608,77 @@ offered: `exec_command` with `cmd`, `workdir`, `yield_time_ms` and
 `max_output_tokens` only, each under the text that the main definition gives
 it, described as `Runs a read-only command on the computer of the action
 under review.`
+
+### Conversation of a reviewer
+
+A reviewed thread holds the conversation of its reviewer in memory
+(`Seat` in `review/conversation.rs`, owned by the thread's task): the entries
+its reviewer was sent and answered, and the `Cursors` of what those covered.
+No load rebuilds it; a thread that leaves memory or is loaded again starts
+with a first review.
+
+| Seat when a review starts | The review runs | It reads |
+| --- | --- | --- |
+| absent, or idle | on the trunk; the seat is busy | the idle conversation, or nothing |
+| idle with a developer message that was withdrawn since | on the trunk; the seat is busy | nothing: that conversation is dropped |
+| busy, the review before it settled what it left | on the trunk | the conversation the seat kept |
+| busy, the review before it still settling | beside the trunk, on a reviewer thread of its own | the conversation the seat kept; it changes nothing of the seat |
+
+A trunk review that the thread admits with an answer, `allow` or `deny`,
+leaves its conversation in the seat. A review that failed, was dropped or was
+stopped leaves the seat's conversation as it was. The seat is free again at
+once when the review left no work on the reviewer thread, and when its task
+has settled that work otherwise.
+
+### The reviewer
+
+`ApprovalReviewer` (`review/reviewer.rs`) is the `ReviewerPort` of the
+program. One review, top to bottom:
+
+1. `EnsureApprovalReviewerTrunk` gives the reviewed thread's reviewer thread.
+2. A run that already holds as many automatic denials as
+   `ReviewSettings::denials_per_run` fails the review as `DenialLimitReached`
+   and asks no model.
+3. The policy is read once, and `material_of` builds the opening. An opening
+   of no part, of more than 16 parts or of more than 2,097,152 bytes fails
+   the review as `Unavailable` before anything is admitted.
+4. A review beside the trunk gets its own thread
+   (`EnsureApprovalReviewerSidecar`). `AdmitApprovalReviewInput` admits the
+   review's input and `CommitInputs` stores the opening's texts.
+5. Each request of the reviewer is started as `approval_reviewer`, sent with
+   the review instructions, the answer schema and the reviewer's one command,
+   and ended like a thread's request. A tool use that is not `exec_command`,
+   holds a property outside `cmd`, `workdir`, `yield_time_ms` and
+   `max_output_tokens`, or does not fit them ends the request as a protocol
+   error and fails the review as `Unavailable`; nothing is declared.
+6. A valid command is declared on the reviewer thread as allowed
+   (`always_allow`) and runs on the computer of the call under review, under
+   `SandboxPolicy::ReviewerReadOnly`, killed when its wait expires. Its
+   result is the next request's history.
+7. A reply with no tool use is read by `decision_of`.
+
+Every write to Agent Controller is awaited to its end. The reading of a
+reply and the wait for a command are raced against the review's mark, the
+thread's stop and the review's deadline (`ReviewSettings::timeout`, counted
+from the review's start): the stream is dropped at once, and the review
+fails as `PastItsDeadline` when the deadline was the cause. Between writes
+the same three are checked, so a review that was ended starts no further
+step.
+
+`clean` settles what a review left on its reviewer thread, in this order:
+
+| Left | Settled by |
+| --- | --- |
+| a request with no end | its end, as unfinished: `runtime_interrupted` after a stop, the failure's kind otherwise |
+| a call declared but not admitted, or whose admission has no known answer | `CloseOutApprovalReviewerCall` |
+| a call admitted and running | `CancelToolCall`, then `SettleMachineCallResult` |
+| a call that reported its end | `SettleMachineCallResult` |
+| an input admitted, or whose admission has no known answer, with no opening stored | the admission again when unknown, then the opening |
+| a reviewer thread beside the trunk | `CloseApprovalReviewer` with the record the thread wrote, or with the end of its last request when no record was written; a thread with neither is not closed |
+
+A `stale` answer ends the cleanup: the binding is another process's. A close
+that Agent Controller refuses is recorded once as the `ERROR` record
+`approval_review_lifecycle_failure` with the code `durable_close_rejected`.
 
 ### Answer of a review
 

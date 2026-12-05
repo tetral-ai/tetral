@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use tetral_observability::{Cause, Metrics};
-use tetral_runtime_core::ports::reviewer_port::ReviewerPort;
 use tetral_runtime_kernel::{ProcessIdentity, run_process};
 use tetral_runtime_ports::agent_controller_calls::GrpcAgentControllerCalls;
 use tetral_runtime_ports::gateway_client::GrpcGatewayClient;
@@ -17,14 +16,10 @@ use crate::server::{
 
 const TABLE: &str = include_str!("../../../observability.json");
 
-type ConnectedLevel<V> =
-    ServerLevel<GrpcAgentControllerCalls<RoleTokens>, RoleTokens, GrpcGatewayClient<RoleTokens>, V>;
+type ConnectedLevel =
+    ServerLevel<GrpcAgentControllerCalls<RoleTokens>, RoleTokens, GrpcGatewayClient<RoleTokens>>;
 
-pub fn run_connected<V, F>(reviewer: F) -> ExitCode
-where
-    V: ReviewerPort,
-    F: FnOnce() -> V + Send + 'static,
-{
+pub fn run_connected() -> ExitCode {
     let values: BTreeMap<String, String> = environment_keys()
         .into_iter()
         .filter_map(|key| std::env::var(&key).ok().map(|value| (key, value)))
@@ -38,22 +33,14 @@ where
             environment: identity.deployment_environment,
             version: identity.service_version,
         },
-        move |scope, start| {
-            start_server(scope, start, parsed, move |config, metrics| {
-                connected_level(config, metrics, reviewer)
-            })
-        },
+        move |scope, start| start_server(scope, start, parsed, connected_level),
     )
 }
 
-fn connected_level<V, F>(
+fn connected_level(
     config: RuntimeConfig,
     metrics: &Metrics,
-    reviewer: F,
-) -> Result<ConnectedLevel<V>, StartFailure>
-where
-    F: FnOnce() -> V,
-{
+) -> Result<ConnectedLevel, StartFailure> {
     let dependency = |cause| StartFailure {
         category: CauseCategory::DependencyReadiness,
         code: UNKNOWN_CAUSE,
@@ -81,7 +68,6 @@ where
             calls,
             tokens,
             gateway,
-            reviewer: reviewer(),
         },
         metrics,
     ))

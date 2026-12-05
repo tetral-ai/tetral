@@ -16,6 +16,8 @@ use crate::ids::{
 use crate::machine_table::MachineRow;
 use crate::ports::context_port::InterruptIdentity;
 use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, SubAgentPort, TurnPort};
+use crate::review::conversation::Seat;
+use crate::review::list::ReviewList;
 use crate::review::messages::{DeveloperMessages, MessageRow};
 use crate::scope::ThreadScope;
 use crate::session::child_status::ChildStatuses;
@@ -390,6 +392,8 @@ where
         activity: Activity::Resting,
         held_since,
         reviews_begun: ReviewToken(0),
+        review_seat: Seat::Absent,
+        review_list: Arc::new(ReviewList::default()),
         developer_messages: setup.developer_messages,
     };
     (
@@ -428,6 +432,8 @@ pub(super) struct Resident {
     pub(super) activity: Activity,
     pub(super) held_since: BTreeMap<EventId, Instant>,
     reviews_begun: ReviewToken,
+    pub(super) review_seat: Seat,
+    pub(super) review_list: Arc<ReviewList>,
     developer_messages: DeveloperMessages,
 }
 

@@ -50,9 +50,13 @@ pub struct PolicyFile {
 }
 
 impl PolicyFile {
+    pub fn built_in() -> PolicyFile {
+        PolicyFile { keeper: None }
+    }
+
     pub fn kept_in(owner: &Spawner, path: Option<PathBuf>) -> PolicyFile {
         let Some(path) = path else {
-            return PolicyFile { keeper: None };
+            return PolicyFile::built_in();
         };
         let (keeper, asked) = bounded_queue(DEFAULT_QUEUE_BOUND);
         drop(owner.spawn(keep(path, asked, owner.signal())));

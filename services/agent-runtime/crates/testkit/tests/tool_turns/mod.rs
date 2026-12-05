@@ -17,6 +17,7 @@ use tetral_runtime_protocol::tetral::provider_gateway::v1::provider_stream_event
 use tetral_runtime_testkit::fake_agent_controller::HeldCall;
 use tetral_runtime_testkit::fake_gateway::{HeldRequest, OpenStream};
 use tetral_runtime_testkit::runtime_harness::Recorded;
+use tetral_runtime_testkit::stored_reviews::StoredReviews;
 use tetral_runtime_testkit::stored_thread::{MachineEnd, StoredThread, thread_of};
 
 use crate::runtime_commands::{
@@ -233,10 +234,12 @@ pub struct ToolTurns<'r> {
     pub config: Value,
     pub machines: Value,
     pub asked: Vec<gateway::ProviderRequest>,
+    pub asked_of_reviewers: Vec<gateway::ProviderRequest>,
     pub loads: u32,
     pub methods: Vec<&'static str>,
     pub neighbour: Option<(String, StoredThread)>,
     pub child: Option<(String, StoredThread)>,
+    pub reviews: StoredReviews,
     recorded: &'r Recorded,
     order: i64,
     recoveries: u32,
@@ -259,10 +262,12 @@ impl<'r> ToolTurns<'r> {
             config,
             machines: machine_table(),
             asked: Vec::new(),
+            asked_of_reviewers: Vec::new(),
             loads: 0,
             methods: Vec::new(),
             neighbour: None,
             child: None,
+            reviews: StoredReviews::default(),
             order: 0,
             recoveries: 0,
         }
@@ -284,10 +289,12 @@ impl<'r> ToolTurns<'r> {
             config,
             machines,
             asked,
+            asked_of_reviewers,
             loads,
             methods,
             neighbour,
             child,
+            reviews,
             recorded,
             order,
             recoveries,
@@ -299,10 +306,12 @@ impl<'r> ToolTurns<'r> {
             config,
             machines,
             asked,
+            asked_of_reviewers,
             loads,
             methods,
             neighbour,
             child,
+            reviews,
             recorded,
             order,
             recoveries,
@@ -362,6 +371,9 @@ impl<'r> ToolTurns<'r> {
 
     pub fn serve(&mut self, held: HeldCall) {
         self.methods.push(held.method);
+        if self.reviews.is_about_a_review(&held) {
+            return self.reviews.answer(held);
+        }
         let asked = thread_of(&held);
         let other = [self.neighbour.as_mut(), self.child.as_mut()]
             .into_iter()
@@ -399,6 +411,10 @@ impl<'r> ToolTurns<'r> {
         tokio::time::timeout(QUIET, self.harness.agent_controller.next())
             .await
             .ok()
+    }
+
+    pub async fn until_any(&mut self) -> HeldCall {
+        self.next_call("its next call").await
     }
 
     pub async fn until(&mut self, method: &str) -> HeldCall {
@@ -443,6 +459,10 @@ impl<'r> ToolTurns<'r> {
             .flatten()
             .find(|(thread, _)| request.session_thread_id == *thread)
             .map_or(&self.stored, |(_, stored)| stored);
+        if self.reviews.thread(&request.session_thread_id).is_some() {
+            self.asked_of_reviewers.push(request.clone());
+            return request;
+        }
         let kept = stored.provider_context();
         let apart = request
             .context

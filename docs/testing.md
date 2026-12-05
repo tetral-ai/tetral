@@ -331,16 +331,6 @@ for both dependencies, and the tests get its path in
 standard input and writes one JSON line of what it observed for each step to
 its standard output.
 
-The same command also builds `tetral-agent-runtime-played-reviewer` of
-`crates/testkit`: the Runtime's own start with the one difference that its
-reviewer is played by the test. The tests get its path in
-`TETRAL_TEST_PLAYED_REVIEWER_RUNTIME`. The program connects to the address in
-`TETRAL_TEST_REVIEWER_ADDR`, writes one JSON line for each review it is asked
-for (the thread, the call, the tool, the input, the computer and the history
-the review was given) and one line when a review is ended unanswered, and
-reads one JSON line for each verdict. The Runtime's program itself holds no
-such address and no such reviewer.
-
 A Go test that starts `tetral-server` or one of its programs declares
 `engine-programs`. After the Runtime's build above, the runner runs
 `make engine-programs BIN=<a directory of its own>`, which builds every Go
