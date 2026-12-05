@@ -298,6 +298,14 @@ fn a_call_that_needs_no_review_starts_beside_a_reviewed_one_and_the_next_review_
     });
 }
 
+fn recorded_reviews(
+    reviewer: &mut tetral_runtime_testkit::fake_reviewer::FakeReviewer,
+) -> Vec<String> {
+    std::iter::from_fn(|| reviewer.try_next_record())
+        .map(|held| held.record.review.0.clone())
+        .collect()
+}
+
 fn asking_for_edits() -> serde_json::Value {
     tool_config(
         1,
@@ -349,6 +357,7 @@ fn a_review_that_an_approved_call_overtakes_is_ended_and_asked_again_after_that_
         ends(&mut turns, "change", output("edited")).await;
         let second = turns.serving(reviewer.next()).await;
         let asked_second = (second.input.review_token, results_in(&second.input.history));
+        let kept_and_counted = (second.input.from.clone(), second.input.auto_denials);
         second.answer(deny("Not after that edit."));
         closes_with_text(&mut turns, "done").await;
 
@@ -358,6 +367,13 @@ fn a_review_that_an_approved_call_overtakes_is_ended_and_asked_again_after_that_
             (
                 ReviewToken(2),
                 vec![("change".to_owned(), "edited".to_owned())]
+            )
+        );
+        assert_eq!(
+            (recorded_reviews(&mut reviewer), kept_and_counted),
+            (
+                vec!["review_2".to_owned()],
+                (None, tetral_runtime_core::review::settings::DenialCount(0))
             )
         );
         let fetch = turns.stored.call("fetch").expect("declared");
@@ -416,6 +432,7 @@ fn the_answer_of_a_review_that_was_ended_decides_nothing_when_it_was_given_befor
             (1, 1)
         );
         let asked_second = (second.input.review_token, results_in(&second.input.history));
+        let kept_and_counted = (second.input.from.clone(), second.input.auto_denials);
         second.answer(deny("Not after that edit."));
         closes_with_text(&mut turns, "done").await;
 
@@ -424,6 +441,13 @@ fn the_answer_of_a_review_that_was_ended_decides_nothing_when_it_was_given_befor
             (
                 ReviewToken(2),
                 vec![("change".to_owned(), "edited".to_owned())]
+            )
+        );
+        assert_eq!(
+            (recorded_reviews(&mut reviewer), kept_and_counted),
+            (
+                vec!["review_2".to_owned()],
+                (None, tetral_runtime_core::review::settings::DenialCount(0))
             )
         );
         let fetch = turns.stored.call("fetch").expect("declared");

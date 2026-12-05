@@ -213,6 +213,75 @@ fn a_reviews_record_whose_write_has_no_known_end_reloads_the_thread_and_declares
     });
 }
 
+#[test]
+fn an_answer_to_an_earlier_call_taken_while_a_reviews_record_is_written_leaves_the_review_decided_as_it_is_recorded()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let (port, mut reviewer) = fake_reviewer_holding_records();
+        let config = tool_config(
+            1,
+            MODEL,
+            &[("exec_command", true, "auto"), ("edit", true, "always_ask")],
+        );
+        let harness = start_reviewed(&recorded, registry_settings(), port);
+        let mut turns = ToolTurns::over(&recorded, harness, config);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[
+                ("change", "edit", edit(LAPTOP, "/home/dev/project/a")),
+                ("fetch", "exec_command", escalated(LAPTOP, "curl")),
+            ],
+        )
+        .await;
+        stream.send(finished());
+        let (record, event, token) =
+            held_record_of_a_decided_review(&mut turns, &mut reviewer).await;
+        let allow = turns.answer_call("rin_allow", "change", "allow", None);
+        allowed_or_denied(&mut turns, allow).await;
+        turns.rest().await;
+        let before_the_receipt = (declared(&turns), admitted(&turns));
+        record.commit();
+        let cleaned = turns.serving(reviewer.next_cleaned()).await;
+        ends(&mut turns, "change", output("edited")).await;
+        closes_with_text(&mut turns, "done").await;
+
+        assert_eq!(
+            before_the_receipt,
+            (vec!["change".to_owned()], Vec::<String>::new())
+        );
+        assert_eq!(
+            cleaned,
+            Cleaned {
+                review: token,
+                recorded: Recorded::Decision(event),
+            }
+        );
+        let fetch = turns.stored.call("fetch").expect("declared");
+        assert_eq!(
+            (
+                admitted(&turns),
+                fetch.permission.as_str(),
+                fetch.deny_message.clone(),
+                reviewer.try_next().is_none(),
+                reviewer.try_next_record().is_none(),
+            ),
+            (
+                vec!["change".to_owned()],
+                "deny",
+                Some(tetral_runtime_testkit::fake_reviewer::denial_message(
+                    "exec_command",
+                    "This pushes to the remote."
+                )),
+                true,
+                true,
+            )
+        );
+    });
+}
+
 fn conversation_through(review: &HeldReview) -> Arc<Conversation> {
     let mut conversation = review.input.from.as_deref().cloned().unwrap_or_default();
     conversation.cursors.given = review.input.history.to_vec();

@@ -125,97 +125,126 @@ fn a_message_withdrawn_from_a_list_that_holds_not_all_is_read_again_once_and_a_s
  {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let mut turns = with_a_budget_of_two_rows(&recorded);
-        let first = deliver(&mut turns, "rin_a", &["row a"]);
-        let budget_of_the_first_read = budget_of_the_next_read(&mut turns).await;
-        turns.answered(first).await.expect("accepted");
-        closes_with_text(&mut turns, "done").await;
-        turns.quiet().await;
-        let second = deliver(&mut turns, "rin_b", &["row b"]);
-        turns.answered(second).await.expect("accepted");
-        let busy = turns.until_asked().await;
-        let third = deliver(&mut turns, "rin_c", &["row c"]);
-        turns.answered(third).await.expect("accepted");
-        turns.rest().await;
+    for interrupted_at in [At::ARequest, At::ACommand] {
+        run(TestClock::Paused, async {
+            let mut turns = with_a_budget_of_two_rows(&recorded);
+            let first = deliver(&mut turns, "rin_a", &["row a"]);
+            let budget_of_the_first_read = budget_of_the_next_read(&mut turns).await;
+            turns.answered(first).await.expect("accepted");
+            closes_with_text(&mut turns, "done").await;
+            turns.quiet().await;
+            let second = deliver(&mut turns, "rin_b", &["row b"]);
+            turns.answered(second).await.expect("accepted");
+            let busy = turns.until_asked().await;
+            let busy = match interrupted_at {
+                At::ARequest => Some(busy),
+                At::ACommand => {
+                    let mut stream = busy.open();
+                    stream.send(tool_use("list", "exec_command", &exec(LAPTOP, "ls")));
+                    stream.send(finished());
+                    turns
+                        .until_stored(|stored| {
+                            stored
+                                .call("list")
+                                .is_some_and(|call| call.machine.is_some())
+                        })
+                        .await;
+                    None
+                }
+            };
+            let third = deliver(&mut turns, "rin_c", &["row c"]);
+            turns.answered(third).await.expect("accepted");
+            turns.rest().await;
+            let with_a_request_open = turns.stored.open_request().is_some();
 
-        the_child(&mut turns).list_developer_messages(
-            &[("rin_b", 2, ROW, &["row b"]), ("rin_c", 3, ROW, &["row c"])],
-            true,
-        );
-        let delivery = turns.child_message("rin_child_1");
-        let budget_of_the_childs_read = budget_of_the_next_read(&mut turns).await;
-        turns.answered(delivery).await.expect("accepted");
-        let before = the_child_is_reviewed(&mut turns, "first").await;
+            the_child(&mut turns).list_developer_messages(
+                &[("rin_b", 2, ROW, &["row b"]), ("rin_c", 3, ROW, &["row c"])],
+                true,
+            );
+            let delivery = turns.child_message("rin_child_1");
+            let budget_of_the_childs_read = budget_of_the_next_read(&mut turns).await;
+            turns.answered(delivery).await.expect("accepted");
+            let before = the_child_is_reviewed(&mut turns, "first").await;
 
-        let rows_left: [(&str, i64, i64, &[&str]); 2] =
-            [("rin_a", 1, ROW, &["row a"]), ("rin_b", 2, ROW, &["row b"])];
-        turns.stored.list_developer_messages(&rows_left, false);
-        let loads = turns.loads;
-        let interrupt = turns.interrupt_request("rin_stop");
-        let interrupted = turns.harness.interrupt(interrupt);
-        let budget_of_the_read_again = budget_of_the_next_read(&mut turns).await;
-        turns
-            .answered(interrupted)
-            .await
-            .expect("the interrupt is accepted");
-        drop(busy);
-        turns.quiet().await;
-        let read_again = turns.loads - loads;
-        let delivery = turns.child_message("rin_child_2");
-        turns.answered(delivery).await.expect("accepted");
-        let from_memory = the_child_is_reviewed(&mut turns, "second").await;
+            let rows_left: [(&str, i64, i64, &[&str]); 2] =
+                [("rin_a", 1, ROW, &["row a"]), ("rin_b", 2, ROW, &["row b"])];
+            turns.stored.list_developer_messages(&rows_left, false);
+            let loads = turns.loads;
+            let interrupt = turns.interrupt_request("rin_stop");
+            let interrupted = turns.harness.interrupt(interrupt);
+            let budget_of_the_read_again = budget_of_the_next_read(&mut turns).await;
+            turns
+                .answered(interrupted)
+                .await
+                .expect("the interrupt is accepted");
+            drop(busy);
+            turns.quiet().await;
+            let read_again = turns.loads - loads;
+            let delivery = turns.child_message("rin_child_2");
+            turns.answered(delivery).await.expect("accepted");
+            let from_memory = the_child_is_reviewed(&mut turns, "second").await;
 
-        let mut turns = turns.restarted(RegistrySettings {
-            developer_message_budget: ByteCount(1_000),
-            ..registry_settings()
+            let mut turns = turns.restarted(RegistrySettings {
+                developer_message_budget: ByteCount(1_000),
+                ..registry_settings()
+            });
+            the_child(&mut turns).list_developer_messages(&rows_left, false);
+            let delivery = turns.child_message("rin_child_3");
+            turns.answered(delivery).await.expect("accepted");
+            let from_what_is_stored = the_child_is_reviewed(&mut turns, "third").await;
+
+            assert_eq!(
+                (
+                    with_a_request_open,
+                    budget_of_the_first_read,
+                    budget_of_the_childs_read,
+                    budget_of_the_read_again,
+                    read_again,
+                ),
+                (
+                    interrupted_at == At::ARequest,
+                    DEVELOPER_MESSAGE_BUDGET.0 as i64,
+                    DEVELOPER_MESSAGE_BUDGET.0 as i64,
+                    DEVELOPER_MESSAGE_BUDGET.0 as i64,
+                    1,
+                ),
+                "interrupted at {interrupted_at:?}"
+            );
+            assert_eq!(
+                (
+                    texts_of(&before)[0].clone(),
+                    texts_of(&before)[1].clone(),
+                    before.session_thread_id.clone(),
+                ),
+                (
+                    format!("{NOT_ALL_LISTED}\n{}", listed(&["row b", "row c"])),
+                    "[1] agent_system: Operate.\n[2] user: rin_child_1".to_owned(),
+                    trunk_of(CHILD),
+                )
+            );
+            assert_eq!(
+                (
+                    from_memory.context.len(),
+                    texts_of(&from_memory)[0].clone(),
+                    from_what_is_stored.context.len(),
+                    texts_of(&from_what_is_stored)[0].clone(),
+                ),
+                (
+                    1,
+                    listed(&["row a", "row b"]),
+                    1,
+                    listed(&["row a", "row b"]),
+                ),
+                "interrupted at {interrupted_at:?}"
+            );
         });
-        the_child(&mut turns).list_developer_messages(&rows_left, false);
-        let delivery = turns.child_message("rin_child_3");
-        turns.answered(delivery).await.expect("accepted");
-        let from_what_is_stored = the_child_is_reviewed(&mut turns, "third").await;
+    }
+}
 
-        assert_eq!(
-            (
-                budget_of_the_first_read,
-                budget_of_the_childs_read,
-                budget_of_the_read_again,
-                read_again,
-            ),
-            (
-                DEVELOPER_MESSAGE_BUDGET.0 as i64,
-                DEVELOPER_MESSAGE_BUDGET.0 as i64,
-                DEVELOPER_MESSAGE_BUDGET.0 as i64,
-                1,
-            )
-        );
-        assert_eq!(
-            (
-                texts_of(&before)[0].clone(),
-                texts_of(&before)[1].clone(),
-                before.session_thread_id.clone(),
-            ),
-            (
-                format!("{NOT_ALL_LISTED}\n{}", listed(&["row b", "row c"])),
-                "[1] agent_system: Operate.\n[2] user: rin_child_1".to_owned(),
-                trunk_of(CHILD),
-            )
-        );
-        assert_eq!(
-            (
-                from_memory.context.len(),
-                texts_of(&from_memory)[0].clone(),
-                from_what_is_stored.context.len(),
-                texts_of(&from_what_is_stored)[0].clone(),
-            ),
-            (
-                1,
-                listed(&["row a", "row b"]),
-                1,
-                listed(&["row a", "row b"]),
-            )
-        );
-    });
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum At {
+    ARequest,
+    ACommand,
 }
 
 #[test]
