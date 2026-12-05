@@ -387,15 +387,30 @@ impl StoredThread {
         }
     }
 
-    pub fn list_developer_messages(&mut self, rows: &[(&str, i64, &str)], has_earlier: bool) {
+    pub fn list_developer_messages(
+        &mut self,
+        rows: &[(&str, i64, i64, &[&str])],
+        has_earlier: bool,
+    ) {
         self.developer_messages = rows
             .iter()
             .map(
-                |(input, order, content)| agent_controller::LoadedDeveloperMessage {
+                |(input, order, stored, texts)| agent_controller::LoadedDeveloperMessage {
                     runtime_input_id: (*input).to_owned(),
                     accept_order: *order,
-                    stored_bytes: content.len() as i64,
-                    content_json: (*content).to_owned(),
+                    stored_bytes: *stored,
+                    content_json: Value::Array(
+                        texts
+                            .iter()
+                            .map(|text| {
+                                json!({
+                                    "type": "user.message",
+                                    "content": [{"type": "text", "text": text}],
+                                })
+                            })
+                            .collect(),
+                    )
+                    .to_string(),
                 },
             )
             .collect();
