@@ -491,6 +491,113 @@ inputs and the count of loads.
 The automatic denials of a thread's open run (`OpenRun.auto_denials`) come
 with the thread's load, and a run that the thread opens starts with none.
 
+### Review material
+
+`material_of` (`review/material.rs`) builds what a review is given. It reads
+the reviewed thread's history, its `system` text and its agent, the place
+where the open turn's replies begin, one view of the developer messages, the
+review list, the action, and the conversation's `Cursors`: the entries it was
+given, the last result of the review list it was given, and the keys of the
+developer messages it holds. It does no I/O. Its answer is the opening of the
+review, at most four parts in this order, with the keys of the developer
+messages that the opening carries and the cursors that the conversation has
+once the review completes.
+
+| Part | Holds |
+| --- | --- |
+| the supplement | the line `[Earlier user messages are not listed.]` in a first review when the message list leaves earlier rows out; then, when there is one, the line `[User messages that the transcript does not hold]` and each listed message that the conversation does not hold and whose entry the transcript does not carry, oldest first |
+| the transcript | the history's entries after the entries the conversation was given, without reasoning; from the history's start it opens with the `system` line |
+| the results | the review list's results after the conversation's cursor (below) |
+| the action | the line `[Action under review]` and one compact JSON object with `tool` and `input`; an input that is no JSON stands as a JSON string |
+
+A line of the supplement and of the transcript is `[<place>] <role>: <text>`,
+with the places counted from 1 in each part, and a line feed or a carriage
+return of the text written as `\n` or `\r`, so no text of the thread starts
+a line of its own. The role says who supplied the line and is read from the
+entry's kind and source:
+
+| Role | The line |
+| --- | --- |
+| `user` | a `user` entry with the source `user`, and a message of the supplement |
+| `agent_system` | the `system` text of a main thread, a predefined child or a `self` child |
+| `spawn_instruction` | the `system` text of an inline child |
+| `agent_message`, `tool_confirmation` | a `user` entry with that source |
+| `notice` | a notification entry |
+| `checkpoint` | a compaction entry |
+| `assistant`, `tool_call`, `tool_result` | each text, call and result of a reply |
+
+A media part stands as `[Attachment: <media type>]` in its line. A `user`
+entry whose message the conversation holds is left out.
+
+Tokens are the UTF-8 bytes divided by 4, rounded up (`review/text.rs`). A
+message is cut to `message_entry` and a call or a result to `tool_entry`: the
+half of the limit at each end stays, with `…<n> tokens truncated…` between.
+Every `user` line is kept, and the `user` lines count toward `message_total`
+first. Then, from the newest line to the oldest, each other line is kept while
+fewer than `recent_non_user_entries` of them are kept and its kind's total
+stays within `message_total` for a message and `tool_total` for a call or a
+result; a line that does not fit is left out and the older ones are still
+tried. The supplement's messages count toward no total. The `system` line and
+the action are never cut.
+
+The conversation's entries are not given again: the transcript starts after
+them while the history still begins with exactly those entries, and at the
+history's start otherwise, which is what a compaction of the thread and a part
+gained by a given entry come to. When the review completes, the conversation
+was given the history up to the first reply of the open turn (`OpenTurn`), so
+a second review of the same turn carries that turn's replies again with their
+results.
+
+`Material::fits_an_opening` says whether the opening may be admitted: one to
+16 parts whose stored texts total at most 2,097,152 bytes. Nothing of an
+opening is cut to make it fit.
+
+### Review list
+
+`ReviewList` (`review/list.rs`) holds the results that a review is given
+beside the history. A result is added under the next number with its tool's
+name, its text cut to the bound of one result, and its images, each with its
+attachment, its media type and its size. When the texts and image sizes of
+the list pass its size bound, its oldest results are dropped. A review carries
+the results after its cursor from the newest back while their texts total at
+most 10,000 tokens; the first that does not fit and every older one are left
+out, and the line `[<n> earlier script results omitted]` counts them, the
+dropped ones included. A result is the line `[<number>] tool_result: <tool>
+<text>`. An image whose media type the reviewer model accepts
+(`Toolbox::accepts_media`, by the model's row of the shared media table) is
+sent as its attachment and stored as `[Image <attachment>, <size> bytes]`;
+any other image is the line `[Image <attachment>, <size> bytes: not shown
+because the reviewer model does not accept images.]`. Nothing fills the list
+yet.
+
+### Answer of a review
+
+`decision_of` (`review/answer.rs`) reads the reviewer's final text. White
+space around it is dropped, and one whole code fence around it, opened by a
+line ```` ``` ```` or ```` ```json ```` and closed by a line ```` ``` ````, is
+taken off; any other fence is left in the text. The text is then one JSON
+object with `outcome` (`allow` or `deny`) and, each optional, `risk_level`,
+`user_authorization` and `rationale`. A field that is left out takes its
+default: `low` risk for `allow` and `high` for `deny`, the authorization
+`unknown`, and the fixed rationale of the outcome, also for a rationale of
+white space only. An answer of no text is `NoDecision`; a text that is no
+JSON is `NotJson`; any other value, a field outside the four, a `null` and a
+value outside a field's list are `InvalidFields`.
+
+| `ReviewFailure` | Kind in the record | Message |
+| --- | --- | --- |
+| `PastItsDeadline` | `timeout` | `approval review did not finish before its deadline` |
+| `NoDecision` | `runtime_failure` | `approval reviewer returned no decision` |
+| `NotJson` | `parse_failure` | `approval reviewer decision is not JSON` |
+| `InvalidFields` | `parse_failure` | `approval reviewer decision fields are invalid` |
+| `Unavailable` | `runtime_failure` | `approval reviewer decision is unavailable` |
+| `DenialLimitReached` | `runtime_failure` | `approval review turn denial limit reached` |
+
+`ReviewFailure::denial_text` is the error result of the denied call: the fixed
+text of the deadline, and for every other failure the text of a denial with
+`Automatic approval review failed: <message>` as its rationale. No text of a
+provider or of another service enters it.
+
 ## Values
 
 Each kind of ID and each quantity with a unit is a type of its own in `ids.rs`.

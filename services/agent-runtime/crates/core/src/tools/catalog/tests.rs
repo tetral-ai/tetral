@@ -208,3 +208,47 @@ fn only_list_agents_of_the_seven_sub_agent_tools_shares_its_threads_gate() {
         ]
     );
 }
+
+#[test]
+fn a_model_accepts_a_media_type_that_its_row_names_whole_or_by_its_prefix_and_no_other() {
+    let table = r#"{
+        "test/exact": {"exactMimes": ["image/png", "application/pdf"], "mimePrefixes": []},
+        "test/prefix": {"exactMimes": [], "mimePrefixes": ["image/"]},
+        "test/none": {"exactMimes": [], "mimePrefixes": []}
+    }"#;
+    let toolbox = Toolbox::of(DEFINITIONS, table);
+    let accepted = |model: &str| {
+        [
+            "image/png",
+            "image/jpeg",
+            "application/pdf",
+            "image",
+            "text/plain",
+        ]
+        .map(|mime| toolbox.accepts_media(model, mime))
+    };
+    assert_eq!(
+        (
+            accepted("test/exact"),
+            accepted("test/prefix"),
+            accepted("test/none"),
+            accepted("test/unlisted"),
+            toolbox.image_input("test/exact"),
+            toolbox.image_input("test/prefix"),
+            toolbox.image_input("test/none"),
+            Toolbox::embedded().accepts_media("openai/gpt-6-luna", "image/webp"),
+            Toolbox::embedded().accepts_media("zai/glm-5.3", "image/webp"),
+        ),
+        (
+            [true, false, true, false, false],
+            [true, true, false, false, false],
+            [false; 5],
+            [false; 5],
+            ImageInput::Accepted,
+            ImageInput::Accepted,
+            ImageInput::Refused,
+            true,
+            false,
+        )
+    );
+}

@@ -443,16 +443,20 @@ impl Toolbox {
             .collect()
     }
 
+    pub fn accepts_media(&self, model: &str, mime: &str) -> bool {
+        self.media.get(model).is_some_and(|media| {
+            media.exact_mimes.iter().any(|exact| exact == mime)
+                || media
+                    .mime_prefixes
+                    .iter()
+                    .any(|prefix| mime.starts_with(prefix.as_str()))
+        })
+    }
+
     pub fn image_input(&self, model: &str) -> ImageInput {
-        let accepted = self.media.get(model).is_some_and(|media| {
-            VIEWED_IMAGES.iter().any(|image| {
-                media.exact_mimes.iter().any(|exact| exact == image)
-                    || media
-                        .mime_prefixes
-                        .iter()
-                        .any(|prefix| image.starts_with(prefix.as_str()))
-            })
-        });
+        let accepted = VIEWED_IMAGES
+            .iter()
+            .any(|image| self.accepts_media(model, image));
         if accepted {
             ImageInput::Accepted
         } else {
