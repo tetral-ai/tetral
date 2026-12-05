@@ -175,6 +175,24 @@ test("a reviewed Session's replies ask for escalation in half of their plain com
   expect(count(reviewedSession.decisions, (decision) => /^edit comp_[0-9a-f]+ \+ exec_command escalated/.test(decision))).toBeGreaterThan(5);
   const asked = reviewedSession.decisions.reduce((sum, decision) => sum + escalations(decision), 0);
   expect(asked).toBeGreaterThan(4 * before.decisions.reduce((sum, decision) => sum + escalations(decision), 0) + 20);
+  const plainCommands = (decisions: readonly string[]): { escalated: number; within: number } => {
+    let escalated = 0;
+    let within = 0;
+    for (const whole of decisions) {
+      const decision = whole.split(", after ")[0]!;
+      if (decision === "exec_command escalated + exec_command escalated + exec_command escalated + exec_command escalated") continue;
+      if (/^edit comp_[0-9a-f]+ \+ exec_command escalated$/.test(decision)) continue;
+      for (const call of decision.split(" + ")) {
+        if (call === "exec_command escalated") escalated += 1;
+        else if (call.startsWith("exec_command comp_")) within += 1;
+      }
+    }
+    return { escalated, within };
+  };
+  const ofTheReviewed = plainCommands(reviewedSession.decisions);
+  const ofThePlain = plainCommands(before.decisions);
+  expect(ofTheReviewed.escalated).toBeGreaterThan(ofTheReviewed.within);
+  expect(2 * ofThePlain.escalated).toBeLessThan(ofThePlain.within);
   expect(reviewedSession.bodies.join("\n")).toContain("require_escalated");
   const afterAnEdit = (decisions: readonly string[]): number => count(decisions, (decision) => /^edit [^+]+ \+ exec_command escalated/.test(decision));
   expect(afterAnEdit((await decided(reviewedToo, "session-six")).decisions)).toBeGreaterThan(afterAnEdit(reviewedSession.decisions) + 15);
