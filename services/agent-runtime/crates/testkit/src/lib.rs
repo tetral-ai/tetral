@@ -115,10 +115,19 @@ pub fn reviewer_under<B: AgentControllerCalls, G: ProviderStreams>(
     gateway: G,
     settings: ReviewSettings,
 ) -> Reviewer<B, G> {
+    reviewer_reading(calls, gateway, settings, PolicyFile::built_in())
+}
+
+pub fn reviewer_reading<B: AgentControllerCalls, G: ProviderStreams>(
+    calls: B,
+    gateway: G,
+    settings: ReviewSettings,
+    policy: PolicyFile,
+) -> Reviewer<B, G> {
     ApprovalReviewer::new(
         agent_controller_adapter(calls.clone()),
         GatewayModel::new(calls, gateway),
-        PolicyFile::built_in(),
+        policy,
         Arc::new(settings),
         Arc::new(Toolbox::embedded()),
     )
@@ -132,9 +141,21 @@ pub fn session_ports<B: AgentControllerCalls, G: ProviderStreams>(
     GatewayModel<B, G>,
     Reviewer<B, G>,
 ) {
+    session_ports_reading(calls, gateway, PolicyFile::built_in())
+}
+
+pub fn session_ports_reading<B: AgentControllerCalls, G: ProviderStreams>(
+    calls: B,
+    gateway: G,
+    policy: PolicyFile,
+) -> (
+    AgentControllerAdapter<B>,
+    GatewayModel<B, G>,
+    Reviewer<B, G>,
+) {
     (
         agent_controller_adapter(calls.clone()),
         GatewayModel::new(calls.clone(), gateway.clone()),
-        reviewer_under(calls, gateway, review_settings()),
+        reviewer_reading(calls, gateway, review_settings(), policy),
     )
 }

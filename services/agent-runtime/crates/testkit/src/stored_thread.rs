@@ -206,6 +206,11 @@ impl StoredThread {
         }
     }
 
+    pub fn numbering_its_events_after(mut self, events: u64) -> Self {
+        self.events = events;
+        self
+    }
+
     pub fn holding(mut self, input: &str, text: &str) -> Self {
         self.texts.insert(input.to_owned(), text.to_owned());
         self

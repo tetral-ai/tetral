@@ -109,9 +109,29 @@ pub fn start_reviewed(
     settings: RegistrySettings,
     reviewer: impl ReviewerPort,
 ) -> Harness {
-    start_under(recorded, settings, (RUNTIME_ID, PROCESS), None, |_| {
-        reviewer
-    })
+    start_under(
+        recorded,
+        settings,
+        (RUNTIME_ID, PROCESS),
+        None,
+        None,
+        |_| reviewer,
+    )
+}
+
+pub fn start_reading_its_policy(
+    recorded: &Recorded,
+    settings: RegistrySettings,
+    policy: std::path::PathBuf,
+) -> Harness {
+    start_under(
+        recorded,
+        settings,
+        (RUNTIME_ID, PROCESS),
+        None,
+        Some(policy),
+        |reviewer| reviewer,
+    )
 }
 
 fn start_taking(
@@ -120,9 +140,14 @@ fn start_taking(
     identity: (&str, &str),
     turn_writes: Option<TurnWrites>,
 ) -> Harness {
-    start_under(recorded, settings, identity, turn_writes, |reviewer| {
-        reviewer
-    })
+    start_under(
+        recorded,
+        settings,
+        identity,
+        turn_writes,
+        None,
+        |reviewer| reviewer,
+    )
 }
 
 fn start_under<R: ReviewerPort>(
@@ -130,6 +155,7 @@ fn start_under<R: ReviewerPort>(
     settings: RegistrySettings,
     (runtime, process): (&str, &str),
     turn_writes: Option<TurnWrites>,
+    policy: Option<std::path::PathBuf>,
     reviewer: impl FnOnce(Reviewer<FakeAgentControllerCalls, FakeGatewayStreams>) -> R,
 ) -> Harness {
     let root = Scope::root();
@@ -144,8 +170,9 @@ fn start_under<R: ReviewerPort>(
     };
     let (streams, gateway) = fake_gateway();
     let metrics = recorded.telemetry.metrics();
+    let policy = tetral_runtime_ports::policy_file::PolicyFile::kept_in(&root.spawner(), policy);
     let (agent_controller_port, model, real) =
-        tetral_runtime_testkit::session_ports(calls, streams);
+        tetral_runtime_testkit::session_ports_reading(calls, streams, policy);
     let registry = SessionRegistry::start(
         &root.spawner(),
         (agent_controller_port, model, reviewer(real)),
