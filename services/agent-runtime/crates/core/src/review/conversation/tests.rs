@@ -134,3 +134,47 @@ fn a_conversation_that_holds_a_withdrawn_message_is_gone_at_the_next_review_idle
         )
     );
 }
+
+#[test]
+fn a_review_that_completes_after_a_message_it_carries_was_withdrawn_is_not_what_the_next_review_starts_from()
+ {
+    let withdrawn: BTreeSet<RuntimeInputId> = [RuntimeInputId("rin_2".to_owned())].into();
+    let carried = holding(&["rin_1:0", "rin_2:0"], 1);
+    let mut first = Seat::Absent;
+    first.take(&none(), &Mark::default());
+    first.release(Some(Arc::clone(&carried)), Leaves::Nothing);
+    let kept_by_the_first = shown(&first);
+    let after_the_first = first.take(&withdrawn, &Mark::default());
+    let cleaned = Mark::default();
+    let mut leaving_work = Seat::Absent;
+    leaving_work.take(&none(), &cleaned);
+    leaving_work.release(Some(Arc::clone(&carried)), Leaves::Work);
+    let beside_the_cleanup = leaving_work.take(&withdrawn, &Mark::default());
+    cleaned.set();
+    let after_the_cleanup = leaving_work.take(&withdrawn, &Mark::default());
+    assert_eq!(
+        (
+            kept_by_the_first,
+            after_the_first,
+            beside_the_cleanup,
+            after_the_cleanup,
+            shown(&leaving_work),
+        ),
+        (
+            ("idle", Some(carried)),
+            Taken {
+                place: Place::Trunk,
+                from: None
+            },
+            Taken {
+                place: Place::Beside,
+                from: None
+            },
+            Taken {
+                place: Place::Trunk,
+                from: None
+            },
+            ("busy", None),
+        )
+    );
+}

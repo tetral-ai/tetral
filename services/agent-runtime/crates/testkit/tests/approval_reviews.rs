@@ -529,3 +529,109 @@ fn after_as_many_denials_as_a_run_may_hold_the_next_review_asks_no_model_and_is_
         );
     });
 }
+
+const LARGEST_OPENING: usize = 2_097_152;
+
+fn bytes_asked(
+    request: &tetral_runtime_protocol::tetral::provider_gateway::v1::ProviderRequest,
+) -> usize {
+    texts_of(request).iter().map(String::len).sum()
+}
+
+#[test]
+fn a_review_whose_opening_is_one_byte_past_two_mebibytes_fails_before_its_input_is_admitted_and_the_next_review_takes_the_trunk()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[("small", "exec_command", escalated(LAPTOP, "a"))],
+        )
+        .await;
+        stream.send(finished());
+        let small = reviewer_answers(&mut turns, &decision("deny", "high", "No.")).await;
+        closes_with_text(&mut turns, "noted").await;
+        turns.quiet().await;
+        let around_the_command = bytes_asked(&small) - 1;
+
+        let mut turns = turns_of(&recorded);
+        let largest = "a".repeat(LARGEST_OPENING - around_the_command);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[("largest", "exec_command", escalated(LAPTOP, &largest))],
+        )
+        .await;
+        stream.send(finished());
+        let at_the_bound = reviewer_answers(&mut turns, &decision("deny", "high", "No.")).await;
+        closes_with_text(&mut turns, "noted").await;
+        turns.quiet().await;
+
+        let mut turns = turns_of(&recorded);
+        let one_past = "a".repeat(LARGEST_OPENING - around_the_command + 1);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[("one_past", "exec_command", escalated(LAPTOP, &one_past))],
+        )
+        .await;
+        stream.send(finished());
+        let next = turns.until_asked().await;
+        let asked_after = next.request();
+        let before_the_next = (
+            turns.asked_of_reviewers.len(),
+            turns.reviews.admitted().to_vec(),
+            records(&turns),
+            decisions(&turns),
+        );
+        let mut stream = next.open();
+        stream.send(tool_use("after", "exec_command", &escalated(LAPTOP, "a")));
+        stream.send(finished());
+        let after = reviewer_answers(&mut turns, &decision("deny", "high", "No.")).await;
+        closes_with_text(&mut turns, "noted").await;
+        turns.quiet().await;
+
+        assert_eq!(
+            (bytes_asked(&at_the_bound), at_the_bound.context.len()),
+            (LARGEST_OPENING, 1)
+        );
+        assert_eq!(
+            (asked_after.request_kind(), before_the_next),
+            (
+                tetral_runtime_protocol::tetral::provider_gateway::v1::ProviderRequestKind::AgentProviderRequest,
+                (
+                    0,
+                    vec![],
+                    vec![(
+                        "approval_review.failure".to_owned(),
+                        json!({
+                            "target_model_tool_call_id": "one_past",
+                            "failure_kind": "runtime_failure",
+                            "message": "approval reviewer decision is unavailable",
+                        })
+                    )],
+                    vec![(
+                        "one_past".to_owned(),
+                        "deny".to_owned(),
+                        auto("deny", Some("indeterminate")),
+                        Some(
+                            tetral_runtime_core::review::answer::ReviewFailure::Unavailable
+                                .denial_text("exec_command"),
+                        ),
+                    )],
+                ),
+            )
+        );
+        assert_eq!(
+            (
+                after.session_thread_id.clone(),
+                after.context.len(),
+                turns.reviews.admitted().len(),
+            ),
+            (trunk_of(THREAD), 1, 1)
+        );
+    });
+}
