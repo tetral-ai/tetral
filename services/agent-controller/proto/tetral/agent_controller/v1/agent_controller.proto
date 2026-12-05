@@ -155,6 +155,7 @@ message LoadContextRequest {
   RecoveryRef recovery_ref = 2;
   string source_event_id = 3;
   string handoff_id = 4;
+  int64 developer_message_budget_bytes = 5;
 }
 
 message RecoveryRef {
@@ -181,6 +182,16 @@ message LoadContextResponse {
   string machine_table_json = 15;
   LoadedThreadPrompt thread_prompt = 16;
   repeated LoadedBackgroundTask background_tasks = 17;
+  repeated LoadedDeveloperMessage recent_developer_messages = 18;
+  bool has_earlier_developer_messages = 19;
+  int32 current_run_auto_denials = 20;
+}
+
+message LoadedDeveloperMessage {
+  string runtime_input_id = 1;
+  int64 accept_order = 2;
+  int64 stored_bytes = 3;
+  string content_json = 4;
 }
 
 message LoadedThreadPrompt {

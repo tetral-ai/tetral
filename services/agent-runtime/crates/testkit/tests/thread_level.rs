@@ -7,7 +7,7 @@ use tetral_runtime_core::ids::{
     BindingGeneration, BindingId, RescheduleBudget, RuntimeProcessId, SessionId, SessionThreadId,
     TargetRuntimeId, WorkspaceId,
 };
-use tetral_runtime_core::ids::{InputOrder, RuntimeInputId};
+use tetral_runtime_core::ids::{ByteCount, InputOrder, RuntimeInputId};
 use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
 use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::thread::inputs::{
@@ -378,6 +378,7 @@ fn the_draft_of_each_loaded_message_row_is_agent_controllers_command_and_its_wid
                 &scope,
                 &RuntimeInputId(command.runtime_input_id.clone()),
                 &drafts,
+                ByteCount(row.content_json.as_deref().unwrap_or_default().len() as u64),
             );
             let mut widened = command.clone();
             widened.input_order = (1 << 53) - 1;

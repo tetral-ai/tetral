@@ -525,6 +525,7 @@ pub fn input_request(
             messages_json.to_owned(),
         )),
         runtime_process_id: PROCESS.to_owned(),
+        stored_content_bytes: messages_json.len() as i64,
     }
 }
 

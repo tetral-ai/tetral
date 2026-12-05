@@ -112,8 +112,20 @@ func (q *queuedInputs) delivered(role, row string) *recordedCommand {
 		state := q.rowState(row)
 		return state == "messages accepted -", state
 	})
+	q.carriesItsStoredBytes(role, command)
 	q.vector.record(q.c.t, command)
 	return &command
+}
+
+func (q *queuedInputs) carriesItsStoredBytes(role string, command recordedCommand) {
+	q.c.t.Helper()
+	var stored int64
+	if err := q.c.admin.QueryRow(`SELECT octet_length(content_json) FROM session_runtime_inbox WHERE session_id=$1 AND runtime_input_id=$2`, q.session, command.request.GetRuntimeInputId()).Scan(&stored); err != nil {
+		q.c.t.Fatal(err)
+	}
+	if stored == 0 || command.request.GetStoredContentBytes() != stored {
+		q.c.t.Fatalf("the command of %s says its row stores %d bytes; the row stores %d", role, command.request.GetStoredContentBytes(), stored)
+	}
 }
 
 func (q *queuedInputs) rowState(row string) string {
@@ -148,6 +160,7 @@ func (q *queuedInputs) undeliveredBefore(tooLarge, before, after string) {
 	if command.request.GetRuntimeInputId() != after || command.seen != "dead_lettered runtime_command_payload_too_large" {
 		q.c.t.Fatalf("after A the played Runtime was sent %s while the row of B was %q; want C, sent only after B ended for its size", command.request.GetRuntimeInputId(), command.seen)
 	}
+	q.carriesItsStoredBytes("C", command)
 	q.undelivered(tooLarge)
 	q.vector.record(q.c.t, command)
 	q.c.eventually("the acceptance of C stored", 30*time.Second, func() (bool, string) {
@@ -166,6 +179,13 @@ func (q *queuedInputs) commandSized(letter byte, target int) sizedMessage {
 		}
 		return len(messages)
 	}
+	storedBytes := func(m sizedMessage) int {
+		stored, err := runtimecontrol.InputContentJSON(m.payload(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(stored)
+	}
 	shape := runtimecontrol.MessageCommandShape{
 		WorkspaceIDBytes: len(q.c.workspaceOf(q.session)), SessionIDBytes: len(q.session), SessionThreadIDBytes: len(q.c.mainThread(q.session)),
 		BindingIDBytes: len(id.New("bind_")), BindingGeneration: 1, TargetRuntimeIDBytes: len(q.runtime.id),
@@ -176,9 +196,10 @@ func (q *queuedInputs) commandSized(letter byte, target int) sizedMessage {
 	shape.MessagesJSONBytes = bare
 	envelope := shape.EncodedBytes() - bare
 	m := sizedMessage{empty: (target - envelope - bare - 900_000) / perBlock}
-	base := messagesBytes(m)
+	base, baseStored := messagesBytes(m), storedBytes(m)
 	size := func(n int) int {
 		shape.MessagesJSONBytes = base + n
+		shape.StoredContentBytes = int64(baseStored + n)
 		return shape.EncodedBytes()
 	}
 	n := target - size(0)
@@ -189,7 +210,8 @@ func (q *queuedInputs) commandSized(letter byte, target int) sizedMessage {
 		n++
 	}
 	m.text = strings.Repeat(string(letter), n)
-	if shape.MessagesJSONBytes = messagesBytes(m); size(n) != target || shape.EncodedBytes() != target || n > sessionevent.EventTextByteLimit {
+	shape.MessagesJSONBytes, shape.StoredContentBytes = messagesBytes(m), int64(storedBytes(m))
+	if shape.EncodedBytes() != target || size(n) != target || n > sessionevent.EventTextByteLimit {
 		t.Fatalf("no message of %d empty blocks gives a command of %d bytes", m.empty, target)
 	}
 	return m

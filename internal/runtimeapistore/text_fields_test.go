@@ -92,6 +92,8 @@ var runtimeAPITextFields = map[string]string{
 	"LoadedInput.run_id":                                           "identifier",
 	"LoadedInput.content_json":                                     "content:event",
 	"LoadedInput.rejection_reason_code":                            "identifier",
+	"LoadedDeveloperMessage.runtime_input_id":                      "identifier",
+	"LoadedDeveloperMessage.content_json":                          "content:event",
 	"ReadInputContentRequest.continuation":                         "identifier",
 	"InputContentPage.continuation":                                "identifier",
 	"InputContent.runtime_input_id":                                "identifier",

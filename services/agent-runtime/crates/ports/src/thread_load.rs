@@ -9,8 +9,8 @@ use tetral_runtime_core::context::{
 };
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
-    AttachmentId, ComputerId, ConfigGeneration, ContextSequence, DriveId, EventId, InputKey,
-    InputOrder, MediaType, ModelRequestId, ModelSessionId, ModelToolCallId, NoticeKey,
+    AttachmentId, ByteCount, ComputerId, ConfigGeneration, ContextSequence, DriveId, EventId,
+    InputKey, InputOrder, MediaType, ModelRequestId, ModelSessionId, ModelToolCallId, NoticeKey,
     PromptVersion, RetryAttempt, RunId, RuntimeInputId, SessionThreadId, TaskId, TaskName,
     TokenCount,
 };
@@ -680,7 +680,13 @@ fn thread_inputs(
             "messages" => match stored_messages(content) {
                 Ok(messages)
                     if delivered
-                        || fit_under_load(scope, &id, &messages, delivery) == CommandFit::Fits =>
+                        || fit_under_load(
+                            scope,
+                            &id,
+                            &messages,
+                            ByteCount(content.len() as u64),
+                            delivery,
+                        ) == CommandFit::Fits =>
                 {
                     InputContent::Messages(messages)
                 }

@@ -13,6 +13,7 @@ const (
 	widestBindingGeneration    = 0xffffffff
 	widestInputOrder           = 1<<53 - 1
 	emptyMessagesCommandJSON   = len(`{"messages":[]}`)
+	emptyInputContentJSON      = len(`[]`)
 )
 
 var RuntimeCommandDeliveryBytes = sessionrpc.MaxRuntimeCommandGRPCMessageBytes
@@ -28,6 +29,7 @@ type MessageCommandShape struct {
 	RuntimeInputIDBytes   int
 	InputOrder            int64
 	MessagesJSONBytes     int
+	StoredContentBytes    int64
 }
 
 func WidestUnboundMessageCommand(workspaceID, sessionID, sessionThreadID string) MessageCommandShape {
@@ -54,7 +56,8 @@ func (shape MessageCommandShape) EncodedBytes() int {
 		protoStringField(shape.RuntimeInputIDBytes) +
 		protoInt64Field(shape.InputOrder) +
 		1 + protoVarintBytes(uint64(shape.MessagesJSONBytes)) + shape.MessagesJSONBytes +
-		protoStringField(shape.RuntimeProcessIDBytes)
+		protoStringField(shape.RuntimeProcessIDBytes) +
+		protoInt64Field(shape.StoredContentBytes)
 }
 
 func (shape MessageCommandShape) FitsOneDelivery() bool {
@@ -105,18 +108,24 @@ func MessageRowEnds(workspaceID, sessionID, sessionThreadID string, items []json
 		return nil, err
 	}
 	var ends []int
-	count, draftBytes := 0, 0
+	count, draftBytes, storedBytes := 0, 0, 0
 	for index, draft := range drafts {
+		stored, err := StoredJSON(items[index])
+		if err != nil {
+			return nil, err
+		}
 		if count > 0 {
 			candidate := WidestUnboundMessageCommand(workspaceID, sessionID, sessionThreadID)
 			candidate.MessagesJSONBytes = emptyMessagesCommandJSON + draftBytes + count + len(draft)
+			candidate.StoredContentBytes = int64(emptyInputContentJSON + storedBytes + count + len(stored))
 			if index%maxItems == 0 || !candidate.FitsOneDelivery() {
 				ends = append(ends, index)
-				count, draftBytes = 0, 0
+				count, draftBytes, storedBytes = 0, 0, 0
 			}
 		}
 		count++
 		draftBytes += len(draft)
+		storedBytes += len(stored)
 	}
 	if count > 0 {
 		ends = append(ends, len(items))

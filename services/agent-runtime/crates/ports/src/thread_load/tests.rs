@@ -6,9 +6,9 @@ use serde_json::json;
 use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind, UserSource};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::ids::{
-    BindingGeneration, BindingId, ContextSequence, EventId, InputKey, InputOrder, ModelRequestId,
-    RunId, RuntimeInputId, RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId, TaskName,
-    TokenCount, WorkspaceId,
+    BindingGeneration, BindingId, ByteCount, ContextSequence, EventId, InputKey, InputOrder,
+    ModelRequestId, RunId, RuntimeInputId, RuntimeProcessId, SessionId, SessionThreadId,
+    TargetRuntimeId, TaskName, TokenCount, WorkspaceId,
 };
 use tetral_runtime_core::machine_table::parse_machine_message;
 use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
@@ -87,7 +87,20 @@ fn text_draft(text: &str) -> UserMessage {
     }
 }
 
-fn command(input: &str, order: i64, messages_json: String) -> agent_runtime::AcceptInputRequest {
+const WIDEST_ORDER: i64 = (1 << 53) - 1;
+const ONE_DELIVERY: usize = 4_194_304;
+
+fn wire_messages(text: &str) -> String {
+    json!({"messages": [{"parts": [{"text": text, "truncated": false, "type": "text"}]}]})
+        .to_string()
+}
+
+fn command(
+    input: &str,
+    order: i64,
+    messages_json: String,
+    stored: usize,
+) -> agent_runtime::AcceptInputRequest {
     let scope = scope();
     agent_runtime::AcceptInputRequest {
         workspace_id: scope.workspace.0,
@@ -102,6 +115,7 @@ fn command(input: &str, order: i64, messages_json: String) -> agent_runtime::Acc
             messages_json,
         )),
         runtime_process_id: scope.binding.process.0,
+        stored_content_bytes: stored as i64,
     }
 }
 
@@ -122,10 +136,15 @@ fn the_widest_measure_is_the_encoded_size_of_the_command_with_its_input_order_at
         r#"{"attachmentRef":"file_01","mimeType":"image/png","type":"media"}]},"#,
         r#"{"parts":[{"attachmentRef":"file_02","mimeType":"application/pdf","type":"media"}]}]}"#
     );
-    let sent = command("rin_01", (1 << 53) - 1, go_encoded.to_owned());
+    let sent = command("rin_01", WIDEST_ORDER, go_encoded.to_owned(), content.len());
     assert_eq!(
         (
-            widest_message_command_bytes(&scope(), &RuntimeInputId("rin_01".to_owned()), &drafts),
+            widest_message_command_bytes(
+                &scope(),
+                &RuntimeInputId("rin_01".to_owned()),
+                &drafts,
+                ByteCount(content.len() as u64),
+            ),
             delivered_messages(go_encoded),
         ),
         (EncodedBytes(sent.encoded_len() as u64), Some(drafts))
@@ -138,21 +157,66 @@ fn a_command_fits_up_to_the_size_of_a_delivery_and_is_held_where_only_its_input_
     let input = RuntimeInputId("rin_01".to_owned());
     let text = "x".repeat(1000);
     let drafts = vec![text_draft(&text)];
-    let measured = widest_message_command_bytes(&scope(), &input, &drafts);
-    let sent = command(
-        "rin_01",
-        1,
-        json!({"messages": [{"parts": [{"text": text, "truncated": false, "type": "text"}]}]})
-            .to_string(),
-    );
+    let stored = ByteCount(text_message(&text).len() as u64);
+    let measured = widest_message_command_bytes(&scope(), &input, &drafts, stored);
+    let sent = command("rin_01", 1, wire_messages(&text), stored.0 as usize);
     let exact = EncodedBytes(sent.encoded_len() as u64);
     assert_eq!(
         (
             measured.0 - exact.0,
-            fit_under_load(&scope(), &input, &drafts, measured),
-            fit_under_load(&scope(), &input, &drafts, exact),
+            fit_under_load(&scope(), &input, &drafts, stored, measured),
+            fit_under_load(&scope(), &input, &drafts, stored, exact),
         ),
         (7, CommandFit::Fits, CommandFit::DoesNotFit)
+    );
+}
+
+fn widest_sent(text: &str, stored: usize) -> usize {
+    command("rin_01", WIDEST_ORDER, wire_messages(text), stored).encoded_len()
+}
+
+fn taken_at_one_delivery(status: &str, text: &str) -> Vec<String> {
+    let response = agent_controller::LoadContextResponse {
+        thread: thread_of("main"),
+        inputs: vec![input("rin_01", status, &text_message(text))],
+        ..agent_controller::LoadContextResponse::default()
+    };
+    thread_snapshot(response, &load(), EncodedBytes(ONE_DELIVERY as u64))
+        .unwrap()
+        .inputs
+        .accepted()
+        .iter()
+        .map(|input| input.id.0.clone())
+        .collect()
+}
+
+#[test]
+fn a_row_not_yet_delivered_is_held_back_when_the_stored_bytes_of_its_row_carry_its_command_one_byte_past_a_delivery()
+ {
+    let sent_with_its_stored_bytes = |text: &str| widest_sent(text, text_message(text).len());
+    let mut length = ONE_DELIVERY - sent_with_its_stored_bytes("");
+    while sent_with_its_stored_bytes(&"x".repeat(length)) > ONE_DELIVERY {
+        length -= 1;
+    }
+    let fits = "x".repeat(length);
+    let over = "x".repeat(length + 1);
+    assert_eq!(
+        (
+            sent_with_its_stored_bytes(&fits),
+            sent_with_its_stored_bytes(&over),
+            widest_sent(&over, 0) <= ONE_DELIVERY,
+            taken_at_one_delivery("queued", &fits),
+            taken_at_one_delivery("queued", &over),
+            taken_at_one_delivery("accepted", &over),
+        ),
+        (
+            4_194_304,
+            4_194_305,
+            true,
+            vec!["rin_01".to_owned()],
+            vec![],
+            vec!["rin_01".to_owned()],
+        )
     );
 }
 

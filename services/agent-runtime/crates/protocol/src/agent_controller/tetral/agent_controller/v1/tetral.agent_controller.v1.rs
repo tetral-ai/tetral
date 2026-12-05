@@ -111,6 +111,8 @@ pub struct LoadContextRequest {
     pub source_event_id: ::prost::alloc::string::String,
     #[prost(string, tag="4")]
     pub handoff_id: ::prost::alloc::string::String,
+    #[prost(int64, tag="5")]
+    pub developer_message_budget_bytes: i64,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct RecoveryRef {
@@ -153,6 +155,23 @@ pub struct LoadContextResponse {
     pub thread_prompt: ::core::option::Option<LoadedThreadPrompt>,
     #[prost(message, repeated, tag="17")]
     pub background_tasks: ::prost::alloc::vec::Vec<LoadedBackgroundTask>,
+    #[prost(message, repeated, tag="18")]
+    pub recent_developer_messages: ::prost::alloc::vec::Vec<LoadedDeveloperMessage>,
+    #[prost(bool, tag="19")]
+    pub has_earlier_developer_messages: bool,
+    #[prost(int32, tag="20")]
+    pub current_run_auto_denials: i32,
+}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct LoadedDeveloperMessage {
+    #[prost(string, tag="1")]
+    pub runtime_input_id: ::prost::alloc::string::String,
+    #[prost(int64, tag="2")]
+    pub accept_order: i64,
+    #[prost(int64, tag="3")]
+    pub stored_bytes: i64,
+    #[prost(string, tag="4")]
+    pub content_json: ::prost::alloc::string::String,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct LoadedThreadPrompt {

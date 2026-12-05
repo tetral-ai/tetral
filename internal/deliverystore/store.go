@@ -229,11 +229,11 @@ func (s *PostgreSQLStore) prepareRuntimeCommand(ctx context.Context, owed OwedWo
 				return err
 			}
 		}
-		payloadJSON, runtimeInputID, err := runtimeCommandPayloadForOwedTx(ctx, tx, owed)
+		payloadJSON, runtimeInputID, storedContentBytes, err := runtimeCommandPayloadForOwedTx(ctx, tx, owed)
 		if err != nil {
 			return err
 		}
-		plan, err = runtimeCommandPlanForPayload(owed, sessionThreadID, runtimeInputID, payloadJSON, binding)
+		plan, err = runtimeCommandPlanForPayload(owed, sessionThreadID, runtimeInputID, payloadJSON, storedContentBytes, binding)
 		if err != nil || plan.AcceptInput == nil || owed.InputKind != "messages" ||
 			proto.Size(plan.AcceptInput) <= runtimecontrol.RuntimeCommandDeliveryBytes {
 			return err
@@ -1450,35 +1450,36 @@ func (s *PostgreSQLStore) resolveRuntimeTarget(ctx context.Context, tx *dbconnec
 	return runtimecontrol.ResolveRuntimeTargetTx(ctx, tx, owed.WorkspaceID, owed.SessionID)
 }
 
-func runtimeCommandPayloadForOwedTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (string, string, error) {
+func runtimeCommandPayloadForOwedTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (string, string, int64, error) {
 	if owed.Kind == KindRuntimeConfigUpdate {
-		return runtimeSessionConfigCommandPayloadTx(ctx, tx, owed)
+		payload, runtimeInputID, err := runtimeSessionConfigCommandPayloadTx(ctx, tx, owed)
+		return payload, runtimeInputID, 0, err
 	}
 	if owed.Kind != KindRuntimeInput {
-		return "", owed.RuntimeInputID, nil
+		return "", owed.RuntimeInputID, 0, nil
 	}
 	switch owed.InputKind {
 	case "messages":
-		payload, err := acceptedMessageCommandPayloadTx(ctx, tx, owed)
-		return payload, owed.RuntimeInputID, err
+		payload, storedContentBytes, err := acceptedMessageCommandPayloadTx(ctx, tx, owed)
+		return payload, owed.RuntimeInputID, storedContentBytes, err
 	case "rejection":
 		payload, err := runtimecontrol.MarshalDataJSON(map[string]any{
 			"input_kind":  "rejection",
 			"reason_code": owed.RejectionReasonCode,
 		})
-		return payload, owed.RuntimeInputID, err
+		return payload, owed.RuntimeInputID, 0, err
 	case "interrupt_control":
 		payload, err := interruptControlCommandPayloadTx(ctx, tx, owed)
-		return payload, owed.RuntimeInputID, err
+		return payload, owed.RuntimeInputID, 0, err
 	case "tool_confirmation":
 		payload, err := toolConfirmationCommandPayloadTx(ctx, tx, owed)
-		return payload, owed.RuntimeInputID, err
+		return payload, owed.RuntimeInputID, 0, err
 	default:
-		return "", owed.RuntimeInputID, nil
+		return "", owed.RuntimeInputID, 0, nil
 	}
 }
 
-func runtimeCommandPlanForPayload(owed OwedWork, sessionThreadID, runtimeInputID, contentJSON string, binding runtimecontrol.Binding) (RuntimeCommandPlan, error) {
+func runtimeCommandPlanForPayload(owed OwedWork, sessionThreadID, runtimeInputID, contentJSON string, storedContentBytes int64, binding runtimecontrol.Binding) (RuntimeCommandPlan, error) {
 	target := runtimecontrol.RuntimeTargetOf(binding)
 	attempt := RuntimeAttemptedBinding{BindingID: binding.BindingID, Generation: binding.BindingGeneration, TargetRuntimeID: binding.RuntimeID, RuntimeProcessID: binding.RuntimeProcessID}
 	plan := RuntimeCommandPlan{Target: target, AttemptedBinding: attempt}
@@ -1505,6 +1506,7 @@ func runtimeCommandPlanForPayload(owed OwedWork, sessionThreadID, runtimeInputID
 		request := &agentruntimev1.AcceptInputRequest{WorkspaceId: workspaceID, SessionId: sessionID, SessionThreadId: threadID, BindingId: binding.BindingID, BindingGeneration: generation, RuntimeProcessId: binding.RuntimeProcessID, TargetRuntimeId: runtimeID, RuntimeInputId: runtimeInputID, InputOrder: owed.AcceptOrder}
 		if owed.InputKind == "messages" {
 			request.Content = &agentruntimev1.AcceptInputRequest_MessagesJson{MessagesJson: contentJSON}
+			request.StoredContentBytes = storedContentBytes
 		} else {
 			reason := agentruntimev1.AcceptInputRejectionReason_ACCEPT_INPUT_REJECTION_REASON_RUNTIME_REJECTED
 			if owed.RejectionReasonCode == CommandPayloadTooLarge {
@@ -1756,22 +1758,23 @@ func endUndeliverableMessageTx(ctx context.Context, tx *dbconnect.Tx, owed OwedW
 	return true, runtimecontrol.EnsureIdleCleanupScheduledTx(ctx, tx, owed.WorkspaceID, owed.SessionID, sessionIdle, now)
 }
 
-func acceptedMessageCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (string, error) {
+func acceptedMessageCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (string, int64, error) {
 	if owed.RuntimeInputID == "" || owed.SessionThreadID == "" {
-		return "", runtimecontrol.PreparationError{Kind: "invalid_runtime_work_payload", Message: "message runtime input is incomplete", Retryable: false}
+		return "", 0, runtimecontrol.PreparationError{Kind: "invalid_runtime_work_payload", Message: "message runtime input is incomplete", Retryable: false}
 	}
 	mailbox, found, err := runtimecontrol.LockMailboxRowTx(ctx, tx, owed.WorkspaceID, owed.SessionID, owed.RuntimeInputID)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if !found || mailbox.InputKind != "messages" || mailbox.SessionThreadID != owed.SessionThreadID || !mailbox.ContentJSON.Valid {
-		return "", runtimecontrol.PreparationError{Kind: "invalid_runtime_work_payload", Message: "message runtime input row is missing", Retryable: false}
+		return "", 0, runtimecontrol.PreparationError{Kind: "invalid_runtime_work_payload", Message: "message runtime input row is missing", Retryable: false}
 	}
 	items, err := runtimecontrol.InputContentItems(mailbox.ContentJSON.String)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
-	return runtimecontrol.MessagesCommandJSON(items)
+	payload, err := runtimecontrol.MessagesCommandJSON(items)
+	return payload, int64(len(mailbox.ContentJSON.String)), err
 }
 
 func interruptControlCommandPayloadTx(ctx context.Context, tx *dbconnect.Tx, owed OwedWork) (string, error) {

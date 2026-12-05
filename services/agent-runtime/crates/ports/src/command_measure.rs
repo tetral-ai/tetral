@@ -1,4 +1,4 @@
-use tetral_runtime_core::ids::RuntimeInputId;
+use tetral_runtime_core::ids::{ByteCount, RuntimeInputId};
 use tetral_runtime_core::scope::ThreadScope;
 use tetral_runtime_core::thread::inputs::{MessagePart, UserMessage};
 
@@ -21,6 +21,7 @@ pub fn widest_message_command_bytes(
     scope: &ThreadScope,
     input: &RuntimeInputId,
     messages: &[UserMessage],
+    stored: ByteCount,
 ) -> EncodedBytes {
     let command = messages_json_bytes(messages);
     let bytes = string_field(scope.workspace.0.len())
@@ -34,7 +35,8 @@ pub fn widest_message_command_bytes(
         + 1
         + varint_bytes(command as u64)
         + command
-        + string_field(scope.binding.process.0.len());
+        + string_field(scope.binding.process.0.len())
+        + varint_field(stored.0);
     EncodedBytes(bytes as u64)
 }
 
@@ -42,9 +44,10 @@ pub fn fit_under_load(
     scope: &ThreadScope,
     input: &RuntimeInputId,
     messages: &[UserMessage],
+    stored: ByteCount,
     delivery: EncodedBytes,
 ) -> CommandFit {
-    if widest_message_command_bytes(scope, input, messages) <= delivery {
+    if widest_message_command_bytes(scope, input, messages, stored) <= delivery {
         CommandFit::Fits
     } else {
         CommandFit::DoesNotFit

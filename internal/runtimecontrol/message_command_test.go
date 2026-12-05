@@ -21,18 +21,23 @@ func textMessage(text string) json.RawMessage {
 	return encoded
 }
 
-func draftOverhead(t *testing.T) int {
+func rowBytes(t *testing.T, items []json.RawMessage) (int, int) {
 	t.Helper()
-	draft, err := UserMessageDraftJSON(textMessage(""))
+	encoded, err := MessagesCommandJSON(items)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return len(draft)
+	stored, err := InputContentJSON(items...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(encoded), len(stored)
 }
 
-func widestCommandBytes(messagesJSONBytes int) int {
+func widestCommandBytes(messagesJSONBytes, storedContentBytes int) int {
 	shape := WidestUnboundMessageCommand(cutWorkspace, cutSession, cutThread)
 	shape.MessagesJSONBytes = messagesJSONBytes
+	shape.StoredContentBytes = int64(storedContentBytes)
 	return shape.EncodedBytes()
 }
 
@@ -53,14 +58,50 @@ func TestTheMessagesOfACommandAreMeasuredAsAgentControllerEncodesThem(t *testing
 	if measured != len(encoded) {
 		t.Fatalf("measured %d bytes; the encoded messages hold %d: %s", measured, len(encoded), encoded)
 	}
+	row, err := InputContentJSON(items...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := emptyInputContentJSON + len(items) - 1
+	for _, item := range items {
+		one, err := StoredJSON(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored += len(one)
+	}
+	if stored != len(row) {
+		t.Fatalf("measured %d stored bytes; the row's content holds %d: %s", stored, len(row), row)
+	}
+}
+
+func TestACommandIsMeasuredWithTheStoredBytesOfItsRow(t *testing.T) {
+	shape := MessageCommandShape{
+		WorkspaceIDBytes: 7, SessionIDBytes: 7, SessionThreadIDBytes: 7, BindingIDBytes: 7, BindingGeneration: 1,
+		TargetRuntimeIDBytes: 7, RuntimeProcessIDBytes: 7, RuntimeInputIDBytes: 7, InputOrder: 1, MessagesJSONBytes: 100,
+	}
+	bare := shape.EncodedBytes()
+	for _, c := range []struct {
+		stored int64
+		want   int
+	}{{0, 0}, {1, 2}, {127, 2}, {128, 3}, {4 * 1024 * 1024, 5}} {
+		shape.StoredContentBytes = c.stored
+		if got := shape.EncodedBytes() - bare; got != c.want {
+			t.Fatalf("%d stored bytes add %d bytes to the command; want %d", c.stored, got, c.want)
+		}
+	}
 }
 
 func TestARequestsMessagesAreCutSoThatEachRowsCommandFitsOneDeliveryUnderEveryBinding(t *testing.T) {
-	overhead := draftOverhead(t)
 	fill := func(count int) int {
+		empty := make([]json.RawMessage, count)
+		for index := range empty {
+			empty[index] = textMessage("")
+		}
+		encoded, stored := rowBytes(t, empty)
 		budget := RuntimeCommandDeliveryBytes
 		for {
-			if widestCommandBytes(emptyMessagesCommandJSON+count-1+count*overhead+budget) <= RuntimeCommandDeliveryBytes {
+			if widestCommandBytes(encoded+budget, stored+budget) <= RuntimeCommandDeliveryBytes {
 				return budget
 			}
 			budget--
@@ -93,11 +134,8 @@ func assertRowsFit(t *testing.T, items []json.RawMessage, ends []int) {
 	t.Helper()
 	start := 0
 	for _, end := range ends {
-		encoded, err := MessagesCommandJSON(items[start:end])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if size := widestCommandBytes(len(encoded)); end-start > 1 && size > RuntimeCommandDeliveryBytes {
+		encoded, stored := rowBytes(t, items[start:end])
+		if size := widestCommandBytes(encoded, stored); end-start > 1 && size > RuntimeCommandDeliveryBytes {
 			t.Fatalf("the row of items %d..%d travels in a command of %d bytes; want at most %d", start, end, size, RuntimeCommandDeliveryBytes)
 		}
 		start = end

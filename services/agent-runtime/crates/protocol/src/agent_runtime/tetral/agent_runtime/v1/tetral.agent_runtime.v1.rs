@@ -80,6 +80,8 @@ pub struct AcceptInputRequest {
     pub input_order: i64,
     #[prost(string, tag="11")]
     pub runtime_process_id: ::prost::alloc::string::String,
+    #[prost(int64, tag="12")]
+    pub stored_content_bytes: i64,
     #[prost(oneof="accept_input_request::Content", tags="9, 10")]
     pub content: ::core::option::Option<accept_input_request::Content>,
 }

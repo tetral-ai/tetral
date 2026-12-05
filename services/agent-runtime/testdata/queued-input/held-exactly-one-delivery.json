@@ -24,6 +24,7 @@
         "runtime_process_id": "process_runtime_0000000000000005",
         "session_id": "sesn_0000000000000006",
         "session_thread_id": "thread_0000000000000007",
+        "stored_content_bytes": "50",
         "target_runtime_id": "runtime_0000000000000008",
         "workspace_id": "default"
       },
@@ -41,13 +42,13 @@
               },
               {
                 "accept_order": "2",
-                "content_bytes": "2846534",
+                "content_bytes": "2846529",
                 "content_json": {
-                  "bytes": 2846534,
+                  "bytes": 2846529,
                   "runs": [
                     "[{\"content\":[{\"type\":\"text\",\"text\":\"",
                     {
-                      "count": 900003,
+                      "count": 899998,
                       "repeat": "B"
                     },
                     {
@@ -56,7 +57,7 @@
                     },
                     "\"}]}]"
                   ],
-                  "sha256": "871372a6484854d0d53633031affed65f9a8ea376367c10625a9ef5827572dc2"
+                  "sha256": "418ccb5b87ab8ae6218e258c1c24012d138bf4dd8e63e37818a85dbe1ab589bc"
                 },
                 "input_kind": "messages",
                 "runtime_input_id": "rin_0000000000000002",
@@ -93,11 +94,11 @@
         "binding_id": "bind_0000000000000004",
         "input_order": "2",
         "messages_json": {
-          "bytes": 4194133,
+          "bytes": 4194128,
           "runs": [
             "{\"messages\":[{\"parts\":[{\"text\":\"",
             {
-              "count": 900003,
+              "count": 899998,
               "repeat": "B"
             },
             {
@@ -106,12 +107,13 @@
             },
             "\",\"truncated\":false,\"type\":\"text\"}]}]}"
           ],
-          "sha256": "3776590b909856fe3f0d911350968d0a3b2ca65e86264df9328f78e325bf9f69"
+          "sha256": "80e6287dfef4641c7480ff417e566e53005b524d3aeaaec16f3df9d857e9c515"
         },
         "runtime_input_id": "rin_0000000000000002",
         "runtime_process_id": "process_runtime_0000000000000005",
         "session_id": "sesn_0000000000000006",
         "session_thread_id": "thread_0000000000000007",
+        "stored_content_bytes": "2846529",
         "target_runtime_id": "runtime_0000000000000008",
         "workspace_id": "default"
       }
@@ -126,6 +128,7 @@
         "runtime_process_id": "process_runtime_0000000000000005",
         "session_id": "sesn_0000000000000006",
         "session_thread_id": "thread_0000000000000007",
+        "stored_content_bytes": "50",
         "target_runtime_id": "runtime_0000000000000008",
         "workspace_id": "default"
       }

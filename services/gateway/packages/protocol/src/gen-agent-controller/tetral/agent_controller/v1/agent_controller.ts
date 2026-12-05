@@ -545,6 +545,7 @@ export interface LoadContextRequest {
   recoveryRef: RecoveryRef | undefined;
   sourceEventId: string;
   handoffId: string;
+  developerMessageBudgetBytes: number;
 }
 
 export interface RecoveryRef {
@@ -569,6 +570,16 @@ export interface LoadContextResponse {
   machineTableJson: string;
   threadPrompt: LoadedThreadPrompt | undefined;
   backgroundTasks: LoadedBackgroundTask[];
+  recentDeveloperMessages: LoadedDeveloperMessage[];
+  hasEarlierDeveloperMessages: boolean;
+  currentRunAutoDenials: number;
+}
+
+export interface LoadedDeveloperMessage {
+  runtimeInputId: string;
+  acceptOrder: number;
+  storedBytes: number;
+  contentJson: string;
 }
 
 export interface LoadedThreadPrompt {
@@ -2778,7 +2789,7 @@ export const RuntimeScope: MessageFns<RuntimeScope> = {
 };
 
 function createBaseLoadContextRequest(): LoadContextRequest {
-  return { scope: undefined, recoveryRef: undefined, sourceEventId: "", handoffId: "" };
+  return { scope: undefined, recoveryRef: undefined, sourceEventId: "", handoffId: "", developerMessageBudgetBytes: 0 };
 }
 
 export const LoadContextRequest: MessageFns<LoadContextRequest> = {
@@ -2794,6 +2805,9 @@ export const LoadContextRequest: MessageFns<LoadContextRequest> = {
     }
     if (message.handoffId !== "") {
       writer.uint32(34).string(message.handoffId);
+    }
+    if (message.developerMessageBudgetBytes !== 0) {
+      writer.uint32(40).int64(message.developerMessageBudgetBytes);
     }
     return writer;
   },
@@ -2837,6 +2851,14 @@ export const LoadContextRequest: MessageFns<LoadContextRequest> = {
           message.handoffId = reader.string();
           continue;
         }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.developerMessageBudgetBytes = longToNumber(reader.int64());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -2864,6 +2886,11 @@ export const LoadContextRequest: MessageFns<LoadContextRequest> = {
         : isSet(object.handoff_id)
         ? globalThis.String(object.handoff_id)
         : "",
+      developerMessageBudgetBytes: isSet(object.developerMessageBudgetBytes)
+        ? globalThis.Number(object.developerMessageBudgetBytes)
+        : isSet(object.developer_message_budget_bytes)
+        ? globalThis.Number(object.developer_message_budget_bytes)
+        : 0,
     };
   },
 
@@ -2881,6 +2908,9 @@ export const LoadContextRequest: MessageFns<LoadContextRequest> = {
     if (message.handoffId !== "") {
       obj.handoffId = message.handoffId;
     }
+    if (message.developerMessageBudgetBytes !== 0) {
+      obj.developerMessageBudgetBytes = Math.round(message.developerMessageBudgetBytes);
+    }
     return obj;
   },
 
@@ -2897,6 +2927,7 @@ export const LoadContextRequest: MessageFns<LoadContextRequest> = {
       : undefined;
     message.sourceEventId = object.sourceEventId ?? "";
     message.handoffId = object.handoffId ?? "";
+    message.developerMessageBudgetBytes = object.developerMessageBudgetBytes ?? 0;
     return message;
   },
 };
@@ -3003,6 +3034,9 @@ function createBaseLoadContextResponse(): LoadContextResponse {
     machineTableJson: "",
     threadPrompt: undefined,
     backgroundTasks: [],
+    recentDeveloperMessages: [],
+    hasEarlierDeveloperMessages: false,
+    currentRunAutoDenials: 0,
   };
 }
 
@@ -3055,6 +3089,15 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     }
     for (const v of message.backgroundTasks) {
       LoadedBackgroundTask.encode(v!, writer.uint32(138).fork()).join();
+    }
+    for (const v of message.recentDeveloperMessages) {
+      LoadedDeveloperMessage.encode(v!, writer.uint32(146).fork()).join();
+    }
+    if (message.hasEarlierDeveloperMessages !== false) {
+      writer.uint32(152).bool(message.hasEarlierDeveloperMessages);
+    }
+    if (message.currentRunAutoDenials !== 0) {
+      writer.uint32(160).int32(message.currentRunAutoDenials);
     }
     return writer;
   },
@@ -3194,6 +3237,30 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
           message.backgroundTasks.push(LoadedBackgroundTask.decode(reader, reader.uint32()));
           continue;
         }
+        case 18: {
+          if (tag !== 146) {
+            break;
+          }
+
+          message.recentDeveloperMessages.push(LoadedDeveloperMessage.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 19: {
+          if (tag !== 152) {
+            break;
+          }
+
+          message.hasEarlierDeveloperMessages = reader.bool();
+          continue;
+        }
+        case 20: {
+          if (tag !== 160) {
+            break;
+          }
+
+          message.currentRunAutoDenials = reader.int32();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3273,6 +3340,21 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
         : globalThis.Array.isArray(object?.background_tasks)
         ? object.background_tasks.map((e: any) => LoadedBackgroundTask.fromJSON(e))
         : [],
+      recentDeveloperMessages: globalThis.Array.isArray(object?.recentDeveloperMessages)
+        ? object.recentDeveloperMessages.map((e: any) => LoadedDeveloperMessage.fromJSON(e))
+        : globalThis.Array.isArray(object?.recent_developer_messages)
+        ? object.recent_developer_messages.map((e: any) => LoadedDeveloperMessage.fromJSON(e))
+        : [],
+      hasEarlierDeveloperMessages: isSet(object.hasEarlierDeveloperMessages)
+        ? globalThis.Boolean(object.hasEarlierDeveloperMessages)
+        : isSet(object.has_earlier_developer_messages)
+        ? globalThis.Boolean(object.has_earlier_developer_messages)
+        : false,
+      currentRunAutoDenials: isSet(object.currentRunAutoDenials)
+        ? globalThis.Number(object.currentRunAutoDenials)
+        : isSet(object.current_run_auto_denials)
+        ? globalThis.Number(object.current_run_auto_denials)
+        : 0,
     };
   },
 
@@ -3326,6 +3408,15 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     if (message.backgroundTasks?.length) {
       obj.backgroundTasks = message.backgroundTasks.map((e) => LoadedBackgroundTask.toJSON(e));
     }
+    if (message.recentDeveloperMessages?.length) {
+      obj.recentDeveloperMessages = message.recentDeveloperMessages.map((e) => LoadedDeveloperMessage.toJSON(e));
+    }
+    if (message.hasEarlierDeveloperMessages !== false) {
+      obj.hasEarlierDeveloperMessages = message.hasEarlierDeveloperMessages;
+    }
+    if (message.currentRunAutoDenials !== 0) {
+      obj.currentRunAutoDenials = Math.round(message.currentRunAutoDenials);
+    }
     return obj;
   },
 
@@ -3363,6 +3454,134 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
       ? LoadedThreadPrompt.fromPartial(object.threadPrompt)
       : undefined;
     message.backgroundTasks = object.backgroundTasks?.map((e) => LoadedBackgroundTask.fromPartial(e)) || [];
+    message.recentDeveloperMessages =
+      object.recentDeveloperMessages?.map((e) => LoadedDeveloperMessage.fromPartial(e)) || [];
+    message.hasEarlierDeveloperMessages = object.hasEarlierDeveloperMessages ?? false;
+    message.currentRunAutoDenials = object.currentRunAutoDenials ?? 0;
+    return message;
+  },
+};
+
+function createBaseLoadedDeveloperMessage(): LoadedDeveloperMessage {
+  return { runtimeInputId: "", acceptOrder: 0, storedBytes: 0, contentJson: "" };
+}
+
+export const LoadedDeveloperMessage: MessageFns<LoadedDeveloperMessage> = {
+  encode(message: LoadedDeveloperMessage, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.runtimeInputId !== "") {
+      writer.uint32(10).string(message.runtimeInputId);
+    }
+    if (message.acceptOrder !== 0) {
+      writer.uint32(16).int64(message.acceptOrder);
+    }
+    if (message.storedBytes !== 0) {
+      writer.uint32(24).int64(message.storedBytes);
+    }
+    if (message.contentJson !== "") {
+      writer.uint32(34).string(message.contentJson);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): LoadedDeveloperMessage {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseLoadedDeveloperMessage();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.runtimeInputId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.acceptOrder = longToNumber(reader.int64());
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.storedBytes = longToNumber(reader.int64());
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.contentJson = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): LoadedDeveloperMessage {
+    return {
+      runtimeInputId: isSet(object.runtimeInputId)
+        ? globalThis.String(object.runtimeInputId)
+        : isSet(object.runtime_input_id)
+        ? globalThis.String(object.runtime_input_id)
+        : "",
+      acceptOrder: isSet(object.acceptOrder)
+        ? globalThis.Number(object.acceptOrder)
+        : isSet(object.accept_order)
+        ? globalThis.Number(object.accept_order)
+        : 0,
+      storedBytes: isSet(object.storedBytes)
+        ? globalThis.Number(object.storedBytes)
+        : isSet(object.stored_bytes)
+        ? globalThis.Number(object.stored_bytes)
+        : 0,
+      contentJson: isSet(object.contentJson)
+        ? globalThis.String(object.contentJson)
+        : isSet(object.content_json)
+        ? globalThis.String(object.content_json)
+        : "",
+    };
+  },
+
+  toJSON(message: LoadedDeveloperMessage): unknown {
+    const obj: any = {};
+    if (message.runtimeInputId !== "") {
+      obj.runtimeInputId = message.runtimeInputId;
+    }
+    if (message.acceptOrder !== 0) {
+      obj.acceptOrder = Math.round(message.acceptOrder);
+    }
+    if (message.storedBytes !== 0) {
+      obj.storedBytes = Math.round(message.storedBytes);
+    }
+    if (message.contentJson !== "") {
+      obj.contentJson = message.contentJson;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<LoadedDeveloperMessage>, I>>(base?: I): LoadedDeveloperMessage {
+    return LoadedDeveloperMessage.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<LoadedDeveloperMessage>, I>>(object: I): LoadedDeveloperMessage {
+    const message = createBaseLoadedDeveloperMessage();
+    message.runtimeInputId = object.runtimeInputId ?? "";
+    message.acceptOrder = object.acceptOrder ?? 0;
+    message.storedBytes = object.storedBytes ?? 0;
+    message.contentJson = object.contentJson ?? "";
     return message;
   },
 };

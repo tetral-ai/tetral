@@ -1167,10 +1167,11 @@ type AcceptInputRequest struct {
 	//
 	//	*AcceptInputRequest_MessagesJson
 	//	*AcceptInputRequest_Rejection
-	Content          isAcceptInputRequest_Content `protobuf_oneof:"content"`
-	RuntimeProcessId string                       `protobuf:"bytes,11,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	Content            isAcceptInputRequest_Content `protobuf_oneof:"content"`
+	RuntimeProcessId   string                       `protobuf:"bytes,11,opt,name=runtime_process_id,json=runtimeProcessId,proto3" json:"runtime_process_id,omitempty"`
+	StoredContentBytes int64                        `protobuf:"varint,12,opt,name=stored_content_bytes,json=storedContentBytes,proto3" json:"stored_content_bytes,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *AcceptInputRequest) Reset() {
@@ -1289,6 +1290,13 @@ func (x *AcceptInputRequest) GetRuntimeProcessId() string {
 		return x.RuntimeProcessId
 	}
 	return ""
+}
+
+func (x *AcceptInputRequest) GetStoredContentBytes() int64 {
+	if x != nil {
+		return x.StoredContentBytes
+	}
+	return 0
 }
 
 type isAcceptInputRequest_Content interface {
@@ -4194,7 +4202,7 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\x16RecoverThreadDuplicate\"|\n" +
 	"\x15RecoverThreadRejected\x12E\n" +
 	"\x06reason\x18\x01 \x01(\x0e2-.tetral.agent_runtime.v1.RecoverThreadFailureR\x06reason\x12\x1c\n" +
-	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xf6\x03\n" +
+	"\tretryable\x18\x02 \x01(\bR\tretryable\"\xa8\x04\n" +
 	"\x12AcceptInputRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1d\n" +
 	"\n" +
@@ -4210,7 +4218,8 @@ const file_tetral_agent_runtime_v1_agent_runtime_proto_rawDesc = "" +
 	"\rmessages_json\x18\t \x01(\tH\x00R\fmessagesJson\x12M\n" +
 	"\trejection\x18\n" +
 	" \x01(\v2-.tetral.agent_runtime.v1.AcceptInputRejectionH\x00R\trejection\x12,\n" +
-	"\x12runtime_process_id\x18\v \x01(\tR\x10runtimeProcessIdB\t\n" +
+	"\x12runtime_process_id\x18\v \x01(\tR\x10runtimeProcessId\x120\n" +
+	"\x14stored_content_bytes\x18\f \x01(\x03R\x12storedContentBytesB\t\n" +
 	"\acontent\"c\n" +
 	"\x14AcceptInputRejection\x12K\n" +
 	"\x06reason\x18\x01 \x01(\x0e23.tetral.agent_runtime.v1.AcceptInputRejectionReasonR\x06reason\"\x87\x02\n" +

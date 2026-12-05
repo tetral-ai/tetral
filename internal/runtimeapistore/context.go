@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,8 @@ import (
 
 const inputContentContinuationPrefix = "ricc_v1."
 
+const MaxDeveloperMessageBudgetBytes = 16 * 1024 * 1024
+
 var loadAnswerLimitBytes = sessionrpc.MaxAgentControllerGRPCMessageBytes
 
 func (s *PostgreSQLStore) LoadContext(ctx context.Context, request *agentcontrollerv1.LoadContextRequest) (response *agentcontrollerv1.LoadContextResponse, resultErr error) {
@@ -49,6 +52,9 @@ func (s *PostgreSQLStore) LoadContext(ctx context.Context, request *agentcontrol
 	}
 	if request.GetRecoveryRef() == nil && (request.GetSourceEventId() != "" || request.GetHandoffId() != "") {
 		return nil, status.Error(codes.InvalidArgument, "recovery source requires the exact delivery call")
+	}
+	if budget := request.GetDeveloperMessageBudgetBytes(); budget < 0 || budget > MaxDeveloperMessageBudgetBytes {
+		return nil, status.Error(codes.InvalidArgument, "developer message budget is out of range")
 	}
 	phase = "scope_validation"
 	var contents []loadedInputContent
@@ -68,7 +74,7 @@ func (s *PostgreSQLStore) LoadContext(ctx context.Context, request *agentcontrol
 		}
 		phase = "durable_rows"
 		var err error
-		response, contents, err = s.loadThreadRowsTx(ctx, tx, request.GetScope())
+		response, contents, err = s.loadThreadRowsTx(ctx, tx, request.GetScope(), request.GetDeveloperMessageBudgetBytes())
 		if err != nil {
 			return err
 		}
@@ -226,7 +232,7 @@ func entryContentBytes(parts []string) int64 {
 	return total
 }
 
-func (s *PostgreSQLStore) loadThreadRowsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (*agentcontrollerv1.LoadContextResponse, []loadedInputContent, error) {
+func (s *PostgreSQLStore) loadThreadRowsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, developerMessageBudgetBytes int64) (*agentcontrollerv1.LoadContextResponse, []loadedInputContent, error) {
 	thread, err := loadThreadForContextTx(ctx, tx, scope)
 	if err != nil {
 		return nil, nil, err
@@ -284,7 +290,97 @@ func (s *PostgreSQLStore) loadThreadRowsTx(ctx context.Context, tx *dbconnect.Tx
 	if response.ThreadPrompt, err = loadThreadPromptTx(ctx, tx, scope); err != nil {
 		return nil, nil, err
 	}
+	if response.CurrentRunAutoDenials, err = currentRunAutoDenialsTx(ctx, tx, scope, thread.GetRunId()); err != nil {
+		return nil, nil, err
+	}
+	if developerMessageBudgetBytes > 0 {
+		if response.RecentDeveloperMessages, response.HasEarlierDeveloperMessages, err = recentDeveloperMessagesTx(ctx, tx, scope, developerMessageBudgetBytes); err != nil {
+			return nil, nil, err
+		}
+	}
 	return response, contents, nil
+}
+
+func currentRunAutoDenialsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, runID string) (int32, error) {
+	if runID == "" {
+		return 0, nil
+	}
+	var denials int32
+	err := tx.QueryRow(ctx,
+		`SELECT count(*)
+		   FROM session_tool_calls call
+		   JOIN session_model_requests req
+		     ON req.workspace_id = call.workspace_id AND req.session_id = call.session_id
+		    AND req.session_thread_id = call.session_thread_id AND req.model_request_id = call.model_request_id
+		  WHERE call.workspace_id = $1 AND call.session_id = $2 AND call.session_thread_id = $3
+		    AND req.run_id = $4 AND call.evaluated_permission = 'deny'
+		    AND (call.evaluation_json::json ->> 'type') = 'auto'`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), runID,
+	).Scan(&denials)
+	return denials, err
+}
+
+func recentDeveloperMessagesTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, budgetBytes int64) ([]*agentcontrollerv1.LoadedDeveloperMessage, bool, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT i.runtime_input_id, i.accept_order, octet_length(i.content_json)
+		   FROM session_runtime_inbox i
+		   JOIN session_threads t
+		     ON t.workspace_id = i.workspace_id AND t.session_id = i.session_id AND t.id = i.session_thread_id
+		  WHERE i.workspace_id = $1 AND i.session_id = $2 AND t.role = 'main'
+		    AND i.input_kind = 'messages' AND i.status <> 'cancelled'
+		  ORDER BY i.accept_order DESC`,
+		scope.GetWorkspaceId(), scope.GetSessionId(),
+	)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = rows.Close() }()
+	var kept []*agentcontrollerv1.LoadedDeveloperMessage
+	var total int64
+	hasEarlier := false
+	for rows.Next() {
+		message := &agentcontrollerv1.LoadedDeveloperMessage{}
+		if err := rows.Scan(&message.RuntimeInputId, &message.AcceptOrder, &message.StoredBytes); err != nil {
+			return nil, false, err
+		}
+		if len(kept) > 0 && total+message.StoredBytes > budgetBytes {
+			hasEarlier = true
+			break
+		}
+		total += message.StoredBytes
+		kept = append(kept, message)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	_ = rows.Close()
+	if len(kept) == 0 {
+		return nil, false, nil
+	}
+	slices.Reverse(kept)
+	byID := make(map[string]*agentcontrollerv1.LoadedDeveloperMessage, len(kept))
+	ids := make([]string, 0, len(kept))
+	for _, message := range kept {
+		byID[message.GetRuntimeInputId()] = message
+		ids = append(ids, message.GetRuntimeInputId())
+	}
+	contents, err := tx.Query(ctx,
+		`SELECT runtime_input_id, content_json FROM session_runtime_inbox
+		  WHERE workspace_id = $1 AND session_id = $2 AND runtime_input_id = ANY($3::text[])`,
+		scope.GetWorkspaceId(), scope.GetSessionId(), ids,
+	)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = contents.Close() }()
+	for contents.Next() {
+		var id, content string
+		if err := contents.Scan(&id, &content); err != nil {
+			return nil, false, err
+		}
+		byID[id].ContentJson = content
+	}
+	return kept, hasEarlier, contents.Err()
 }
 
 func loadThreadPromptTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (*agentcontrollerv1.LoadedThreadPrompt, error) {

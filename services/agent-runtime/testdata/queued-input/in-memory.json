@@ -62,6 +62,7 @@
         "runtime_process_id": "process_runtime_0000000000000008",
         "session_id": "sesn_0000000000000009",
         "session_thread_id": "thread_000000000000000a",
+        "stored_content_bytes": "4000161",
         "target_runtime_id": "runtime_000000000000000b",
         "workspace_id": "default"
       },
@@ -160,6 +161,7 @@
         "runtime_process_id": "process_runtime_0000000000000008",
         "session_id": "sesn_0000000000000009",
         "session_thread_id": "thread_000000000000000a",
+        "stored_content_bytes": "1000041",
         "target_runtime_id": "runtime_000000000000000b",
         "workspace_id": "default"
       }
@@ -189,6 +191,7 @@
         "runtime_process_id": "process_runtime_0000000000000008",
         "session_id": "sesn_0000000000000009",
         "session_thread_id": "thread_000000000000000a",
+        "stored_content_bytes": "2460041",
         "target_runtime_id": "runtime_000000000000000b",
         "workspace_id": "default"
       }
@@ -203,6 +206,7 @@
         "runtime_process_id": "process_runtime_0000000000000008",
         "session_id": "sesn_0000000000000009",
         "session_thread_id": "thread_000000000000000a",
+        "stored_content_bytes": "50",
         "target_runtime_id": "runtime_000000000000000b",
         "workspace_id": "default"
       }
@@ -220,6 +224,7 @@
         "runtime_process_id": "process_runtime_0000000000000008",
         "session_id": "sesn_0000000000000009",
         "session_thread_id": "thread_000000000000000a",
+        "stored_content_bytes": "50",
         "target_runtime_id": "runtime_000000000000000b",
         "workspace_id": "default"
       }

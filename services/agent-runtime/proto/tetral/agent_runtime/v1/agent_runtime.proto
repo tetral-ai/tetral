@@ -71,6 +71,7 @@ message AcceptInputRequest {
     AcceptInputRejection rejection = 10;
   }
   string runtime_process_id = 11;
+  int64 stored_content_bytes = 12;
 }
 
 message AcceptInputRejection {

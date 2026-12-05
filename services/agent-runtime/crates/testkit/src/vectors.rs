@@ -466,9 +466,25 @@ pub fn load_context_response(value: &Value) -> agent_controller::LoadContextResp
         retry_budgets: fields.message("retry_budgets", retry_budgets),
         machine_table_json: fields.string("machine_table_json"),
         thread_prompt: fields.message("thread_prompt", thread_prompt),
+        recent_developer_messages: fields.list("recent_developer_messages", developer_message),
+        has_earlier_developer_messages: fields.boolean("has_earlier_developer_messages"),
+        current_run_auto_denials: i32::try_from(fields.integer("current_run_auto_denials"))
+            .expect("a count of denials fits its field"),
     };
     fields.done();
     response
+}
+
+fn developer_message(value: &Value) -> agent_controller::LoadedDeveloperMessage {
+    let mut fields = Fields::of(object(value));
+    let message = agent_controller::LoadedDeveloperMessage {
+        runtime_input_id: fields.string("runtime_input_id"),
+        accept_order: fields.integer("accept_order"),
+        stored_bytes: fields.integer("stored_bytes"),
+        content_json: fields.string("content_json"),
+    };
+    fields.done();
+    message
 }
 
 fn loaded_thread_agent(fields: &mut Fields<'_>) -> Option<agent_controller::loaded_thread::Agent> {
@@ -753,6 +769,7 @@ pub fn accept_input_request(value: &Value) -> agent_runtime::AcceptInputRequest 
             (Some(_), Some(_)) => panic!("a command holds messages or a rejection, not both"),
         },
         runtime_process_id: fields.string("runtime_process_id"),
+        stored_content_bytes: fields.integer("stored_content_bytes"),
     };
     fields.done();
     request
