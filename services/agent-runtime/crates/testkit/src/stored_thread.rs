@@ -145,6 +145,9 @@ struct RunFacts {
 
 #[derive(Default)]
 pub struct StoredThread {
+    automatic_denials: i32,
+    developer_messages: Vec<agent_controller::LoadedDeveloperMessage>,
+    has_earlier_developer_messages: bool,
     events: u64,
     sequence: i64,
     reply: Option<i64>,
@@ -382,6 +385,21 @@ impl StoredThread {
         if let Some(row) = self.rows.get_mut(input) {
             row.status = status;
         }
+    }
+
+    pub fn list_developer_messages(&mut self, rows: &[(&str, i64, &str)], has_earlier: bool) {
+        self.developer_messages = rows
+            .iter()
+            .map(
+                |(input, order, content)| agent_controller::LoadedDeveloperMessage {
+                    runtime_input_id: (*input).to_owned(),
+                    accept_order: *order,
+                    stored_bytes: content.len() as i64,
+                    content_json: (*content).to_owned(),
+                },
+            )
+            .collect();
+        self.has_earlier_developer_messages = has_earlier;
     }
 
     pub fn calls(&self) -> &[StoredCall] {
@@ -790,6 +808,13 @@ impl StoredThread {
             "a call of one reply is declared once: {}",
             declaration.model_tool_call_id
         );
+        let automatic = declaration
+            .evaluation_json
+            .as_deref()
+            .is_some_and(|evaluation| parsed(evaluation)["type"] == "auto");
+        if automatic && declaration.evaluated_permission == "deny" {
+            self.automatic_denials += 1;
+        }
         let provider_input = declaration
             .distinct_provider_input_json
             .as_deref()
@@ -1263,6 +1288,13 @@ impl StoredThread {
             }),
             machine_table_json: machines.to_owned(),
             thread_prompt: self.prompt.clone(),
+            recent_developer_messages: self.developer_messages.clone(),
+            has_earlier_developer_messages: self.has_earlier_developer_messages,
+            current_run_auto_denials: if facts.run.is_some() {
+                self.automatic_denials
+            } else {
+                0
+            },
             background_tasks: self
                 .commands
                 .iter()
@@ -1516,6 +1548,7 @@ impl StoredThread {
                 match asked.event_type.as_str() {
                     "session.status_running" => {
                         self.runs += 1;
+                        self.automatic_denials = 0;
                         self.facts.run = Some(event_id.clone());
                         self.facts.status = Some("running");
                         self.facts.stop = None;
