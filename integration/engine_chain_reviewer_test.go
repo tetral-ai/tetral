@@ -41,11 +41,21 @@ type heldReview struct {
 
 func (r *reviewedCommands) willBeJudged(command map[string]any, answer providerAnswer) heldReview {
 	r.v.c.t.Helper()
+	return r.expectsAReview(command, answer, true)
+}
+
+func (r *reviewedCommands) willBeAnswered(command map[string]any, answer providerAnswer) heldReview {
+	r.v.c.t.Helper()
+	return r.expectsAReview(command, answer, false)
+}
+
+func (r *reviewedCommands) expectsAReview(command map[string]any, answer providerAnswer, held bool) heldReview {
+	r.v.c.t.Helper()
 	r.reviews++
-	held := heldReview{id: fmt.Sprintf("review %d of %v", r.reviews, command["cmd"]), command: command}
-	r.v.provider.expect(providerExpectation{ID: held.id, Route: reviewerRoute, Credential: openaiPlatformKey, Held: true,
+	review := heldReview{id: fmt.Sprintf("review %d of %v", r.reviews, command["cmd"]), command: command}
+	r.v.provider.expect(providerExpectation{ID: review.id, Route: reviewerRoute, Credential: openaiPlatformKey, Held: held,
 		Review: &providerReview{Action: quoted(command)}, Answer: answer})
-	return held
+	return review
 }
 
 func (r *reviewedCommands) reviewerArrivals() []providerArrival {
