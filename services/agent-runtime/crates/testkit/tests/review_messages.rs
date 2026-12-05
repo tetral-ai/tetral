@@ -241,6 +241,60 @@ fn a_message_withdrawn_from_a_list_that_holds_not_all_is_read_again_once_and_a_s
     }
 }
 
+#[test]
+fn a_list_is_cut_by_the_bytes_its_rows_store_and_not_by_the_bytes_of_the_commands_that_delivered_them()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    let long = "w".repeat(500);
+    let rows: [(i64, &str, bool); 2] = [(400, "short", true), (300, long.as_str(), false)];
+    for (stored, text, cut) in rows {
+        run(TestClock::Paused, async {
+            let mut turns = with_a_budget_of_two_rows(&recorded);
+            turns
+                .stored
+                .list_developer_messages(&[("rin_a", 1, stored, &[text])], false);
+            for input in ["rin_a", "rin_b", "rin_c"] {
+                let order = turns.next_order();
+                turns.stored.place_in_mailbox(input, order);
+                turns.stored.deliver(input);
+                let mut request = input_request(SESSION, THREAD, input, &messages_command(&[text]));
+                request.input_order = order;
+                request.stored_content_bytes = stored;
+                let command_bytes = prost::Message::encoded_len(&request) as i64;
+                assert_eq!(
+                    (3 * command_bytes <= 1_000, 3 * stored <= 1_000),
+                    (cut, !cut),
+                    "the command of {input} is {command_bytes} bytes and its row stores {stored}"
+                );
+                let delivered = turns.harness.accept_input(request);
+                turns.answered(delivered).await.expect("accepted");
+                if input != "rin_c" {
+                    closes_with_text(&mut turns, "done").await;
+                    turns.quiet().await;
+                }
+            }
+            let mut stream = turns.until_asked().await.open();
+            stream.send(tool_use(
+                "first",
+                "exec_command",
+                &escalated(LAPTOP, "curl"),
+            ));
+            stream.send(finished());
+            let asked = reviewer_answers(&mut turns, &decision("deny", "high", "No.")).await;
+            closes_with_text(&mut turns, "noted").await;
+            turns.quiet().await;
+
+            assert_eq!(
+                texts_of(&asked)[0] == NOT_ALL_LISTED,
+                cut,
+                "three rows of {stored} stored bytes under a budget of 1,000: the review reads {:?}",
+                texts_of(&asked)[0].chars().take(60).collect::<String>()
+            );
+        });
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum At {
     ARequest,

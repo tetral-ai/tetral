@@ -286,13 +286,24 @@ invariants on a paused clock. `TETRAL_CHAOS_SEED` sets the seed,
 replays one; a failure prints all three. Each run writes the states it
 reached to `target/tmp/tool-call-mix-cells.json`.
 
-Two more seeded tests on a paused clock take the same seed and fail when a
+Three more seeded tests on a paused clock take the same seed and fail when a
 state they must reach was reached by no mix:
 
 | Test | What it mixes | Its variables | Its report |
 | --- | --- | --- | --- |
 | `crates/testkit/tests/reply_stream_mixes.rs` | the shapes and ends of a reply, bursts of calls, replies of as many blocks as a request may hold and of one block more, held stores and settlements, reviews, approvals, interrupts, failures and a thread read again | `TETRAL_REPLY_MIX_GROUPS`, `TETRAL_REPLY_MIX_GROUP` | `target/tmp/reply-stream-mix-cells.json` |
 | `crates/testkit/tests/sub_agent_mixes.rs` | the seven sub-agent tools, closes and reopenings, mail, lost answers, approvals that wait on several threads (given in memory and read with the thread), drive reports for the parent and for children, a message and two interrupts in a row for a parent at work, and commands that end after the close of their child | `TETRAL_SUB_AGENT_MIX_GROUPS`, `TETRAL_SUB_AGENT_MIX_GROUP` | `target/tmp/sub-agent-mix-cells.json` |
+| `crates/testkit/tests/review_mixes.rs` | the reviews of a main thread and of a sub-agent thread at once: each answer of a reviewer (an allow, an allow in a code fence, a denial, what is no JSON, fields that are no decision, nothing, a failed request), a deadline, up to two read-only commands with each admission and end, a place beside the trunk, a withheld record and a withheld cleanup, an approval or a denial of an earlier call, messages, mail between the threads, a withdrawn message, a change of the policy file, the limit of denials, a reply that ends its thread, the idle time and a restart | `TETRAL_REVIEW_MIX_GROUPS`, `TETRAL_REVIEW_MIX_GROUP` | `target/tmp/review-mix-cells.json` |
+
+The review mix judges each group by what is stored and by what the reviewers
+are asked, and by nothing the Runtime holds in memory: every declared denial
+of an automatic review counts once in its run and a run that holds as many
+as a run may is asked no further review; a review that failed, passed its deadline or was ended leaves
+what the trunk kept as it was; a review that was ended or whose record alone
+was written counts nothing; no call of a thread is at a computer while its
+review is asked; at rest nothing is open; a thread that left memory starts
+its next review with nothing kept. Its report lists each state and event it
+reached, each one it can never reach with the reason, and the seed.
 
 ### Sub-agent host
 

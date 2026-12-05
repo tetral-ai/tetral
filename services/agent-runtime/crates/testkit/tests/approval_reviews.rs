@@ -342,24 +342,32 @@ fn a_reviewer_that_calls_another_tool_or_names_another_property_fails_the_review
             &[
                 ("first", "exec_command", escalated(LAPTOP, "curl a")),
                 ("second", "exec_command", escalated(LAPTOP, "curl b")),
+                ("third", "exec_command", escalated(LAPTOP, "curl c")),
             ],
         )
         .await;
         stream.send(finished());
         let (_, mut edits) = reviewer_is_asked(&mut turns).await;
-        edits.send(tool_use(
-            "edit",
-            "apply_patch",
-            &json!({"patch": "*** Begin Patch"}),
-        ));
+        edits.send(tool_use("edit", "apply_patch", &json!({"cmd": "ls"})));
         edits.send(finished());
         let (_, mut escapes) = reviewer_is_asked(&mut turns).await;
         escapes.send(tool_use(
             "escape",
             "exec_command",
-            &json!({"cmd": "ls", "sandbox_permissions": "require_escalated"}),
+            &json!({
+                "cmd": "ls",
+                "sandbox_permissions": "require_escalated",
+                "justification": "needs the network",
+            }),
         ));
         escapes.send(finished());
+        let (_, mut elsewhere) = reviewer_is_asked(&mut turns).await;
+        elsewhere.send(tool_use(
+            "elsewhere",
+            "exec_command",
+            &json!({"cmd": "ls", "computer_id": LAPTOP}),
+        ));
+        elsewhere.send(finished());
         closes_with_text(&mut turns, "noted").await;
         turns.quiet().await;
 
@@ -372,11 +380,19 @@ fn a_reviewer_that_calls_another_tool_or_names_another_property_fails_the_review
             fields["target_model_tool_call_id"] = json!(call);
             ("approval_review.failure".to_owned(), fields)
         };
-        assert_eq!(records(&turns), [failure("first"), failure("second")]);
+        assert_eq!(
+            records(&turns),
+            [failure("first"), failure("second"), failure("third")]
+        );
         assert_eq!(trunk(&turns).calls(), []);
         assert_eq!(
             reviewer_requests(&turns),
             [
+                (
+                    "approval_reviewer".to_owned(),
+                    "failed".to_owned(),
+                    Some("gateway_protocol_error".to_owned())
+                ),
                 (
                     "approval_reviewer".to_owned(),
                     "failed".to_owned(),
