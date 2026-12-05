@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use tetral_observability::{DIAGNOSTIC_VARIABLES, DiagnosticConfig};
+use tetral_runtime_core::ids::{ByteCount, TokenCount};
+use tetral_runtime_core::review::settings::{DenialCount, EntryCount, ReviewSettings};
 use tetral_runtime_ports::agent_controller_policy::{
     AgentControllerMethodPolicies, MethodDeadline, PolicyError, agent_controller_method_timeout_key,
 };
@@ -14,6 +17,9 @@ const IDENTITY_LIMIT: usize = 253;
 const ADDRESS_LIMIT: usize = 512;
 const SECRET_LIMIT: usize = 512;
 const LARGEST_SETTING_NUMBER: u64 = 2_147_483_647;
+const EFFORT_LIMIT: usize = 128;
+const PATH_LIMIT: usize = 4096;
+const LARGEST_DEVELOPER_MESSAGE_BUDGET_BYTES: u64 = 16 * 1024 * 1024;
 
 const RUNTIME_ID: &str = "TETRAL_RUNTIME_ID";
 const GRPC_ADDR: &str = "TETRAL_RUNTIME_GRPC_ADDR";
@@ -31,6 +37,19 @@ const THREAD_SWEEP_INTERVAL: &str = "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS";
 const THREAD_IDLE: &str = "TETRAL_RUNTIME_THREAD_IDLE_MS";
 const PROVIDER_STREAM_TIMEOUT: &str = "TETRAL_RUNTIME_PROVIDER_STREAM_TIMEOUT_MS";
 const DRAIN_TIMEOUT: &str = "TETRAL_RUNTIME_DRAIN_TIMEOUT_MS";
+const REVIEWER_MODEL: &str = "TETRAL_RUNTIME_APPROVAL_REVIEWER_MODEL";
+const REVIEWER_EFFORT: &str = "TETRAL_RUNTIME_APPROVAL_REVIEWER_EFFORT";
+const REVIEW_TIMEOUT: &str = "TETRAL_RUNTIME_APPROVAL_REVIEW_TIMEOUT_MS";
+const REVIEW_MESSAGE_ENTRY_TOKENS: &str = "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_ENTRY_TOKENS";
+const REVIEW_TOOL_ENTRY_TOKENS: &str = "TETRAL_RUNTIME_APPROVAL_REVIEW_TOOL_ENTRY_TOKENS";
+const REVIEW_MESSAGE_TOTAL_TOKENS: &str = "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_TOTAL_TOKENS";
+const REVIEW_TOOL_TOTAL_TOKENS: &str = "TETRAL_RUNTIME_APPROVAL_REVIEW_TOOL_TOTAL_TOKENS";
+const REVIEW_RECENT_NON_USER_ENTRIES: &str =
+    "TETRAL_RUNTIME_APPROVAL_REVIEW_RECENT_NON_USER_ENTRIES";
+const REVIEWER_POLICY_FILE: &str = "TETRAL_RUNTIME_APPROVAL_REVIEWER_POLICY_FILE";
+const REVIEW_MAX_DENIALS_PER_TURN: &str = "TETRAL_RUNTIME_APPROVAL_REVIEW_MAX_DENIALS_PER_TURN";
+const REVIEW_SCRIPT_RESULT_TOKENS: &str = "TETRAL_RUNTIME_APPROVAL_REVIEW_SCRIPT_RESULT_TOKENS";
+const REVIEW_LIST_MAX_BYTES: &str = "TETRAL_RUNTIME_REVIEW_LIST_MAX_BYTES";
 const REPORT_METHOD: &str = "ReportRuntimeProcess";
 
 const SETTINGS: &[(&str, Option<&str>)] = &[
@@ -50,7 +69,20 @@ const SETTINGS: &[(&str, Option<&str>)] = &[
     (THREAD_IDLE, Some("1800000")),
     (PROVIDER_STREAM_TIMEOUT, Some("1800000")),
     (DRAIN_TIMEOUT, Some("45000")),
+    (REVIEWER_MODEL, Some("openai/gpt-6-luna")),
+    (REVIEWER_EFFORT, Some("low")),
+    (REVIEW_TIMEOUT, Some("90000")),
+    (REVIEW_MESSAGE_ENTRY_TOKENS, Some("5000")),
+    (REVIEW_TOOL_ENTRY_TOKENS, Some("1000")),
+    (REVIEW_MESSAGE_TOTAL_TOKENS, Some("20000")),
+    (REVIEW_TOOL_TOTAL_TOKENS, Some("10000")),
+    (REVIEW_RECENT_NON_USER_ENTRIES, Some("40")),
+    (REVIEW_MAX_DENIALS_PER_TURN, Some("3")),
+    (REVIEW_SCRIPT_RESULT_TOKENS, Some("6000")),
+    (REVIEW_LIST_MAX_BYTES, Some("8000000")),
 ];
+
+const UNSET_BY_DEFAULT: &[&str] = &[REVIEWER_POLICY_FILE];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Setting {
@@ -90,6 +122,8 @@ pub struct RuntimeConfig {
     pub thread_idle: Duration,
     pub provider_stream_timeout: Duration,
     pub drain_timeout: Duration,
+    pub approval_review: ReviewSettings,
+    pub approval_reviewer_policy_file: Option<PathBuf>,
     pub agent_controller_policies: AgentControllerMethodPolicies,
     pub diagnostics: DiagnosticConfig,
 }
@@ -105,6 +139,7 @@ pub enum ConfigProblem {
     Missing,
     Invalid,
     NotShorterThan(&'static str),
+    LargerThanItsLoadAllows,
     NotOverridable,
     NotFixed,
 }
@@ -122,6 +157,9 @@ impl ConfigProblem {
             ConfigProblem::Missing => "is required".to_owned(),
             ConfigProblem::Invalid => "is invalid".to_owned(),
             ConfigProblem::NotShorterThan(other) => format!("must be shorter than {other}"),
+            ConfigProblem::LargerThanItsLoadAllows => {
+                "must be at most 4194304, a quarter of the bytes that a load may carry".to_owned()
+            }
             ConfigProblem::NotOverridable => {
                 "names a method whose deadline takes no override".to_owned()
             }
@@ -140,10 +178,14 @@ pub fn agent_controller_method_policies() -> AgentControllerMethodPolicies {
 }
 
 pub fn settings() -> Vec<Setting> {
-    let fixed = SETTINGS.iter().map(|(name, default)| Setting {
-        name: (*name).to_owned(),
-        default: default.map(str::to_owned),
-    });
+    let fixed = SETTINGS
+        .iter()
+        .copied()
+        .chain(UNSET_BY_DEFAULT.iter().map(|name| (*name, None)))
+        .map(|(name, default)| Setting {
+            name: name.to_owned(),
+            default: default.map(str::to_owned),
+        });
     let agent_controller = agent_controller_method_policies()
         .methods()
         .filter_map(|(method, deadline)| {
@@ -168,6 +210,7 @@ pub fn environment_keys() -> Vec<String> {
         .iter()
         .map(|(name, _)| (*name).to_owned())
         .collect();
+    keys.extend(UNSET_BY_DEFAULT.iter().map(|name| (*name).to_owned()));
     keys.extend(DIAGNOSTIC_VARIABLES.iter().map(|name| (*name).to_owned()));
     keys.extend(
         agent_controller_method_policies()
@@ -221,6 +264,65 @@ impl Environment<'_> {
 
     fn positive(&self, key: &'static str) -> Result<u64, ConfigError> {
         positive_number(self.read(key)?).ok_or_else(|| problem(key, ConfigProblem::Invalid))
+    }
+
+    fn tokens(&self, key: &'static str) -> Result<TokenCount, ConfigError> {
+        i64::try_from(self.positive(key)?)
+            .map(TokenCount)
+            .map_err(|_| problem(key, ConfigProblem::Invalid))
+    }
+
+    fn unset_or_bounded(
+        &self,
+        key: &'static str,
+        high: usize,
+    ) -> Result<Option<String>, ConfigError> {
+        if !UNSET_BY_DEFAULT.contains(&key) {
+            panic!("the config module reads as unset a setting that its table gives a default");
+        }
+        match self.values.get(key) {
+            None => Ok(None),
+            Some(value) if value.is_empty() || value.len() > high => {
+                Err(problem(key, ConfigProblem::Invalid))
+            }
+            Some(value) => Ok(Some(value.clone())),
+        }
+    }
+
+    fn approval_review(&self) -> Result<ReviewSettings, ConfigError> {
+        let model = self.identity(REVIEWER_MODEL)?;
+        if model.chars().any(char::is_whitespace) {
+            return Err(problem(REVIEWER_MODEL, ConfigProblem::Invalid));
+        }
+        let effort = self.bounded(REVIEWER_EFFORT, 1, EFFORT_LIMIT)?;
+        if effort.chars().any(char::is_whitespace) {
+            return Err(problem(REVIEWER_EFFORT, ConfigProblem::Invalid));
+        }
+        let message_total = self.tokens(REVIEW_MESSAGE_TOTAL_TOKENS)?;
+        let recent = usize::try_from(self.positive(REVIEW_RECENT_NON_USER_ENTRIES)?)
+            .map_err(|_| problem(REVIEW_RECENT_NON_USER_ENTRIES, ConfigProblem::Invalid))?;
+        let denials = u32::try_from(self.positive(REVIEW_MAX_DENIALS_PER_TURN)?)
+            .map_err(|_| problem(REVIEW_MAX_DENIALS_PER_TURN, ConfigProblem::Invalid))?;
+        let settings = ReviewSettings {
+            model: model.into(),
+            effort: effort.into(),
+            timeout: Duration::from_millis(self.positive(REVIEW_TIMEOUT)?),
+            message_entry: self.tokens(REVIEW_MESSAGE_ENTRY_TOKENS)?,
+            tool_entry: self.tokens(REVIEW_TOOL_ENTRY_TOKENS)?,
+            message_total,
+            tool_total: self.tokens(REVIEW_TOOL_TOTAL_TOKENS)?,
+            recent_non_user_entries: EntryCount(recent),
+            denials_per_run: DenialCount(denials),
+            script_result: self.tokens(REVIEW_SCRIPT_RESULT_TOKENS)?,
+            review_list: ByteCount(self.positive(REVIEW_LIST_MAX_BYTES)?),
+        };
+        if settings.developer_message_budget().0 > LARGEST_DEVELOPER_MESSAGE_BUDGET_BYTES {
+            return Err(problem(
+                REVIEW_MESSAGE_TOTAL_TOKENS,
+                ConfigProblem::LargerThanItsLoadAllows,
+            ));
+        }
+        Ok(settings)
     }
 }
 
@@ -307,6 +409,10 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
     let provider_stream_timeout =
         Duration::from_millis(environment.positive(PROVIDER_STREAM_TIMEOUT)?);
     let drain_timeout = Duration::from_millis(environment.positive(DRAIN_TIMEOUT)?);
+    let approval_review = environment.approval_review()?;
+    let approval_reviewer_policy_file = environment
+        .unset_or_bounded(REVIEWER_POLICY_FILE, PATH_LIMIT)?
+        .map(PathBuf::from);
     let agent_controller_policies = with_agent_controller_overrides(values)?;
     let report_key = agent_controller_method_timeout_key(REPORT_METHOD);
     let Some(MethodDeadline::Fixed(report_timeout)) =
@@ -344,6 +450,8 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
         thread_idle,
         provider_stream_timeout,
         drain_timeout,
+        approval_review,
+        approval_reviewer_policy_file,
         agent_controller_policies,
         diagnostics,
     })

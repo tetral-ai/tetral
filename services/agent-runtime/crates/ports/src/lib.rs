@@ -11,6 +11,7 @@ pub mod gateway_client;
 pub mod load_assembly;
 mod machine_tool_adapter;
 pub mod model_adapter;
+pub mod policy_file;
 mod process_adapter;
 pub mod scope_wire;
 mod sub_agent_adapter;

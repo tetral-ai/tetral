@@ -100,6 +100,20 @@ becomes a `ModelFailure` of the provider, retryable when the Gateway says
 of the Gateway, a frame out of order and an event that this Runtime does not
 read are final.
 
+## Review policy file
+
+`PolicyFile` implements `ReviewPolicyPort` over the file that
+`TETRAL_RUNTIME_APPROVAL_REVIEWER_POLICY_FILE` names. One task keeps the
+file's path and answers each `read` by reading the file then, so an edit of
+the file applies from the next review with no restart, and a review keeps the
+text that it read. The text is the file's, unchanged. A file that is missing,
+not readable, not valid UTF-8, empty or of white space only, or larger than
+65,536 bytes answers as the built-in policy and writes the `WARN` record
+`reviewer.prompt_file_fallback`, whose `error.code` names the cause
+(`missing`, `unreadable`, `not_utf8`, `empty`, `too_large`); the task writes
+at most one such record in a minute. With no file named, no task runs, every
+`read` answers the built-in policy, and nothing is recorded.
+
 ## Deadlines of Agent Controller calls
 
 `AgentControllerMethodPolicies::parse` reads `agent-controller-method-policy.json`, whose rows have

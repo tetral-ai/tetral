@@ -25,6 +25,16 @@ missing, out of its bounds or of another form fails the parse with a
 | `TETRAL_RUNTIME_THREAD_IDLE_MS` | 1800000 | a positive integer of at most 2147483647 |
 | `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS` | 45000 | a positive integer of at most 2147483647: how long after a termination signal the Sessions may take to reach the end of their steps and be released |
 | `TETRAL_RUNTIME_PROVIDER_STREAM_TIMEOUT_MS` | 1800000 | a positive integer of at most 2147483647: the longest a model request's stream may run, and the timeout that the request names to the Gateway |
+| `TETRAL_RUNTIME_APPROVAL_REVIEWER_MODEL` | `openai/gpt-6-luna` | 1 to 253 bytes, no whitespace: the model of every request of an approval review |
+| `TETRAL_RUNTIME_APPROVAL_REVIEWER_EFFORT` | `low` | 1 to 128 bytes, no whitespace: the effort that a review request names as its model variant |
+| `TETRAL_RUNTIME_APPROVAL_REVIEW_TIMEOUT_MS` | 90000 | a positive integer of at most 2147483647: the deadline of one review |
+| `TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_ENTRY_TOKENS`, `TETRAL_RUNTIME_APPROVAL_REVIEW_TOOL_ENTRY_TOKENS` | 5000, 1000 | a positive integer of at most 2147483647: the most that one message line and one tool line of a review's material hold |
+| `TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_TOTAL_TOKENS` | 20000 | a positive integer of at most 4194304: the most that the message lines of a review's material hold, and, at four bytes a token, the bytes of developer messages that a load carries |
+| `TETRAL_RUNTIME_APPROVAL_REVIEW_TOOL_TOTAL_TOKENS` | 10000 | a positive integer of at most 2147483647: the most that the tool lines of a review's material hold |
+| `TETRAL_RUNTIME_APPROVAL_REVIEW_RECENT_NON_USER_ENTRIES` | 40 | a positive integer of at most 2147483647: the most entries that are not a user's that a review's material carries |
+| `TETRAL_RUNTIME_APPROVAL_REVIEWER_POLICY_FILE` | unset | 1 to 4096 bytes: the file of the operator's review policy; unset, the built-in policy stands |
+| `TETRAL_RUNTIME_APPROVAL_REVIEW_MAX_DENIALS_PER_TURN` | 3 | a positive integer of at most 2147483647: the automatic denials of one run after which a call that needs review is denied with no review |
+| `TETRAL_RUNTIME_APPROVAL_REVIEW_SCRIPT_RESULT_TOKENS`, `TETRAL_RUNTIME_REVIEW_LIST_MAX_BYTES` | 6000, 8000000 | a positive integer of at most 2147483647: the bounds of a review list's entry and of the list |
 | `TETRAL_AGENT_CONTROLLER_<METHOD>_TIMEOUT_MS`, `TETRAL_RUNTIME_REGISTER_TIMEOUT_MS`, `TETRAL_RUNTIME_REPORT_TIMEOUT_MS` | the row's `timeoutMs` in `agent-controller-method-policy.json` | a positive integer of at most 2147483647, for a `fixed` or a `size_scaled` row only |
 
 The diagnostic variables of `tetral-observability` are parsed through the

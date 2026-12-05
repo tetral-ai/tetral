@@ -19,6 +19,7 @@ names a gRPC method, a proto message or a field of one.
 | `MachineToolPort` | `admit`, `control`, `await_call`, `settle`, `cancel` | `RuntimeFailure` |
 | `SubAgentPort` | `children`, `create`, `mail`, `latest_mail_of`, `admit_command`, `await_command`, `resume`, `settle_sub_agent_call` | `RuntimeFailure` |
 | `ReviewerPort` | `review`, given the thread, the model request, the call, a review token, the thread's agent, the thread's history and the call's tool, input and computer | none: a review answers `Allow`, or `Deny` with a reason code and the message the model reads |
+| `ReviewPolicyPort` | `read`, at the start of a review: the operator's review policy, or the word that the built-in text stands | none: an operator's text that cannot be used answers as the built-in one |
 | `ProcessPort` | `register`, `report`, `check_bindings`, `release_binding` | `RuntimeFailure` |
 | `TokenPort` | `outbound_token`, `runtime_id`, `role_of` | none: `role_of` answers the role a token verifies with, or none |
 

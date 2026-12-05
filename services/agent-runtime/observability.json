@@ -341,6 +341,46 @@
       "level": "ERROR",
       "log_type": "app"
     },
+    "reviewer.prompt_file_fallback": {
+      "audience": "operators",
+      "errors": {
+        "empty": {
+          "class": "reviewer_prompt_file_fallback",
+          "message_safe": "the built-in review policy stands in for the operator's file",
+          "cause": true
+        },
+        "missing": {
+          "class": "reviewer_prompt_file_fallback",
+          "message_safe": "the built-in review policy stands in for the operator's file",
+          "cause": true
+        },
+        "not_utf8": {
+          "class": "reviewer_prompt_file_fallback",
+          "message_safe": "the built-in review policy stands in for the operator's file",
+          "cause": true
+        },
+        "too_large": {
+          "class": "reviewer_prompt_file_fallback",
+          "message_safe": "the built-in review policy stands in for the operator's file",
+          "cause": true
+        },
+        "unreadable": {
+          "class": "reviewer_prompt_file_fallback",
+          "message_safe": "the built-in review policy stands in for the operator's file",
+          "cause": true
+        }
+      },
+      "fields": {
+        "component": "string",
+        "error.class": "string",
+        "error.code": "string",
+        "error.message": "string",
+        "error.message_safe": "string",
+        "message": "string"
+      },
+      "level": "WARN",
+      "log_type": "app"
+    },
     "rpc.defect": {
       "audience": "operators",
       "errors": {
