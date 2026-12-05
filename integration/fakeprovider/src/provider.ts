@@ -2,6 +2,7 @@ import { createEmulator } from "emulate";
 
 import { AskedURLHeader } from "./asked-url.ts";
 import { decide, nothingRemembered, type Model } from "./model.ts";
+import { matchesReview, readReview, type Review, type ReviewMatch, type ReviewRead } from "./review.ts";
 import { threadOf } from "./thread.ts";
 
 export type Route = "anthropic-messages" | "openai-responses" | "openai-chat";
@@ -22,6 +23,7 @@ export interface Expectation {
   readonly credential?: string;
   readonly contains?: string;
   readonly thread?: string;
+  readonly review?: ReviewMatch;
   readonly held?: boolean;
   readonly answer: Answer;
 }
@@ -32,6 +34,8 @@ export interface Arrival {
   readonly expectation: string;
   readonly session: string;
   readonly thread: string;
+  readonly role: "agent" | "reviewer";
+  readonly review: Review | undefined;
   readonly decision: string;
   readonly sequence: number;
   readonly url: string;
@@ -114,10 +118,17 @@ export async function startFakeProvider(options: { readonly port: number; readon
     const route = routeOf(asked.pathname);
     const credential = credentialOf(request.headers);
     const thread = threadOf(body);
-    let entry = scripted.find((candidate) => candidate.arrival === undefined && matches(candidate.expectation, route, credential, thread, body));
+    const read: ReviewRead = route === "openai-responses" ? readReview(body) : { kind: "agent" };
+    const review = read.kind === "reviewer" ? read.review : undefined;
+    const met = scripted.filter((candidate) => candidate.arrival === undefined && matches(candidate.expectation, route, credential, thread, body, review));
+    let entry = read.kind === "malformed" || (review !== undefined && met.length > 1) ? undefined : met[0];
     let decided: { session: string; decision: string } = { session: "", decision: "" };
     let refused: string | undefined;
-    if (entry === undefined && model !== undefined && route === "anthropic-messages") {
+    if (read.kind === "malformed") refused = `request ${arrivals.length + 1} is a reviewer's request that breaks its form: ${read.why}`;
+    if (review !== undefined && met.length > 1) {
+      refused = `request ${arrivals.length + 1}, a reviewer's about ${JSON.stringify(review.action)} after ${review.commands.length} commands, matches the ${met.length} expectations ${met.map((candidate) => candidate.expectation.id).join(", ")}; want one`;
+    }
+    if (entry === undefined && refused === undefined && model !== undefined && route === "anthropic-messages") {
       const made = decide(model, body, credential, remembered);
       if ("violation" in made) {
         decided = { session: made.session, decision: "" };
@@ -131,6 +142,8 @@ export async function startFakeProvider(options: { readonly port: number; readon
       expectation: entry?.expectation.id ?? "",
       session: decided.session,
       thread,
+      role: read.kind === "agent" ? "agent" : "reviewer",
+      review,
       decision: decided.decision,
       sequence: arrivals.length + 1,
       url: request.headers.get(AskedURLHeader) ?? "",
@@ -339,7 +352,9 @@ function credentialOf(headers: Headers): string {
   return authorization.toLowerCase().startsWith("bearer ") ? authorization.slice(7) : authorization;
 }
 
-function matches(expectation: Expectation, route: Route | "", credential: string, thread: string, body: string): boolean {
+function matches(expectation: Expectation, route: Route | "", credential: string, thread: string, body: string, review: Review | undefined): boolean {
+  if ((expectation.review === undefined) !== (review === undefined)) return false;
+  if (expectation.review !== undefined && review !== undefined && !matchesReview(expectation.review, review)) return false;
   return (expectation.route === undefined || expectation.route === route) &&
     (expectation.credential === undefined || expectation.credential === credential) &&
     (expectation.thread === undefined || expectation.thread === thread) &&

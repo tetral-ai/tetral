@@ -50,7 +50,7 @@ A test scripts it through `/_control`:
 
 | Call | What it does |
 | --- | --- |
-| `POST /_control/expectations` | adds an expectation: an `id`, what the request must match (`route`, `credential`, `thread`, `contains`: a text in its body), whether it is `held`, and its `answer` |
+| `POST /_control/expectations` | adds an expectation: an `id`, what the request must match (`route`, `credential`, `thread`, `contains`: a text in its body, `review`: see "A reviewer's request"), whether it is `held`, and its `answer` |
 | `POST /_control/expectations/<id>/release` | lets a held request be answered, and a paused reply go on |
 | `POST /_control/expectations/<id>/cut` | ends the reply of the expectation's request where it stands, as a connection that broke |
 | `GET /_control/expectations/<id>/arrival?reached=<state>&within_ms=<n>` | waits until the expectation's request has `arrived`, has `finished`, or its caller has `disconnected`; answers 408 at the limit and 409 at once when a violation is recorded |
@@ -69,6 +69,34 @@ thread's requests hold the marks only inside its own calls, and a child that
 starts with a copy of its parent's conversation holds its parent's entries
 before its own prompt. An expectation with `thread` is met only by a request
 of that thread; each recorded arrival, and each violation, names its thread.
+### A reviewer's request
+
+A request on the Responses route whose answer format is a JSON schema of the
+four fields `outcome`, `risk_level`, `user_authorization` and `rationale` is
+an approval reviewer's request; every other request is an agent's. The fake
+provider reads a reviewer's request by its own rules, which name nothing of
+the Runtime: the format must be strict, require each of the four fields and
+take no other; the request declares at most one tool, `exec_command`, with
+the properties `cmd`, `workdir`, `yield_time_ms` and `max_output_tokens` and
+no other; it names a reasoning effort; a text of a `user` entry holds the
+line `[Action under review]`; and each command that follows the last such
+entry has its result. A reviewer's request that breaks one of these is
+answered 599 and recorded as a violation.
+
+The action of a review is the text after the last `[Action under review]`
+line of the last `user` text that holds one, so a conversation that repeats
+earlier actions, or a transcript that quotes the line, is known by the action
+it is asked about now. An expectation with `review` is met only by a
+reviewer's request, and an expectation without it only by an agent's:
+`review.action` is a text the action holds, and `review.commands` is the
+number of read-only commands, each with its result, that follow the action
+(0 when left out). A reviewer's request that more than one open expectation
+matches is ambiguous: it is answered 599 and recorded as a violation that
+names them, and it meets none. Each recorded arrival has a `role`, `agent`
+or `reviewer`, and for a reviewer its `review`: the action, how many actions
+the conversation holds, the commands with their results, the effort, and the
+texts of its `user` entries.
+
 An answer is one of:
 
 - `reply`: reasoning, text and tool calls (`{"type": "tool_call", "name": …,

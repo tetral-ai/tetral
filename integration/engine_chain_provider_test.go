@@ -61,19 +61,38 @@ type providerAnswer struct {
 }
 
 type providerExpectation struct {
-	ID         string         `json:"id"`
-	Route      string         `json:"route,omitempty"`
-	Credential string         `json:"credential,omitempty"`
-	Contains   string         `json:"contains,omitempty"`
-	Thread     string         `json:"thread,omitempty"`
-	Held       bool           `json:"held,omitempty"`
-	Answer     providerAnswer `json:"answer"`
+	ID         string          `json:"id"`
+	Route      string          `json:"route,omitempty"`
+	Credential string          `json:"credential,omitempty"`
+	Contains   string          `json:"contains,omitempty"`
+	Thread     string          `json:"thread,omitempty"`
+	Review     *providerReview `json:"review,omitempty"`
+	Held       bool            `json:"held,omitempty"`
+	Answer     providerAnswer  `json:"answer"`
+}
+
+type providerReview struct {
+	Action   string `json:"action,omitempty"`
+	Commands int    `json:"commands,omitempty"`
+}
+
+type arrivedReview struct {
+	Action   string `json:"action"`
+	Actions  int    `json:"actions"`
+	Commands []struct {
+		Cmd    string `json:"cmd"`
+		Output string `json:"output"`
+	} `json:"commands"`
+	Effort string   `json:"effort"`
+	Texts  []string `json:"texts"`
 }
 
 type providerArrival struct {
 	Expectation  string            `json:"expectation"`
 	Session      string            `json:"session"`
 	Thread       string            `json:"thread"`
+	Role         string            `json:"role"`
+	Review       *arrivedReview    `json:"review"`
 	Decision     string            `json:"decision"`
 	Sequence     int               `json:"sequence"`
 	URL          string            `json:"url"`
@@ -295,6 +314,7 @@ func (c *engineChain) withModel() *fakeProvider {
 	c.t.Helper()
 	p := c.withFakeProvider()
 	c.addProviderKey("anthropic", "pfk_anthropic", anthropicPlatformKey)
+	c.addProviderKey("openai", "pfk_openai", openaiPlatformKey)
 	return p
 }
 
