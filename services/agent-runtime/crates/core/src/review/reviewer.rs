@@ -10,8 +10,8 @@ use tetral_runtime_kernel::{
 use crate::context::{ContextEntry, ContextPart, EntryKind, UserSource};
 use crate::failures::RuntimeFailure;
 use crate::ids::{
-    ContextSequence, EventId, MediaType, Milliseconds, ModelRequestId, ModelToolCallId, ReviewId,
-    RuntimeInputId, SessionThreadId, WriteId,
+    ContextSequence, EventId, MediaType, ModelRequestId, ModelToolCallId, ReviewId, RuntimeInputId,
+    SessionThreadId, WriteId,
 };
 use crate::ports::machine_tool_port::{Admission, Awaited, Settlement};
 use crate::ports::model_port::{
@@ -467,7 +467,6 @@ where
             id: id.clone(),
             cause: Unfinished::Stopped,
         };
-        let left = watch.deadline.saturating_duration_since(now());
         let request = ModelRequest {
             scope: reviewer,
             request: &id,
@@ -483,9 +482,7 @@ where
             history,
             limits: ModelLimits {
                 max_output: None,
-                timeout: Some(Milliseconds(
-                    u64::try_from(left.as_millis()).unwrap_or(u64::MAX),
-                )),
+                timeout: None,
             },
         };
         let mut stream = match watch.waited(self.model.request(request)).await? {

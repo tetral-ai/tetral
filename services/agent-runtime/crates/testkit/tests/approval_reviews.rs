@@ -256,7 +256,6 @@ fn a_reviewer_runs_a_command_read_only_on_the_computer_of_the_call_and_decides_a
         .await;
         stream.send(finished());
         let (asked_first, mut looks) = reviewer_is_asked(&mut turns).await;
-        let began = tokio::time::Instant::now();
         looks.send(tool_use(
             "look",
             "exec_command",
@@ -275,7 +274,6 @@ fn a_reviewer_runs_a_command_read_only_on_the_computer_of_the_call_and_decides_a
         }
         let declared_meanwhile = decisions(&turns);
         let look = trunk(&turns).call("look").expect("declared").clone();
-        tokio::time::advance(std::time::Duration::from_millis(20_000)).await;
         turns
             .reviews
             .thread_mut(&reviewer)
@@ -283,21 +281,16 @@ fn a_reviewer_runs_a_command_read_only_on_the_computer_of_the_call_and_decides_a
             .end_machine_call(&look.event, output("origin example.com"));
         let asked_after =
             reviewer_answers(&mut turns, &decision("allow", "low", "The remote is ours.")).await;
-        let passed = i32::try_from(began.elapsed().as_millis()).expect("a short while");
         ends(&mut turns, "push", output("pushed")).await;
         closes_with_text(&mut turns, "done").await;
         turns.quiet().await;
 
         let machine = look.machine.expect("admitted");
         assert_eq!(declared_meanwhile, []);
-        assert!(
-            passed >= 20_000,
-            "the command took {passed} ms of the review's time"
-        );
         assert_eq!(
             [&asked_first, &asked_after].map(|asked| asked.limits.map(|limits| limits.timeout_ms)),
-            [Some(90_000), Some(90_000 - passed)],
-            "each request of a review may take what is left of the review's time"
+            [Some(i32::MAX), Some(i32::MAX)],
+            "the Runtime alone holds a review to its deadline: its requests carry no time limit"
         );
         assert_eq!(
             (

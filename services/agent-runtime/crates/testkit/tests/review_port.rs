@@ -840,7 +840,7 @@ fn a_request_of_a_review_reaches_the_gateway_as_a_review_with_its_effort_its_one
                         history: &history,
                         limits: ModelLimits {
                             max_output: None,
-                            timeout: Some(tetral_runtime_core::ids::Milliseconds(90_000)),
+                            timeout: None,
                         },
                     })
                     .await
@@ -933,7 +933,7 @@ fn a_request_of_a_review_reaches_the_gateway_as_a_review_with_its_effort_its_one
                     tools: Vec::new(),
                     limits: Some(gateway::ProviderRequestLimits {
                         max_output_tokens: 0,
-                        timeout_ms: 90_000,
+                        timeout_ms: i32::MAX,
                     }),
                     output_schema_json: Some(answer_schema().to_owned()),
                     runtime_process_id: "process-1".to_owned(),
