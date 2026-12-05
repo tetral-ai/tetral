@@ -324,6 +324,9 @@ Invariants a replacement must preserve:
   before the reply that holds the call. Agent Controller creates the child,
   its copy of those entries, its opening mail and the call's result in one
   transaction; `send_message` stores its mail and its result the same way.
+  A prompt or a message of white space only is refused when the call is
+  judged, so Agent Controller is not asked; every other text is sent as the
+  model wrote it, with the white space and the newlines at its ends.
 - A write that stores a call's result is sent by the thread's task, in turn
   with its other writes, so the parts of a reply stand in memory in the order
   in which they were stored.

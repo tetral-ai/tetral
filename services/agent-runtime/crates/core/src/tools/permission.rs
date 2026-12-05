@@ -22,6 +22,8 @@ const ESCALATED: &str = "require_escalated";
 const AGENT: &str = "agent";
 const SYSTEM: &str = "system";
 const FORK_TURNS: &str = "fork_turns";
+const PROMPT: &str = "prompt";
+const MESSAGE: &str = "message";
 const WHOLE_CONVERSATION: &str = "all";
 const TURN_COUNT_FORM: &str = "a count of turns from \"1\" to \"1000\"";
 const MOST_TURNS: u32 = 1000;
@@ -113,16 +115,38 @@ fn judge_a_sub_agent_call(input: &GateInput<'_>, tool: Tool) -> Judged {
     }
     let definition = input.toolbox.definition(tool, input.config);
     let unfit = misfit(&definition, input.input).or_else(|| {
-        input
-            .input
-            .as_object()
-            .filter(|_| tool == Tool::SpawnAgent)
-            .and_then(excluded_pair)
+        let given = input.input.as_object()?;
+        text_of_white_space_only(tool, given).or_else(|| {
+            (tool == Tool::SpawnAgent)
+                .then(|| excluded_pair(given))
+                .flatten()
+        })
     });
     match unfit {
         Some(reason) => refused(&format!("Invalid input for {}: {reason}", tool.name())),
         None => ungated,
     }
+}
+
+fn text_of_white_space_only(tool: Tool, input: &Map<String, Value>) -> Option<String> {
+    let name = match tool {
+        Tool::SpawnAgent => PROMPT,
+        Tool::SendMessage => MESSAGE,
+        Tool::ExecCommand
+        | Tool::WriteStdin
+        | Tool::Edit
+        | Tool::ViewImage
+        | Tool::WaitAgent
+        | Tool::InterruptAgent
+        | Tool::CloseAgent
+        | Tool::ResumeAgent
+        | Tool::ListAgents => return None,
+    };
+    input
+        .get(name)
+        .and_then(Value::as_str)
+        .filter(|text| text.trim().is_empty())
+        .map(|_| format!("{name} must not be empty."))
 }
 
 fn excluded_pair(input: &Map<String, Value>) -> Option<String> {

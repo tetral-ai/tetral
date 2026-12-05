@@ -176,6 +176,64 @@ fn a_call_about_a_sub_agent_runs_ungated_when_its_input_fits_and_is_refused_with
 }
 
 #[test]
+fn a_prompt_or_a_message_of_white_space_only_is_refused_as_empty_and_one_with_white_space_at_its_ends_runs()
+ {
+    let both = config(listed(), true);
+    let spawned = |prompt: &str| {
+        judged(
+            &both,
+            ThreadRole::Main,
+            "spawn_agent",
+            json!({"task_name": "a", "prompt": prompt}),
+        )
+    };
+    let sent = |message: &str| {
+        judged(
+            &both,
+            ThreadRole::Main,
+            "send_message",
+            json!({"task_name": "a", "message": message}),
+        )
+    };
+    let no_prompt = refuses("Invalid input for spawn_agent: prompt must not be empty.");
+    let no_message = refuses("Invalid input for send_message: message must not be empty.");
+    assert_eq!(
+        [
+            spawned(""),
+            spawned(" "),
+            spawned("\t"),
+            spawned("\n"),
+            spawned(" \t\r\n\u{3000}"),
+            spawned("  Go.\n"),
+            spawned("\n\tGo."),
+            sent(""),
+            sent(" "),
+            sent("\t"),
+            sent("\n\n"),
+            sent(" \t\r\n\u{a0}"),
+            sent("\nFirst line.\nSecond line.\n\n"),
+            sent(" Hi. "),
+        ],
+        [
+            no_prompt.clone(),
+            no_prompt.clone(),
+            no_prompt.clone(),
+            no_prompt.clone(),
+            no_prompt,
+            runs(),
+            runs(),
+            no_message.clone(),
+            no_message.clone(),
+            no_message.clone(),
+            no_message.clone(),
+            no_message,
+            runs(),
+            runs(),
+        ]
+    );
+}
+
+#[test]
 fn a_childs_call_about_a_sub_agent_is_not_refused_by_the_gate_whatever_it_holds() {
     let child = config(json!([]), false);
     assert_eq!(

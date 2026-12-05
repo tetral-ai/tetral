@@ -264,6 +264,7 @@ config and no load judges a declared call again.
 | names no computer, or one that is not in the machine table (`write_stdin` names none) | denied |
 | is a `view_image` under a model that takes no image | denied |
 | holds an input that does not fit the tool's properties | denied: `Invalid input for <tool>: <the first misfit>` |
+| is a `spawn_agent` whose `prompt`, or a `send_message` whose `message`, is white space only | denied: `Invalid input for <tool>: <prompt or message> must not be empty.` |
 | is a `write_stdin` whose `session_id` is no running command of the thread | denied: `Unknown process id <id>` |
 | stays within its sandbox | `always_allow` and `auto` run it; `always_ask` waits for the developer's answer |
 | asks to leave its sandbox (`sandbox_permissions: "require_escalated"`) on a cloud computer, or under `always_allow` | denied |

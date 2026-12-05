@@ -528,7 +528,9 @@ changes provider-context eligibility while retaining the original audit events.
   `DeliverInterAgentMail` are valid UTF-8 of at most 2 MiB that is not empty
   and not all white space (`validAgentMailText`); the text is stored and
   handed to the child as it was given, with the white space and the
-  newlines at its ends.
+  newlines at its ends. The Runtime refuses a prompt or a message of white
+  space only when it judges the call, so this refusal is met only by a
+  caller that did not.
   `CreateSubagentThread` verifies the exact public executable Tool route, live
   parent scope, reference custody and bounds, and source-event
   idempotency without parsing Tool business arguments. The Tool Use may belong

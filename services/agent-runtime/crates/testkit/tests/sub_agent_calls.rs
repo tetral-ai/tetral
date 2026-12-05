@@ -550,6 +550,86 @@ fn a_call_that_names_no_child_or_one_that_cannot_take_it_is_refused_in_words_and
 }
 
 #[test]
+fn a_prompt_or_a_message_of_white_space_only_is_refused_before_agent_controller_is_asked_and_other_text_is_sent_as_it_was_given()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = ToolTurns::start(&recorded, registry_settings(), with_sub_agents());
+        turns.stored.children = StoredChildren::default().with(DIGGER, "digger", "idle");
+        turn_of_calls(
+            &mut turns,
+            "rin_1",
+            &[
+                (
+                    "blank_prompt",
+                    "spawn_agent",
+                    json!({"task_name": "first", "prompt": " \t\n"}),
+                ),
+                (
+                    "blank_message",
+                    "send_message",
+                    json!({"task_name": "digger", "message": "\n \n"}),
+                ),
+                (
+                    "prompt",
+                    "spawn_agent",
+                    json!({"task_name": "second", "prompt": "  Dig.\n"}),
+                ),
+                (
+                    "message",
+                    "send_message",
+                    json!({"task_name": "digger", "message": "\nFirst line.\nSecond line.\n\n"}),
+                ),
+            ],
+        )
+        .await;
+        let children = &turns.stored.children;
+        assert_eq!(
+            (
+                outcomes(&turns, &["blank_prompt", "blank_message"]),
+                outcomes(&turns, &["prompt", "message"])
+                    .into_iter()
+                    .map(|result| result.map(|(_, is_error)| is_error))
+                    .collect::<Vec<_>>(),
+                children.asked.clone(),
+                children
+                    .creations
+                    .iter()
+                    .map(|creation| creation.initial_prompt.clone())
+                    .collect::<Vec<_>>(),
+                children
+                    .mails
+                    .iter()
+                    .map(|mail| mail.content.clone())
+                    .collect::<Vec<_>>(),
+                fault_records(&recorded),
+            ),
+            (
+                vec![
+                    Some(refusal(
+                        "Invalid input for spawn_agent: prompt must not be empty."
+                    )),
+                    Some(refusal(
+                        "Invalid input for send_message: message must not be empty."
+                    )),
+                ],
+                vec![Some(false), Some(false)],
+                vec![
+                    "ListChildThreads",
+                    "CreateSubagentThread",
+                    "ListChildThreads",
+                    "DeliverInterAgentMail",
+                ],
+                vec!["  Dig.\n".to_owned()],
+                vec!["\nFirst line.\nSecond line.\n\n".to_owned()],
+                Vec::<Value>::new(),
+            )
+        );
+    });
+}
+
+#[test]
 fn a_wait_answers_at_once_for_a_child_that_is_not_at_work_and_at_its_time_limit_for_one_that_is() {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
