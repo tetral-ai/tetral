@@ -394,6 +394,9 @@ fn an_interrupt_of_the_main_thread_whose_outcome_is_not_known_ends_what_a_review
                 turns.answered(delivery).await.expect("accepted");
                 let from_memory = the_child_is_reviewed(&mut turns, "third").await;
                 let read_for_the_review = reads(&turns) - read_before;
+                let delivery = turns.child_message("rin_child_5");
+                turns.answered(delivery).await.expect("accepted");
+                let after_it = the_child_is_reviewed(&mut turns, "fifth").await;
 
                 let mut turns = turns.restarted(RegistrySettings {
                     developer_message_budget: ByteCount(1_000),
@@ -443,6 +446,15 @@ fn an_interrupt_of_the_main_thread_whose_outcome_is_not_known_ends_what_a_review
                         false,
                     ),
                     "interrupted at {interrupted_at:?} with the child {child:?}"
+                );
+                assert_eq!(
+                    (
+                        after_it.context.first() == from_memory.context.first(),
+                        after_it.context.len() > 1,
+                        holds_row_c(&after_it),
+                    ),
+                    (true, true, false),
+                    "the review after the first one since the interrupt goes on from that one's conversation: interrupted at {interrupted_at:?} with the child {child:?}"
                 );
             });
         }

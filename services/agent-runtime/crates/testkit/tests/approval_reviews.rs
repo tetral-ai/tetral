@@ -560,6 +560,17 @@ fn a_reviews_deadline_counts_from_before_its_reviewer_thread_is_given_and_a_thre
                 )
                 .await;
                 ends(&mut turns, "push", output("pushed")).await;
+            } else {
+                turns.rest().await;
+                let declared = turns
+                    .stored
+                    .call("push")
+                    .map(|call| call.permission.clone());
+                assert_eq!(
+                    (turns.reviews.admitted().len(), declared),
+                    (0, Some("deny".to_owned())),
+                    "a review whose reviewer thread is given {given_after:?} into its {deadline:?} admits no input of a reviewer and its call is declared denied"
+                );
             }
             closes_with_text(&mut turns, "noted").await;
             turns.quiet().await;

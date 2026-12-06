@@ -2060,6 +2060,11 @@ pub fn answer_stale(held: HeldCall) {
                 agent_controller::ToolCallStale {},
             )),
         }),
+        "CancelToolCall" => held.answer(&agent_controller::CancelToolCallResponse {
+            outcome: Some(cancel_tool_call_response::Outcome::Stale(
+                agent_controller::ToolCallStale {},
+            )),
+        }),
         "SettleMachineCallResult" => {
             held.answer(&agent_controller::SettleMachineCallResultResponse {
                 outcome: Some(settle_machine_call_result_response::Outcome::Stale(

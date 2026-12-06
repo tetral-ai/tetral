@@ -653,6 +653,72 @@ fn a_cancel_or_a_settlement_of_the_cleanup_with_no_known_answer_is_asked_again_a
     }
 }
 
+#[test]
+fn a_cleanup_whose_cancel_or_settlement_is_answered_stale_asks_nothing_more_for_its_reviewer_thread()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    for stale in [Unanswered::TheCancel, Unanswered::TheSettlement] {
+        run(TestClock::Paused, async {
+            let mut turns = turns_of(&recorded);
+            let mut stream = replying(
+                &mut turns,
+                "rin_1",
+                &[("push", "exec_command", escalated(LAPTOP, "git push"))],
+            )
+            .await;
+            stream.send(finished());
+            let (_, mut looks) = reviewer_is_asked(&mut turns).await;
+            for look in ["look", "look_again"] {
+                looks.send(tool_use(
+                    look,
+                    "exec_command",
+                    &json!({"cmd": "git remote -v"}),
+                ));
+            }
+            looks.send(finished());
+            let awaited = until_of_the_trunk(&mut turns, "AwaitToolCall").await;
+            turns.serve(awaited);
+            turns.rest().await;
+            let look = trunk(&turns).call("look").expect("declared").event.clone();
+            interrupted(&mut turns).await;
+            let cancel = until_of_the_trunk(&mut turns, "CancelToolCall").await;
+            match stale {
+                Unanswered::TheCancel => answer_stale(cancel),
+                Unanswered::TheSettlement => {
+                    the_trunk(&mut turns).end_machine_call(&look, MachineEnd::UnknownOutcome);
+                    turns.serve(cancel);
+                    let settlement =
+                        until_of_the_trunk(&mut turns, "SettleMachineCallResult").await;
+                    answer_stale(settlement);
+                }
+            }
+            let mut asked_after = Vec::new();
+            while let Ok(held) =
+                tokio::time::timeout(QUIET, turns.harness.agent_controller.next()).await
+            {
+                if thread_of(&held) == trunk_of(THREAD) {
+                    asked_after.push(held.method);
+                }
+                turns.serve(held);
+            }
+            let results: Vec<(String, bool)> = trunk(&turns)
+                .calls()
+                .iter()
+                .map(|call| (call.call.clone(), call.result.is_some()))
+                .collect();
+            assert_eq!(
+                (asked_after, results),
+                (
+                    Vec::<&str>::new(),
+                    vec![("look".to_owned(), false), ("look_again".to_owned(), false)]
+                ),
+                "after {stale:?} was answered stale"
+            );
+        });
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Declaration {
     IsNotStored,
@@ -708,20 +774,27 @@ fn a_reviewers_declaration_with_no_known_answer_is_looked_up_by_its_write_after_
                 }
             }
             let ended_before = reviewer_requests(&turns).len();
-            let again = loop {
-                let held = until_of_the_trunk(&mut turns, "WriteEvent").await;
-                if is_a_declaration(&held) {
-                    break held;
+            let mut looked_up = Vec::new();
+            while let Ok(held) =
+                tokio::time::timeout(MOMENT, turns.harness.agent_controller.next()).await
+            {
+                if thread_of(&held) == trunk_of(THREAD)
+                    && held.method == "WriteEvent"
+                    && is_a_declaration(&held)
+                {
+                    looked_up.push((
+                        held.request::<agent_controller::WriteEventRequest>()
+                            .runtime_write_id,
+                        reviewer_requests(&turns).len(),
+                    ));
                 }
                 turns.serve(held);
-            };
-            let ended_at_the_lookup = reviewer_requests(&turns).len();
-            writes.push(
-                again
-                    .request::<agent_controller::WriteEventRequest>()
-                    .runtime_write_id,
+            }
+            assert_eq!(
+                (ended_before, looked_up),
+                (0, vec![(writes[0].clone(), 1)]),
+                "a declaration that {declaration:?} is looked up once by its own write after its request ended"
             );
-            turns.serve(again);
             reviewer_answers(&mut turns, &decision("deny", "high", "No.")).await;
             closes_with_text(&mut turns, "noted").await;
             turns.quiet().await;
@@ -734,8 +807,6 @@ fn a_reviewers_declaration_with_no_known_answer_is_looked_up_by_its_write_after_
             assert_eq!(
                 (
                     writes.len(),
-                    ended_before,
-                    ended_at_the_lookup,
                     left(&turns).look,
                     left(&turns).sent_to_a_computer,
                     left(&turns).cancelled,
@@ -743,8 +814,6 @@ fn a_reviewers_declaration_with_no_known_answer_is_looked_up_by_its_write_after_
                     decisions_of(&turns),
                 ),
                 (
-                    1,
-                    0,
                     1,
                     look,
                     0,
