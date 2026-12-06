@@ -10,7 +10,7 @@ use tetral_runtime_testkit::fake_agent_controller::HeldCall;
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::stored_reviews::{sidecar_of, trunk_of};
 use tetral_runtime_testkit::stored_thread::StoredThread;
-use tetral_runtime_testkit::stored_thread::thread_of;
+use tetral_runtime_testkit::stored_thread::{MachineEnd, thread_of};
 use tetral_runtime_testkit::{TestClock, registry_settings, run};
 
 use review_turns::*;
@@ -133,12 +133,18 @@ fn a_review_beside_the_trunk_reads_once_what_the_trunk_last_kept_and_nothing_of_
         reviewer_answers(&mut turns, "I would rather not say.").await;
 
         let asked_c = reviewer_looks(&mut turns, "look_c").await;
+        let look = trunk(&turns)
+            .call("look_c")
+            .expect("declared")
+            .event
+            .clone();
         tokio::time::advance(PAST_THE_REVIEW_DEADLINE).await;
-        let closeout = until_of_the_trunk(&mut turns, "CloseOutApprovalReviewerCall").await;
+        let cancel = until_of_the_trunk(&mut turns, "CancelToolCall").await;
 
         let asked_d = reviewer_answers(&mut turns, &allow()).await;
         ends(&mut turns, "d", output("page d")).await;
-        turns.serve(closeout);
+        the_trunk(&mut turns).end_machine_call(&look, MachineEnd::UnknownOutcome);
+        turns.serve(cancel);
         turns.rest().await;
         let mut next = turns.until_asked().await.open();
         next.send(tool_use("e", "exec_command", &escalated(LAPTOP, "curl e")));

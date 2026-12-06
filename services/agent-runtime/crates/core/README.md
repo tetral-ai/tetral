@@ -688,7 +688,9 @@ thread that is given late asks no model.
 | --- | --- |
 | a request with no end | its end, as unfinished: `runtime_interrupted` after a stop, the failure's kind otherwise |
 | a call whose declaration has no known answer | the same declaration again, after its request has ended: an answer names the stored call, and a refusal says that none is stored |
-| a call whose result the review did not read: declared, admitted or with no known admission, running, or reported | `CloseOutApprovalReviewerCall`, which cancels a call at its computer and stores the call's one result |
+| a call declared but not admitted, or whose admission has no known answer | `CloseOutApprovalReviewerCall` |
+| a call admitted and running | `CancelToolCall`, then `SettleMachineCallResult` |
+| a call that reported its end | `SettleMachineCallResult` |
 | an input admitted, or whose admission has no known answer, with no opening stored | the admission again when unknown, then the opening |
 | a reviewer thread beside the trunk | `CloseApprovalReviewer` with the record the thread wrote, or with the end of its last request when no record was written; a thread with neither is not closed |
 

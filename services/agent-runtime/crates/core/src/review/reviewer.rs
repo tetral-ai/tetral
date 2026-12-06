@@ -14,7 +14,7 @@ use crate::ids::{
     ContextSequence, EventId, MediaType, ModelRequestId, ModelToolCallId, ReviewId, RuntimeInputId,
     SessionThreadId, WriteId,
 };
-use crate::ports::machine_tool_port::{Admission, Awaited, Settlement};
+use crate::ports::machine_tool_port::{Admission, Awaited, Cancellation, Settlement};
 use crate::ports::model_port::{
     Instructions, ModelEvent, ModelLimits, ModelRequest, ModelStream, ReviewInstructions,
 };
@@ -82,7 +82,9 @@ enum RequestLeft {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CallLeft {
-    Open,
+    Declared,
+    Admitted,
+    Reported,
     Consumed,
 }
 
@@ -215,10 +217,10 @@ impl Held {
         }
     }
 
-    fn consumed(&mut self, event: &EventId) {
+    fn stands_at(&mut self, event: &EventId, left: CallLeft) {
         for call in &mut self.calls {
             if call.event.as_ref() == Some(event) {
-                call.left = CallLeft::Consumed;
+                call.left = left;
             }
         }
     }
@@ -664,7 +666,7 @@ where
                     held.calls.push(HeldCall {
                         declaration: write.clone(),
                         event: None,
-                        left: CallLeft::Open,
+                        left: CallLeft::Declared,
                     });
                     let identity = write.write.clone();
                     let write = self.calls.write_block(owner, reviewer, write);
@@ -739,6 +741,7 @@ where
         );
         let part = match answered(self.calls.admit(owner, reviewer, command).await)? {
             Admission::Admitted(_) | Admission::Duplicate(_) => {
+                held.stands_at(&call, CallLeft::Admitted);
                 let ended = watch
                     .waited(self.calls.await_call(owner, reviewer, &call))
                     .await?;
@@ -746,6 +749,7 @@ where
                     Awaited::Settled => {}
                     Awaited::Stale => return Err(End::CustodyLost),
                 }
+                held.stands_at(&call, CallLeft::Reported);
                 match answered(self.calls.settle(owner, reviewer, &call).await)? {
                     Settlement::Settled(result) => result.part,
                     Settlement::Stale => return Err(End::CustodyLost),
@@ -763,7 +767,7 @@ where
             }
             Admission::Stale => return Err(End::CustodyLost),
         };
-        held.consumed(&call);
+        held.stands_at(&call, CallLeft::Consumed);
         Ok(part)
     }
 
@@ -822,14 +826,39 @@ where
                 }
             };
             let event = &event;
-            let closed = until_known(&signal, || async move {
-                match self.calls.close_out_call(owner, reviewer, event).await {
-                    Ok(ClosedOut::Stale) => Attempt::Stale,
+            if call.left == CallLeft::Declared {
+                let closed = until_known(&signal, || async move {
+                    match self.calls.close_out_call(owner, reviewer, event).await {
+                        Ok(ClosedOut::Stale) => Attempt::Stale,
+                        answer => of_a_call(answer),
+                    }
+                })
+                .await;
+                if matches!(closed, Known::Gone) {
+                    return;
+                }
+                continue;
+            }
+            if call.left == CallLeft::Admitted {
+                let cancelled = until_known(&signal, || async move {
+                    match self.calls.cancel(owner, reviewer, event).await {
+                        Ok(Cancellation::Stale) => Attempt::Stale,
+                        answer => of_a_call(answer),
+                    }
+                })
+                .await;
+                if matches!(cancelled, Known::Gone) {
+                    return;
+                }
+            }
+            let settled = until_known(&signal, || async move {
+                match self.calls.settle(owner, reviewer, event).await {
+                    Ok(Settlement::Stale) => Attempt::Stale,
                     answer => of_a_call(answer),
                 }
             })
             .await;
-            if matches!(closed, Known::Gone) {
+            if matches!(settled, Known::Gone) {
                 return;
             }
         }

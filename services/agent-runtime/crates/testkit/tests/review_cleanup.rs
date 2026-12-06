@@ -13,7 +13,8 @@ use tetral_runtime_testkit::fake_gateway::OpenStream;
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::stored_reviews::{CloseAnswer, StoredClose, sidecar_of, trunk_of};
 use tetral_runtime_testkit::stored_thread::{
-    AdmissionAnswer, NO_EFFECT_TEXT, StoredThread, UNKNOWN_OUTCOME_TEXT, answer_stale, thread_of,
+    AdmissionAnswer, MachineEnd, NO_EFFECT_TEXT, StoredThread, UNKNOWN_OUTCOME_TEXT, answer_stale,
+    thread_of,
 };
 use tetral_runtime_testkit::{TestClock, run};
 
@@ -230,8 +231,6 @@ fn a_reviewers_command_whose_admission_has_no_known_end_is_closed_out_once_by_wh
             closes_with_text(&mut turns, "noted").await;
             turns.quiet().await;
 
-            let at_its_computer = look.0.is_some();
-            let event = trunk(&turns).call("look").expect("declared").event.clone();
             assert_eq!(
                 (
                     left(&turns),
@@ -243,7 +242,7 @@ fn a_reviewers_command_whose_admission_has_no_known_end_is_closed_out_once_by_wh
                     Left {
                         look: Some(look),
                         sent_to_a_computer: 1,
-                        cancelled: if at_its_computer { vec![event] } else { vec![] },
+                        cancelled: vec![],
                         closed_out: 1,
                         requests: vec![completed(), completed()],
                         records: vec![
@@ -263,7 +262,7 @@ fn a_reviewers_command_whose_admission_has_no_known_end_is_closed_out_once_by_wh
 }
 
 #[test]
-fn a_reviewers_command_at_its_computer_when_its_review_is_interrupted_or_passes_its_deadline_is_closed_out_once_which_cancels_it()
+fn a_reviewers_command_at_its_computer_when_its_review_is_interrupted_or_passes_its_deadline_is_cancelled_once_and_settled()
  {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
@@ -281,6 +280,9 @@ fn a_reviewers_command_at_its_computer_when_its_review_is_interrupted_or_passes_
             } else {
                 interrupted(&mut turns).await;
             }
+            let cancel = until_of_the_trunk(&mut turns, "CancelToolCall").await;
+            the_trunk(&mut turns).end_machine_call(&look, MachineEnd::UnknownOutcome);
+            turns.serve(cancel);
             if late {
                 closes_with_text(&mut turns, "noted").await;
             }
@@ -309,7 +311,7 @@ fn a_reviewers_command_at_its_computer_when_its_review_is_interrupted_or_passes_
                         )),
                         sent_to_a_computer: 1,
                         cancelled: vec![look],
-                        closed_out: 1,
+                        closed_out: 0,
                         requests: vec![completed()],
                         records,
                         decisions,
@@ -322,8 +324,7 @@ fn a_reviewers_command_at_its_computer_when_its_review_is_interrupted_or_passes_
 }
 
 #[test]
-fn a_reviewers_command_whose_result_was_reported_and_not_read_is_closed_out_once_with_that_result()
-{
+fn a_reviewers_command_whose_result_was_reported_and_not_read_is_settled_once_by_the_cleanup() {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
@@ -356,7 +357,7 @@ fn a_reviewers_command_whose_result_was_reported_and_not_read_is_closed_out_once
                     look: Some((Some(LAPTOP.to_owned()), Some((json!("origin"), false)))),
                     sent_to_a_computer: 1,
                     cancelled: vec![],
-                    closed_out: 1,
+                    closed_out: 0,
                     requests: vec![completed(), completed()],
                     records: vec![
                         failure_of("push", "runtime_failure", UNAVAILABLE),
@@ -364,7 +365,7 @@ fn a_reviewers_command_whose_result_was_reported_and_not_read_is_closed_out_once
                     ],
                     decisions: denied(&["push", "push_again"]),
                 },
-                0,
+                1,
                 trunk_of(THREAD),
                 vec![],
             )
@@ -479,12 +480,6 @@ fn a_reviewers_command_that_is_refused_admission_is_closed_out_and_the_reviewer_
                     _ => None,
                 })
                 .collect();
-            let event = trunk(&turns).call("look").expect("declared").event.clone();
-            let cancelled = if computer.is_some() {
-                vec![event]
-            } else {
-                vec![]
-            };
             assert_eq!(
                 (read, left(&turns)),
                 (
@@ -492,7 +487,7 @@ fn a_reviewers_command_that_is_refused_admission_is_closed_out_and_the_reviewer_
                     Left {
                         look: Some((computer, Some((json!(text), true)))),
                         sent_to_a_computer: 1,
-                        cancelled,
+                        cancelled: vec![],
                         closed_out: 1,
                         requests: vec![completed(), completed()],
                         records: vec![denial_of("push")],
@@ -582,6 +577,77 @@ fn a_closeout_with_no_known_answer_is_asked_again_until_the_call_holds_one_resul
                     denied(&["push", "push_again"]),
                 ),
                 "a closeout that {closeout:?}"
+            );
+        });
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unanswered {
+    TheCancel,
+    TheSettlement,
+}
+
+#[test]
+fn a_cancel_or_a_settlement_of_the_cleanup_with_no_known_answer_is_asked_again_and_the_command_at_its_computer_is_cancelled_by_one_answered_call_and_holds_one_result()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    for unanswered in [Unanswered::TheCancel, Unanswered::TheSettlement] {
+        run(TestClock::Paused, async {
+            let mut turns = turns_of(&recorded);
+            let _streams = reviewer_looks(&mut turns, &["push"]).await;
+            let awaited = until_of_the_trunk(&mut turns, "AwaitToolCall").await;
+            turns.serve(awaited);
+            turns.rest().await;
+            let look = trunk(&turns).call("look").expect("declared").event.clone();
+            interrupted(&mut turns).await;
+            let cancel = until_of_the_trunk(&mut turns, "CancelToolCall").await;
+            let cancel = match unanswered {
+                Unanswered::TheCancel => {
+                    let _ = cancel.fail(GrpcCode::Internal);
+                    until_of_the_trunk(&mut turns, "CancelToolCall").await
+                }
+                Unanswered::TheSettlement => cancel,
+            };
+            the_trunk(&mut turns).end_machine_call(&look, MachineEnd::UnknownOutcome);
+            turns.serve(cancel);
+            if unanswered == Unanswered::TheSettlement {
+                let settlement = until_of_the_trunk(&mut turns, "SettleMachineCallResult").await;
+                let _ = settlement.fail(GrpcCode::Internal);
+            }
+            turns.quiet().await;
+
+            let served = |method: &str| {
+                turns
+                    .methods
+                    .iter()
+                    .filter(|served| **served == method)
+                    .count()
+            };
+            assert_eq!(
+                (
+                    served("CancelToolCall"),
+                    served("SettleMachineCallResult"),
+                    left(&turns),
+                ),
+                (
+                    1,
+                    1,
+                    Left {
+                        look: Some((
+                            Some(LAPTOP.to_owned()),
+                            Some((json!(UNKNOWN_OUTCOME_TEXT), true))
+                        )),
+                        sent_to_a_computer: 1,
+                        cancelled: vec![look],
+                        closed_out: 0,
+                        requests: vec![completed()],
+                        records: vec![],
+                        decisions: vec![],
+                    }
+                ),
+                "with {unanswered:?} unanswered once"
             );
         });
     }
@@ -823,14 +889,16 @@ fn a_review_that_begins_while_the_trunk_is_cleaned_takes_a_place_beside_it_and_t
             let awaited = until_of_the_trunk(&mut turns, "AwaitToolCall").await;
             turns.serve(awaited);
             turns.rest().await;
+            let look = trunk(&turns).call("look").expect("declared").event.clone();
             tokio::time::advance(PAST_THE_REVIEW_DEADLINE).await;
-            let closeout = until_of_the_trunk(&mut turns, "CloseOutApprovalReviewerCall").await;
+            let cancel = until_of_the_trunk(&mut turns, "CancelToolCall").await;
             let beside = reviewer_answers(&mut turns, &decision("deny", "high", "No.")).await;
             turns
                 .until_stored(|stored| stored.call("push_again").is_some())
                 .await;
             turns.rest().await;
-            turns.serve(closeout);
+            the_trunk(&mut turns).end_machine_call(&look, MachineEnd::UnknownOutcome);
+            turns.serve(cancel);
             turns.rest().await;
             let mut next = turns.until_asked().await.open();
             next.send(tool_use(

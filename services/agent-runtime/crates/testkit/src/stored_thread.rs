@@ -692,13 +692,6 @@ impl StoredThread {
         if let Some(stored) = self.stored_result(index) {
             return Some(stored);
         }
-        let at_its_computer = self.calls[index]
-            .machine
-            .as_ref()
-            .is_some_and(|machine| machine.end.is_none());
-        if at_its_computer {
-            self.cancels.push(event.to_owned());
-        }
         let (output, is_error) = self.closing_result(index);
         let result = self.give_result(index, output, is_error, None);
         let waiting = std::mem::take(&mut self.awaiting);
