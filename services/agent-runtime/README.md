@@ -569,7 +569,8 @@ Controller, and `TETRAL_RUNTIME_THREAD_IDLE_MS`
 (default 1,800,000) how long a thread with nothing pending stays after its
 last activity; a swept thread is loaded again by its next input. A row that a
 load brought and no delivery has yet handed to the thread is not pending in
-it.
+it; what a review left on its reviewer thread is pending in the reviewed
+thread until it is settled.
 
 The exhaustive method policy in `agent-controller-method-policy.json` owns actual unary
 deadlines: reads 30 seconds, durable waits 35 seconds, ordinary writes and

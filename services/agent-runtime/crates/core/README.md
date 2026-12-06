@@ -699,7 +699,8 @@ another process's. A step with no known answer (`Unavailable`,
 `DeadlineExceeded`, `Internal`, `Unknown`, or an attempt past its deadline)
 is asked again, after 100 ms, 300 ms, 1 s, 3 s and then every 10 s, until it
 is answered or the thread's Scope stops; a step that is refused is left. The
-seat stays busy until the cleanup ends. A close that Agent Controller refuses
+seat stays busy until the cleanup ends, and a thread whose seat is busy does
+not leave memory at its idle time. A close that Agent Controller refuses
 is recorded once as the `ERROR` record `approval_review_lifecycle_failure`
 with the code `durable_close_rejected`.
 

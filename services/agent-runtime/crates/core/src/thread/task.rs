@@ -721,6 +721,7 @@ impl Resident {
                 let departure = match self.occupancy() {
                     Occupancy::Free
                         if self.stored.calls.open().is_empty()
+                            && !self.review_seat.owes_a_cleanup()
                             && now().duration_since(self.last_activity) >= idle =>
                     {
                         Departure::Left
