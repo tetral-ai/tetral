@@ -84,10 +84,6 @@ impl Seat {
         }
     }
 
-    pub fn owes_a_cleanup(&self) -> bool {
-        matches!(self, Seat::Busy { cleaned, .. } if !cleaned.is_set())
-    }
-
     pub fn release(&mut self, completed: Option<Arc<Conversation>>, leaves: Leaves) {
         let Seat::Busy { last, cleaned } = std::mem::take(self) else {
             panic!("a review of the trunk ends only while its conversation is busy");

@@ -128,13 +128,16 @@ and the wait for the delivery of an interrupt that refused a write end at
 once; a model reply in flight, a write that is out and the closing of a run
 are finished first. A yielded thread takes no turn again: it starts no run,
 no model request and no retry, and what was queued behind the step stays
-queued. The registry hands its Sessions over with it (`hand_over`): from
+queued. A thread that is asked to yield while the cleanup of one of its
+reviews is out rests only once that cleanup has ended. The registry hands
+its Sessions over with it (`hand_over`): from
 then on no Session is loaded, each Session is asked to yield its threads
 (a thread still loading is dropped and none is loaded after), then its
 binding is released under an operation ID made of the binding and its
 generation, and a released Session leaves the registry. A release that fails
 leaves its Session and is recorded as `runtime_binding_handoff_incomplete`;
-the answer names the handoffs that committed.
+the answer (`HandedOver`) names the handoffs that committed and the Sessions
+that were kept.
 
 A held interrupt closes the turn: an open model request is ended as
 interrupted with the interrupt's identity, otherwise the interrupt is
@@ -311,8 +314,13 @@ admits a staged answer (`reviewed` in `thread/reply.rs`), in four steps:
    Agent Controller has answered its declaration.
 
 After step 1 fails, or step 2 or 3 stops, the review's task still settles
-what the review left (`clean`), and a thread that leaves memory waits for
-that task with the rest of its Scope.
+what the review left (`clean`). The thread keeps a mark for the cleanup of
+every review it began, on its trunk or beside it, and waits for all of them
+before it rests for a hand-over and before it leaves memory by any exit: a
+load that is owed, a lost custody, a termination, a close. While it waits it
+answers its commands and takes no turn; only the stop of its Scope ends the
+wait early, as when its Session is cleaned up or the process passes its
+drain deadline.
 
 A call that runs on a computer carries one `SandboxPolicy` (`tools/sandbox.rs`):
 a cloud computer's, a user computer's baseline (its working directory
@@ -698,9 +706,12 @@ A `stale` answer ends the cleanup with nothing more written: the binding is
 another process's. A step with no known answer (`Unavailable`,
 `DeadlineExceeded`, `Internal`, `Unknown`, or an attempt past its deadline)
 is asked again, after 100 ms, 300 ms, 1 s, 3 s and then every 10 s, until it
-is answered or the thread's Scope stops; a step that is refused is left. The
-seat stays busy until the cleanup ends, and a thread whose seat is busy does
-not leave memory at its idle time. A close that Agent Controller refuses
+is answered or the thread's Scope stops; a step that is refused is left. A
+review that ended because the binding is another process's leaves nothing to
+clean, so no step is asked after its `stale` answer. The seat stays busy
+until the cleanup of its review ends, and a thread with a cleanup that has
+not ended, of the trunk or of a reviewer thread beside it, does not leave
+memory at its idle time. A close that Agent Controller refuses
 is recorded once as the `ERROR` record `approval_review_lifecycle_failure`
 with the code `durable_close_rejected`.
 

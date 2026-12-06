@@ -1004,6 +1004,9 @@ where
         async move {
             let mut held = Held::of(&input);
             let staged = reviewer.staged(&owner, &input, &cancel, &mut held).await;
+            if matches!(staged, Staged::CustodyLost) {
+                held = Held::of(&input);
+            }
             (staged, held)
         }
     }

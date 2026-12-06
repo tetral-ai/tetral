@@ -1,5 +1,7 @@
+use std::future::Future;
+
 use tetral_runtime_kernel::{
-    DEFAULT_QUEUE_BOUND, Mark, QueueReceiver, QueueSender, Spawner, StopSignal, bounded_queue,
+    DEFAULT_QUEUE_BOUND, Mark, QueueReceiver, QueueSender, Spawner, StopSignal, bounded_queue, race,
 };
 
 use crate::ids::ReviewToken;
@@ -12,6 +14,34 @@ pub(super) struct Verdict {
     token: ReviewToken,
     pub(super) staged: Staged,
     pub(super) recorded: QueueSender<Recorded>,
+}
+
+#[derive(Default)]
+pub(super) struct Cleanups(Vec<Mark>);
+
+impl Cleanups {
+    pub(super) fn begin(&mut self) -> Mark {
+        self.0.retain(|ended| !ended.is_set());
+        let ended = Mark::default();
+        self.0.push(ended.clone());
+        ended
+    }
+
+    pub(super) fn owed(&self) -> bool {
+        self.0.iter().any(|ended| !ended.is_set())
+    }
+
+    pub(super) fn ended(&self, signal: &StopSignal) -> impl Future<Output = ()> + use<> {
+        let begun = self.0.clone();
+        let signal = signal.clone();
+        async move {
+            for ended in begun {
+                if race(&signal, ended.wait()).await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 pub(super) struct Reviews {

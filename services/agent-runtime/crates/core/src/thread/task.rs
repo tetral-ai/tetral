@@ -27,6 +27,7 @@ use crate::thread::inputs::{
     Acceptance, AcceptedInput, InputContent, InterruptStanding, NoticeKind, QueuedNotice,
 };
 use crate::thread::notices::CatchUp;
+use crate::thread::reviews::Cleanups;
 use crate::thread::snapshot::{ThreadRole, ThreadSnapshot, ThreadStatus};
 use crate::thread::turn::{Desk, RunEnd, run_turn};
 use crate::tools::catalog::Toolbox;
@@ -393,6 +394,7 @@ where
         held_since,
         reviews_begun: ReviewToken(0),
         review_seat: Seat::Absent,
+        cleanups: Cleanups::default(),
         review_list: Arc::new(ReviewList::default()),
         developer_messages: setup.developer_messages,
     };
@@ -433,6 +435,7 @@ pub(super) struct Resident {
     pub(super) held_since: BTreeMap<EventId, Instant>,
     reviews_begun: ReviewToken,
     pub(super) review_seat: Seat,
+    pub(super) cleanups: Cleanups,
     pub(super) review_list: Arc<ReviewList>,
     developer_messages: DeveloperMessages,
 }
@@ -474,6 +477,7 @@ where
 {
     let exit = loop {
         if thread.yields() {
+            cleaned_up(&mut thread, &mut commands, &desk.signal).await;
             thread.rested(&desk.signal).await;
         } else if thread.has_a_turn_to_take() {
             thread.activity = Activity::InATurn;
@@ -497,11 +501,21 @@ where
             Ok(None) | Err(_) => break ThreadExit::Stopped,
         }
     };
+    cleaned_up(&mut thread, &mut commands, &desk.signal).await;
     commands.depart();
     ThreadEnd {
         exit,
         acknowledged: thread.stored.inputs.delivered(),
     }
+}
+
+async fn cleaned_up(
+    thread: &mut Resident,
+    commands: &mut QueueReceiver<ThreadCommand>,
+    signal: &StopSignal,
+) {
+    let ended = thread.cleanups.ended(signal);
+    through(thread, commands, signal, ended).await;
 }
 
 pub(super) async fn through<W: Future>(
@@ -721,7 +735,7 @@ impl Resident {
                 let departure = match self.occupancy() {
                     Occupancy::Free
                         if self.stored.calls.open().is_empty()
-                            && !self.review_seat.owes_a_cleanup()
+                            && !self.cleanups.owed()
                             && now().duration_since(self.last_activity) >= idle =>
                     {
                         Departure::Left

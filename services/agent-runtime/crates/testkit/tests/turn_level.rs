@@ -8,7 +8,7 @@ use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{
     HandoffId, RegistrationReceipt, ReleaseOperationId, RuntimeProcessId,
 };
-use tetral_runtime_core::session::{Handoff, Registration, RegistrySettings};
+use tetral_runtime_core::session::{HandedOver, Handoff, Registration, RegistrySettings};
 use tetral_runtime_core::session_config::parse_session_config;
 use tetral_runtime_core::tools::catalog::{ToolSpec, Toolbox};
 use tetral_runtime_kernel::{Either, Instant, Task, either, now};
@@ -3159,7 +3159,7 @@ fn without_a_sweep() -> RegistrySettings {
     }
 }
 
-fn hand_over(harness: &Harness) -> Task<Vec<Handoff>> {
+fn hand_over(harness: &Harness) -> Task<HandedOver> {
     let registry = harness.registry.clone();
     let signal = harness.root.signal();
     harness.root.spawn(async move {
@@ -3303,7 +3303,12 @@ fn a_session_that_hands_over_while_a_failed_read_of_its_thread_waits_reads_that_
         let release_held = turn.until("ReleaseRuntimeBinding").await;
         let while_handing_over = turn.settled_calls().await;
         released(release_held, "handoff_1");
-        let handed = handing.join().await.expect("the hand-over ends").len();
+        let handed = handing
+            .join()
+            .await
+            .expect("the hand-over ends")
+            .committed
+            .len();
         assert_eq!(
             (
                 turn.taken(),
@@ -3385,12 +3390,15 @@ fn a_hand_over_lets_the_reply_in_flight_end_its_turn_leaves_the_queued_input_unt
         assert_eq!(
             (handed, after),
             (
-                vec![Handoff {
-                    key: key(SESSION),
-                    fence: fence(SESSION),
-                    operation: ReleaseOperationId("release_bind_sesn_t_1".to_owned()),
-                    handoff: HandoffId("handoff_1".to_owned()),
-                }],
+                HandedOver {
+                    committed: vec![Handoff {
+                        key: key(SESSION),
+                        fence: fence(SESSION),
+                        operation: ReleaseOperationId("release_bind_sesn_t_1".to_owned()),
+                        handoff: HandoffId("handoff_1".to_owned()),
+                    }],
+                    kept: vec![],
+                },
                 (vec![], false, false),
             )
         );
@@ -3418,7 +3426,12 @@ fn a_hand_over_during_the_wait_before_a_retry_asks_no_model_again_and_releases_t
         let held = turn.until("ReleaseRuntimeBinding").await;
         let at = turn.offset_ms();
         released(held, "handoff_1");
-        let handed = handing.join().await.expect("the hand-over ends").len();
+        let handed = handing
+            .join()
+            .await
+            .expect("the hand-over ends")
+            .committed
+            .len();
         let after = (
             turn.settled_calls().await,
             turn.harness.gateway.try_next().is_some(),
@@ -3447,7 +3460,12 @@ fn a_hand_over_ends_the_load_of_a_session_that_is_not_yet_in_memory_and_releases
         let held = turn.until("ReleaseRuntimeBinding").await;
         let delivered = delivery.answer().await;
         released(held, "handoff_1");
-        let handed = handing.join().await.expect("the hand-over ends").len();
+        let handed = handing
+            .join()
+            .await
+            .expect("the hand-over ends")
+            .committed
+            .len();
         let after = (
             load.method,
             turn.settled_calls().await,
@@ -3513,7 +3531,10 @@ fn a_release_that_agent_controller_refuses_leaves_its_session_in_memory_and_is_r
         assert_eq!(
             (handed, in_memory(&turn.harness).await, incomplete),
             (
-                vec![],
+                HandedOver {
+                    committed: vec![],
+                    kept: vec![key(SESSION)],
+                },
                 true,
                 vec![json!([
                     SESSION,

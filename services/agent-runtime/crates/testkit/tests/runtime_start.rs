@@ -1147,6 +1147,73 @@ fn a_termination_takes_the_runtime_out_of_service_reports_it_draining_before_it_
 }
 
 #[test]
+fn a_termination_whose_release_agent_controller_refuses_keeps_its_session_and_the_command_fails_with_the_handoff_recorded_as_incomplete()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::RealOnOneThread, async {
+        let address = free_address();
+        let (mut runtime, config, process) = in_service(&recorded, address, "5000").await;
+        let call = runtime
+            .root
+            .spawn(accept_call(address, delivery(&config, &process, "sesn_1")));
+        let load = next_command_call(&mut runtime.agent_controller).await;
+        let _ = load.answer(&settled_load("rin_1"));
+        let delivered = call.join().await.expect("the delivery's task ends");
+
+        runtime.termination.set();
+        report_answer(next_call(&mut runtime.agent_controller).await);
+        let release = next_command_call(&mut runtime.agent_controller).await;
+        let released = release.method;
+        let _ = release.fail(GrpcCode::FailedPrecondition);
+        let ended = tokio::time::timeout(Duration::from_secs(5), runtime.started.join()).await;
+        let phase = match ended {
+            Ok(Ok(Err(failure))) => Some(failure.phase),
+            _ => None,
+        };
+        let after = calls_beside_reports(&mut runtime.agent_controller);
+        runtime.root.close().await;
+        assert_eq!(
+            (
+                delivered,
+                released,
+                phase,
+                after,
+                shutdown_records(&recorded)
+            ),
+            (
+                Ok("duplicate"),
+                "ReleaseRuntimeBinding",
+                Some(ProcessPhase::Wait),
+                vec![],
+                vec![
+                    json!([
+                        "runtime_process_draining",
+                        "draining",
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null
+                    ]),
+                    json!([
+                        "runtime_binding_handoff_incomplete",
+                        null,
+                        "sesn_1",
+                        "bind_sesn_1",
+                        1,
+                        "release_bind_sesn_1_1",
+                        null,
+                        "shutdown_error",
+                    ]),
+                ],
+            )
+        );
+    });
+}
+
+#[test]
 fn a_session_whose_step_does_not_end_within_the_drain_time_is_not_released_and_the_command_fails_with_the_drain_recorded_as_timed_out()
  {
     let recorded = recorded_telemetry();

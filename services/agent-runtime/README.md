@@ -536,7 +536,9 @@ asked to yield: a thread that waits for input, or for the time before a
 retry, rests at once; a thread inside a step ends that step first, which
 means the model reply it is receiving is stored to its end with its run's
 `idle`, a failed request is stored with its end, and a write that is out is
-waited for. A yielded thread starts no run, no model request and no retry,
+waited for, and the cleanup of a review of the thread is waited for until
+the commands of its reviewer thread hold their results. A yielded thread
+starts no run, no model request and no retry,
 and takes no input that was queued behind the step. A thread still loading
 is dropped and no thread is loaded. Once its threads rest, the Session's
 binding is released (`ReleaseRuntimeBinding`, one operation ID per binding
@@ -549,7 +551,8 @@ leaves only that Session in memory, is recorded as
 release; a released one is recorded as `runtime_binding_handoff_committed`.
 A Session that was still loading is released without waiting for its load.
 
-The command ends zero when every Session was released or refused. The
+The command ends zero when every Session was released, and nonzero when a
+release was refused or failed and its Session was kept. The
 drain has one deadline, `TETRAL_RUNTIME_DRAIN_TIMEOUT_MS` (default 45,000)
 from the signal: a Session whose step has not ended by then is not
 released, `shutdown_drain_timeout` is recorded, and the command ends

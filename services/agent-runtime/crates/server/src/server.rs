@@ -261,7 +261,14 @@ where
             let deadline = now() + config.drain_timeout;
             let handed = hand_over(&lifecycle, &registration, &registry, &owner);
             match within(deadline, handed).await {
-                Ok(handed) => handed,
+                Ok(Ok(Drain::Whole)) => Ok(()),
+                Ok(Ok(Drain::InPart)) => {
+                    return Err(CommandFailure {
+                        phase: ProcessPhase::Wait,
+                        cause: Cause::of(&SessionsKept),
+                    });
+                }
+                Ok(Err(failure)) => Err(failure),
                 Err(_) => {
                     return Err(drain_timed_out());
                 }
@@ -279,21 +286,35 @@ async fn hand_over<P: ProcessPort>(
     registration: &Registration,
     registry: &SessionRegistry,
     owner: &RuntimeStateOwner,
-) -> Result<(), LifecycleFailure> {
+) -> Result<Drain, LifecycleFailure> {
     lifecycle.report_draining(registration).await?;
     let signal = lifecycle.root.signal();
     let draining = lifecycle.keep_reporting(registration, owner, ReportedPhase::Draining);
     match either(registry.hand_over(&signal), draining).await {
-        Either::First(Ok(handoffs)) => {
-            for handoff in &handoffs {
+        Either::First(Ok(handed)) => {
+            for handoff in &handed.committed {
                 record_handoff(&lifecycle.process, handoff);
             }
-            Ok(())
+            if handed.kept.is_empty() {
+                Ok(Drain::Whole)
+            } else {
+                Ok(Drain::InPart)
+            }
         }
-        Either::First(Err(_)) => Ok(()),
-        Either::Second(ended) => ended,
+        Either::First(Err(_)) => Ok(Drain::Whole),
+        Either::Second(ended) => ended.map(|()| Drain::Whole),
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Drain {
+    Whole,
+    InPart,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("a session of the Runtime was kept because the release of its binding did not commit")]
+struct SessionsKept;
 
 #[derive(Debug, thiserror::Error)]
 #[error("the sessions of the Runtime were not all handed over within the drain time")]

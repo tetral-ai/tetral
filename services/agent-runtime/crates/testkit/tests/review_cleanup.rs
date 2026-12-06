@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tetral_runtime_core::grpc_code::GrpcCode;
+use tetral_runtime_core::ids::{RegistrationReceipt, RuntimeProcessId};
+use tetral_runtime_core::session::Registration;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::provider_gateway::v1::provider_context_item as gateway_item;
 use tetral_runtime_testkit::fake_agent_controller::HeldCall;
@@ -16,7 +18,7 @@ use tetral_runtime_testkit::stored_thread::{
     AdmissionAnswer, MachineEnd, NO_EFFECT_TEXT, StoredThread, UNKNOWN_OUTCOME_TEXT, answer_stale,
     thread_of,
 };
-use tetral_runtime_testkit::{TestClock, run};
+use tetral_runtime_testkit::{TestClock, registry_settings, run};
 
 use review_turns::*;
 use tool_turns::*;
@@ -395,8 +397,19 @@ fn a_cleanup_that_is_answered_stale_leaves_the_other_commands_of_its_review_as_t
             ));
         }
         looks.send(finished());
-        let admission = until_of_the_trunk(&mut turns, "AdmitToolCall").await;
-        answer_stale(admission);
+        let mut declared = 0;
+        let second = loop {
+            let held = until_of_the_trunk(&mut turns, "WriteEvent").await;
+            if is_a_declaration(&held) {
+                declared += 1;
+                if declared == 2 {
+                    break held;
+                }
+            }
+            turns.serve(held);
+        };
+        interrupted(&mut turns).await;
+        turns.serve(second);
         let closeout = turns.until("CloseOutApprovalReviewerCall").await;
         let _ = closeout.answer(&agent_controller::CloseOutApprovalReviewerCallResponse {
             outcome: Some(
@@ -422,7 +435,11 @@ fn a_cleanup_that_is_answered_stale_leaves_the_other_commands_of_its_review_as_t
                     sent_to_a_computer: 0,
                     cancelled: vec![],
                     closed_out: 0,
-                    requests: vec![completed()],
+                    requests: vec![(
+                        "approval_reviewer".to_owned(),
+                        "failed".to_owned(),
+                        Some("runtime_interrupted".to_owned())
+                    )],
                     records: vec![],
                     decisions: vec![],
                 }
@@ -939,6 +956,409 @@ fn a_review_that_its_deadline_or_an_interrupt_ends_while_the_write_of_a_block_ha
             });
         }
     }
+}
+
+async fn a_look_whose_review_passed_its_deadline(turns: &mut ToolTurns<'_>) -> HeldCall {
+    let awaited = until_of_the_trunk(turns, "AwaitToolCall").await;
+    turns.serve(awaited);
+    turns.rest().await;
+    tokio::time::advance(PAST_THE_REVIEW_DEADLINE).await;
+    until_of_the_trunk(turns, "CancelToolCall").await
+}
+
+fn answer_the_cancel(turns: &mut ToolTurns<'_>, cancel: HeldCall) {
+    let reviewer = turns
+        .reviews
+        .thread_mut(&thread_of(&cancel))
+        .expect("the reviewer thread of the cancel");
+    let look = reviewer.call("look").expect("declared").event.clone();
+    reviewer.end_machine_call(&look, MachineEnd::UnknownOutcome);
+    turns.serve(cancel);
+}
+
+async fn says_it_is_done(turns: &mut ToolTurns<'_>) -> HeldCall {
+    let mut model = turns.until_asked().await.open();
+    model.send(said("evt_done", "done"));
+    model.send(finished());
+    turns.until("FinishIdle").await
+}
+
+fn the_look_of(turns: &ToolTurns<'_>, reviewer: &str) -> Option<(Value, bool)> {
+    turns
+        .reviews
+        .thread(reviewer)
+        .expect("the reviewer thread")
+        .call("look")
+        .expect("declared")
+        .result
+        .as_ref()
+        .map(|result| (result.output.clone(), result.is_error))
+}
+
+fn settled_with_no_known_outcome() -> Option<(Value, bool)> {
+    Some((json!(UNKNOWN_OUTCOME_TEXT), true))
+}
+
+#[test]
+fn a_thread_whose_idle_write_has_no_known_answer_is_read_again_only_once_the_cleanup_of_its_review_has_ended()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let _streams = reviewer_looks(&mut turns, &["push"]).await;
+        let cancel = a_look_whose_review_passed_its_deadline(&mut turns).await;
+        let mut idle = says_it_is_done(&mut turns).await;
+        let loads = turns.loads;
+        for _ in 0..2 {
+            turns.serve(idle.losing_its_answer());
+            idle = turns.until("FinishIdle").await;
+        }
+        turns.serve(idle.losing_its_answer());
+        turns.rest().await;
+        assert_eq!(
+            (turns.loads - loads, the_look_of(&turns, &trunk_of(THREAD))),
+            (0, None),
+            "while the cancel of its review's cleanup has no answer the thread is not read again"
+        );
+        let _ = cancel.fail(GrpcCode::Internal);
+        let cancel = until_of_the_trunk(&mut turns, "CancelToolCall").await;
+        let read_again_before_the_cancel_is_answered = turns.loads - loads;
+        answer_the_cancel(&mut turns, cancel);
+        turns.quiet().await;
+        assert_eq!(
+            (
+                read_again_before_the_cancel_is_answered,
+                turns.loads - loads,
+                the_look_of(&turns, &trunk_of(THREAD)),
+            ),
+            (0, 1, settled_with_no_known_outcome()),
+            "the thread is read again once, after the reviewer's command holds its result"
+        );
+    });
+}
+
+async fn registered(turns: &ToolTurns<'_>) {
+    turns
+        .harness
+        .registry
+        .registered(
+            Registration {
+                process: RuntimeProcessId(runtime_commands::PROCESS.to_owned()),
+                receipt: RegistrationReceipt("receipt".to_owned()),
+            },
+            &turns.harness.root.signal(),
+        )
+        .await
+        .expect("the registry takes the registration");
+}
+
+#[test]
+fn a_session_told_to_hand_over_releases_its_binding_only_once_the_cleanup_of_a_review_of_its_thread_has_ended()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let _streams = reviewer_looks(&mut turns, &["push"]).await;
+        let cancel = a_look_whose_review_passed_its_deadline(&mut turns).await;
+        let idle = says_it_is_done(&mut turns).await;
+        turns.serve(idle);
+        turns.rest().await;
+        registered(&turns).await;
+        let registry = turns.harness.registry.clone();
+        let signal = turns.harness.root.signal();
+        let handing = turns.harness.root.spawn(async move {
+            registry
+                .hand_over(&signal)
+                .await
+                .expect("the registry ends its hand-over")
+        });
+        let first = tokio::time::Instant::now();
+        let _ = cancel.fail(GrpcCode::Internal);
+        let mut asked_beside_the_cancel = Vec::new();
+        let mut released_early = Vec::new();
+        let mut cancels = 0;
+        while let Ok(held) =
+            tokio::time::timeout_at(first + Duration::from_secs(30), turns.until_any()).await
+        {
+            if held.method == "CancelToolCall" {
+                cancels += 1;
+                let _ = held.fail(GrpcCode::Internal);
+            } else if held.method == "ReleaseRuntimeBinding" {
+                asked_beside_the_cancel.push(held.method);
+                released_early.push(held);
+            } else {
+                asked_beside_the_cancel.push(held.method);
+                turns.serve(held);
+            }
+        }
+        assert_eq!(
+            (asked_beside_the_cancel, cancels > 4),
+            (vec![], true),
+            "while the cancel of its review's cleanup has no known answer it is asked again and the Session's binding is not released"
+        );
+        let cancel = until_of_the_trunk(&mut turns, "CancelToolCall").await;
+        answer_the_cancel(&mut turns, cancel);
+        let release = turns.until("ReleaseRuntimeBinding").await;
+        let look_at_the_release = the_look_of(&turns, &trunk_of(THREAD));
+        let asked: agent_controller::ReleaseRuntimeBindingRequest = release.request();
+        let _ = release.answer(&agent_controller::ReleaseRuntimeBindingResponse {
+            operation_id: asked.operation_id,
+            handoff_id: "handoff_1".to_owned(),
+            ..Default::default()
+        });
+        let handed = handing.join().await.expect("the hand-over ends");
+        assert_eq!(
+            (look_at_the_release, handed.committed.len(), handed.kept),
+            (settled_with_no_known_outcome(), 1, vec![]),
+            "the binding is released with the reviewer's command settled"
+        );
+    });
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ended {
+    TheMainThread,
+    AChild,
+}
+
+#[test]
+fn a_thread_that_ends_for_good_asks_the_cancel_of_its_reviews_cleanup_again_until_the_reviewers_command_holds_its_result()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    for ended in [Ended::TheMainThread, Ended::AChild] {
+        run(TestClock::Paused, async {
+            let config = offering_sub_agents(
+                tool_config(1, runtime_commands::MODEL, &every_tool("auto")),
+                json!([{"name": "Lead", "self": true, "description": "Leads."}]),
+                true,
+            );
+            let mut turns = ToolTurns::start(&recorded, registry_settings(), config);
+            turns.child = Some((
+                CHILD.to_owned(),
+                StoredThread::default().of_a_child(
+                    "digger",
+                    agent_controller::loaded_thread::Agent::SelfCopy(
+                        agent_controller::SelfCopyAgent {},
+                    ),
+                ),
+            ));
+            let input = match ended {
+                Ended::TheMainThread => turns.message("rin_1"),
+                Ended::AChild => turns.child_message("rin_c"),
+            };
+            turns
+                .answered(input)
+                .await
+                .expect("the message is accepted");
+            let mut stream = turns.until_asked().await.open();
+            stream.send(tool_use(
+                "push",
+                "exec_command",
+                &escalated(LAPTOP, "git push"),
+            ));
+            stream.send(finished());
+            let (asked, mut looks) = reviewer_is_asked(&mut turns).await;
+            let reviewer = asked.session_thread_id;
+            looks.send(tool_use(
+                "look",
+                "exec_command",
+                &json!({"cmd": "git remote -v"}),
+            ));
+            looks.send(finished());
+            let awaited = turns.until("AwaitToolCall").await;
+            turns.serve(awaited);
+            turns.rest().await;
+            tokio::time::advance(PAST_THE_REVIEW_DEADLINE).await;
+            let cancel = turns.until("CancelToolCall").await;
+            let mut next = turns.until_asked().await.open();
+            next.send(provider_error_that_ends_the_thread(
+                "provider_stream_limit_exceeded",
+            ));
+            let termination = turns.until("CommitRuntimeTermination").await;
+            let of_the_thread = thread_of(&termination);
+            turns.serve(termination);
+            turns.rest().await;
+            let _ = cancel.fail(GrpcCode::Internal);
+            let asked_again = turns.next_before_quiet().await;
+            assert_eq!(
+                (
+                    of_the_thread.as_str(),
+                    asked_again
+                        .as_ref()
+                        .map(|held| (held.method, thread_of(held))),
+                ),
+                (
+                    match ended {
+                        Ended::TheMainThread => THREAD,
+                        Ended::AChild => CHILD,
+                    },
+                    Some(("CancelToolCall", reviewer.clone())),
+                ),
+                "after {ended:?} ended for good the cancel of its review's cleanup is asked again"
+            );
+            answer_the_cancel(&mut turns, asked_again.expect("the cancel asked again"));
+            turns.quiet().await;
+            assert_eq!(
+                the_look_of(&turns, &reviewer),
+                settled_with_no_known_outcome(),
+                "after {ended:?} ended for good the reviewer's command holds its result"
+            );
+        });
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CancelBeside {
+    AnsweredAfterTheIdleTime,
+    AnsweredStale,
+}
+
+#[test]
+fn a_thread_stays_in_memory_past_its_idle_time_while_the_cancel_of_a_review_beside_its_trunk_is_asked_again_and_leaves_once_it_is_answered_with_the_trunk_as_it_was()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    for answered in [
+        CancelBeside::AnsweredAfterTheIdleTime,
+        CancelBeside::AnsweredStale,
+    ] {
+        run(TestClock::Paused, async {
+            let mut turns = turns_of(&recorded);
+            let settings = registry_settings();
+            let _streams = reviewer_looks(&mut turns, &["push", "push_again"]).await;
+            let of_the_trunk = a_look_whose_review_passed_its_deadline(&mut turns).await;
+            let (asked, mut looks) = reviewer_is_asked(&mut turns).await;
+            let beside = asked.session_thread_id;
+            looks.send(tool_use(
+                "look",
+                "exec_command",
+                &json!({"cmd": "git remote -v"}),
+            ));
+            looks.send(finished());
+            let awaited = turns.until("AwaitToolCall").await;
+            let awaited_by = thread_of(&awaited);
+            turns.serve(awaited);
+            answer_the_cancel(&mut turns, of_the_trunk);
+            turns.rest().await;
+            tokio::time::advance(PAST_THE_REVIEW_DEADLINE).await;
+            let cancel = turns.until("CancelToolCall").await;
+            let cancelled_for = thread_of(&cancel);
+            let idle = says_it_is_done(&mut turns).await;
+            turns.serve(idle);
+            turns.rest().await;
+            let trunk_before = (
+                trunk(&turns).provider_context(),
+                the_look_of(&turns, &trunk_of(THREAD)),
+            );
+            let loads = turns.loads;
+            assert_eq!(
+                (
+                    awaited_by == beside,
+                    cancelled_for == beside,
+                    beside != trunk_of(THREAD),
+                    trunk_before.1.clone(),
+                ),
+                (true, true, true, settled_with_no_known_outcome()),
+                "the second review ran its command beside the trunk, whose own command is settled"
+            );
+            if answered == CancelBeside::AnsweredStale {
+                answer_stale(cancel);
+                let mut asked_after = Vec::new();
+                while let Some(held) = turns.next_before_quiet().await {
+                    asked_after.push((held.method, thread_of(&held)));
+                    turns.serve(held);
+                }
+                assert_eq!(
+                    (
+                        asked_after,
+                        the_look_of(&turns, &beside),
+                        (
+                            trunk(&turns).provider_context(),
+                            the_look_of(&turns, &trunk_of(THREAD)),
+                        ) == trunk_before,
+                    ),
+                    (vec![], None, true),
+                    "a cancel answered that the Session is another's is asked no more"
+                );
+                return;
+            }
+            let first = tokio::time::Instant::now();
+            let _ = cancel.fail(GrpcCode::Internal);
+            let watched = settings.thread_idle + settings.thread_sweep_interval * 3;
+            let mut asked_again = Vec::new();
+            while let Ok(held) = tokio::time::timeout_at(first + watched, turns.until_any()).await {
+                if held.method == "CancelToolCall" {
+                    asked_again.push(first.elapsed());
+                    let _ = held.fail(GrpcCode::Internal);
+                } else {
+                    turns.serve(held);
+                }
+            }
+            let before_the_idle_time = asked_again
+                .iter()
+                .filter(|at| **at < settings.thread_idle)
+                .count();
+            let last = asked_again.last().copied().unwrap_or_default();
+            assert_eq!(
+                (
+                    before_the_idle_time > 4,
+                    watched - last < Duration::from_secs(10),
+                    turns.loads - loads,
+                    the_look_of(&turns, &beside),
+                ),
+                (true, true, 0, None),
+                "the cancel beside the trunk is asked again before the idle time and past it; it was last asked {last:?} into {watched:?}"
+            );
+            let cancel = turns.until("CancelToolCall").await;
+            answer_the_cancel(&mut turns, cancel);
+            turns.quiet().await;
+            let settled = (
+                the_look_of(&turns, &beside),
+                (
+                    trunk(&turns).provider_context(),
+                    the_look_of(&turns, &trunk_of(THREAD)),
+                ) == trunk_before,
+                turns.loads - loads,
+            );
+            tokio::time::advance(settings.thread_idle + settings.thread_sweep_interval).await;
+            turns.quiet().await;
+            let after = turns.message("rin_after");
+            turns
+                .answered(after)
+                .await
+                .expect("the message is accepted");
+            assert_eq!(
+                (settled, turns.loads - loads),
+                ((settled_with_no_known_outcome(), true, 0), 1),
+                "once the cancel is answered the command beside the trunk holds its result, the trunk is as it was, and the thread leaves at its idle time"
+            );
+        });
+    }
+}
+
+#[test]
+fn a_review_whose_wait_for_its_reviewers_command_is_answered_stale_asks_nothing_more_for_its_reviewer_thread()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let _streams = reviewer_looks(&mut turns, &["push"]).await;
+        answer_stale(until_of_the_trunk(&mut turns, "AwaitToolCall").await);
+        let mut asked_after = Vec::new();
+        while let Some(held) = turns.next_before_quiet().await {
+            asked_after.push((held.method, thread_of(&held)));
+            answer_stale(held);
+        }
+        assert_eq!(
+            (asked_after, the_look_of(&turns, &trunk_of(THREAD))),
+            (vec![], None),
+            "after the wait was answered that the Session is another's"
+        );
+    });
 }
 
 fn decisions_of(turns: &ToolTurns<'_>) -> Vec<(String, String)> {

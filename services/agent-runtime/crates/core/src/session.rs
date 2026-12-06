@@ -130,6 +130,12 @@ pub struct Handoff {
     pub handoff: HandoffId,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HandedOver {
+    pub committed: Vec<Handoff>,
+    pub kept: Vec<SessionKey>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Registration {
     pub process: RuntimeProcessId,
@@ -288,9 +294,9 @@ enum SessionStanding {
 }
 
 struct HandOver {
-    reply: QueueSender<Vec<Handoff>>,
+    reply: QueueSender<HandedOver>,
     pending: usize,
-    committed: Vec<Handoff>,
+    handed: HandedOver,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -459,7 +465,7 @@ enum RegistryMessage {
         outcome: ConfigOutcome,
     },
     Registered(Registration),
-    HandOver(QueueSender<Vec<Handoff>>),
+    HandOver(QueueSender<HandedOver>),
     HandedOver {
         residency: Residency,
         release: BindingRelease,
@@ -620,7 +626,7 @@ impl SessionRegistry {
             .map_err(|_| Stopped)
     }
 
-    pub async fn hand_over(&self, signal: &StopSignal) -> Result<Vec<Handoff>, Stopped> {
+    pub async fn hand_over(&self, signal: &StopSignal) -> Result<HandedOver, Stopped> {
         self.ask(RegistryMessage::HandOver, signal).await
     }
 
@@ -1026,16 +1032,18 @@ where
         }
     }
 
-    async fn hand_over(&mut self, reply: QueueSender<Vec<Handoff>>, signal: &StopSignal) {
+    async fn hand_over(&mut self, reply: QueueSender<HandedOver>, signal: &StopSignal) {
         let registration = match (&self.registration, &self.handing_over) {
             (Some(registration), None) => registration.clone(),
-            (None, _) | (_, Some(_)) => return answer(&reply, Vec::new(), signal).await,
+            (None, _) | (_, Some(_)) => {
+                return answer(&reply, HandedOver::default(), signal).await;
+            }
         };
         let held: Vec<SessionKey> = self.sessions.keys().cloned().collect();
         self.handing_over = Some(HandOver {
             reply,
             pending: held.len(),
-            committed: Vec::new(),
+            handed: HandedOver::default(),
         });
         for key in held {
             let Some(entry) = self.sessions.get(&key) else {
@@ -1106,7 +1114,7 @@ where
         handing_over.pending -= 1;
         match handoff {
             Ok(handoff) => {
-                handing_over.committed.push(Handoff {
+                handing_over.handed.committed.push(Handoff {
                     key: key.clone(),
                     fence,
                     operation: release.operation,
@@ -1117,7 +1125,10 @@ where
                         .await;
                 }
             }
-            Err(failure) => record_handoff_incomplete(&key, &fence, &release.operation, &failure),
+            Err(failure) => {
+                record_handoff_incomplete(&key, &fence, &release.operation, &failure);
+                handing_over.handed.kept.push(key);
+            }
         }
         self.end_the_hand_over(signal).await;
     }
@@ -1126,8 +1137,8 @@ where
         if let Some(handing_over) = self.handing_over.as_mut()
             && handing_over.pending == 0
         {
-            let committed = std::mem::take(&mut handing_over.committed);
-            answer(&handing_over.reply, committed, signal).await;
+            let handed = std::mem::take(&mut handing_over.handed);
+            answer(&handing_over.reply, handed, signal).await;
         }
     }
 

@@ -285,7 +285,7 @@ where
                 Err(failure) => return Err(failed_call(&failure, Refusal::OfATurnWrite)),
             }
         };
-        let cleaned = Mark::default();
+        let cleaned = thread.cleanups.begin();
         let taken = thread.review_seat.take(&messages, &cleaned);
         let place = taken.place;
         let history: Arc<[Arc<ContextEntry>]> = thread
