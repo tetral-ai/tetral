@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
@@ -377,8 +379,10 @@ func TestTheLossOfARuntimeAndTheStopOfTheNextWhileOneSubAgentWaitsForItsDevelope
 	v.runtime.signal(syscall.SIGTERM)
 	v.theRuntimeToldToStopDrains()
 	v.provider.release("runs again")
-	if failed, released := v.runtime.awaitExit(30*time.Second), len(v.controller.callsOf("ReleaseRuntimeBinding")); failed || released != 1 {
-		t.Fatalf("the Runtime told to stop ended failed=%t after %d releases of its binding; want it to end well after one", failed, released)
+	failed, releases, waits := v.runtime.awaitExit(30*time.Second), v.controller.callsOf("ReleaseRuntimeBinding"), c.count(`SELECT count(*) FROM session_tool_calls WHERE session_id = $1 AND tool_name = 'wait_agent' AND result_event_id IS NULL`, session)
+	if !failed || len(releases) != 1 || releases[0].code != codes.FailedPrecondition || len(releases[0].answers) != 0 || waits != 1 {
+		t.Fatalf("the Runtime told to stop ended failed=%t after %d releases of its binding, with %d waits of the main thread for its sub-agent that hold no result; want one release that Agent Controller refuses for the one wait that is out, and the Runtime to end with a failure",
+			failed, len(releases), waits)
 	}
 	if children := c.storedChildren(session); children != waiting {
 		t.Fatalf("with no Runtime after the stop the children are stored as %q; want the reply of the one at work stored to its end, %q", children, waiting)
