@@ -43,6 +43,21 @@ const PARKED: &str = "parked";
 const CLOSED: &str = "closed_for_runtime";
 const MACHINE_TOOL: &str = "machine_tool";
 
+pub fn developer_message_content(texts: &[&str]) -> String {
+    Value::Array(
+        texts
+            .iter()
+            .map(|text| {
+                json!({
+                    "type": "user.message",
+                    "content": [{"type": "text", "text": text}],
+                })
+            })
+            .collect(),
+    )
+    .to_string()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum MachineEnd {
     Completed { output: Value, is_error: bool },
@@ -266,9 +281,13 @@ impl StoredThread {
 
     pub fn place_in_mailbox(&mut self, input: &str, order: i64) {
         let text = self.texts.get(input).map_or(input, String::as_str);
-        let content =
-            json!([{"type": "user.message", "content": [{"type": "text", "text": text}]}]);
-        self.place_row(input, order, MESSAGES, content.to_string());
+        let content = developer_message_content(&[text]);
+        self.place_row(input, order, MESSAGES, content);
+    }
+
+    pub fn place_message(&mut self, input: &str, order: i64, text: &str) {
+        self.texts.insert(input.to_owned(), text.to_owned());
+        self.place_in_mailbox(input, order);
     }
 
     pub fn place_interrupt(&mut self, interrupt: &str, order: i64) {
@@ -404,18 +423,7 @@ impl StoredThread {
                     runtime_input_id: (*input).to_owned(),
                     accept_order: *order,
                     stored_bytes: *stored,
-                    content_json: Value::Array(
-                        texts
-                            .iter()
-                            .map(|text| {
-                                json!({
-                                    "type": "user.message",
-                                    "content": [{"type": "text", "text": text}],
-                                })
-                            })
-                            .collect(),
-                    )
-                    .to_string(),
+                    content_json: developer_message_content(texts),
                 },
             )
             .collect();

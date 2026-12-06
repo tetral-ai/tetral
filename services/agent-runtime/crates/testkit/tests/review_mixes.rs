@@ -15,7 +15,9 @@ use runtime_commands::{
 };
 use serde_json::{Value, json};
 use tetral_runtime_core::grpc_code::GrpcCode;
+use tetral_runtime_core::ids::ByteCount;
 use tetral_runtime_core::ports::model_port::BLOCKS_OF_A_REPLY;
+use tetral_runtime_core::session::RegistrySettings;
 use tetral_runtime_kernel::{Either, either};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::SelfCopyAgent;
@@ -27,7 +29,8 @@ use tetral_runtime_testkit::fake_gateway::{HeldRequest, OpenStream};
 use tetral_runtime_testkit::runtime_harness::{Recorded, recorded_telemetry};
 use tetral_runtime_testkit::stored_reviews::trunk_of;
 use tetral_runtime_testkit::stored_thread::{
-    AdmissionAnswer, MachineEnd, StoredCall, StoredThread, thread_of,
+    AdmissionAnswer, MachineEnd, NOT_EXECUTED_TEXT, StoredCall, StoredThread,
+    developer_message_content, thread_of,
 };
 use tetral_runtime_testkit::{TestClock, registry_settings, run};
 
@@ -40,12 +43,18 @@ const GROUP_VARIABLE: &str = "TETRAL_REVIEW_MIX_GROUP";
 const DEFAULT_SEED: u64 = 20_261_205;
 const DEFAULT_GROUPS: u64 = 1_500;
 const THREADS: [&str; 2] = [THREAD, CHILD];
-const ROW: i64 = 400;
+const MESSAGE_BUDGET: i64 = 1_000;
+const PADDINGS_OF_A_MESSAGE: [usize; 3] = [0, 120, 260];
+const EARLIER_MESSAGES: &str = "[Earlier user messages are not listed.]";
+const MESSAGES_BESIDE_THE_TRANSCRIPT: &str = "[User messages that the transcript does not hold]";
 const DENIALS_OF_A_RUN: u32 = 3;
 const IDLE_KEPT: Duration = Duration::from_secs(25 * 60);
 const IDLE_LEFT: Duration = Duration::from_secs(33 * 60);
 const TOO_LARGE_A_POLICY: usize = 65_537;
 const REVIEW_DEADLINE: Duration = Duration::from_secs(90);
+const CLEANUP_ASKED_AGAIN_WITHIN: Duration = Duration::from_secs(16);
+const ATTEMPT_OF_A_CLEANUP: Duration = Duration::from_secs(3);
+const SWEEP: Duration = Duration::from_secs(60);
 
 struct Dice(u64);
 
@@ -147,6 +156,7 @@ struct Review {
     last: gateway::ProviderRequest,
     looks: u64,
     looking: Option<String>,
+    not_run: bool,
     verdict: Option<Verdict>,
     began: tokio::time::Instant,
 }
@@ -171,8 +181,16 @@ enum Leaning {
 struct Message {
     input: String,
     order: i64,
+    stored: i64,
     texts: Vec<String>,
     withdrawn: bool,
+}
+
+struct Arrival {
+    state: &'static str,
+    event: &'static str,
+    readers: [bool; 2],
+    text: String,
 }
 
 #[derive(Default)]
@@ -185,6 +203,8 @@ struct Oracle {
     active_at: [Option<tokio::time::Instant>; 2],
     limited: BTreeSet<(usize, usize)>,
     left_memory: [bool; 2],
+    arrivals: Vec<Arrival>,
+    refilled: bool,
 }
 
 struct Mix<'r, 'c> {
@@ -263,7 +283,7 @@ impl<'r, 'c> Mix<'r, 'c> {
             true,
         );
         let harness =
-            start_reading_its_policy(recorded, registry_settings(), folder.join("policy"));
+            start_reading_its_policy(recorded, settings_of_the_mix(), folder.join("policy"));
         let mut turns = ToolTurns::over(recorded, harness, config);
         turns.child = Some((
             CHILD.to_owned(),
@@ -355,29 +375,137 @@ impl<'r, 'c> Mix<'r, 'c> {
         self.cells.hit(state, event);
     }
 
-    fn refresh_the_listed_messages(&mut self) {
+    fn listed_within(&self, budget: i64) -> (Vec<&Message>, bool) {
         let stored = &self.turns.stored;
-        let rows: Vec<(String, i64, Vec<String>)> = self
-            .messages
-            .iter()
-            .filter(|message| {
-                !(stored.has_settled(&message.input)
-                    && !stored.committed_inputs().contains(&message.input))
+        let mut listed = Vec::new();
+        let mut total = 0;
+        let mut has_earlier = false;
+        for message in self.messages.iter().rev().filter(|message| {
+            !(stored.has_settled(&message.input)
+                && !stored.committed_inputs().contains(&message.input))
+        }) {
+            if !listed.is_empty() && total + message.stored > budget {
+                has_earlier = true;
+                break;
+            }
+            total += message.stored;
+            listed.push(message);
+        }
+        listed.reverse();
+        (listed, has_earlier)
+    }
+
+    fn refresh_the_listed_messages(&mut self, budget: i64) {
+        let (listed, has_earlier) = self.listed_within(budget);
+        let rows: Vec<(String, i64, i64, Vec<String>)> = listed
+            .into_iter()
+            .map(|message| {
+                (
+                    message.input.clone(),
+                    message.order,
+                    message.stored,
+                    message.texts.clone(),
+                )
             })
-            .map(|message| (message.input.clone(), message.order, message.texts.clone()))
             .collect();
         let texts: Vec<Vec<&str>> = rows
             .iter()
-            .map(|(_, _, texts)| texts.iter().map(String::as_str).collect())
+            .map(|(_, _, _, texts)| texts.iter().map(String::as_str).collect())
             .collect();
         let listed: Vec<(&str, i64, i64, &[&str])> = rows
             .iter()
             .zip(&texts)
-            .map(|((input, order, _), texts)| (input.as_str(), *order, ROW, texts.as_slice()))
+            .map(|((input, order, stored, _), texts)| {
+                (input.as_str(), *order, *stored, texts.as_slice())
+            })
             .collect();
-        self.turns.stored.list_developer_messages(&listed, false);
+        self.turns
+            .stored
+            .list_developer_messages(&listed, has_earlier);
         if let Some((_, child)) = self.turns.child.as_mut() {
-            child.list_developer_messages(&listed, false);
+            child.list_developer_messages(&listed, has_earlier);
+        }
+    }
+
+    fn reads_the_listed_messages(
+        &mut self,
+        side: usize,
+        mark: &str,
+        request: &gateway::ProviderRequest,
+    ) {
+        let (listed, has_earlier) = self.listed_within(MESSAGE_BUDGET);
+        let listed: Vec<String> = listed
+            .into_iter()
+            .flat_map(|message| message.texts.iter().cloned())
+            .collect();
+        let fresh = self.oracle.kept[side].is_none();
+        let texts = texts_of(request);
+        let opening = request.context.last().map_or(0, |entry| {
+            entry
+                .content
+                .iter()
+                .filter(|item| {
+                    matches!(
+                        item.value,
+                        Some(gateway::provider_context_item::Value::Text(_))
+                    )
+                })
+                .count()
+        });
+        let beside = texts[texts.len() - opening..].iter().position(|text| {
+            text.starts_with(EARLIER_MESSAGES) || text.starts_with(MESSAGES_BESIDE_THE_TRANSCRIPT)
+        });
+        let beside = beside.map(|position| texts.len() - opening + position);
+        let lines: Vec<&str> = beside
+            .map(|position| texts[position].lines().collect())
+            .unwrap_or_default();
+        let given: Vec<String> = lines
+            .iter()
+            .filter_map(|line| line.split_once("] user: "))
+            .map(|(_, text)| text.to_owned())
+            .collect();
+        let held_elsewhere = |text: &String| {
+            texts
+                .iter()
+                .enumerate()
+                .any(|(position, other)| Some(position) != beside && other.contains(text.as_str()))
+        };
+        let owed: Vec<String> = listed
+            .iter()
+            .filter(|text| !held_elsewhere(text))
+            .cloned()
+            .collect();
+        assert_eq!(
+            (lines.first() == Some(&EARLIER_MESSAGES), given),
+            (fresh && has_earlier, owed),
+            "the review of {mark} is given the messages that are listed within {MESSAGE_BUDGET} bytes, {listed:?}, and its transcript does not hold; all texts: {texts:#?}"
+        );
+        let cell = match (fresh, has_earlier) {
+            (true, true) => "leave earlier ones out of a new conversation",
+            (true, false) => "are all given to a new conversation",
+            (false, true) => "leave earlier ones out while a conversation goes on",
+            (false, false) => "are all listed while a conversation goes on",
+        };
+        self.cells.hit("the listed messages", cell);
+        if std::mem::take(&mut self.oracle.refilled) {
+            self.cells.hit(
+                "a withdrawn message",
+                "gives its place in the list to an earlier one",
+            );
+        }
+        self.reads_what_arrived(side, &texts);
+    }
+
+    fn reads_what_arrived(&mut self, side: usize, texts: &[String]) {
+        let (read, waiting): (Vec<Arrival>, Vec<Arrival>) =
+            std::mem::take(&mut self.oracle.arrivals)
+                .into_iter()
+                .partition(|arrival| {
+                    arrival.readers[side] && texts.iter().any(|text| text.contains(&arrival.text))
+                });
+        self.oracle.arrivals = waiting;
+        for arrival in read {
+            self.cells.hit(arrival.state, arrival.event);
         }
     }
 
@@ -399,7 +527,10 @@ impl<'r, 'c> Mix<'r, 'c> {
         });
         match method {
             "LoadContext" => {
-                self.refresh_the_listed_messages();
+                let budget = held
+                    .request::<agent_controller::LoadContextRequest>()
+                    .developer_message_budget_bytes;
+                self.refresh_the_listed_messages(budget);
                 if thread == THREAD {
                     self.down = false;
                 }
@@ -465,6 +596,25 @@ impl<'r, 'c> Mix<'r, 'c> {
                 }
                 return;
             }
+            if is_a_record(&held)
+                && let Some((written, earlier)) = self.held_record.take_if(|(_, earlier)| {
+                    earlier
+                        .request::<agent_controller::WriteEventRequest>()
+                        .runtime_write_id
+                        == held
+                            .request::<agent_controller::WriteEventRequest>()
+                            .runtime_write_id
+                })
+            {
+                self.note("  sent again, and both are stored".to_owned());
+                self.cells
+                    .hit("a review's record", "is sent again past its deadline");
+                self.turns.serve(earlier);
+                self.turns.serve(held);
+                self.judge_what_is_declared();
+                assert_eq!(written, side);
+                return;
+            }
             if is_a_record(&held) && self.sides[side].hold_record && self.held_record.is_none() {
                 self.sides[side].hold_record = false;
                 self.note("  held".to_owned());
@@ -472,7 +622,8 @@ impl<'r, 'c> Mix<'r, 'c> {
                 return;
             }
             let of_a_cleanup = matches!(method, "CancelToolCall" | "CloseOutApprovalReviewerCall");
-            if of_a_cleanup && thread == trunk_of(THREADS[side]) && self.sides[side].hold_cleanup {
+            let withheld = self.sides[side].hold_cleanup || self.is_cleaned(side);
+            if of_a_cleanup && thread == trunk_of(THREADS[side]) && withheld {
                 self.note("  held".to_owned());
                 self.held_cleanups.retain(|(earlier, _)| *earlier != side);
                 self.held_cleanups.push((side, held));
@@ -611,6 +762,26 @@ impl<'r, 'c> Mix<'r, 'c> {
                 self.cells
                     .hit("a review in flight", "keeps the policy it began with");
             }
+            if std::mem::take(&mut review.not_run) {
+                let told = request
+                    .context
+                    .iter()
+                    .flat_map(|entry| &entry.content)
+                    .any(|item| match &item.value {
+                        Some(gateway::provider_context_item::Value::ToolResult(result)) => {
+                            result.is_error && format!("{result:?}").contains(NOT_EXECUTED_TEXT)
+                        }
+                        _ => false,
+                    });
+                assert!(
+                    told,
+                    "the reviewer of {mark} is told that its command was not run by a computer that is offline"
+                );
+                self.cells.hit(
+                    "a reviewer's command",
+                    "is told that its computer is offline",
+                );
+            }
             review.last = request;
             review.stream = Some(model.open());
             review.looking = None;
@@ -707,6 +878,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                 );
             }
         }
+        self.reads_the_listed_messages(side, &mark, &request);
         let system: String = request
             .system
             .iter()
@@ -758,6 +930,7 @@ impl<'r, 'c> Mix<'r, 'c> {
             last: request,
             looks: 0,
             looking: None,
+            not_run: false,
             verdict: None,
             began: self.oracle.review_began[side].unwrap_or_else(|| {
                 panic!("a reviewer is asked before the review's thread is ensured")
@@ -784,6 +957,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                             "the model of {} is asked while {in_flight:?} have no result",
                             who(side)
                         );
+                        self.reads_what_arrived(side, &texts_of(&request));
                         self.sides[side].waiting = Some(model);
                         self.sides[side].stream = None;
                     }
@@ -875,20 +1049,22 @@ impl<'r, 'c> Mix<'r, 'c> {
     }
 
     fn may_pass(&self, time: Duration) -> bool {
+        self.held_record.is_none() && self.held_cleanups.is_empty() && self.keeps_clear(time)
+    }
+
+    fn keeps_clear(&self, time: Duration) -> bool {
         let then = tokio::time::Instant::now() + time;
-        self.held_record.is_none()
-            && self.held_cleanups.is_empty()
-            && (0..2).all(|side| {
-                let kept_in_memory = !self.may_leave_memory(side)
-                    || self.oracle.active_at[side]
-                        .is_none_or(|active| then.duration_since(active) < IDLE_KEPT);
-                let clear_of_its_deadline = self.sides[side].review.as_ref().is_none_or(|review| {
-                    let reviewed_for = then.duration_since(review.began);
-                    reviewed_for < REVIEW_DEADLINE - Duration::from_secs(1)
-                        || reviewed_for >= REVIEW_DEADLINE
-                });
-                kept_in_memory && clear_of_its_deadline
-            })
+        (0..2).all(|side| {
+            let kept_in_memory = !self.may_leave_memory(side)
+                || self.oracle.active_at[side]
+                    .is_none_or(|active| then.duration_since(active) < IDLE_KEPT);
+            let clear_of_its_deadline = self.sides[side].review.as_ref().is_none_or(|review| {
+                let reviewed_for = then.duration_since(review.began);
+                reviewed_for < REVIEW_DEADLINE - Duration::from_secs(1)
+                    || reviewed_for >= REVIEW_DEADLINE
+            });
+            kept_in_memory && clear_of_its_deadline
+        })
     }
 
     async fn time_passes(&mut self, time: Duration) {
@@ -947,7 +1123,6 @@ impl<'r, 'c> Mix<'r, 'c> {
                 && self.sides[side].stream.is_none()
                 && self.sides[side].review.is_none()
         }) && self.held_record.is_none()
-            && self.held_cleanups.is_empty()
     }
 
     fn ends_review(&mut self, side: usize, cause: &str) {
@@ -1004,38 +1179,75 @@ impl<'r, 'c> Mix<'r, 'c> {
 
     async fn message_arrives(&mut self) {
         let written = self.side_of_the_held_record();
-        self.thread_event(0, "a user message");
+        let state = self.state(0);
         let input = self.name("rin");
-        let texts: Vec<String> = (0..1 + self.dice.below(2))
-            .map(|_| self.name("words"))
-            .collect();
+        let words = self.name("words");
+        let texts = vec![match PADDINGS_OF_A_MESSAGE[self.dice.below(3) as usize] {
+            0 => words,
+            padding => format!("{words} {}", "x".repeat(padding)),
+        }];
         let order = self.turns.next_order();
-        self.turns.stored.place_in_mailbox(&input, order);
-        self.turns.stored.deliver(&input);
         let parts: Vec<&str> = texts.iter().map(String::as_str).collect();
+        self.turns.stored.place_message(&input, order, parts[0]);
+        self.turns.stored.deliver(&input);
+        let stored = developer_message_content(&parts).len() as i64;
         let mut request = input_request(SESSION, THREAD, &input, &messages_command(&parts));
         request.input_order = order;
-        request.stored_content_bytes = ROW;
+        request.stored_content_bytes = stored;
+        let text = texts[0].clone();
         self.messages.push(Message {
             input,
             order,
+            stored,
             texts,
             withdrawn: false,
         });
         self.touched(0);
         let accepted = self.turns.harness.accept_input(request);
-        let _ = self.answered(accepted).await;
+        let answer = self.answered(accepted).await;
+        assert!(
+            matches!(
+                answer.as_ref().map(|answer| &answer.outcome),
+                Ok(Some(
+                    agent_runtime::accept_input_response::Outcome::Accepted(_)
+                        | agent_runtime::accept_input_response::Outcome::Duplicate(_)
+                ))
+            ),
+            "the user message is taken: {answer:?}"
+        );
+        self.oracle.arrivals.push(Arrival {
+            state,
+            event: "a user message",
+            readers: [true, true],
+            text,
+        });
         self.after_the_event(written, "a user message arrived")
             .await;
     }
 
     async fn child_message_arrives(&mut self) {
         let written = self.side_of_the_held_record();
-        self.thread_event(1, "a message to the sub-agent");
+        let state = self.state(1);
         let input = self.name("rin_child");
         self.touched(1);
         let accepted = self.turns.child_message(&input);
-        let _ = self.answered(accepted).await;
+        let answer = self.answered(accepted).await;
+        assert!(
+            matches!(
+                answer.as_ref().map(|answer| &answer.outcome),
+                Ok(Some(
+                    agent_runtime::accept_input_response::Outcome::Accepted(_)
+                        | agent_runtime::accept_input_response::Outcome::Duplicate(_)
+                ))
+            ),
+            "the message to the sub-agent is taken: {answer:?}"
+        );
+        self.oracle.arrivals.push(Arrival {
+            state,
+            event: "a message to the sub-agent",
+            readers: [false, true],
+            text: input,
+        });
         self.after_the_event(written, "a message to the sub-agent arrived")
             .await;
     }
@@ -1043,9 +1255,10 @@ impl<'r, 'c> Mix<'r, 'c> {
     async fn mail_arrives(&mut self, side: usize) {
         use tetral_runtime_grpc::tetral::agent_runtime::v1::agent_runtime_service_server::AgentRuntimeService;
         let written = self.side_of_the_held_record();
-        self.thread_event(side, "mail");
+        let state = self.state(side);
         let delivery = self.name("mail");
-        let content = json!({"text": self.name("report"), "from": THREADS[1 - side]}).to_string();
+        let report = self.name("report");
+        let content = json!({"text": report, "from": THREADS[1 - side]}).to_string();
         self.touched(side);
         let request = match side {
             0 => self.turns.mail_request(&delivery, &content),
@@ -1077,7 +1290,25 @@ impl<'r, 'c> Mix<'r, 'c> {
             .served(request, |commands, request| async move {
                 commands.accept_agent_mail(request).await
             });
-        let _ = self.answered(mailed).await;
+        let answer = self.answered(mailed).await;
+        assert!(
+            matches!(
+                answer.as_ref().map(|answer| &answer.outcome),
+                Ok(Some(
+                    agent_runtime::accept_agent_mail_response::Outcome::Accepted(_)
+                        | agent_runtime::accept_agent_mail_response::Outcome::Duplicate(_)
+                ))
+            ),
+            "the mail is taken: {answer:?}"
+        );
+        let mut readers = [false, false];
+        readers[side] = true;
+        self.oracle.arrivals.push(Arrival {
+            state,
+            event: "mail",
+            readers,
+            text: report,
+        });
         self.after_the_event(written, "mail arrived").await;
     }
 
@@ -1375,15 +1606,21 @@ impl<'r, 'c> Mix<'r, 'c> {
         let Some((reviewer, event)) = self.command_at_a_computer(side) else {
             return;
         };
-        let (name, end) = if self.dice.chance(25) {
-            (
+        let (name, end) = match self.dice.below(100) {
+            0..20 => (
                 "its command ends with no known outcome",
                 MachineEnd::UnknownOutcome,
-            )
-        } else {
-            ("its command ends", output("origin git@host:project.git"))
+            ),
+            20..40 => (
+                "its command is not run by a computer that is offline",
+                MachineEnd::NotExecuted,
+            ),
+            _ => ("its command ends", output("origin git@host:project.git")),
         };
         self.thread_event(side, name);
+        if let Some(review) = self.sides[side].review.as_mut() {
+            review.not_run = end == MachineEnd::NotExecuted;
+        }
         if let Some(stored) = self.turns.reviews.thread_mut(&reviewer) {
             stored.end_machine_call(&event, end);
         }
@@ -1513,6 +1750,12 @@ impl<'r, 'c> Mix<'r, 'c> {
 
     async fn interrupts(&mut self) {
         let written = self.side_of_the_held_record();
+        let listed_before: BTreeSet<String> = self
+            .listed_within(MESSAGE_BUDGET)
+            .0
+            .iter()
+            .map(|message| message.input.clone())
+            .collect();
         self.thread_event(0, "interrupt");
         let input = self.name("rin_stop");
         let request = self.turns.interrupt_request(&input);
@@ -1552,22 +1795,44 @@ impl<'r, 'c> Mix<'r, 'c> {
                 withdrawn.extend(message.texts.iter().cloned());
             }
         }
+        if self
+            .listed_within(MESSAGE_BUDGET)
+            .0
+            .iter()
+            .any(|message| !listed_before.contains(&message.input))
+        {
+            self.oracle.refilled = true;
+        }
         if !withdrawn.is_empty() {
             self.note(format!("withdrawn: {withdrawn:?}"));
             self.oracle.withdrawn.extend(withdrawn);
         }
-        self.refresh_the_listed_messages();
+        self.refresh_the_listed_messages(MESSAGE_BUDGET);
     }
 
     async fn idle_time_passes(&mut self) {
         for side in 0..2 {
             self.thread_event(side, "its thread's idle time passes");
         }
+        let cleaned = !self.held_cleanups.is_empty();
         let mut left = IDLE_LEFT;
         while left > Duration::ZERO {
             let step = left.min(Duration::from_secs(300));
             self.passes(step).await;
             left -= step;
+        }
+        if cleaned {
+            self.a_live_attempt_of_each_cleanup_is_held().await;
+            self.cells.hit(
+                "a thread whose cleanup has no answer",
+                "stays in memory past its idle time",
+            );
+            for (side, held) in std::mem::take(&mut self.held_cleanups) {
+                self.sides[side].hold_cleanup = false;
+                self.turns.serve(held);
+            }
+            self.rest().await;
+            self.passes(SWEEP * 2).await;
         }
         self.oracle.kept = [None, None];
         self.oracle.active_at = [None, None];
@@ -1700,6 +1965,7 @@ impl<'r, 'c> Mix<'r, 'c> {
                 ("mail to the main thread", 5),
                 ("mail to the sub-agent", 5),
                 ("policy", 6),
+                ("time", 7),
             ];
         }
         for (side, reply, verdict, command, deadline, end, fails) in [
@@ -1729,7 +1995,7 @@ impl<'r, 'c> Mix<'r, 'c> {
             if self.sides[side].stream.is_some() {
                 choices.push((end, if written { 6 } else { 10 }));
                 let reviewed = self.sides[side].review.is_some();
-                choices.push((fails, if reviewed { 6 } else { 0 }));
+                choices.push((fails, if reviewed { 6 } else { 3 }));
             }
             if self.held_record.is_some() {
                 continue;
@@ -1758,7 +2024,12 @@ impl<'r, 'c> Mix<'r, 'c> {
         }
         if let Some((cleaned, _)) = self.held_cleanups.first() {
             let reviewed_beside = self.sides[*cleaned].review.is_some();
-            choices.push(("cleanup", if reviewed_beside { 14 } else { 2 }));
+            let weight = match (self.held_record.is_some(), reviewed_beside) {
+                (true, _) => 60,
+                (false, true) => 14,
+                (false, false) => 2,
+            };
+            choices.push(("cleanup", weight));
         }
         if !self.running_calls().is_empty() {
             choices.push(("call end", if self.held_record.is_some() { 6 } else { 22 }));
@@ -1771,7 +2042,8 @@ impl<'r, 'c> Mix<'r, 'c> {
             choices.push(("interrupt", 6));
         }
         if self.all_is_idle() {
-            choices.push(("idle time", 5));
+            let weight = if self.held_cleanups.is_empty() { 5 } else { 14 };
+            choices.push(("idle time", weight));
         }
         let choice = self.dice.weighted(&choices);
         self.note(format!("{choice} #{}", self.names + 1));
@@ -1806,14 +2078,40 @@ impl<'r, 'c> Mix<'r, 'c> {
             "idle time" => self.idle_time_passes().await,
             _ => {
                 let pause = Duration::from_secs([1, 5, 20][self.dice.below(3) as usize]);
-                if self.may_pass(pause) {
-                    for side in 0..2 {
-                        self.thread_event(side, "time passes");
-                    }
-                    self.passes(pause).await;
+                if self.keeps_clear(pause + CLEANUP_ASKED_AGAIN_WITHIN) {
+                    self.time_passes_over_what_is_withheld(pause).await;
                 }
             }
         }
+    }
+
+    async fn time_passes_over_what_is_withheld(&mut self, pause: Duration) {
+        let written = self.side_of_the_held_record();
+        for side in 0..2 {
+            self.thread_event(side, "time passes");
+        }
+        self.passes(pause).await;
+        if let Some(side) = written
+            && self.held_record.is_none()
+        {
+            self.is_decided_as_recorded(side, "the write of its record was sent again");
+        }
+        self.a_live_attempt_of_each_cleanup_is_held().await;
+    }
+
+    async fn a_live_attempt_of_each_cleanup_is_held(&mut self) {
+        for _ in 0..CLEANUP_ASKED_AGAIN_WITHIN.as_secs() {
+            let now = tokio::time::Instant::now();
+            let ended = self
+                .held_cleanups
+                .iter()
+                .any(|(_, held)| now.duration_since(held.at) >= ATTEMPT_OF_A_CLEANUP);
+            if !ended {
+                return;
+            }
+            self.time_passes(Duration::from_secs(1)).await;
+        }
+        panic!("a cleanup whose answer is withheld was not asked again");
     }
 
     async fn recovers(&mut self) {
@@ -1872,7 +2170,7 @@ impl<'r, 'c> Mix<'r, 'c> {
         self.cut.extend(unclosed);
         let recorded = self.turns.recorded();
         let fresh =
-            start_reading_its_policy(recorded, registry_settings(), self.folder.join("policy"));
+            start_reading_its_policy(recorded, settings_of_the_mix(), self.folder.join("policy"));
         Mix {
             turns: self.turns.restarted_as(fresh),
             down: true,
@@ -2068,6 +2366,13 @@ impl<'r, 'c> Mix<'r, 'c> {
     }
 }
 
+fn settings_of_the_mix() -> RegistrySettings {
+    RegistrySettings {
+        developer_message_budget: ByteCount(MESSAGE_BUDGET as u64),
+        ..registry_settings()
+    }
+}
+
 const STATES: [&str; 6] = [
     "no review",
     "its model is asked",
@@ -2088,7 +2393,11 @@ const ANSWERS_OF_A_REVIEWER: [&str; 8] = [
     "asks for a command",
 ];
 
-const ENDS_OF_A_COMMAND: [&str; 2] = ["its command ends", "its command ends with no known outcome"];
+const ENDS_OF_A_COMMAND: [&str; 3] = [
+    "its command ends",
+    "its command ends with no known outcome",
+    "its command is not run by a computer that is offline",
+];
 
 const EVENTS_OF_A_THREAD: [&str; 12] = [
     "a user message",
@@ -2120,9 +2429,6 @@ const NO_CLEANUP_WITHHELD: &str = "a review takes the trunk only once the trunk'
 const NOT_IDLE: &str = "a thread under review is not idle";
 const NO_CALL_AT_A_COMPUTER: &str =
     "no call of a thread is at a computer while a review of that thread is asked or decided";
-const NO_TIME_AT_A_RECEIPT: &str = "the mix passes no time while it withholds a receipt: how long a store takes is not a review's deadline";
-const NO_TIME_AT_A_CLEANUP: &str = "the mix passes no time while it withholds a cleanup's answer: the bounded attempts of a cleanup are the cleanup tests' matter";
-const FAILS_ONLY_UNDER_REVIEW: &str = "the mix fails a reply only while its thread is under review: a reply that fails without a review is the reply tests' matter";
 
 fn unreachable_for(state: &str, event: &str) -> Option<&'static str> {
     let answer = ANSWERS_OF_A_REVIEWER.contains(&event);
@@ -2146,25 +2452,13 @@ fn unreachable_for(state: &str, event: &str) -> Option<&'static str> {
             Some("a thread whose cleanup's answer is withheld is in the state of a cleaned trunk")
         }
         ("its model is asked", "its cleanup is answered") => Some(NO_CLEANUP_WITHHELD),
-        ("its record is written", "time passes" | "its thread's idle time passes") => {
-            Some(NO_TIME_AT_A_RECEIPT)
-        }
-        ("its trunk is cleaned", "time passes" | "its thread's idle time passes") => {
-            Some(NO_TIME_AT_A_CLEANUP)
-        }
         (_, "its thread's idle time passes") if reviewed => Some(NOT_IDLE),
         (_, "a call of its thread ends at its computer") if reviewed => Some(NO_CALL_AT_A_COMPUTER),
-        (
-            "no review" | "its trunk is cleaned",
-            "the reply of its thread fails and ends its thread",
-        ) => Some(FAILS_ONLY_UNDER_REVIEW),
         _ => None,
     }
 }
 
-const RARELY_REACHED: [&str; 1] = ["its record is written / its cleanup is answered"];
-
-const WHAT_ELSE_IS_REACHED: [(&str, &[&str]); 15] = [
+const WHAT_ELSE_IS_REACHED: [(&str, &[&str]); 17] = [
     (
         "a review",
         &[
@@ -2220,7 +2514,14 @@ const WHAT_ELSE_IS_REACHED: [(&str, &[&str]); 15] = [
             "is left undeclared by the end of its thread",
         ],
     ),
-    ("a review's record", &["write fails once", "answer is lost"]),
+    (
+        "a review's record",
+        &[
+            "write fails once",
+            "answer is lost",
+            "is sent again past its deadline",
+        ],
+    ),
     (
         "a reviewer's command",
         &[
@@ -2229,6 +2530,16 @@ const WHAT_ELSE_IS_REACHED: [(&str, &[&str]); 15] = [
             "has an admission of no known end and a call stored",
             "names a computer that is not attached",
             "is too large",
+            "is told that its computer is offline",
+        ],
+    ),
+    (
+        "the listed messages",
+        &[
+            "are all given to a new conversation",
+            "leave earlier ones out of a new conversation",
+            "are all listed while a conversation goes on",
+            "leave earlier ones out while a conversation goes on",
         ],
     ),
     (
@@ -2241,8 +2552,16 @@ const WHAT_ELSE_IS_REACHED: [(&str, &[&str]); 15] = [
     ("a run", &["reaches its limit of denials"]),
     ("a run after a limit", &["is reviewed again"]),
     (
+        "a thread whose cleanup has no answer",
+        &["stays in memory past its idle time"],
+    ),
+    (
         "a withdrawn message",
-        &["is in no later review", "ends what a trunk kept of it"],
+        &[
+            "is in no later review",
+            "ends what a trunk kept of it",
+            "gives its place in the list to an earlier one",
+        ],
     ),
     (
         "the policy",
@@ -2272,7 +2591,6 @@ fn reachable_cells() -> BTreeSet<String> {
     of_the_grid
         .chain(others)
         .map(|(state, event)| format!("{state} / {event}"))
-        .filter(|cell| !RARELY_REACHED.contains(&cell.as_str()))
         .collect()
 }
 
@@ -2359,7 +2677,7 @@ fn any_mix_of_what_can_happen_to_the_reviews_of_two_threads_keeps_every_rule_an_
     let unnamed: Vec<&String> = cells
         .0
         .keys()
-        .filter(|cell| !reachable.contains(*cell) && !RARELY_REACHED.contains(&cell.as_str()))
+        .filter(|cell| !reachable.contains(*cell))
         .collect();
     let report = json!({
         "seed": seed,
@@ -2368,7 +2686,6 @@ fn any_mix_of_what_can_happen_to_the_reviews_of_two_threads_keeps_every_rule_an_
         "reachable_cells_reached": reachable.len() - missed.len(),
         "reachable_cells_missed": missed,
         "cells_reached_that_no_list_names": unnamed,
-        "rarely_reached_cells": RARELY_REACHED,
         "unreachable_cells": unreachable,
         "cells": cells.0,
     });
