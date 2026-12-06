@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"bytes"
 	"encoding/json"
 	"maps"
 	"reflect"
@@ -206,6 +207,20 @@ func TestEachAnswerOfTheReviewerDecidesItsCommandAsItsKindSays(t *testing.T) {
 			summed := next.asked(t)
 			r.v.c.awaitIdle(r.v.key, r.session, 1)
 			r.laptop.wasSentNoOtherTool()
+			type holdsTheWordsOfTheProvider struct {
+				whatTheGatewayAnswered, theSessionsEvents, theNextRequest bool
+				storedEventsAndCalls                                      [2]int
+			}
+			holds := holdsTheWordsOfTheProvider{theSessionsEvents: strings.Contains(quoted(r.v.c.sessionEvents(r.v.key, r.session)), wordsOfTheProvider),
+				theNextRequest: strings.Contains(next.Body, wordsOfTheProvider), storedEventsAndCalls: r.storedRowsThatHold(wordsOfTheProvider)}
+			for _, stream := range r.reviewerStreams() {
+				for _, frame := range stream.answers {
+					holds.whatTheGatewayAnswered = holds.whatTheGatewayAnswered || bytes.Contains(frame, []byte(wordsOfTheProvider))
+				}
+			}
+			if holds != (holdsTheWordsOfTheProvider{}) {
+				t.Fatalf("the words of the reviewer's provider are held as %+v; want them in nothing the Gateway answered the Runtime, in no stored event or call, in no event of the Session and not in the next request to the model", holds)
+			}
 			if got := timeless(summed.history); !reflect.DeepEqual(got, said) {
 				t.Fatalf("the request after the review asked the model with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(said, "\n"))
 			}
@@ -216,12 +231,6 @@ func TestEachAnswerOfTheReviewerDecidesItsCommandAsItsKindSays(t *testing.T) {
 			asked := r.v.provider.reached("the review", "finished", 30*time.Second)
 			if got := formOf(t, asked); got != formOfAReview {
 				t.Fatalf("the reviewer's request has the answer format and the tools\n%s\nwant\n%s", got, formOfAReview)
-			}
-			if strings.Contains(quoted(r.v.c.sessionEvents(r.v.key, r.session)), wordsOfTheProvider) {
-				t.Fatal("the Session's events hold the words of the reviewer's provider")
-			}
-			if got := r.storedRowsThatHold(wordsOfTheProvider); !reflect.DeepEqual(got, [2]int{}) || strings.Contains(next.Body, wordsOfTheProvider) {
-				t.Fatalf("%d stored events and %d stored calls of the Session's threads hold the words of the reviewer's provider, and the next request to the model holds them: %t; want them in none", got[0], got[1], strings.Contains(next.Body, wordsOfTheProvider))
 			}
 			r.reviewerIsAsked(1)
 		})

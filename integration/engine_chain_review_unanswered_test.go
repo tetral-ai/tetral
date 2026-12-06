@@ -58,6 +58,19 @@ func (r *reviewedCommands) isCalled(method string, matches func(request []byte) 
 	})
 }
 
+func (r *reviewedCommands) beginsWithTheCalls(method string, matches func(request []byte) bool, want ...string) {
+	r.v.c.t.Helper()
+	r.v.c.eventually(fmt.Sprintf("the first calls of %s have ended as %q", method, want), 60*time.Second, func() (bool, string) {
+		got := r.wasCalled(method, matches)
+		for at := range min(len(got), len(want)) {
+			if got[at] != want[at] && got[at] != "unanswered" {
+				r.v.c.t.Fatalf("call %d of %s ended as %q; want %q, and the calls so far are %q", at+1, method, got[at], want[at], got)
+			}
+		}
+		return len(got) >= len(want) && slices.Equal(got[:len(want)], want), fmt.Sprint(got)
+	})
+}
+
 func lostAfter(answers int) string {
 	return fmt.Sprintf("%s after %d answers", lostOnItsWay, answers)
 }
@@ -107,6 +120,7 @@ func TestAReviewersCommandWhoseDeclarationHasNoKnownAnswerIsLookedUpByItsWriteAf
 			r.loses(declaration.closeoutLost, "CloseOutApprovalReviewerCall", beforeItsAnswer, nil)
 			r.asks("sums up", reviewWithNoDecision, providerReplyEvent{Type: "text", Text: "Stopped."})
 			r.replies("do it", command)
+			r.beginsWithTheCalls("WriteEvent", declaring("cat Makefile"), declaration.declared[:3]...)
 			r.v.provider.reached("sums up", "finished", 60*time.Second)
 			r.v.c.awaitIdle(r.v.key, r.session, 1)
 			r.isCalled("WriteEvent", declaring("cat Makefile"), declaration.declared...)
@@ -153,6 +167,13 @@ func TestACancelOrASettlementOfAReviewersCommandAtItsMachineOfWhichNoAnswerArriv
 			r.replies("do it", command)
 			looked := r.laptop.nextTool(30 * time.Second)
 			r.v.c.interrupt(r.v.key, r.session)
+			r.v.c.eventually("the interrupt asked Agent Controller to cancel the reviewer's command", 30*time.Second, func() (bool, string) {
+				asked := r.wasCalled("CancelToolCall", nil)
+				return len(asked) > 0, fmt.Sprint(asked)
+			})
+			if unanswered.method == "CancelToolCall" {
+				r.beginsWithTheCalls("CancelToolCall", nil, unanswered.ends, unanswered.ends, unanswered.ends)
+			}
 			if cancelled := r.laptop.nextTool(30 * time.Second); cancelled.kind != "tool.cancel" || cancelled.payload["task_id"] != looked.payload["task_id"] {
 				t.Fatalf("after the interrupt the machine was sent %s of the task %v; want the cancel of the reviewer's command, the task %v", cancelled.kind, cancelled.payload["task_id"], looked.payload["task_id"])
 			}
@@ -188,6 +209,7 @@ func TestTheCleanupOfAReviewWhoseSessionWentToANewProcessWritesNothingAfterItsFi
 	end := v.controller.hold("WriteRequestEnd", beforeTheCall, ofTheReviewer)
 	v.provider.expect(providerExpectation{ID: "sums up on the process that lost the Session", Route: "anthropic-messages", Contains: reviewWithNoDecision, Held: true, Answer: textReply("Never said.")})
 	r.replies("do it", command)
+	r.beginsWithTheCalls("WriteEvent", declaring("cat Makefile"), lostAfter(1), lostAfter(1), lostAfter(1))
 	end.await(30 * time.Second)
 	v.provider.reached("sums up on the process that lost the Session", "arrived", 60*time.Second)
 	first, _, _ := c.currentProcess("runtime-1")
@@ -236,6 +258,8 @@ func TestAReviewWhoseReviewerThreadIsGivenAfterItsDeadlineAsksNoModelAndDeniesIt
 		r := commandsUnderReview(t, reviewsEndAfterTwoSeconds)
 		command := r.reviewed("sudo make")
 		given := r.v.controller.hold("EnsureApprovalReviewerTrunk", beforeItsAnswer, nil)
+		admission := r.v.controller.hold("AdmitApprovalReviewInput", beforeTheCall, nil)
+		defer admission.lose()
 		r.asks("sums up", "did not finish before its deadline", providerReplyEvent{Type: "text", Text: "Stopped."})
 		r.replies("do it", command)
 		given.await(30 * time.Second)
@@ -245,6 +269,19 @@ func TestAReviewWhoseReviewerThreadIsGivenAfterItsDeadlineAsksNoModelAndDeniesIt
 		})
 		r.reviewerIsAsked(0)
 		given.release()
+		r.isCalled("EnsureApprovalReviewerTrunk", nil, "OK after 1 answers")
+		if asked := r.v.controller.callsOf("EnsureApprovalReviewerTrunk")[0]; asked.closed.Sub(asked.began) <= 2*time.Second {
+			t.Fatalf("the call that gives the reviewer thread was answered after %s; this run is of one answered after the review's two seconds", asked.closed.Sub(asked.began))
+		}
+		failures := func() int {
+			return r.v.c.count(`SELECT count(*) FROM session_events WHERE session_id = $1 AND type = 'approval_review.failure'`, r.session)
+		}
+		r.v.c.eventually("the review that was given its reviewer thread late asked to admit an input of its reviewer or stored its failure", 30*time.Second, func() (bool, string) {
+			return len(r.wasCalled("AdmitApprovalReviewInput", nil)) > 0 || failures() > 0, "neither yet"
+		})
+		if admissions := r.wasCalled("AdmitApprovalReviewInput", nil); len(admissions) != 0 || failures() != 1 {
+			t.Fatalf("a review whose reviewer thread was given after its deadline asked Agent Controller to admit an input of its reviewer by the calls %q and stored %d failures; want no such call and one failure", admissions, failures())
+		}
 		summed := r.v.provider.reached("sums up", "finished", 60*time.Second).asked(t)
 		r.v.c.awaitIdle(r.v.key, r.session, 1)
 		if got, want := timeless(summed.history), with(saidSoFar, "assistant: calls exec_command "+quoted(command), "user: result of exec_command failed "+quoted(pastTheDeadline)); !reflect.DeepEqual(got, want) {
@@ -335,6 +372,9 @@ func TestAReviewThatEndsWhileTheWriteOfABlockOfItsReplyHasNoAnswerEndsItsReplyBe
 				write := r.v.controller.hold("WriteEvent", beforeItsAnswer, written)
 				r.replies("do it", command)
 				write.await(30 * time.Second)
+				if held := r.wasCalled("WriteEvent", written); !slices.Equal(held, []string{"unanswered"}) {
+					t.Fatalf("when the write of the block reached its hold the writes of that block were %q; this run is of one write with no answer yet", held)
+				}
 				shown := []string{"session.thread_created", "span.model_request_start", block.stores}
 				calls, request, writes := []string{}, "interrupted runtime_interrupted", []string{"OK after 1 answers"}
 				var records []map[string]any
