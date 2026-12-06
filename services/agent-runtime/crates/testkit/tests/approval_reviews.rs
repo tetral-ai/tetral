@@ -2,6 +2,8 @@ mod review_turns;
 mod runtime_commands;
 mod tool_turns;
 
+use std::time::Duration;
+
 use serde_json::{Value, json};
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
@@ -497,6 +499,83 @@ fn a_review_past_its_deadline_ends_its_request_at_once_and_is_recorded_as_a_time
             )]
         );
     });
+}
+
+#[test]
+fn a_reviews_deadline_counts_from_before_its_reviewer_thread_is_given_and_a_thread_given_at_it_or_after_asks_no_model()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    let deadline = Duration::from_millis(2_000);
+    for given_after in [1_999, 2_000, 2_001].map(Duration::from_millis) {
+        run(TestClock::Paused, async {
+            let config = tool_config(1, MODEL, &every_tool("auto"));
+            let harness = runtime_commands::start_with_reviews_that_end_after(
+                &recorded,
+                registry_settings(),
+                deadline,
+            );
+            let mut turns = ToolTurns::over(&recorded, harness, config);
+            let mut stream = replying(
+                &mut turns,
+                "rin_1",
+                &[("push", "exec_command", escalated(LAPTOP, "git push"))],
+            )
+            .await;
+            stream.send(finished());
+            let given = turns.until("EnsureApprovalReviewerTrunk").await;
+            tokio::time::advance(given_after).await;
+            turns.serve(given);
+            let in_time = given_after < deadline;
+            if in_time {
+                reviewer_answers(
+                    &mut turns,
+                    &json!({"outcome": "allow", "rationale": "Asked for."}).to_string(),
+                )
+                .await;
+                ends(&mut turns, "push", output("pushed")).await;
+            }
+            closes_with_text(&mut turns, "noted").await;
+            turns.quiet().await;
+
+            let record = records(&turns)
+                .into_iter()
+                .map(|(kind, payload)| (kind, payload["failure_kind"].clone()))
+                .collect::<Vec<_>>();
+            let permission = decisions(&turns)
+                .into_iter()
+                .map(|(call, permission, ..)| (call, permission))
+                .collect::<Vec<_>>();
+            let expected = if in_time {
+                (
+                    1,
+                    vec![("approval_review.decision".to_owned(), Value::Null)],
+                    vec![("push".to_owned(), "allow".to_owned())],
+                    1,
+                    vec!["push".to_owned()],
+                )
+            } else {
+                (
+                    0,
+                    vec![("approval_review.failure".to_owned(), json!("timeout"))],
+                    vec![("push".to_owned(), "deny".to_owned())],
+                    0,
+                    vec![],
+                )
+            };
+            assert_eq!(
+                (
+                    turns.asked_of_reviewers.len(),
+                    record,
+                    permission,
+                    reviewer_requests(&turns).len(),
+                    admitted(&turns),
+                ),
+                expected,
+                "with the reviewer thread given {given_after:?} into a review of {deadline:?}"
+            );
+        });
+    }
 }
 
 #[test]

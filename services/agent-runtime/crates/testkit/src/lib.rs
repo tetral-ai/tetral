@@ -141,13 +141,14 @@ pub fn session_ports<B: AgentControllerCalls, G: ProviderStreams>(
     GatewayModel<B, G>,
     Reviewer<B, G>,
 ) {
-    session_ports_reading(calls, gateway, PolicyFile::built_in())
+    session_ports_reading(calls, gateway, PolicyFile::built_in(), review_settings())
 }
 
 pub fn session_ports_reading<B: AgentControllerCalls, G: ProviderStreams>(
     calls: B,
     gateway: G,
     policy: PolicyFile,
+    review: ReviewSettings,
 ) -> (
     AgentControllerAdapter<B>,
     GatewayModel<B, G>,
@@ -156,6 +157,6 @@ pub fn session_ports_reading<B: AgentControllerCalls, G: ProviderStreams>(
     (
         agent_controller_adapter(calls.clone()),
         GatewayModel::new(calls.clone(), gateway.clone()),
-        reviewer_reading(calls, gateway, review_settings(), policy),
+        reviewer_reading(calls, gateway, review, policy),
     )
 }

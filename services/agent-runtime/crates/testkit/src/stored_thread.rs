@@ -692,6 +692,13 @@ impl StoredThread {
         if let Some(stored) = self.stored_result(index) {
             return Some(stored);
         }
+        let at_its_computer = self.calls[index]
+            .machine
+            .as_ref()
+            .is_some_and(|machine| machine.end.is_none());
+        if at_its_computer {
+            self.cancels.push(event.to_owned());
+        }
         let (output, is_error) = self.closing_result(index);
         let result = self.give_result(index, output, is_error, None);
         let waiting = std::mem::take(&mut self.awaiting);
@@ -783,11 +790,10 @@ impl StoredThread {
             let _ = held.answer(&committed(&stored.event, stored.sequence));
             return;
         }
-        assert_eq!(
-            self.open_request(),
-            Some(asked.model_request_id.as_str()),
-            "a call is declared under the open model request"
-        );
+        if self.open_request() != Some(asked.model_request_id.as_str()) {
+            let _ = held.fail(GrpcCode::FailedPrecondition);
+            return;
+        }
         assert!(
             asked.event_type.is_empty()
                 && asked.payload_json.is_empty()

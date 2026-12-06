@@ -2,6 +2,8 @@ mod review_turns;
 mod runtime_commands;
 mod tool_turns;
 
+use std::time::Duration;
+
 use serde_json::{Value, json};
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
@@ -11,8 +13,7 @@ use tetral_runtime_testkit::fake_gateway::OpenStream;
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::stored_reviews::{CloseAnswer, StoredClose, sidecar_of, trunk_of};
 use tetral_runtime_testkit::stored_thread::{
-    AdmissionAnswer, MachineEnd, NO_EFFECT_TEXT, StoredThread, UNKNOWN_OUTCOME_TEXT, answer_stale,
-    thread_of,
+    AdmissionAnswer, NO_EFFECT_TEXT, StoredThread, UNKNOWN_OUTCOME_TEXT, answer_stale, thread_of,
 };
 use tetral_runtime_testkit::{TestClock, run};
 
@@ -229,6 +230,8 @@ fn a_reviewers_command_whose_admission_has_no_known_end_is_closed_out_once_by_wh
             closes_with_text(&mut turns, "noted").await;
             turns.quiet().await;
 
+            let at_its_computer = look.0.is_some();
+            let event = trunk(&turns).call("look").expect("declared").event.clone();
             assert_eq!(
                 (
                     left(&turns),
@@ -240,7 +243,7 @@ fn a_reviewers_command_whose_admission_has_no_known_end_is_closed_out_once_by_wh
                     Left {
                         look: Some(look),
                         sent_to_a_computer: 1,
-                        cancelled: vec![],
+                        cancelled: if at_its_computer { vec![event] } else { vec![] },
                         closed_out: 1,
                         requests: vec![completed(), completed()],
                         records: vec![
@@ -260,7 +263,7 @@ fn a_reviewers_command_whose_admission_has_no_known_end_is_closed_out_once_by_wh
 }
 
 #[test]
-fn a_reviewers_command_at_its_computer_when_its_review_is_interrupted_or_passes_its_deadline_is_cancelled_once_and_settled()
+fn a_reviewers_command_at_its_computer_when_its_review_is_interrupted_or_passes_its_deadline_is_closed_out_once_which_cancels_it()
  {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
@@ -278,9 +281,6 @@ fn a_reviewers_command_at_its_computer_when_its_review_is_interrupted_or_passes_
             } else {
                 interrupted(&mut turns).await;
             }
-            let cancel = until_of_the_trunk(&mut turns, "CancelToolCall").await;
-            the_trunk(&mut turns).end_machine_call(&look, MachineEnd::UnknownOutcome);
-            turns.serve(cancel);
             if late {
                 closes_with_text(&mut turns, "noted").await;
             }
@@ -309,7 +309,7 @@ fn a_reviewers_command_at_its_computer_when_its_review_is_interrupted_or_passes_
                         )),
                         sent_to_a_computer: 1,
                         cancelled: vec![look],
-                        closed_out: 0,
+                        closed_out: 1,
                         requests: vec![completed()],
                         records,
                         decisions,
@@ -322,7 +322,8 @@ fn a_reviewers_command_at_its_computer_when_its_review_is_interrupted_or_passes_
 }
 
 #[test]
-fn a_reviewers_command_whose_result_was_reported_and_not_read_is_settled_once_by_the_cleanup() {
+fn a_reviewers_command_whose_result_was_reported_and_not_read_is_closed_out_once_with_that_result()
+{
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
@@ -355,7 +356,7 @@ fn a_reviewers_command_whose_result_was_reported_and_not_read_is_settled_once_by
                     look: Some((Some(LAPTOP.to_owned()), Some((json!("origin"), false)))),
                     sent_to_a_computer: 1,
                     cancelled: vec![],
-                    closed_out: 0,
+                    closed_out: 1,
                     requests: vec![completed(), completed()],
                     records: vec![
                         failure_of("push", "runtime_failure", UNAVAILABLE),
@@ -363,7 +364,7 @@ fn a_reviewers_command_whose_result_was_reported_and_not_read_is_settled_once_by
                     ],
                     decisions: denied(&["push", "push_again"]),
                 },
-                1,
+                0,
                 trunk_of(THREAD),
                 vec![],
             )
@@ -478,6 +479,12 @@ fn a_reviewers_command_that_is_refused_admission_is_closed_out_and_the_reviewer_
                     _ => None,
                 })
                 .collect();
+            let event = trunk(&turns).call("look").expect("declared").event.clone();
+            let cancelled = if computer.is_some() {
+                vec![event]
+            } else {
+                vec![]
+            };
             assert_eq!(
                 (read, left(&turns)),
                 (
@@ -485,7 +492,7 @@ fn a_reviewers_command_that_is_refused_admission_is_closed_out_and_the_reviewer_
                     Left {
                         look: Some((computer, Some((json!(text), true)))),
                         sent_to_a_computer: 1,
-                        cancelled: vec![],
+                        cancelled,
                         closed_out: 1,
                         requests: vec![completed(), completed()],
                         records: vec![denial_of("push")],
@@ -498,47 +505,305 @@ fn a_reviewers_command_that_is_refused_admission_is_closed_out_and_the_reviewer_
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Closeout {
+    HasNoKnownAnswer,
+    IsStoredAndItsAnswersAreLost,
+    IsRefused,
+}
+
 #[test]
-fn a_closeout_that_fails_is_asked_once_and_the_trunk_is_free_for_the_next_review() {
+fn a_closeout_with_no_known_answer_is_asked_again_until_the_call_holds_one_result_and_one_that_is_refused_is_asked_once()
+ {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let mut turns = turns_of(&recorded);
-        let _streams = reviewer_looks(&mut turns, &["push", "push_again"]).await;
-        let admission = until_of_the_trunk(&mut turns, "AdmitToolCall").await;
-        the_trunk(&mut turns).refuse_admission("look", AdmissionAnswer::Fails(GrpcCode::Internal));
-        turns.serve(admission);
-        let closeout = turns.until("CloseOutApprovalReviewerCall").await;
-        let _ = closeout.fail(GrpcCode::Internal);
-        let again = reviewer_answers(&mut turns, &decision("deny", "high", "No.")).await;
-        closes_with_text(&mut turns, "noted").await;
-        turns.quiet().await;
+    for closeout in [
+        Closeout::HasNoKnownAnswer,
+        Closeout::IsStoredAndItsAnswersAreLost,
+        Closeout::IsRefused,
+    ] {
+        run(TestClock::Paused, async {
+            let mut turns = turns_of(&recorded);
+            let _streams = reviewer_looks(&mut turns, &["push", "push_again"]).await;
+            let admission = until_of_the_trunk(&mut turns, "AdmitToolCall").await;
+            the_trunk(&mut turns)
+                .refuse_admission("look", AdmissionAnswer::Fails(GrpcCode::Internal));
+            turns.serve(admission);
+            match closeout {
+                Closeout::HasNoKnownAnswer => {
+                    let asked = turns.until("CloseOutApprovalReviewerCall").await;
+                    let _ = asked.fail(GrpcCode::Internal);
+                }
+                Closeout::IsStoredAndItsAnswersAreLost => {
+                    for _ in 0..3 {
+                        let asked = turns.until("CloseOutApprovalReviewerCall").await;
+                        turns.reviews.answer(asked.losing_its_answer());
+                    }
+                }
+                Closeout::IsRefused => {
+                    let asked = turns.until("CloseOutApprovalReviewerCall").await;
+                    let _ = asked.fail(GrpcCode::FailedPrecondition);
+                }
+            }
+            let again = reviewer_answers(&mut turns, &decision("deny", "high", "No.")).await;
+            closes_with_text(&mut turns, "noted").await;
+            turns.quiet().await;
 
-        let asked_again = turns
-            .methods
-            .iter()
-            .filter(|method| **method == "CloseOutApprovalReviewerCall")
-            .count();
-        assert_eq!(
-            (
-                asked_again,
-                trunk(&turns).call("look").map(|call| call.result.is_some()),
-                again.session_thread_id.clone(),
-                records(&turns),
-                decisions_of(&turns),
-            ),
-            (
-                0,
-                Some(false),
-                trunk_of(THREAD),
-                vec![
-                    failure_of("push", "runtime_failure", UNAVAILABLE),
-                    denial_of("push_again")
+            let asked_again = turns
+                .methods
+                .iter()
+                .filter(|method| **method == "CloseOutApprovalReviewerCall")
+                .count();
+            let settled = closeout != Closeout::IsRefused;
+            let beside = turns
+                .reviews
+                .sidecars()
+                .first()
+                .map(|review| sidecar_of(review));
+            assert_eq!(
+                (
+                    asked_again,
+                    trunk(&turns).call("look").map(|call| {
+                        call.result
+                            .as_ref()
+                            .map(|result| (result.output.clone(), result.is_error))
+                    }),
+                    Some(again.session_thread_id.clone()),
+                    decisions_of(&turns),
+                ),
+                (
+                    usize::from(settled),
+                    Some(settled.then(|| (json!(NO_EFFECT_TEXT), true))),
+                    if settled {
+                        beside
+                    } else {
+                        Some(trunk_of(THREAD))
+                    },
+                    denied(&["push", "push_again"]),
+                ),
+                "a closeout that {closeout:?}"
+            );
+        });
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Declaration {
+    IsNotStored,
+    IsStored,
+}
+
+#[test]
+fn a_reviewers_declaration_with_no_known_answer_is_looked_up_by_its_write_after_its_request_ended_and_closed_out_once_only_when_it_is_stored()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    for declaration in [Declaration::IsNotStored, Declaration::IsStored] {
+        run(TestClock::Paused, async {
+            let mut turns = turns_of(&recorded);
+            let mut stream = replying(
+                &mut turns,
+                "rin_1",
+                &[
+                    ("push", "exec_command", escalated(LAPTOP, "git push")),
+                    ("push_again", "exec_command", escalated(LAPTOP, "git push")),
                 ],
-                denied(&["push", "push_again"]),
             )
-        );
-    });
+            .await;
+            stream.send(finished());
+            let (_, mut looks) = reviewer_is_asked(&mut turns).await;
+            looks.send(tool_use(
+                "look",
+                "exec_command",
+                &json!({"cmd": "git remote -v"}),
+            ));
+            looks.send(finished());
+            let mut writes = Vec::new();
+            for _ in 0..3 {
+                let asked = loop {
+                    let held = until_of_the_trunk(&mut turns, "WriteEvent").await;
+                    if is_a_declaration(&held) {
+                        break held;
+                    }
+                    turns.serve(held);
+                };
+                writes.push(
+                    asked
+                        .request::<agent_controller::WriteEventRequest>()
+                        .runtime_write_id,
+                );
+                match declaration {
+                    Declaration::IsNotStored => {
+                        let _ = asked.fail(GrpcCode::Unavailable);
+                    }
+                    Declaration::IsStored => {
+                        the_trunk(&mut turns).answer(asked.losing_its_answer());
+                    }
+                }
+            }
+            let ended_before = reviewer_requests(&turns).len();
+            let again = loop {
+                let held = until_of_the_trunk(&mut turns, "WriteEvent").await;
+                if is_a_declaration(&held) {
+                    break held;
+                }
+                turns.serve(held);
+            };
+            let ended_at_the_lookup = reviewer_requests(&turns).len();
+            writes.push(
+                again
+                    .request::<agent_controller::WriteEventRequest>()
+                    .runtime_write_id,
+            );
+            turns.serve(again);
+            reviewer_answers(&mut turns, &decision("deny", "high", "No.")).await;
+            closes_with_text(&mut turns, "noted").await;
+            turns.quiet().await;
+
+            let look = match declaration {
+                Declaration::IsNotStored => None,
+                Declaration::IsStored => Some((None, Some((json!(NO_EFFECT_TEXT), true)))),
+            };
+            writes.dedup();
+            assert_eq!(
+                (
+                    writes.len(),
+                    ended_before,
+                    ended_at_the_lookup,
+                    left(&turns).look,
+                    left(&turns).sent_to_a_computer,
+                    left(&turns).cancelled,
+                    left(&turns).closed_out,
+                    decisions_of(&turns),
+                ),
+                (
+                    1,
+                    0,
+                    1,
+                    look,
+                    0,
+                    vec![],
+                    usize::from(declaration == Declaration::IsStored),
+                    denied(&["push", "push_again"]),
+                ),
+                "a declaration that {declaration:?}"
+            );
+        });
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Block {
+    Thinking,
+    Text,
+    ToolUse,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EndedBy {
+    ItsDeadline,
+    AnInterrupt,
+    AReplyThatFails,
+}
+
+#[test]
+fn a_review_that_its_deadline_or_an_interrupt_ends_while_the_write_of_a_block_has_no_answer_drops_its_reply_at_once_and_any_review_settles_what_the_write_stored_once_it_is_answered()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    for block in [Block::Thinking, Block::Text, Block::ToolUse] {
+        for ended in [
+            EndedBy::ItsDeadline,
+            EndedBy::AnInterrupt,
+            EndedBy::AReplyThatFails,
+        ] {
+            run(TestClock::Paused, async {
+                let mut turns = turns_of(&recorded);
+                let mut stream = replying(
+                    &mut turns,
+                    "rin_1",
+                    &[("push", "exec_command", escalated(LAPTOP, "git push"))],
+                )
+                .await;
+                stream.send(finished());
+                let (_, mut reply) = reviewer_is_asked(&mut turns).await;
+                turns.rest().await;
+                if ended == EndedBy::ItsDeadline {
+                    tokio::time::advance(Duration::from_millis(89_000)).await;
+                }
+                reply.send(match block {
+                    Block::Thinking => thinking_started("evt_thought"),
+                    Block::Text => said("evt_said", "Looking."),
+                    Block::ToolUse => {
+                        tool_use("look", "exec_command", &json!({"cmd": "git remote -v"}))
+                    }
+                });
+                let write = until_of_the_trunk(&mut turns, "WriteEvent").await;
+                let while_the_review_stands = reply.is_dropped();
+                match ended {
+                    EndedBy::ItsDeadline => {
+                        tokio::time::advance(Duration::from_millis(1_001)).await;
+                    }
+                    EndedBy::AnInterrupt => interrupted(&mut turns).await,
+                    EndedBy::AReplyThatFails => reply.send(provider_error("overloaded", false)),
+                }
+                turns.rest().await;
+                let before_the_answer = (
+                    reply.is_dropped(),
+                    reviewer_requests(&turns).len(),
+                    left(&turns).closed_out,
+                );
+                turns.serve(write);
+                if ended != EndedBy::AnInterrupt {
+                    closes_with_text(&mut turns, "noted").await;
+                }
+                turns.quiet().await;
+
+                let (records, decisions) = match ended {
+                    EndedBy::ItsDeadline => (
+                        vec![failure_of(
+                            "push",
+                            "timeout",
+                            "approval review did not finish before its deadline",
+                        )],
+                        denied(&["push"]),
+                    ),
+                    EndedBy::AnInterrupt => (vec![], vec![]),
+                    EndedBy::AReplyThatFails => (
+                        vec![failure_of("push", "runtime_failure", UNAVAILABLE)],
+                        denied(&["push"]),
+                    ),
+                };
+                let declared = block == Block::ToolUse;
+                let dropped_by_the_review = ended != EndedBy::AReplyThatFails;
+                let request_ended_as = match ended {
+                    EndedBy::ItsDeadline | EndedBy::AnInterrupt => "runtime_interrupted",
+                    EndedBy::AReplyThatFails => "provider_error",
+                };
+                assert_eq!(
+                    (while_the_review_stands, before_the_answer, left(&turns)),
+                    (
+                        false,
+                        (dropped_by_the_review, 0, 0),
+                        Left {
+                            look: declared.then(|| (None, Some((json!(NO_EFFECT_TEXT), true)))),
+                            sent_to_a_computer: 0,
+                            cancelled: vec![],
+                            closed_out: usize::from(declared),
+                            requests: vec![(
+                                "approval_reviewer".to_owned(),
+                                "failed".to_owned(),
+                                Some(request_ended_as.to_owned()),
+                            )],
+                            records,
+                            decisions,
+                        }
+                    ),
+                    "the write of {block:?} unanswered when the review was ended by {ended:?}"
+                );
+            });
+        }
+    }
 }
 
 fn decisions_of(turns: &ToolTurns<'_>) -> Vec<(String, String)> {
@@ -558,16 +823,14 @@ fn a_review_that_begins_while_the_trunk_is_cleaned_takes_a_place_beside_it_and_t
             let awaited = until_of_the_trunk(&mut turns, "AwaitToolCall").await;
             turns.serve(awaited);
             turns.rest().await;
-            let look = trunk(&turns).call("look").expect("declared").event.clone();
             tokio::time::advance(PAST_THE_REVIEW_DEADLINE).await;
-            let cancel = until_of_the_trunk(&mut turns, "CancelToolCall").await;
+            let closeout = until_of_the_trunk(&mut turns, "CloseOutApprovalReviewerCall").await;
             let beside = reviewer_answers(&mut turns, &decision("deny", "high", "No.")).await;
             turns
                 .until_stored(|stored| stored.call("push_again").is_some())
                 .await;
             turns.rest().await;
-            the_trunk(&mut turns).end_machine_call(&look, MachineEnd::UnknownOutcome);
-            turns.serve(cancel);
+            turns.serve(closeout);
             turns.rest().await;
             let mut next = turns.until_asked().await.open();
             next.send(tool_use(

@@ -1,14 +1,15 @@
 use std::future::Future;
+use std::pin::pin;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
 use tetral_observability::{Cause, FieldValue, write_failure};
 use tetral_runtime_kernel::{
-    Either, Instant, Mark, Spawner, StopSignal, Stopped, either, now, race, within,
+    Either, Instant, Mark, Spawner, StopSignal, Stopped, either, now, race, sleep, within,
 };
 
 use crate::context::{ContextEntry, ContextPart, EntryKind, UserSource};
-use crate::failures::RuntimeFailure;
+use crate::failures::{RuntimeFailure, WriteFailureClass, WriterErrorCode};
 use crate::ids::{
     ContextSequence, EventId, MediaType, ModelRequestId, ModelToolCallId, ReviewId, RuntimeInputId,
     SessionThreadId, WriteId,
@@ -28,6 +29,9 @@ use crate::ports::turn_port::{
     WriteResult,
 };
 use crate::ports::{MachineToolPort, ModelPort, ReviewPort, TurnPort};
+use crate::retry_policies::{
+    FailedSettlements, outcome_unknown, wait_before_a_review_is_settled_again,
+};
 use crate::review::answer::{Decision, ReviewFailure, decision_of};
 use crate::review::conversation::{Conversation, Leaves, Place};
 use crate::review::instructions::{answer_schema, instructions_of};
@@ -78,10 +82,27 @@ enum RequestLeft {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CallLeft {
-    Declared,
-    Admitted,
-    Reported,
+    Open,
     Consumed,
+}
+
+struct HeldCall {
+    declaration: BlockWrite,
+    event: Option<EventId>,
+    left: CallLeft,
+}
+
+enum Attempt<T> {
+    Answered(T),
+    Refused,
+    Unknown,
+    Stale,
+}
+
+enum Known<T> {
+    Answered(T),
+    Refused,
+    Gone,
 }
 
 pub struct Held {
@@ -92,7 +113,7 @@ pub struct Held {
     texts: Vec<String>,
     input: InputLeft,
     request: RequestLeft,
-    calls: Vec<(EventId, CallLeft)>,
+    calls: Vec<HeldCall>,
     last_end: Option<EventId>,
 }
 
@@ -174,7 +195,7 @@ impl Held {
             && self
                 .calls
                 .iter()
-                .all(|(_, state)| *state == CallLeft::Consumed)
+                .all(|call| call.left == CallLeft::Consumed)
             && self.beside.is_none();
         if quiet { Leaves::Nothing } else { Leaves::Work }
     }
@@ -186,10 +207,18 @@ impl Held {
         End::Failed(ReviewFailure::Unavailable)
     }
 
-    fn stands_at(&mut self, call: &EventId, state: CallLeft) {
-        for (event, held) in &mut self.calls {
-            if event == call {
-                *held = state;
+    fn declared(&mut self, write: &WriteId, event: &EventId) {
+        for call in &mut self.calls {
+            if call.declaration.write == *write {
+                call.event = Some(event.clone());
+            }
+        }
+    }
+
+    fn consumed(&mut self, event: &EventId) {
+        for call in &mut self.calls {
+            if call.event.as_ref() == Some(event) {
+                call.left = CallLeft::Consumed;
             }
         }
     }
@@ -215,6 +244,82 @@ fn answered<T>(answer: Result<T, RuntimeFailure>) -> Result<T, End> {
         Ok(answer) => Ok(answer),
         Err(RuntimeFailure::CustodyLost) => Err(End::CustodyLost),
         Err(_) => Err(End::Failed(ReviewFailure::Unavailable)),
+    }
+}
+
+fn of_a_write<T>(answer: WriteResult<T>) -> Attempt<T> {
+    match answer {
+        Ok(WriteAnswer::Committed(written) | WriteAnswer::Duplicate(written)) => {
+            Attempt::Answered(written)
+        }
+        Ok(WriteAnswer::Stale) => Attempt::Stale,
+        Ok(WriteAnswer::BarrierStale) => Attempt::Refused,
+        Err(error) => match (error.class(), error.code) {
+            (WriteFailureClass::OutcomeUnknown, _) => Attempt::Unknown,
+            (WriteFailureClass::Refused, WriterErrorCode::Superseded) => Attempt::Stale,
+            (WriteFailureClass::Refused, _) => Attempt::Refused,
+        },
+    }
+}
+
+fn of_a_call<T>(answer: Result<T, RuntimeFailure>) -> Attempt<T> {
+    match answer {
+        Ok(answer) => Attempt::Answered(answer),
+        Err(RuntimeFailure::CustodyLost) => Attempt::Stale,
+        Err(failure) if outcome_unknown(&failure) => Attempt::Unknown,
+        Err(_) => Attempt::Refused,
+    }
+}
+
+async fn until_known<T, F, Fut>(signal: &StopSignal, mut attempt: F) -> Known<T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Attempt<T>>,
+{
+    let mut failed = FailedSettlements(0);
+    loop {
+        match attempt().await {
+            Attempt::Answered(answer) => return Known::Answered(answer),
+            Attempt::Refused => return Known::Refused,
+            Attempt::Stale => return Known::Gone,
+            Attempt::Unknown => {}
+        }
+        let wait = wait_before_a_review_is_settled_again(failed);
+        failed = FailedSettlements(failed.0 + 1);
+        if race(signal, sleep(wait)).await.is_err() {
+            return Known::Gone;
+        }
+    }
+}
+
+async fn stored<S, T, W>(
+    watch: &Watch<'_>,
+    stream: &mut Option<S>,
+    held: &mut Held,
+    write: W,
+) -> Result<(T, Result<(), End>), End>
+where
+    W: Future<Output = WriteResult<T>>,
+{
+    let mut write = pin!(write);
+    let cut = match watch.waited(write.as_mut()).await {
+        Ok(answer) => {
+            return match written(answer) {
+                Ok(stored) => Ok((stored, Ok(()))),
+                Err(End::Failed(_)) => Err(held.fails(RequestErrorKind::RuntimePersistence)),
+                Err(end) => Err(end),
+            };
+        }
+        Err(cut) => cut,
+    };
+    drop(stream.take());
+    match written(write.await) {
+        Ok(stored) => Ok((stored, Err(cut))),
+        Err(End::CustodyLost) => Err(End::CustodyLost),
+        Err(_) => {
+            held.fails(RequestErrorKind::RuntimePersistence);
+            Err(cut)
+        }
     }
 }
 
@@ -268,13 +373,18 @@ where
         cancel: &Mark,
         held: &mut Held,
     ) -> Staged {
+        let watch = Watch {
+            signal: owner.signal(),
+            cancel,
+            deadline: now() + self.settings.timeout,
+        };
         let trunk = match self.calls.ensure_trunk(owner, &input.scope).await {
             Ok(Ensured::Thread(thread)) => thread,
             Ok(Ensured::Stale) | Err(RuntimeFailure::CustodyLost) => return Staged::CustodyLost,
             Err(failure) => return Staged::Unwritable(failure),
         };
         held.trunk = Some(scope_of(&input.scope, trunk.clone()));
-        let (verdict, completes) = match self.examined(owner, input, cancel, held).await {
+        let (verdict, completes) = match self.examined(owner, input, &watch, held).await {
             Ok((decision, completes)) => (Ok(decision), Some(completes)),
             Err(End::Failed(failure)) => (Err(failure), None),
             Err(End::Late) => (Err(ReviewFailure::PastItsDeadline), None),
@@ -296,17 +406,13 @@ where
         &self,
         owner: &Spawner,
         input: &ReviewInput,
-        cancel: &Mark,
+        watch: &Watch<'_>,
         held: &mut Held,
     ) -> Result<(Decision, Arc<Conversation>), End> {
-        let watch = Watch {
-            signal: owner.signal(),
-            cancel,
-            deadline: now() + self.settings.timeout,
-        };
         if input.auto_denials >= self.settings.denials_per_run {
             return Err(End::Failed(ReviewFailure::DenialLimitReached));
         }
+        watch.stands()?;
         let policy = match watch.waited(self.policy.read(&watch.signal)).await? {
             Ok(policy) => policy,
             Err(Stopped) => return Err(End::Cut),
@@ -401,7 +507,7 @@ where
             let asked = self
                 .asked(
                     owner,
-                    &watch,
+                    watch,
                     held,
                     &reviewer,
                     &instructions,
@@ -416,7 +522,7 @@ where
             let ran = !asked.declared.is_empty();
             for declared in asked.declared {
                 let part = self
-                    .ran(owner, &watch, held, &reviewer, input, declared)
+                    .ran(owner, watch, held, &reviewer, input, declared)
                     .await?;
                 entry.parts.push(part);
             }
@@ -425,6 +531,7 @@ where
                 break asked.text;
             }
         };
+        watch.stands()?;
         let decision = decision_of(&answer).map_err(End::Failed)?;
         let completes = Arc::new(Conversation {
             history,
@@ -487,7 +594,7 @@ where
             },
         };
         let mut stream = match watch.waited(self.model.request(request)).await? {
-            Ok(stream) => stream,
+            Ok(stream) => Some(stream),
             Err(failure) => return Err(held.fails(failure.kind)),
         };
         let mut reasoning: Vec<ReasoningBlock> = Vec::new();
@@ -496,7 +603,10 @@ where
         let mut text = String::new();
         let mut declared = Vec::new();
         let (finish, usage) = loop {
-            let event = match watch.waited(stream.next()).await? {
+            let Some(reply) = stream.as_mut() else {
+                panic!("a reply is read from a stream that the review still holds");
+            };
+            let event = match watch.waited(reply.next()).await? {
                 Some(Ok(event)) => event,
                 Some(Err(failure)) => return Err(held.fails(failure.kind)),
                 None => return Err(held.fails(RequestErrorKind::GatewayStream)),
@@ -513,14 +623,10 @@ where
                         request: id.clone(),
                         block: CompletedBlock::ThinkingStarted { event },
                     };
-                    let stored = self.calls.write_block(owner, reviewer, write).await;
-                    match written(stored) {
-                        Ok(_) => continue,
-                        Err(End::Failed(_)) => {
-                            return Err(held.fails(RequestErrorKind::RuntimePersistence));
-                        }
-                        Err(end) => return Err(end),
-                    }
+                    let write = self.calls.write_block(owner, reviewer, write);
+                    let (_, cut) = stored(watch, &mut stream, held, write).await?;
+                    cut?;
+                    continue;
                 }
                 ModelEvent::Text { event, text: said } => {
                     let thoughts = std::mem::take(&mut reasoning);
@@ -555,31 +661,28 @@ where
                             call, tool, input, thoughts,
                         )),
                     };
-                    let stored = self.calls.write_block(owner, reviewer, write).await;
-                    let stored = match written(stored) {
-                        Ok(stored) => stored,
-                        Err(End::Failed(_)) => {
-                            return Err(held.fails(RequestErrorKind::RuntimePersistence));
-                        }
-                        Err(end) => return Err(end),
-                    };
-                    sequence = sequence.or(stored.sequence);
-                    held.calls.push((stored.event.clone(), CallLeft::Declared));
+                    held.calls.push(HeldCall {
+                        declaration: write.clone(),
+                        event: None,
+                        left: CallLeft::Open,
+                    });
+                    let identity = write.write.clone();
+                    let write = self.calls.write_block(owner, reviewer, write);
+                    let (written, cut) = stored(watch, &mut stream, held, write).await?;
+                    held.declared(&identity, &written.event);
+                    cut?;
+                    sequence = sequence.or(written.sequence);
                     declared.push(Declared {
-                        event: stored.event,
+                        event: written.event,
                         input: object,
                     });
                     continue;
                 }
             };
-            let stored = self.calls.write_block(owner, reviewer, block).await;
-            match written(stored) {
-                Ok(stored) => sequence = sequence.or(stored.sequence),
-                Err(End::Failed(_)) => {
-                    return Err(held.fails(RequestErrorKind::RuntimePersistence));
-                }
-                Err(end) => return Err(end),
-            }
+            let write = self.calls.write_block(owner, reviewer, block);
+            let (written, cut) = stored(watch, &mut stream, held, write).await?;
+            cut?;
+            sequence = sequence.or(written.sequence);
         };
         drop(stream);
         let end = RequestEnd {
@@ -636,7 +739,6 @@ where
         );
         let part = match answered(self.calls.admit(owner, reviewer, command).await)? {
             Admission::Admitted(_) | Admission::Duplicate(_) => {
-                held.stands_at(&call, CallLeft::Admitted);
                 let ended = watch
                     .waited(self.calls.await_call(owner, reviewer, &call))
                     .await?;
@@ -644,7 +746,6 @@ where
                     Awaited::Settled => {}
                     Awaited::Stale => return Err(End::CustodyLost),
                 }
-                held.stands_at(&call, CallLeft::Reported);
                 match answered(self.calls.settle(owner, reviewer, &call).await)? {
                     Settlement::Settled(result) => result.part,
                     Settlement::Stale => return Err(End::CustodyLost),
@@ -662,7 +763,7 @@ where
             }
             Admission::Stale => return Err(End::CustodyLost),
         };
-        held.stands_at(&call, CallLeft::Consumed);
+        held.consumed(&call);
         Ok(part)
     }
 
@@ -675,6 +776,8 @@ where
         let Some(reviewer) = held.reviewer().cloned() else {
             return;
         };
+        let reviewer = &reviewer;
+        let signal = owner.signal();
         let mut last_end = held.last_end;
         let end = match held.request {
             RequestLeft::None => None,
@@ -686,34 +789,47 @@ where
             }),
         };
         if let Some(end) = end {
-            match self.calls.end_request(owner, &reviewer, end).await {
-                Ok(WriteAnswer::Committed(ended) | WriteAnswer::Duplicate(ended)) => {
-                    last_end = Some(ended.event);
-                }
-                Ok(WriteAnswer::Stale) => return,
-                Ok(WriteAnswer::BarrierStale) | Err(_) => {}
+            let ended = until_known(&signal, || {
+                let end = end.clone();
+                async move { of_a_write(self.calls.end_request(owner, reviewer, end).await) }
+            })
+            .await;
+            match ended {
+                Known::Answered(ended) => last_end = Some(ended.event),
+                Known::Refused => {}
+                Known::Gone => return,
             }
         }
-        for (call, state) in &held.calls {
-            let stale = match state {
-                CallLeft::Consumed => false,
-                CallLeft::Declared => matches!(
-                    self.calls.close_out_call(owner, &reviewer, call).await,
-                    Ok(ClosedOut::Stale) | Err(RuntimeFailure::CustodyLost)
-                ),
-                CallLeft::Admitted => {
-                    drop(self.calls.cancel(owner, &reviewer, call).await);
-                    matches!(
-                        self.calls.settle(owner, &reviewer, call).await,
-                        Ok(Settlement::Stale) | Err(RuntimeFailure::CustodyLost)
-                    )
+        for call in held.calls {
+            if call.left == CallLeft::Consumed {
+                continue;
+            }
+            let event = match call.event {
+                Some(event) => event,
+                None => {
+                    let declared = until_known(&signal, || {
+                        let declaration = call.declaration.clone();
+                        async move {
+                            of_a_write(self.calls.write_block(owner, reviewer, declaration).await)
+                        }
+                    })
+                    .await;
+                    match declared {
+                        Known::Answered(declared) => declared.event,
+                        Known::Refused => continue,
+                        Known::Gone => return,
+                    }
                 }
-                CallLeft::Reported => matches!(
-                    self.calls.settle(owner, &reviewer, call).await,
-                    Ok(Settlement::Stale) | Err(RuntimeFailure::CustodyLost)
-                ),
             };
-            if stale {
+            let event = &event;
+            let closed = until_known(&signal, || async move {
+                match self.calls.close_out_call(owner, reviewer, event).await {
+                    Ok(ClosedOut::Stale) => Attempt::Stale,
+                    answer => of_a_call(answer),
+                }
+            })
+            .await;
+            if matches!(closed, Known::Gone) {
                 return;
             }
         }
@@ -721,23 +837,43 @@ where
             InputLeft::None | InputLeft::Committed => None,
             InputLeft::Admitted(opening) => Some(opening),
             InputLeft::Unknown => {
-                let admitted = self
-                    .calls
-                    .admit_review(owner, &held.reviewed, &reviewer.thread, &held.review)
-                    .await;
+                let reviewed = &held.reviewed;
+                let review = &held.review;
+                let admitted = until_known(&signal, || async move {
+                    let admitted = self
+                        .calls
+                        .admit_review(owner, reviewed, &reviewer.thread, review)
+                        .await;
+                    match admitted {
+                        Ok(ReviewAdmission::Stale) => Attempt::Stale,
+                        answer => of_a_call(answer),
+                    }
+                })
+                .await;
                 match admitted {
-                    Ok(ReviewAdmission::Admitted(opening)) => Some(opening),
-                    Ok(ReviewAdmission::Stale) | Err(RuntimeFailure::CustodyLost) => return,
-                    Err(_) => None,
+                    Known::Answered(ReviewAdmission::Admitted(opening)) => Some(opening),
+                    Known::Answered(ReviewAdmission::Stale) | Known::Gone => return,
+                    Known::Refused => None,
                 }
             }
         };
         if let Some(opening) = opening {
-            let opened = self
-                .calls
-                .open_review(owner, &reviewer, &opening, held.texts)
-                .await;
-            if matches!(opened, Ok(Opened::Stale) | Err(RuntimeFailure::CustodyLost)) {
+            let opening = &opening;
+            let opened = until_known(&signal, || {
+                let texts = held.texts.clone();
+                async move {
+                    match self
+                        .calls
+                        .open_review(owner, reviewer, opening, texts)
+                        .await
+                    {
+                        Ok(Opened::Stale) => Attempt::Stale,
+                        answer => of_a_call(answer),
+                    }
+                }
+            })
+            .await;
+            if matches!(opened, Known::Gone) {
                 return;
             }
         }
@@ -752,11 +888,24 @@ where
                 None => return,
             },
         };
-        let closed = self
-            .calls
-            .close_reviewer(owner, &held.reviewed, &beside.thread, &held.review, end)
-            .await;
-        if closed == Ok(ReviewerClose::Refused) {
+        let reviewed = &held.reviewed;
+        let review = &held.review;
+        let beside = &beside.thread;
+        let closed = until_known(&signal, || {
+            let end = end.clone();
+            async move {
+                match self
+                    .calls
+                    .close_reviewer(owner, reviewed, beside, review, end)
+                    .await
+                {
+                    Ok(ReviewerClose::Stale) => Attempt::Stale,
+                    answer => of_a_call(answer),
+                }
+            }
+        })
+        .await;
+        if matches!(closed, Known::Answered(ReviewerClose::Refused)) {
             write_failure(
                 LIFECYCLE_FAILURE,
                 CLOSE_REJECTED,

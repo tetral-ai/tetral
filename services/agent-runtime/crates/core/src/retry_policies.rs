@@ -63,7 +63,14 @@ pub fn a_thread_read_that_failed_is_asked_again(failure: &RuntimeFailure) -> boo
     )
 }
 
-fn outcome_unknown(failure: &RuntimeFailure) -> bool {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FailedSettlements(pub usize);
+
+pub fn wait_before_a_review_is_settled_again(failed: FailedSettlements) -> Duration {
+    THREAD_RELOAD_SPACING[failed.0.min(THREAD_RELOAD_SPACING.len() - 1)]
+}
+
+pub fn outcome_unknown(failure: &RuntimeFailure) -> bool {
     matches!(
         failure.grpc_code(),
         Some(

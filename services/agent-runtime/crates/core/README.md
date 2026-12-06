@@ -646,7 +646,9 @@ has settled that work otherwise.
 `ApprovalReviewer` (`review/reviewer.rs`) is the `ReviewerPort` of the
 program. One review, top to bottom:
 
-1. `EnsureApprovalReviewerTrunk` gives the reviewed thread's reviewer thread.
+1. The review's deadline is set, `ReviewSettings::timeout` from this moment,
+   and `EnsureApprovalReviewerTrunk` gives the reviewed thread's reviewer
+   thread.
 2. A run that already holds as many automatic denials as
    `ReviewSettings::denials_per_run` fails the review as `DenialLimitReached`
    and asks no model.
@@ -671,27 +673,33 @@ program. One review, top to bottom:
 7. A reply with no tool use is read by `decision_of`.
 
 Every write to Agent Controller is awaited to its end. The reading of a
-reply and the wait for a command are raced against the review's mark, the
-thread's stop and the review's deadline (`ReviewSettings::timeout`, counted
-from the review's start): the stream is dropped at once, and the review
-fails as `PastItsDeadline` when the deadline was the cause. Between writes
-the same three are checked, so a review that was ended starts no further
-step.
+reply, the write of one of its blocks and the wait for a command are raced
+against the review's mark, the thread's stop and the review's deadline: the
+stream is dropped at once, and the review fails as `PastItsDeadline` when the
+deadline was the cause. A block's write that was begun is still awaited and
+its answer kept, so the cleanup knows what it stored. Between writes, before
+each request and before the answer is read as a decision, the same three are
+checked, so a review that was ended starts no further step and a reviewer
+thread that is given late asks no model.
 
 `clean` settles what a review left on its reviewer thread, in this order:
 
 | Left | Settled by |
 | --- | --- |
 | a request with no end | its end, as unfinished: `runtime_interrupted` after a stop, the failure's kind otherwise |
-| a call declared but not admitted, or whose admission has no known answer | `CloseOutApprovalReviewerCall` |
-| a call admitted and running | `CancelToolCall`, then `SettleMachineCallResult` |
-| a call that reported its end | `SettleMachineCallResult` |
+| a call whose declaration has no known answer | the same declaration again, after its request has ended: an answer names the stored call, and a refusal says that none is stored |
+| a call whose result the review did not read: declared, admitted or with no known admission, running, or reported | `CloseOutApprovalReviewerCall`, which cancels a call at its computer and stores the call's one result |
 | an input admitted, or whose admission has no known answer, with no opening stored | the admission again when unknown, then the opening |
 | a reviewer thread beside the trunk | `CloseApprovalReviewer` with the record the thread wrote, or with the end of its last request when no record was written; a thread with neither is not closed |
 
-A `stale` answer ends the cleanup: the binding is another process's. A close
-that Agent Controller refuses is recorded once as the `ERROR` record
-`approval_review_lifecycle_failure` with the code `durable_close_rejected`.
+A `stale` answer ends the cleanup with nothing more written: the binding is
+another process's. A step with no known answer (`Unavailable`,
+`DeadlineExceeded`, `Internal`, `Unknown`, or an attempt past its deadline)
+is asked again, after 100 ms, 300 ms, 1 s, 3 s and then every 10 s, until it
+is answered or the thread's Scope stops; a step that is refused is left. The
+seat stays busy until the cleanup ends. A close that Agent Controller refuses
+is recorded once as the `ERROR` record `approval_review_lifecycle_failure`
+with the code `durable_close_rejected`.
 
 ### Answer of a review
 

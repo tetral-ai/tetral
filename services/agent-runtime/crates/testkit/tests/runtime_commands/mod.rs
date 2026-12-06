@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tetral_observability::Metrics;
@@ -14,6 +15,7 @@ use tetral_runtime_core::ids::{
 };
 use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
 use tetral_runtime_core::ports::reviewer_port::ReviewerPort;
+use tetral_runtime_core::review::settings::ReviewSettings;
 use tetral_runtime_core::scope::{Binding, ThreadScope};
 use tetral_runtime_core::session::{
     BindingFence, RegistrySettings, RetryBudgets, SessionHandle, SessionKey, SessionRegistry,
@@ -33,7 +35,7 @@ use tetral_runtime_testkit::fake_agent_controller::{
 use tetral_runtime_testkit::fake_gateway::{FakeGateway, FakeGatewayStreams, fake_gateway};
 use tetral_runtime_testkit::runtime_harness::{FLUSH_BUDGET, Recorded, shaped};
 use tetral_runtime_testkit::stored_thread::{TurnWrites, apart_from_turn_writes};
-use tetral_runtime_testkit::{Reviewer, registry_settings};
+use tetral_runtime_testkit::{Reviewer, registry_settings, review_settings};
 use tonic::{Response, Status};
 
 pub const WORKSPACE: &str = "default";
@@ -115,7 +117,27 @@ pub fn start_reviewed(
         (RUNTIME_ID, PROCESS),
         None,
         None,
+        review_settings(),
         |_| reviewer,
+    )
+}
+
+pub fn start_with_reviews_that_end_after(
+    recorded: &Recorded,
+    settings: RegistrySettings,
+    timeout: Duration,
+) -> Harness {
+    start_under(
+        recorded,
+        settings,
+        (RUNTIME_ID, PROCESS),
+        None,
+        None,
+        ReviewSettings {
+            timeout,
+            ..review_settings()
+        },
+        |reviewer| reviewer,
     )
 }
 
@@ -130,6 +152,7 @@ pub fn start_reading_its_policy(
         (RUNTIME_ID, PROCESS),
         None,
         Some(policy),
+        review_settings(),
         |reviewer| reviewer,
     )
 }
@@ -146,6 +169,7 @@ fn start_taking(
         identity,
         turn_writes,
         None,
+        review_settings(),
         |reviewer| reviewer,
     )
 }
@@ -156,6 +180,7 @@ fn start_under<R: ReviewerPort>(
     (runtime, process): (&str, &str),
     turn_writes: Option<TurnWrites>,
     policy: Option<std::path::PathBuf>,
+    review: ReviewSettings,
     reviewer: impl FnOnce(Reviewer<FakeAgentControllerCalls, FakeGatewayStreams>) -> R,
 ) -> Harness {
     let root = Scope::root();
@@ -172,7 +197,7 @@ fn start_under<R: ReviewerPort>(
     let metrics = recorded.telemetry.metrics();
     let policy = tetral_runtime_ports::policy_file::PolicyFile::kept_in(&root.spawner(), policy);
     let (agent_controller_port, model, real) =
-        tetral_runtime_testkit::session_ports_reading(calls, streams, policy);
+        tetral_runtime_testkit::session_ports_reading(calls, streams, policy, review);
     let registry = SessionRegistry::start(
         &root.spawner(),
         (agent_controller_port, model, reviewer(real)),
