@@ -9,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
+
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 )
 
@@ -193,72 +196,333 @@ func TestMessagesSentWhileFourThreadsWorkReachEachReviewerOnceBeforeAnyThreadTak
 	r.nothingOfAReviewIsLeftOpen()
 }
 
-func TestAnInterruptThatTakesBackAMessageNoThreadTookEndsTheReviewConversationThatHeldItAndTheNextReviewListsTheMessagesBeforeItOnTheRuntimeThatKeptThemAndOnOneThatLoadsThem(t *testing.T) {
+type mainThreadIs int
+
+const (
+	askingItsModel mainThreadIs = iota
+	runningACommand
+)
+
+var denials = []string{"Not yet.", "Still not.", "Never."}
+
+type lastTwoOfThree struct {
+	r                    *reviewedCommands
+	first, second, third string
+	commands             []map[string]any
+	listed, reviewed     []string
+	asksFor              int
+}
+
+func (m *lastTwoOfThree) childIsHeldBeforeItAsksFor(command int) {
+	m.r.v.provider.expect(providerExpectation{ID: fmt.Sprintf("fresh asks for the command %d", command), Thread: "fresh", Contains: denials[command-1], Held: true,
+		Answer: calls(callOf("exec_command", m.commands[command]))})
+}
+
+func (m *lastTwoOfThree) childAsks() {
+	m.r.v.c.t.Helper()
+	id := fmt.Sprintf("fresh asks for the command %d", m.asksFor)
+	m.r.v.provider.reached(id, "arrived", 60*time.Second)
+	m.r.v.provider.release(id)
+}
+
+func (m *lastTwoOfThree) isDenied(review heldReview, command int) providerArrival {
+	m.r.v.c.t.Helper()
+	m.r.v.provider.reached(review.id, "finished", 60*time.Second)
+	asked := m.r.isAskedAbout(review, append(slices.Clone(m.listed), numbered(m.reviewed...)...)...)
+	m.reviewed = append(m.reviewed, calling(m.commands[command]), resulting(deniedBecause("exec_command", denials[command])))
+	m.asksFor = command + 1
+	return asked
+}
+
+func (m *lastTwoOfThree) theThirdIsTakenBack() {
+	m.r.v.c.t.Helper()
+	c := m.r.v.c
+	c.eventually("the interrupt took back the third message", 30*time.Second, func() (bool, string) {
+		var status string
+		err := c.admin.QueryRow(`SELECT status FROM session_runtime_inbox WHERE session_id = $1 AND input_kind = 'messages' AND content_json LIKE '%third message%'`, m.r.session).Scan(&status)
+		return err == nil && status == "cancelled", fmt.Sprint(status, err)
+	})
+	if children := c.storedChildren(m.r.session); children != "fresh running" {
+		c.t.Fatalf("after the interrupt of the main thread the children are stored as %q; want the child still at work", children)
+	}
+	m.listed = []string{notInTheTranscript, "[1] user: " + m.first, "[2] user: " + m.second}
+}
+
+func (m *lastTwoOfThree) theNextReviewIsTheFirstOfANewConversationOverTheFirstTwo(where string) {
+	m.r.v.c.t.Helper()
+	command := m.asksFor
+	review := m.r.willBeAnswered(m.commands[command], denying(denials[command]))
+	last := command+1 == len(m.commands)
+	if last {
+		m.r.asThread("fresh", "fresh ends", denials[command], textReply("Done by fresh."))
+		m.r.asThread("main", "hears of fresh", "Done by fresh.", textReply("Noted."))
+	} else {
+		m.childIsHeldBeforeItAsksFor(command + 1)
+	}
+	m.childAsks()
+	if asked := m.isDenied(review, command); asked.Review.Actions != 1 {
+		m.r.v.c.t.Fatalf("the review %s holds %d actions; want one, the first of a new conversation", where, asked.Review.Actions)
+	}
+	if last {
+		m.r.v.provider.reached("hears of fresh", "finished", 60*time.Second)
+		m.r.v.c.awaitRest(m.r.v.key, m.r.session)
+		m.r.nothingOfAReviewIsLeftOpen()
+		return
+	}
+	m.r.v.provider.reached(fmt.Sprintf("fresh asks for the command %d", command+1), "arrived", 60*time.Second)
+	for _, text := range m.r.v.provider.reached(review.id, "finished", 30*time.Second).Review.Texts {
+		if strings.Contains(text, "third message") {
+			m.r.v.c.t.Fatalf("the review %s was shown the message that the interrupt took back:\n%s", where, text)
+		}
+	}
+}
+
+func (m *lastTwoOfThree) theRuntimeIsLostAndTheNextReviewIsTheFirstOfANewConversationOverTheFirstTwo() {
+	m.r.v.c.t.Helper()
+	command := m.asksFor
+	review := m.r.willBeAnswered(m.commands[command], denying(denials[command]))
+	m.r.asThread("fresh", "fresh asks again on the next Runtime", denials[command-1], calls(callOf("exec_command", m.commands[command])))
+	m.r.asThread("fresh", "fresh ends", denials[command], textReply("Done by fresh."))
+	m.r.asThread("main", "hears of fresh", "Done by fresh.", textReply("Noted."))
+	m.r.theRuntimeIsKilledAndStartedAgain()
+	m.r.v.provider.reached("hears of fresh", "finished", 90*time.Second)
+	if asked := m.isDenied(review, command); asked.Review.Actions != 1 {
+		m.r.v.c.t.Fatalf("the review on the Runtime that loaded the Session holds %d actions; want one", asked.Review.Actions)
+	}
+	m.r.v.c.awaitRest(m.r.v.key, m.r.session)
+	m.r.nothingOfAReviewIsLeftOpen()
+}
+
+func aChildReviewedOverTheLastTwoOfThreeMessages(t *testing.T, main mainThreadIs) *lastTwoOfThree {
+	t.Helper()
 	v := newRelayedConversation(t, "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_TOTAL_TOKENS=250")
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	session, computers := c.createSessionOn(v.key, c.createAgentAs(v.key, withToolsAndSubAgents("lead", "auto")), onTheLaptop(laptop))
 	r := &reviewedCommands{v: v, laptop: laptop, session: session, computer: computers[0]}
 	message := func(name string) string { return name + " message " + strings.Repeat("x", 359-len(name+" message ")) }
-	first, second, third := message("first"), message("second"), message("third")
-	held := func(thread, id, contains string, answer providerAnswer) {
-		v.provider.expect(providerExpectation{ID: id, Thread: thread, Contains: contains, Held: true, Answer: answer})
-	}
-	commands := []map[string]any{r.reviewed("sudo make once"), r.reviewed("sudo make twice"), r.reviewed("sudo make thrice")}
+	m := &lastTwoOfThree{r: r, first: message("first"), second: message("second"), third: message("third"),
+		commands: []map[string]any{r.reviewed("sudo make once"), r.reviewed("sudo make twice"), r.reviewed("sudo make thrice")}}
 	r.asThread("main", "opens fresh", "first message", calls(spawn("fresh", map[string]any{"fork_turns": "none"})))
 	r.asThread("main", "opened", "do the part of fresh", textReply("Opened."))
-	held("fresh", "fresh calls", "do the part of fresh", calls(callOf("exec_command", commands[0])))
-	c.sendMessage(v.key, session, first)
+	v.provider.expect(providerExpectation{ID: "fresh asks for the command 0", Thread: "fresh", Contains: "do the part of fresh", Held: true, Answer: calls(callOf("exec_command", m.commands[0]))})
+	c.sendMessage(v.key, session, m.first)
 	v.provider.reached("opened", "finished", 60*time.Second)
-	v.provider.reached("fresh calls", "arrived", 60*time.Second)
-	held("main", "takes the second", "second message", textReply("Never said."))
-	c.sendMessage(v.key, session, second)
-	v.provider.reached("takes the second", "arrived", 60*time.Second)
-	c.sendMessage(v.key, session, third)
-	r.hasBeenGivenToTheRuntimeUntaken(third)
+	v.provider.reached("fresh asks for the command 0", "arrived", 60*time.Second)
+	switch main {
+	case askingItsModel:
+		v.provider.expect(providerExpectation{ID: "takes the second", Thread: "main", Contains: "second message", Held: true, Answer: textReply("Never said.")})
+		c.sendMessage(v.key, session, m.second)
+		v.provider.reached("takes the second", "arrived", 60*time.Second)
+	case runningACommand:
+		r.asThread("main", "takes the second", "second message", calls(callOf("exec_command", r.free("make slowly"))))
+		c.sendMessage(v.key, session, m.second)
+		if sent := laptop.nextTool(60 * time.Second); sent.kind != "tool.execute" {
+			t.Fatalf("the machine was sent %s; want the command of the main thread", sent.kind)
+		}
+	}
+	c.sendMessage(v.key, session, m.third)
+	r.hasBeenGivenToTheRuntimeUntaken(m.third)
 	if sizes := c.count("SELECT count(*) FROM session_runtime_inbox WHERE session_id = $1 AND input_kind = 'messages' AND octet_length(content_json) = 400", session); sizes != 3 {
 		t.Fatalf("%d of the three messages are stored in 400 bytes; want each, so that the 1,000 bytes of the list hold two of them", sizes)
 	}
-	once := r.willBeAnswered(commands[0], denying("Not yet."))
-	held("fresh", "fresh calls again", "Not yet.", calls(callOf("exec_command", commands[1])))
-	v.provider.release("fresh calls")
-	v.provider.reached("fresh calls again", "arrived", 60*time.Second)
-	prompt := "agent_message: " + named("fresh", "do the part of fresh")
-	r.isAskedAbout(once, append([]string{"[Earlier user messages are not listed.]", notInTheTranscript, "[1] user: " + second, "[2] user: " + third}, numbered(prompt)...)...)
+	m.listed = []string{"[Earlier user messages are not listed.]", notInTheTranscript, "[1] user: " + m.second, "[2] user: " + m.third}
+	m.reviewed = []string{"agent_message: " + named("fresh", "do the part of fresh")}
+	once := r.willBeAnswered(m.commands[0], denying(denials[0]))
+	m.childIsHeldBeforeItAsksFor(1)
+	m.childAsks()
+	v.provider.reached("fresh asks for the command 1", "arrived", 60*time.Second)
+	m.isDenied(once, 0)
+	return m
+}
 
-	c.interrupt(v.key, session)
-	c.eventually("the interrupt took back the third message", 30*time.Second, func() (bool, string) {
-		var status string
-		err := c.admin.QueryRow(`SELECT status FROM session_runtime_inbox WHERE session_id = $1 AND input_kind = 'messages' AND content_json LIKE '%third message%'`, session).Scan(&status)
-		return err == nil && status == "cancelled", fmt.Sprint(status, err)
+func TestAnInterruptThatTakesBackAMessageNoThreadTookEndsTheReviewConversationThatHeldItAndTheNextReviewListsTheMessagesBeforeItOnTheRuntimeThatKeptThemAndOnOneThatLoadsThem(t *testing.T) {
+	m := aChildReviewedOverTheLastTwoOfThreeMessages(t, askingItsModel)
+	m.r.v.c.interrupt(m.r.v.key, m.r.session)
+	m.theThirdIsTakenBack()
+	m.theNextReviewIsTheFirstOfANewConversationOverTheFirstTwo("after the message was taken back")
+	m.theRuntimeIsLostAndTheNextReviewIsTheFirstOfANewConversationOverTheFirstTwo()
+}
+
+type childIs int
+
+const (
+	betweenReviews childIs = iota
+	underAReview
+)
+
+func carriesAnInterrupt(method string) func(request []byte) bool {
+	return func(request []byte) bool {
+		if method == "CommitInputs" {
+			var commit agentcontrollerv1.CommitInputsRequest
+			return proto.Unmarshal(request, &commit) == nil && commit.GetInterruptRef() != nil
+		}
+		var end agentcontrollerv1.WriteRequestEndRequest
+		return proto.Unmarshal(request, &end) == nil && end.GetInterruptSettlement() != nil
+	}
+}
+
+func (m *lastTwoOfThree) theInterruptIsStoredAndNoneOfItsAnswersArrives(carriedBy string) {
+	m.r.v.c.t.Helper()
+	v, c := m.r.v, m.r.v.c
+	const attempts = 3
+	for range attempts {
+		v.controller.hold(carriedBy, beforeItsAnswer, carriesAnInterrupt(carriedBy)).lose()
+	}
+	loads := len(v.loadsOf(m.r.session))
+	c.interrupt(v.key, m.r.session)
+	m.theThirdIsTakenBack()
+	main := c.mainThread(m.r.session)
+	c.eventually("the main thread was read again after no answer of its interrupt arrived", 60*time.Second, func() (bool, string) {
+		lost := 0
+		for _, method := range []string{"CommitInputs", "WriteRequestEnd"} {
+			for _, call := range v.controller.callsOf(method) {
+				if !carriesAnInterrupt(method)(call.request) {
+					continue
+				}
+				if method != carriedBy || !call.ended || call.code != codes.Unavailable || len(call.answers) != 1 {
+					c.t.Fatalf("the interrupt was carried by a call of %s that ended=%t with %s after %d answers; want only calls of %s, each answered by Agent Controller and lost on its way",
+						method, call.ended, call.code, len(call.answers), carriedBy)
+				}
+				lost++
+			}
+		}
+		if lost > attempts {
+			c.t.Fatalf("the interrupt was written %d times; want %d, each of them lost", lost, attempts)
+		}
+		read := false
+		for _, call := range v.controller.callsOf("LoadContext")[loads:] {
+			load := decoded(c.t, call.request, &agentcontrollerv1.LoadContextRequest{})
+			read = read || load.GetScope().GetSessionThreadId() == main && call.ended && call.code == codes.OK
+		}
+		return lost == attempts && read, fmt.Sprint(lost, read)
 	})
-	if children := c.storedChildren(session); children != "fresh running" {
-		t.Fatalf("after the interrupt of the main thread the children are stored as %q; want the child still at work", children)
-	}
-	twice := r.willBeAnswered(commands[1], denying("Still not."))
-	held("fresh", "fresh calls a third time", "Still not.", calls(callOf("exec_command", commands[2])))
-	v.provider.release("fresh calls again")
-	v.provider.reached("fresh calls a third time", "arrived", 60*time.Second)
-	v.provider.reached(twice.id, "finished", 30*time.Second)
-	listed := []string{notInTheTranscript, "[1] user: " + first, "[2] user: " + second}
-	soFar := []string{prompt, calling(commands[0]), resulting(deniedBecause("exec_command", "Not yet."))}
-	if asked := r.isAskedAbout(twice, append(slices.Clone(listed), numbered(soFar...)...)...); asked.Review.Actions != 1 {
-		t.Fatalf("the review after the message was taken back holds %d actions; want one, the first of a new conversation", asked.Review.Actions)
-	}
+}
 
-	thrice := r.willBeAnswered(commands[2], denying("Never."))
-	r.asThread("fresh", "fresh calls a third time on the next Runtime", "Still not.", calls(callOf("exec_command", commands[2])))
-	r.asThread("fresh", "fresh ends", "Never.", textReply("Done by fresh."))
-	r.asThread("main", "hears of fresh", "Done by fresh.", textReply("Noted."))
-	r.theRuntimeIsKilledAndStartedAgain()
-	v.provider.reached("hears of fresh", "finished", 90*time.Second)
-	v.provider.reached(thrice.id, "finished", 30*time.Second)
-	soFar = append(soFar, calling(commands[1]), resulting(deniedBecause("exec_command", "Still not.")))
-	if asked := r.isAskedAbout(thrice, append(slices.Clone(listed), numbered(soFar...)...)...); asked.Review.Actions != 1 {
-		t.Fatalf("the review on the Runtime that loaded the Session holds %d actions; want one", asked.Review.Actions)
+func TestAnInterruptOfTheMainThreadOfWhichNoAnswerArrivesEndsEveryReviewConversationKeptFromBeforeItAndTheReviewsAfterItListOnlyTheMessagesThatWereNotTakenBack(t *testing.T) {
+	for _, main := range []struct {
+		name      string
+		is        mainThreadIs
+		carriedBy string
+	}{{"while the main thread asks its model", askingItsModel, "WriteRequestEnd"}, {"while a command of the main thread runs", runningACommand, "CommitInputs"}} {
+		for _, child := range []struct {
+			name string
+			is   childIs
+		}{{"and the child is between two reviews", betweenReviews}, {"and the child is under a review", underAReview}} {
+			t.Run(main.name+" "+child.name, func(t *testing.T) {
+				m := aChildReviewedOverTheLastTwoOfThreeMessages(t, main.is)
+				var begun heldReview
+				if child.is == underAReview {
+					begun = m.r.willBeJudged(m.commands[1], denying(denials[1]))
+					m.childIsHeldBeforeItAsksFor(2)
+					m.childAsks()
+					if asked := m.r.isAskedAbout(begun, append(with(m.listed, numbered(m.reviewed[:1]...)...), numbered(m.reviewed[1:]...)...)...); asked.Review.Actions != 2 {
+						t.Fatalf("the review that began before the interrupt holds %d actions; want two, the conversation of the first review continued", asked.Review.Actions)
+					}
+				}
+				m.theInterruptIsStoredAndNoneOfItsAnswersArrives(main.carriedBy)
+				if child.is == underAReview {
+					m.r.answers(begun)
+					m.r.v.provider.reached(begun.id, "finished", 60*time.Second)
+					m.r.v.provider.reached("fresh asks for the command 2", "arrived", 60*time.Second)
+					m.reviewed = append(m.reviewed, calling(m.commands[1]), resulting(deniedBecause("exec_command", denials[1])))
+					m.asksFor = 2
+				}
+				m.theNextReviewIsTheFirstOfANewConversationOverTheFirstTwo("after an interrupt of which no answer arrived")
+				if child.is == betweenReviews {
+					m.theRuntimeIsLostAndTheNextReviewIsTheFirstOfANewConversationOverTheFirstTwo()
+				}
+			})
+		}
 	}
-	c.awaitRest(v.key, session)
-	r.nothingOfAReviewIsLeftOpen()
+}
+
+func (m *lastTwoOfThree) readsOfTheChild() func(request []byte) bool {
+	m.r.v.c.t.Helper()
+	var child string
+	if err := m.r.v.c.admin.QueryRow(`SELECT id FROM session_threads WHERE session_id = $1 AND role = 'subagent'`, m.r.session).Scan(&child); err != nil {
+		m.r.v.c.t.Fatal(err)
+	}
+	return func(request []byte) bool {
+		var load agentcontrollerv1.LoadContextRequest
+		return proto.Unmarshal(request, &load) == nil && load.GetScope().GetSessionThreadId() == child
+	}
+}
+
+func (m *lastTwoOfThree) theInterruptIsAnswered() {
+	m.r.v.c.t.Helper()
+	v, c := m.r.v, m.r.v.c
+	c.interrupt(v.key, m.r.session)
+	m.theThirdIsTakenBack()
+	c.eventually("the Runtime was answered that its interrupt is stored", 30*time.Second, func() (bool, string) {
+		for _, call := range v.controller.callsOf("WriteRequestEnd") {
+			if carriesAnInterrupt("WriteRequestEnd")(call.request) && call.ended && call.code == codes.OK {
+				return true, ""
+			}
+		}
+		return false, ""
+	})
+}
+
+func TestAfterAnInterruptCutTheListOfMessagesNoThreadIsReviewedUntilTheMessagesBeforeItAreReadAndTheReviewThenListsWhatARuntimeThatLoadsTheSessionLists(t *testing.T) {
+	for _, read := range []struct {
+		name   string
+		failed int
+	}{{"when the read fails once", 1}, {"when the read fails four times", 4}} {
+		t.Run(read.name, func(t *testing.T) {
+			m := aChildReviewedOverTheLastTwoOfThreeMessages(t, askingItsModel)
+			v, failed := m.r.v, read.failed
+			m.theInterruptIsAnswered()
+			ofTheChild := m.readsOfTheChild()
+			for range failed {
+				v.controller.hold("LoadContext", beforeTheCall, ofTheChild).lose()
+			}
+			succeeds := v.controller.hold("LoadContext", beforeTheCall, ofTheChild)
+			before := len(v.controller.callsOf("LoadContext"))
+			m.r.asThread("fresh", "fresh asks again after the read failed", denials[0], calls(callOf("exec_command", m.commands[1])))
+			review := m.r.willBeAnswered(m.commands[1], denying(denials[1]))
+			m.childIsHeldBeforeItAsksFor(2)
+			m.childAsks()
+			succeeds.await(60 * time.Second)
+			lost := 0
+			for _, call := range v.controller.callsOf("LoadContext")[before:] {
+				if ofTheChild(call.request) && call.ended && call.code == codes.Unavailable {
+					lost++
+				}
+			}
+			if lost != failed {
+				t.Fatalf("%d reads of the child's messages were lost before one was let through; want %d", lost, failed)
+			}
+			m.r.reviewerIsAsked(1)
+			succeeds.release()
+			if asked := m.isDenied(review, 1); asked.Review.Actions != 1 {
+				t.Fatalf("the review after the read succeeded holds %d actions; want one, the first of a new conversation", asked.Review.Actions)
+			}
+			v.provider.reached("fresh asks for the command 2", "arrived", 60*time.Second)
+			m.theRuntimeIsLostAndTheNextReviewIsTheFirstOfANewConversationOverTheFirstTwo()
+		})
+	}
+	t.Run("when a message is delivered while the read is out", func(t *testing.T) {
+		m := aChildReviewedOverTheLastTwoOfThreeMessages(t, askingItsModel)
+		v := m.r.v
+		m.theInterruptIsAnswered()
+		answered := v.controller.hold("LoadContext", beforeItsAnswer, m.readsOfTheChild())
+		review := m.r.willBeAnswered(m.commands[1], denying(denials[1]))
+		m.childIsHeldBeforeItAsksFor(2)
+		m.childAsks()
+		answered.await(60 * time.Second)
+		m.r.asThread("main", "takes the fourth", "fourth message", textReply("Taken."))
+		v.c.sendMessage(v.key, m.r.session, "fourth message")
+		v.provider.reached("takes the fourth", "finished", 60*time.Second)
+		m.r.reviewerIsAsked(1)
+		answered.release()
+		m.listed = append(m.listed, "[3] user: fourth message")
+		if asked := m.isDenied(review, 1); asked.Review.Actions != 1 {
+			t.Fatalf("the review after the read holds %d actions; want one, the first of a new conversation", asked.Review.Actions)
+		}
+		v.provider.reached("fresh asks for the command 2", "arrived", 60*time.Second)
+		m.theRuntimeIsLostAndTheNextReviewIsTheFirstOfANewConversationOverTheFirstTwo()
+	})
 }
 
 func TestMessagesThatACompactionLeftOutOfTheHistoryReachTheReviewerFromTheirStoredRowsOnTheRuntimeThatLoadsTheSessionAndOneTakenBackDoesNot(t *testing.T) {
