@@ -1289,7 +1289,10 @@ fn a_thread_stays_in_memory_past_its_idle_time_while_the_cancel_of_a_review_besi
             let _ = cancel.fail(GrpcCode::Internal);
             let watched = settings.thread_idle + settings.thread_sweep_interval * 3;
             let mut asked_again = Vec::new();
-            while let Ok(held) = tokio::time::timeout_at(first + watched, turns.until_any()).await {
+            while first.elapsed() < watched {
+                let Some(held) = turns.next_before_quiet().await else {
+                    break;
+                };
                 if held.method == "CancelToolCall" {
                     asked_again.push(first.elapsed());
                     let _ = held.fail(GrpcCode::Internal);
@@ -1305,7 +1308,7 @@ fn a_thread_stays_in_memory_past_its_idle_time_while_the_cancel_of_a_review_besi
             assert_eq!(
                 (
                     before_the_idle_time > 4,
-                    watched - last < Duration::from_secs(10),
+                    watched.saturating_sub(last) < Duration::from_secs(10),
                     turns.loads - loads,
                     the_look_of(&turns, &beside),
                 ),

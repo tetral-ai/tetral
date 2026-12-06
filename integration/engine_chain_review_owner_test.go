@@ -48,6 +48,7 @@ func (r *reviewedCommands) aReviewersCommandWillBeStoredWithNoCloseoutReachingAg
 
 func (r *reviewedCommands) theReviewersCommandIsStoredAndItsCloseoutIsHeld(closeouts *heldCall) {
 	r.v.c.t.Helper()
+	r.beginsWithTheCalls("WriteEvent", declaring("cat Makefile"), lostAfter(1), lostAfter(1), lostAfter(1))
 	closeouts.await(60 * time.Second)
 	r.isCalled("WriteEvent", declaring("cat Makefile"), lostAfter(1), lostAfter(1), lostAfter(1), answeredOnce)
 	answered := 0
@@ -112,6 +113,7 @@ func TestAThreadWhoseIdleWriteHadNoKnownAnswerIsReadAgainOnlyOnceTheCommandOfIts
 	r.theReviewersCommandIsStoredAndItsCloseoutIsHeld(closeouts)
 	read := r.v.controller.hold("LoadContext", beforeTheCall, nil)
 	r.v.provider.reached("sums up", "finished", 60*time.Second)
+	r.beginsWithTheCalls("FinishIdle", nil, lostAfter(1), lostAfter(1), lostAfter(1))
 	r.isCalled("FinishIdle", nil, lostAfter(1), lostAfter(1), lostAfter(1))
 	closeouts.release()
 	read.await(60 * time.Second)

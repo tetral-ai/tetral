@@ -167,10 +167,12 @@ func TestACancelOrASettlementOfAReviewersCommandAtItsMachineOfWhichNoAnswerArriv
 			r.replies("do it", command)
 			looked := r.laptop.nextTool(30 * time.Second)
 			r.v.c.interrupt(r.v.key, r.session)
-			r.v.c.eventually("the interrupt asked Agent Controller to cancel the reviewer's command", 30*time.Second, func() (bool, string) {
-				asked := r.wasCalled("CancelToolCall", nil)
-				return len(asked) > 0, fmt.Sprint(asked)
+			r.v.c.eventually("the cleanup of the interrupted review asked Agent Controller to cancel or to settle the reviewer's command", 30*time.Second, func() (bool, string) {
+				return len(r.v.controller.callsOf("CancelToolCall"))+len(r.v.controller.callsOf("SettleMachineCallResult")) > 0, "neither yet"
 			})
+			if cancels, settlements := r.v.controller.callsOf("CancelToolCall"), r.v.controller.callsOf("SettleMachineCallResult"); len(cancels) == 0 || (len(settlements) > 0 && !cancels[0].began.Before(settlements[0].began)) {
+				t.Fatalf("the cleanup of the interrupted review asked Agent Controller for %d cancels and %d settlements of the reviewer's command, the settlement first; want the cancel before any settlement", len(cancels), len(settlements))
+			}
 			if unanswered.method == "CancelToolCall" {
 				r.beginsWithTheCalls("CancelToolCall", nil, unanswered.ends, unanswered.ends, unanswered.ends)
 			}
