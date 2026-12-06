@@ -126,13 +126,14 @@ pub fn start_with_reviews_that_end_after(
     recorded: &Recorded,
     settings: RegistrySettings,
     timeout: Duration,
+    policy: Option<std::path::PathBuf>,
 ) -> Harness {
     start_under(
         recorded,
         settings,
         (RUNTIME_ID, PROCESS),
         None,
-        None,
+        policy,
         ReviewSettings {
             timeout,
             ..review_settings()
