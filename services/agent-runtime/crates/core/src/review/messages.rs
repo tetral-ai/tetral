@@ -86,16 +86,29 @@ struct Listed {
     since: LoadMark,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageList {
     listed: Vec<Listed>,
     earlier: EarlierMessages,
     withdrawn: BTreeSet<RuntimeInputId>,
     told: LoadMark,
-    loaded_at: LoadMark,
     loads: LoadCount,
     owes_a_read_since: Option<LoadMark>,
     unknown_interrupts: UnknownInterrupts,
+}
+
+impl Default for MessageList {
+    fn default() -> MessageList {
+        MessageList {
+            listed: Vec::new(),
+            earlier: EarlierMessages::AllListed,
+            withdrawn: BTreeSet::new(),
+            told: LoadMark::default(),
+            loads: LoadCount::default(),
+            owes_a_read_since: Some(LoadMark::default()),
+            unknown_interrupts: UnknownInterrupts::default(),
+        }
+    }
 }
 
 impl MessageList {
@@ -134,7 +147,13 @@ impl MessageList {
             .partition_point(|held| held.row.order <= row.order);
         let since = self.told;
         self.listed.insert(place, Listed { row, since });
-        self.keep_within(budget);
+        let dropped = self.keep_within(budget);
+        let owed_before_a_dropped_row = self
+            .owes_a_read_since
+            .is_some_and(|owed| dropped.iter().any(|since| *since > owed));
+        if owed_before_a_dropped_row {
+            self.owes_a_read_since = Some(self.told);
+        }
     }
 
     pub fn withdraw(&mut self, cancelled: Vec<RuntimeInputId>) {
@@ -144,7 +163,7 @@ impl MessageList {
         self.listed
             .retain(|held| !cancelled.contains(&held.row.input));
         self.withdrawn.extend(cancelled);
-        if self.earlier == EarlierMessages::SomeNotListed {
+        if self.earlier == EarlierMessages::SomeNotListed || self.owes_a_read_since.is_some() {
             self.owe_a_read();
         }
     }
@@ -155,33 +174,31 @@ impl MessageList {
     }
 
     pub fn load(&mut self, loaded: LoadedMessages, mark: LoadMark, budget: ByteCount) {
-        if mark < self.loaded_at {
+        if self.owes_a_read_since.is_none_or(|owed| mark < owed) {
             return;
         }
-        self.loaded_at = mark;
+        self.owes_a_read_since = None;
         self.loads = LoadCount(self.loads.0 + 1);
-        let delivered_since = std::mem::take(&mut self.listed)
+        let begins = loaded.rows.iter().map(|row| row.order).min();
+        let mut listed: Vec<Listed> = std::mem::take(&mut self.listed)
             .into_iter()
             .filter(|held| held.since > mark)
-            .filter(|held| loaded.rows.iter().all(|row| row.input != held.row.input))
-            .collect::<Vec<_>>();
-        let mut listed: Vec<Listed> = loaded
-            .rows
-            .into_iter()
-            .filter(|row| !self.withdrawn.contains(&row.input))
-            .map(|row| Listed { row, since: mark })
-            .chain(delivered_since)
+            .filter(|held| begins.is_none_or(|begins| held.row.order > begins))
             .collect();
+        for row in loaded.rows {
+            let known = self.withdrawn.contains(&row.input)
+                || listed.iter().any(|held| held.row.input == row.input);
+            if !known {
+                listed.push(Listed { row, since: mark });
+            }
+        }
         listed.sort_by_key(|held| held.row.order);
         self.listed = listed;
         self.earlier = loaded.earlier;
         self.keep_within(budget);
-        if self.owes_a_read_since.is_some_and(|since| mark >= since) {
-            self.owes_a_read_since = None;
-        }
     }
 
-    fn keep_within(&mut self, budget: ByteCount) {
+    fn keep_within(&mut self, budget: ByteCount) -> Vec<LoadMark> {
         let mut total = 0_u64;
         let mut kept = 0_usize;
         for held in self.listed.iter().rev() {
@@ -193,9 +210,12 @@ impl MessageList {
         }
         let dropped = self.listed.len() - kept;
         if dropped > 0 {
-            self.listed.drain(..dropped);
             self.earlier = EarlierMessages::SomeNotListed;
         }
+        self.listed
+            .drain(..dropped)
+            .map(|held| held.since)
+            .collect()
     }
 }
 

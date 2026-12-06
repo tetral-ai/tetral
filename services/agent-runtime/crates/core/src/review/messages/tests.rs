@@ -30,8 +30,14 @@ fn listed(list: &MessageList) -> (Vec<String>, EarlierMessages) {
     )
 }
 
-fn delivered(rows: &[MessageRow], budget: u64) -> MessageList {
+fn read_once() -> MessageList {
     let mut list = MessageList::default();
+    list.load(LoadedMessages::default(), LoadMark(0), ByteCount(0));
+    list
+}
+
+fn delivered(rows: &[MessageRow], budget: u64) -> MessageList {
+    let mut list = read_once();
     for row in rows {
         list.deliver(row.clone(), ByteCount(budget));
     }
@@ -139,12 +145,14 @@ fn a_withdrawn_row_leaves_the_list_for_good_and_owes_a_read_only_when_earlier_ro
     whole.withdraw(Vec::new());
     let of_nothing = whole.owes_a_read().is_some();
     whole.deliver(row("b", 2, 400), ByteCount(1_000));
-    whole.load(
+    let mut read_after = MessageList::default();
+    read_after.withdraw(vec![RuntimeInputId("b".to_owned())]);
+    read_after.load(
         LoadedMessages {
             rows: vec![row("a", 1, 400), row("b", 2, 400)],
             earlier: EarlierMessages::AllListed,
         },
-        whole.mark(),
+        read_after.mark(),
         ByteCount(1_000),
     );
     let mut cut = delivered(
@@ -161,6 +169,7 @@ fn a_withdrawn_row_leaves_the_list_for_good_and_owes_a_read_only_when_earlier_ro
             of_a_listed_row,
             of_nothing,
             whole.view(),
+            read_after.view() == whole.view(),
             of_an_unlisted_row,
             none_under_a_cut_list,
             listed(&cut),
@@ -175,6 +184,7 @@ fn a_withdrawn_row_leaves_the_list_for_good_and_owes_a_read_only_when_earlier_ro
                 loads: LoadCount(1),
                 unknown_interrupts: UnknownInterrupts(0),
             },
+            true,
             true,
             false,
             (ids(&["b", "c"]), EarlierMessages::SomeNotListed),
@@ -221,55 +231,178 @@ fn the_read_after_a_withdrawal_gives_the_list_that_a_cold_load_gives() {
 }
 
 #[test]
-fn a_load_replaces_what_was_listed_when_it_began_and_keeps_what_was_delivered_since() {
+fn a_list_owes_its_first_read_and_takes_a_load_only_for_a_read_that_it_owes() {
     let budget = ByteCount(10_000);
-    let mut list = delivered(&[row("a", 1, 10), row("b", 2, 10)], 10_000);
-    let began = list.mark();
+    let stored = |rows: Vec<MessageRow>| LoadedMessages {
+        rows,
+        earlier: EarlierMessages::AllListed,
+    };
+    let mut list = MessageList::default();
+    let owed_at_first = list.owes_a_read();
     list.deliver(row("d", 4, 10), budget);
     list.load(
-        LoadedMessages {
-            rows: vec![row("a", 1, 10), row("c", 3, 10)],
-            earlier: EarlierMessages::AllListed,
-        },
-        began,
+        stored(vec![row("a", 1, 10), row("c", 3, 10)]),
+        LoadMark(0),
         budget,
     );
-    let replaced = list.view();
-    list.load(
-        LoadedMessages {
-            rows: vec![row("a", 1, 10), row("b", 2, 10)],
-            earlier: EarlierMessages::SomeNotListed,
-        },
-        LoadMark(began.0 - 1),
-        budget,
-    );
-    let after_an_older_load = list.view();
-    list.load(
-        LoadedMessages {
-            rows: vec![row("d", 4, 10), row("e", 5, 6_000), row("f", 6, 6_000)],
-            earlier: EarlierMessages::AllListed,
-        },
-        list.mark(),
-        budget,
-    );
+    let first = list.view();
+    let owed_after_it = list.owes_a_read();
+    list.load(stored(vec![row("b", 2, 10)]), list.mark(), budget);
     assert_eq!(
         (
-            listed(&MessageList::default()),
-            (ids_of(&replaced), replaced.earlier, replaced.loads),
-            after_an_older_load == replaced,
-            list.view().loads,
-            listed(&list),
+            owed_at_first,
+            (ids_of(&first), first.earlier, first.loads),
+            owed_after_it,
+            list.view() == first,
         ),
         (
-            (ids(&[]), EarlierMessages::AllListed),
+            Some(LoadMark(0)),
             (
                 ids(&["a", "c", "d"]),
                 EarlierMessages::AllListed,
                 LoadCount(1)
             ),
+            None,
             true,
-            LoadCount(2),
-            (ids(&["f"]), EarlierMessages::SomeNotListed),
+        )
+    );
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Answered {
+    TheOlderFirst,
+    TheNewerFirst,
+}
+
+#[test]
+fn of_two_reads_begun_at_one_mark_the_list_takes_the_one_answered_first_and_keeps_the_row_delivered_since_in_either_order()
+ {
+    let budget = ByteCount(1_000);
+    for answered in [Answered::TheOlderFirst, Answered::TheNewerFirst] {
+        let mut list = delivered(
+            &[row("a", 1, 400), row("b", 2, 400), row("c", 3, 400)],
+            1_000,
+        );
+        list.withdraw(vec![RuntimeInputId("c".to_owned())]);
+        list.deliver(row("d", 4, 400), budget);
+        let begun = list.mark();
+        list.deliver(row("e", 5, 400), budget);
+        let older = LoadedMessages {
+            rows: vec![row("b", 2, 400), row("d", 4, 400)],
+            earlier: EarlierMessages::SomeNotListed,
+        };
+        let newer = LoadedMessages {
+            rows: vec![row("d", 4, 400), row("e", 5, 400)],
+            earlier: EarlierMessages::SomeNotListed,
+        };
+        let (first, second) = match answered {
+            Answered::TheOlderFirst => (older, newer),
+            Answered::TheNewerFirst => (newer, older),
+        };
+        list.load(first, begun, budget);
+        let after_the_first = (listed(&list), list.owes_a_read());
+        list.load(second, begun, budget);
+        let listed_at_the_end = (ids(&["d", "e"]), EarlierMessages::SomeNotListed);
+        assert_eq!(
+            (after_the_first, listed(&list), list.view().loads),
+            (
+                (listed_at_the_end.clone(), None),
+                listed_at_the_end,
+                LoadCount(2)
+            ),
+            "with {answered:?} answered"
+        );
+    }
+}
+
+#[test]
+fn a_row_delivered_since_a_debt_that_the_budget_drops_renews_the_debt_and_only_a_read_begun_after_is_taken()
+ {
+    let budget = ByteCount(1_000);
+    let stored_when_the_read_began = || LoadedMessages {
+        rows: vec![row("a", 1, 400), row("b", 2, 400)],
+        earlier: EarlierMessages::AllListed,
+    };
+    let owing_after_a_withdrawal = || {
+        let mut list = delivered(
+            &[row("a", 1, 400), row("b", 2, 400), row("c", 3, 400)],
+            1_000,
+        );
+        list.withdraw(vec![RuntimeInputId("c".to_owned())]);
+        list
+    };
+
+    let mut fits = owing_after_a_withdrawal();
+    let begun = fits.mark();
+    fits.deliver(row("d", 4, 600), budget);
+    fits.deliver(row("e", 5, 400), budget);
+    let owed_while_both_fit = fits.owes_a_read().map(|_| begun);
+    fits.load(stored_when_the_read_began(), begun, budget);
+
+    let mut over = owing_after_a_withdrawal();
+    let begun_before = over.mark();
+    over.deliver(row("d", 4, 601), budget);
+    over.deliver(row("e", 5, 400), budget);
+    let withdrawn_by_the_budget = over.view().withdrawn;
+    over.load(stored_when_the_read_began(), begun_before, budget);
+    let after_the_read_begun_before = (listed(&over), over.owes_a_read());
+    let begun_after = over.mark();
+    over.load(
+        LoadedMessages {
+            rows: vec![row("e", 5, 400)],
+            earlier: EarlierMessages::SomeNotListed,
+        },
+        begun_after,
+        budget,
+    );
+    let only_the_newest = (ids(&["e"]), EarlierMessages::SomeNotListed);
+    assert_eq!(
+        (
+            owed_while_both_fit,
+            listed(&fits),
+            fits.owes_a_read(),
+            withdrawn_by_the_budget,
+            after_the_read_begun_before,
+            listed(&over),
+            over.owes_a_read(),
+        ),
+        (
+            Some(begun),
+            (ids(&["d", "e"]), EarlierMessages::SomeNotListed),
+            None,
+            BTreeSet::from([RuntimeInputId("c".to_owned())]),
+            (only_the_newest.clone(), Some(begun_after)),
+            only_the_newest,
+            None,
+        )
+    );
+}
+
+#[test]
+fn a_withdrawal_while_a_read_is_owed_renews_the_debt_though_every_row_is_listed() {
+    let budget = ByteCount(1_000);
+    let mut list = delivered(&[row("a", 1, 400), row("b", 2, 400)], 1_000);
+    list.interrupt_unknown();
+    let begun_before = list.mark();
+    list.withdraw(vec![RuntimeInputId("b".to_owned())]);
+    list.load(
+        LoadedMessages {
+            rows: vec![row("a", 1, 400), row("b", 2, 400)],
+            earlier: EarlierMessages::AllListed,
+        },
+        begun_before,
+        budget,
+    );
+    assert_eq!(
+        (
+            list.owes_a_read(),
+            list.mark() > begun_before,
+            listed(&list)
+        ),
+        (
+            Some(list.mark()),
+            true,
+            (ids(&["a"]), EarlierMessages::AllListed)
         )
     );
 }
@@ -363,6 +496,47 @@ fn an_interrupt_of_unknown_outcome_is_counted_and_owes_a_read_though_every_row_i
             None,
             UnknownInterrupts(1),
             (ids(&["b", "c"]), EarlierMessages::AllListed),
+        )
+    );
+}
+
+#[test]
+fn a_read_decides_where_the_list_begins_and_keeps_every_later_row_delivered_since_it_began() {
+    let budget = ByteCount(1_000);
+    let owing_with_a_small_row_delivered_since = || {
+        let mut list = delivered(&[row("a", 1, 400)], 1_000);
+        list.interrupt_unknown();
+        let begun = list.mark();
+        list.deliver(row("x", 5, 100), budget);
+        (list, begun)
+    };
+    let (mut cut, begun) = owing_with_a_small_row_delivered_since();
+    cut.load(
+        LoadedMessages {
+            rows: vec![row("z", 7, 400)],
+            earlier: EarlierMessages::SomeNotListed,
+        },
+        begun,
+        budget,
+    );
+    let after_the_read = listed(&cut);
+    cut.deliver(row("y", 6, 700), budget);
+    cut.deliver(row("z", 7, 400), budget);
+    let (mut whole, begun) = owing_with_a_small_row_delivered_since();
+    whole.load(
+        LoadedMessages {
+            rows: vec![row("a", 1, 400)],
+            earlier: EarlierMessages::AllListed,
+        },
+        begun,
+        budget,
+    );
+    assert_eq!(
+        (after_the_read, listed(&cut), listed(&whole)),
+        (
+            (ids(&["z"]), EarlierMessages::SomeNotListed),
+            (ids(&["z"]), EarlierMessages::SomeNotListed),
+            (ids(&["a", "x"]), EarlierMessages::AllListed),
         )
     );
 }

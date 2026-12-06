@@ -507,9 +507,9 @@ says that earlier rows are not listed.
 
 | What reaches the list | What the list does |
 | --- | --- |
-| a load of a thread, with the rows that Agent Controller answered | takes those rows in place of every row that was listed when the load began, keeps the rows delivered since, and counts the load; a load that began before one already taken is ignored |
-| a row of messages that the main thread accepts, with its stored bytes | lists it once, at the place of its order |
-| the inputs that an interrupt of the main thread cancelled | removes their rows for good: a later delivery or load does not list them again; when the list does not list its earlier rows it owes a read, because the cancellation may have changed which rows fit |
+| a load of a thread, with the rows that Agent Controller answered | while the list owes a read, and when the load began no earlier than that debt arose: takes those rows in place of every row that was listed when the load began, keeps the rows delivered since that are later than the first row it was answered, counts the load and owes nothing more. Every other load is ignored: one that arrives while nothing is owed, and one that began before the debt arose |
+| a row of messages that the main thread accepts, with its stored bytes | lists it once, at the place of its order; when that leaves out, for its bytes, a row delivered since a debt that is still owed, the debt arises anew |
+| the inputs that an interrupt of the main thread cancelled | removes their rows for good: a later delivery or load does not list them again; when the list does not list its earlier rows it owes a read, because the cancellation may have changed which rows fit, and a debt that is already owed arises anew |
 | an interrupt of the main thread that ended with no receipt | counts it and owes a read: what it cancelled is not known |
 
 The main thread tells the list of an accepted row before it answers the
@@ -517,11 +517,21 @@ delivery, and of an interrupt before it applies the receipt or leaves without
 one (a write that failed, a refused barrier, an end that carried no receipt),
 so they reach the list in the thread's order.
 
-A list that owes a read gives no view. A thread that is about to be reviewed
-and is told so reads the rows through `read_developer_messages` under its own
-scope, and the list takes them as a load; only a load that began after the
-debt arose repays it, a thread's own load included, and a row delivered while
-the read was out stays listed. So a list in memory equals the one a load would
+A new list owes its first read. A list that owes a read gives no view. A
+thread that is about to be reviewed and is told so reads the rows through
+`read_developer_messages` under its own scope, and the list takes them as a
+load; only a load that began no earlier than the debt arose repays it, a
+thread's own load included. Agent Controller owns which stored rows fit, so
+the load decides where the list begins: a row delivered while the read was out
+stays listed when it is later than the first row of the load, and an earlier
+one is left out as the load left it out. Of two reads that are out together
+the list takes the first that is answered and ignores the other, and the row
+delivered since stays in either order. A debt that arises anew makes every
+read that is out too old to repay it, and the thread reads again: so it is
+when a row delivered during the debt is left out for its bytes, because the
+read that is out then holds rows from before a row that is no longer listed.
+Leaving a row out for its bytes cancels nothing: only an interrupt's receipt
+names a cancelled input. So a list in memory equals the one a load would
 build. A read that fails ends the thread's turn as a failed call of the turn
 does: no review is asked over a list that owes a read. Otherwise a reader of
 the list gets one unchanging view: the rows, whether earlier rows are left

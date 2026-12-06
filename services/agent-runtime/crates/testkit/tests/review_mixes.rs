@@ -186,6 +186,11 @@ struct Message {
     withdrawn: bool,
 }
 
+struct StoredList {
+    rows: Vec<(String, i64, i64, Vec<String>)>,
+    has_earlier: bool,
+}
+
 struct Arrival {
     state: &'static str,
     event: &'static str,
@@ -224,6 +229,7 @@ struct Mix<'r, 'c> {
     closed_with_the_next_review: BTreeSet<String>,
     held_record: Option<(usize, HeldCall)>,
     held_cleanups: Vec<(usize, HeldCall)>,
+    withheld_read: Option<HeldCall>,
     names: u64,
     child_recoveries: u32,
     down: bool,
@@ -313,6 +319,7 @@ impl<'r, 'c> Mix<'r, 'c> {
             closed_with_the_next_review: BTreeSet::new(),
             held_record: None,
             held_cleanups: Vec::new(),
+            withheld_read: None,
             names: 0,
             child_recoveries: 0,
             down: false,
@@ -395,9 +402,9 @@ impl<'r, 'c> Mix<'r, 'c> {
         (listed, has_earlier)
     }
 
-    fn refresh_the_listed_messages(&mut self, budget: i64) {
+    fn stored_within(&self, budget: i64) -> StoredList {
         let (listed, has_earlier) = self.listed_within(budget);
-        let rows: Vec<(String, i64, i64, Vec<String>)> = listed
+        let rows = listed
             .into_iter()
             .map(|message| {
                 (
@@ -408,11 +415,17 @@ impl<'r, 'c> Mix<'r, 'c> {
                 )
             })
             .collect();
-        let texts: Vec<Vec<&str>> = rows
+        StoredList { rows, has_earlier }
+    }
+
+    fn a_read_gives(&mut self, stored: &StoredList) {
+        let texts: Vec<Vec<&str>> = stored
+            .rows
             .iter()
             .map(|(_, _, _, texts)| texts.iter().map(String::as_str).collect())
             .collect();
-        let listed: Vec<(&str, i64, i64, &[&str])> = rows
+        let listed: Vec<(&str, i64, i64, &[&str])> = stored
+            .rows
             .iter()
             .zip(&texts)
             .map(|((input, order, stored, _), texts)| {
@@ -421,10 +434,15 @@ impl<'r, 'c> Mix<'r, 'c> {
             .collect();
         self.turns
             .stored
-            .list_developer_messages(&listed, has_earlier);
+            .list_developer_messages(&listed, stored.has_earlier);
         if let Some((_, child)) = self.turns.child.as_mut() {
-            child.list_developer_messages(&listed, has_earlier);
+            child.list_developer_messages(&listed, stored.has_earlier);
         }
+    }
+
+    fn refresh_the_listed_messages(&mut self, budget: i64) {
+        let stored = self.stored_within(budget);
+        self.a_read_gives(&stored);
     }
 
     fn reads_the_listed_messages(
@@ -984,11 +1002,140 @@ impl<'r, 'c> Mix<'r, 'c> {
         }
     }
 
-    async fn rest(&mut self) {
+    fn serve_or_withhold_a_read(&mut self, held: HeldCall) {
+        let reads = held.method == "LoadContext" && side_of(&thread_of(&held)).is_some();
+        if reads && self.withheld_read.is_none() && self.dice.chance(50) {
+            self.note(format!(
+                "- {} LoadContext, and its answer is withheld",
+                thread_of(&held)
+            ));
+            self.withheld_read = Some(held);
+            return;
+        }
+        self.serve(held);
+    }
+
+    async fn serves_what_comes(&mut self) -> Vec<&'static str> {
+        let mut served = Vec::new();
         while let Ok(held) =
             tokio::time::timeout(MOMENT, self.turns.harness.agent_controller.next()).await
         {
+            if side_of(&thread_of(&held)).is_some() {
+                served.push(held.method);
+            }
             self.serve(held);
+        }
+        served
+    }
+
+    async fn is_delivered_beside_a_read(
+        &mut self,
+        (request, arrival): (agent_runtime::AcceptInputRequest, Arrival),
+    ) {
+        let accepted = self.turns.harness.accept_input(request);
+        let answer = self.serving_at_once(accepted.answer()).await;
+        assert!(
+            matches!(
+                answer.as_ref().map(|answer| &answer.outcome),
+                Ok(Some(
+                    agent_runtime::accept_input_response::Outcome::Accepted(_)
+                        | agent_runtime::accept_input_response::Outcome::Duplicate(_)
+                ))
+            ),
+            "the user message beside a read is taken: {answer:?}"
+        );
+        self.oracle.arrivals.push(arrival);
+    }
+
+    async fn the_withheld_read_is_answered(&mut self) {
+        let Some(held) = self.withheld_read.take() else {
+            return;
+        };
+        let thread = thread_of(&held);
+        let budget = held
+            .request::<agent_controller::LoadContextRequest>()
+            .developer_message_budget_bytes;
+        let sent = if thread == CHILD && !self.down && !self.ended {
+            self.dice.below(6) as usize
+        } else {
+            0
+        };
+        let all_before = self.dice.chance(50);
+        let some = self.dice.below(sent as u64 + 1) as usize;
+        let (stored_before, delivered_before) = if all_before {
+            (sent, some)
+        } else {
+            (some, sent)
+        };
+        let mut messages = Vec::new();
+        for _ in 0..stored_before {
+            messages.push(self.a_user_message_is_stored());
+        }
+        let stored = self.stored_within(budget);
+        for _ in stored_before..sent {
+            messages.push(self.a_user_message_is_stored());
+        }
+        self.note(format!(
+            "  while the read of {thread} is out, {sent} user messages are stored, {stored_before} of them before what the read is given, and {delivered_before} are delivered before its answer"
+        ));
+        let mut messages = messages.into_iter();
+        for _ in 0..delivered_before {
+            let message = messages.next().expect("a message that was stored");
+            self.is_delivered_beside_a_read(message).await;
+        }
+        self.serves_what_comes().await;
+        self.take_the_gateway();
+        if sent > 0 && delivered_before == sent && self.dice.chance(80) {
+            self.calls_or_ends_its_run(0);
+        }
+        let meanwhile = self.serves_what_comes().await;
+        self.a_read_gives(&stored);
+        if thread == THREAD {
+            self.down = false;
+        }
+        self.note(format!("- {thread} LoadContext is answered"));
+        self.turns.serve(held);
+        self.judge_what_is_declared();
+        self.refresh_the_listed_messages(MESSAGE_BUDGET);
+        self.serves_what_comes().await;
+        for message in messages {
+            self.is_delivered_beside_a_read(message).await;
+        }
+        let read = "a read of the listed messages";
+        if delivered_before > 0 {
+            self.cells
+                .hit(read, "is answered after a message was delivered");
+        }
+        if delivered_before > stored_before {
+            self.cells.hit(
+                read,
+                "is answered without a message that was delivered since it began",
+            );
+        }
+        if delivered_before < sent {
+            self.cells
+                .hit(read, "gives a message that is delivered after its answer");
+        }
+        if meanwhile.contains(&"LoadContext") {
+            self.cells.hit(read, "is answered after a later read");
+        }
+        if sent == 0 {
+            self.cells
+                .hit(read, "is answered late with nothing stored since");
+        }
+    }
+
+    async fn rest(&mut self) {
+        loop {
+            while let Ok(held) =
+                tokio::time::timeout(MOMENT, self.turns.harness.agent_controller.next()).await
+            {
+                self.serve_or_withhold_a_read(held);
+            }
+            if self.withheld_read.is_none() {
+                break;
+            }
+            self.the_withheld_read_is_answered().await;
         }
         self.take_the_gateway();
         let now = tokio::time::Instant::now();
@@ -1021,6 +1168,32 @@ impl<'r, 'c> Mix<'r, 'c> {
     }
 
     async fn serving<T>(&mut self, awaited: impl Future<Output = T>) -> T {
+        let mut awaited = pin!(awaited);
+        loop {
+            let patience = if self.withheld_read.is_some() {
+                MOMENT
+            } else {
+                PATIENCE
+            };
+            let next = either(awaited.as_mut(), self.turns.harness.agent_controller.next());
+            match tokio::time::timeout(patience, next).await {
+                Ok(Either::First(output)) => {
+                    self.the_withheld_read_is_answered().await;
+                    return output;
+                }
+                Ok(Either::Second(held)) => self.serve_or_withhold_a_read(held),
+                Err(_) if self.withheld_read.is_some() => {
+                    self.the_withheld_read_is_answered().await;
+                }
+                Err(_) => panic!(
+                    "what the mix awaits never came; the Runtime last called {}",
+                    self.turns.trail()
+                ),
+            }
+        }
+    }
+
+    async fn serving_at_once<T>(&mut self, awaited: impl Future<Output = T>) -> T {
         let mut awaited = pin!(awaited);
         loop {
             let next = either(awaited.as_mut(), self.turns.harness.agent_controller.next());
@@ -1177,8 +1350,7 @@ impl<'r, 'c> Mix<'r, 'c> {
         self.held_record.as_ref().map(|(side, _)| *side)
     }
 
-    async fn message_arrives(&mut self) {
-        let written = self.side_of_the_held_record();
+    fn a_user_message_is_stored(&mut self) -> (agent_runtime::AcceptInputRequest, Arrival) {
         let state = self.state(0);
         let input = self.name("rin");
         let words = self.name("words");
@@ -1203,6 +1375,18 @@ impl<'r, 'c> Mix<'r, 'c> {
             withdrawn: false,
         });
         self.touched(0);
+        let arrival = Arrival {
+            state,
+            event: "a user message",
+            readers: [true, true],
+            text,
+        };
+        (request, arrival)
+    }
+
+    async fn message_arrives(&mut self) {
+        let written = self.side_of_the_held_record();
+        let (request, arrival) = self.a_user_message_is_stored();
         let accepted = self.turns.harness.accept_input(request);
         let answer = self.answered(accepted).await;
         assert!(
@@ -1215,12 +1399,7 @@ impl<'r, 'c> Mix<'r, 'c> {
             ),
             "the user message is taken: {answer:?}"
         );
-        self.oracle.arrivals.push(Arrival {
-            state,
-            event: "a user message",
-            readers: [true, true],
-            text,
-        });
+        self.oracle.arrivals.push(arrival);
         self.after_the_event(written, "a user message arrived")
             .await;
     }
@@ -2458,7 +2637,17 @@ fn unreachable_for(state: &str, event: &str) -> Option<&'static str> {
     }
 }
 
-const WHAT_ELSE_IS_REACHED: [(&str, &[&str]); 17] = [
+const WHAT_ELSE_IS_REACHED: [(&str, &[&str]); 18] = [
+    (
+        "a read of the listed messages",
+        &[
+            "is answered after a message was delivered",
+            "is answered without a message that was delivered since it began",
+            "gives a message that is delivered after its answer",
+            "is answered after a later read",
+            "is answered late with nothing stored since",
+        ],
+    ),
     (
         "a review",
         &[
