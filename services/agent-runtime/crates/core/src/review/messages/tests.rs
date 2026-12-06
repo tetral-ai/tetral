@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use super::{
     EarlierMessages, LoadCount, LoadMark, LoadedMessages, MessageList, MessageRow, MessageView,
-    Withdrawal, row_of,
+    UnknownInterrupts, row_of,
 };
 use crate::ids::{ByteCount, InputKey, InputOrder, RuntimeInputId};
 use crate::thread::inputs::{MessagePart, UserMessage};
@@ -134,8 +134,10 @@ fn a_row_is_listed_once_at_the_place_of_its_order_however_late_it_is_delivered()
 fn a_withdrawn_row_leaves_the_list_for_good_and_owes_a_read_only_when_earlier_rows_are_not_listed()
 {
     let mut whole = delivered(&[row("a", 1, 400), row("b", 2, 400)], 1_000);
-    let of_a_listed_row = whole.withdraw(vec![RuntimeInputId("b".to_owned())]);
-    let of_nothing = whole.withdraw(Vec::new());
+    whole.withdraw(vec![RuntimeInputId("b".to_owned())]);
+    let of_a_listed_row = whole.owes_a_read().is_some();
+    whole.withdraw(Vec::new());
+    let of_nothing = whole.owes_a_read().is_some();
     whole.deliver(row("b", 2, 400), ByteCount(1_000));
     whole.load(
         LoadedMessages {
@@ -149,8 +151,11 @@ fn a_withdrawn_row_leaves_the_list_for_good_and_owes_a_read_only_when_earlier_ro
         &[row("a", 1, 400), row("b", 2, 400), row("c", 3, 400)],
         1_000,
     );
-    let of_an_unlisted_row = cut.withdraw(vec![RuntimeInputId("not a message".to_owned())]);
-    let none_under_a_cut_list = cut.withdraw(Vec::new());
+    let mut cut_and_asked_nothing = cut.clone();
+    cut_and_asked_nothing.withdraw(Vec::new());
+    let none_under_a_cut_list = cut_and_asked_nothing.owes_a_read().is_some();
+    cut.withdraw(vec![RuntimeInputId("not a message".to_owned())]);
+    let of_an_unlisted_row = cut.owes_a_read().is_some();
     assert_eq!(
         (
             of_a_listed_row,
@@ -161,16 +166,17 @@ fn a_withdrawn_row_leaves_the_list_for_good_and_owes_a_read_only_when_earlier_ro
             listed(&cut),
         ),
         (
-            Withdrawal::Settled,
-            Withdrawal::Settled,
+            false,
+            false,
             MessageView {
                 rows: vec![row("a", 1, 400)],
                 earlier: EarlierMessages::AllListed,
                 withdrawn: BTreeSet::from([RuntimeInputId("b".to_owned())]),
                 loads: LoadCount(1),
+                unknown_interrupts: UnknownInterrupts(0),
             },
-            Withdrawal::OwesARead,
-            Withdrawal::Settled,
+            true,
+            false,
             (ids(&["b", "c"]), EarlierMessages::SomeNotListed),
         )
     );
@@ -184,7 +190,8 @@ fn the_read_after_a_withdrawal_gives_the_list_that_a_cold_load_gives() {
         1_000,
     );
     let before = listed(&hot);
-    let withdrawal = hot.withdraw(vec![RuntimeInputId("c".to_owned())]);
+    hot.withdraw(vec![RuntimeInputId("c".to_owned())]);
+    let owed = hot.owes_a_read();
     let after_the_withdrawal = listed(&hot);
     let stored = LoadedMessages {
         rows: vec![row("a", 1, 400), row("b", 2, 400)],
@@ -196,14 +203,16 @@ fn the_read_after_a_withdrawal_gives_the_list_that_a_cold_load_gives() {
     assert_eq!(
         (
             before,
-            withdrawal,
+            owed,
+            hot.owes_a_read(),
             after_the_withdrawal,
             listed(&hot),
             listed(&cold)
         ),
         (
             (ids(&["b", "c"]), EarlierMessages::SomeNotListed),
-            Withdrawal::OwesARead,
+            Some(hot.mark()),
+            None,
             (ids(&["b"]), EarlierMessages::SomeNotListed),
             (ids(&["a", "b"]), EarlierMessages::AllListed),
             (ids(&["a", "b"]), EarlierMessages::AllListed),
@@ -267,4 +276,93 @@ fn a_load_replaces_what_was_listed_when_it_began_and_keeps_what_was_delivered_si
 
 fn ids_of(view: &MessageView) -> Vec<String> {
     view.rows.iter().map(|row| row.input.0.clone()).collect()
+}
+
+#[test]
+fn a_list_that_owes_a_read_owes_it_until_a_load_that_began_after_and_keeps_what_was_delivered_meanwhile()
+ {
+    let budget = ByteCount(1_300);
+    let stored = |rows: Vec<MessageRow>| LoadedMessages {
+        rows,
+        earlier: EarlierMessages::AllListed,
+    };
+    let mut list = delivered(
+        &[
+            row("a", 1, 400),
+            row("b", 2, 400),
+            row("c", 3, 400),
+            row("d", 4, 400),
+        ],
+        1_300,
+    );
+    let began_before = list.mark();
+    list.withdraw(vec![RuntimeInputId("d".to_owned())]);
+    let owed = list.owes_a_read();
+    list.load(
+        stored(vec![row("b", 2, 400), row("c", 3, 400), row("d", 4, 400)]),
+        began_before,
+        budget,
+    );
+    let after_a_load_that_began_before = list.owes_a_read();
+    let began_after = list.mark();
+    list.deliver(row("e", 5, 400), budget);
+    let while_a_read_is_out = list.owes_a_read();
+    list.load(
+        stored(vec![row("a", 1, 400), row("b", 2, 400), row("c", 3, 400)]),
+        began_after,
+        budget,
+    );
+    assert_eq!(
+        (
+            owed,
+            after_a_load_that_began_before,
+            while_a_read_is_out,
+            list.owes_a_read(),
+            listed(&list),
+        ),
+        (
+            Some(began_after),
+            Some(began_after),
+            Some(list.mark()),
+            None,
+            (ids(&["b", "c", "e"]), EarlierMessages::SomeNotListed),
+        )
+    );
+}
+
+#[test]
+fn an_interrupt_of_unknown_outcome_is_counted_and_owes_a_read_though_every_row_is_listed_and_no_other_change_counts()
+ {
+    let budget = ByteCount(1_000);
+    let mut list = delivered(&[row("a", 1, 400), row("b", 2, 400)], 1_000);
+    list.withdraw(vec![RuntimeInputId("a".to_owned())]);
+    list.deliver(row("c", 3, 400), budget);
+    list.deliver(row("d", 4, 400), budget);
+    let before = (list.owes_a_read(), list.view().unknown_interrupts);
+    list.interrupt_unknown();
+    let unsure = (list.owes_a_read(), list.view().unknown_interrupts);
+    list.load(
+        LoadedMessages {
+            rows: vec![row("b", 2, 400), row("c", 3, 400)],
+            earlier: EarlierMessages::AllListed,
+        },
+        list.mark(),
+        budget,
+    );
+    assert_eq!(
+        (
+            before,
+            unsure,
+            list.owes_a_read(),
+            list.view().unknown_interrupts,
+            listed(&list),
+        ),
+        (
+            (None, UnknownInterrupts(0)),
+            (Some(list.mark()), UnknownInterrupts(1)),
+            None,
+            UnknownInterrupts(1),
+            (ids(&["b", "c"]), EarlierMessages::AllListed),
+        )
+    );
 }

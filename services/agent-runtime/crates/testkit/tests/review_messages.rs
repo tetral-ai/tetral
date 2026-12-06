@@ -3,6 +3,7 @@ mod runtime_commands;
 mod tool_turns;
 
 use serde_json::json;
+use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::ByteCount;
 use tetral_runtime_core::session::RegistrySettings;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
@@ -10,9 +11,10 @@ use tetral_runtime_protocol::tetral::agent_controller::v1::SelfCopyAgent;
 use tetral_runtime_protocol::tetral::agent_controller::v1::loaded_thread::Agent as LoadedAgent;
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
+use tetral_runtime_testkit::fake_gateway::{HeldRequest, OpenStream};
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::stored_reviews::trunk_of;
-use tetral_runtime_testkit::stored_thread::StoredThread;
+use tetral_runtime_testkit::stored_thread::{StoredThread, thread_of};
 use tetral_runtime_testkit::{DEVELOPER_MESSAGE_BUDGET, TestClock, registry_settings, run};
 
 use review_turns::*;
@@ -43,17 +45,38 @@ fn deliver(
     turns.harness.accept_input(request)
 }
 
-async fn the_child_is_reviewed(turns: &mut ToolTurns<'_>, call: &str) -> gateway::ProviderRequest {
+async fn the_child_asks_to_run(turns: &mut ToolTurns<'_>, call: &str) -> OpenStream {
     let mut stream = turns.until_asked().await.open();
     stream.send(tool_use(call, "exec_command", &escalated(LAPTOP, "curl")));
     stream.send(finished());
-    let asked = reviewer_answers(turns, &decision("deny", "high", "No.")).await;
+    stream
+}
+
+async fn the_child_ends_its_turn(turns: &mut ToolTurns<'_>) {
     let model = turns.until_asked().await;
     let mut closing = model.open();
     closing.send(said("evt_text", "noted"));
     closing.send(finished());
     turns.quiet().await;
+}
+
+async fn the_review_denies(turns: &mut ToolTurns<'_>) -> gateway::ProviderRequest {
+    let asked = reviewer_answers(turns, &decision("deny", "high", "No.")).await;
+    the_child_ends_its_turn(turns).await;
     asked
+}
+
+async fn the_child_is_reviewed(turns: &mut ToolTurns<'_>, call: &str) -> gateway::ProviderRequest {
+    let _stream = the_child_asks_to_run(turns, call).await;
+    the_review_denies(turns).await
+}
+
+fn reads(turns: &ToolTurns<'_>) -> usize {
+    turns
+        .methods
+        .iter()
+        .filter(|method| **method == "LoadContext")
+        .count()
 }
 
 const NOT_ALL_LISTED: &str = "[Earlier user messages are not listed.]";
@@ -98,6 +121,94 @@ async fn budget_of_the_next_read(turns: &mut ToolTurns<'_>) -> i64 {
     budget
 }
 
+const ROWS_LEFT: [(&str, i64, i64, &[&str]); 2] =
+    [("rin_a", 1, ROW, &["row a"]), ("rin_b", 2, ROW, &["row b"])];
+
+struct ShownTheLastTwoOfThree<'r> {
+    turns: ToolTurns<'r>,
+    busy: Option<HeldRequest>,
+    with_a_request_open: bool,
+    budget_of_the_first_read: i64,
+    budget_of_the_childs_read: i64,
+    before: gateway::ProviderRequest,
+}
+
+async fn a_child_reviewed_over_the_last_two_of_three_rows<'r>(
+    recorded: &'r tetral_runtime_testkit::runtime_harness::Recorded,
+    busy_with: At,
+) -> ShownTheLastTwoOfThree<'r> {
+    let mut turns = with_a_budget_of_two_rows(recorded);
+    let first = deliver(&mut turns, "rin_a", &["row a"]);
+    let budget_of_the_first_read = budget_of_the_next_read(&mut turns).await;
+    turns.answered(first).await.expect("accepted");
+    closes_with_text(&mut turns, "done").await;
+    turns.quiet().await;
+    let second = deliver(&mut turns, "rin_b", &["row b"]);
+    turns.answered(second).await.expect("accepted");
+    let busy = turns.until_asked().await;
+    let busy = match busy_with {
+        At::ARequest => Some(busy),
+        At::ACommand => {
+            let mut stream = busy.open();
+            stream.send(tool_use("list", "exec_command", &exec(LAPTOP, "ls")));
+            stream.send(finished());
+            turns
+                .until_stored(|stored| {
+                    stored
+                        .call("list")
+                        .is_some_and(|call| call.machine.is_some())
+                })
+                .await;
+            None
+        }
+    };
+    let third = deliver(&mut turns, "rin_c", &["row c"]);
+    turns.answered(third).await.expect("accepted");
+    turns.rest().await;
+    let with_a_request_open = turns.stored.open_request().is_some();
+
+    the_child(&mut turns).list_developer_messages(
+        &[("rin_b", 2, ROW, &["row b"]), ("rin_c", 3, ROW, &["row c"])],
+        true,
+    );
+    let delivery = turns.child_message("rin_child_1");
+    let budget_of_the_childs_read = budget_of_the_next_read(&mut turns).await;
+    turns.answered(delivery).await.expect("accepted");
+    let before = the_child_is_reviewed(&mut turns, "first").await;
+    ShownTheLastTwoOfThree {
+        turns,
+        busy,
+        with_a_request_open,
+        budget_of_the_first_read,
+        budget_of_the_childs_read,
+        before,
+    }
+}
+
+async fn the_interrupt_is_stored_and_none_of_its_answers_arrives(
+    turns: &mut ToolTurns<'_>,
+) -> Vec<&'static str> {
+    let mut lost = Vec::new();
+    loop {
+        let held = turns.until_any().await;
+        match held.method {
+            "CommitInputs" | "WriteRequestEnd" if thread_of(&held) == THREAD => {
+                lost.push(held.method);
+                turns.stored.answer(held.losing_its_answer());
+            }
+            "LoadContext" if thread_of(&held) == THREAD => {
+                turns.serve(held);
+                return lost;
+            }
+            _ => turns.serve(held),
+        }
+    }
+}
+
+fn holds_row_c(request: &gateway::ProviderRequest) -> bool {
+    texts_of(request).iter().any(|text| text.contains("row c"))
+}
+
 #[test]
 fn a_delivery_of_messages_that_names_no_stored_bytes_is_refused() {
     let recorded = recorded_telemetry();
@@ -121,77 +232,56 @@ fn a_delivery_of_messages_that_names_no_stored_bytes_is_refused() {
 }
 
 #[test]
-fn a_message_withdrawn_from_a_list_that_holds_not_all_is_read_again_once_and_a_sub_agent_thread_reads_the_same_list_from_memory_and_from_what_is_stored()
+fn a_message_withdrawn_from_a_list_that_holds_not_all_is_read_again_once_by_the_next_thread_that_is_reviewed_and_a_sub_agent_thread_reads_the_same_list_from_memory_and_from_what_is_stored()
  {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     for interrupted_at in [At::ARequest, At::ACommand] {
         run(TestClock::Paused, async {
-            let mut turns = with_a_budget_of_two_rows(&recorded);
-            let first = deliver(&mut turns, "rin_a", &["row a"]);
-            let budget_of_the_first_read = budget_of_the_next_read(&mut turns).await;
-            turns.answered(first).await.expect("accepted");
-            closes_with_text(&mut turns, "done").await;
-            turns.quiet().await;
-            let second = deliver(&mut turns, "rin_b", &["row b"]);
-            turns.answered(second).await.expect("accepted");
-            let busy = turns.until_asked().await;
-            let busy = match interrupted_at {
-                At::ARequest => Some(busy),
-                At::ACommand => {
-                    let mut stream = busy.open();
-                    stream.send(tool_use("list", "exec_command", &exec(LAPTOP, "ls")));
-                    stream.send(finished());
-                    turns
-                        .until_stored(|stored| {
-                            stored
-                                .call("list")
-                                .is_some_and(|call| call.machine.is_some())
-                        })
-                        .await;
-                    None
-                }
-            };
-            let third = deliver(&mut turns, "rin_c", &["row c"]);
-            turns.answered(third).await.expect("accepted");
-            turns.rest().await;
-            let with_a_request_open = turns.stored.open_request().is_some();
+            let ShownTheLastTwoOfThree {
+                mut turns,
+                busy,
+                with_a_request_open,
+                budget_of_the_first_read,
+                budget_of_the_childs_read,
+                before,
+            } = a_child_reviewed_over_the_last_two_of_three_rows(&recorded, interrupted_at).await;
 
-            the_child(&mut turns).list_developer_messages(
-                &[("rin_b", 2, ROW, &["row b"]), ("rin_c", 3, ROW, &["row c"])],
-                true,
-            );
-            let delivery = turns.child_message("rin_child_1");
-            let budget_of_the_childs_read = budget_of_the_next_read(&mut turns).await;
-            turns.answered(delivery).await.expect("accepted");
-            let before = the_child_is_reviewed(&mut turns, "first").await;
-
-            let rows_left: [(&str, i64, i64, &[&str]); 2] =
-                [("rin_a", 1, ROW, &["row a"]), ("rin_b", 2, ROW, &["row b"])];
-            turns.stored.list_developer_messages(&rows_left, false);
-            let loads = turns.loads;
+            turns.stored.list_developer_messages(&ROWS_LEFT, false);
+            the_child(&mut turns).list_developer_messages(&ROWS_LEFT, false);
+            let read_before = reads(&turns);
             let interrupt = turns.interrupt_request("rin_stop");
             let interrupted = turns.harness.interrupt(interrupt);
-            let budget_of_the_read_again = budget_of_the_next_read(&mut turns).await;
             turns
                 .answered(interrupted)
                 .await
                 .expect("the interrupt is accepted");
             drop(busy);
             turns.quiet().await;
-            let read_again = turns.loads - loads;
+            let read_at_the_interrupt = reads(&turns) - read_before;
             let delivery = turns.child_message("rin_child_2");
             turns.answered(delivery).await.expect("accepted");
-            let from_memory = the_child_is_reviewed(&mut turns, "second").await;
+            let _stream = the_child_asks_to_run(&mut turns, "second").await;
+            let read = turns.until("LoadContext").await;
+            let read_by = thread_of(&read);
+            let budget_of_the_read_again = read
+                .request::<agent_controller::LoadContextRequest>()
+                .developer_message_budget_bytes;
+            turns.serve(read);
+            let from_memory = the_review_denies(&mut turns).await;
+            let delivery = turns.child_message("rin_child_3");
+            turns.answered(delivery).await.expect("accepted");
+            let once_more = the_child_is_reviewed(&mut turns, "third").await;
+            let read_again = reads(&turns) - read_before;
 
             let mut turns = turns.restarted(RegistrySettings {
                 developer_message_budget: ByteCount(1_000),
                 ..registry_settings()
             });
-            the_child(&mut turns).list_developer_messages(&rows_left, false);
-            let delivery = turns.child_message("rin_child_3");
+            the_child(&mut turns).list_developer_messages(&ROWS_LEFT, false);
+            let delivery = turns.child_message("rin_child_4");
             turns.answered(delivery).await.expect("accepted");
-            let from_what_is_stored = the_child_is_reviewed(&mut turns, "third").await;
+            let from_what_is_stored = the_child_is_reviewed(&mut turns, "fourth").await;
 
             assert_eq!(
                 (
@@ -199,6 +289,8 @@ fn a_message_withdrawn_from_a_list_that_holds_not_all_is_read_again_once_and_a_s
                     budget_of_the_first_read,
                     budget_of_the_childs_read,
                     budget_of_the_read_again,
+                    read_at_the_interrupt,
+                    read_by,
                     read_again,
                 ),
                 (
@@ -206,6 +298,8 @@ fn a_message_withdrawn_from_a_list_that_holds_not_all_is_read_again_once_and_a_s
                     DEVELOPER_MESSAGE_BUDGET.0 as i64,
                     DEVELOPER_MESSAGE_BUDGET.0 as i64,
                     DEVELOPER_MESSAGE_BUDGET.0 as i64,
+                    0,
+                    CHILD.to_owned(),
                     1,
                 ),
                 "interrupted at {interrupted_at:?}"
@@ -226,6 +320,213 @@ fn a_message_withdrawn_from_a_list_that_holds_not_all_is_read_again_once_and_a_s
                 (
                     from_memory.context.len(),
                     texts_of(&from_memory)[0].clone(),
+                    once_more.context.len() > 1,
+                    texts_of(&once_more)[0].clone(),
+                    from_what_is_stored.context.len(),
+                    texts_of(&from_what_is_stored)[0].clone(),
+                ),
+                (
+                    1,
+                    listed(&["row a", "row b"]),
+                    true,
+                    listed(&["row a", "row b"]),
+                    1,
+                    listed(&["row a", "row b"]),
+                ),
+                "interrupted at {interrupted_at:?}"
+            );
+        });
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Child {
+    Idle,
+    UnderReview,
+}
+
+#[test]
+fn an_interrupt_of_the_main_thread_whose_outcome_is_not_known_ends_what_a_reviewer_kept_from_before_it_idle_or_under_a_review()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    for interrupted_at in [At::ARequest, At::ACommand] {
+        for child in [Child::Idle, Child::UnderReview] {
+            run(TestClock::Paused, async {
+                let ShownTheLastTwoOfThree {
+                    mut turns,
+                    busy,
+                    before,
+                    ..
+                } = a_child_reviewed_over_the_last_two_of_three_rows(&recorded, interrupted_at)
+                    .await;
+                let under_review = match child {
+                    Child::Idle => None,
+                    Child::UnderReview => {
+                        let delivery = turns.child_message("rin_child_2");
+                        turns.answered(delivery).await.expect("accepted");
+                        let stream = the_child_asks_to_run(&mut turns, "second").await;
+                        let (asked, answer) = reviewer_is_asked(&mut turns).await;
+                        Some((stream, asked, answer))
+                    }
+                };
+
+                turns.stored.list_developer_messages(&ROWS_LEFT, false);
+                the_child(&mut turns).list_developer_messages(&ROWS_LEFT, false);
+                let interrupt = turns.interrupt_request("rin_stop");
+                let interrupted = turns.harness.interrupt(interrupt);
+                let lost =
+                    the_interrupt_is_stored_and_none_of_its_answers_arrives(&mut turns).await;
+                let told = turns.answered(interrupted).await;
+                drop(busy);
+                turns.quiet().await;
+                let kept_until_the_interrupt = match under_review {
+                    None => None,
+                    Some((_stream, asked, mut answer)) => {
+                        answer.send(said("evt_verdict", &decision("deny", "high", "No.")));
+                        answer.send(finished());
+                        the_child_ends_its_turn(&mut turns).await;
+                        Some((asked.context.len() > 1, holds_row_c(&asked)))
+                    }
+                };
+                let read_before = reads(&turns);
+                let delivery = turns.child_message("rin_child_3");
+                turns.answered(delivery).await.expect("accepted");
+                let from_memory = the_child_is_reviewed(&mut turns, "third").await;
+                let read_for_the_review = reads(&turns) - read_before;
+
+                let mut turns = turns.restarted(RegistrySettings {
+                    developer_message_budget: ByteCount(1_000),
+                    ..registry_settings()
+                });
+                the_child(&mut turns).list_developer_messages(&ROWS_LEFT, false);
+                let delivery = turns.child_message("rin_child_4");
+                turns.answered(delivery).await.expect("accepted");
+                let from_what_is_stored = the_child_is_reviewed(&mut turns, "fourth").await;
+
+                let entrance = match interrupted_at {
+                    At::ARequest => "WriteRequestEnd",
+                    At::ACommand => "CommitInputs",
+                };
+                assert_eq!(
+                    (
+                        holds_row_c(&before),
+                        lost,
+                        told.is_ok(),
+                        kept_until_the_interrupt,
+                        read_for_the_review,
+                    ),
+                    (
+                        true,
+                        vec![entrance; 3],
+                        true,
+                        (child == Child::UnderReview).then_some((true, true)),
+                        0,
+                    ),
+                    "interrupted at {interrupted_at:?} with the child {child:?}"
+                );
+                assert_eq!(
+                    (
+                        from_memory.context.len(),
+                        texts_of(&from_memory)[0].clone(),
+                        holds_row_c(&from_memory),
+                        from_what_is_stored.context.len(),
+                        texts_of(&from_what_is_stored)[0].clone(),
+                        holds_row_c(&from_what_is_stored),
+                    ),
+                    (
+                        1,
+                        listed(&["row a", "row b"]),
+                        false,
+                        1,
+                        listed(&["row a", "row b"]),
+                        false,
+                    ),
+                    "interrupted at {interrupted_at:?} with the child {child:?}"
+                );
+            });
+        }
+    }
+}
+
+async fn a_message_of_the_child_was_withdrawn_and_the_child_asks_to_run<'r>(
+    recorded: &'r tetral_runtime_testkit::runtime_harness::Recorded,
+) -> (ToolTurns<'r>, OpenStream) {
+    let ShownTheLastTwoOfThree {
+        mut turns, busy, ..
+    } = a_child_reviewed_over_the_last_two_of_three_rows(recorded, At::ARequest).await;
+    turns.stored.list_developer_messages(&ROWS_LEFT, false);
+    the_child(&mut turns).list_developer_messages(&ROWS_LEFT, false);
+    let interrupt = turns.interrupt_request("rin_stop");
+    let interrupted = turns.harness.interrupt(interrupt);
+    turns
+        .answered(interrupted)
+        .await
+        .expect("the interrupt is accepted");
+    drop(busy);
+    turns.quiet().await;
+    let delivery = turns.child_message("rin_child_2");
+    turns.answered(delivery).await.expect("accepted");
+    let stream = the_child_asks_to_run(&mut turns, "second").await;
+    (turns, stream)
+}
+
+#[test]
+fn a_thread_is_not_reviewed_over_a_list_that_owes_a_read_while_the_read_fails_and_is_reviewed_over_the_whole_list_once_it_succeeds()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    for failures in [1, 3] {
+        run(TestClock::Paused, async {
+            let (mut turns, _stream) =
+                a_message_of_the_child_was_withdrawn_and_the_child_asks_to_run(&recorded).await;
+            let reviewers = turns.asked_of_reviewers.len();
+            let mut failed = Vec::new();
+            for _ in 0..failures {
+                let read = turns.until("LoadContext").await;
+                failed.push(thread_of(&read));
+                read.fail(GrpcCode::Unavailable);
+            }
+            let again = turns.until_asked().await;
+            let asked_next = (
+                again.request().request_kind(),
+                again.request().session_thread_id,
+                turns.asked_of_reviewers.len() - reviewers,
+            );
+            let mut stream = again.open();
+            stream.send(tool_use(
+                "second",
+                "exec_command",
+                &escalated(LAPTOP, "curl"),
+            ));
+            stream.send(finished());
+            let from_memory = the_review_denies(&mut turns).await;
+
+            let mut turns = turns.restarted(RegistrySettings {
+                developer_message_budget: ByteCount(1_000),
+                ..registry_settings()
+            });
+            the_child(&mut turns).list_developer_messages(&ROWS_LEFT, false);
+            let delivery = turns.child_message("rin_child_3");
+            turns.answered(delivery).await.expect("accepted");
+            let from_what_is_stored = the_child_is_reviewed(&mut turns, "third").await;
+
+            assert_eq!(
+                (failed, asked_next),
+                (
+                    vec![CHILD.to_owned(); failures],
+                    (
+                        gateway::ProviderRequestKind::AgentProviderRequest,
+                        CHILD.to_owned(),
+                        0,
+                    ),
+                ),
+                "after {failures} failed reads"
+            );
+            assert_eq!(
+                (
+                    from_memory.context.len(),
+                    texts_of(&from_memory)[0].clone(),
                     from_what_is_stored.context.len(),
                     texts_of(&from_what_is_stored)[0].clone(),
                 ),
@@ -235,10 +536,61 @@ fn a_message_withdrawn_from_a_list_that_holds_not_all_is_read_again_once_and_a_s
                     1,
                     listed(&["row a", "row b"]),
                 ),
-                "interrupted at {interrupted_at:?}"
+                "after {failures} failed reads"
             );
         });
     }
+}
+
+#[test]
+fn a_message_delivered_while_the_owed_read_is_out_is_listed_after_what_the_read_gives_as_it_is_from_what_is_stored()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let (mut turns, _stream) =
+            a_message_of_the_child_was_withdrawn_and_the_child_asks_to_run(&recorded).await;
+        let read = turns.until("LoadContext").await;
+        let read_by = thread_of(&read);
+        let fourth = deliver(&mut turns, "rin_d", &["row d"]);
+        turns.answered(fourth).await.expect("accepted");
+        let busy = turns.until_asked().await;
+        let busy_thread = busy.request().session_thread_id;
+        turns.serve(read);
+        let from_memory = the_review_denies(&mut turns).await;
+
+        let mut turns = turns.restarted(RegistrySettings {
+            developer_message_budget: ByteCount(1_000),
+            ..registry_settings()
+        });
+        drop(busy);
+        the_child(&mut turns).list_developer_messages(
+            &[("rin_b", 2, ROW, &["row b"]), ("rin_d", 9, ROW, &["row d"])],
+            true,
+        );
+        let delivery = turns.child_message("rin_child_3");
+        turns.answered(delivery).await.expect("accepted");
+        let from_what_is_stored = the_child_is_reviewed(&mut turns, "third").await;
+
+        assert_eq!(
+            (
+                read_by,
+                busy_thread,
+                from_memory.context.len(),
+                texts_of(&from_memory)[0].clone(),
+                from_what_is_stored.context.len(),
+                texts_of(&from_what_is_stored)[0].clone(),
+            ),
+            (
+                CHILD.to_owned(),
+                THREAD.to_owned(),
+                1,
+                format!("{NOT_ALL_LISTED}\n{}", listed(&["row b", "row d"])),
+                1,
+                format!("{NOT_ALL_LISTED}\n{}", listed(&["row b", "row d"])),
+            )
+        );
+    });
 }
 
 #[test]

@@ -429,6 +429,7 @@ where
         let completes = Arc::new(Conversation {
             history,
             cursors: material.completes,
+            unknown_interrupts: input.messages.unknown_interrupts,
         });
         Ok((decision, completes))
     }

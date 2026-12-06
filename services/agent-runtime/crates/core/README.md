@@ -501,17 +501,24 @@ says that earlier rows are not listed.
 | --- | --- |
 | a load of a thread, with the rows that Agent Controller answered | takes those rows in place of every row that was listed when the load began, keeps the rows delivered since, and counts the load; a load that began before one already taken is ignored |
 | a row of messages that the main thread accepts, with its stored bytes | lists it once, at the place of its order |
-| the inputs that an interrupt of the main thread cancelled | removes their rows for good: a later delivery or load does not list them again |
+| the inputs that an interrupt of the main thread cancelled | removes their rows for good: a later delivery or load does not list them again; when the list does not list its earlier rows it owes a read, because the cancellation may have changed which rows fit |
+| an interrupt of the main thread that ended with no receipt | counts it and owes a read: what it cancelled is not known |
 
 The main thread tells the list of an accepted row before it answers the
-delivery, and of the cancelled inputs of an interrupt's receipt before it
-applies the receipt, so the two reach the list in the thread's order. When
-the list does not list its earlier rows, a cancellation may have changed which
-rows fit: the thread then reads the rows again through
-`read_developer_messages`, and the list takes them as a load, so a list in
-memory equals the one a load would build. A reader of the list gets one
-unchanging view: the rows, whether earlier rows are left out, the cancelled
-inputs and the count of loads.
+delivery, and of an interrupt before it applies the receipt or leaves without
+one (a write that failed, a refused barrier, an end that carried no receipt),
+so they reach the list in the thread's order.
+
+A list that owes a read gives no view. A thread that is about to be reviewed
+and is told so reads the rows through `read_developer_messages` under its own
+scope, and the list takes them as a load; only a load that began after the
+debt arose repays it, a thread's own load included, and a row delivered while
+the read was out stays listed. So a list in memory equals the one a load would
+build. A read that fails ends the thread's turn as a failed call of the turn
+does: no review is asked over a list that owes a read. Otherwise a reader of
+the list gets one unchanging view: the rows, whether earlier rows are left
+out, the cancelled inputs, the count of loads and the count of interrupts
+that ended with no receipt.
 
 The automatic denials of a thread's open run (`OpenRun.auto_denials`) come
 with the thread's load, and a run that the thread opens starts with none.
@@ -620,12 +627,16 @@ with a first review.
 | Seat when a review starts | The review runs | It reads |
 | --- | --- | --- |
 | absent, or idle | on the trunk; the seat is busy | the idle conversation, or nothing |
-| idle with a developer message that was withdrawn since | on the trunk; the seat is busy | nothing: that conversation is dropped |
+| idle with a developer message that was withdrawn since, or kept from a list read before an interrupt that ended with no receipt | on the trunk; the seat is busy | nothing: that conversation is dropped |
 | busy, the review before it settled what it left | on the trunk | the conversation the seat kept |
 | busy, the review before it still settling | beside the trunk, on a reviewer thread of its own | the conversation the seat kept; it changes nothing of the seat |
 
 A trunk review that the thread admits with an answer, `allow` or `deny`,
-leaves its conversation in the seat. A review that failed, was dropped or was
+leaves its conversation in the seat, with the list's count of interrupts that
+ended with no receipt as the review read it; the seat judges a conversation at
+the next review only, so one that a review completes after such an interrupt
+is dropped there too. A fuller list alone drops nothing: a row that the budget
+leaves out is not a withdrawal. A review that failed, was dropped or was
 stopped leaves the seat's conversation as it was. The seat is free again at
 once when the review left no work on the reviewer thread, and when its task
 has settled that work otherwise.

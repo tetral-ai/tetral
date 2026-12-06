@@ -1,26 +1,27 @@
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use tetral_runtime_kernel::Mark;
 
 use crate::context::ContextEntry;
-use crate::ids::RuntimeInputId;
 use crate::review::material::Cursors;
-use crate::review::messages::row_of;
+use crate::review::messages::{MessageView, UnknownInterrupts, row_of};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Conversation {
     pub history: Vec<Arc<ContextEntry>>,
     pub cursors: Cursors,
+    pub unknown_interrupts: UnknownInterrupts,
 }
 
 impl Conversation {
-    fn holds_any_of(&self, withdrawn: &BTreeSet<RuntimeInputId>) -> bool {
-        self.cursors
-            .held
-            .iter()
-            .filter_map(row_of)
-            .any(|row| withdrawn.contains(&row))
+    fn holds_only_what_is_listed_in(&self, listed: &MessageView) -> bool {
+        self.unknown_interrupts == listed.unknown_interrupts
+            && !self
+                .cursors
+                .held
+                .iter()
+                .filter_map(row_of)
+                .any(|row| listed.withdrawn.contains(&row))
     }
 }
 
@@ -54,9 +55,9 @@ pub enum Seat {
 }
 
 impl Seat {
-    pub fn take(&mut self, withdrawn: &BTreeSet<RuntimeInputId>, cleaned: &Mark) -> Taken {
+    pub fn take(&mut self, listed: &MessageView, cleaned: &Mark) -> Taken {
         let kept = |held: Option<Arc<Conversation>>| {
-            held.filter(|conversation| !conversation.holds_any_of(withdrawn))
+            held.filter(|conversation| conversation.holds_only_what_is_listed_in(listed))
         };
         let (free, last) = match std::mem::take(self) {
             Seat::Absent => (true, None),

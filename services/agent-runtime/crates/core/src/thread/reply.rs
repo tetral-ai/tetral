@@ -2,7 +2,7 @@ use std::pin::pin;
 use std::sync::Arc;
 
 use serde_json::Value;
-use tetral_runtime_kernel::{Either, Mark, either, now, within};
+use tetral_runtime_kernel::{Either, Mark, Stopped, either, now, within};
 
 use crate::context::{ContextEntry, ContextPart, EntryKind};
 use crate::ids::{ContextSequence, ModelRequestId, RunId, WriteId};
@@ -16,6 +16,7 @@ use crate::ports::turn_port::{
 use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, SubAgentPort, TurnPort};
 use crate::review::conversation::Place;
 use crate::review::material::OpenTurn;
+use crate::review::messages::Listing;
 use crate::review::settings::DenialCount;
 use crate::scope::ThreadScope;
 use crate::session_config::SessionConfig;
@@ -261,11 +262,31 @@ where
                 Woke::Yielded => panic!("a wait for the calls before a review ends for no yield"),
             }
         }
-        let Ok(messages) = desk.developer_messages.read(&desk.signal).await else {
-            return Err(Halt::Leaves(ThreadExit::Stopped));
+        let messages = loop {
+            let mark = match desk.developer_messages.read(&desk.signal).await {
+                Ok(Listing::Current(messages)) => break messages,
+                Ok(Listing::OwesARead(mark)) => mark,
+                Err(Stopped) => return Err(Halt::Leaves(ThreadExit::Stopped)),
+            };
+            let read = through(
+                thread,
+                commands,
+                &desk.signal,
+                desk.calls
+                    .read_developer_messages(&desk.signal, &desk.scope),
+            )
+            .await;
+            match read {
+                Ok(loaded) => {
+                    desk.developer_messages
+                        .loaded(loaded, mark, &desk.signal)
+                        .await;
+                }
+                Err(failure) => return Err(failed_call(&failure, Refusal::OfATurnWrite)),
+            }
         };
         let cleaned = Mark::default();
-        let taken = thread.review_seat.take(&messages.withdrawn, &cleaned);
+        let taken = thread.review_seat.take(&messages, &cleaned);
         let place = taken.place;
         let history: Arc<[Arc<ContextEntry>]> = thread
             .stored

@@ -11,7 +11,9 @@ use crate::ids::{
     ModelToolCallId, RuntimeInputId, TokenCount,
 };
 use crate::review::list::{ListBounds, ListSequence, ReviewImage, ReviewList};
-use crate::review::messages::{EarlierMessages, LoadCount, MessageRow, MessageView};
+use crate::review::messages::{
+    EarlierMessages, LoadCount, MessageRow, MessageView, UnknownInterrupts,
+};
 use crate::review::settings::{DenialCount, EntryCount, ReviewSettings};
 use crate::thread::inputs::{MessagePart, UserMessage};
 use crate::thread::snapshot::ThreadAgent;
@@ -115,6 +117,7 @@ fn listed(rows: Vec<MessageRow>, earlier: EarlierMessages) -> MessageView {
         earlier,
         withdrawn: BTreeSet::new(),
         loads: LoadCount(1),
+        unknown_interrupts: UnknownInterrupts(0),
     }
 }
 

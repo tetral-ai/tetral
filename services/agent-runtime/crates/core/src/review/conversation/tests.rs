@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use tetral_runtime_kernel::Mark;
@@ -7,6 +6,7 @@ use super::{Conversation, Leaves, Place, Seat, Taken};
 use crate::ids::{InputKey, RuntimeInputId};
 use crate::review::list::ListSequence;
 use crate::review::material::Cursors;
+use crate::review::messages::{MessageView, UnknownInterrupts};
 
 fn holding(keys: &[&str], reviewed: u64) -> Arc<Conversation> {
     Arc::new(Conversation {
@@ -16,7 +16,19 @@ fn holding(keys: &[&str], reviewed: u64) -> Arc<Conversation> {
             reviewed: ListSequence(reviewed),
             held: keys.iter().map(|key| InputKey((*key).to_owned())).collect(),
         },
+        unknown_interrupts: UnknownInterrupts(0),
     })
+}
+
+fn listed_after(withdrawn: &[&str], unknown_interrupts: u64) -> MessageView {
+    MessageView {
+        withdrawn: withdrawn
+            .iter()
+            .map(|input| RuntimeInputId((*input).to_owned()))
+            .collect(),
+        unknown_interrupts: UnknownInterrupts(unknown_interrupts),
+        ..MessageView::default()
+    }
 }
 
 fn shown(seat: &Seat) -> (&'static str, Option<Arc<Conversation>>) {
@@ -27,8 +39,8 @@ fn shown(seat: &Seat) -> (&'static str, Option<Arc<Conversation>>) {
     }
 }
 
-fn none() -> BTreeSet<RuntimeInputId> {
-    BTreeSet::new()
+fn none() -> MessageView {
+    MessageView::default()
 }
 
 #[test]
@@ -103,7 +115,7 @@ fn a_review_that_does_not_complete_moves_nothing_and_one_that_leaves_work_keeps_
 
 #[test]
 fn a_conversation_that_holds_a_withdrawn_message_is_gone_at_the_next_review_idle_or_busy() {
-    let withdrawn: BTreeSet<RuntimeInputId> = [RuntimeInputId("rin_2".to_owned())].into();
+    let withdrawn = listed_after(&["rin_2"], 0);
     let holds = holding(&["rin_1:0", "rin_2:1"], 1);
     let other = holding(&["rin_1:0", "rin_20:0"], 1);
     let mut idle = Seat::Idle(Arc::clone(&holds));
@@ -138,7 +150,7 @@ fn a_conversation_that_holds_a_withdrawn_message_is_gone_at_the_next_review_idle
 #[test]
 fn a_review_that_completes_after_a_message_it_carries_was_withdrawn_is_not_what_the_next_review_starts_from()
  {
-    let withdrawn: BTreeSet<RuntimeInputId> = [RuntimeInputId("rin_2".to_owned())].into();
+    let withdrawn = listed_after(&["rin_2"], 0);
     let carried = holding(&["rin_1:0", "rin_2:0"], 1);
     let mut first = Seat::Absent;
     first.take(&none(), &Mark::default());
@@ -175,6 +187,63 @@ fn a_review_that_completes_after_a_message_it_carries_was_withdrawn_is_not_what_
                 from: None
             },
             ("busy", None),
+        )
+    );
+}
+
+#[test]
+fn a_conversation_kept_from_before_an_interrupt_of_unknown_outcome_is_gone_at_the_next_review_whatever_it_holds()
+ {
+    let unsure = listed_after(&[], 1);
+    let holds = holding(&["rin_1:0"], 1);
+    let holds_nothing = holding(&[], 1);
+    let mut idle = Seat::Idle(Arc::clone(&holds));
+    let from_idle = idle.take(&unsure, &Mark::default());
+    let mut busy = Seat::Idle(Arc::clone(&holds_nothing));
+    busy.take(&none(), &Mark::default());
+    let from_busy = busy.take(&unsure, &Mark::default());
+    let mut in_flight = Seat::Absent;
+    in_flight.take(&none(), &Mark::default());
+    in_flight.release(Some(Arc::clone(&holds)), Leaves::Nothing);
+    let completed_meanwhile = in_flight.take(&unsure, &Mark::default());
+    let since = Arc::new(Conversation {
+        unknown_interrupts: UnknownInterrupts(1),
+        ..(*holds).clone()
+    });
+    let mut read_since = Seat::Idle(Arc::clone(&since));
+    let from_a_reading_since = read_since.take(&unsure, &Mark::default());
+    let once_more = Seat::Idle(Arc::clone(&since)).take(&listed_after(&[], 2), &Mark::default());
+    assert_eq!(
+        (
+            from_idle,
+            from_busy,
+            shown(&busy),
+            completed_meanwhile,
+            from_a_reading_since,
+            once_more,
+        ),
+        (
+            Taken {
+                place: Place::Trunk,
+                from: None
+            },
+            Taken {
+                place: Place::Beside,
+                from: None
+            },
+            ("busy", None),
+            Taken {
+                place: Place::Trunk,
+                from: None
+            },
+            Taken {
+                place: Place::Trunk,
+                from: Some(since)
+            },
+            Taken {
+                place: Place::Trunk,
+                from: None
+            },
         )
     );
 }

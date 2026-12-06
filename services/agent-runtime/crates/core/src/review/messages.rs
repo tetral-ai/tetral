@@ -56,11 +56,8 @@ pub struct LoadedMessages {
     pub earlier: EarlierMessages,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Withdrawal {
-    Settled,
-    OwesARead,
-}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UnknownInterrupts(pub u64);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LoadCount(pub u64);
@@ -74,6 +71,13 @@ pub struct MessageView {
     pub earlier: EarlierMessages,
     pub withdrawn: BTreeSet<RuntimeInputId>,
     pub loads: LoadCount,
+    pub unknown_interrupts: UnknownInterrupts,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Listing {
+    Current(Arc<MessageView>),
+    OwesARead(LoadMark),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,9 +91,11 @@ pub struct MessageList {
     listed: Vec<Listed>,
     earlier: EarlierMessages,
     withdrawn: BTreeSet<RuntimeInputId>,
-    delivered: LoadMark,
+    told: LoadMark,
     loaded_at: LoadMark,
     loads: LoadCount,
+    owes_a_read_since: Option<LoadMark>,
+    unknown_interrupts: UnknownInterrupts,
 }
 
 impl MessageList {
@@ -99,11 +105,21 @@ impl MessageList {
             earlier: self.earlier,
             withdrawn: self.withdrawn.clone(),
             loads: self.loads,
+            unknown_interrupts: self.unknown_interrupts,
         }
     }
 
     pub fn mark(&self) -> LoadMark {
-        self.delivered
+        self.told
+    }
+
+    pub fn owes_a_read(&self) -> Option<LoadMark> {
+        self.owes_a_read_since.map(|_| self.told)
+    }
+
+    fn owe_a_read(&mut self) {
+        self.told = LoadMark(self.told.0 + 1);
+        self.owes_a_read_since = Some(self.told);
     }
 
     pub fn deliver(&mut self, row: MessageRow, budget: ByteCount) {
@@ -112,26 +128,30 @@ impl MessageList {
         {
             return;
         }
-        self.delivered = LoadMark(self.delivered.0 + 1);
+        self.told = LoadMark(self.told.0 + 1);
         let place = self
             .listed
             .partition_point(|held| held.row.order <= row.order);
-        let since = self.delivered;
+        let since = self.told;
         self.listed.insert(place, Listed { row, since });
         self.keep_within(budget);
     }
 
-    pub fn withdraw(&mut self, cancelled: Vec<RuntimeInputId>) -> Withdrawal {
+    pub fn withdraw(&mut self, cancelled: Vec<RuntimeInputId>) {
         if cancelled.is_empty() {
-            return Withdrawal::Settled;
+            return;
         }
         self.listed
             .retain(|held| !cancelled.contains(&held.row.input));
         self.withdrawn.extend(cancelled);
-        match self.earlier {
-            EarlierMessages::AllListed => Withdrawal::Settled,
-            EarlierMessages::SomeNotListed => Withdrawal::OwesARead,
+        if self.earlier == EarlierMessages::SomeNotListed {
+            self.owe_a_read();
         }
+    }
+
+    pub fn interrupt_unknown(&mut self) {
+        self.unknown_interrupts = UnknownInterrupts(self.unknown_interrupts.0 + 1);
+        self.owe_a_read();
     }
 
     pub fn load(&mut self, loaded: LoadedMessages, mark: LoadMark, budget: ByteCount) {
@@ -156,6 +176,9 @@ impl MessageList {
         self.listed = listed;
         self.earlier = loaded.earlier;
         self.keep_within(budget);
+        if self.owes_a_read_since.is_some_and(|since| mark >= since) {
+            self.owes_a_read_since = None;
+        }
     }
 
     fn keep_within(&mut self, budget: ByteCount) {
@@ -178,10 +201,11 @@ impl MessageList {
 
 enum Told {
     Delivered(MessageRow),
-    Withdrawn(Vec<RuntimeInputId>, QueueSender<Withdrawal>),
+    Withdrawn(Vec<RuntimeInputId>),
+    InterruptUnknown,
     Marked(QueueSender<LoadMark>),
     Loaded(LoadedMessages, LoadMark),
-    Read(QueueSender<Arc<MessageView>>),
+    Read(QueueSender<Listing>),
 }
 
 #[derive(Clone)]
@@ -200,15 +224,16 @@ impl DeveloperMessages {
         drop(self.keeper.send(Told::Delivered(row), signal, None).await);
     }
 
-    pub async fn withdrawn(
-        &self,
-        cancelled: Vec<RuntimeInputId>,
-        signal: &StopSignal,
-    ) -> Result<Withdrawal, Stopped> {
-        self.keeper
-            .ask(|reply| Told::Withdrawn(cancelled, reply), signal)
-            .await
-            .map_err(|_| Stopped)
+    pub async fn withdrawn(&self, cancelled: Vec<RuntimeInputId>, signal: &StopSignal) {
+        drop(
+            self.keeper
+                .send(Told::Withdrawn(cancelled), signal, None)
+                .await,
+        );
+    }
+
+    pub async fn interrupt_unknown(&self, signal: &StopSignal) {
+        drop(self.keeper.send(Told::InterruptUnknown, signal, None).await);
     }
 
     pub async fn mark(&self, signal: &StopSignal) -> Result<LoadMark, Stopped> {
@@ -226,7 +251,7 @@ impl DeveloperMessages {
         );
     }
 
-    pub async fn read(&self, signal: &StopSignal) -> Result<Arc<MessageView>, Stopped> {
+    pub async fn read(&self, signal: &StopSignal) -> Result<Listing, Stopped> {
         self.keeper
             .ask(Told::Read, signal)
             .await
@@ -243,10 +268,13 @@ async fn keep(mut told: QueueReceiver<Told>, budget: ByteCount, signal: StopSign
                 list.deliver(row, budget);
                 view = None;
             }
-            Told::Withdrawn(cancelled, reply) => {
-                let withdrawal = list.withdraw(cancelled);
+            Told::Withdrawn(cancelled) => {
+                list.withdraw(cancelled);
                 view = None;
-                let _ = reply.send(withdrawal, &signal, None).await;
+            }
+            Told::InterruptUnknown => {
+                list.interrupt_unknown();
+                view = None;
             }
             Told::Marked(reply) => {
                 let _ = reply.send(list.mark(), &signal, None).await;
@@ -256,8 +284,14 @@ async fn keep(mut told: QueueReceiver<Told>, budget: ByteCount, signal: StopSign
                 view = None;
             }
             Told::Read(reply) => {
-                let read = view.get_or_insert_with(|| Arc::new(list.view()));
-                drop(reply.send(Arc::clone(read), &signal, None).await);
+                let listing = match list.owes_a_read() {
+                    Some(mark) => Listing::OwesARead(mark),
+                    None => {
+                        let read = view.get_or_insert_with(|| Arc::new(list.view()));
+                        Listing::Current(Arc::clone(read))
+                    }
+                };
+                drop(reply.send(listing, &signal, None).await);
             }
         }
     }
