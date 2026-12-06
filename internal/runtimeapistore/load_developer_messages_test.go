@@ -3,6 +3,7 @@ package runtimeapistore
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -218,6 +219,73 @@ func TestALoadCarriesEveryDeveloperMessageInItsFirstAnswerAndLeavesOnlyItsOwnCon
 	loadAnswerLimitBytes = proto.Size(child) - 1
 	if answer, err := l.load(childThread, 16000); status.Code(err) != codes.ResourceExhausted || answer != nil {
 		t.Fatalf("an answer one byte smaller than the developer messages need was %v, %v; want the whole load refused and nothing cut", answer, err)
+	}
+}
+
+func TestASubAgentThreadsLoadAtTheLargestAnswerCarriesTheMainThreadsMessagesWholeAndLeavesSomeOfItsOwnInputsToLaterPagesThatGiveEachOfThemWhole(t *testing.T) {
+	const mainThread, childThread = "sthr_largest_answer_main", "sthr_largest_answer_child"
+	const largestAnswer, ownInputs, ownBytes = 64 << 20, 5, 15 << 20
+	if loadAnswerLimitBytes != largestAnswer {
+		t.Fatalf("an answer of a load holds at most %d bytes; this test is written for %d", loadAnswerLimitBytes, largestAnswer)
+	}
+	l := newDeveloperMessageLoads(t, "sesn_largest_answer", mainThread, childThread)
+	ofTheMainThread := map[string]string{
+		"rin_committed": messageOfBytes(t, "rin_committed", 1<<20),
+		"rin_accepted":  messageOfBytes(t, "rin_accepted", 6000),
+	}
+	l.seed(mainThread, "rin_committed", "messages", "committed", ofTheMainThread["rin_committed"])
+	l.seed(mainThread, "rin_accepted", "messages", "accepted", ofTheMainThread["rin_accepted"])
+	own := map[string]string{}
+	var seeded []string
+	for i := range ownInputs {
+		input := fmt.Sprintf("rin_own_%d", i)
+		own[input] = messageOfBytes(t, input, ownBytes)
+		l.seed(childThread, input, "messages", "accepted", own[input])
+		seeded = append(seeded, input)
+	}
+
+	first, err := l.load(childThread, MaxDeveloperMessageBudgetBytes)
+	if err != nil {
+		t.Fatalf("LoadContext of the sub-agent thread: %v", err)
+	}
+	both := developerMessagesLoaded{Rows: []string{"rin_committed", "rin_accepted"}}
+	if got := developerMessagesOf(t, ofTheMainThread, first); !reflect.DeepEqual(got, both) || first.GetContinuation() == "" || proto.Size(first) > largestAnswer {
+		t.Fatalf("the first answer gives %+v in %d bytes with the continuation %q; want both rows of the main thread whole, at most %d bytes, and a later page", got, proto.Size(first), first.GetContinuation(), largestAnswer)
+	}
+	read := map[string]string{}
+	var listed []string
+	for _, input := range first.GetInputs() {
+		listed = append(listed, input.GetRuntimeInputId())
+		if input.ContentJson != nil {
+			read[input.GetRuntimeInputId()] = input.GetContentJson()
+		}
+	}
+	inTheFirstAnswer := len(read)
+	pages, largestPage := 0, 0
+	for continuation := first.GetContinuation(); continuation != ""; pages++ {
+		if pages > ownInputs {
+			t.Fatalf("the sub-agent thread's own inputs are not whole after %d pages", pages)
+		}
+		answer, err := l.store.ReadInputContent(l.ctx, &agentcontrollerv1.ReadInputContentRequest{Scope: l.scope(childThread), Continuation: continuation})
+		if err != nil {
+			t.Fatalf("ReadInputContent of page %d: %v", pages+1, err)
+		}
+		largestPage = max(largestPage, proto.Size(answer))
+		for _, content := range answer.GetPage().GetContents() {
+			if _, ofTheChild := own[content.GetRuntimeInputId()]; !ofTheChild {
+				t.Fatalf("page %d holds the content of %s; want only the sub-agent thread's own inputs", pages+1, content.GetRuntimeInputId())
+			}
+			read[content.GetRuntimeInputId()] += content.GetContentJson()
+		}
+		continuation = answer.GetPage().GetContinuation()
+	}
+	whole := len(read) == len(own)
+	for input, body := range own {
+		whole = whole && read[input] == body
+	}
+	if !reflect.DeepEqual(listed, seeded) || !whole || inTheFirstAnswer == 0 || inTheFirstAnswer == ownInputs || pages == 0 || largestPage > largestAnswer {
+		t.Fatalf("the load listed %q, carried %d of its %d own inputs in the first answer and gave %d contents whole=%t after %d pages of at most %d bytes; want %q, some but not all in the first answer, and each own input whole from pages of at most %d bytes",
+			listed, inTheFirstAnswer, ownInputs, len(read), whole, pages, largestPage, seeded, largestAnswer)
 	}
 }
 

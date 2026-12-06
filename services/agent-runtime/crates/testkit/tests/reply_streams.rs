@@ -412,6 +412,7 @@ fn the_answer_of_a_review_that_was_ended_decides_nothing_when_it_was_given_befor
         .await;
         stream.send(finished());
         let first = turns.serving(reviewer.next()).await;
+        let counted_at_the_first = first.input.auto_denials;
         let allow = turns.answer_call("rin_allow", "change", "allow", None);
         let resolved = turns.resolve(allow);
         let commit = turns.until("CommitInputs").await;
@@ -444,9 +445,14 @@ fn the_answer_of_a_review_that_was_ended_decides_nothing_when_it_was_given_befor
             )
         );
         assert_eq!(
-            (recorded_reviews(&mut reviewer), kept_and_counted),
+            recorded_reviews(&mut reviewer),
+            vec!["review_2".to_owned()],
+            "the review that was ended leaves no record"
+        );
+        assert_eq!(
+            (counted_at_the_first, kept_and_counted),
             (
-                vec!["review_2".to_owned()],
+                tetral_runtime_core::review::settings::DenialCount(0),
                 (None, tetral_runtime_core::review::settings::DenialCount(0))
             )
         );

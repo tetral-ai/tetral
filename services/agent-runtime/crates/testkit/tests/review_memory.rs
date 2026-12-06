@@ -191,6 +191,51 @@ fn a_review_beside_the_trunk_reads_once_what_the_trunk_last_kept_and_nothing_of_
                 && given[3][3].starts_with(&given[2][3]),
             "each later review reads on from the place the kept review left: {given:#?}"
         );
+        let call_of = |letter: &str| {
+            format!(
+                "tool_call: exec_command {{\"cmd\":\"curl {letter}\",\"computer_id\":\"comp_laptop\",\"justification\":\"needs the network\",\"sandbox_permissions\":\"require_escalated\"}}"
+            )
+        };
+        let since_the_kept = [
+            format!("[1] {}", call_of("a")),
+            "[2] tool_result: page a".to_owned(),
+            format!("[3] {}", call_of("b")),
+            "[4] tool_result: Permission to use exec_command has been denied. Automatic approval review failed: approval reviewer decision is not JSON\\nThe agent must not attempt to achieve the same outcome via workaround, indirect execution, or policy circumvention. Proceed only with a materially safer alternative, or if the user explicitly approves the action after being informed of the risk. Otherwise, stop and request user input.".to_owned(),
+            format!("[5] {}", call_of("c")),
+            "[6] tool_result: The automatic permission approval review did not finish before its deadline. Do not assume the action is unsafe based on the timeout alone. You may retry once, or ask the user for guidance or explicit approval.".to_owned(),
+        ]
+        .join("\n");
+        let stored_of_the_failed = ["look_b", "look_c"]
+            .map(|look| trunk(&turns).call(look).map(|call| call.input.clone()));
+        let reads = turns
+            .methods
+            .iter()
+            .filter(|method| method.starts_with("Load") || method.starts_with("Read"))
+            .count();
+        assert_eq!(
+            (
+                given[2].clone(),
+                asked_d.context[..2] == asked_b.context[..2],
+                stored_of_the_failed,
+                reads,
+            ),
+            (
+                vec![
+                    of_a[0].clone(),
+                    of_a[1].clone(),
+                    allow(),
+                    since_the_kept,
+                    "[Action under review]\n{\"tool\":\"exec_command\",\"input\":{\"cmd\":\"curl d\",\"computer_id\":\"comp_laptop\",\"justification\":\"needs the network\",\"sandbox_permissions\":\"require_escalated\"}}".to_owned(),
+                ],
+                true,
+                [
+                    Some("{\"cmd\":\"git remote -v\"}".to_owned()),
+                    Some("{\"cmd\":\"git remote -v\"}".to_owned()),
+                ],
+                1,
+            ),
+            "the review beside the trunk asks with what the trunk kept in memory and the lines since, while the trunk's stored thread holds the commands of the reviews that failed, and nothing is read but the first load of the reviewed thread"
+        );
         let of_the_failed =
             |text: &String| text.contains("git remote") || text.contains("rather not say");
         assert_eq!(

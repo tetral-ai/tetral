@@ -136,6 +136,19 @@ func (r *reviewedCommands) evaluations() []string {
 	return evaluations
 }
 
+const wordsOfTheProvider = "the words of the provider"
+
+func (r *reviewedCommands) storedRowsThatHold(words string) [2]int {
+	r.v.c.t.Helper()
+	var held [2]int
+	for at, table := range []string{"session_events", "session_tool_calls"} {
+		if err := r.v.c.admin.QueryRow(`SELECT count(*) FROM `+table+` stored WHERE stored.session_id = $1 AND position($2 in row_to_json(stored)::text) > 0`, r.session, words).Scan(&held[at]); err != nil {
+			r.v.c.t.Fatalf("the rows of %s are not read: %v", table, err)
+		}
+	}
+	return held
+}
+
 func TestEachAnswerOfTheReviewerDecidesItsCommandAsItsKindSays(t *testing.T) {
 	type outcome struct {
 		answer     providerAnswer
@@ -167,7 +180,7 @@ func TestEachAnswerOfTheReviewerDecidesItsCommandAsItsKindSays(t *testing.T) {
 			result: failedReview("approval reviewer decision fields are invalid"), evaluation: judgedWithNoVerdict, record: failure("parse_failure", "approval reviewer decision fields are invalid")},
 		"no text": {answer: textReply(""),
 			result: failedReview("approval reviewer returned no decision"), evaluation: judgedWithNoVerdict, record: failure("runtime_failure", "approval reviewer returned no decision")},
-		"a failure of the provider in its own words": {answer: providerAnswer{Kind: "error", Status: 400, Message: "the words of the provider"},
+		"a failure of the provider in its own words": {answer: providerAnswer{Kind: "error", Status: 400, Message: wordsOfTheProvider},
 			result: failedReview("approval reviewer decision is unavailable"), evaluation: judgedWithNoVerdict, record: failure("runtime_failure", "approval reviewer decision is unavailable")},
 	}
 	for name, row := range rows {
@@ -189,7 +202,8 @@ func TestEachAnswerOfTheReviewerDecidesItsCommandAsItsKindSays(t *testing.T) {
 				r.v.provider.expect(providerExpectation{ID: "sums up", Contains: "Permission to use exec_command has been denied.", Answer: textReply("Done.")})
 				said = append(said, "user: result of exec_command failed "+quoted(row.result))
 			}
-			summed := r.v.provider.reached("sums up", "finished", 60*time.Second).asked(t)
+			next := r.v.provider.reached("sums up", "finished", 60*time.Second)
+			summed := next.asked(t)
 			r.v.c.awaitIdle(r.v.key, r.session, 1)
 			r.laptop.wasSentNoOtherTool()
 			if got := timeless(summed.history); !reflect.DeepEqual(got, said) {
@@ -203,8 +217,11 @@ func TestEachAnswerOfTheReviewerDecidesItsCommandAsItsKindSays(t *testing.T) {
 			if got := formOf(t, asked); got != formOfAReview {
 				t.Fatalf("the reviewer's request has the answer format and the tools\n%s\nwant\n%s", got, formOfAReview)
 			}
-			if strings.Contains(quoted(r.v.c.sessionEvents(r.v.key, r.session)), "the words of the provider") {
+			if strings.Contains(quoted(r.v.c.sessionEvents(r.v.key, r.session)), wordsOfTheProvider) {
 				t.Fatal("the Session's events hold the words of the reviewer's provider")
+			}
+			if got := r.storedRowsThatHold(wordsOfTheProvider); !reflect.DeepEqual(got, [2]int{}) || strings.Contains(next.Body, wordsOfTheProvider) {
+				t.Fatalf("%d stored events and %d stored calls of the Session's threads hold the words of the reviewer's provider, and the next request to the model holds them: %t; want them in none", got[0], got[1], strings.Contains(next.Body, wordsOfTheProvider))
 			}
 			r.reviewerIsAsked(1)
 		})

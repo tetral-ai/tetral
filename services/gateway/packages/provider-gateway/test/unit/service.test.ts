@@ -10,6 +10,8 @@ import {
   ProviderFinishReason,
   ProviderRequestKind,
   ProviderStreamEventType,
+  SystemCacheHint,
+  SystemSegmentKind,
 } from "@tetral/gateway-protocol/src/gen/tetral/provider_gateway/v1/provider_gateway.js";
 import { createRuntimeBindingTokenVerifier } from "@tetral/gateway-protocol/src/binding-token.js";
 import { GrpcStatusError } from "../../src/errors.js";
@@ -264,6 +266,87 @@ describe("ProviderGatewayServiceShell", () => {
     await expectGrpcCode(collectEvents(service.streamProviderRequest({ ...asks(summaryOfAReview, "openai", "gpt-6-luna", "low"), outputSchemaJson: answerSchemaOfAReview }, metadata())), status.INVALID_ARGUMENT);
     expect(providers.sent).toHaveLength(left);
     expect((logs.at(-1) as Record<string, unknown>)["error.code"]).toBe("invalid_output_schema");
+  });
+
+  test("a review's instructions of the largest policy with the guide to its material leave the Gateway whole and once in the request to OpenAI and in the request to Anthropic", async () => {
+    const guide = await readFile(new URL("../../../../../agent-runtime/assets/approval-reviewer-material.md", import.meta.url), "utf8");
+    const instructions = `${"p".repeat(65_536)}\n\n${guide}`;
+    const bodies: string[] = [];
+    const fetch: FetchFunction = Object.assign(
+      async (input: Parameters<FetchFunction>[0], init?: Parameters<FetchFunction>[1]): Promise<Response> => {
+        const request = new Request(input, init);
+        const route = (["/responses", "/messages"] as const).find((path) => new URL(request.url).pathname.endsWith(path));
+        if (route === undefined) {
+          throw new Error(`no provider is scripted at ${new URL(request.url).pathname}`);
+        }
+        bodies.push(await request.text());
+        return new Response(answersOfTheProviders[route], { headers: { "content-type": "text/event-stream" } });
+      },
+      { preconnect: () => {} },
+    );
+    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
+      credentialResolver: platformCredentialResolver(new RecordingPlatformCredentialPool(["pfk_reviewer"])),
+      providerStreamer: new ProviderClientRegistry({ fetch }),
+    });
+    const review = (providerId: string, modelId: string) => validProviderRequest({
+      requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+      model: { providerId, modelId, variant: "low" },
+      outputSchemaJson: answerSchemaOfAReview,
+      system: [{ kind: SystemSegmentKind.SYSTEM_SEGMENT_KIND_APPROVAL_REVIEWER_POLICY, text: instructions, cacheHint: SystemCacheHint.SYSTEM_CACHE_HINT_STABLE }],
+    });
+
+    const ends: string[] = [];
+    for (const request of [review("openai", "gpt-6-luna"), review("anthropic", "claude-opus-5-5")]) {
+      ends.push(await collectEvents(service.streamProviderRequest(request, metadata())).then(() => "answered", (error) => String(error)));
+    }
+
+    const written = JSON.stringify(instructions).slice(1, -1);
+    expect({
+      ends,
+      left: bodies.map((body) => ({ whole: body.split(written).length - 1, longer: body.includes("p".repeat(65_537)) })),
+    }).toEqual({
+      ends: ["answered", "answered"],
+      left: [{ whole: 1, longer: false }, { whole: 1, longer: false }],
+    });
+    expect(guide.length).toBeGreaterThan(1_000);
+  });
+
+  test("a reviewer's provider that rejects the request in its own words gives the Runtime the Gateway's words for it and none of its own", async () => {
+    const words = "the reviewer's provider says this of the request in its own words";
+    const fetch: FetchFunction = Object.assign(
+      async (): Promise<Response> => new Response(
+        JSON.stringify({ error: { message: words, type: "invalid_request_error", param: words, code: null } }),
+        { status: 400, headers: { "content-type": "application/json" } },
+      ),
+      { preconnect: () => {} },
+    );
+    const service = createService(new RecordingAuthenticator(), true, { verify: () => true }, {
+      credentialResolver: platformCredentialResolver(new RecordingPlatformCredentialPool(["pfk_reviewer"])),
+      providerStreamer: new ProviderClientRegistry({ fetch }),
+    });
+    const review = validProviderRequest({
+      requestKind: ProviderRequestKind.PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+      model: { providerId: "openai", modelId: "gpt-6-luna", variant: "low" },
+      outputSchemaJson: answerSchemaOfAReview,
+    });
+
+    const given = await collectEvents(service.streamProviderRequest(review, metadata())).then(
+      (events) => ({ events }),
+      (error) => ({ refused: String(error) }),
+    );
+
+    expect({
+      holdsTheWordsOfTheProvider: JSON.stringify(given).includes(words),
+      errors: "events" in given ? given.events.map((event) => event.providerError?.error && {
+        code: event.providerError.error.code,
+        message: event.providerError.error.message,
+        retryable: event.providerError.error.retryable,
+        statusCode: event.providerError.error.statusCode,
+      }) : given,
+    }).toEqual({
+      holdsTheWordsOfTheProvider: false,
+      errors: [{ code: "provider_request_invalid", message: "Provider rejected the request shape.", retryable: false, statusCode: 400 }],
+    });
   });
 
   test("the answer schema of a review leaves for OpenAI as a strict schema that requires each of its four fields and for Anthropic as the review carries it", async () => {

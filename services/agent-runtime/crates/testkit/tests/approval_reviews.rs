@@ -5,9 +5,11 @@ mod tool_turns;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
 use tetral_runtime_testkit::stored_reviews::{StoredClose, trunk_of};
+use tetral_runtime_testkit::stored_thread::thread_of;
 use tetral_runtime_testkit::{REVIEWER_EFFORT, REVIEWER_MODEL, TestClock, registry_settings, run};
 
 use review_turns::*;
@@ -336,6 +338,26 @@ fn a_reviewer_runs_a_command_read_only_on_the_computer_of_the_call_and_decides_a
     });
 }
 
+async fn the_reviewers_request_ends_with_no_call_declared(turns: &mut ToolTurns<'_>, reply: &str) {
+    loop {
+        let held = turns.until_any().await;
+        let of_the_trunk = thread_of(&held) == trunk_of(THREAD);
+        if of_the_trunk && held.method == "WriteEvent" {
+            assert_eq!(
+                held.request::<agent_controller::WriteEventRequest>()
+                    .tool_declaration,
+                None,
+                "a reviewer's reply that {reply} declares no call"
+            );
+        }
+        let ends = of_the_trunk && held.method == "WriteRequestEnd";
+        turns.serve(held);
+        if ends {
+            return;
+        }
+    }
+}
+
 #[test]
 fn a_reviewer_that_calls_another_tool_or_names_another_property_fails_the_review_and_declares_no_call()
  {
@@ -357,6 +379,7 @@ fn a_reviewer_that_calls_another_tool_or_names_another_property_fails_the_review
         let (_, mut edits) = reviewer_is_asked(&mut turns).await;
         edits.send(tool_use("edit", "apply_patch", &json!({"cmd": "ls"})));
         edits.send(finished());
+        the_reviewers_request_ends_with_no_call_declared(&mut turns, "calls another tool").await;
         let (_, mut escapes) = reviewer_is_asked(&mut turns).await;
         escapes.send(tool_use(
             "escape",
@@ -368,6 +391,8 @@ fn a_reviewer_that_calls_another_tool_or_names_another_property_fails_the_review
             }),
         ));
         escapes.send(finished());
+        the_reviewers_request_ends_with_no_call_declared(&mut turns, "asks to leave the sandbox")
+            .await;
         let (_, mut elsewhere) = reviewer_is_asked(&mut turns).await;
         elsewhere.send(tool_use(
             "elsewhere",
@@ -375,6 +400,7 @@ fn a_reviewer_that_calls_another_tool_or_names_another_property_fails_the_review
             &json!({"cmd": "ls", "computer_id": LAPTOP}),
         ));
         elsewhere.send(finished());
+        the_reviewers_request_ends_with_no_call_declared(&mut turns, "names a computer").await;
         closes_with_text(&mut turns, "noted").await;
         turns.quiet().await;
 
@@ -599,6 +625,12 @@ fn after_as_many_denials_as_a_run_may_hold_the_next_review_asks_no_model_and_is_
         reviewer_answers(&mut turns, "no decision here").await;
         reviewer_answers(&mut turns, &decision("deny", "high", "Not this.")).await;
         reviewer_answers(&mut turns, &decision("deny", "high", "Not this.")).await;
+        turns.rest().await;
+        assert_eq!(
+            (turns.reviews.admitted().len(), decisions(&turns).len()),
+            (3, 4),
+            "the fourth review admits no input of a reviewer and its call is declared"
+        );
         closes_with_text(&mut turns, "noted").await;
         turns.quiet().await;
 
@@ -628,6 +660,124 @@ fn after_as_many_denials_as_a_run_may_hold_the_next_review_asks_no_model_and_is_
             )
         );
     });
+}
+
+#[test]
+fn the_first_review_of_a_run_finds_no_denial_counted_and_admits_its_input_to_ask_its_reviewer() {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let mut stream = replying(
+            &mut turns,
+            "rin_1",
+            &[("first", "exec_command", escalated(LAPTOP, "curl a"))],
+        )
+        .await;
+        stream.send(finished());
+        turns.rest().await;
+        assert_eq!(
+            (turns.reviews.admitted().len(), decisions(&turns)),
+            (1, vec![]),
+            "the first review of a run admits its input and its call waits for the reviewer"
+        );
+        reviewer_answers(&mut turns, &decision("deny", "high", "Not this.")).await;
+        closes_with_text(&mut turns, "noted").await;
+        turns.quiet().await;
+        assert_eq!(turns.asked_of_reviewers.len(), 1);
+    });
+}
+
+const WORDS_OF_THE_PROVIDER: &str =
+    "the reviewer's provider says this of the request in its own words";
+
+#[derive(Clone, Copy, Debug)]
+enum EndOfAReview {
+    WordsThatAreNoJson,
+    FieldsOfAnotherOutcome,
+    NoText,
+    ARequestThatFailsInItsProvidersWords,
+    TheDeadline,
+}
+
+#[test]
+fn a_review_that_ends_with_no_decision_declares_its_call_denied_with_nothing_sent_to_a_computer_and_nothing_stored_or_asked_next_holds_the_words_of_its_provider()
+ {
+    for end in [
+        EndOfAReview::WordsThatAreNoJson,
+        EndOfAReview::FieldsOfAnotherOutcome,
+        EndOfAReview::NoText,
+        EndOfAReview::ARequestThatFailsInItsProvidersWords,
+        EndOfAReview::TheDeadline,
+    ] {
+        let recorded = recorded_telemetry();
+        let _installed = recorded.telemetry.install_scoped();
+        run(TestClock::Paused, async {
+            let mut turns = turns_of(&recorded);
+            let mut stream = replying(
+                &mut turns,
+                "rin_1",
+                &[("first", "exec_command", escalated(LAPTOP, "curl a"))],
+            )
+            .await;
+            stream.send(finished());
+            let (_, mut answer) = reviewer_is_asked(&mut turns).await;
+            match end {
+                EndOfAReview::WordsThatAreNoJson => {
+                    answer.send(said("evt_verdict", "It looks fine to me."));
+                    answer.send(finished());
+                }
+                EndOfAReview::FieldsOfAnotherOutcome => {
+                    answer.send(said("evt_verdict", r#"{"outcome":"perhaps"}"#));
+                    answer.send(finished());
+                }
+                EndOfAReview::NoText => answer.send(finished()),
+                EndOfAReview::ARequestThatFailsInItsProvidersWords => {
+                    answer.send(gateway::provider_stream_event::Payload::ProviderError(
+                        gateway::ProviderErrorPayload {
+                            error: Some(gateway::ProviderError {
+                                code: "provider_request_invalid".to_owned(),
+                                message: WORDS_OF_THE_PROVIDER.to_owned(),
+                                retryable: false,
+                                fatal: true,
+                                status_code: 400,
+                                retry_after_ms: 0,
+                            }),
+                            metadata_json: json!({"words": WORDS_OF_THE_PROVIDER}).to_string(),
+                        },
+                    ));
+                }
+                EndOfAReview::TheDeadline => {
+                    turns.rest().await;
+                    tokio::time::advance(PAST_THE_REVIEW_DEADLINE).await;
+                }
+            }
+            turns.rest().await;
+            let declared = turns
+                .stored
+                .call("first")
+                .map(|call| call.permission.clone());
+            assert_eq!(
+                (declared, admitted(&turns)),
+                (Some("deny".to_owned()), Vec::<String>::new()),
+                "the call of a review that ends by {end:?}"
+            );
+            let asked_next = closes_with_text(&mut turns, "noted").await;
+            turns.quiet().await;
+            let kept = format!(
+                "{:?}{:?}{:?}{:?}{asked_next:?}",
+                records(&turns),
+                decisions(&turns),
+                reviewer_requests(&turns),
+                results(&turns),
+            );
+            assert!(
+                !kept.contains(WORDS_OF_THE_PROVIDER),
+                "what is stored and asked after a review that ends by {end:?} holds the words of the reviewer's provider: {kept}"
+            );
+            assert_eq!(admitted(&turns), Vec::<String>::new());
+        });
+    }
 }
 
 const LARGEST_OPENING: usize = 2_097_152;
@@ -679,6 +829,12 @@ fn a_review_whose_opening_is_one_byte_past_two_mebibytes_fails_before_its_input_
         )
         .await;
         stream.send(finished());
+        turns.rest().await;
+        assert_eq!(
+            (turns.reviews.admitted().len(), decisions(&turns).len()),
+            (0, 1),
+            "a review whose opening is one byte too large admits no input of a reviewer and its call is declared"
+        );
         let next = turns.until_asked().await;
         let asked_after = next.request();
         let before_the_next = (
