@@ -406,6 +406,21 @@ waiting. The idle release calls it for an idle or archived Session, and the
 retirement repair calls it for an archived one. The deletion's cleanup does not, since nothing follows
 `session.deleted`.
 
+`closeOutReviewerThreadsTx` (`loss_repair.go`) is the reviewer threads' step
+of a release that Agent Controller decides alone, written in the same
+transaction before the binding is cleared: for each `approval_reviewer` thread
+of the Session it cancels the review input of that binding that is accepted
+or delivering, ends each open request as `runtime_lost` and closes out each
+call that has no result, as the loss repair does for one reviewer thread, so
+a Session whose binding is gone holds nothing of a review that only its
+Runtime could have settled. A thread with nothing left gets no write, so a
+repeated release writes none. The idle release calls it for an idle or
+archived Session, and the retirement repair calls it for an archived one,
+whose threads it does not repair one by one. A Runtime's own release
+(`ReleaseBindingTx`) does not: it is refused as
+`RUNTIME_NOT_CHECKPOINTED` while any thread holds such work, and the Runtime
+settles it first.
+
 ## Reschedule budgets (`reschedule_budget.go`)
 
 `RescheduleBudgetsFromEnv` reads `TETRAL_PROVIDER_RESCHEDULE_BUDGET` (default

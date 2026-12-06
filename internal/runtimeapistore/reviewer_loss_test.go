@@ -63,20 +63,26 @@ func (h *heldThread) isBoundAgainAndLosesThatRuntimeToo() {
 	}
 }
 
-func TestTheLossOfARuntimeSettlesEverythingOfAReviewerThreadOnceAndOwesItNoRetryAndNoRecovery(t *testing.T) {
-	type lost struct {
-		name     string
-		place    func(review *heldReview) placedCall
-		requests string
-		calls    string
-		machine  string
-		sent     string
-		inputs   string
-		result   string
-		cancels  int
-	}
+type leftOnAReviewerThread struct {
+	name     string
+	place    func(review *heldReview) placedCall
+	requests string
+	calls    string
+	machine  string
+	sent     string
+	inputs   string
+	result   string
+	cancels  int
+}
+
+func (state leftOnAReviewerThread) settled() heldByAThread {
+	return heldByAThread{Requests: state.requests, Calls: state.calls, Machine: state.machine, Sent: state.sent, Inputs: state.inputs, Retries: "idle:0:0:no retry"}
+}
+
+func whatAReviewLeavesOnItsThread(t *testing.T) []leftOnAReviewerThread {
+	t.Helper()
 	const ended, opening = "approval_reviewer:completed:", "approval_review:committed"
-	states := []lost{
+	states := []leftOnAReviewerThread{
 		{name: "has a request that is open", requests: "approval_reviewer:failed:runtime_lost", inputs: opening, place: func(review *heldReview) placedCall {
 			review.opens().asks()
 			return placedCall{}
@@ -89,7 +95,7 @@ func TestTheLossOfARuntimeSettlesEverythingOfAReviewerThreadOnceAndOwesItNoRetry
 			}},
 	}
 	for _, cut := range reviewerCuts {
-		state := lost{name: "has a call that " + cut.name, requests: ended, calls: map[string]string{"cancelled allow": "cancelled:allow:true", "resolved allow": "resolved:allow:true"}[cut.call],
+		state := leftOnAReviewerThread{name: "has a call that " + cut.name, requests: ended, calls: map[string]string{"cancelled allow": "cancelled:allow:true", "resolved allow": "resolved:allow:true"}[cut.call],
 			inputs: opening, result: cut.result, cancels: cut.cancels}
 		state.place = func(review *heldReview) placedCall { return cut.place(review.opens()) }
 		switch cut.name {
@@ -105,7 +111,11 @@ func TestTheLossOfARuntimeSettlesEverythingOfAReviewerThreadOnceAndOwesItNoRetry
 		}
 		states = append(states, state)
 	}
-	for i, state := range states {
+	return states
+}
+
+func TestTheLossOfARuntimeSettlesEverythingOfAReviewerThreadOnceAndOwesItNoRetryAndNoRecovery(t *testing.T) {
+	for i, state := range whatAReviewLeavesOnItsThread(t) {
 		t.Run(state.name, func(t *testing.T) {
 			h := newEngineBench(t).threadOf(fmt.Sprintf("reviewer_loss_%d", i))
 			h.startRun(h.say("build it"))
@@ -115,7 +125,7 @@ func TestTheLossOfARuntimeSettlesEverythingOfAReviewerThreadOnceAndOwesItNoRetry
 
 			h.losesItsRuntime()
 
-			want := heldByAThread{Requests: state.requests, Calls: state.calls, Machine: state.machine, Sent: state.sent, Inputs: state.inputs, Retries: "idle:0:0:no retry"}
+			want := state.settled()
 			held := review.holds()
 			written := held.Events - events
 			held.Events = 0

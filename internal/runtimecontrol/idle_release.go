@@ -90,6 +90,9 @@ func ReleaseIdleSessionTx(ctx context.Context, tx *dbconnect.Tx, workspaceID, se
 	if _, err := HandBackOwedNoticesTx(ctx, tx, workspaceID, sessionID, binding, now); err != nil {
 		return IdleRelease{}, err
 	}
+	if err := closeOutReviewerThreadsTx(ctx, tx, workspaceID, sessionID, binding, now); err != nil {
+		return IdleRelease{}, err
+	}
 	if err := WriteReleaseThreadStepsTx(ctx, tx, workspaceID, sessionID, now); err != nil {
 		return IdleRelease{}, err
 	}

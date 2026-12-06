@@ -21,6 +21,9 @@ func repairLostBindingTx(ctx context.Context, tx *dbconnect.Tx, workspaceID stri
 		return 0, 0, err
 	}
 	if archived {
+		if err := closeOutReviewerThreadsTx(ctx, tx, workspaceID, sessionID, binding, now); err != nil {
+			return 0, 0, err
+		}
 		return handedOff, handedOff, WriteReleaseThreadStepsTx(ctx, tx, workspaceID, sessionID, now)
 	}
 	threadIDs, err := lostBindingThreadsTx(ctx, tx, workspaceID, sessionID, binding)
@@ -265,6 +268,43 @@ func repairLostReviewerThreadTx(ctx context.Context, tx *dbconnect.Tx, scope *ag
 	}
 	for _, call := range calls {
 		if _, err := CloseOutCallTx(ctx, tx, scope, thread.MutationScope(), call, CancelTurnEnd, false, "", now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func closeOutReviewerThreadsTx(ctx context.Context, tx *dbconnect.Tx, workspaceID string, sessionID string, binding Binding, now time.Time) error {
+	rows, err := tx.Query(ctx,
+		`SELECT id FROM session_threads
+		  WHERE workspace_id = $1 AND session_id = $2 AND role = 'approval_reviewer'
+		  ORDER BY id
+		  FOR UPDATE`,
+		workspaceID, sessionID,
+	)
+	if err != nil {
+		return err
+	}
+	threadIDs := make([]string, 0)
+	for rows.Next() {
+		var threadID string
+		if err := rows.Scan(&threadID); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		threadIDs = append(threadIDs, threadID)
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, threadID := range threadIDs {
+		scope := lostBindingScope(workspaceID, sessionID, threadID, binding)
+		thread, err := LockThreadRowTx(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		if err := repairLostReviewerThreadTx(ctx, tx, scope, thread, now); err != nil {
 			return err
 		}
 	}
