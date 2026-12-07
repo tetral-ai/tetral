@@ -14,8 +14,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -73,11 +75,18 @@ func newEngineChainOn(t *testing.T, bin, databaseURL string, admin *sql.DB, init
 	return c
 }
 
+var portBlocksGiven struct {
+	sync.Mutex
+	bases []int
+}
+
 func freePortBlock(t *testing.T) int {
 	t.Helper()
+	portBlocksGiven.Lock()
+	defer portBlocksGiven.Unlock()
 	for attempt := 0; attempt < 200; attempt++ {
 		base := 10000 + rand.IntN(22000) //nolint:gosec
-		free := true
+		free := !slices.ContainsFunc(portBlocksGiven.bases, func(given int) bool { return base < given+enginePortSpan && given < base+enginePortSpan })
 		for offset := 0; offset < enginePortSpan && free; offset++ {
 			listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(base+offset)))
 			if err != nil {
@@ -87,6 +96,7 @@ func freePortBlock(t *testing.T) int {
 			_ = listener.Close()
 		}
 		if free {
+			portBlocksGiven.bases = append(portBlocksGiven.bases, base)
 			return base
 		}
 	}
