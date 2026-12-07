@@ -421,7 +421,7 @@ func (c *engineChain) sendMessage(key, session, text string) string {
 func (c *engineChain) eventually(what string, limit time.Duration, check func() (bool, string)) {
 	c.t.Helper()
 	deadline := time.Now().Add(limit)
-	for {
+	for pause := 10 * time.Millisecond; ; pause = min(pause*2, 100*time.Millisecond) {
 		ok, state := check()
 		if ok {
 			return
@@ -429,7 +429,7 @@ func (c *engineChain) eventually(what string, limit time.Duration, check func() 
 		if time.Now().After(deadline) {
 			c.t.Fatalf("%s within %s; last state: %s", what, limit, state)
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(pause)
 	}
 }
 
