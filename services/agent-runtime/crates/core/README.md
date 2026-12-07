@@ -502,14 +502,15 @@ messages, each named `<input>:<place>` with the places counted from zero. The
 list keeps whole rows in the order of their accept order: always its newest
 row, and before it the rows whose stored bytes fit
 `RegistrySettings.developer_message_budget` together with it; the first row
-that does not fit is left out with every row before it, and the list then
-says that earlier rows are not listed.
+that does not fit is left out with every row before it. The list then holds
+the accept order of its first row as the order below which no row is listed,
+and says that earlier rows are not listed for as long as it holds one.
 
 | What reaches the list | What the list does |
 | --- | --- |
-| a load of a thread, with the rows that Agent Controller answered | while the list owes a read, and when the load began no earlier than that debt arose: takes those rows in place of every row that was listed when the load began, keeps the rows delivered since that are later than the first row it was answered, counts the load and owes nothing more. Every other load is ignored: one that arrives while nothing is owed, and one that began before the debt arose |
-| a row of messages that the main thread accepts, with its stored bytes | lists it once, at the place of its order; when that leaves out, for its bytes, a row delivered since a debt that is still owed, the debt arises anew |
-| the inputs that an interrupt of the main thread cancelled | removes their rows for good: a later delivery or load does not list them again; when the list does not list its earlier rows it owes a read, because the cancellation may have changed which rows fit, and a debt that is already owed arises anew |
+| a load of a thread, with the rows that Agent Controller answered | while the list owes a read, and when the load began no earlier than that debt arose: takes those rows in place of every row that was listed when the load began, keeps the rows delivered since that are later than the first row it was answered, counts the load and owes nothing more. A load that says earlier rows are not listed sets the order below which no row is listed to that of its first row, a row it names that was cancelled included, and a load that says all are listed, an empty one included, clears it; a load that says earlier rows are not listed and names a cancelled row leaves a read owed, because Agent Controller counted that row's bytes. Every other load is ignored: one that arrives while nothing is owed, and one that began before the debt arose |
+| a row of messages that the main thread accepts, with its stored bytes | lists it once, at the place of its order, unless its order is below the order under which no row is listed: such a row is older than a row that was left out, and listing it would put it beside rows it does not stand next to. When listing a row leaves out, for its bytes, a row delivered since a debt that is still owed, the debt arises anew |
+| the inputs that an interrupt of the main thread cancelled | removes their rows for good: a later delivery or load does not list them again; the order below which no row is listed stands until the next load that is taken; when the list does not list its earlier rows it owes a read, because the cancellation may have changed which rows fit, and a debt that is already owed arises anew |
 | an interrupt of the main thread that ended with no receipt | counts it and owes a read: what it cancelled is not known |
 
 The main thread tells the list of an accepted row before it answers the
@@ -524,7 +525,10 @@ load; only a load that began no earlier than the debt arose repays it, a
 thread's own load included. Agent Controller owns which stored rows fit, so
 the load decides where the list begins: a row delivered while the read was out
 stays listed when it is later than the first row of the load, and an earlier
-one is left out as the load left it out. Of two reads that are out together
+one is left out as the load left it out. A row that is delivered after the
+load, and is older than the first row of a load that left rows out, is left
+out in the same way: the row between them is stored and not listed, and the
+older row is not listed past it. Of two reads that are out together
 the list takes the first that is answered and ignores the other, and the row
 delivered since stays in either order. A debt that arises anew makes every
 read that is out too old to repay it, and the thread reads again: so it is

@@ -896,72 +896,150 @@ fn a_delivery_that_the_budget_drops_while_an_owed_read_is_out_has_the_list_read_
     }
 }
 
+fn lines_of_the_listed_messages(request: &gateway::ProviderRequest) -> Vec<String> {
+    texts_of(request)
+        .iter()
+        .flat_map(|text| text.lines())
+        .filter(|line| {
+            *line == NOT_ALL_LISTED
+                || *line == NOT_IN_THE_TRANSCRIPT
+                || line.contains("] user: row ")
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug)]
+enum TheOlderRowIsDelivered {
+    BeforeTheReadIsAnswered,
+    OnceTheReadIsAnswered,
+}
+
 #[test]
-fn a_read_that_leaves_out_a_stored_row_gives_no_place_to_an_earlier_row_delivered_since_it_began_as_a_read_of_what_is_stored_does()
+fn a_row_older_than_the_row_a_cut_read_begins_at_has_no_place_in_a_review_before_or_after_that_read_until_a_read_after_a_withdrawal_lists_it_as_a_read_of_what_is_stored_does()
  {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
-    run(TestClock::Paused, async {
-        let (mut turns, _stream) =
-            a_message_of_the_child_was_withdrawn_and_the_child_asks_to_run(&recorded).await;
-        let out = turns.until("LoadContext").await;
-        let read_by = thread_of(&out);
-        let rows: [(&str, i64, &str); 3] = [
-            ("rin_x", 100, "row x"),
-            ("rin_y", 700, "row y"),
-            ("rin_z", 400, "row z"),
-        ];
-        let mut requests = Vec::new();
-        for (input, stored, text) in rows {
-            let order = turns.next_order();
-            turns.stored.place_in_mailbox(input, order);
-            turns.stored.deliver(input);
-            let mut request = input_request(SESSION, THREAD, input, &messages_command(&[text]));
-            request.input_order = order;
-            request.stored_content_bytes = stored;
-            requests.push(request);
-        }
-        let newest = requests[2].input_order;
-        let stored_last: [(&str, i64, i64, &[&str]); 1] = [("rin_z", newest, 400, &["row z"])];
-        let mut requests = requests.into_iter();
-        let first = requests.next().expect("the first of three");
-        let first = turns.harness.accept_input(first);
-        turns.answered(first).await.expect("accepted");
-        let busy = turns.until_asked().await;
-        the_child(&mut turns).list_developer_messages(&stored_last, true);
-        turns.serve(out);
-        let before_the_others_are_delivered = the_review_denies(&mut turns).await;
-        for request in requests {
-            let later = turns.harness.accept_input(request);
-            turns.answered(later).await.expect("accepted");
-        }
-        let delivery = turns.child_message("rin_child_3");
-        turns.answered(delivery).await.expect("accepted");
-        let after = the_child_is_reviewed(&mut turns, "third").await;
+    for delivered in [
+        TheOlderRowIsDelivered::BeforeTheReadIsAnswered,
+        TheOlderRowIsDelivered::OnceTheReadIsAnswered,
+    ] {
+        run(TestClock::Paused, async {
+            let (mut turns, _stream) =
+                a_message_of_the_child_was_withdrawn_and_the_child_asks_to_run(&recorded).await;
+            let out = turns.until("LoadContext").await;
+            let read_by = thread_of(&out);
+            let rows: [(&str, i64, &str); 3] = [
+                ("rin_x", 100, "row x"),
+                ("rin_y", 700, "row y"),
+                ("rin_z", 400, "row z"),
+            ];
+            let mut requests = Vec::new();
+            for (input, stored, text) in rows {
+                let order = turns.next_order();
+                turns.stored.place_in_mailbox(input, order);
+                turns.stored.deliver(input);
+                let mut request = input_request(SESSION, THREAD, input, &messages_command(&[text]));
+                request.input_order = order;
+                request.stored_content_bytes = stored;
+                requests.push(request);
+            }
+            let oldest = requests[0].input_order;
+            let newest = requests[2].input_order;
+            let stored_last: [(&str, i64, i64, &[&str]); 1] = [("rin_z", newest, 400, &["row z"])];
+            let mut requests = requests.into_iter();
+            let older = requests.next().expect("the first of three");
+            the_child(&mut turns).list_developer_messages(&stored_last, true);
+            let (busy, as_the_read_is_answered) = match delivered {
+                TheOlderRowIsDelivered::BeforeTheReadIsAnswered => {
+                    let older = turns.harness.accept_input(older);
+                    turns.answered(older).await.expect("accepted");
+                    let busy = turns.until_asked().await;
+                    turns.serve(out);
+                    (busy, the_review_denies(&mut turns).await)
+                }
+                TheOlderRowIsDelivered::OnceTheReadIsAnswered => {
+                    turns.serve(out);
+                    let reviewed = the_review_denies(&mut turns).await;
+                    let older = turns.harness.accept_input(older);
+                    turns.answered(older).await.expect("accepted");
+                    (turns.until_asked().await, reviewed)
+                }
+            };
+            let delivery = turns.child_message("rin_child_3");
+            turns.answered(delivery).await.expect("accepted");
+            let while_the_row_between_is_not_delivered =
+                the_child_is_reviewed(&mut turns, "third").await;
+            for request in requests {
+                let later = turns.harness.accept_input(request);
+                turns.answered(later).await.expect("accepted");
+            }
+            let delivery = turns.child_message("rin_child_4");
+            turns.answered(delivery).await.expect("accepted");
+            let once_all_are_delivered = the_child_is_reviewed(&mut turns, "fourth").await;
 
-        let mut turns = turns.restarted(RegistrySettings {
-            developer_message_budget: ByteCount(1_000),
-            ..registry_settings()
+            let interrupt = turns.interrupt_request("rin_stop_2");
+            let interrupted = turns.harness.interrupt(interrupt);
+            turns
+                .answered(interrupted)
+                .await
+                .expect("the interrupt is accepted");
+            drop(busy);
+            turns.quiet().await;
+            let withdrawn = turns.stored.cancelled_by("rin_stop_2");
+            let left: [(&str, i64, i64, &[&str]); 3] = [
+                ROWS_LEFT[0],
+                ROWS_LEFT[1],
+                ("rin_x", oldest, 100, &["row x"]),
+            ];
+            turns.stored.list_developer_messages(&left, false);
+            the_child(&mut turns).list_developer_messages(&left, false);
+            let read_before = reads(&turns);
+            let delivery = turns.child_message("rin_child_5");
+            turns.answered(delivery).await.expect("accepted");
+            let after_the_withdrawal = the_child_is_reviewed(&mut turns, "fifth").await;
+            let read_after_the_withdrawal = reads(&turns) - read_before;
+
+            let mut turns = turns.restarted(RegistrySettings {
+                developer_message_budget: ByteCount(1_000),
+                ..registry_settings()
+            });
+            let delivery = turns.child_message("rin_child_6");
+            turns.answered(delivery).await.expect("accepted");
+            let from_what_is_stored = the_child_is_reviewed(&mut turns, "sixth").await;
+
+            let only_the_last = vec![
+                NOT_ALL_LISTED.to_owned(),
+                NOT_IN_THE_TRANSCRIPT.to_owned(),
+                "[1] user: row z".to_owned(),
+            ];
+            let the_rows_left: Vec<String> = listed(&["row a", "row b", "row x"])
+                .lines()
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(
+                (
+                    read_by,
+                    lines_of_the_listed_messages(&as_the_read_is_answered),
+                    lines_of_the_listed_messages(&while_the_row_between_is_not_delivered),
+                    lines_of_the_listed_messages(&once_all_are_delivered),
+                    withdrawn,
+                    read_after_the_withdrawal,
+                    lines_of_the_listed_messages(&after_the_withdrawal),
+                    lines_of_the_listed_messages(&from_what_is_stored),
+                ),
+                (
+                    CHILD.to_owned(),
+                    only_the_last.clone(),
+                    only_the_last.clone(),
+                    only_the_last,
+                    vec!["rin_y".to_owned(), "rin_z".to_owned()],
+                    1,
+                    the_rows_left.clone(),
+                    the_rows_left,
+                ),
+                "with the older row delivered {delivered:?}"
+            );
         });
-        drop(busy);
-        let delivery = turns.child_message("rin_child_4");
-        turns.answered(delivery).await.expect("accepted");
-        let from_what_is_stored = the_child_is_reviewed(&mut turns, "fourth").await;
-
-        let only_the_last = format!("{NOT_ALL_LISTED}\n{}", listed(&["row z"]));
-        assert_eq!(
-            (
-                read_by,
-                texts_of(&before_the_others_are_delivered)[0].clone(),
-                texts_of(&after)[0].clone(),
-                texts_of(&from_what_is_stored)[0].clone(),
-            ),
-            (
-                CHILD.to_owned(),
-                only_the_last.clone(),
-                only_the_last.clone(),
-                only_the_last,
-            )
-        );
-    });
+    }
 }

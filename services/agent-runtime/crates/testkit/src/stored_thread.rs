@@ -510,6 +510,13 @@ impl StoredThread {
         self.settled.contains(input)
     }
 
+    pub fn cancelled_by(&self, interrupt: &str) -> Vec<String> {
+        self.receipts
+            .get(interrupt)
+            .map(|receipt| receipt.cancelled_runtime_input_ids.clone())
+            .unwrap_or_default()
+    }
+
     pub fn runs_started(&self) -> usize {
         self.runs
     }

@@ -89,7 +89,7 @@ struct Listed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessageList {
     listed: Vec<Listed>,
-    earlier: EarlierMessages,
+    not_listed_below: Option<InputOrder>,
     withdrawn: BTreeSet<RuntimeInputId>,
     told: LoadMark,
     loads: LoadCount,
@@ -101,7 +101,7 @@ impl Default for MessageList {
     fn default() -> MessageList {
         MessageList {
             listed: Vec::new(),
-            earlier: EarlierMessages::AllListed,
+            not_listed_below: None,
             withdrawn: BTreeSet::new(),
             told: LoadMark::default(),
             loads: LoadCount::default(),
@@ -115,7 +115,10 @@ impl MessageList {
     pub fn view(&self) -> MessageView {
         MessageView {
             rows: self.listed.iter().map(|held| held.row.clone()).collect(),
-            earlier: self.earlier,
+            earlier: match self.not_listed_below {
+                Some(_) => EarlierMessages::SomeNotListed,
+                None => EarlierMessages::AllListed,
+            },
             withdrawn: self.withdrawn.clone(),
             loads: self.loads,
             unknown_interrupts: self.unknown_interrupts,
@@ -138,6 +141,7 @@ impl MessageList {
     pub fn deliver(&mut self, row: MessageRow, budget: ByteCount) {
         if self.withdrawn.contains(&row.input)
             || self.listed.iter().any(|held| held.row.input == row.input)
+            || self.not_listed_below.is_some_and(|cut| row.order < cut)
         {
             return;
         }
@@ -163,7 +167,7 @@ impl MessageList {
         self.listed
             .retain(|held| !cancelled.contains(&held.row.input));
         self.withdrawn.extend(cancelled);
-        if self.earlier == EarlierMessages::SomeNotListed || self.owes_a_read_since.is_some() {
+        if self.not_listed_below.is_some() || self.owes_a_read_since.is_some() {
             self.owe_a_read();
         }
     }
@@ -185,6 +189,11 @@ impl MessageList {
             .filter(|held| held.since > mark)
             .filter(|held| begins.is_none_or(|begins| held.row.order > begins))
             .collect();
+        let cut_with_a_withdrawn_row = loaded.earlier == EarlierMessages::SomeNotListed
+            && loaded
+                .rows
+                .iter()
+                .any(|row| self.withdrawn.contains(&row.input));
         for row in loaded.rows {
             let known = self.withdrawn.contains(&row.input)
                 || listed.iter().any(|held| held.row.input == row.input);
@@ -194,8 +203,14 @@ impl MessageList {
         }
         listed.sort_by_key(|held| held.row.order);
         self.listed = listed;
-        self.earlier = loaded.earlier;
+        self.not_listed_below = match loaded.earlier {
+            EarlierMessages::AllListed => None,
+            EarlierMessages::SomeNotListed => begins.or(self.not_listed_below),
+        };
         self.keep_within(budget);
+        if cut_with_a_withdrawn_row {
+            self.owe_a_read();
+        }
     }
 
     fn keep_within(&mut self, budget: ByteCount) -> Vec<LoadMark> {
@@ -208,14 +223,15 @@ impl MessageList {
             total = total.saturating_add(held.row.stored.0);
             kept += 1;
         }
-        let dropped = self.listed.len() - kept;
-        if dropped > 0 {
-            self.earlier = EarlierMessages::SomeNotListed;
-        }
-        self.listed
-            .drain(..dropped)
+        let dropped: Vec<LoadMark> = self
+            .listed
+            .drain(..self.listed.len() - kept)
             .map(|held| held.since)
-            .collect()
+            .collect();
+        if !dropped.is_empty() {
+            self.not_listed_below = self.listed.first().map(|held| held.row.order);
+        }
+        dropped
     }
 }
 
