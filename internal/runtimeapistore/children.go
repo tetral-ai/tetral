@@ -157,7 +157,7 @@ func (s *PostgreSQLStore) EnsureApprovalReviewerTrunk(ctx context.Context, reque
 			return err
 		}
 		parentThreadID := request.GetScope().GetSessionThreadId()
-		if err := requireOpenChildParentTx(ctx, tx, request.GetScope(), parentThreadID); err != nil {
+		if err := verifyChildParentThreadTx(ctx, tx, request.GetScope(), parentThreadID); err != nil {
 			return err
 		}
 		if err := demoteApprovalReviewerTrunkTx(ctx, tx, request.GetScope(), parentThreadID, now); err != nil {
@@ -210,7 +210,7 @@ func (s *PostgreSQLStore) EnsureApprovalReviewerSidecar(ctx context.Context, req
 			return err
 		}
 		parentThreadID := request.GetScope().GetSessionThreadId()
-		if err := requireOpenChildParentTx(ctx, tx, request.GetScope(), parentThreadID); err != nil {
+		if err := verifyChildParentThreadTx(ctx, tx, request.GetScope(), parentThreadID); err != nil {
 			return err
 		}
 		prefix, err := selectReviewerSidecarPrefixTx(ctx, tx, request.GetScope())
