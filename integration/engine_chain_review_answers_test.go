@@ -3,6 +3,7 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -268,7 +269,8 @@ func TestAReviewWithNoAnswerByItsDeadlineIsEndedAtTheProviderAndDeniesItsCommand
 
 func TestAReviewOfSeveralRequestsIsEndedAtTheDeadlineOfTheWholeReview(t *testing.T) {
 	besideOtherTests(t)
-	r := commandsUnderReview(t, reviewsEndAfterTwoSeconds)
+	const wholeReview, firstRequest = 5 * time.Second, 1200 * time.Millisecond
+	r := commandsUnderReview(t, fmt.Sprintf("TETRAL_RUNTIME_APPROVAL_REVIEW_TIMEOUT_MS=%d", wholeReview.Milliseconds()))
 	command := r.reviewed("sudo make")
 	r.v.provider.expect(providerExpectation{ID: "looks first", Route: reviewerRoute, Credential: openaiPlatformKey, Review: &providerReview{Action: quoted(command)},
 		Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", map[string]any{"cmd": "cat Makefile"})}}})
@@ -280,7 +282,7 @@ func TestAReviewOfSeveralRequestsIsEndedAtTheDeadlineOfTheWholeReview(t *testing
 	if got, want := quoted([]any{looked.kind, looked.payload["sandbox_policy"], looked.payload["input"]}), `["tool.execute",`+readOnly+`,{"cmd":"cat Makefile","cwd":"/home/dev/project","on_wait_expiry":"kill"}]`; got != want {
 		t.Fatalf("the reviewer's command reached the machine as %s; want %s", got, want)
 	}
-	<-time.After(1200 * time.Millisecond)
+	<-time.After(firstRequest)
 	r.laptop.ends(looked, 0, "all:\n", "")
 	r.v.provider.reached("decides", "arrived", 30*time.Second)
 	second := time.Now()
@@ -288,7 +290,7 @@ func TestAReviewOfSeveralRequestsIsEndedAtTheDeadlineOfTheWholeReview(t *testing
 	if ended := r.v.provider.reached("decides", "disconnected", 15*time.Second); ended.Finished {
 		t.Fatal("the reviewer's second request was answered; want it ended with no answer sent")
 	}
-	if whole, last := time.Since(started), time.Since(second); last >= 2*time.Second || whole < 1200*time.Millisecond {
+	if whole, last := time.Since(started), time.Since(second); last >= wholeReview || whole < firstRequest {
 		t.Fatalf("the reviewer's second request was ended %s after it arrived, %s after the first; want it ended at the deadline of the whole review, before a deadline of its own", last, whole)
 	}
 	r.v.provider.reached("sums up", "finished", 60*time.Second)

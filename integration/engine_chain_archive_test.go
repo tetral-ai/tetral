@@ -135,7 +135,11 @@ func TestEngineChainAnIdleSessionIsArchivedWhileARuntimeHoldsItsMessageAndTheRun
 		b, bound := c.binding(session)
 		return !bound, b.runtimeID
 	})
-	writes := v.controller.callsOf("WriteEvent")
+	var writes []relayedCall
+	c.eventually("the Runtime's held start of a run has its answer", 30*time.Second, func() (bool, string) {
+		writes = v.controller.callsOf("WriteEvent")
+		return len(writes) != 0 && writes[0].ended, fmt.Sprint(len(writes), " writes")
+	})
 	if len(writes) != 1 || !writes[0].ended || writes[0].code != codes.OK || len(writes[0].answers) != 1 ||
 		decoded(t, writes[0].answers[0], &agentcontrollerv1.WriteEventResponse{}).GetStale() == nil {
 		t.Fatalf("the Runtime's writes of the voided message were %+v; want its one start of a run answered stale", writes)

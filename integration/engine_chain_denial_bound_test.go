@@ -27,7 +27,7 @@ func TestADenialAsLargeAsAStoredResultMayBeIsTakenAndWrittenWholeAndOneOfAByteMo
 	c.sendMessage(v.key, session, "build everything")
 	c.eventually("the thread waits for the developer's answers", 60*time.Second, func() (bool, string) {
 		rests := c.threadRests(session)
-		return strings.Contains(rests, "stop=requires_action"), rests
+		return strings.HasPrefix(rests, "idle stop=requires_action"), rests
 	})
 	uses := c.toolUses(v.key, session)
 	if len(uses) != 3 {
@@ -44,7 +44,7 @@ func TestADenialAsLargeAsAStoredResultMayBeIsTakenAndWrittenWholeAndOneOfAByteMo
 	}
 	c.eventually("the first call has its result and the thread waits for the other answers", 60*time.Second, func() (bool, string) {
 		rows, rests := c.callRows(session, uses), c.threadRests(session)
-		return rows[0] == "resolved deny result=true" && strings.Contains(rests, "stop=requires_action"), fmt.Sprint(rows, " ", rests)
+		return rows[0] == "resolved deny result=true" && strings.HasPrefix(rests, "idle stop=requires_action"), fmt.Sprint(rows, " ", rests)
 	})
 
 	was := []any{c.callRows(session, uses), len(c.sessionEvents(v.key, session)), statuses(c.inbox(session))}

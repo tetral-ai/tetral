@@ -73,7 +73,7 @@ func TestAThreadWith129LargeDenialsIsLoadedWholeByARuntimeInAnswersOfBoundedSize
 	c.sendMessage(v.key, session, "build everything")
 	c.eventually("the thread waits for the developer's answers", 60*time.Second, func() (bool, string) {
 		rests := c.threadRests(session)
-		return strings.Contains(rests, "stop=requires_action"), rests
+		return strings.HasPrefix(rests, "idle stop=requires_action"), rests
 	})
 	uses := c.toolUses(v.key, session)
 	if len(uses) != count {
