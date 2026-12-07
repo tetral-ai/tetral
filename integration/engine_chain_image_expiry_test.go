@@ -8,6 +8,7 @@ import (
 )
 
 func TestAnImageAToolViewedIsListedAndStreamedAsItsBytesWhileItLivesAndAsExpiredOnceItsLifetimeHasPassed(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")

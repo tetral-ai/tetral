@@ -14,6 +14,7 @@ import (
 )
 
 func TestAStoredReplyWhoseAnswerIsLostIsWrittenAgainUnderItsOwnIdentityAndStoredOnce(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -96,6 +97,7 @@ func (c *engineChain) awaitReportHeldByTheRuntime(session string, reports int) {
 }
 
 func TestADriveSyncReportWhoseStoredAnswerIsLostIsReadFromWhatIsStoredAndToldToTheModelOnce(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop, session, onTheLaptop := v.sessionOnAConnectedComputer()
@@ -183,6 +185,7 @@ func (v *conversation) readsOf(session string) []string {
 }
 
 func TestAMessageTheRuntimeAcceptedWhoseAnswerIsStoredOnlyAfterItsThreadWasReadAgainRunsNextWithNoFurtherDelivery(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	toTheRuntime := v.reachTheRuntimeThroughARelay()
@@ -277,6 +280,7 @@ func TestAMessageTheRuntimeAcceptedWhoseAnswerIsStoredOnlyAfterItsThreadWasReadA
 }
 
 func TestAThreadWhoseReadAfterALostAnswerFailsOnceIsReadAgainAndEndsItsTurnWithNoFurtherMessage(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop, session, onTheLaptop := v.sessionOnAConnectedComputer()
@@ -315,6 +319,7 @@ func TestAThreadWhoseReadAfterALostAnswerFailsOnceIsReadAgainAndEndsItsTurnWithN
 }
 
 func TestADriveSyncReportAcceptedWhileItsThreadIsReadAgainIsToldToTheModelOnceInTheTurnThatReadIt(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop, session, onTheLaptop := v.sessionOnAConnectedComputer()

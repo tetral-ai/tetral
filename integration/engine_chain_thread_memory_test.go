@@ -8,6 +8,7 @@ import (
 )
 
 func TestAThreadThatLeftMemoryAfterItsIdleTimeIsReadAgainForItsNextMessageByTheSameRuntimeProcessAndUnderNoRecovery(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t, threadLeavesMemoryAfterASecond, memoryIsSweptFiveTimesASecond)
 	c := v.c
 	session := c.createSession(v.key, v.agent)

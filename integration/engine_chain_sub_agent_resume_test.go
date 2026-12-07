@@ -13,6 +13,7 @@ import (
 )
 
 func TestAnApprovalGivenBeforeItsOpenChildIsResumedIsTakenByARuntimeThatLoadsTheChildAfterTheResumeAndItsCommandRunsOnce(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	toRuntime := v.reachTheRuntimeThroughARelay()

@@ -28,6 +28,7 @@ import (
 )
 
 func TestPostgreSQLProtectedStoreConnections(t *testing.T) {
+	besideOtherTests(t)
 	p := transporttest.NewPostgreSQL(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()

@@ -151,7 +151,7 @@ func (r *reviewedCommands) storedRowsThatHold(words string) [2]int {
 }
 
 func TestEachAnswerOfTheReviewerDecidesItsCommandAsItsKindSays(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	type outcome struct {
 		answer     providerAnswer
 		runs       bool
@@ -187,6 +187,7 @@ func TestEachAnswerOfTheReviewerDecidesItsCommandAsItsKindSays(t *testing.T) {
 	}
 	for name, row := range rows {
 		t.Run(name, func(t *testing.T) {
+			besideOtherTests(t)
 			r := commandsUnderReview(t)
 			command := r.reviewed("sudo make")
 			r.v.provider.expect(providerExpectation{ID: "the review", Route: reviewerRoute, Credential: openaiPlatformKey, Review: &providerReview{Action: quoted(command)}, Answer: row.answer})

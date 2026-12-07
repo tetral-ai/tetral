@@ -13,6 +13,7 @@ import (
 )
 
 func TestARuntimeThatLostItsSessionToANewProcessHasItsNextWriteAnsweredStaleAndWritesNothingMore(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)

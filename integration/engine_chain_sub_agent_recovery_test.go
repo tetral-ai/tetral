@@ -109,7 +109,7 @@ func resultAbout(worker, last string) string {
 }
 
 func TestACallToOpenOrToWriteToASubAgentWhoseRuntimeIsLostBeforeTheControllerTookItGetsTheResultThatItTookNoEffectAndIsNotMadeAgain(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	for _, lost := range []struct {
 		tool, method string
 		call         providerReplyEvent
@@ -118,6 +118,7 @@ func TestACallToOpenOrToWriteToASubAgentWhoseRuntimeIsLostBeforeTheControllerToo
 		{"send_message", "DeliverInterAgentMail", callOf("send_message", map[string]any{"task_name": "worker", "message": named("worker", "also test it")})},
 	} {
 		t.Run(lost.tool, func(t *testing.T) {
+			besideOtherTests(t)
 			l := aLeadOfAWorker(t)
 			v, c := l.v, l.v.c
 			writes := lost.tool == "send_message"
@@ -161,7 +162,7 @@ func TestACallToOpenOrToWriteToASubAgentWhoseRuntimeIsLostBeforeTheControllerToo
 }
 
 func TestACallThatOpenedOrWroteToASubAgentIsFollowedByTheSameModelRequestFromTheRuntimeThatHeldItsThreadAndFromOneThatLoadsItAndItsEffectIsStoredOnce(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	for _, made := range []struct {
 		tool, method string
 		atWork       int
@@ -173,6 +174,7 @@ func TestACallThatOpenedOrWroteToASubAgentIsFollowedByTheSameModelRequestFromThe
 			callOf("send_message", map[string]any{"task_name": "worker", "message": named("worker", "also test it")})},
 	} {
 		t.Run(made.tool, func(t *testing.T) {
+			besideOtherTests(t)
 			l := aLeadOfAWorker(t)
 			v, c := l.v, l.v.c
 			if made.tool == "send_message" {

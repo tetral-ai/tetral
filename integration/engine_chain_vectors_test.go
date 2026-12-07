@@ -44,6 +44,7 @@ type machineTableVector struct {
 }
 
 func TestEachSessionsMachineTableCarriesItsOwnComputersFacts(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	key := c.createWorkspace("first")

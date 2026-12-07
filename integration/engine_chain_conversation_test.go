@@ -206,6 +206,7 @@ func (c *engineChain) awaitAnswered(key, session string, turns ...string) {
 }
 
 func TestAMessageIsAnsweredByTheModelThroughTheFourProcessesAndTheSessionRestsIdle(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	session := v.c.createSession(v.key, v.agent)
 	v.provider.expect(providerExpectation{ID: "first", Held: true, Answer: textReply("Hello from the fake.")})

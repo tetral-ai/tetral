@@ -12,6 +12,7 @@ import (
 )
 
 func TestEngineChainAProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAfterARestart(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	c.start()

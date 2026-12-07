@@ -85,6 +85,7 @@ func (m *connectedMachine) isSentOnACloudComputer(instruction toolInstruction, t
 }
 
 func TestACloudComputersFirstCommandAsksForAMachineAndACommandAfterItsLeaseRanOutWakesIt(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
@@ -174,6 +175,7 @@ func (c *engineChain) endInstanceRequest(key, request, how string) {
 }
 
 func TestACommandWhoseCloudMachineCannotBeProvidedOrStartedIsToldSoAndIsNotRun(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
@@ -231,6 +233,7 @@ func TestACommandWhoseCloudMachineCannotBeProvidedOrStartedIsToldSoAndIsNotRun(t
 }
 
 func TestAnInterruptWhileACommandWaitsForItsCloudMachineCancelsItAndTheMachineThatConnectsLaterIsSentNothingOfIt(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")

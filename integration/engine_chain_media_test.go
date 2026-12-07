@@ -118,6 +118,7 @@ func (v *conversation) handedToGateway(request int) []string {
 }
 
 func TestAnImageAndADocumentReachTheModelWhereTheirMessageHoldsThemInEveryLaterTurn(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -187,6 +188,7 @@ func TestAnImageAndADocumentReachTheModelWhereTheirMessageHoldsThemInEveryLaterT
 }
 
 func TestAModelThatTakesNoImageIsToldSoWhereTheImageStoodAndReadsThePlainTextDocumentsWords(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.developer = enginetest.NewDeveloper(t)
 	c.init()
@@ -293,6 +295,7 @@ func userContentAsked(t *testing.T, arrival providerArrival) []string {
 }
 
 func TestTwoPDFsOfSixtyPagesReachAModelThatReadsAHundredWithTheOlderOneReplacedWhereItStood(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.developer = enginetest.NewDeveloper(t)
 	c.init()
@@ -335,6 +338,7 @@ func (c *engineChain) storedPDFPages(session string) []int {
 }
 
 func TestAPDFOfSixtyPagesIsStoredWithItsSixtyPagesAndCountsAgainstTheHundredAModelReadsHoweverItWasWritten(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.developer = enginetest.NewDeveloper(t)
 	c.init()

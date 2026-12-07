@@ -111,6 +111,7 @@ func (w crossingWorkspaces) probe(t *testing.T, db *sql.DB) string {
 }
 
 func TestACrossingOperationLeavesOrdinaryReadsInTheirWorkspace(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	c.start()

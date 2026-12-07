@@ -124,6 +124,7 @@ func (c *engineChain) messageEvents(session string) string {
 }
 
 func TestEngineChainAMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	provider := c.withModel()
@@ -156,6 +157,7 @@ func TestEngineChainAMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime(t *t
 }
 
 func TestEngineChainRuntimesOfDifferentCapacitiesOnOneHost(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	provider := c.withModel()

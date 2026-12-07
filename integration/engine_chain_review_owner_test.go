@@ -228,9 +228,10 @@ func TestARuntimeToldToStopWhoseReleaseHasNoAnswerEndsWithAFailureAndKeepsTheOne
 }
 
 func TestAnArchivedSessionIsReleasedWithTheCommandOfItsReviewerSettledAndItsPlaceIsTakenByTheNextSession(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	for _, closeout := range []string{"answered before the archive", "held until the Session is released"} {
 		t.Run("with the closeout "+closeout, func(t *testing.T) {
+			besideOtherTests(t)
 			v := newRelayedConversationWithPlacesFor(t, 1, "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1s", "TETRAL_LOG_LEVEL=debug")
 			c := v.c
 			laptop := c.connectMachine(v.key, "laptop")
@@ -278,9 +279,10 @@ func TestAnArchivedSessionIsReleasedWithTheCommandOfItsReviewerSettledAndItsPlac
 }
 
 func TestAnArchivedSessionWhoseRuntimeIsLostBeforeItIsReleasedHoldsOneResultOfItsReviewersCommandAndItsPlaceIsTakenByTheNextSession(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	for _, closeout := range []string{"answered before the archive", "held when the Runtime is lost"} {
 		t.Run("with the closeout "+closeout, func(t *testing.T) {
+			besideOtherTests(t)
 			v := newRelayedConversationWithPlacesFor(t, 1, "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1h", "TETRAL_LOG_LEVEL=debug")
 			c := v.c
 			laptop := c.connectMachine(v.key, "laptop")
@@ -401,9 +403,10 @@ func TestAThreadIsKeptInMemoryForTheCleanupOfAReviewBesideItsFirstAloneAndIsDrop
 }
 
 func TestAChildThatFailsLeavesTheCommandOfItsReviewerWithOneResultAndItsParentToldOnceAndItsSiblingAtWork(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	for _, closeout := range []string{"answered before the child fails", "held until the child has failed"} {
 		t.Run("with the closeout "+closeout, func(t *testing.T) {
+			besideOtherTests(t)
 			v := newRelayedConversation(t)
 			c := v.c
 			laptop := c.connectMachine(v.key, "laptop")
@@ -464,9 +467,10 @@ func TestAChildThatFailsLeavesTheCommandOfItsReviewerWithOneResultAndItsParentTo
 }
 
 func TestAThreadWhoseReplyEndsForGoodWhileAWriteOfItsReviewersReplyHasNoAnswerEndsThatReviewAtOnceAndDeclaresAndRecordsNothing(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	for _, block := range []string{"a text", "a thought", "a command"} {
 		t.Run("of "+block, func(t *testing.T) {
+			besideOtherTests(t)
 			r := commandsUnderReview(t)
 			v, c, session := r.v, r.v.c, r.session
 			command := r.reviewed("sudo make")

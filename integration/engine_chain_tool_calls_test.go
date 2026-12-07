@@ -152,6 +152,7 @@ func callOf(tool string, arguments map[string]any) providerReplyEvent {
 }
 
 func TestACommandTheModelCallsRunsOnceOnTheUsersComputerInItsSandboxAndItsResultIsTheNextRequestsHistory(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -300,6 +301,7 @@ func conflictsOfTheLargestDriveSync(t *testing.T, folder string) (outcome map[st
 }
 
 func TestADriveSyncOutcomeOfTheLargestSizeItsMachineMaySendIsToldToTheModelWhateverItsPathsHold(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -359,6 +361,7 @@ func TestADriveSyncOutcomeOfTheLargestSizeItsMachineMaySendIsToldToTheModelWhate
 }
 
 func TestCallsThatWaitForTheDevelopersAnswerRunOnceWhenAllowedAndGetTheDevelopersWordsWhenDenied(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")

@@ -23,6 +23,7 @@ func (m *connectedMachine) cannotIsolate(instruction toolInstruction, message st
 }
 
 func TestAMachinesFirstIsolationFailureAndAFirstFailedPreparationAreEachShownOnceAsTheSessionsError(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
@@ -78,6 +79,7 @@ func TestAMachinesFirstIsolationFailureAndAFirstFailedPreparationAreEachShownOnc
 }
 
 func TestCallsRefusedBeforeTheirMachineOrByItGetTheirOwnResultsAndTheSessionShowsNoError(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -154,6 +156,7 @@ func TestCallsRefusedBeforeTheirMachineOrByItGetTheirOwnResultsAndTheSessionShow
 }
 
 func TestAModelThatTakesNoImageIsRefusedItsViewOfAnImageAndNoMachineIsAsked(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")

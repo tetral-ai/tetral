@@ -34,6 +34,7 @@ func (c *engineChain) rowsOfTheThread(session, thread string) string {
 }
 
 func TestAnInterruptOfTheMainThreadEndsItsWaitWithNoEffectAndItsCloseAsAcceptedAndLeavesTheChildItsRowsAndItsOpenRequest(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))

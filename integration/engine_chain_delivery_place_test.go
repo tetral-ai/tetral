@@ -16,7 +16,10 @@ import (
 	agentruntimev1 "github.com/tetral-ai/tetral/services/agent-runtime/gen/tetral/agent_runtime/v1"
 )
 
-const postingOrderSeed = 20261202
+const (
+	postingOrderSeed           = 20261202
+	toldThatViewImageIsRemoved = "user: Your tools changed. Built-in tools removed: view_image; do not call them."
+)
 
 func (v *conversation) reachTheRuntimeThroughARelay() *relay {
 	v.c.t.Helper()
@@ -43,6 +46,7 @@ func configures(session string) func(request []byte) bool {
 }
 
 func TestOfTwoSessionsOnOneDeliveryPlaceTheWaitingOneGoesBeforeTheLaterWorkOfTheOneThatHeldIt(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t, "TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS=1")
 	c := v.c
 	toRuntime := v.reachTheRuntimeThroughARelay()
@@ -128,7 +132,7 @@ func TestOfTwoSessionsOnOneDeliveryPlaceTheWaitingOneGoesBeforeTheLaterWorkOfThe
 	holderEvents = append(holderEvents, answered("the holder's later message", "the holder's later reply")...)
 	c.awaitTranscript(v.key, holder, 30*time.Second, holderEvents...)
 	c.awaitTranscript(v.key, waiter, 30*time.Second, append([]string{"session.thread_created"}, answered("the waiter's message", "the waiter's reply")...)...)
-	if history := []string{"user: the holder's first message", "assistant: the holder's first reply", "user: the holder's later message"}; !reflect.DeepEqual(later.history, history) {
+	if history := []string{"user: the holder's first message", "assistant: the holder's first reply", toldThatViewImageIsRemoved, "user: the holder's later message"}; !reflect.DeepEqual(later.history, history) {
 		t.Fatalf("the holder's later turn asked the model %q; want %q (%s)", later.history, history, schedule)
 	}
 

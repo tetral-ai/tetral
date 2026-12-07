@@ -70,8 +70,10 @@ func finalAnswersIn(history []string) []string {
 }
 
 func TestTheCommandsOfNineChildrenAllReachTheMachineWhileTheirParentWaitsForOneOfThemAndEveryCallEnds(t *testing.T) {
+	t.Parallel()
 	for _, arrive := range []string{"all nine before the parent's reply ends", "eight before the parent's reply ends and the ninth after its next turn"} {
 		t.Run("the final answers arrive "+arrive, func(t *testing.T) {
+			besideOtherTests(t)
 			lastAlone := strings.HasPrefix(arrive, "eight")
 			v := newRelayedConversation(t, "TETRAL_AGENT_CONTROLLER_MAX_OPEN_SUBAGENTS=9")
 			c := v.c
@@ -197,6 +199,7 @@ func TestTheCommandsOfNineChildrenAllReachTheMachineWhileTheirParentWaitsForOneO
 }
 
 func TestAnEditOfOneChildStartsWhileAnEditOfAnotherChildRuns(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -288,6 +291,7 @@ func (told toldEvents) lines(events []map[string]any) []string {
 }
 
 func TestACallOfAChildThatWaitsForTheDeveloperIsOnBothStreamsItsAnswerRunsItForTheChildAndADenialUnderAutoStaysOnTheChildsStream(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")

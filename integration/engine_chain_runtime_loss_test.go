@@ -184,6 +184,7 @@ func (c *engineChain) sendHeld(key, session, text, runtime string, deliveredBefo
 }
 
 func TestEngineChainASilentRuntimeIsRetiredAndItsSessionsAndInputsHandedBack(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	provider := c.withModel()
@@ -276,6 +277,7 @@ func TestEngineChainASilentRuntimeIsRetiredAndItsSessionsAndInputsHandedBack(t *
 }
 
 func TestEngineChainARuntimeStartedAgainAsksItsOpenTurnAgainAndTakesItsOwedInputsOnce(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	provider := c.withModel()
@@ -323,6 +325,7 @@ func TestEngineChainARuntimeStartedAgainAsksItsOpenTurnAgainAndTakesItsOwedInput
 }
 
 func TestEngineChainANewIncarnationWhileTheOldLivesTakesTheRuntimeAtItsFirstAcceptingReport(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	provider := c.withModel()

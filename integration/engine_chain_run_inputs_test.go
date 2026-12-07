@@ -65,6 +65,7 @@ func (v *conversation) eachMessageInItsOwnRun(session string) {
 }
 
 func TestAMessageThatReachesARunBeforeTheRunCommittedItsOwnMessageIsLeftOutOfThatRunAndStartsTheNext(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -99,6 +100,7 @@ func TestAMessageThatReachesARunBeforeTheRunCommittedItsOwnMessageIsLeftOutOfTha
 }
 
 func TestATurnEndedWithAnErrorBeforeItCommittedItsMessageIsReadAgainAndTheNextMessageStartsARunOfItsOwn(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	made := c.call(http.MethodPost, "/v1/drives", apiKey(v.key), map[string]any{})

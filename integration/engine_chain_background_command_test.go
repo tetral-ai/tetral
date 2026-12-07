@@ -252,6 +252,7 @@ const (
 )
 
 func TestCommandsThatKeepRunningAreHeldByTheirNumbersAcrossAColdLoadAndTakeInput(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t, threadLeavesMemoryAfterASecond, memoryIsSweptFiveTimesASecond)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -390,6 +391,7 @@ func (c *engineChain) notifications(session string) []string {
 }
 
 func TestTheEndOfACommandThatKeptRunningStartsATurnThatReadsItOnce(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t, threadLeavesMemoryAfterASecond, memoryIsSweptFiveTimesASecond, "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1s")
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -510,6 +512,7 @@ func TestTheEndOfACommandThatKeptRunningStartsATurnThatReadsItOnce(t *testing.T)
 }
 
 func TestTheEndOfACommandWhileItsThreadsModelRequestIsOpenIsReadOnceByTheNextRequestOfThatTurn(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -567,6 +570,7 @@ func TestTheEndOfACommandWhileItsThreadsModelRequestIsOpenIsReadOnceByTheNextReq
 }
 
 func TestACommandThatEndsBeforeItsCallHasAResultIsToldByThatResultAndByNoNotification(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -624,6 +628,7 @@ func TestACommandThatEndsBeforeItsCallHasAResultIsToldByThatResultAndByNoNotific
 }
 
 func TestACommandsInstructionIsDeliveredAgainUnderItsIdentityWhenItsMachinesStreamBrokeAndItsEndIsToldOnce(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -669,6 +674,7 @@ func TestACommandsInstructionIsDeliveredAgainUnderItsIdentityWhenItsMachinesStre
 }
 
 func TestAReadOfARunningCommandWaitsAtLeastFiveSecondsAndItsReplyTellsTheModelWhatIsStillUploading(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -733,8 +739,10 @@ func TestAReadOfARunningCommandWaitsAtLeastFiveSecondsAndItsReplyTellsTheModelWh
 }
 
 func TestACommandWhoseEndAnInterruptCommitsIsUnknownToTheNextTurnOfTheSameRuntimeAndOfTheNext(t *testing.T) {
+	t.Parallel()
 	for _, runtime := range []string{"the same Runtime", "the next Runtime"} {
 		t.Run(runtime, func(t *testing.T) {
+			besideOtherTests(t)
 			v := newRelayedConversation(t)
 			c := v.c
 			delivery := v.reachTheRuntimeThroughARelay()
@@ -803,6 +811,7 @@ func TestACommandWhoseEndAnInterruptCommitsIsUnknownToTheNextTurnOfTheSameRuntim
 }
 
 func TestAnInterruptCancelsTheCommandThatHasReportedNothingAndLeavesTheCommandThatWasWrittenToRunning(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")

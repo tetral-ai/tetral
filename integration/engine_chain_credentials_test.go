@@ -137,6 +137,7 @@ func rawRequest(t *testing.T, address, request string) string {
 }
 
 func TestEngineChainEachCredentialOnItsOwnPathsThroughTheEntry(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	first := c.createWorkspace("first")
@@ -287,6 +288,7 @@ func TestEngineChainEachCredentialOnItsOwnPathsThroughTheEntry(t *testing.T) {
 }
 
 func TestEngineChainARoleTokenAndAUserCredentialAreNeverTakenForEachOther(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	key := c.createWorkspace("first")

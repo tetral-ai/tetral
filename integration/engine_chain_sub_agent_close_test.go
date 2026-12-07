@@ -107,9 +107,10 @@ func aChildWhoseCommandKeepsRunning(t *testing.T, itsRequestStaysOpen bool) *chi
 }
 
 func TestTheEndOfAChildsCommandThatComesBeforeDuringOrAfterItsCloseIsParkedWhileTheChildIsClosedAndReadOnceWhenItIsReopened(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	for _, comes := range []string{"before", "during", "after"} {
 		t.Run(comes, func(t *testing.T) {
+			besideOtherTests(t)
 			s := aChildWhoseCommandKeepsRunning(t, comes == "before")
 			v, c := s.v, s.v.c
 			s.main("closes", "close it", calls(about("close_agent", "child")))

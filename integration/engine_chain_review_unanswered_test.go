@@ -88,7 +88,7 @@ func (r *reviewedCommands) theRuntimeToldToStopHandsTheSessionOver() {
 }
 
 func TestAReviewersCommandWhoseDeclarationHasNoKnownAnswerIsLookedUpByItsWriteAfterItsRequestEndedAndHoldsOneResultOnlyWhenItIsStoredAndTheSessionIsHandedOver(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	const ok = "OK after 1 answers"
 	for _, declaration := range []struct {
 		name         string
@@ -114,6 +114,7 @@ func TestAReviewersCommandWhoseDeclarationHasNoKnownAnswerIsLookedUpByItsWriteAf
 				"agent.tool_result error Tool execution was cancelled; the call took no effect."}},
 	} {
 		t.Run(declaration.name, func(t *testing.T) {
+			besideOtherTests(t)
 			r := commandsUnderReview(t)
 			command := r.reviewed("sudo make")
 			r.looksFirst(command, "cat Makefile")
@@ -148,7 +149,7 @@ func TestAReviewersCommandWhoseDeclarationHasNoKnownAnswerIsLookedUpByItsWriteAf
 }
 
 func TestACancelOrASettlementOfAReviewersCommandAtItsMachineOfWhichNoAnswerArrivesIsAskedAgainAndTheMachineIsToldToCancelOnceAndTheCallHoldsOneResult(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	const ok = "OK after 1 answers"
 	for _, unanswered := range []struct {
 		name   string
@@ -162,6 +163,7 @@ func TestACancelOrASettlementOfAReviewersCommandAtItsMachineOfWhichNoAnswerArriv
 		{"when the settlement was stored and none of its answers arrived", "SettleMachineCallResult", beforeItsAnswer, lostAfter(1)},
 	} {
 		t.Run(unanswered.name, func(t *testing.T) {
+			besideOtherTests(t)
 			r := commandsUnderReview(t)
 			command := r.reviewed("sudo make")
 			r.looksFirst(command, "cat Makefile")
@@ -259,8 +261,9 @@ func TestTheCleanupOfAReviewWhoseSessionWentToANewProcessWritesNothingAfterItsFi
 }
 
 func TestAReviewWhoseReviewerThreadIsGivenAfterItsDeadlineAsksNoModelAndDeniesItsCommandAndOneWhoseThreadIsGivenInTimeIsAsked(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	t.Run("given after the deadline", func(t *testing.T) {
+		besideOtherTests(t)
 		r := commandsUnderReview(t, reviewsEndAfterTwoSeconds)
 		command := r.reviewed("sudo make")
 		given := r.v.controller.hold("EnsureApprovalReviewerTrunk", beforeItsAnswer, nil)
@@ -308,6 +311,7 @@ func TestAReviewWhoseReviewerThreadIsGivenAfterItsDeadlineAsksNoModelAndDeniesIt
 		r.nothingOfAReviewIsLeftOpen()
 	})
 	t.Run("given in time", func(t *testing.T) {
+		besideOtherTests(t)
 		r := commandsUnderReview(t, reviewsEndAfterTwoSeconds)
 		command := r.reviewed("sudo make")
 		given := r.v.controller.hold("EnsureApprovalReviewerTrunk", beforeItsAnswer, nil)
@@ -332,7 +336,7 @@ const (
 )
 
 func TestAReviewThatEndsWhileTheWriteOfABlockOfItsReplyHasNoAnswerEndsItsReplyBeforeThatAnswerAndSettlesWhatTheWriteStoredOnceItArrives(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	const (
 		said     = "Reads the build file first."
 		thought  = "weighs what the command changes"
@@ -363,6 +367,7 @@ func TestAReviewThatEndsWhileTheWriteOfABlockOfItsReplyHasNoAnswerEndsItsReplyBe
 			by   reviewEnds
 		}{{"at its deadline", atItsDeadline}, {"by an interrupt", byAnInterrupt}, {"by a reply that fails for good", byAReplyThatFails}} {
 			t.Run(ends.name+" during a write "+block.name, func(t *testing.T) {
+				besideOtherTests(t)
 				var settings []string
 				if ends.by == atItsDeadline {
 					settings = append(settings, reviewsEndAfterTwoSeconds)

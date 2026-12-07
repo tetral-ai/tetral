@@ -60,6 +60,7 @@ func withAccount(t *testing.T, address, user, password, database string) string 
 }
 
 func TestEngineChainOnAGivenDatabaseThatDemandsTLSWithNoDockerForTheLauncher(t *testing.T) {
+	besideOtherTests(t)
 	bin := engineBin(t)
 	postgres := transporttest.NewPostgreSQL(t)
 	leaf, err := postgres.Authority.StoreLeaf("localhost")
@@ -185,6 +186,7 @@ func TestEngineChainOnAGivenDatabaseThatDemandsTLSWithNoDockerForTheLauncher(t *
 }
 
 func TestEngineChainOnTheComposeFilesDatabaseWithItsOwnAccount(t *testing.T) {
+	besideOtherTests(t)
 	bin := engineBin(t)
 	root, err := filepath.Abs("..")
 	if err != nil {

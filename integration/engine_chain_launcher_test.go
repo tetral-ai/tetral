@@ -113,6 +113,7 @@ func (c *engineChain) commandLinesHold(secret string) []string {
 }
 
 func TestEngineChainInitWorkspacesStartStopAndRepeat(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChainOnAnEmptyDatabase(t)
 	c.initWorkspacesStartStopAndRepeat()
 }
@@ -340,6 +341,7 @@ func newStallingProxy(t *testing.T, target string) *stallingProxy {
 }
 
 func TestEngineChainInterruptedInitFinishesOnItsRetry(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChainOnAnEmptyDatabase(t)
 	parsed, err := url.Parse(c.databaseURL)
 	if err != nil {
@@ -387,6 +389,7 @@ func TestEngineChainInterruptedInitFinishesOnItsRetry(t *testing.T) {
 }
 
 func TestEngineChainAFailedChildFailsTheStartAndLeavesNoProcess(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	occupied, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+40)))

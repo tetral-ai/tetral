@@ -130,6 +130,7 @@ func (c *engineChain) childrenByName(key, session string, inTheOrderOpened ...st
 }
 
 func TestAChildThatRunsAsAnEarlierVersionOfTheSessionsAgentIsAskedWithThatVersionsModelAndPromptAndIsListedAsThatVersion(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	agent := c.createAgentAs(v.key, map[string]any{"name": "worker", "model": workerModel, "system": "You dig."})
@@ -182,6 +183,7 @@ func TestAChildThatRunsAsAnEarlierVersionOfTheSessionsAgentIsAskedWithThatVersio
 }
 
 func TestATaskNameOfUpTo128CharactersOpensAChildWhateverItsBytesAndOneOf129CharactersIsRefusedToTheModel(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
@@ -233,6 +235,7 @@ func TestATaskNameOfUpTo128CharactersOpensAChildWhateverItsBytesAndOneOf129Chara
 }
 
 func TestAPromptAndAMessageWithSpaceAndNewlinesAtTheirEndsReachTheChildAsTheyWereGiven(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	session := c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")}))
@@ -270,6 +273,7 @@ func TestAPromptAndAMessageWithSpaceAndNewlinesAtTheirEndsReachTheChildAsTheyWer
 }
 
 func TestAChildOfEachKindIsAskedAsItsOwnAgentWithTheTurnsItsCallNamedAndNoToolAboutChildrenAndAListedChildKeepsItsAgentWhenItsRuntimeIsLost(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t, "TETRAL_AGENT_CONTROLLER_MAX_OPEN_SUBAGENTS=9")
 	c := v.c
 	worker := c.createAgentAs(v.key, map[string]any{"name": "worker", "model": workerModel, "system": "You dig.", "description": "Digs holes."})
@@ -421,6 +425,7 @@ func (c *engineChain) storedChildren(session string) string {
 }
 
 func TestChildrenOpenUpToTheLimitAndACallThatCannotTakeEffectIsAnsweredInItsOwnWordsAndWritesNoRow(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	lead := c.createAgentAs(v.key, map[string]any{"name": "lead", "model": leadModel, "multiagent": subAgents("enabled")})
@@ -433,7 +438,7 @@ func TestChildrenOpenUpToTheLimitAndACallThatCannotTakeEffectIsAnsweredInItsOwnW
 	}
 	const refusedByTheProvider = "The prompt is refused."
 	main("bursts", "split the work", false, calls(spawn("a", nil), spawn("b", nil), spawn("c", nil), spawn("d", nil), spawn("e", nil)))
-	child("a", "a", "", false, providerAnswer{Kind: "error", Status: 400, Message: refusedByTheProvider})
+	child("a", "a", "", true, providerAnswer{Kind: "error", Status: 400, Message: refusedByTheProvider})
 	child("b", "b", "", true, textReply("Done by b."))
 	child("c opens one", "c", "", false, calls(spawn("grandchild", nil)))
 	child("c", "c", "grandchild", false, textReply("Done by c."))
@@ -455,6 +460,8 @@ func TestChildrenOpenUpToTheLimitAndACallThatCannotTakeEffectIsAnsweredInItsOwnW
 	main("notes", "Enough.", false, textReply("Noted."))
 	c.sendMessage(v.key, session, "split the work")
 
+	v.provider.reached("waits", "arrived", 60*time.Second)
+	v.provider.release("a")
 	v.provider.reached("asks what cannot be", "arrived", 60*time.Second)
 	ids := c.childrenByName(v.key, session, "a", "b", "c", "d", "e")
 	waitedForB := v.provider.reached("b", "arrived", time.Second)

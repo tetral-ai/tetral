@@ -27,6 +27,7 @@ func done(what string) string {
 }
 
 func TestCallsOfOneReplyThatShareRunTogetherAnEditRunsAloneAndEachCallRunsOnce(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -115,6 +116,7 @@ func TestCallsOfOneReplyThatShareRunTogetherAnEditRunsAloneAndEachCallRunsOnce(t
 }
 
 func TestACallAllowedAfterItsReplyEndedWaitsForTheCallOfThatReplyThatStillRunsWhenEitherIsAnEdit(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -187,6 +189,7 @@ func TestACallAllowedAfterItsReplyEndedWaitsForTheCallOfThatReplyThatStillRunsWh
 }
 
 func TestAnInterruptCancelsTheCallThatRunsAndStartsNoCallThatWaitedBehindIt(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")

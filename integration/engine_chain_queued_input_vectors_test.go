@@ -391,11 +391,12 @@ func (q *queuedInputs) pin(name string) {
 }
 
 func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAroundItArriveInOrder(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	limit := sessionrpc.MaxRuntimeCommandGRPCMessageBytes
 	run := func(letter string) string { return strings.Repeat(letter, 64) }
 
 	t.Run("in memory", func(t *testing.T) {
+		besideOtherTests(t)
 		q := newQueuedInputs(t)
 		five := []sizedMessage{{text: strings.Repeat("a", 1_000_000)}, {text: strings.Repeat("b", 1_000_000)}, {text: strings.Repeat("c", 1_000_000)}, {text: strings.Repeat("d", 1_000_000)}, {text: strings.Repeat("e", 1_000_000)}}
 		_, fiveRows := q.post(five...)
@@ -429,6 +430,7 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 	})
 
 	t.Run("held, one byte over", func(t *testing.T) {
+		besideOtherTests(t)
 		q := newQueuedInputs(t)
 		events, rows := q.post(sizedMessage{text: "message A"}, q.commandSized('B', limit+1), sizedMessage{text: "message C"})
 		if len(rows) != 3 {
@@ -461,6 +463,7 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 	})
 
 	t.Run("held, exactly one delivery", func(t *testing.T) {
+		besideOtherTests(t)
 		q := newQueuedInputs(t)
 		_, rows := q.post(sizedMessage{text: "message A"}, q.commandSized('B', limit), sizedMessage{text: "message C"})
 		if len(rows) != 3 {

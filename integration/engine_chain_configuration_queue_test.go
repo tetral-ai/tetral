@@ -288,7 +288,12 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 	if place < 0 {
 		t.Fatalf("the last turn asked the model with %q; want the computer added between the two messages told", last.history)
 	}
-	if told, want := slices.Delete(told, place, place+1), []string{
+	told = slices.Delete(told, place, place+1)
+	removed, after := slices.Index(told, toldThatViewImageIsRemoved), slices.Index(told, "user: a message after the change")
+	if removed < 0 || removed > after {
+		t.Fatalf("the last turn asked the model with %q; want the tools removed between the two messages told before the message sent after them", last.history)
+	}
+	if told, want := slices.Delete(told, removed, removed+1), []string{
 		"user: the first message",
 		"user: Computer added: " + computers[0] + ": cloud computer, working directory /srv",
 		"user: Computer removed: " + computers[0] + ". It is no longer available; do not use it.",
@@ -297,6 +302,6 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		"user: a message after the change",
 		"user: a last message",
 	}; !reflect.DeepEqual(told, want) {
-		t.Fatalf("the last turn asked the model with %q; want, beside the computer added between the two messages, %q in this order, each once", last.history, want)
+		t.Fatalf("the last turn asked the model with %q; want, beside the computer added and the tools removed between the two messages, %q in this order, each once", last.history, want)
 	}
 }

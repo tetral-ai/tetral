@@ -73,6 +73,7 @@ func (c *engineChain) startController(grpcOffset, httpOffset int, settings ...st
 }
 
 func TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	provider := c.withModel()
@@ -112,6 +113,7 @@ func TestEngineChainAReplacedControllerExitsAndRetiresNoRuntimeByItsOwnSettings(
 }
 
 func TestEngineChainAReplacedControllerRenewsNoRuntimeByItsOwnSettings(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	provider := c.withModel()

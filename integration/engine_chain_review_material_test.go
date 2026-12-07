@@ -412,7 +412,7 @@ func (m *lastTwoOfThree) theInterruptIsStoredAndNoneOfItsAnswersArrives(carriedB
 }
 
 func TestAnInterruptOfTheMainThreadOfWhichNoAnswerArrivesEndsEveryReviewConversationKeptFromBeforeItAndTheReviewsAfterItListOnlyTheMessagesThatWereNotTakenBack(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	for _, main := range []struct {
 		name      string
 		is        mainThreadIs
@@ -423,6 +423,7 @@ func TestAnInterruptOfTheMainThreadOfWhichNoAnswerArrivesEndsEveryReviewConversa
 			is   childIs
 		}{{"and the child is between two reviews", betweenReviews}, {"and the child is under a review", underAReview}} {
 			t.Run(main.name+" "+child.name, func(t *testing.T) {
+				besideOtherTests(t)
 				m := aChildReviewedOverTheLastTwoOfThreeMessages(t, main.is)
 				var begun heldReview
 				if child.is == underAReview {
@@ -478,12 +479,13 @@ func (m *lastTwoOfThree) theInterruptIsAnswered() {
 }
 
 func TestAfterAnInterruptCutTheListOfMessagesNoThreadIsReviewedUntilTheMessagesBeforeItAreReadAndTheReviewThenListsWhatARuntimeThatLoadsTheSessionLists(t *testing.T) {
-	besideOtherTests(t)
+	t.Parallel()
 	for _, read := range []struct {
 		name   string
 		failed int
 	}{{"when the read fails once", 1}, {"when the read fails four times", 4}} {
 		t.Run(read.name, func(t *testing.T) {
+			besideOtherTests(t)
 			m := aChildReviewedOverTheLastTwoOfThreeMessages(t, askingItsModel)
 			v, failed := m.r.v, read.failed
 			m.theInterruptIsAnswered()
@@ -517,6 +519,7 @@ func TestAfterAnInterruptCutTheListOfMessagesNoThreadIsReviewedUntilTheMessagesB
 		})
 	}
 	t.Run("when a message is delivered while the read is out", func(t *testing.T) {
+		besideOtherTests(t)
 		m := aChildReviewedOverTheLastTwoOfThreeMessages(t, askingItsModel)
 		v := m.r.v
 		m.theInterruptIsAnswered()

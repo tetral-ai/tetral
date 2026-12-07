@@ -81,6 +81,10 @@ func (s *callLoss) reaches(state string) {
 		got := s.c.callState(s.session, s.use)
 		return got == state, got
 	})
+	s.c.eventually("the reply that made the call has ended", 30*time.Second, func() (bool, string) {
+		open := s.c.count("SELECT count(*) FROM session_model_requests WHERE session_id = $1 AND state = 'open'", s.session)
+		return open == 0, fmt.Sprint(open, " model requests open")
+	})
 }
 
 const servesUp = "Wall time: N seconds\nProcess running with session ID 1000\nStdout:\nup\n"
@@ -167,8 +171,12 @@ var callStandings = []callStanding{
 		arrange: func(s *callLoss) { s.makes() },
 		stored:  "call pending undecided, machine none, instruction none, command none",
 		resume: func(s *callLoss) {
-			if got := s.c.callsThatWait(s.v.key, s.session); !reflect.DeepEqual(got, []string{s.use}) || len(s.c.results(s.v.key, s.session)) != 0 || len(s.laptop.tools) != 0 {
-				s.t.Fatalf("after the loss the Session waits for %q with %d results and %d instructions; want it to wait for the call alone, with neither", got, len(s.c.results(s.v.key, s.session)), len(s.laptop.tools))
+			s.c.eventually("after the loss the Session waits for the call alone", 30*time.Second, func() (bool, string) {
+				got := s.c.callsThatWait(s.v.key, s.session)
+				return reflect.DeepEqual(got, []string{s.use}), fmt.Sprint(got)
+			})
+			if results, sent := len(s.c.results(s.v.key, s.session)), len(s.laptop.tools); results != 0 || sent != 0 {
+				s.t.Fatalf("after the loss the Session that waits for the call has %d results and %d instructions; want neither", results, sent)
 			}
 			s.c.allow(s.v.key, s.session, s.use)
 			theMachineEndsTheCommand(s)
@@ -381,10 +389,12 @@ func event(text string, failed bool) string {
 }
 
 func TestACallInEachOfItsStatesOutlivesItsRuntimeAndGetsItsOneResult(t *testing.T) {
+	t.Parallel()
 	steps := []string{"AdmitToolCall", "AdmitToolControl", "AwaitToolCall", "SettleMachineCallResult", "SettleToolResult"}
 	for _, standing := range callStandings {
 		for _, loss := range []string{"its Runtime is killed", "its Runtime is told to stop", "its Runtime is killed and its thread is interrupted before a Runtime loads it"} {
 			t.Run(standing.name+"/"+loss, func(t *testing.T) {
+				besideOtherTests(t)
 				v := newRelayedConversation(t, "TETRAL_RUNTIME_DRAIN_TIMEOUT_MS=1000")
 				c := v.c
 				s := &callLoss{t: t, v: v, c: c, laptop: c.connectMachine(v.key, "laptop"), closes: strings.Contains(loss, "interrupted")}
@@ -498,6 +508,7 @@ func TestACallInEachOfItsStatesOutlivesItsRuntimeAndGetsItsOneResult(t *testing.
 }
 
 func TestAReplyCutAfterItsCallWasDeclaredIsAskedAgainWithTheCallsOneResult(t *testing.T) {
+	besideOtherTests(t)
 	asked := map[string][]string{}
 	twins := []string{"its Runtime keeps the thread", "its Runtime is killed before the cut and the next reads the thread"}
 	for _, twin := range twins {

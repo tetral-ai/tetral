@@ -11,6 +11,7 @@ import (
 )
 
 func TestEngineChainAnInternalFailureOfARequestIsRecordedAndCountedOnceForTheOperator(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	key := c.createWorkspace("first")
@@ -52,6 +53,7 @@ func TestEngineChainAnInternalFailureOfARequestIsRecordedAndCountedOnceForTheOpe
 }
 
 func TestEngineChainAQuietRoutesInternalFailureIsRecordedAndCountedAndItsSuccessLeavesNoRecord(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	key := c.createWorkspace("first")

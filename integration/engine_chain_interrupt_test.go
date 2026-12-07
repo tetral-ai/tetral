@@ -122,6 +122,7 @@ func statuses(inbox []inboxRow) []string {
 }
 
 func TestAnInputDeliveredLateToARuntimeThatAcceptedAnInterruptIsRefusedWhenItCameBeforeTheInterruptAndTakenWhenItCameAfter(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -183,6 +184,7 @@ func TestAnInputDeliveredLateToARuntimeThatAcceptedAnInterruptIsRefusedWhenItCam
 }
 
 func TestAnInterruptBeforeARunCommittedItsMessageCommitsThatMessageOnceAndCancelsTheMessageThatWaited(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -256,6 +258,7 @@ func TestAnInterruptBeforeARunCommittedItsMessageCommitsThatMessageOnceAndCancel
 }
 
 func TestAnInterruptInTheMiddleOfAReplyKeepsItsFinishedPartEndsTheRequestOnceAndTheNextMessageGoesOn(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -363,6 +366,7 @@ func (v *conversation) thoughtsStartedByTheRuntime(session string) []string {
 }
 
 func TestAnInterruptAfterTheRuntimeTookAFinishedThoughtAndBeforeItsWordsLeavesNoThoughtInTheHistory(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -410,6 +414,7 @@ func TestAnInterruptAfterTheRuntimeTookAFinishedThoughtAndBeforeItsWordsLeavesNo
 }
 
 func TestAMessageAnInterruptCancelledIsRefusedAsBehindThatInterruptWhenDeliveredAgainToTheThreadThatHeldItAndToOneReadFromWhatIsStored(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -519,6 +524,7 @@ func TestAMessageAnInterruptCancelledIsRefusedAsBehindThatInterruptWhenDelivered
 }
 
 func TestAnInterruptDeliveredAgainAfterItsThreadLeftMemoryAndWasReadAgainEndsNoLaterRun(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -587,6 +593,7 @@ func TestAnInterruptDeliveredAgainAfterItsThreadLeftMemoryAndWasReadAgainEndsNoL
 }
 
 func TestAnInterruptWithSeveralCallsOpenAndAMessageSentAtOnceGivesEveryCallOneResultAndTheMessageIsAnsweredWithTheSameRequestByTheRuntimeThatHeldTheThreadAndByOneThatLoadsIt(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -665,6 +672,7 @@ func TestAnInterruptWithSeveralCallsOpenAndAMessageSentAtOnceGivesEveryCallOneRe
 }
 
 func TestTwoInterruptsCancelTheMessageThatWaitedBehindAnOpenCallAndKeepTheMailOfAChildAndTheEndOfACommandWhichTheNextRequestReadsOnce(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")

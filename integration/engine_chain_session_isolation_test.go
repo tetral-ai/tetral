@@ -66,6 +66,7 @@ func (m *sharedMachine) sentTo(s sharingSession) []string {
 }
 
 func TestFourSessionsOnOneMachineRunTheirToolsApartAndWhatOneOfThemDoesReachesNoOther(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := &sharedMachine{t: t, machine: c.connectMachine(v.key, "laptop")}
@@ -299,6 +300,7 @@ func (c *engineChain) attachmentOf(session string) string {
 }
 
 func TestASessionIsRefusedTheMachineTheComputerAndTheImageOfAnotherWorkspaceAndTheImageOfAnotherSession(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	first, second := v.key, c.createWorkspace("second")
@@ -395,6 +397,7 @@ func TestASessionIsRefusedTheMachineTheComputerAndTheImageOfAnotherWorkspaceAndT
 }
 
 func TestWithOneDeliveryPlaceAndTwoPlacesOnTheRuntimeAnAnswerAnInterruptAndAWaitingSessionAllGetThroughAndNothingStaysHeld(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.developer = enginetest.NewDeveloper(t)
 	c.init()

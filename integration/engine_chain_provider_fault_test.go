@@ -15,6 +15,7 @@ func failedRequest() []string {
 }
 
 func TestAModelRequestThatFailsIsAskedAgainAfterItsDelayUntilItIsAnswered(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -70,6 +71,7 @@ func TestAModelRequestThatFailsIsAskedAgainAfterItsDelayUntilItIsAnswered(t *tes
 }
 
 func TestAModelRequestThatFailsPastItsRetriesEndsTheTurnWithAnErrorAndTheNextMessageIsAnswered(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -115,6 +117,7 @@ func TestAModelRequestThatFailsPastItsRetriesEndsTheTurnWithAnErrorAndTheNextMes
 }
 
 func TestAModelRequestThatTheProviderRefusesForTheSessionsOwnKeyEndsTheTurnAfterOneAttemptAndTheNextMessageIsAnswered(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.developer = enginetest.NewDeveloper(t)
 	c.init()

@@ -15,6 +15,7 @@ const platformText = "You are Tetral Agent. You work through your tools on the c
 	"Messages from the platform tell you when a computer, a drive or your tools change."
 
 func TestTheFirstTurnsSystemPromptStaysAndEachChangeIsToldToTheModelOnceByAHotAndByAColdRuntime(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")

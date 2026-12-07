@@ -156,6 +156,7 @@ func textEventSize(sequence uint32, textBytes int) float64 {
 }
 
 func TestTransportProbeGatewayClientStreamsFromTheGatewaysOwnServer(t *testing.T) {
+	besideOtherTests(t)
 	probe := startTransportProbe(t)
 	gateway, address := startScriptedGateway(t)
 	probe.do(map[string]any{"id": "gateway", "step": "gateway", "address": address})

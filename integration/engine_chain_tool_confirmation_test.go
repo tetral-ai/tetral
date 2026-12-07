@@ -106,6 +106,7 @@ var (
 )
 
 func TestACallThatMayRunStartsWhileAnEarlierCallOfItsReplyWaitsForTheDevelopersAnswer(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -177,6 +178,7 @@ func TestACallThatMayRunStartsWhileAnEarlierCallOfItsReplyWaitsForTheDevelopersA
 }
 
 func TestCallsAllowedWhileTheirReplyStillRunsStartInTheOrderTheirAnswersAreCommitted(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -236,6 +238,7 @@ func TestCallsAllowedWhileTheirReplyStillRunsStartInTheOrderTheirAnswersAreCommi
 }
 
 func TestCallsAllowedWhileNoRuntimeHoldsTheirThreadRunInTheModelsOrderWhenARuntimeLoadsIt(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -325,6 +328,7 @@ func TestCallsAllowedWhileNoRuntimeHoldsTheirThreadRunInTheModelsOrderWhenARunti
 }
 
 func TestACallThatWaitedWhileItsToolWasDisabledRunsOnceWhenAllowedAndTheNextCallOfTheToolIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, held := range []struct {
 		by      string
 		offline bool
@@ -333,6 +337,7 @@ func TestACallThatWaitedWhileItsToolWasDisabledRunsOnceWhenAllowedAndTheNextCall
 		{"no Runtime, and loaded by the next", true},
 	} {
 		t.Run(held.by, func(t *testing.T) {
+			besideOtherTests(t)
 			v := newRelayedConversation(t)
 			c := v.c
 			laptop := c.connectMachine(v.key, "laptop")
@@ -438,6 +443,7 @@ func TestACallThatWaitedWhileItsToolWasDisabledRunsOnceWhenAllowedAndTheNextCall
 }
 
 func TestAnArchiveGivesEachCallThatWaitsOrWasAnsweredAndNotStartedItsResultAndNoMachineAnInstruction(t *testing.T) {
+	besideOtherTests(t)
 	v := newConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
