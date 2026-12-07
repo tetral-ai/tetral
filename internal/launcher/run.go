@@ -21,6 +21,7 @@ const (
 	readyDeadline = 120 * time.Second
 	stopDeadline  = 60 * time.Second
 	commLimit     = 15
+	readyPoll     = 20 * time.Millisecond
 )
 
 type child struct {
@@ -128,7 +129,7 @@ func (c *child) awaitReady(ctx context.Context, deadline time.Time) error {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("was not ready within %s", readyDeadline)
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(readyPoll)
 	}
 }
 
@@ -222,11 +223,27 @@ func (h Home) livePID(name string) (int, bool) {
 	if syscall.Kill(pid, 0) != nil {
 		return 0, false
 	}
-	current, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(pid)).Output() //nolint:gosec
-	if err != nil || comm(strings.TrimSpace(string(current))) != fields[1] {
+	if current, live := runningCommand(pid); !live || comm(current) != fields[1] {
 		return 0, false
 	}
 	return pid, true
+}
+
+func runningCommand(pid int) (string, bool) {
+	if _, err := os.Stat("/proc/self/stat"); err != nil {
+		current, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(pid)).Output() //nolint:gosec
+		return strings.TrimSpace(string(current)), err == nil
+	}
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return "", false
+	}
+	stat := string(data)
+	from, to := strings.IndexByte(stat, '('), strings.LastIndexByte(stat, ')')
+	if from < 0 || to < from || len(stat) < to+3 || stat[to+2] == 'Z' {
+		return "", false
+	}
+	return stat[from+1 : to], true
 }
 
 func (h Home) stopAll(names []string, grace time.Duration) map[string]error {
@@ -250,7 +267,7 @@ func (h Home) stopAll(names []string, grace time.Duration) map[string]error {
 				}
 			}
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(readyPoll)
 	}
 	for _, pid := range pids {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
