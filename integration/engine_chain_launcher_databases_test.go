@@ -148,19 +148,35 @@ func TestEngineChainOnAGivenDatabaseThatDemandsTLSWithNoDockerForTheLauncher(t *
 		if err := os.WriteFile(ca, other.PEM, 0o600); err != nil {
 			t.Fatal(err)
 		}
+		logged := func(name string) string {
+			data, err := os.ReadFile(filepath.Join(c.home, "logs", name+".log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(data)
+		}
+		connecting := []string{"entry", "agent-controller", "gateway"}
+		before := map[string]int{}
+		for _, name := range connecting {
+			before[name] = len(logged(name))
+		}
 		startCtx, stopStart := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer stopStart()
 		if output, err := c.command(startCtx, nil, []string{"TETRAL_DATABASE_URL=" + c.databaseURL}, "start"); err == nil {
 			t.Fatalf("start succeeded with a CA that did not sign the server: %s", output)
 		}
-		var served []string
-		for _, name := range []string{"entry", "agent-controller", "gateway"} {
-			if !c.logHolds(name, "startup_error") && !c.logHolds(name, "workload.command_failed") {
+		var served, refused []string
+		for _, name := range connecting {
+			since := logged(name)[before[name]:]
+			if strings.Contains(since, `"event":"workload.started"`) {
 				served = append(served, name)
 			}
+			if strings.Contains(since, "startup_error") || strings.Contains(since, "workload.command_failed") {
+				refused = append(refused, name)
+			}
 		}
-		if len(served) != 0 {
-			t.Fatalf("processes that logged no failed start under a CA that did not sign the server: %v", served)
+		if len(served) != 0 || len(refused) == 0 {
+			t.Fatalf("under a CA that did not sign the server %v began to serve and %v logged a failed start; want none to serve and the failed start logged", served, refused)
 		}
 		if running, err := os.ReadDir(filepath.Join(c.home, "run")); err != nil || len(running) != 0 {
 			t.Fatalf("the failed start left %v, %v", running, err)

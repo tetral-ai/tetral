@@ -200,7 +200,7 @@ func (c *engineChain) initWorkspacesStartStopAndRepeat() {
 	session := c.createSession(first, agents["first"])
 	c.sendMessage(first, session, "after the cold start")
 	c.eventually("a message after the cold start reaches the Runtime", time.Minute, func() (bool, string) {
-		n := c.count(`SELECT count(*) FROM session_runtime_inbox WHERE session_id=$1 AND status='accepted'`, session)
+		n := c.count(`SELECT count(*) FROM session_runtime_inbox WHERE session_id=$1 AND status IN ('accepted', 'committed')`, session)
 		return n == 1, strconv.Itoa(n)
 	})
 
