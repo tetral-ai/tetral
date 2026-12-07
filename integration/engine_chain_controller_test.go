@@ -146,6 +146,15 @@ func TestEngineChainAReplacedControllerRenewsNoRuntimeByItsOwnSettings(t *testin
 		return time.Since(reportedAt()) < 3*time.Second && !c.processRetired(held.processID), "not renewed"
 	})
 
+	c.eventually("the first upkeep pass of the patient Agent Controller has ended", 60*time.Second, func() (bool, string) {
+		phases := 0
+		for _, record := range c.logRecords("agent-controller-10") {
+			if record["msg"] == "upkeep.retention.completed" {
+				phases++
+			}
+		}
+		return phases >= 2, fmt.Sprint(phases, " retention phases of its upkeep ended")
+	})
 	c.startController(46, 47, "TETRAL_RUNTIME_PROCESS_FRESHNESS_MS=4500")
 	last := reportedAt()
 	runtimeAPI, asRuntime := c.runtimeAPIAs("runtime-1")
