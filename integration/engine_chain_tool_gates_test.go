@@ -62,6 +62,18 @@ func TestCallsOfOneReplyThatShareRunTogetherAnEditRunsAloneAndEachCallRunsOnce(t
 	}
 	v.provider.release("calls")
 	v.provider.reached("calls", "finished", 30*time.Second)
+	c.awaitTimelessTranscript(v.key, session, 30*time.Second,
+		"session.thread_created",
+		"user.message do it",
+		"session.status_running",
+		"span.model_request_start",
+		"agent.tool_use exec_command allow",
+		"agent.tool_use exec_command allow",
+		"agent.tool_use edit allow",
+		"agent.tool_use exec_command allow",
+		"agent.tool_result ok "+done("one"),
+		"span.model_request_end is_error=false",
+	)
 	c.awaitAtTheGates(1, 2)
 	laptop.wasSentNoOtherTool()
 
