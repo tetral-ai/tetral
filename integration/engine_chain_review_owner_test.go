@@ -299,8 +299,9 @@ func TestAnArchivedSessionWhoseRuntimeIsLostBeforeItIsReleasedHoldsOneResultOfIt
 			}
 
 			c.archive(v.key, session)
-			if still, bound := c.binding(session); !bound || still != first || r.commandsOfReviewers() != atTheLoss {
-				t.Fatalf("the archived Session is bound as %+v (%t) with the reviewers' commands stored as %+v; want it still bound as %+v with %+v when its Runtime is lost", still, bound, r.commandsOfReviewers(), first, atTheLoss)
+			archived := c.count(`SELECT count(*) FROM sessions WHERE id = $1 AND lifecycle_state = 'archived'`, session)
+			if still, bound := c.binding(session); archived != 1 || !bound || still != first || r.commandsOfReviewers() != atTheLoss {
+				t.Fatalf("the Session is stored as archived %d times and bound as %+v (%t) with the reviewers' commands stored as %+v; want it archived and still bound as %+v with %+v when its Runtime is lost", archived, still, bound, r.commandsOfReviewers(), first, atTheLoss)
 			}
 			v.killRuntime()
 			v.startRuntime()
