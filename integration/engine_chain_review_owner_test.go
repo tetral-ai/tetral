@@ -272,6 +272,126 @@ func TestAnArchivedSessionIsReleasedWithTheCommandOfItsReviewerSettledAndItsPlac
 	}
 }
 
+func TestAnArchivedSessionWhoseRuntimeIsLostBeforeItIsReleasedHoldsOneResultOfItsReviewersCommandAndItsPlaceIsTakenByTheNextSession(t *testing.T) {
+	for _, closeout := range []string{"answered before the archive", "held when the Runtime is lost"} {
+		t.Run("with the closeout "+closeout, func(t *testing.T) {
+			v := newRelayedConversationWithPlacesFor(t, 1, "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1h", "TETRAL_LOG_LEVEL=debug")
+			c := v.c
+			laptop := c.connectMachine(v.key, "laptop")
+			session, computers := c.createSessionOn(v.key, c.createAgentWithTools(v.key, "judged", "auto"), onTheLaptop(laptop))
+			r := &reviewedCommands{v: v, laptop: laptop, session: session, computer: computers[0]}
+			command := r.reviewed("sudo make")
+			closeouts := r.aReviewersCommandWillBeStoredWithNoCloseoutReachingAgentController(command)
+			r.asks("sums up", reviewWithNoDecision, providerReplyEvent{Type: "text", Text: "Stopped."})
+			r.replies("do it", command)
+			r.theReviewersCommandIsStoredAndItsCloseoutIsHeld(closeouts)
+			v.provider.reached("sums up", "finished", 60*time.Second)
+			c.awaitIdle(v.key, session, 1)
+			first, bound := c.binding(session)
+			if !bound {
+				t.Fatal("the Session that rests holds no binding; want the one place of the Runtime")
+			}
+			atTheLoss := oneCommandWithNoResult
+			if closeout == "answered before the archive" {
+				closeouts.release()
+				r.theCloseoutIsAnswered()
+				atTheLoss = oneResultAndNothingOut
+			}
+
+			c.archive(v.key, session)
+			if still, bound := c.binding(session); !bound || still != first || r.commandsOfReviewers() != atTheLoss {
+				t.Fatalf("the archived Session is bound as %+v (%t) with the reviewers' commands stored as %+v; want it still bound as %+v with %+v when its Runtime is lost", still, bound, r.commandsOfReviewers(), first, atTheLoss)
+			}
+			v.killRuntime()
+			v.startRuntime()
+
+			c.eventually("the lost process is retired and the archived Session holds no binding", 60*time.Second, func() (bool, string) {
+				_, bound := c.binding(session)
+				return c.processRetired(first.processID) && !bound, fmt.Sprint(bound)
+			})
+			afterTheLoss := r.commandsOfReviewers()
+			if served := c.runtimeCalls(relayedRuntime); slices.Contains(served, "CleanupSession OK") {
+				t.Fatalf("the Runtime was told to drop the Session (%q); want the archived Session's binding ended by the loss of its Runtime alone", served)
+			}
+			if afterTheLoss != oneResultAndNothingOut {
+				t.Fatalf("once the archived Session's lost Runtime was repaired the reviewers' commands were stored as %+v; want %+v", afterTheLoss, oneResultAndNothingOut)
+			}
+			closeouts.release()
+			next := c.createSession(v.key, v.agent)
+			v.provider.answers("next", "a message of the next Session", "a reply to the next Session")
+			c.sendMessage(v.key, next, "a message of the next Session")
+			taken := c.awaitDelivered(next, 1, "runtime-1")
+			c.awaitAnswered(v.key, next, "a message of the next Session", "a reply to the next Session")
+			if taken.processID == first.processID {
+				t.Fatalf("the next Session is bound as %+v; want the one place of the process that came after %+v", taken, first)
+			}
+			if _, bound := c.binding(session); bound {
+				t.Fatal("the archived Session is bound again after the next Session took the place")
+			}
+			r.holdsTheOneResultOfItsReviewer("after the place was taken by the next Session")
+		})
+	}
+}
+
+func TestAThreadIsKeptInMemoryForTheCleanupOfAReviewBesideItsFirstAloneAndIsDroppedOnceThatCleanupIsAnswered(t *testing.T) {
+	r := commandsUnderReview(t, "TETRAL_RUNTIME_THREAD_IDLE_MS=600", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=150")
+	v, c := r.v, r.v.c
+	commands := []map[string]any{r.reviewed("make first"), r.reviewed("make second")}
+	for i, looks := range []string{"cat first.mk", "cat second.mk"} {
+		v.provider.expect(providerExpectation{ID: "looks at " + looks, Route: reviewerRoute, Credential: openaiPlatformKey, Review: &providerReview{Action: quoted(commands[i])},
+			Answer: providerAnswer{Kind: "reply", Events: []providerReplyEvent{callOf("exec_command", map[string]any{"cmd": looks})}}})
+		r.loses(3, "WriteEvent", beforeItsAnswer, declaring(looks))
+	}
+	beside := func(request []byte) bool { return bytes.Contains(request, []byte("thrd_aprv_sidecar_")) }
+	ofTheFirst := func(request []byte) bool { return !beside(request) }
+	first := v.controller.holdEvery(closeoutOfReview, ofTheFirst)
+	defer first.release()
+	second := v.controller.holdEvery(closeoutOfReview, beside)
+	defer second.release()
+	r.asks("sums up", reviewWithNoDecision, providerReplyEvent{Type: "text", Text: "Stopped."})
+	r.replies("do both", commands...)
+	first.await(60 * time.Second)
+	second.await(60 * time.Second)
+	v.provider.reached("sums up", "finished", 60*time.Second)
+	c.awaitIdle(v.key, r.session, 1)
+	if besides, stored := len(v.controller.callsOf("EnsureApprovalReviewerSidecar")), r.commandsOfReviewers(); besides != 1 || stored != (reviewersCommands{withNoResult: 2}) {
+		t.Fatalf("with both closeouts held %d reviews were set beside the first and the reviewers' commands are stored as %+v; want one review beside the first and two commands with no result", besides, stored)
+	}
+
+	first.release()
+	c.eventually("the closeout of the first review's command is answered and the one beside it is still held", 60*time.Second, func() (bool, string) {
+		ends := r.wasCalled(closeoutOfReview, ofTheFirst)
+		stored := r.commandsOfReviewers()
+		return len(ends) > 0 && ends[len(ends)-1] == answeredOnce && stored == (reviewersCommands{withNoResult: 1, results: 1}), fmt.Sprint(ends, stored)
+	})
+	later := c.createSession(v.key, v.agent)
+	v.provider.answers("rests later", "a message of a Session that rests later", "a reply to it")
+	c.sendMessage(v.key, later, "a message of a Session that rests later")
+	c.awaitAnswered(v.key, later, "a message of a Session that rests later", "a reply to it")
+	c.eventually("at most one thread is kept in memory", 60*time.Second, func() (bool, string) {
+		kept := c.measured(runtimeMetrics, "runtime_active_threads")
+		return kept <= 1, fmt.Sprint(kept)
+	})
+	kept := c.measured(runtimeMetrics, "runtime_active_threads")
+	withNoResult := c.count("SELECT count(*) FROM session_tool_calls WHERE session_id = $1 AND session_thread_id LIKE 'thrd_aprv_sidecar_%' AND result_event_id IS NULL", r.session)
+	stored := r.commandsOfReviewers()
+	v.provider.answers("is read again", "another message of the Session that rested later", "another reply to it")
+	c.sendMessage(v.key, later, "another message of the Session that rested later")
+	c.awaitAnswered(v.key, later, "a message of a Session that rests later", "a reply to it", "another message of the Session that rested later", "another reply to it")
+	if readsOfTheLater := len(v.loadsOf(later)); kept != 1 || readsOfTheLater != 2 || withNoResult != 1 || stored != (reviewersCommands{withNoResult: 1, results: 1}) {
+		t.Fatalf("with the cleanup of the review beside the first still held, %v threads were kept in memory, the thread of the Session that rested later was read %d times, %d commands of the review beside the first had no result and the reviewers' commands were stored as %+v; want one thread kept, which is not that of the later Session since that one was dropped and read again, for the one command that still has no result",
+			kept, readsOfTheLater, withNoResult, stored)
+	}
+
+	second.release()
+	c.awaitNoThreadInMemory()
+	r.nothingOfAReviewIsLeftOpen()
+	if stored := r.commandsOfReviewers(); stored != (reviewersCommands{results: 2}) {
+		t.Fatalf("once both closeouts were answered the reviewers' commands are stored as %+v; want two results and no command with none", stored)
+	}
+	r.laptop.wasSentNoOtherTool()
+}
+
 func TestAChildThatFailsLeavesTheCommandOfItsReviewerWithOneResultAndItsParentToldOnceAndItsSiblingAtWork(t *testing.T) {
 	for _, closeout := range []string{"answered before the child fails", "held until the child has failed"} {
 		t.Run("with the closeout "+closeout, func(t *testing.T) {
