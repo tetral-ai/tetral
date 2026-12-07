@@ -96,7 +96,8 @@ yourself.
 | `TestEngineChainAnInternalFailureOfARequestIsRecordedAndCountedOnceForTheOperator` | `engine_chain_operator_signal_test.go` | a request that fails inside answers `internal error` and leaves one operator's record and one count |
 | `TestEngineChainAQuietRoutesInternalFailureIsRecordedAndCountedAndItsSuccessLeavesNoRecord` | `engine_chain_operator_signal_test.go` | a machine's heartbeat that fails inside answers 500 and leaves one operator's record and one count; one that succeeds leaves no record |
 | `TestEachSessionsMachineTableCarriesItsOwnComputersFacts` | `engine_chain_vectors_test.go` | each Session's machine table and machine messages hold its own computers' facts; pins `machine-table/two-sessions-one-device.json` for the Runtime's tests |
-| `TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAroundItArriveInOrder` | `engine_chain_queued_input_vectors_test.go` | *(Runtime played)* a message whose command is exactly one delivery is sent, one byte more ends undelivered with no error, its row read as ended at the moment the next message's command arrives, and the messages around it arrive in order; pins the three `queued-input` vectors for the Runtime's tests |
+| `TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAroundItArriveInOrder` | `engine_chain_queued_input_vectors_test.go` | a message whose command is exactly one delivery is sent and taken by the Runtime, one byte more ends undelivered with no error, its row read as ended at the moment the next message's command arrives, and the messages around it arrive in order; pins the three `queued-input` vectors for the Runtime's tests |
+| `TestAMessageWithAnEmptyOrNullTextBlockIsRefusedAndStoresNothingAndTheNextMessageIsAnswered` | `engine_chain_text_block_test.go` | a message that holds an empty or a null text block is refused with 400 and stores nothing, and the message after it, with a block of one space, is answered |
 | `TestAMessageIsAnsweredByTheModelThroughTheFourProcessesAndTheSessionRestsIdle` | `engine_chain_conversation_test.go` | a message is answered by one model request under the platform key, its reply is the agent's message, and the Session ends idle |
 | `TestTheFirstTurnsSystemPromptStaysAndEachChangeIsToldToTheModelOnceByAHotAndByAColdRuntime` | `engine_chain_prompt_test.go` | the first turn's system prompt, written out in the test for a drive with its own Memory and Skills folders and a user and a cloud computer, is what every later turn sends; a changed drive access, an added computer and a machine's drive sync report, sent through `POST /v1/client/drive-sync`, wait without a turn and are each told once before the next message, by the Runtime that kept the thread and by one that read it from what is stored |
 | `TestAnImageAndADocumentReachTheModelWhereTheirMessageHoldsThemInEveryLaterTurn` | `engine_chain_media_test.go` | a message of words, an image and words, and one of words, a PDF and words, reach the model in that order with the sent bytes, in their own turn, in the next, and in the turn of a Runtime that read the thread from what is stored; the Runtime hands Gateway each as a reference where its message holds it, the same reference before and after the read |
@@ -458,18 +459,18 @@ request that names another attachment in its place.
 The paths no test drives yet, and the check that would prove each, are listed
 in [Agent Controller's README](../services/agent-controller/README.md#paths-not-yet-proven).
 
-## A test that plays a Runtime
+## A test that reads every command sent to the Runtime
 
-A test that needs every command Agent Controller sends, byte for byte, starts
-the system with no Runtime (`c.removeRuntime("runtime-1")`) and plays one
-(`runtime := c.playRuntime()`): it registers with the real Agent Controller,
-reports every second, serves the Runtime's command service on a port of its
-own, loads the thread's context at the first command of a binding as the
-Runtime does, and answers each `AcceptInput` accepted. The test reads the
-commands in the order they came (`runtime.next(…)`) and writes a run's events
-as a Runtime would (`runtime.runAndIdle(session, inputs…)`,
-`runtime.drain()`, `runtime.release(session)`). The entry, Agent Controller
-and the gateway are the real processes.
+A test that needs every command Agent Controller sends, byte for byte, puts a
+relay in front of the real Runtime (`toRuntime := v.reachTheRuntimeThroughARelay()`)
+and gives the relay a door (`toRuntime.passesWhenOpened("AcceptInput", door)`):
+the door is asked for each command and the command waits at it until the
+channel it returned is closed, so a command sent again after Agent
+Controller's own time limit waits at the same door. The test reads the
+command where it waits, opens the door, reads the loads and pages the Runtime
+then asks Agent Controller for from `v.controller`, and waits until the turn
+that takes the message rests idle before it opens the next. All four
+processes are the real ones.
 
 The two tests above that pin vectors write files under
 `services/agent-runtime/testdata`, which the Runtime's tests read

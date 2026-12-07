@@ -104,6 +104,16 @@ type relay struct {
 	calls    []*relayedCall
 	holds    []*heldCall
 	rewrites map[string]func(request []byte) []byte
+	doors    map[string]func(request []byte) <-chan struct{}
+}
+
+func (r *relay) passesWhenOpened(method string, door func(request []byte) <-chan struct{}) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.doors == nil {
+		r.doors = map[string]func(request []byte) <-chan struct{}{}
+	}
+	r.doors[method] = door
 }
 
 func (r *relay) rewrite(method string, change func(request []byte) []byte) {
@@ -205,7 +215,7 @@ func (r *relay) serve(_ any, stream grpc.ServerStream) error {
 		return err
 	}
 	r.mu.Lock()
-	change := r.rewrites[method]
+	change, door := r.rewrites[method], r.doors[method]
 	r.mu.Unlock()
 	if change != nil {
 		request.data = change(request.data)
@@ -216,6 +226,13 @@ func (r *relay) serve(_ any, stream grpc.ServerStream) error {
 		call.code, call.ended, call.closed = status.Code(err), true, time.Now()
 		r.mu.Unlock()
 		return err
+	}
+	if door != nil {
+		select {
+		case <-door(request.data):
+		case <-ctx.Done():
+			return end(status.FromContextError(ctx.Err()).Err())
+		}
 	}
 	if err := r.held(ctx, hold, beforeTheCall); err != nil {
 		return end(err)

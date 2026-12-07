@@ -59,16 +59,17 @@
           "sha256": "b677569a48e3084edf9695cde5c7078f062fb675c96603579d0f7bc02c202e3d"
         },
         "runtime_input_id": "rin_0000000000000001",
-        "runtime_process_id": "process_runtime_0000000000000008",
-        "session_id": "sesn_0000000000000009",
-        "session_thread_id": "thread_000000000000000a",
+        "runtime_process_id": "00000000-0000-4000-8000-000000000001",
+        "session_id": "sesn_0000000000000008",
+        "session_thread_id": "thread_0000000000000009",
         "stored_content_bytes": "4000161",
-        "target_runtime_id": "runtime_000000000000000b",
+        "target_runtime_id": "runtime-1",
         "workspace_id": "default"
       },
       "loads": [
         {
           "context": {
+            "has_earlier_developer_messages": true,
             "inputs": [
               {
                 "accept_order": "1",
@@ -124,7 +125,26 @@
                 "status": "queued"
               }
             ],
-            "machine_table_json": "[{\"computerId\":\"comp_000000000000000c\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"driveExclude\":[]}]",
+            "machine_table_json": "[{\"computerId\":\"comp_000000000000000a\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"driveExclude\":[]}]",
+            "recent_developer_messages": [
+              {
+                "accept_order": "2",
+                "content_json": {
+                  "bytes": 1000041,
+                  "runs": [
+                    "[{\"content\":[{\"type\":\"text\",\"text\":\"",
+                    {
+                      "count": 1000000,
+                      "repeat": "e"
+                    },
+                    "\"}]}]"
+                  ],
+                  "sha256": "98363ef46f35d120b404ce31fd2ea180fa06a1bfab48b2e881974e75b1b13767"
+                },
+                "runtime_input_id": "rin_0000000000000002",
+                "stored_bytes": "1000041"
+              }
+            ],
             "retry_budgets": {
               "compaction_reschedule": "2",
               "provider_reschedule": "3"
@@ -132,7 +152,7 @@
             "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",
             "thread": {
               "role": "main",
-              "session_thread_id": "thread_000000000000000a",
+              "session_thread_id": "thread_0000000000000009",
               "status": "idle",
               "visibility": "public"
             }
@@ -158,11 +178,11 @@
           "sha256": "afef013226b36f68e42ce0685efd3e1780dea9167940e2fabf9d92cac5a54b58"
         },
         "runtime_input_id": "rin_0000000000000002",
-        "runtime_process_id": "process_runtime_0000000000000008",
-        "session_id": "sesn_0000000000000009",
-        "session_thread_id": "thread_000000000000000a",
+        "runtime_process_id": "00000000-0000-4000-8000-000000000001",
+        "session_id": "sesn_0000000000000008",
+        "session_thread_id": "thread_0000000000000009",
         "stored_content_bytes": "1000041",
-        "target_runtime_id": "runtime_000000000000000b",
+        "target_runtime_id": "runtime-1",
         "workspace_id": "default"
       }
     },
@@ -172,7 +192,7 @@
         "binding_id": "bind_0000000000000007",
         "input_order": "3",
         "messages_json": {
-          "bytes": 3540070,
+          "bytes": 3600070,
           "runs": [
             "{\"messages\":[{\"parts\":[{\"text\":\"",
             {
@@ -181,18 +201,18 @@
             },
             {
               "count": 60000,
-              "repeat": "\",\"truncated\":false,\"type\":\"text\"},{\"text\":\""
+              "repeat": "\",\"truncated\":false,\"type\":\"text\"},{\"text\":\"a"
             },
             "\",\"truncated\":false,\"type\":\"text\"}]}]}"
           ],
-          "sha256": "b1f6c96c80a6a8a401759900e81c35ad0ee56e9c11f6515215aff92631cae5a5"
+          "sha256": "81dde268096871bbd92026940c300d0600f2488028ff70ab3a9a9f02fdabb2cb"
         },
         "runtime_input_id": "rin_0000000000000003",
-        "runtime_process_id": "process_runtime_0000000000000008",
-        "session_id": "sesn_0000000000000009",
-        "session_thread_id": "thread_000000000000000a",
-        "stored_content_bytes": "2460041",
-        "target_runtime_id": "runtime_000000000000000b",
+        "runtime_process_id": "00000000-0000-4000-8000-000000000001",
+        "session_id": "sesn_0000000000000008",
+        "session_thread_id": "thread_0000000000000009",
+        "stored_content_bytes": "2520041",
+        "target_runtime_id": "runtime-1",
         "workspace_id": "default"
       }
     },
@@ -203,11 +223,11 @@
         "input_order": "4",
         "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message A\",\"truncated\":false,\"type\":\"text\"}]}]}",
         "runtime_input_id": "rin_0000000000000004",
-        "runtime_process_id": "process_runtime_0000000000000008",
-        "session_id": "sesn_0000000000000009",
-        "session_thread_id": "thread_000000000000000a",
+        "runtime_process_id": "00000000-0000-4000-8000-000000000001",
+        "session_id": "sesn_0000000000000008",
+        "session_thread_id": "thread_0000000000000009",
         "stored_content_bytes": "50",
-        "target_runtime_id": "runtime_000000000000000b",
+        "target_runtime_id": "runtime-1",
         "workspace_id": "default"
       }
     },
@@ -221,11 +241,11 @@
         "input_order": "6",
         "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message C\",\"truncated\":false,\"type\":\"text\"}]}]}",
         "runtime_input_id": "rin_0000000000000006",
-        "runtime_process_id": "process_runtime_0000000000000008",
-        "session_id": "sesn_0000000000000009",
-        "session_thread_id": "thread_000000000000000a",
+        "runtime_process_id": "00000000-0000-4000-8000-000000000001",
+        "session_id": "sesn_0000000000000008",
+        "session_thread_id": "thread_0000000000000009",
         "stored_content_bytes": "50",
-        "target_runtime_id": "runtime_000000000000000b",
+        "target_runtime_id": "runtime-1",
         "workspace_id": "default"
       }
     }

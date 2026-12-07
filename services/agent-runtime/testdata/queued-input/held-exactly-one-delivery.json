@@ -21,16 +21,17 @@
         "input_order": "1",
         "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message A\",\"truncated\":false,\"type\":\"text\"}]}]}",
         "runtime_input_id": "rin_0000000000000001",
-        "runtime_process_id": "process_runtime_0000000000000005",
-        "session_id": "sesn_0000000000000006",
-        "session_thread_id": "thread_0000000000000007",
+        "runtime_process_id": "00000000-0000-4000-8000-000000000001",
+        "session_id": "sesn_0000000000000005",
+        "session_thread_id": "thread_0000000000000006",
         "stored_content_bytes": "50",
-        "target_runtime_id": "runtime_0000000000000008",
+        "target_runtime_id": "runtime-1",
         "workspace_id": "default"
       },
       "loads": [
         {
           "context": {
+            "has_earlier_developer_messages": true,
             "inputs": [
               {
                 "accept_order": "1",
@@ -42,22 +43,22 @@
               },
               {
                 "accept_order": "2",
-                "content_bytes": "2846529",
+                "content_bytes": "2876492",
                 "content_json": {
-                  "bytes": 2846529,
+                  "bytes": 2876492,
                   "runs": [
                     "[{\"content\":[{\"type\":\"text\",\"text\":\"",
                     {
-                      "count": 899998,
+                      "count": 900024,
                       "repeat": "B"
                     },
                     {
-                      "count": 74865,
-                      "repeat": "\"},{\"type\":\"text\",\"text\":\""
+                      "count": 73201,
+                      "repeat": "\"},{\"type\":\"text\",\"text\":\"a"
                     },
                     "\"}]}]"
                   ],
-                  "sha256": "418ccb5b87ab8ae6218e258c1c24012d138bf4dd8e63e37818a85dbe1ab589bc"
+                  "sha256": "50eecb08ed6cc8efe6fa822701efb7b322baee542a288b5357a9bcfb89a338da"
                 },
                 "input_kind": "messages",
                 "runtime_input_id": "rin_0000000000000002",
@@ -72,7 +73,15 @@
                 "status": "queued"
               }
             ],
-            "machine_table_json": "[{\"computerId\":\"comp_0000000000000009\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"driveExclude\":[]}]",
+            "machine_table_json": "[{\"computerId\":\"comp_0000000000000007\",\"kind\":\"cloud\",\"workingDirectory\":\"/workspace\",\"driveExclude\":[]}]",
+            "recent_developer_messages": [
+              {
+                "accept_order": "3",
+                "content_json": "[{\"content\":[{\"type\":\"text\",\"text\":\"message C\"}]}]",
+                "runtime_input_id": "rin_0000000000000003",
+                "stored_bytes": "50"
+              }
+            ],
             "retry_budgets": {
               "compaction_reschedule": "2",
               "provider_reschedule": "3"
@@ -80,7 +89,7 @@
             "runtime_config_json": "{\"generation\":1,\"model\":\"openai/gpt-6.2-astra\",\"system\":null,\"drives\":[],\"tools\":[],\"mcpServers\":[],\"agents\":[],\"inlineAgents\":false}",
             "thread": {
               "role": "main",
-              "session_thread_id": "thread_0000000000000007",
+              "session_thread_id": "thread_0000000000000006",
               "status": "idle",
               "visibility": "public"
             }
@@ -94,27 +103,27 @@
         "binding_id": "bind_0000000000000004",
         "input_order": "2",
         "messages_json": {
-          "bytes": 4194128,
+          "bytes": 4194139,
           "runs": [
             "{\"messages\":[{\"parts\":[{\"text\":\"",
             {
-              "count": 899998,
+              "count": 900024,
               "repeat": "B"
             },
             {
-              "count": 74865,
-              "repeat": "\",\"truncated\":false,\"type\":\"text\"},{\"text\":\""
+              "count": 73201,
+              "repeat": "\",\"truncated\":false,\"type\":\"text\"},{\"text\":\"a"
             },
             "\",\"truncated\":false,\"type\":\"text\"}]}]}"
           ],
-          "sha256": "80e6287dfef4641c7480ff417e566e53005b524d3aeaaec16f3df9d857e9c515"
+          "sha256": "9e7c92747278b27771c1d4aca010646b6cd9fa459ee9095fdbec938be22f9d65"
         },
         "runtime_input_id": "rin_0000000000000002",
-        "runtime_process_id": "process_runtime_0000000000000005",
-        "session_id": "sesn_0000000000000006",
-        "session_thread_id": "thread_0000000000000007",
-        "stored_content_bytes": "2846529",
-        "target_runtime_id": "runtime_0000000000000008",
+        "runtime_process_id": "00000000-0000-4000-8000-000000000001",
+        "session_id": "sesn_0000000000000005",
+        "session_thread_id": "thread_0000000000000006",
+        "stored_content_bytes": "2876492",
+        "target_runtime_id": "runtime-1",
         "workspace_id": "default"
       }
     },
@@ -125,11 +134,11 @@
         "input_order": "3",
         "messages_json": "{\"messages\":[{\"parts\":[{\"text\":\"message C\",\"truncated\":false,\"type\":\"text\"}]}]}",
         "runtime_input_id": "rin_0000000000000003",
-        "runtime_process_id": "process_runtime_0000000000000005",
-        "session_id": "sesn_0000000000000006",
-        "session_thread_id": "thread_0000000000000007",
+        "runtime_process_id": "00000000-0000-4000-8000-000000000001",
+        "session_id": "sesn_0000000000000005",
+        "session_thread_id": "thread_0000000000000006",
         "stored_content_bytes": "50",
-        "target_runtime_id": "runtime_0000000000000008",
+        "target_runtime_id": "runtime-1",
         "workspace_id": "default"
       }
     }
