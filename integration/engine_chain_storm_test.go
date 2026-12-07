@@ -456,9 +456,14 @@ func (s *storm) theMachinesWork(finish bool) {
 
 func (s *storm) waiting(session *stormSession) []stormWait {
 	s.t.Helper()
+	return s.waitingIn(session, s.c.sessionEvents(s.v.key, session.id))
+}
+
+func (s *storm) waitingIn(session *stormSession, events []map[string]any) []stormWait {
+	s.t.Helper()
 	var asked []stormWait
 	settled := map[string]bool{}
-	for _, event := range s.c.sessionEvents(s.v.key, session.id) {
+	for _, event := range events {
 		switch event["type"] {
 		case "agent.tool_use":
 			if event["evaluated_permission"] == "ask" {
@@ -584,7 +589,7 @@ func (s *storm) theCloudWorks() int {
 
 func (s *storm) rests() (bool, string) {
 	s.t.Helper()
-	if state, err := s.v.provider.state(); err != nil || len(state.Violations) != 0 {
+	if state, err := s.v.provider.stateWithoutBodies(); err != nil || len(state.Violations) != 0 {
 		s.t.Fatalf("the fake provider recorded %q, %v", state.Violations, err)
 	}
 	s.takesWhatTheMachinesWereSent()
@@ -1002,15 +1007,16 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 	s.note("quiet", "the storm ends; what waits is answered, the machines asked for connect and what runs is ended")
 	c.eventually("every Session of the storm rests with nothing left", 3*time.Minute, func() (bool, string) {
 		for _, session := range s.sessions {
-			for _, wait := range s.waiting(session) {
+			events := c.sessionEvents(v.key, session.id)
+			for _, wait := range s.waitingIn(session, events) {
 				s.answers(session, wait, "allow", nil, 1)
 			}
+			s.messagesWhatRanOutOfRetries(session, events)
 		}
 		s.theCloudWorks()
 		s.theMachinesWork(true)
 		s.releases(100)
 		s.watchesTheSubAgents()
-		s.messagesWhatRanOutOfRetries()
 		return s.rests()
 	})
 	outcome.reviews = s.verifiesTheReviews()
@@ -1109,23 +1115,20 @@ func lossesNoTurnAccountsFor(ranOut []outOfRetries, records []map[string]any) []
 	return problems
 }
 
-func (s *storm) messagesWhatRanOutOfRetries() {
+func (s *storm) messagesWhatRanOutOfRetries(session *stormSession, events []map[string]any) {
 	s.t.Helper()
-	for _, session := range s.sessions {
-		events := s.c.sessionEvents(s.v.key, session.id)
-		var last map[string]any
-		for _, event := range events {
-			if kind, _ := event["type"].(string); strings.HasPrefix(kind, statusOfASession) {
-				last = event
-			}
+	var last map[string]any
+	for _, event := range events {
+		if kind, _ := event["type"].(string); strings.HasPrefix(kind, statusOfASession) {
+			last = event
 		}
-		reason, _ := last["stop_reason"].(map[string]any)
-		id, _ := last["id"].(string)
-		_, workedAfter, _ := turnsOutOfRetries(events, statusOfASession)
-		if !workedAfter && last["type"] == "session.status_idle" && reason["type"] != "requires_action" && !session.messagedAfter[id] && s.sends(session, 0) {
-			session.messagedAfter[id] = true
-			s.note("message", "%s ran out of retries and is sent a message, which a turn that works must end", session.marker)
-		}
+	}
+	reason, _ := last["stop_reason"].(map[string]any)
+	id, _ := last["id"].(string)
+	_, workedAfter, _ := turnsOutOfRetries(events, statusOfASession)
+	if !workedAfter && last["type"] == "session.status_idle" && reason["type"] != "requires_action" && !session.messagedAfter[id] && s.sends(session, 0) {
+		session.messagedAfter[id] = true
+		s.note("message", "%s ran out of retries and is sent a message, which a turn that works must end", session.marker)
 	}
 }
 

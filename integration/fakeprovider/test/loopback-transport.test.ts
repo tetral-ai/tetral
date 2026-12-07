@@ -43,6 +43,16 @@ test("a redirect to an address outside the provider's allowlist is refused befor
   expect([state.arrivals.map((arrival) => arrival.url), state.unmet, state.violations]).toEqual([[asked], ["never"], []]);
 });
 
+test("the state asked for without bodies holds each request that arrived without its body and its headers, and all else as the whole state holds it", async () => {
+  await fake.expect({ id: "answered", answer: hello });
+  await fake.expect({ id: "never", answer: hello });
+  expect(await reply()).toBe("Hello from the fake.");
+  const whole = await fake.state();
+  expect(whole.arrivals.map((arrival) => [arrival.body !== "", Object.keys(arrival.headers).length > 0])).toEqual([[true, true]]);
+  const light: unknown = await (await fetch(`${fake.url}/_control/state?without=bodies`)).json();
+  expect(light).toEqual({ ...whole, arrivals: whole.arrivals.map(({ body: _, headers: __, ...arrival }) => arrival) });
+});
+
 test("a redirect inside the allowlist is followed by a second request that arrives under the address it was redirected to", async () => {
   await fake.expect({ id: "redirected", answer: { kind: "redirect", status: 307, location: `${asked}?hop=2` } });
   await fake.expect({ id: "followed", answer: hello });

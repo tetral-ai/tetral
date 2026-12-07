@@ -172,7 +172,11 @@ func (s *storm) besideAReview(limit time.Duration, stirred *stormSession, fits f
 func (s *storm) releases(percent int) int {
 	s.t.Helper()
 	released := 0
-	for _, arrival := range s.v.provider.arrivals() {
+	state, err := s.v.provider.stateWithoutBodies()
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	for _, arrival := range state.Arrivals {
 		if arrival.Role != "reviewer" || !strings.HasSuffix(arrival.Decision, ", held") || arrival.Finished || arrival.Disconnected || s.reviews.released[arrival.Sequence] {
 			continue
 		}

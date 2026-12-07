@@ -366,7 +366,15 @@ func (p *fakeProvider) control(method, path string, body, into any) (int, string
 }
 
 func (p *fakeProvider) state() (providerState, error) {
-	response, err := http.Get(p.url + "/_control/state")
+	return p.stateAt("/_control/state")
+}
+
+func (p *fakeProvider) stateWithoutBodies() (providerState, error) {
+	return p.stateAt("/_control/state?without=bodies")
+}
+
+func (p *fakeProvider) stateAt(path string) (providerState, error) {
+	response, err := http.Get(p.url + path)
 	if err != nil {
 		return providerState{}, err
 	}
