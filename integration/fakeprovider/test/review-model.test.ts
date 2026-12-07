@@ -98,12 +98,13 @@ test("a review of the same action asked again is decided anew, and a Session tol
 
 test("a held review is answered when the test releases it, and a silent one never: it ends when its asker goes", async () => {
   await tell(told({ reviewer: { credential: reviewerKey, held_percent: 100 } }));
-  const waiting = new Map<number, { answer: Promise<string>; leave: AbortController }>();
+  const waiting = new Map<string, { answer: Promise<string>; leave: AbortController }>();
   for (let index = 0; index < 40; index += 1) {
     const leave = new AbortController();
-    waiting.set(index + 1, { leave, answer: asks(`make session-one-${index}`, 2, (request) => ({ ...request, signal: leave.signal })).then((answer) => answer.text(), () => "left") });
+    const cmd = `make session-one-${index}`;
+    waiting.set(cmd, { leave, answer: asks(cmd, 2, (request) => ({ ...request, signal: leave.signal })).then((answer) => answer.text(), () => "left") });
   }
-  const arrived = async (): Promise<readonly { sequence: number; decision: string; finished: boolean; disconnected: boolean }[]> => (await fake.state()).arrivals;
+  const arrived = async (): Promise<readonly { sequence: number; decision: string; body: string; finished: boolean; disconnected: boolean }[]> => (await fake.state()).arrivals;
   for (;;) {
     if ((await arrived()).length === 40) break;
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -114,7 +115,7 @@ test("a held review is answered when the test releases it, and a silent one neve
   expect([held.length > 0, silent.length > 0, kinds.every((kind) => kind.endsWith(", held") || kind === "review silent" || kind === "review error")]).toEqual([true, true, true]);
   expect([...held, ...silent].every((arrival) => !arrival.finished)).toBe(true);
   expect((await fetch(`${fake.url}/_control/arrivals/${held[0]!.sequence}/release`, { method: "POST" })).status).toBe(200);
-  const answer = await waiting.get(held[0]!.sequence)!.answer;
+  const answer = await waiting.get(/make session-one-\d+/.exec(held[0]!.body)![0])!.answer;
   expect(held[0]!.decision.startsWith("review empty") ? answer.includes("response.completed") : textOf(answer) !== "").toBe(true);
   expect((await fetch(`${fake.url}/_control/arrivals/4000/release`, { method: "POST" })).status).toBe(404);
   for (const [, { leave }] of waiting) leave.abort();
