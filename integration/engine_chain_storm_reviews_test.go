@@ -214,7 +214,7 @@ func (s *storm) loses(action string, signal syscall.Signal) {
 	s.reviews.signals = append(s.reviews.signals, runtimeSignal{kind: kind, before: before, after: after})
 	s.reached[what]++
 	s.note(action, "the Runtime, with the Sessions at %v, %d calls open on the machines, %d reviews asked and %d requests at the model; another Runtime is started",
-		stand, len(s.open), reviews, len(s.v.provider.arrivals()))
+		stand, len(s.open), reviews, s.arrived())
 }
 
 func (s *storm) actsOnReviews(action string) bool {

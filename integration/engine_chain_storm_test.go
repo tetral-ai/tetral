@@ -674,13 +674,22 @@ func (s *storm) watchesTheSubAgents() {
 	}
 }
 
+func (s *storm) arrived() int {
+	s.t.Helper()
+	state, err := s.v.provider.stateWithoutBodies()
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return len(state.Arrivals)
+}
+
 func (s *storm) pauses() {
 	s.t.Helper()
-	before := len(s.v.provider.arrivals())
+	before := s.arrived()
 	deadline := time.Now().Add(400 * time.Millisecond)
 	for time.Now().Before(deadline) {
 		s.takesWhatTheMachinesWereSent()
-		if len(s.v.provider.arrivals()) != before {
+		if s.arrived() != before {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -851,10 +860,21 @@ func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEv
 	reached := map[string]int{}
 	var facts []reviewFacts
 	var failed []uint64
-	for _, seed := range seeds {
-		of := &stormOutcome{}
-		if !t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) { aStormOf(t, seed, of) }) {
-			failed = append(failed, seed)
+	outcomes := make([]*stormOutcome, len(seeds))
+	t.Run("seeds", func(t *testing.T) {
+		for at, seed := range seeds {
+			of := &stormOutcome{}
+			outcomes[at] = of
+			t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
+				t.Parallel()
+				defer func() { of.failed = t.Failed() }()
+				aStormOf(t, seed, of)
+			})
+		}
+	})
+	for at, of := range outcomes {
+		if of.failed {
+			failed = append(failed, seeds[at])
 		}
 		for what, count := range of.reached {
 			reached[what] += count
@@ -885,6 +905,7 @@ type stormOutcome struct {
 	reached map[string]int
 	reviews reviewFacts
 	judged  bool
+	failed  bool
 }
 
 func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {

@@ -283,12 +283,12 @@ request: see "The model" in the [fake provider](fakeprovider/README.md). The
 storm does so. It always runs its own two seeds, the second of which once
 lost a Runtime in the last retry of a turn, and after them each seed
 `TETRAL_CHAOS_SEED` holds, whole numbers set apart by commas or spaces, each
-as a subtest with a chain of its own. A run of fewer than three seeds draws
+as a subtest with a chain of its own, the seeds side by side. A run of fewer than three seeds draws
 the missing one from the clock, so a run that is given no seed holds one
 nobody chose, and logs it:
 
 ```bash
-TETRAL_CHAOS_SEED=918273645,7 go test ./integration -count=1 -timeout 40m -v \
+TETRAL_CHAOS_SEED=918273645,7 go test ./integration -count=1 -timeout 15m -v \
   -run 'TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEveryCallWithOneResultAndNothingHeld'
 ```
 
