@@ -438,8 +438,11 @@ func decodeContentBlock(raw json.RawMessage) (ContentBlock, error) {
 			return ContentBlock{}, &ValidationError{Message: "content block text is required"}
 		}
 		var text string
-		if err := json.Unmarshal(rawText, &text); err != nil {
+		if err := json.Unmarshal(rawText, &text); err != nil || bytes.Equal(bytes.TrimSpace(rawText), []byte("null")) {
 			return ContentBlock{}, &ValidationError{Message: "content block text must be a string"}
+		}
+		if len(text) == 0 {
+			return ContentBlock{}, &ValidationError{Message: "content block text must not be empty"}
 		}
 		return ContentBlock{Type: blockType, Text: text}, nil
 	case ContentBlockTypeImage, ContentBlockTypeDocument:
