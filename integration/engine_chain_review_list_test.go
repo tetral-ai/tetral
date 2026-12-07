@@ -36,12 +36,14 @@ func owingAReadAfterItsThirdMessageWasTakenBack(m *lastTwoOfThree) *readsOfTheLi
 	m.r.v.c.t.Helper()
 	r := m.r
 	c := r.v.c
+	rests := m.restsOfTheMainThread()
 	c.interrupt(r.v.key, r.session)
 	m.theThirdIsTakenBack()
 	c.eventually("the Runtime was answered that the interrupt ended the request of the main thread", 30*time.Second, func() (bool, string) {
 		ended := r.wasCalled("WriteRequestEnd", carriesAnInterrupt("WriteRequestEnd"))
 		return slices.Equal(ended, []string{answeredOnce}), fmt.Sprint(ended)
 	})
+	m.theMainThreadRestsAgainAfter(rests)
 	l := &readsOfTheList{m: m, main: c.mainThread(r.session), before: len(r.v.controller.callsOf("LoadContext"))}
 	l.child = r.willBeJudged(m.commands[1], denying(denials[1]))
 	m.childIsHeldBeforeItAsksFor(2)
@@ -348,11 +350,13 @@ func TestAMessageOlderThanTheOneACutReadOfTheListBeginsAtIsNotListedBeforeTheMes
 			m.asksFor = 4
 			v.provider.reached("fresh asks for the command 4", "arrived", 60*time.Second)
 
+			rests := m.restsOfTheMainThread()
 			c.interrupt(v.key, r.session)
 			c.eventually("the interrupt took back the newest message", 30*time.Second, func() (bool, string) {
 				stored := l.stores(three, 100, 700, 400)
 				return slices.Equal(stored, []string{"committed", "committed", "cancelled"}), fmt.Sprint(stored)
 			})
+			m.theMainThreadRestsAgainAfter(rests)
 			m.listed = []string{earlierNotListed, notInTheTranscript, "[1] user: " + older, "[2] user: " + between}
 			m.theNextReviewIsTheFirstOfANewConversationOverTheFirstTwo("after the newest message was taken back")
 			m.theRuntimeIsLostAndTheNextReviewIsTheFirstOfANewConversationOverTheFirstTwo()

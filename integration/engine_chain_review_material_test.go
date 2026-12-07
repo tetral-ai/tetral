@@ -252,6 +252,25 @@ func (m *lastTwoOfThree) theThirdIsTakenBack() {
 	m.listed = []string{notInTheTranscript, "[1] user: " + m.first, "[2] user: " + m.second}
 }
 
+func (m *lastTwoOfThree) restsOfTheMainThread() int {
+	m.r.v.c.t.Helper()
+	ofTheMainThread, rests := ofTheThread(m.r.v.c.mainThread(m.r.session), func([]byte) bool { return true }), 0
+	for _, call := range m.r.v.controller.callsOf("FinishIdle") {
+		if ofTheMainThread(call.request) && call.ended && call.code == codes.OK {
+			rests++
+		}
+	}
+	return rests
+}
+
+func (m *lastTwoOfThree) theMainThreadRestsAgainAfter(rests int) {
+	m.r.v.c.t.Helper()
+	m.r.v.c.eventually("the main thread rested after its interrupt, which its Runtime does once it has taken the interrupt's answer", 30*time.Second, func() (bool, string) {
+		now := m.restsOfTheMainThread()
+		return now > rests, fmt.Sprint(now, " rests of the main thread; ", rests, " before the interrupt")
+	})
+}
+
 func (m *lastTwoOfThree) theNextReviewIsTheFirstOfANewConversationOverTheFirstTwo(where string) {
 	m.r.v.c.t.Helper()
 	command := m.asksFor
@@ -347,8 +366,10 @@ func aChildOfTheConversationReviewedOverTheLastTwoOfThreeMessages(v *conversatio
 func TestAnInterruptThatTakesBackAMessageNoThreadTookEndsTheReviewConversationThatHeldItAndTheNextReviewListsTheMessagesBeforeItOnTheRuntimeThatKeptThemAndOnOneThatLoadsThem(t *testing.T) {
 	besideOtherTests(t)
 	m := aChildReviewedOverTheLastTwoOfThreeMessages(t, askingItsModel)
+	rests := m.restsOfTheMainThread()
 	m.r.v.c.interrupt(m.r.v.key, m.r.session)
 	m.theThirdIsTakenBack()
+	m.theMainThreadRestsAgainAfter(rests)
 	m.theNextReviewIsTheFirstOfANewConversationOverTheFirstTwo("after the message was taken back")
 	m.theRuntimeIsLostAndTheNextReviewIsTheFirstOfANewConversationOverTheFirstTwo()
 }
@@ -465,17 +486,10 @@ func (m *lastTwoOfThree) readsOfTheChild() func(request []byte) bool {
 
 func (m *lastTwoOfThree) theInterruptIsAnswered() {
 	m.r.v.c.t.Helper()
-	v, c := m.r.v, m.r.v.c
-	c.interrupt(v.key, m.r.session)
+	rests := m.restsOfTheMainThread()
+	m.r.v.c.interrupt(m.r.v.key, m.r.session)
 	m.theThirdIsTakenBack()
-	c.eventually("the Runtime was answered that its interrupt is stored", 30*time.Second, func() (bool, string) {
-		for _, call := range v.controller.callsOf("WriteRequestEnd") {
-			if carriesAnInterrupt("WriteRequestEnd")(call.request) && call.ended && call.code == codes.OK {
-				return true, ""
-			}
-		}
-		return false, ""
-	})
+	m.theMainThreadRestsAgainAfter(rests)
 }
 
 func TestAfterAnInterruptCutTheListOfMessagesNoThreadIsReviewedUntilTheMessagesBeforeItAreReadAndTheReviewThenListsWhatARuntimeThatLoadsTheSessionLists(t *testing.T) {
