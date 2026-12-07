@@ -203,7 +203,9 @@ const (
 	runningACommand
 )
 
-var denials = []string{"Not yet.", "Still not.", "Never."}
+var denials = []string{"Not yet.", "Still not.", "Never.", "Not now.", "Not this.", "No more."}
+
+const aListOfAThousandBytes = "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_TOTAL_TOKENS=250"
 
 type lastTwoOfThree struct {
 	r                    *reviewedCommands
@@ -295,8 +297,12 @@ func (m *lastTwoOfThree) theRuntimeIsLostAndTheNextReviewIsTheFirstOfANewConvers
 
 func aChildReviewedOverTheLastTwoOfThreeMessages(t *testing.T, main mainThreadIs) *lastTwoOfThree {
 	t.Helper()
-	v := newRelayedConversation(t, "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_TOTAL_TOKENS=250")
-	c := v.c
+	return aChildOfTheConversationReviewedOverTheLastTwoOfThreeMessages(newRelayedConversation(t, aListOfAThousandBytes), main)
+}
+
+func aChildOfTheConversationReviewedOverTheLastTwoOfThreeMessages(v *conversation, main mainThreadIs) *lastTwoOfThree {
+	c, t := v.c, v.c.t
+	t.Helper()
 	laptop := c.connectMachine(v.key, "laptop")
 	session, computers := c.createSessionOn(v.key, c.createAgentAs(v.key, withToolsAndSubAgents("lead", "auto")), onTheLaptop(laptop))
 	r := &reviewedCommands{v: v, laptop: laptop, session: session, computer: computers[0]}
