@@ -133,11 +133,17 @@ func ReadManifest(path string) ([]ManifestRow, error) {
 	return rows, nil
 }
 
-// Main is the TestMain of a producer package. After a passing run it fails
-// when a test the -run and -skip patterns selected whole did not pin a vector
-// the manifest gives it; under UpdateVariable it writes the manifest instead,
-// keeping the rows of tests the run did not select.
+// Main is the TestMain of a producer package: it exits with what Run returns.
 func Main(m *testing.M) {
+	os.Exit(Run(m))
+}
+
+// Run runs the tests of a producer package and returns the exit code, for a
+// TestMain that has work of its own after the tests. After a passing run it
+// fails when a test the -run and -skip patterns selected whole did not pin a
+// vector the manifest gives it; under UpdateVariable it writes the manifest
+// instead, keeping the rows of tests the run did not select.
+func Run(m *testing.M) int {
 	code := m.Run()
 	if code == 0 {
 		if err := settlePins(flag.Lookup("test.run").Value.String(), flag.Lookup("test.skip").Value.String()); err != nil {
@@ -145,7 +151,7 @@ func Main(m *testing.M) {
 			code = 1
 		}
 	}
-	os.Exit(code)
+	return code
 }
 
 func settlePins(run, skip string) error {

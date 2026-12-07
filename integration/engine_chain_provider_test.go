@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -226,6 +227,29 @@ func textReply(text string) providerAnswer {
 	return providerAnswer{Kind: "reply", Events: []providerReplyEvent{{Type: "text", Text: text}}}
 }
 
+var filesOfTheRun = sync.OnceValues(func() (string, error) {
+	return os.MkdirTemp("", "tetral-chain-")
+})
+
+func removeTheFilesOfTheRun() {
+	if dir, err := filesOfTheRun(); err == nil {
+		_ = os.RemoveAll(dir)
+	}
+}
+
+var gatewayTestBundle = sync.OnceValues(func() (string, error) {
+	dir, err := filesOfTheRun()
+	if err != nil {
+		return "", err
+	}
+	bundle := filepath.Join(dir, "gateway.js")
+	build := exec.Command("bun", filepath.Join("fakeprovider", "gateway", "build.ts"), bundle) //nolint:gosec
+	if output, err := build.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("the Gateway test bundle: %w\n%s", err, output)
+	}
+	return bundle, nil
+})
+
 func (c *engineChain) withFakeProvider() *fakeProvider {
 	c.t.Helper()
 	bun, err := exec.LookPath("bun")
@@ -254,9 +278,12 @@ func (c *engineChain) withFakeProvider() *fakeProvider {
 			}
 		}
 	}
-	build := exec.Command(bun, filepath.Join(source, "gateway", "build.ts"), filepath.Join(private, "gateway.js")) //nolint:gosec
-	if output, err := build.CombinedOutput(); err != nil {
-		c.t.Fatalf("the Gateway test bundle: %v\n%s", err, output)
+	bundle, err := gatewayTestBundle()
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if err := os.Link(bundle, filepath.Join(private, "gateway.js")); err != nil {
+		c.t.Fatalf("the Gateway test bundle: %v", err)
 	}
 	address := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+providerPortOffset))
 	if err := os.WriteFile(filepath.Join(private, "provider-address"), []byte(address+"\n"), 0o600); err != nil {
