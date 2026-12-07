@@ -652,6 +652,31 @@ fn where_a_list_begins_stands_through_a_withdrawal_until_the_next_read_says_wher
 }
 
 #[test]
+fn a_cut_read_that_names_no_row_leaves_the_list_beginning_where_it_began() {
+    let budget = ByteCount(1_000);
+    let (mut list, begun) = owing_a_read_under_a_cut();
+    list.load(
+        LoadedMessages {
+            rows: vec![row("z", 6, 400)],
+            earlier: EarlierMessages::SomeNotListed,
+        },
+        begun,
+        budget,
+    );
+    list.interrupt_unknown();
+    list.load(
+        LoadedMessages {
+            rows: Vec::new(),
+            earlier: EarlierMessages::SomeNotListed,
+        },
+        list.mark(),
+        budget,
+    );
+    list.deliver(row("x", 4, 100), budget);
+    assert_eq!(listed(&list), (Vec::new(), EarlierMessages::SomeNotListed));
+}
+
+#[test]
 fn a_row_older_than_the_rows_the_budget_left_out_is_not_listed_though_its_bytes_would_fit() {
     let budget = ByteCount(1_000);
     let mut cut = delivered(
