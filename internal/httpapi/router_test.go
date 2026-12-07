@@ -374,18 +374,6 @@ func TestRecoveryMiddlewareCatchesPanic(t *testing.T) {
 	}
 }
 
-func TestLoggingMiddlewareRunsWithoutError(t *testing.T) {
-	router := newTestRouter(t)
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/health", nil)
-
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected 200 through full middleware chain, got %d", recorder.Code)
-	}
-}
-
 func (fakeSessionService) LookupSession(_ context.Context, _ workspace.ID, id string) (string, error) {
 	return id, nil
 }

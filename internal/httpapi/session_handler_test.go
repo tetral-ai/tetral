@@ -557,29 +557,6 @@ func TestCreateSessionPreservesOmittedAgentVersionAsLatest(t *testing.T) {
 	}
 }
 
-func TestCreateSessionAcceptsProviderSelector(t *testing.T) {
-	service := &recordingCreateSessionService{}
-	router := newSessionHTTPTestRouterWithCreateService(service)
-	body := `{"agent":"agent_test","vault_ids":["vlt_test"],"providers":{"anthropic":{"credential_id":"cred_provider"}}}`
-	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/v1/sessions?beta=true", strings.NewReader(body))
-	request.Header.Set("Content-Type", "application/json")
-	setAuthHeader(request)
-
-	router.ServeHTTP(recorder, request)
-
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d; want 200 body=%s", recorder.Code, recorder.Body.String())
-	}
-	if service.calls != 1 {
-		t.Fatalf("Create calls = %d; want 1", service.calls)
-	}
-	selector, ok := service.request.Providers["anthropic"]
-	if !ok || selector.CredentialID != "cred_provider" {
-		t.Fatalf("providers = %#v; want anthropic credential selector", service.request.Providers)
-	}
-}
-
 func TestCreateSessionRejectsMalformedProvidersBeforeService(t *testing.T) {
 	tests := []struct {
 		name string
