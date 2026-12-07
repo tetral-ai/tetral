@@ -334,42 +334,42 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEngineChainK11ACrossingOperationLeavesOrdinaryReadsInTheirWorkspace",
+      "name": "TestACrossingOperationLeavesOrdinaryReadsInTheirWorkspace",
       "dependencies": ["postgresql", "engine-programs"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEngineChainK1AFailedChildFailsTheStartAndLeavesNoProcess",
+      "name": "TestEngineChainAFailedChildFailsTheStartAndLeavesNoProcess",
       "dependencies": ["postgresql", "engine-programs"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEngineChainK1InitWorkspacesStartStopAndRepeat",
+      "name": "TestEngineChainInitWorkspacesStartStopAndRepeat",
       "dependencies": ["postgresql", "engine-programs"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEngineChainK1InterruptedInitFinishesOnItsRetry",
+      "name": "TestEngineChainInterruptedInitFinishesOnItsRetry",
       "dependencies": ["postgresql", "engine-programs"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEngineChainK1OnAGivenDatabaseThatDemandsTLSWithNoDockerForTheLauncher",
+      "name": "TestEngineChainOnAGivenDatabaseThatDemandsTLSWithNoDockerForTheLauncher",
       "dependencies": ["docker", "engine-programs"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEngineChainK1OnTheComposeFilesDatabaseWithItsOwnAccount",
+      "name": "TestEngineChainOnTheComposeFilesDatabaseWithItsOwnAccount",
       "dependencies": ["docker", "engine-programs"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEngineChainK2EachCredentialOnItsOwnPathsThroughTheEntry",
+      "name": "TestEngineChainEachCredentialOnItsOwnPathsThroughTheEntry",
       "dependencies": ["postgresql", "engine-programs"]
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEngineChainK3ARoleTokenAndAUserCredentialAreNeverTakenForEachOther",
+      "name": "TestEngineChainARoleTokenAndAUserCredentialAreNeverTakenForEachOther",
       "dependencies": ["postgresql", "engine-programs"]
     },
     {
@@ -404,7 +404,7 @@
     },
     {
       "package": "github.com/tetral-ai/tetral/integration",
-      "name": "TestEngineChainK9AProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAfterARestart",
+      "name": "TestEngineChainAProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAfterARestart",
       "dependencies": ["postgresql", "engine-programs"]
     },
     {

@@ -112,7 +112,7 @@ func (c *engineChain) commandLinesHold(secret string) []string {
 	return holding
 }
 
-func TestEngineChainK1InitWorkspacesStartStopAndRepeat(t *testing.T) {
+func TestEngineChainInitWorkspacesStartStopAndRepeat(t *testing.T) {
 	c := newEngineChainOnAnEmptyDatabase(t)
 	c.initWorkspacesStartStopAndRepeat()
 }
@@ -339,7 +339,7 @@ func newStallingProxy(t *testing.T, target string) *stallingProxy {
 	return p
 }
 
-func TestEngineChainK1InterruptedInitFinishesOnItsRetry(t *testing.T) {
+func TestEngineChainInterruptedInitFinishesOnItsRetry(t *testing.T) {
 	c := newEngineChainOnAnEmptyDatabase(t)
 	parsed, err := url.Parse(c.databaseURL)
 	if err != nil {
@@ -386,7 +386,7 @@ func TestEngineChainK1InterruptedInitFinishesOnItsRetry(t *testing.T) {
 	t.Logf("interrupted init: no tables; retry: schema complete and the system starts")
 }
 
-func TestEngineChainK1AFailedChildFailsTheStartAndLeavesNoProcess(t *testing.T) {
+func TestEngineChainAFailedChildFailsTheStartAndLeavesNoProcess(t *testing.T) {
 	c := newEngineChain(t)
 	c.init()
 	occupied, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(c.portBase+40)))

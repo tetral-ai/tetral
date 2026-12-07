@@ -12,7 +12,6 @@ rows. A path of the product is proven by one such test.
 | `fakeprovider/` | the model provider of these tests and the Gateway's test bundle that reaches it ([its README](fakeprovider/README.md)) |
 | `enginetest/` | test clients of the public API and of the machine protocol, which check every answer against the API file ([its README](enginetest/README.md)) |
 | `transporttest/`, `transport_probe_*`, `protected_*` | connections under faults and with TLS to PostgreSQL and the object store ([its README](transporttest/README.md)) |
-| `public_process_fixture_test.go` | the public entry started alone |
 
 ## Run the whole-system tests
 
@@ -53,11 +52,10 @@ scripts each review's answer: see "A reviewer's request" in the
 go test ./integration -count=1 -timeout 20m -run 'TestEngineChain' -v
 ```
 
-All of them take about four and a half minutes; the ten of the public side
-(`K1`, `K2`, `K3`, `K8`, `K9`, `K11`) and the gateway's about half a minute. Without
-`TETRAL_TEST_ENGINE_BIN` the tests skip. The two database tests of `K1` start
-a PostgreSQL of their own in Docker, the second with `docker compose` under a
-project name of its own.
+Without `TETRAL_TEST_ENGINE_BIN` the tests skip. The two database tests of
+the launcher (`engine_chain_launcher_databases_test.go`) start a PostgreSQL of
+their own in Docker, the second with `docker compose` under a project name of
+its own.
 
 Each test uses a home folder of its own under the test's temporary directory
 and a free block of 50 ports between 10000 and 32049, below the ports the
@@ -69,21 +67,20 @@ yourself.
 
 | Test | File | What it proves |
 | --- | --- | --- |
-| `TestEngineChainK1InitWorkspacesStartStopAndRepeat` | `engine_chain_k1_test.go` | `init`, two workspaces, `start`, `stop`, and each of them repeated |
-| `TestEngineChainK1InterruptedInitFinishesOnItsRetry` | `engine_chain_k1_test.go` | an `init` stopped half way is finished by the next |
-| `TestEngineChainK1AFailedChildFailsTheStartAndLeavesNoProcess` | `engine_chain_k1_test.go` | a process that cannot start fails `start`, and nothing is left running |
-| `TestEngineChainK1OnAGivenDatabaseThatDemandsTLSWithNoDockerForTheLauncher` | `engine_chain_k1_databases_test.go` | a database of the person's own that demands TLS |
-| `TestEngineChainK1OnTheComposeFilesDatabaseWithItsOwnAccount` | `engine_chain_k1_databases_test.go` | the compose file's database and its ordinary account |
-| `TestEngineChainK2EachCredentialOnItsOwnPathsThroughTheEntry` | `engine_chain_k2_test.go` | an API key, an exchanged token and a connection key each open their own routes and no other |
-| `TestEngineChainK3ARoleTokenAndAUserCredentialAreNeverTakenForEachOther` | `engine_chain_k3_test.go` | a process's role token opens no public route, and a developer's credential opens no call between processes |
+| `TestEngineChainInitWorkspacesStartStopAndRepeat` | `engine_chain_launcher_test.go` | `init`, two workspaces, `start`, `stop`, and each of them repeated |
+| `TestEngineChainInterruptedInitFinishesOnItsRetry` | `engine_chain_launcher_test.go` | an `init` stopped half way is finished by the next |
+| `TestEngineChainAFailedChildFailsTheStartAndLeavesNoProcess` | `engine_chain_launcher_test.go` | a process that cannot start fails `start`, and nothing is left running |
+| `TestEngineChainOnAGivenDatabaseThatDemandsTLSWithNoDockerForTheLauncher` | `engine_chain_launcher_databases_test.go` | a database of the person's own that demands TLS |
+| `TestEngineChainOnTheComposeFilesDatabaseWithItsOwnAccount` | `engine_chain_launcher_databases_test.go` | the compose file's database and its ordinary account |
+| `TestEngineChainEachCredentialOnItsOwnPathsThroughTheEntry` | `engine_chain_credentials_test.go` | an API key, an exchanged token and a connection key each open their own routes and no other |
+| `TestEngineChainARoleTokenAndAUserCredentialAreNeverTakenForEachOther` | `engine_chain_credentials_test.go` | a process's role token opens no public route, and a developer's credential opens no call between processes |
 | `TestEngineChainASilentRuntimeIsRetiredAndItsSessionsAndInputsHandedBack` | `engine_chain_runtime_loss_test.go` | a Runtime killed while the model answers two of its Sessions is retired within the freshness time: each open turn is ended as failed and marked rescheduled, the message it had not taken is owed again, the model sees both requests dropped, the killed Runtime's late report and write change nothing, and the other Runtime's turn is answered and asked once |
 | `TestEngineChainARuntimeStartedAgainAsksItsOpenTurnAgainAndTakesItsOwedInputsOnce` | `engine_chain_runtime_loss_test.go` | a Runtime killed while the model answers is started again: the open turn is asked again without the message behind it and answered, the message behind it then gets its own turn, and each event, row and reply is stored once |
 | `TestEngineChainANewIncarnationWhileTheOldLivesTakesTheRuntimeAtItsFirstAcceptingReport` | `engine_chain_runtime_loss_test.go` | a second start of the same Runtime retires the first at its first report; the turn answered before it stays, and the next message is answered by the new one |
 | `TestEngineChainAMessageWithNoRuntimeUsesNoTryAndReachesTheFirstRuntime` | `engine_chain_runtime_placement_test.go` | with no Runtime a message stays owed and uses no try; the first Runtime gets it and the model answers it |
 | `TestEngineChainRuntimesOfDifferentCapacitiesOnOneHost` | `engine_chain_runtime_placement_test.go` | Sessions are placed up to each Runtime's capacity and answered; one more waits, also while the only Runtime with a free place is down, and is answered once that Runtime is started again; the model is asked once for each Session |
-| `TestEngineChainK8AnImageStoredThroughTheAPIIsReadBackThroughTheEventList` | `engine_chain_k8_test.go` | an image goes into the object store and comes back through the event list |
-| `TestEngineChainK9AProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAfterARestart` | `engine_chain_k9_test.go` | a model key given on standard input is in no file of the home and is found again after a restart |
-| `TestEngineChainK11ACrossingOperationLeavesOrdinaryReadsInTheirWorkspace` | `engine_chain_k11_test.go` | one workspace's reads are untouched by another workspace's work |
+| `TestEngineChainAProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAfterARestart` | `engine_chain_provider_keys_test.go` | a model key given on standard input is in no file of the home and is found again after a restart |
+| `TestACrossingOperationLeavesOrdinaryReadsInTheirWorkspace` | `engine_chain_workspace_crossing_test.go` | one workspace's reads are untouched by another workspace's work |
 | `TestEngineChainAnIdleSessionIsArchivedWhileItsMessageWaitsAndTheMessageIsVoided` | `engine_chain_archive_test.go` | a Session that shows idle is archived though no Runtime has taken its message; the message is voided and no Runtime gets it later |
 | `TestEngineChainAnIdleThreadIsArchivedWhileItsMessageWaitsAndTheMessageIsVoided` | `engine_chain_archive_test.go` | the same for a thread's archive |
 | `TestEngineChainAnIdleSessionIsArchivedWhileARuntimeHoldsItsMessageAndTheRuntimeLetsTheVoidedMessageGo` | `engine_chain_archive_test.go` | the same while a Runtime holds the message, its first write held on the way to Agent Controller: the archive voids the message, the Runtime's start of a run is answered stale, the Runtime writes nothing more, the Session stays idle and archived with no error event, and its binding is released |
@@ -100,7 +97,7 @@ yourself.
 | `TestAMessageWithAnEmptyOrNullTextBlockIsRefusedAndStoresNothingAndTheNextMessageIsAnswered` | `engine_chain_text_block_test.go` | a message that holds an empty or a null text block is refused with 400 and stores nothing, and the message after it, with a block of one space, is answered |
 | `TestAMessageIsAnsweredByTheModelThroughTheFourProcessesAndTheSessionRestsIdle` | `engine_chain_conversation_test.go` | a message is answered by one model request under the platform key, its reply is the agent's message, and the Session ends idle |
 | `TestTheFirstTurnsSystemPromptStaysAndEachChangeIsToldToTheModelOnceByAHotAndByAColdRuntime` | `engine_chain_prompt_test.go` | the first turn's system prompt, written out in the test for a drive with its own Memory and Skills folders and a user and a cloud computer, is what every later turn sends; a changed drive access, an added computer and a machine's drive sync report, sent through `POST /v1/client/drive-sync`, wait without a turn and are each told once before the next message, by the Runtime that kept the thread and by one that read it from what is stored |
-| `TestAnImageAndADocumentReachTheModelWhereTheirMessageHoldsThemInEveryLaterTurn` | `engine_chain_media_test.go` | a message of words, an image and words, and one of words, a PDF and words, reach the model in that order with the sent bytes, in their own turn, in the next, and in the turn of a Runtime that read the thread from what is stored; the Runtime hands Gateway each as a reference where its message holds it, the same reference before and after the read |
+| `TestAnImageAndADocumentReachTheModelWhereTheirMessageHoldsThemInEveryLaterTurn` | `engine_chain_media_test.go` | a message of words, an image and words, and one of words, a PDF and words, reach the model in that order with the sent bytes, in their own turn, in the next, and in the turn of a Runtime that read the thread from what is stored; the Runtime hands Gateway each as a reference where its message holds it, the same reference before and after the read; the picture's message is listed and streamed with the sent bytes, stored as one attachment in one object |
 | `TestTwoPDFsOfSixtyPagesReachAModelThatReadsAHundredWithTheOlderOneReplacedWhereItStood` | `engine_chain_media_test.go` | two PDFs of 60 pages each, the later one with a comment between `/Count` and its number, are taken by the public API in one message for a model that reads 100 pages: the provider's request holds a line that says a document was removed where the older one stood and the later one's bytes where it stood |
 | `TestAPDFOfSixtyPagesIsStoredWithItsSixtyPagesAndCountsAgainstTheHundredAModelReadsHoweverItWasWritten` | `engine_chain_media_test.go`, `engine_chain_pdf_forms_test.go` | a PDF of 60 pages built in the test — saved 65 times so that it holds 65 cross-reference sections, stored with a TIFF predictor of four bits and two components, and stored through `ASCIIHexDecode` over `FlateDecode` — follows a plain PDF of 60 pages in one message for a model that reads 100 pages: in each form the public API takes the message, both attachments are stored with `pdf_page_count` 60, and the provider's request holds a line that says a document was removed where the older one stood and the later one's bytes where it stood |
 | `TestAModelThatTakesNoImageIsToldSoWhereTheImageStoodAndReadsThePlainTextDocumentsWords` | `engine_chain_media_test.go` | a model that takes no image, reached with the developer's own key, gets a line that says so where the image stood and the words of a plain text document where the document stood |

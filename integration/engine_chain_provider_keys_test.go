@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-func TestEngineChainK9AProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAfterARestart(t *testing.T) {
+func TestEngineChainAProviderKeyFromStandardInputIsRecoveredByTheGatewaysPoolAfterARestart(t *testing.T) {
 	c := newEngineChain(t)
 	c.init()
 	c.start()

@@ -439,8 +439,8 @@ bytes that a stream emitted earlier.
 What a client sees of these rules, with an example, is written once for API
 integrators in [the Session events guide](../../../docs/session-events.md).
 
-- **Conformance**: `TestEngineChainK8AnImageStoredThroughTheAPIIsReadBackThroughTheEventList`
-  in `integration/engine_chain_k8_test.go`.
+- **Conformance**: `TestAnImageAndADocumentReachTheModelWhereTheirMessageHoldsThemInEveryLaterTurn`
+  in `integration/engine_chain_media_test.go`.
 
 ### Signed list page token (`pagination.go`)
 

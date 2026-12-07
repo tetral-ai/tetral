@@ -110,7 +110,7 @@ func (w crossingWorkspaces) probe(t *testing.T, db *sql.DB) string {
 	return strings.Join(out, " ")
 }
 
-func TestEngineChainK11ACrossingOperationLeavesOrdinaryReadsInTheirWorkspace(t *testing.T) {
+func TestACrossingOperationLeavesOrdinaryReadsInTheirWorkspace(t *testing.T) {
 	c := newEngineChain(t)
 	c.init()
 	c.start()

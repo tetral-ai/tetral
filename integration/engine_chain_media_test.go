@@ -123,6 +123,7 @@ func TestAnImageAndADocumentReachTheModelWhereTheirMessageHoldsThemInEveryLaterT
 	session := c.createSession(v.key, v.agent)
 	picture, pictureAsked := pictureBlock(t, 16, 9)
 	paper, paperAsked := paperBlock(2)
+	stream := c.follow(v.key, session)
 	turn := func(id, marker, reply string, content ...map[string]any) askedModel {
 		t.Helper()
 		v.provider.answers(id, marker, reply)
@@ -136,6 +137,27 @@ func TestAnImageAndADocumentReachTheModelWhereTheirMessageHoldsThemInEveryLaterT
 	}
 	events := append([]string{"session.thread_created"}, answered("before the picture|<image>|after the picture", "the picture's reply")...)
 	c.awaitTranscript(v.key, session, 30*time.Second, events...)
+	sent := []any{textBlock("before the picture"), picture, textBlock("after the picture")}
+	var listed any
+	for _, event := range c.sessionEvents(v.key, session) {
+		if event["type"] == "user.message" {
+			listed = event["content"]
+		}
+	}
+	if streamed := stream.await("user.message", 1)[0]["content"]; !reflect.DeepEqual(jsonOf(t, listed), jsonOf(t, sent)) || !reflect.DeepEqual(jsonOf(t, streamed), jsonOf(t, sent)) {
+		t.Fatalf("the picture's message is listed as %.300v and streamed as %.300v; want its blocks with the picture's bytes in both", listed, streamed)
+	}
+	bytesOfThePicture, err := base64.StdEncoding.DecodeString(picture["source"].(map[string]any)["data"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored int
+	if err := c.admin.QueryRow(`SELECT count(*) FROM session_attachments WHERE session_id=$1 AND size_bytes=$2`, session, len(bytesOfThePicture)).Scan(&stored); err != nil || stored != 1 {
+		t.Fatalf("stored attachments of the picture's %d bytes = %d, %v; want one", len(bytesOfThePicture), stored, err)
+	}
+	if files := c.homeFilesHolding(string(bytesOfThePicture)); len(files) != 1 {
+		t.Fatalf("files under the home holding the picture's bytes = %v; want the one stored object", files)
+	}
 
 	history = append(history, "assistant: the picture's reply", "user: before the paper", "user: "+paperAsked, "user: after the paper")
 	if second := turn("paper", "after the paper", "the paper's reply", textBlock("before the paper"), paper, textBlock("after the paper")); !reflect.DeepEqual(second.history, history) {
@@ -345,4 +367,17 @@ func TestAPDFOfSixtyPagesIsStoredWithItsSixtyPagesAndCountsAgainstTheHundredAMod
 		}
 		c.awaitAnswered(key, session, "before the papers|<document>|between the papers|<document>|"+last, "the reply")
 	}
+}
+
+func jsonOf(t *testing.T, value any) any {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded any
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	return decoded
 }
