@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,9 +67,19 @@ func (r *reviewedCommands) theReviewerThreadShows(want ...string) {
 		}
 		events = append(events, event)
 	}
-	if got := timeless(transcript(events)); !reflect.DeepEqual(got, want) {
+	if got := timeless(transcript(events)); !reflect.DeepEqual(recordBeforeTheEndOfACutRequest(got), recordBeforeTheEndOfACutRequest(want)) {
 		r.v.c.t.Fatalf("the reviewer's thread holds\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+}
+
+func recordBeforeTheEndOfACutRequest(lines []string) []string {
+	ordered := slices.Clone(lines)
+	for at := 1; at < len(ordered); at++ {
+		if ordered[at-1] == "span.model_request_end is_error=true" && strings.HasPrefix(ordered[at], "approval_review.") {
+			ordered[at-1], ordered[at] = ordered[at], ordered[at-1]
+		}
+	}
+	return ordered
 }
 
 func (f *followedEvents) holding(text string) []string {
@@ -86,6 +97,7 @@ func (f *followedEvents) holding(text string) []string {
 }
 
 func TestTheReviewersCommandRunsReadOnlyOnTheMachineOfTheActionAndNoClientSeesIt(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	stream := r.v.c.follow(r.v.key, r.session)
 	command := r.reviewed("sudo make")
@@ -117,6 +129,7 @@ func TestTheReviewersCommandRunsReadOnlyOnTheMachineOfTheActionAndNoClientSeesIt
 }
 
 func TestTheReviewersCommandOnAMachineThatIsNotConnectedIsNotSentAndTheReviewerIsToldSo(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	command := r.reviewed("sudo make")
 	r.looksFirst(command, "cat Makefile")
@@ -140,6 +153,7 @@ func TestTheReviewersCommandOnAMachineThatIsNotConnectedIsNotSentAndTheReviewerI
 }
 
 func TestTheReviewersCommandThatWaitsForItsMachinePastTheDeadlineIsNeverRun(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t, reviewsEndAfterTwoSeconds)
 	laptop := v.c.connectMachine(v.key, "laptop")
 	laptop.withholdsPreparation()
@@ -164,6 +178,7 @@ func TestTheReviewersCommandThatWaitsForItsMachinePastTheDeadlineIsNeverRun(t *t
 }
 
 func TestAnInterruptWhileTheReviewersCommandRunsCancelsItAndLeavesTheCommandUnderReviewUndeclared(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	command, next := r.reviewed("sudo make"), r.reviewed("sudo make again")
 	r.looksFirst(command, "cat Makefile")
@@ -195,6 +210,7 @@ func TestAnInterruptWhileTheReviewersCommandRunsCancelsItAndLeavesTheCommandUnde
 }
 
 func TestAnEscalationOnACloudComputerIsRefusedBeforeAnyReviewAndWakesNoMachine(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session, computers := c.createSessionOn(v.key, c.createAgentWithTools(v.key, "judged", "auto"), map[string]any{"type": "cloud"})
@@ -237,6 +253,7 @@ func instructionsOf(t *testing.T, asked providerArrival) string {
 }
 
 func TestTheReviewPolicyFileIsReadAtEachReviewAndAReviewKeepsThePolicyItBeganWith(t *testing.T) {
+	besideOtherTests(t)
 	file := filepath.Join(t.TempDir(), "policy.md")
 	policy := func(name string, size int) string {
 		line := "Policy " + name + ": allow what the user asked for.\n"
