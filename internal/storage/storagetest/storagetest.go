@@ -161,6 +161,29 @@ func NewEmptyPostgreSQLAdminDB(t testing.TB) *sql.DB {
 	return admin
 }
 
+func NewInstalledPostgreSQLAdminDB(t testing.TB) *sql.DB {
+	t.Helper()
+	_, admin := newPostgreSQLDBPair(t, true)
+	if _, err := admin.ExecContext(context.Background(), "DELETE FROM workspaces WHERE id = $1", workspace.DefaultID); err != nil {
+		t.Fatalf("storagetest.NewInstalledPostgreSQLAdminDB: %v", err)
+	}
+	return admin
+}
+
+func ConnectionLimit(ctx context.Context) (int, error) {
+	config, err := parseControlConfig()
+	if err != nil {
+		return 0, err
+	}
+	control := openPool(config)
+	defer func() { _ = control.Close() }()
+	var limit int
+	if err := control.QueryRowContext(ctx, "SELECT current_setting('max_connections')::int").Scan(&limit); err != nil {
+		return 0, &DatabaseSetupError{Stage: "read_connection_limit"}
+	}
+	return limit, nil
+}
+
 func OpenRuntimeRoleDBWithTracer(t testing.TB, source *sql.DB, tracer pgx.QueryTracer) *sql.DB {
 	t.Helper()
 	handleMu.RLock()

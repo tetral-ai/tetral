@@ -113,7 +113,7 @@ func (c *engineChain) commandLinesHold(secret string) []string {
 }
 
 func TestEngineChainK1InitWorkspacesStartStopAndRepeat(t *testing.T) {
-	c := newEngineChain(t)
+	c := newEngineChainOnAnEmptyDatabase(t)
 	c.initWorkspacesStartStopAndRepeat()
 }
 
@@ -340,7 +340,7 @@ func newStallingProxy(t *testing.T, target string) *stallingProxy {
 }
 
 func TestEngineChainK1InterruptedInitFinishesOnItsRetry(t *testing.T) {
-	c := newEngineChain(t)
+	c := newEngineChainOnAnEmptyDatabase(t)
 	parsed, err := url.Parse(c.databaseURL)
 	if err != nil {
 		t.Fatal(err)

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,6 +64,13 @@ func engineBin(t *testing.T) string {
 func newEngineChain(t *testing.T) *engineChain {
 	t.Helper()
 	bin := engineBin(t)
+	admin := storagetest.NewInstalledPostgreSQLAdminDB(t)
+	return newEngineChainOn(t, bin, storagetest.RuntimeDatabaseURL(t, admin), admin)
+}
+
+func newEngineChainOnAnEmptyDatabase(t *testing.T) *engineChain {
+	t.Helper()
+	bin := engineBin(t)
 	admin := storagetest.NewEmptyPostgreSQLAdminDB(t)
 	return newEngineChainOn(t, bin, storagetest.RuntimeDatabaseURL(t, admin), admin)
 }
@@ -75,15 +83,29 @@ func newEngineChainOn(t *testing.T, bin, databaseURL string, admin *sql.DB, init
 	return c
 }
 
-const chainTestsAtOnce = 6
+const (
+	connectionsOfOneChain   = 25
+	connectionsLeftToOthers = 50
+	chainTestsAtOncePerCore = 2
+	secondsToAskForTheLimit = 15
+)
 
-var chainTestsRunning = make(chan struct{}, chainTestsAtOnce)
+var chainTestsRunning = sync.OnceValue(func() chan struct{} {
+	ctx, cancel := context.WithTimeout(context.Background(), secondsToAskForTheLimit*time.Second)
+	defer cancel()
+	atOnce := chainTestsAtOncePerCore * runtime.NumCPU()
+	if limit, err := storagetest.ConnectionLimit(ctx); err == nil {
+		atOnce = min(atOnce, (limit-connectionsLeftToOthers)/connectionsOfOneChain)
+	}
+	return make(chan struct{}, max(atOnce, 1))
+})
 
 func besideOtherTests(t *testing.T) {
 	t.Helper()
 	t.Parallel()
-	chainTestsRunning <- struct{}{}
-	t.Cleanup(func() { <-chainTestsRunning })
+	running := chainTestsRunning()
+	running <- struct{}{}
+	t.Cleanup(func() { <-running })
 }
 
 var portBlocksGiven struct {

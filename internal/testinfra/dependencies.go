@@ -30,7 +30,7 @@ const (
 	dependencyStopTimeout = 30 * time.Second
 )
 
-var runnerPostgreSQLSettings = []string{"max_connections=300", "fsync=off", "synchronous_commit=off", "full_page_writes=off"}
+var runnerPostgreSQLSettings = []string{"max_connections=1000", "fsync=off", "synchronous_commit=off", "full_page_writes=off"}
 
 var dockerPublishing sync.Mutex
 

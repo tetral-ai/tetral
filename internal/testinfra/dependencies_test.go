@@ -429,7 +429,7 @@ func TestRunnerOwnedPostgreSQLIsHostReadyWithoutDurability(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = connection.Close(context.Background()) }()
-	want := map[string]string{"max_connections": "300", "fsync": "off", "synchronous_commit": "off", "full_page_writes": "off"}
+	want := map[string]string{"max_connections": "1000", "fsync": "off", "synchronous_commit": "off", "full_page_writes": "off"}
 	recorded := map[string]string{}
 	for _, setting := range strings.Split(manager.evidence[0].ConfigurationIdentity, ",") {
 		name, value, _ := strings.Cut(setting, "=")
