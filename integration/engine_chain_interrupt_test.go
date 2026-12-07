@@ -146,6 +146,7 @@ func TestAnInputDeliveredLateToARuntimeThatAcceptedAnInterruptIsRefusedWhenItCam
 			WorkspaceId: c.workspaceOf(session), SessionId: session, SessionThreadId: c.mainThread(session),
 			BindingId: bound.bindingID, BindingGeneration: bound.generation, TargetRuntimeId: bound.runtimeID, RuntimeProcessId: bound.processID,
 			RuntimeInputId: input, InputOrder: order, Content: &agentruntimev1.AcceptInputRequest_MessagesJson{MessagesJson: messageCommand(t, content)},
+			StoredContentBytes: int64(len(content)),
 		})
 		if err != nil {
 			t.Fatalf("the delivery of %s: %v", input, err)
@@ -440,7 +441,8 @@ func TestAMessageAnInterruptCancelledIsRefusedAsBehindThatInterruptWhenDelivered
 			WorkspaceId: c.workspaceOf(session), SessionId: session, SessionThreadId: c.mainThread(session),
 			BindingId: bound.bindingID, BindingGeneration: bound.generation, TargetRuntimeId: bound.runtimeID, RuntimeProcessId: bound.processID,
 			RuntimeInputId: row.id, InputOrder: row.acceptOrder,
-			Content: &agentruntimev1.AcceptInputRequest_MessagesJson{MessagesJson: messageCommand(t, c.storedContent(row.id))},
+			Content:            &agentruntimev1.AcceptInputRequest_MessagesJson{MessagesJson: messageCommand(t, c.storedContent(row.id))},
+			StoredContentBytes: int64(len(c.storedContent(row.id))),
 		})
 		if err != nil {
 			t.Fatalf("a message delivered again: %v", err)
