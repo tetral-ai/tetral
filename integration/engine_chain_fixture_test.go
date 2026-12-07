@@ -15,7 +15,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,7 +28,11 @@ import (
 
 const engineBinEnvironment = "TETRAL_TEST_ENGINE_BIN"
 
-const enginePortSpan = 50
+const (
+	enginePortSpan   = 50
+	firstEnginePort  = 10000
+	enginePortBlocks = 440
+)
 
 type engineChain struct {
 	t           *testing.T
@@ -108,18 +111,21 @@ func besideOtherTests(t *testing.T) {
 	t.Cleanup(func() { <-running })
 }
 
-var portBlocksGiven struct {
+var portBlocks = struct {
 	sync.Mutex
-	bases []int
-}
+	next  int
+	taken map[int]bool
+}{next: rand.IntN(enginePortBlocks), taken: map[int]bool{}} //nolint:gosec
 
 func freePortBlock(t *testing.T) int {
 	t.Helper()
-	portBlocksGiven.Lock()
-	defer portBlocksGiven.Unlock()
-	for attempt := 0; attempt < 200; attempt++ {
-		base := 10000 + rand.IntN(22000) //nolint:gosec
-		free := !slices.ContainsFunc(portBlocksGiven.bases, func(given int) bool { return base < given+enginePortSpan && given < base+enginePortSpan })
+	portBlocks.Lock()
+	defer portBlocks.Unlock()
+	for range enginePortBlocks {
+		block := portBlocks.next
+		portBlocks.next = (block + 1) % enginePortBlocks
+		base := firstEnginePort + block*enginePortSpan
+		free := !portBlocks.taken[block]
 		for offset := 0; offset < enginePortSpan && free; offset++ {
 			listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(base+offset)))
 			if err != nil {
@@ -129,7 +135,12 @@ func freePortBlock(t *testing.T) int {
 			_ = listener.Close()
 		}
 		if free {
-			portBlocksGiven.bases = append(portBlocksGiven.bases, base)
+			portBlocks.taken[block] = true
+			t.Cleanup(func() {
+				portBlocks.Lock()
+				defer portBlocks.Unlock()
+				delete(portBlocks.taken, block)
+			})
 			return base
 		}
 	}

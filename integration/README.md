@@ -58,8 +58,10 @@ their own in Docker, the second with `docker compose` under a project name of
 its own.
 
 Each test uses a home folder of its own under the test's temporary directory
-and a free block of 50 ports between 10000 and 32049, below the ports the
-system gives to outgoing connections, a block no other test of the run was given, so tests of one run do not meet, and nothing
+and a free block of 50 ports between 10000 and 31999, below the ports the
+system gives to outgoing connections. The blocks are given in turn and a
+block returns when its test has ended, so no two tests that run at once hold
+the same one, and nothing
 touches `.tetral-server/` or the ports 7700 to 7799 of a system you run
 yourself.
 
