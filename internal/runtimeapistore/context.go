@@ -138,7 +138,7 @@ func (c *loadedContent) leaveOut() {
 	c.input.ContentJson = nil
 }
 
-func (s *PostgreSQLStore) pageLoadedContent(scope *agentcontrollerv1.RuntimeScope, response *agentcontrollerv1.LoadContextResponse, inputContents []loadedInputContent) error {
+func contentOfALoad(response *agentcontrollerv1.LoadContextResponse, inputContents []loadedInputContent) []*loadedContent {
 	items := make([]*loadedContent, 0, len(response.GetForkCopy().GetEntries())+len(response.GetEntries())+len(inputContents))
 	for _, entry := range response.GetForkCopy().GetEntries() {
 		if len(entry.PartsJson) == 0 {
@@ -163,6 +163,24 @@ func (s *PostgreSQLStore) pageLoadedContent(scope *agentcontrollerv1.RuntimeScop
 			items = append(items, &loadedContent{input: input, content: content})
 		}
 	}
+	return items
+}
+
+func fillWhatItsCostSaysFits(items []*loadedContent, size int) int {
+	filled := 0
+	for _, item := range items {
+		if size+item.cost() > loadAnswerLimitBytes {
+			break
+		}
+		item.fill()
+		size += item.cost()
+		filled++
+	}
+	return filled
+}
+
+func (s *PostgreSQLStore) pageLoadedContent(scope *agentcontrollerv1.RuntimeScope, response *agentcontrollerv1.LoadContextResponse, inputContents []loadedInputContent) error {
+	items := contentOfALoad(response, inputContents)
 	for _, item := range items {
 		item.fill()
 	}
@@ -173,16 +191,7 @@ func (s *PostgreSQLStore) pageLoadedContent(scope *agentcontrollerv1.RuntimeScop
 	for _, item := range items {
 		item.leaveOut()
 	}
-	size := proto.Size(response)
-	filled := 0
-	for _, item := range items {
-		if size+item.cost() > loadAnswerLimitBytes {
-			break
-		}
-		item.fill()
-		size += item.cost()
-		filled++
-	}
+	filled := fillWhatItsCostSaysFits(items, proto.Size(response))
 	for {
 		response.Continuation = ""
 		if filled < len(items) {
@@ -825,15 +834,7 @@ type contentUnit struct {
 	cost  int
 }
 
-func (s *PostgreSQLStore) readContentPageTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, listed inputContentContinuationPayload) (*agentcontrollerv1.InputContentPage, error) {
-	partBytes, forkParts, err := listedEntryPartBytesTx(ctx, tx, scope, listed.Entries)
-	if err != nil {
-		return nil, err
-	}
-	inputBytes, err := listedInputBytesTx(ctx, tx, scope, listed.RuntimeInputIDs)
-	if err != nil {
-		return nil, err
-	}
+func contentUnitsOf(listed inputContentContinuationPayload, partBytes [][]int, inputBytes []int) ([]contentUnit, error) {
 	if listed.FirstInputFromByte < 0 || (listed.FirstInputFromByte > 0 && (len(listed.Entries) > 0 || listed.FirstInputFromByte >= int64(inputBytes[0]))) {
 		return nil, status.Error(codes.FailedPrecondition, "input content continuation names rows that changed")
 	}
@@ -858,6 +859,10 @@ func (s *PostgreSQLStore) readContentPageTx(ctx context.Context, tx *dbconnect.T
 		}
 		units = append(units, contentUnit{entry: -1, input: index, cost: cost})
 	}
+	return units, nil
+}
+
+func unitsItsCostSaysFit(units []contentUnit) int {
 	size := 0
 	taken := 0
 	for _, unit := range units {
@@ -867,6 +872,23 @@ func (s *PostgreSQLStore) readContentPageTx(ctx context.Context, tx *dbconnect.T
 		size += unit.cost
 		taken++
 	}
+	return taken
+}
+
+func (s *PostgreSQLStore) readContentPageTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, listed inputContentContinuationPayload) (*agentcontrollerv1.InputContentPage, error) {
+	partBytes, forkParts, err := listedEntryPartBytesTx(ctx, tx, scope, listed.Entries)
+	if err != nil {
+		return nil, err
+	}
+	inputBytes, err := listedInputBytesTx(ctx, tx, scope, listed.RuntimeInputIDs)
+	if err != nil {
+		return nil, err
+	}
+	units, err := contentUnitsOf(listed, partBytes, inputBytes)
+	if err != nil {
+		return nil, err
+	}
+	taken := unitsItsCostSaysFit(units)
 
 	entryParts := make(map[int][]string)
 	sequences := make([]int64, 0)
