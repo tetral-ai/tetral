@@ -290,6 +290,12 @@ func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
 		t.Fatalf("the last turn asked the model with %q; want the computer added between the two messages told", last.history)
 	}
 	told = slices.Delete(told, place, place+1)
+	if early := slices.Index(told, toldThatExecCommandIsRemoved); early >= 0 {
+		if early > slices.Index(told, "user: a message before the change") {
+			t.Fatalf("the last turn asked the model with %q; want the tools removed before the first of the two messages told before it", last.history)
+		}
+		told = slices.Delete(told, early, early+1)
+	}
 	removed, after := slices.Index(told, toldThatViewImageIsRemoved), slices.Index(told, "user: a message after the change")
 	if removed < 0 || removed > after {
 		t.Fatalf("the last turn asked the model with %q; want the tools removed between the two messages told before the message sent after them", last.history)

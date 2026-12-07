@@ -321,9 +321,17 @@ func (r *reviewedCommands) aCutReplyIsJudged(answer providerAnswer) (map[string]
 	review := r.willBeJudged(command, answer)
 	events := []providerReplyEvent{{Type: "reasoning", Text: "some commands"}, {Type: "text", Text: "I run them."},
 		callOf("exec_command", command), callOf("exec_command", r.free("make more"))}
-	r.v.provider.expect(providerExpectation{ID: "cut", Contains: "do it", Answer: providerAnswer{Kind: "reply", Events: events, Cut: &providerCut{Kind: "disconnect", AfterChunks: 12}}})
+	r.v.provider.expect(providerExpectation{ID: "cut", Route: "anthropic-messages", Contains: "do it", Answer: providerAnswer{Kind: "reply", Events: events, PauseAfterToolCalls: 1}})
 	r.streams = len(r.agentStreams())
 	r.v.c.sendMessage(r.v.key, r.session, "do it")
+	r.v.c.eventually("the Runtime was sent the first call of the reply whole", 30*time.Second, func() (bool, string) {
+		if len(r.agentStreams()) != r.streams+1 {
+			return false, "the reply has not begun"
+		}
+		sent := r.frames(r.streams)
+		return slices.Contains(sent, "tool_call_complete"), strings.Join(sent, ", ")
+	})
+	r.v.provider.cut("cut")
 	r.theReplyIsReadToItsEnd()
 	r.isAskedAbout(review, numbered(saidBeforeTheCommands...)...)
 	r.shows("after the reply was cut", readSoFar...)

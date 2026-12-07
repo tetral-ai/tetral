@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	postingOrderSeed           = 20261202
-	toldThatViewImageIsRemoved = "user: Your tools changed. Built-in tools removed: view_image; do not call them."
+	postingOrderSeed             = 20261202
+	toldThatViewImageIsRemoved   = "user: Your tools changed. Built-in tools removed: view_image; do not call them."
+	toldThatExecCommandIsRemoved = "user: Your tools changed. Built-in tools removed: exec_command; do not call them."
 )
 
 func (v *conversation) reachTheRuntimeThroughARelay() *relay {
