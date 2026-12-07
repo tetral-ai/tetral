@@ -100,6 +100,29 @@ func (v *conversation) interruptCommits(session string) []relayedCall {
 	return commits
 }
 
+func (v *conversation) cancelledByTheInterruptCommits(session string) (int, []string) {
+	v.c.t.Helper()
+	var commits []relayedCall
+	v.c.eventually("every commit of an interrupt has ended", 30*time.Second, func() (bool, string) {
+		commits = v.interruptCommits(session)
+		open := 0
+		for _, commit := range commits {
+			if !commit.ended {
+				open++
+			}
+		}
+		return open == 0, fmt.Sprint(open, " of ", len(commits), " have not ended")
+	})
+	var cancelled []string
+	for index, commit := range commits {
+		if commit.code != codes.OK || len(commit.answers) != 1 {
+			v.c.t.Fatalf("the commit %d of an interrupt ended as %s with %d answers; want it answered once", index+1, commit.code, len(commit.answers))
+		}
+		cancelled = append(cancelled, decoded(v.c.t, commit.answers[0], &agentcontrollerv1.CommitInputsResponse{}).GetCommitted().GetInterrupt().GetCancelledRuntimeInputIds()...)
+	}
+	return len(commits), cancelled
+}
+
 func (v *conversation) restartRuntime(settings ...string) {
 	v.c.t.Helper()
 	v.runtime.signal(syscall.SIGTERM)
@@ -309,13 +332,9 @@ func TestAnInterruptInTheMiddleOfAReplyKeepsItsFinishedPartEndsTheRequestOnceAnd
 			settled++
 		}
 	}
-	var cancelled []string
-	commits := v.interruptCommits(session)
-	for _, commit := range commits {
-		cancelled = append(cancelled, decoded(t, commit.answers[0], &agentcontrollerv1.CommitInputsResponse{}).GetCommitted().GetInterrupt().GetCancelledRuntimeInputIds()...)
-	}
-	if settled != 1 || len(commits) != 2 || !reflect.DeepEqual(cancelled, []string{waited}) {
-		t.Fatalf("the request was ended for an interrupt %d times, the interrupts were committed by %d calls and cancelled %q; want one end, a commit for each interrupt and the one message that waited, %s, cancelled once", settled, len(commits), cancelled, waited)
+	commits, cancelled := v.cancelledByTheInterruptCommits(session)
+	if settled != 1 || commits != 2 || !reflect.DeepEqual(cancelled, []string{waited}) {
+		t.Fatalf("the request was ended for an interrupt %d times, the interrupts were committed by %d calls and cancelled %q; want one end, a commit for each interrupt and the one message that waited, %s, cancelled once", settled, commits, cancelled, waited)
 	}
 
 	v.provider.answers("next", "the next message", "the next reply")
@@ -733,11 +752,7 @@ func TestTwoInterruptsCancelTheMessageThatWaitedBehindAnOpenCallAndKeepTheMailOf
 		"agent_mail committed", "interrupt_control committed", "interrupt_control committed", "messages cancelled", "task_notification committed"}; !reflect.DeepEqual(stored, want) {
 		t.Fatalf("with both interrupts committed the Session's inputs are stored %q; want the message that waited cancelled and the mail and the end of the command kept, %q", stored, want)
 	}
-	var cancelled []string
-	for _, commit := range v.interruptCommits(session) {
-		cancelled = append(cancelled, decoded(t, commit.answers[0], &agentcontrollerv1.CommitInputsResponse{}).GetCommitted().GetInterrupt().GetCancelledRuntimeInputIds()...)
-	}
-	if !reflect.DeepEqual(cancelled, []string{steering}) {
+	if _, cancelled := v.cancelledByTheInterruptCommits(session); !reflect.DeepEqual(cancelled, []string{steering}) {
 		t.Fatalf("the interrupts cancelled %q; want the one message that waited, %s", cancelled, steering)
 	}
 	c.awaitRest(v.key, session)

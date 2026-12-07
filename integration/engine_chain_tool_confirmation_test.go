@@ -268,10 +268,12 @@ func TestCallsAllowedWhileNoRuntimeHoldsTheirThreadRunInTheModelsOrderWhenARunti
 		t.Fatalf("with no Runtime, the rows of the two allowed calls are %v; want %v", got, want)
 	}
 	laptop.wasSentNoOtherTool()
-	answers := c.inbox(session)
-	if got, want := statuses(answers), []string{"messages committed", "tool_confirmation queued", "tool_confirmation queued"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("with no Runtime the stored inputs are %q; want %q", got, want)
-	}
+	var answers []inboxRow
+	c.eventually("with no Runtime both answers wait in the queue, each try to deliver one to the killed Runtime given up", 30*time.Second, func() (bool, string) {
+		answers = c.inbox(session)
+		got := statuses(answers)
+		return reflect.DeepEqual(got, []string{"messages committed", "tool_confirmation queued", "tool_confirmation queued"}), fmt.Sprint(got)
+	})
 	runsBefore := len(v.inputsOfTheRunsOf(session))
 
 	v.startRuntime()
