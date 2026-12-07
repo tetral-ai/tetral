@@ -53,8 +53,15 @@ const IDLE_LEFT: Duration = Duration::from_secs(33 * 60);
 const TOO_LARGE_A_POLICY: usize = 65_537;
 const REVIEW_DEADLINE: Duration = Duration::from_secs(90);
 const CLEANUP_ASKED_AGAIN_WITHIN: Duration = Duration::from_secs(16);
-const ATTEMPT_OF_A_CLEANUP: Duration = Duration::from_secs(3);
+const ONE_ATTEMPT_OF_A_CALL: Duration = Duration::from_secs(3);
+const RECORD_WRITTEN_AGAIN_WITHIN: Duration = Duration::from_secs(2);
 const SWEEP: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OnceSeen {
+    StaysHeld,
+    IsAnswered,
+}
 
 struct Dice(u64);
 
@@ -1321,6 +1328,27 @@ impl<'r, 'c> Mix<'r, 'c> {
     }
 
     async fn the_receipt_comes(&mut self) {
+        let ended = self.held_record.as_ref().is_some_and(|(_, record)| {
+            tokio::time::Instant::now().duration_since(record.at) >= ONE_ATTEMPT_OF_A_CALL
+        });
+        if ended {
+            self.note(
+                "the attempt of the held record has ended, and its write is awaited again"
+                    .to_owned(),
+            );
+            let step = Duration::from_millis(100);
+            let mut waited = Duration::ZERO;
+            while self.held_record.is_some() {
+                assert!(
+                    waited < RECORD_WRITTEN_AGAIN_WITHIN,
+                    "the write of a record whose attempt had ended was not sent again within {RECORD_WRITTEN_AGAIN_WITHIN:?}"
+                );
+                self.time_passes(step).await;
+                waited += step;
+            }
+            self.rest().await;
+            return;
+        }
         if let Some((_, record)) = self.held_record.take() {
             self.note("the held record is stored".to_owned());
             self.turns.serve(record);
@@ -2001,15 +2029,12 @@ impl<'r, 'c> Mix<'r, 'c> {
             left -= step;
         }
         if cleaned {
-            self.a_live_attempt_of_each_cleanup_is_held().await;
+            self.a_live_attempt_of_each_cleanup_is_seen(OnceSeen::IsAnswered)
+                .await;
             self.cells.hit(
                 "a thread whose cleanup has no answer",
                 "stays in memory past its idle time",
             );
-            for (side, held) in std::mem::take(&mut self.held_cleanups) {
-                self.sides[side].hold_cleanup = false;
-                self.turns.serve(held);
-            }
             self.rest().await;
             self.passes(SWEEP * 2).await;
         }
@@ -2275,22 +2300,41 @@ impl<'r, 'c> Mix<'r, 'c> {
         {
             self.is_decided_as_recorded(side, "the write of its record was sent again");
         }
-        self.a_live_attempt_of_each_cleanup_is_held().await;
+        self.a_live_attempt_of_each_cleanup_is_seen(OnceSeen::StaysHeld)
+            .await;
     }
 
-    async fn a_live_attempt_of_each_cleanup_is_held(&mut self) {
+    async fn a_live_attempt_of_each_cleanup_is_seen(&mut self, once_seen: OnceSeen) {
+        let mut not_seen: Vec<(usize, &'static str)> = self
+            .held_cleanups
+            .iter()
+            .map(|(side, held)| (*side, held.method))
+            .collect();
         for _ in 0..CLEANUP_ASKED_AGAIN_WITHIN.as_secs() {
             let now = tokio::time::Instant::now();
-            let ended = self
-                .held_cleanups
-                .iter()
-                .any(|(_, held)| now.duration_since(held.at) >= ATTEMPT_OF_A_CLEANUP);
-            if !ended {
+            for cleanup in not_seen.clone() {
+                let live = self.held_cleanups.iter().position(|(side, held)| {
+                    (*side, held.method) == cleanup
+                        && now.duration_since(held.at) < ONE_ATTEMPT_OF_A_CALL
+                });
+                let Some(live) = live else {
+                    continue;
+                };
+                not_seen.retain(|other| *other != cleanup);
+                if once_seen == OnceSeen::IsAnswered {
+                    let (side, held) = self.held_cleanups.remove(live);
+                    self.sides[side].hold_cleanup = false;
+                    self.turns.serve(held);
+                }
+            }
+            if not_seen.is_empty() {
                 return;
             }
             self.time_passes(Duration::from_secs(1)).await;
         }
-        panic!("a cleanup whose answer is withheld was not asked again");
+        panic!(
+            "of the cleanups whose answers are withheld, {not_seen:?} (side and call) were not asked again within {CLEANUP_ASKED_AGAIN_WITHIN:?}, each watched by itself"
+        );
     }
 
     async fn recovers(&mut self) {
