@@ -53,5 +53,11 @@ time = { version = "=0.3.55", features = ["formatting", "parsing"] }
 tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["std", "registry"] }
 
+[profile.test]
+opt-level = 1
+
+[profile.test.package."*"]
+opt-level = 2
+
 [profile.release]
 panic = "unwind"
