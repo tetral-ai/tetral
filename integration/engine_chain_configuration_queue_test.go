@@ -98,6 +98,7 @@ func (c *engineChain) inbox(session string) []inboxRow {
 }
 
 func TestEngineChainConfigurationUpdateQueuesInArrivalOrder(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.developer = enginetest.NewDeveloper(t)
 	c.init()
