@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use prost::Message;
 use serde_json::{Value, json};
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_kernel::{Either, Spawner, Task, either};
+use tetral_runtime_kernel::{Either, Spawner, Task, either, race};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::{
     admit_tool_call_response, admit_tool_control_response, append_runtime_notification_response,
@@ -2161,10 +2161,25 @@ pub fn apart_from_turn_writes(
     turn_writes: TurnWrites,
 ) -> (FakeAgentController, Task<()>) {
     let (others, apart) = held_calls();
+    let stop = owner.signal();
     let taking = owner.spawn(async move {
         let mut threads: BTreeMap<String, StoredThread> = BTreeMap::new();
         let mut unanswered = Vec::new();
-        while let Some(call) = agent_controller.next_while_open().await {
+        loop {
+            let call = if stop.is_stopped() {
+                agent_controller.next_while_open().await
+            } else {
+                match race(&stop, agent_controller.next_while_open()).await {
+                    Ok(call) => call,
+                    Err(_) => {
+                        unanswered.clear();
+                        continue;
+                    }
+                }
+            };
+            let Some(call) = call else {
+                return;
+            };
             if !TURN_WRITES.contains(&call.method) {
                 if others.send(call).is_err() {
                     return;
@@ -2172,6 +2187,7 @@ pub fn apart_from_turn_writes(
                 continue;
             }
             match turn_writes {
+                TurnWrites::HeldUnanswered if stop.is_stopped() => drop(call),
                 TurnWrites::HeldUnanswered => unanswered.push(call),
                 TurnWrites::Stored => {
                     let thread = call

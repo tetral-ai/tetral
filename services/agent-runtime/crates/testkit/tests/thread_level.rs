@@ -1630,7 +1630,7 @@ fn a_cleanup_ends_the_residency_whatever_its_threads_hold_and_asks_the_agent_con
     ] {
         let recorded = recorded_telemetry();
         let _installed = recorded.telemetry.install_scoped();
-        run(TestClock::RealOnOneThread, async {
+        run(TestClock::Paused, async {
             let mut harness = start(&recorded);
             let neighbour = idle_thread_in_memory(&mut harness, "sesn_n", "sthr_n", "main").await;
             let holding = deliver_loaded(
@@ -3407,7 +3407,7 @@ fn a_cleanup_ends_the_held_first_load_of_its_session_or_drops_the_session_once_p
     ] {
         let recorded = recorded_telemetry();
         let _installed = recorded.telemetry.install_scoped();
-        run(TestClock::RealOnOneThread, async {
+        run(TestClock::Paused, async {
             let mut harness = start(&recorded);
             let resident = idle_thread_in_memory(&mut harness, "sesn_t", "sthr_t", "main").await;
             let mut delivery = Some(
@@ -3834,7 +3834,7 @@ async fn thread_steps(steps: &[ThreadStep]) -> (Vec<String>, Option<Vec<String>>
 fn a_thread_that_answered_it_may_leave_admits_no_input_before_it_leaves_and_one_that_admitted_an_input_stays()
  {
     use ThreadStep::*;
-    run(TestClock::RealOnOneThread, async {
+    run(TestClock::Paused, async {
         let mut outcomes = Vec::new();
         for steps in [vec![LeaveIfIdle, Accept], vec![Accept, LeaveIfIdle]] {
             outcomes.push(thread_steps(&steps).await);
