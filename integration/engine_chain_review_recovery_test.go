@@ -46,6 +46,7 @@ func (r *reviewedCommands) theRuntimeIsKilledAndStartedAgain() {
 }
 
 func TestTheDenialsOfARunAreCountedAcrossAKilledRuntime(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	first, second, third, fourth, fifth := r.reviewed("sudo make first"), r.reviewed("sudo make second"), r.reviewed("sudo make third"), r.reviewed("sudo make fourth"), r.reviewed("sudo make fifth")
 	r.willBeAnswered(first, denying("First."))
@@ -70,6 +71,7 @@ func TestTheDenialsOfARunAreCountedAcrossAKilledRuntime(t *testing.T) {
 }
 
 func TestADenialDeclaredBeforeTheRuntimeIsKilledKeepsItsTextAndCountsInTheRun(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	first, second, third, fourth := r.reviewed("sudo make first"), r.reviewed("sudo make second"), r.reviewed("sudo make third"), r.reviewed("sudo make fourth")
 	r.willBeAnswered(first, denying("First."))
@@ -99,6 +101,7 @@ func TestADenialDeclaredBeforeTheRuntimeIsKilledKeepsItsTextAndCountsInTheRun(t 
 }
 
 func TestARecordOfADenialWhoseCallWasNeverDeclaredDoesNotCountInTheRunAndTheCallIsReviewedAgain(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t, "TETRAL_RUNTIME_APPROVAL_REVIEW_MAX_DENIALS_PER_TURN=1")
 	first, second := r.reviewed("sudo make first"), r.reviewed("sudo make second")
 	r.willBeAnswered(first, denying("Before the loss."))
@@ -152,6 +155,7 @@ func recordOf(kind string) func(request []byte) bool {
 }
 
 func TestADenialAtTheDeadlineDeclaredBeforeTheRuntimeIsKilledIsWrittenOnceWithTheDeadlinesText(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t, reviewsEndAfterTwoSeconds)
 	command := r.reviewed("sudo make")
 	r.willBeJudged(command, allowing())
@@ -179,6 +183,7 @@ func TestADenialAtTheDeadlineDeclaredBeforeTheRuntimeIsKilledIsWrittenOnceWithTh
 }
 
 func TestARuntimeKilledWhileTheReviewersCommandRunsLeavesNothingOpenAndTheCommandIsReviewedAgain(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	command := r.reviewed("sudo make")
 	r.v.provider.expect(providerExpectation{ID: "looks first", Route: reviewerRoute, Credential: openaiPlatformKey, Review: &providerReview{Action: quoted(command)},
@@ -206,6 +211,7 @@ func TestARuntimeKilledWhileTheReviewersCommandRunsLeavesNothingOpenAndTheComman
 }
 
 func TestAnInterruptWhileTheRecordOfAnAllowedReviewIsBeingWrittenLeavesTheCommandUndeclaredAndUnrun(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	toRuntime := r.v.reachTheRuntimeThroughARelay()
 	command := r.reviewed("sudo make")
@@ -229,6 +235,7 @@ func TestAnInterruptWhileTheRecordOfAnAllowedReviewIsBeingWrittenLeavesTheComman
 }
 
 func TestAReplyThatTheGatewayEndsForGoodWhileTheRecordOfAnAllowedReviewIsBeingWrittenLeavesTheCommandUndeclaredAndUnrun(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	command := r.reviewed("sudo make")
 	r.willBeAnswered(command, allowing())
@@ -260,6 +267,7 @@ func TestAReplyThatTheGatewayEndsForGoodWhileTheRecordOfAnAllowedReviewIsBeingWr
 }
 
 func TestARuntimeToldToStopWaitsForTheReviewItAwaitsAndHandsTheThreadOverWithTheDenialStored(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	command := r.reviewed("sudo make")
 	awaited := r.willBeJudged(command, denying("Too risky."))
@@ -300,6 +308,7 @@ func TestARuntimeToldToStopWaitsForTheReviewItAwaitsAndHandsTheThreadOverWithThe
 }
 
 func TestARuntimeToldToStopThatCannotEndAReviewInTimeLeavesItToTheRepairAndTheNextRuntimeHasTheCommandReviewedAgain(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t, "TETRAL_RUNTIME_DRAIN_TIMEOUT_MS=1000")
 	command := r.reviewed("sudo make")
 	awaited := r.willBeJudged(command, allowing())

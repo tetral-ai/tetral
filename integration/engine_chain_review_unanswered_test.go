@@ -88,6 +88,7 @@ func (r *reviewedCommands) theRuntimeToldToStopHandsTheSessionOver() {
 }
 
 func TestAReviewersCommandWhoseDeclarationHasNoKnownAnswerIsLookedUpByItsWriteAfterItsRequestEndedAndHoldsOneResultOnlyWhenItIsStoredAndTheSessionIsHandedOver(t *testing.T) {
+	besideOtherTests(t)
 	const ok = "OK after 1 answers"
 	for _, declaration := range []struct {
 		name         string
@@ -147,6 +148,7 @@ func TestAReviewersCommandWhoseDeclarationHasNoKnownAnswerIsLookedUpByItsWriteAf
 }
 
 func TestACancelOrASettlementOfAReviewersCommandAtItsMachineOfWhichNoAnswerArrivesIsAskedAgainAndTheMachineIsToldToCancelOnceAndTheCallHoldsOneResult(t *testing.T) {
+	besideOtherTests(t)
 	const ok = "OK after 1 answers"
 	for _, unanswered := range []struct {
 		name   string
@@ -198,6 +200,7 @@ func TestACancelOrASettlementOfAReviewersCommandAtItsMachineOfWhichNoAnswerArriv
 }
 
 func TestTheCleanupOfAReviewWhoseSessionWentToANewProcessWritesNothingAfterItsFirstAnswerThatSaysSo(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	v, c := r.v, r.v.c
 	command := r.reviewed("sudo make")
@@ -256,6 +259,7 @@ func TestTheCleanupOfAReviewWhoseSessionWentToANewProcessWritesNothingAfterItsFi
 }
 
 func TestAReviewWhoseReviewerThreadIsGivenAfterItsDeadlineAsksNoModelAndDeniesItsCommandAndOneWhoseThreadIsGivenInTimeIsAsked(t *testing.T) {
+	besideOtherTests(t)
 	t.Run("given after the deadline", func(t *testing.T) {
 		r := commandsUnderReview(t, reviewsEndAfterTwoSeconds)
 		command := r.reviewed("sudo make")
@@ -328,6 +332,7 @@ const (
 )
 
 func TestAReviewThatEndsWhileTheWriteOfABlockOfItsReplyHasNoAnswerEndsItsReplyBeforeThatAnswerAndSettlesWhatTheWriteStoredOnceItArrives(t *testing.T) {
+	besideOtherTests(t)
 	const (
 		said     = "Reads the build file first."
 		thought  = "weighs what the command changes"

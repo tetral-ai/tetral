@@ -54,6 +54,7 @@ func (c *engineChain) releasedAndTakenByTheNextSession(provider *fakeProvider, k
 }
 
 func TestEngineChainArchivedSessionIdleReleaseFreesCapacityForNextSession(t *testing.T) {
+	besideOtherTests(t)
 	c, provider, key, agent := newOneSlotChain(t, "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1s")
 	archived := c.createSession(key, agent)
 	provider.answers("first", "a message that takes the one place", "a reply from the one place")
@@ -77,6 +78,7 @@ func TestEngineChainArchivedSessionIdleReleaseFreesCapacityForNextSession(t *tes
 }
 
 func TestEngineChainDeletedSessionCleansBindingAttachmentsAndFreesCapacity(t *testing.T) {
+	besideOtherTests(t)
 	c, provider, key, agent := newOneSlotChain(t)
 	deleted := c.createSession(key, agent)
 	provider.expect(providerExpectation{ID: "image", Answer: textReply("a reply to the image")})

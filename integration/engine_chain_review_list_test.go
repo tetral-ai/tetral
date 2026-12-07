@@ -116,6 +116,7 @@ func prefixed(prefix string, lines []string) []string {
 }
 
 func TestOfTwoReadsOfTheMessageListThatAreOutTogetherTheReviewOfAChildIsGivenTheMessageDeliveredSinceWhicheverIsAnsweredFirstAndTheNextRuntimeListsTheSame(t *testing.T) {
+	besideOtherTests(t)
 	for _, answeredFirst := range []string{"the read of the child that holds the older rows", "the read of the main thread that holds the newest row"} {
 		t.Run(answeredFirst, func(t *testing.T) {
 			l := aChildWhoseListOwesAReadAfterTheThirdMessageWasTakenBack(t)
@@ -174,6 +175,7 @@ func TestOfTwoReadsOfTheMessageListThatAreOutTogetherTheReviewOfAChildIsGivenThe
 }
 
 func TestAMessageThatTheBudgetLeavesOutWhileAReadOfTheListIsOutHasTheListReadAgainAndOneThatFitsToTheByteIsKeptAndTheNextRuntimeListsTheSame(t *testing.T) {
+	besideOtherTests(t)
 	for _, bytesOfTheFourth := range []int{600, 601} {
 		t.Run(fmt.Sprintf("a fourth message of %d bytes before one of 400", bytesOfTheFourth), func(t *testing.T) {
 			l := aChildWhoseListOwesAReadAfterTheThirdMessageWasTakenBack(t)
@@ -272,6 +274,7 @@ func (l *readsOfTheList) theChildIsDeniedAndAsksForItsNextCommand(review heldRev
 }
 
 func TestAMessageOlderThanTheOneACutReadOfTheListBeginsAtIsNotListedBeforeTheMessageBetweenThemIsGivenToTheRuntimeAndIsListedOnceTheNewestIsTakenBackAsTheNextRuntimeListsIt(t *testing.T) {
+	besideOtherTests(t)
 	for _, given := range []string{"the older message is given to the Runtime before the read is answered", "the older message is given to the Runtime once the read is answered"} {
 		t.Run(given, func(t *testing.T) {
 			v := newRelayedConversation(t, aListOfAThousandBytes, "TETRAL_RUNTIME_APPROVAL_REVIEW_MAX_DENIALS_PER_TURN=6")
@@ -355,6 +358,7 @@ func TestAMessageOlderThanTheOneACutReadOfTheListBeginsAtIsNotListedBeforeTheMes
 }
 
 func TestAReadOfTheMessageListThatIsAnsweredWhenTheListOwesNoReadIsNotTakenThoughItsOlderMessageWouldFitBesideTheNewestAndTheNextRuntimeListsTheSame(t *testing.T) {
+	besideOtherTests(t)
 	l := aChildWhoseListOwesAReadAfterTheThirdMessageWasTakenBack(t)
 	m, r := l.m, l.m.r
 	v, c := r.v, r.v.c

@@ -144,6 +144,7 @@ func (c *engineChain) returnTo(held heldCheckpoint) {
 }
 
 func TestTheSameTurnAskedFromOneStoredCheckpointByTheRuntimeThatHeldItsSessionAndByOneThatLoadsItIsTheSameRequestAtEveryBoundary(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -357,6 +358,7 @@ func (p *comparedPoint) handedOverForTheMainThread(want int) []*providergatewayv
 }
 
 func TestACallAllowedAfterItWaitedIsFollowedByTheSameModelRequestFromTheRuntimeThatHeldItsThreadAndFromOneThatLoadsIt(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -400,6 +402,7 @@ func TestACallAllowedAfterItWaitedIsFollowedByTheSameModelRequestFromTheRuntimeT
 }
 
 func TestAMessageWhileACommandRunsInTheBackgroundIsFollowedByTheSameModelRequestFromTheRuntimeThatHeldItsThreadAndFromOneThatLoadsIt(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -442,6 +445,7 @@ func TestAMessageWhileACommandRunsInTheBackgroundIsFollowedByTheSameModelRequest
 }
 
 func TestTheLastEditsOfAReplyAreFollowedByTheSameModelRequestFromTheRuntimeThatHeldItsThreadAndFromOneThatLoadsItWithTheFirstResultStored(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")

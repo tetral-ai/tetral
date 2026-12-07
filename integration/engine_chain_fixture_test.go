@@ -75,6 +75,17 @@ func newEngineChainOn(t *testing.T, bin, databaseURL string, admin *sql.DB, init
 	return c
 }
 
+const chainTestsAtOnce = 6
+
+var chainTestsRunning = make(chan struct{}, chainTestsAtOnce)
+
+func besideOtherTests(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	chainTestsRunning <- struct{}{}
+	t.Cleanup(func() { <-chainTestsRunning })
+}
+
 var portBlocksGiven struct {
 	sync.Mutex
 	bases []int

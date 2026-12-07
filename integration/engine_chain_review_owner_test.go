@@ -104,6 +104,7 @@ func (r *reviewedCommands) handsItsSessionOverOnceTheReviewersCommandHoldsItsRes
 }
 
 func TestAThreadWhoseIdleWriteHadNoKnownAnswerIsReadAgainOnlyOnceTheCommandOfItsReviewerHoldsItsResult(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	command := r.reviewed("sudo make")
 	closeouts := r.aReviewersCommandWillBeStoredWithNoCloseoutReachingAgentController(command)
@@ -131,6 +132,7 @@ func TestAThreadWhoseIdleWriteHadNoKnownAnswerIsReadAgainOnlyOnceTheCommandOfIts
 }
 
 func TestARuntimeToldToStopReleasesItsSessionOnlyOnceTheCommandOfItsReviewerHoldsItsResult(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	command := r.reviewed("sudo make")
 	closeouts := r.aReviewersCommandWillBeStoredWithNoCloseoutReachingAgentController(command)
@@ -155,6 +157,7 @@ func (r *reviewedCommands) theRuntimeRecorded(event string) int {
 }
 
 func TestARuntimeToldToStopThatCannotSettleTheCommandOfItsReviewerInItsDrainTimeEndsWithAFailureAndTheRepairSettlesTheCommandOnce(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t, "TETRAL_RUNTIME_DRAIN_TIMEOUT_MS=2000")
 	command := r.reviewed("sudo make")
 	closeouts := r.aReviewersCommandWillBeStoredWithNoCloseoutReachingAgentController(command)
@@ -193,6 +196,7 @@ func TestARuntimeToldToStopThatCannotSettleTheCommandOfItsReviewerInItsDrainTime
 }
 
 func TestARuntimeToldToStopWhoseReleaseHasNoAnswerEndsWithAFailureAndKeepsTheOneResultOfItsReviewersCommand(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	command := r.reviewed("sudo make")
 	closeouts := r.aReviewersCommandWillBeStoredWithNoCloseoutReachingAgentController(command)
@@ -224,6 +228,7 @@ func TestARuntimeToldToStopWhoseReleaseHasNoAnswerEndsWithAFailureAndKeepsTheOne
 }
 
 func TestAnArchivedSessionIsReleasedWithTheCommandOfItsReviewerSettledAndItsPlaceIsTakenByTheNextSession(t *testing.T) {
+	besideOtherTests(t)
 	for _, closeout := range []string{"answered before the archive", "held until the Session is released"} {
 		t.Run("with the closeout "+closeout, func(t *testing.T) {
 			v := newRelayedConversationWithPlacesFor(t, 1, "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1s", "TETRAL_LOG_LEVEL=debug")
@@ -273,6 +278,7 @@ func TestAnArchivedSessionIsReleasedWithTheCommandOfItsReviewerSettledAndItsPlac
 }
 
 func TestAnArchivedSessionWhoseRuntimeIsLostBeforeItIsReleasedHoldsOneResultOfItsReviewersCommandAndItsPlaceIsTakenByTheNextSession(t *testing.T) {
+	besideOtherTests(t)
 	for _, closeout := range []string{"answered before the archive", "held when the Runtime is lost"} {
 		t.Run("with the closeout "+closeout, func(t *testing.T) {
 			v := newRelayedConversationWithPlacesFor(t, 1, "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1h", "TETRAL_LOG_LEVEL=debug")
@@ -335,6 +341,7 @@ func TestAnArchivedSessionWhoseRuntimeIsLostBeforeItIsReleasedHoldsOneResultOfIt
 }
 
 func TestAThreadIsKeptInMemoryForTheCleanupOfAReviewBesideItsFirstAloneAndIsDroppedOnceThatCleanupIsAnswered(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t, "TETRAL_RUNTIME_THREAD_IDLE_MS=600", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=150")
 	v, c := r.v, r.v.c
 	commands := []map[string]any{r.reviewed("make first"), r.reviewed("make second")}
@@ -394,6 +401,7 @@ func TestAThreadIsKeptInMemoryForTheCleanupOfAReviewBesideItsFirstAloneAndIsDrop
 }
 
 func TestAChildThatFailsLeavesTheCommandOfItsReviewerWithOneResultAndItsParentToldOnceAndItsSiblingAtWork(t *testing.T) {
+	besideOtherTests(t)
 	for _, closeout := range []string{"answered before the child fails", "held until the child has failed"} {
 		t.Run("with the closeout "+closeout, func(t *testing.T) {
 			v := newRelayedConversation(t)
@@ -456,6 +464,7 @@ func TestAChildThatFailsLeavesTheCommandOfItsReviewerWithOneResultAndItsParentTo
 }
 
 func TestAThreadWhoseReplyEndsForGoodWhileAWriteOfItsReviewersReplyHasNoAnswerEndsThatReviewAtOnceAndDeclaresAndRecordsNothing(t *testing.T) {
+	besideOtherTests(t)
 	for _, block := range []string{"a text", "a thought", "a command"} {
 		t.Run("of "+block, func(t *testing.T) {
 			r := commandsUnderReview(t)

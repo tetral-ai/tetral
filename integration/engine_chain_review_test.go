@@ -16,6 +16,7 @@ const deniedForWantOfADecision = "Permission to use exec_command has been denied
 	"Proceed only with a materially safer alternative, or if the user explicitly approves the action after being informed of the risk. Otherwise, stop and request user input."
 
 func TestAReplyOfThreeCommandsIsReadToItsEndWhileTheFirstRunsAndTheOneThatNeedsReviewIsJudgedOnceTheFirstHasEndedAndIsDeniedWhenTheReviewersProviderFails(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -186,6 +187,7 @@ func with(lines []string, more ...string) []string {
 }
 
 func TestACommandThatNeedsReviewIsJudgedWithTheResultOfTheCommandBeforeItAndRunsWhenTheReviewerAllowsIt(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	first, second := r.free("make first"), r.reviewed("sudo make second")
 	review := r.willBeJudged(second, allowing())
@@ -208,6 +210,7 @@ func TestACommandThatNeedsReviewIsJudgedWithTheResultOfTheCommandBeforeItAndRuns
 }
 
 func TestOfTwoCommandsThatNeedReviewTheSecondIsJudgedOnceTheDenialOfTheFirstIsStored(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	first, second := r.reviewed("sudo make first"), r.reviewed("sudo make second")
 	one, two := r.willBeJudged(first, denying("Too risky.")), r.willBeJudged(second, allowing())
@@ -242,6 +245,7 @@ func TestOfTwoCommandsThatNeedReviewTheSecondIsJudgedOnceTheDenialOfTheFirstIsSt
 }
 
 func TestACommandThatNeedsNoReviewStartsBesideAnAllowedOneAndTheNextReviewWaitsForTheResultsOfBoth(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	first, second, third := r.reviewed("sudo make first"), r.free("make second"), r.reviewed("sudo make third")
 	one, three := r.willBeJudged(first, allowing()), r.willBeJudged(third, allowing())
@@ -278,6 +282,7 @@ func TestACommandThatNeedsNoReviewStartsBesideAnAllowedOneAndTheNextReviewWaitsF
 const streamLimit = 2 * time.Second
 
 func TestAReviewThatLastsLongerThanTheStreamsTimeLimitIsNotEndedAndItsCommandRuns(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t, fmt.Sprintf("TETRAL_RUNTIME_PROVIDER_STREAM_TIMEOUT_MS=%d", streamLimit.Milliseconds()))
 	command := r.reviewed("sudo make")
 	review := r.willBeJudged(command, allowing())
@@ -332,6 +337,7 @@ func (r *reviewedCommands) aCutReplyIsJudged(answer providerAnswer) (map[string]
 }
 
 func TestAReplyCutAfterACommandThatNeedsReviewKeepsTheReviewAndTheAllowedCommandIsDeclaredBeforeTheRequestEndsAsFailed(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	command, review := r.aCutReplyIsJudged(allowing())
 	r.v.provider.expect(providerExpectation{ID: "sums up", Contains: "built", Answer: textReply("Done.")})
@@ -356,6 +362,7 @@ func TestAReplyCutAfterACommandThatNeedsReviewKeepsTheReviewAndTheAllowedCommand
 }
 
 func TestAReplyCutAfterACommandThatNeedsReviewKeepsTheReviewAndTheDeniedCommandIsDeclaredBeforeTheRequestEndsAsFailed(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	command, review := r.aCutReplyIsJudged(denying("Too risky."))
 	tooRisky := deniedBecause("exec_command", "Too risky.")
@@ -374,6 +381,7 @@ func TestAReplyCutAfterACommandThatNeedsReviewKeepsTheReviewAndTheDeniedCommandI
 }
 
 func TestARequestThatTheProviderRefusesForGoodReachesTheRuntimeAsAFailureThatIsNotTriedAgainAndEndsTheThread(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	command := r.reviewed("sudo make")
 	review := r.willBeJudged(command, allowing())
@@ -411,6 +419,7 @@ func TestARequestThatTheProviderRefusesForGoodReachesTheRuntimeAsAFailureThatIsN
 }
 
 func TestAReplyThatTheGatewayEndsForGoodBehindManyBlocksWhileItsFirstCommandRunsDeclaresNoCommandAfterTheFirstAndSendsTheMachineNoOther(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -463,6 +472,7 @@ func TestAReplyThatTheGatewayEndsForGoodBehindManyBlocksWhileItsFirstCommandRuns
 }
 
 func TestAReviewThatIsAwaitedIsEndedAtOnceWhenTheGatewayEndsTheReplyForGoodBehindMoreBlocksThanARequestMayHoldAndNoCommandIsDeclared(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t)
 	command := r.reviewed("sudo make")
 	review := r.willBeJudged(command, allowing())

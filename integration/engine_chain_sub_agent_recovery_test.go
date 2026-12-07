@@ -109,6 +109,7 @@ func resultAbout(worker, last string) string {
 }
 
 func TestACallToOpenOrToWriteToASubAgentWhoseRuntimeIsLostBeforeTheControllerTookItGetsTheResultThatItTookNoEffectAndIsNotMadeAgain(t *testing.T) {
+	besideOtherTests(t)
 	for _, lost := range []struct {
 		tool, method string
 		call         providerReplyEvent
@@ -160,6 +161,7 @@ func TestACallToOpenOrToWriteToASubAgentWhoseRuntimeIsLostBeforeTheControllerToo
 }
 
 func TestACallThatOpenedOrWroteToASubAgentIsFollowedByTheSameModelRequestFromTheRuntimeThatHeldItsThreadAndFromOneThatLoadsItAndItsEffectIsStoredOnce(t *testing.T) {
+	besideOtherTests(t)
 	for _, made := range []struct {
 		tool, method string
 		atWork       int
@@ -260,6 +262,7 @@ func (l *leadOfAWorker) isAnsweredByTheRuntimeThatHeldItAndByTheRepair(tool, wor
 }
 
 func TestACloseAcceptedBeforeItsRuntimeIsLostEndsWithTheResultOfItsEndUnderTheRuntimeThatHeldItAndWithTheResultThatItWasAcceptedUnderTheRepairAndEverythingElseIsTheSame(t *testing.T) {
+	besideOtherTests(t)
 	l := aLeadOfAWorker(t)
 	v, c := l.v, l.v.c
 	worker := l.opensAWorkerThatRests()
@@ -277,6 +280,7 @@ func TestACloseAcceptedBeforeItsRuntimeIsLostEndsWithTheResultOfItsEndUnderTheRu
 }
 
 func TestAReopeningAcceptedBeforeItsRuntimeIsLostEndsWithTheResultOfItsEndUnderTheRuntimeThatHeldItAndWithTheResultThatItWasAcceptedUnderTheRepairAndEverythingElseIsTheSame(t *testing.T) {
+	besideOtherTests(t)
 	l := aLeadOfAWorker(t)
 	v, c := l.v, l.v.c
 	worker := l.opensAWorkerThatRests()
@@ -311,6 +315,7 @@ func (v *conversation) theRuntimeToldToStopDrains() {
 }
 
 func TestTheLossOfARuntimeAndTheStopOfTheNextWhileOneSubAgentWaitsForItsDeveloperAndTheMainThreadWaitsForOneAtWorkAreFollowedByTheSameModelRequestsAsUnderTheRuntimeThatKeptThem(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")

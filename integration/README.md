@@ -61,7 +61,7 @@ project name of its own.
 
 Each test uses a home folder of its own under the test's temporary directory
 and a free block of 50 ports between 10000 and 32049, below the ports the
-system gives to outgoing connections, so tests of one run do not meet, and nothing
+system gives to outgoing connections, a block no other test of the run was given, so tests of one run do not meet, and nothing
 touches `.tetral-server/` or the ports 7700 to 7799 of a system you run
 yourself.
 
@@ -503,6 +503,7 @@ rows.
 | kill or find a process | `c.kill("runtime-1")`, `c.pid("entry")` |
 | more Runtimes, or none | `c.writeRuntime(id, grpcOffset, httpOffset, capacity)` before `start`; `c.removeRuntime("runtime-1")`; `c.startRuntime(…)` starts one by hand so that the test owns its process |
 | call `runtimeapi` as a Runtime would | `c.runtimeAPIAs("runtime-1")` with `c.scopeOf(session, binding)` |
+| run beside other tests | `besideOtherTests(t)` as the test's first line: the tests that hold it run side by side, at most six at once, after the tests that do not; a test whose two writes are sent at the same time asserts no order between them |
 | a setting of a process | `c.env = append(c.env, "NAME=value")` before `c.start()`, for the settings the launcher passes on ([its README](../internal/launcher/README.md#commands)) |
 | an Agent Controller of the test's own, beside the first or after it ended | `c.startController(grpcOffset, httpOffset, settings…)` returns its PID |
 | the commands a Runtime served, in order | `c.awaitServed("runtime-1", want)` waits until the log holds as many and compares them all; `c.runtimeCalls("runtime-1")` reads them once. Both need `TETRAL_LOG_LEVEL=debug` |

@@ -107,6 +107,7 @@ func aChildWhoseCommandKeepsRunning(t *testing.T, itsRequestStaysOpen bool) *chi
 }
 
 func TestTheEndOfAChildsCommandThatComesBeforeDuringOrAfterItsCloseIsParkedWhileTheChildIsClosedAndReadOnceWhenItIsReopened(t *testing.T) {
+	besideOtherTests(t)
 	for _, comes := range []string{"before", "during", "after"} {
 		t.Run(comes, func(t *testing.T) {
 			s := aChildWhoseCommandKeepsRunning(t, comes == "before")
@@ -208,6 +209,7 @@ func TestTheEndOfAChildsCommandThatComesBeforeDuringOrAfterItsCloseIsParkedWhile
 }
 
 func TestMailAndACommandsEndThatReachAChildReopenedBeforeItsRuntimeHeardThatItsCloseIsStoredAreReadOnceWithNoFurtherDelivery(t *testing.T) {
+	besideOtherTests(t)
 	s := aChildWhoseCommandKeepsRunning(t, false)
 	v, c := s.v, s.v.c
 	closesTheChild := ofTheThread(s.child, commitsAnInterrupt)

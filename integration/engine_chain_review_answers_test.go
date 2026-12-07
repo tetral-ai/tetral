@@ -151,6 +151,7 @@ func (r *reviewedCommands) storedRowsThatHold(words string) [2]int {
 }
 
 func TestEachAnswerOfTheReviewerDecidesItsCommandAsItsKindSays(t *testing.T) {
+	besideOtherTests(t)
 	type outcome struct {
 		answer     providerAnswer
 		runs       bool
@@ -240,6 +241,7 @@ func TestEachAnswerOfTheReviewerDecidesItsCommandAsItsKindSays(t *testing.T) {
 const reviewsEndAfterTwoSeconds = "TETRAL_RUNTIME_APPROVAL_REVIEW_TIMEOUT_MS=2000"
 
 func TestAReviewWithNoAnswerByItsDeadlineIsEndedAtTheProviderAndDeniesItsCommandWhileTheTurnGoesOn(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t, reviewsEndAfterTwoSeconds)
 	command := r.reviewed("sudo make")
 	review := r.willBeJudged(command, allowing())
@@ -264,6 +266,7 @@ func TestAReviewWithNoAnswerByItsDeadlineIsEndedAtTheProviderAndDeniesItsCommand
 }
 
 func TestAReviewOfSeveralRequestsIsEndedAtTheDeadlineOfTheWholeReview(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t, reviewsEndAfterTwoSeconds)
 	command := r.reviewed("sudo make")
 	r.v.provider.expect(providerExpectation{ID: "looks first", Route: reviewerRoute, Credential: openaiPlatformKey, Review: &providerReview{Action: quoted(command)},
@@ -314,6 +317,7 @@ func (r *reviewedCommands) results() []string {
 }
 
 func TestTheFourthCommandThatNeedsReviewInARunOfThreeDenialsIsDeniedWithNoReviewUntilTheNextRun(t *testing.T) {
+	besideOtherTests(t)
 	r := commandsUnderReview(t, reviewsEndAfterTwoSeconds)
 	first, second, third, fourth, fifth, sixth := r.reviewed("sudo make first"), r.reviewed("sudo make second"), r.reviewed("sudo make third"),
 		r.reviewed("sudo make fourth"), r.reviewed("sudo make fifth"), r.reviewed("sudo make sixth")

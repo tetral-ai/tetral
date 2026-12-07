@@ -267,6 +267,7 @@ func (q *queuedInputs) pin(name string) {
 }
 
 func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAroundItArriveInOrder(t *testing.T) {
+	besideOtherTests(t)
 	limit := sessionrpc.MaxRuntimeCommandGRPCMessageBytes
 
 	t.Run("in memory", func(t *testing.T) {

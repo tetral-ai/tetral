@@ -8,6 +8,7 @@ import (
 )
 
 func TestAnAllowOfACallThatWaitedForTheDeveloperEndsTheReviewOfTheCommandAfterItAndTheCommandIsReviewedAgainWithThatCallsResult(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -74,6 +75,7 @@ func (r *reviewedCommands) mails() string {
 }
 
 func TestAMessageOfTheMainThreadToAChildWhoseReviewIsAwaitedIsDeliveredAndTheReviewOfTheRunThatTakesItGivesItAsAnAgentsMessage(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -127,6 +129,7 @@ func TestAMessageOfTheMainThreadToAChildWhoseReviewIsAwaitedIsDeliveredAndTheRev
 }
 
 func TestTheFinalAnswerOfAChildToAMainThreadWhoseReviewIsAwaitedIsDeliveredAndTheReviewOfTheRunThatTakesItGivesItAsAnAgentsMessage(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -171,6 +174,7 @@ func TestTheFinalAnswerOfAChildToAMainThreadWhoseReviewIsAwaitedIsDeliveredAndTh
 }
 
 func TestTheDenialsOfAChildsRunAreCountedApartFromItsParents(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t, "TETRAL_RUNTIME_APPROVAL_REVIEW_MAX_DENIALS_PER_TURN=1")
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")

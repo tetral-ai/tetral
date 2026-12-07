@@ -39,6 +39,7 @@ func (c *engineChain) archive(key, session string) {
 }
 
 func TestEngineChainAnIdleSessionIsArchivedWhileItsMessageWaitsAndTheMessageIsVoided(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	provider := c.withModel()
@@ -76,6 +77,7 @@ func TestEngineChainAnIdleSessionIsArchivedWhileItsMessageWaitsAndTheMessageIsVo
 }
 
 func TestEngineChainAnIdleThreadIsArchivedWhileItsMessageWaitsAndTheMessageIsVoided(t *testing.T) {
+	besideOtherTests(t)
 	c := newEngineChain(t)
 	c.init()
 	key := c.createWorkspace("first")
@@ -111,6 +113,7 @@ func TestEngineChainAnIdleThreadIsArchivedWhileItsMessageWaitsAndTheMessageIsVoi
 }
 
 func TestEngineChainAnIdleSessionIsArchivedWhileARuntimeHoldsItsMessageAndTheRuntimeLetsTheVoidedMessageGo(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t, "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1s")
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -183,6 +186,7 @@ func (c *engineChain) waitingForALockOf(holder int) []lockWaiter {
 }
 
 func TestEngineChainAThreadArchiveAndARuntimesStartOfARunAtTheSameTimeBothEndWithNoInternalError(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)

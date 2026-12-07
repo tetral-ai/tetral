@@ -90,6 +90,7 @@ func askedAgain(message, reply string) []string {
 }
 
 func TestAThreadWhoseRuntimeIsKilledWithAModelRequestOpenIsAskedAgainOnceUnderTheIdentityOfTheLoss(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	stored, sent := c.createSession(v.key, v.agent), c.createSession(v.key, v.agent)
@@ -165,6 +166,7 @@ func TestAThreadWhoseRuntimeIsKilledWithAModelRequestOpenIsAskedAgainOnceUnderTh
 }
 
 func TestAThreadWhoseRuntimeIsKilledDuringItsLastRetryEndsItsTurnWithAnErrorAndIsNotAskedAgain(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -204,6 +206,7 @@ func interruptedOnce(message string) []string {
 }
 
 func TestARuntimeKilledWithAnInterruptNotYetCommittedLeavesTheRequestToTheInterruptDeliveredAgain(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -248,6 +251,7 @@ func TestARuntimeKilledWithAnInterruptNotYetCommittedLeavesTheRequestToTheInterr
 }
 
 func TestARuntimeKilledAfterAnInterruptWasCommittedAndBeforeItsRunEndedHasTheRunEndedByTheRepair(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -279,6 +283,7 @@ func TestARuntimeKilledAfterAnInterruptWasCommittedAndBeforeItsRunEndedHasTheRun
 }
 
 func TestARuntimeKilledAfterAReplyWasStoredGetsOnlyTheRunsEndAndARunWithNoRequestOfItsOwnIsAsked(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	answeredRun, newRun := c.createSession(v.key, v.agent), c.createSession(v.key, v.agent)
@@ -315,6 +320,7 @@ func TestARuntimeKilledAfterAReplyWasStoredGetsOnlyTheRunsEndAndARunWithNoReques
 }
 
 func TestARuntimeToldToStopHandsAThreadThatWaitsToAskAgainToTheNextRuntimeUnderItsHandoff(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
@@ -348,6 +354,7 @@ func TestARuntimeToldToStopHandsAThreadThatWaitsToAskAgainToTheNextRuntimeUnderI
 }
 
 func TestARuntimeToldToStopThatCannotEndAStepInTimeLeavesItsThreadToTheRepairOfALostRuntime(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	v.runtime.signal(syscall.SIGTERM)
