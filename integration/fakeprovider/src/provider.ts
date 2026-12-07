@@ -277,8 +277,10 @@ export async function startFakeProvider(options: { readonly port: number; readon
 
   const control = async (request: Request, path: string[]): Promise<Response> => {
     if (request.method === "GET" && path.length === 1 && path[0] === "state") {
+      const asked = new URL(request.url).searchParams;
+      if (asked.get("only") === "count") return Response.json({ arrived: arrivals.length, violations: violations.length });
       const all = state();
-      if (new URL(request.url).searchParams.get("without") !== "bodies") return Response.json(all);
+      if (asked.get("without") !== "bodies") return Response.json(all);
       return Response.json({ ...all, arrivals: all.arrivals.map(({ body: _, headers: __, ...arrival }) => arrival) });
     }
     if (request.method === "POST" && path.length === 1 && path[0] === "model") {

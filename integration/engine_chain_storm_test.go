@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,6 +44,9 @@ func stormMustReach() []string {
 }
 
 type stormSession struct {
+	listed, unlisted     []map[string]any
+	listedTo             string
+	stored               int
 	marker, id, computer string
 	tools                []string
 	sent                 int
@@ -454,9 +458,40 @@ func (s *storm) theMachinesWork(finish bool) {
 	}
 }
 
+func (s *storm) eventsSoFar(session *stormSession) []map[string]any {
+	s.t.Helper()
+	stored := s.c.count(`SELECT count(*) FROM session_events WHERE session_id = $1`, session.id)
+	if stored == session.stored {
+		return append(slices.Clone(session.listed), session.unlisted...)
+	}
+	for {
+		query := url.Values{"limit": {"100"}}
+		if session.listedTo != "" {
+			query.Set("page", session.listedTo)
+		}
+		answer := s.c.call(http.MethodGet, "/v1/sessions/"+session.id+"/events?"+query.Encode(), apiKey(s.v.key), nil)
+		if answer.status != http.StatusOK {
+			s.t.Fatalf("list events: %d %s", answer.status, answer.body)
+		}
+		listed := answer.json(s.t)
+		data, _ := listed["data"].([]any)
+		page := make([]map[string]any, 0, len(data))
+		for _, item := range data {
+			event, _ := item.(map[string]any)
+			page = append(page, event)
+		}
+		next, _ := listed["next_page"].(string)
+		if next == "" {
+			session.unlisted, session.stored = page, stored
+			return append(slices.Clone(session.listed), page...)
+		}
+		session.listed, session.listedTo = append(session.listed, page...), next
+	}
+}
+
 func (s *storm) waiting(session *stormSession) []stormWait {
 	s.t.Helper()
-	return s.waitingIn(session, s.c.sessionEvents(s.v.key, session.id))
+	return s.waitingIn(session, s.eventsSoFar(session))
 }
 
 func (s *storm) waitingIn(session *stormSession, events []map[string]any) []stormWait {
@@ -589,9 +624,7 @@ func (s *storm) theCloudWorks() int {
 
 func (s *storm) rests() (bool, string) {
 	s.t.Helper()
-	if state, err := s.v.provider.stateWithoutBodies(); err != nil || len(state.Violations) != 0 {
-		s.t.Fatalf("the fake provider recorded %q, %v", state.Violations, err)
-	}
+	s.arrived()
 	s.takesWhatTheMachinesWereSent()
 	if len(s.open) != 0 {
 		return false, fmt.Sprintf("%d calls are open on the machines", len(s.open))
@@ -600,7 +633,7 @@ func (s *storm) rests() (bool, string) {
 		return false, fmt.Sprintf("%d machines are asked for and %d are claimed", len(asked), len(s.claimed))
 	}
 	for _, session := range s.sessions {
-		events := s.c.sessionEvents(s.v.key, session.id)
+		events := s.eventsSoFar(session)
 		last := ""
 		for i := len(events) - 1; i >= 0 && last == ""; i-- {
 			if kind, _ := events[i]["type"].(string); strings.HasPrefix(kind, "session.status_") {
@@ -676,23 +709,61 @@ func (s *storm) watchesTheSubAgents() {
 
 func (s *storm) arrived() int {
 	s.t.Helper()
-	state, err := s.v.provider.stateWithoutBodies()
+	arrived, violations, err := s.v.provider.counts()
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	return len(state.Arrivals)
+	if violations != 0 {
+		state, err := s.v.provider.stateWithoutBodies()
+		s.t.Fatalf("the fake provider recorded %q, %v", state.Violations, err)
+	}
+	return arrived
+}
+
+func (s *storm) eventsStored() int {
+	s.t.Helper()
+	return s.c.count(`SELECT count(*) FROM session_events`)
+}
+
+func (s *storm) atRest(sessions ...*stormSession) bool {
+	s.t.Helper()
+	for _, session := range sessions {
+		if s.c.count(`SELECT (SELECT count(*) FROM session_model_requests WHERE session_id = $1 AND state = 'open')
+			+ (SELECT count(*) FROM session_runtime_inbox WHERE session_id = $1 AND status IN ('queued', 'delivering', 'accepted'))`, session.id) != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *storm) until(what string, limit time.Duration, check func() (bool, string)) {
+	s.t.Helper()
+	for deadline := time.Now().Add(limit); ; time.Sleep(20 * time.Millisecond) {
+		ok, state := check()
+		if ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			s.t.Fatalf("%s within %s; last state: %s", what, limit, state)
+		}
+	}
 }
 
 func (s *storm) pauses() {
 	s.t.Helper()
-	before := s.arrived()
+	arrived, stored, still := s.arrived(), s.eventsStored(), time.Now()
 	deadline := time.Now().Add(400 * time.Millisecond)
 	for time.Now().Before(deadline) {
 		s.takesWhatTheMachinesWereSent()
-		if s.arrived() != before {
+		if s.arrived() != arrived {
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
+		if events := s.eventsStored(); events != stored {
+			stored, still = events, time.Now()
+		} else if time.Since(still) > 40*time.Millisecond {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -842,6 +913,7 @@ func (s *storm) acts(action string) {
 }
 
 func TestAStormOfMessagesAnswersInterruptsRefusedRequestsAndLostRuntimesLeavesEveryCallWithOneResultAndNothingHeld(t *testing.T) {
+	t.Parallel()
 	seeds := slices.Clone(stormSeeds)
 	for _, given := range strings.FieldsFunc(os.Getenv(stormSeedSetting), func(r rune) bool { return r == ',' || r == ' ' }) {
 		seed, err := strconv.ParseUint(given, 10, 64)
@@ -934,7 +1006,7 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 		{toolset: toolset("always_allow", nil), tools: every, cloud: true},
 		{toolset: toolset("always_allow", nil), tools: every, silent: true},
 	}
-	reviews := &stormReviews{policy: filepath.Join(t.TempDir(), "policy.md"), version: 1, streams: map[string]*followedEvents{}, tasks: map[string]string{}, released: map[int]bool{}}
+	reviews := &stormReviews{policy: filepath.Join(t.TempDir(), "policy.md"), version: 1, streams: map[string]*followedEvents{}, tasks: map[string]string{}, released: map[int]bool{}, allReleased: map[*stormSession]int{}}
 	if err := os.WriteFile(reviews.policy, []byte(fmt.Sprintf(stormPolicyWords, 1)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1026,9 +1098,9 @@ func aStormOf(t *testing.T, seed uint64, outcome *stormOutcome) {
 	}
 
 	s.note("quiet", "the storm ends; what waits is answered, the machines asked for connect and what runs is ended")
-	c.eventually("every Session of the storm rests with nothing left", 3*time.Minute, func() (bool, string) {
+	s.until("every Session of the storm rests with nothing left", 3*time.Minute, func() (bool, string) {
 		for _, session := range s.sessions {
-			events := c.sessionEvents(v.key, session.id)
+			events := s.eventsSoFar(session)
 			for _, wait := range s.waitingIn(session, events) {
 				s.answers(session, wait, "allow", nil, 1)
 			}

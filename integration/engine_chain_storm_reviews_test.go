@@ -69,15 +69,16 @@ type machineRun struct {
 }
 
 type stormReviews struct {
-	policy   string
-	version  int
-	swaps    []policySwap
-	signals  []runtimeSignal
-	streams  map[string]*followedEvents
-	runs     []machineRun
-	tasks    map[string]string
-	cancels  []string
-	released map[int]bool
+	policy      string
+	version     int
+	swaps       []policySwap
+	signals     []runtimeSignal
+	streams     map[string]*followedEvents
+	runs        []machineRun
+	tasks       map[string]string
+	cancels     []string
+	released    map[int]bool
+	allReleased map[*stormSession]int
 }
 
 type openReview struct {
@@ -110,14 +111,24 @@ func (s *storm) writesThePolicy() {
 	r.swaps = append(r.swaps, policySwap{version: r.version, before: before, after: s.clock()})
 }
 
-func (s *storm) aReviewed() *stormSession {
+func (s *storm) reviewed() []*stormSession {
 	var reviewed []*stormSession
 	for _, session := range s.sessions {
 		if session.reviewed {
 			reviewed = append(reviewed, session)
 		}
 	}
+	return reviewed
+}
+
+func (s *storm) aReviewed() *stormSession {
+	reviewed := s.reviewed()
 	return reviewed[s.random.IntN(len(reviewed))]
+}
+
+func (s *storm) agentRequestsOf(session *stormSession) int {
+	s.t.Helper()
+	return s.c.count(`SELECT count(*) FROM session_model_requests WHERE session_id = $1 AND request_kind <> 'approval_reviewer'`, session.id)
 }
 
 func (s *storm) openReviews() []openReview {
@@ -145,22 +156,29 @@ func (s *storm) openReviews() []openReview {
 
 func (s *storm) besideAReview(limit time.Duration, stirred *stormSession, fits func(openReview) bool) (openReview, bool) {
 	s.t.Helper()
-	deadline, stirs := time.Now().Add(limit), time.Time{}
+	deadline, stirs, settles := time.Now().Add(limit), time.Time{}, time.Time{}
 	for {
 		s.theMachinesWork(false)
-		open := slices.DeleteFunc(s.openReviews(), func(review openReview) bool { return stirred != nil && review.session != stirred })
+		asked := s.openReviews()
+		open := slices.DeleteFunc(slices.Clone(asked), func(review openReview) bool { return stirred != nil && review.session != stirred })
 		for _, review := range open {
 			if fits == nil && review.lasting || fits != nil && fits(review) {
 				return review, true
 			}
 		}
-		if stirred != nil && len(open) == 0 && time.Now().After(stirs) {
-			stirs = time.Now().Add(700 * time.Millisecond)
+		if stirred != nil && slices.ContainsFunc(open, func(review openReview) bool { return review.lasting }) {
+			s.releasesOf(100, stirred)
+		}
+		if stirred != nil && len(open) == 0 && (time.Now().After(stirs) || time.Now().After(settles) && s.atRest(stirred)) {
+			stirs, settles = time.Now().Add(700*time.Millisecond), time.Now().Add(100*time.Millisecond)
 			if waits := s.waiting(stirred); len(waits) != 0 {
 				s.answers(stirred, waits[0], "allow", nil, 1)
 			} else {
 				s.sends(stirred, 0)
 			}
+		}
+		if stirred == nil && len(asked) == 0 && s.atRest(s.reviewed()...) {
+			return openReview{}, false
 		}
 		if time.Now().After(deadline) {
 			return openReview{}, false
@@ -171,13 +189,24 @@ func (s *storm) besideAReview(limit time.Duration, stirred *stormSession, fits f
 
 func (s *storm) releases(percent int) int {
 	s.t.Helper()
-	released := 0
+	return s.releasesOf(percent, nil)
+}
+
+func (s *storm) releasesOf(percent int, of *stormSession) int {
+	s.t.Helper()
+	released, arrived := 0, s.arrived()
+	if percent == 100 && s.reviews.allReleased[of] == arrived {
+		return 0
+	}
 	state, err := s.v.provider.stateWithoutBodies()
 	if err != nil {
 		s.t.Fatal(err)
 	}
 	for _, arrival := range state.Arrivals {
 		if arrival.Role != "reviewer" || !strings.HasSuffix(arrival.Decision, ", held") || arrival.Finished || arrival.Disconnected || s.reviews.released[arrival.Sequence] {
+			continue
+		}
+		if of != nil && arrival.Session != of.marker {
 			continue
 		}
 		if s.random.IntN(100) >= percent {
@@ -188,6 +217,9 @@ func (s *storm) releases(percent int) int {
 		}
 		s.reviews.released[arrival.Sequence] = true
 		released++
+	}
+	if percent == 100 {
+		s.reviews.allReleased[of] = arrived
 	}
 	return released
 }
@@ -237,8 +269,11 @@ func (s *storm) actsOnReviews(action string) bool {
 		}
 		var wait stormWait
 		found, ok := s.besideAReview(6*time.Second, asking, func(open openReview) bool {
-			main := c.mainThread(open.session.id)
-			for _, waits := range s.waiting(open.session) {
+			main, waiting := c.mainThread(open.session.id), s.waiting(open.session)
+			if len(waiting) == 0 {
+				s.releasesOf(100, open.session)
+			}
+			for _, waits := range waiting {
 				if !open.lasting {
 					break
 				}
@@ -273,8 +308,15 @@ func (s *storm) actsOnReviews(action string) bool {
 			s.sends(lead, 0)
 		}
 		s.note(action, "the threads of %s work on while a review of %s is asked", lead.marker, whose)
+		asked := s.agentRequestsOf(lead)
 		for until := time.Now().Add(2 * time.Second); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
 			s.theMachinesWork(false)
+			if s.agentRequestsOf(lead) != asked {
+				break
+			}
+			if !slices.ContainsFunc(s.openReviews(), func(open openReview) bool { return open.session == lead }) {
+				break
+			}
 		}
 	case "interrupt beside a review", "withdraw beside a review", "message beside a review", "resume beside a review":
 		found, ok := s.besideAReview(4*time.Second, nil, nil)
@@ -306,7 +348,9 @@ func (s *storm) actsOnReviews(action string) bool {
 	case "kill beside a review", "stop beside a review":
 		asked := false
 		for round := 0; round < 6 && !asked; round++ {
-			_, asked = s.besideAReview(4*time.Second, s.aReviewed(), func(open openReview) bool { return open.lasting })
+			if _, asked = s.besideAReview(0, nil, nil); !asked {
+				_, asked = s.besideAReview(4*time.Second, s.aReviewed(), func(open openReview) bool { return open.lasting })
+			}
 		}
 		if !asked {
 			s.note(action+" missed", "no review is asked; the Runtime is lost all the same")

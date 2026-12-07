@@ -53,6 +53,16 @@ test("the state asked for without bodies holds each request that arrived without
   expect(light).toEqual({ ...whole, arrivals: whole.arrivals.map(({ body: _, headers: __, ...arrival }) => arrival) });
 });
 
+test("the state asked for as a count only holds how many requests arrived and how many violations were recorded", async () => {
+  const count = async (): Promise<unknown> => await (await fetch(`${fake.url}/_control/state?only=count`)).json();
+  expect(await count()).toEqual({ arrived: 0, violations: 0 });
+  await fake.expect({ id: "answered", answer: hello });
+  expect(await reply()).toBe("Hello from the fake.");
+  expect(await count()).toEqual({ arrived: 1, violations: 0 });
+  expect(await reply().catch((error: unknown) => error)).toBeInstanceOf(Error);
+  expect([await count(), (await fake.state()).violations.length]).toEqual([{ arrived: 2, violations: 1 }, 1]);
+});
+
 test("a redirect inside the allowlist is followed by a second request that arrives under the address it was redirected to", async () => {
   await fake.expect({ id: "redirected", answer: { kind: "redirect", status: 307, location: `${asked}?hop=2` } });
   await fake.expect({ id: "followed", answer: hello });

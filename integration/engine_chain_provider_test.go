@@ -400,6 +400,20 @@ func (p *fakeProvider) stateWithoutBodies() (providerState, error) {
 	return p.stateAt("/_control/state?without=bodies")
 }
 
+func (p *fakeProvider) counts() (arrived, violations int, err error) {
+	response, err := http.Get(p.url + "/_control/state?only=count")
+	if err != nil {
+		return 0, 0, err
+	}
+	defer func() { _ = response.Body.Close() }()
+	var count struct {
+		Arrived    int `json:"arrived"`
+		Violations int `json:"violations"`
+	}
+	err = json.NewDecoder(response.Body).Decode(&count)
+	return count.Arrived, count.Violations, err
+}
+
 func (p *fakeProvider) stateAt(path string) (providerState, error) {
 	response, err := http.Get(p.url + path)
 	if err != nil {
