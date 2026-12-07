@@ -33,6 +33,7 @@ func (r *reviewedCommands) hasBeenGivenToTheRuntimeUntaken(text string) {
 }
 
 func TestAnInstructionThatTheModelWroteForAnInlineChildReachesItsReviewerAsASpawnInstructionAndAPinnedAgentsAsItsSystemTextBeforeAndAfterTheRuntimeIsLost(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -109,6 +110,7 @@ func (r *reviewedCommands) sendsInOneWrite(texts ...string) {
 }
 
 func TestMessagesSentWhileFourThreadsWorkReachEachReviewerOnceBeforeAnyThreadTakesThemAndAreNotGivenAgainOnceTheyAreTaken(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
@@ -343,6 +345,7 @@ func aChildOfTheConversationReviewedOverTheLastTwoOfThreeMessages(v *conversatio
 }
 
 func TestAnInterruptThatTakesBackAMessageNoThreadTookEndsTheReviewConversationThatHeldItAndTheNextReviewListsTheMessagesBeforeItOnTheRuntimeThatKeptThemAndOnOneThatLoadsThem(t *testing.T) {
+	besideOtherTests(t)
 	m := aChildReviewedOverTheLastTwoOfThreeMessages(t, askingItsModel)
 	m.r.v.c.interrupt(m.r.v.key, m.r.session)
 	m.theThirdIsTakenBack()
@@ -386,7 +389,10 @@ func (m *lastTwoOfThree) theInterruptIsStoredAndNoneOfItsAnswersArrives(carriedB
 				if !carriesAnInterrupt(method)(call.request) {
 					continue
 				}
-				if method != carriedBy || !call.ended || call.code != codes.Unavailable || len(call.answers) != 1 {
+				if method == carriedBy && !call.ended {
+					return false, "a call of " + method + " that carries the interrupt is still out"
+				}
+				if method != carriedBy || call.code != codes.Unavailable || len(call.answers) != 1 {
 					c.t.Fatalf("the interrupt was carried by a call of %s that ended=%t with %s after %d answers; want only calls of %s, each answered by Agent Controller and lost on its way",
 						method, call.ended, call.code, len(call.answers), carriedBy)
 				}
@@ -406,6 +412,7 @@ func (m *lastTwoOfThree) theInterruptIsStoredAndNoneOfItsAnswersArrives(carriedB
 }
 
 func TestAnInterruptOfTheMainThreadOfWhichNoAnswerArrivesEndsEveryReviewConversationKeptFromBeforeItAndTheReviewsAfterItListOnlyTheMessagesThatWereNotTakenBack(t *testing.T) {
+	besideOtherTests(t)
 	for _, main := range []struct {
 		name      string
 		is        mainThreadIs
@@ -471,6 +478,7 @@ func (m *lastTwoOfThree) theInterruptIsAnswered() {
 }
 
 func TestAfterAnInterruptCutTheListOfMessagesNoThreadIsReviewedUntilTheMessagesBeforeItAreReadAndTheReviewThenListsWhatARuntimeThatLoadsTheSessionLists(t *testing.T) {
+	besideOtherTests(t)
 	for _, read := range []struct {
 		name   string
 		failed int
@@ -532,6 +540,7 @@ func TestAfterAnInterruptCutTheListOfMessagesNoThreadIsReviewedUntilTheMessagesB
 }
 
 func TestMessagesThatACompactionLeftOutOfTheHistoryReachTheReviewerFromTheirStoredRowsOnTheRuntimeThatLoadsTheSessionAndOneTakenBackDoesNot(t *testing.T) {
+	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
