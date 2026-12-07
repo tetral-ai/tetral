@@ -248,6 +248,7 @@ func stdinOf(instruction toolInstruction) map[string]any {
 
 const (
 	threadLeavesMemoryAfterASecond = "TETRAL_RUNTIME_THREAD_IDLE_MS=1000"
+	upkeepRunsEverySecond          = "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1s"
 	memoryIsSweptFiveTimesASecond  = "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=200"
 )
 
@@ -392,7 +393,7 @@ func (c *engineChain) notifications(session string) []string {
 
 func TestTheEndOfACommandThatKeptRunningStartsATurnThatReadsItOnce(t *testing.T) {
 	besideOtherTests(t)
-	v := newConversation(t, threadLeavesMemoryAfterASecond, memoryIsSweptFiveTimesASecond, "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1s")
+	v := newConversation(t, threadLeavesMemoryAfterASecond, memoryIsSweptFiveTimesASecond, upkeepRunsEverySecond)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
@@ -445,10 +446,7 @@ func TestTheEndOfACommandThatKeptRunningStartsATurnThatReadsItOnce(t *testing.T)
 	}
 
 	v.provider.expect(providerExpectation{ID: "told a", Contains: "unknown outcome", Answer: textReply("A is lost.")})
-	laptop.machine.Close()
-	c.eventually("the lease of the machine's connection ran out and the connection ended", 2*time.Minute, func() (bool, string) {
-		return c.count(`SELECT count(*) FROM instance_connections WHERE id=$1 AND ended_at IS NOT NULL`, laptop.machine.ConnectionID) == 1, ""
-	})
+	laptop.losesItsLease()
 	if got := c.notifications(session); len(got) != 2 {
 		t.Fatalf("the connection of the machine that ran serve a ended, and the thread's notifications are %v; want one more, for the command whose outcome nobody knows", got)
 	}

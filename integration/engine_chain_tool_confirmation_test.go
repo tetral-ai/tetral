@@ -446,7 +446,7 @@ func TestACallThatWaitedWhileItsToolWasDisabledRunsOnceWhenAllowedAndTheNextCall
 
 func TestAnArchiveGivesEachCallThatWaitsOrWasAnsweredAndNotStartedItsResultAndNoMachineAnInstruction(t *testing.T) {
 	besideOtherTests(t)
-	v := newConversation(t)
+	v := newConversation(t, upkeepRunsEverySecond)
 	c := v.c
 	laptop := c.connectMachine(v.key, "laptop")
 	agent := c.createAgentWithTools(v.key, "asks first", "always_ask")

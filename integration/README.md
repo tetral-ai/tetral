@@ -431,7 +431,9 @@ request that waits, `c.claim(key, request, worker)` claims it and returns the
 instance's bootstrap, `c.connectMachineAs(name, instance, credential,
 connectionKey)` connects a machine under it, `c.endInstanceRequest(key,
 request, "fail")` ends a claimed request, and `machine.losesItsLease()` closes
-the machine's stream and waits until its connection has ended.
+the machine's stream, moves the stored end of its connection's lease into the
+past and waits until Agent Controller's upkeep has ended the connection; a
+test that calls it starts its processes with `upkeepRunsEverySecond`.
 
 `c.connectMachineThatRuns(key, name, tools…)` connects a machine whose CLI
 provides only the named tools. `machine.failsPreparations(code, message)`

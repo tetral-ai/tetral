@@ -403,7 +403,7 @@ func TestWithOneDeliveryPlaceAndTwoPlacesOnTheRuntimeAnAnswerAnInterruptAndAWait
 	c.init()
 	provider := c.withModel()
 	c.setCapacity("runtime-1", 2)
-	c.env = append(c.env, "TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS=1", "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1s")
+	c.env = append(c.env, "TETRAL_AGENT_CONTROLLER_DELIVERY_MAX_SESSIONS=1", upkeepRunsEverySecond)
 	key := c.createWorkspace("first")
 	c.start()
 	laptop := &sharedMachine{t: t, machine: c.connectMachine(key, "laptop")}

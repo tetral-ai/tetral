@@ -68,7 +68,10 @@ func (c *engineChain) claim(key, request, worker string) claimedMachine {
 func (m *connectedMachine) losesItsLease() {
 	m.c.t.Helper()
 	m.machine.Close()
-	m.c.eventually("the lease of the machine's connection ran out and the connection ended", 2*time.Minute, func() (bool, string) {
+	if _, err := m.c.admin.Exec(`UPDATE instance_connections SET lease_expires_at = clock_timestamp() - interval '1 second' WHERE id=$1 AND ended_at IS NULL`, m.machine.ConnectionID); err != nil {
+		m.c.t.Fatalf("move the lease of the machine's closed connection into the past: %v", err)
+	}
+	m.c.eventually("the lease of the machine's connection ran out and the connection ended", 30*time.Second, func() (bool, string) {
 		return m.c.count(`SELECT count(*) FROM instance_connections WHERE id=$1 AND ended_at IS NOT NULL`, m.machine.ConnectionID) == 1, ""
 	})
 }
@@ -86,7 +89,7 @@ func (m *connectedMachine) isSentOnACloudComputer(instruction toolInstruction, t
 
 func TestACloudComputersFirstCommandAsksForAMachineAndACommandAfterItsLeaseRanOutWakesIt(t *testing.T) {
 	besideOtherTests(t)
-	v := newConversation(t)
+	v := newConversation(t, upkeepRunsEverySecond)
 	c := v.c
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
 	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "cloud"})
@@ -176,7 +179,7 @@ func (c *engineChain) endInstanceRequest(key, request, how string) {
 
 func TestACommandWhoseCloudMachineCannotBeProvidedOrStartedIsToldSoAndIsNotRun(t *testing.T) {
 	besideOtherTests(t)
-	v := newConversation(t)
+	v := newConversation(t, upkeepRunsEverySecond)
 	c := v.c
 	agent := c.createAgentWithTools(v.key, "with tools", "always_allow")
 	session, computers := c.createSessionOn(v.key, agent, map[string]any{"type": "cloud"})

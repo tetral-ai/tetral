@@ -114,7 +114,7 @@ func TestEngineChainAnIdleThreadIsArchivedWhileItsMessageWaitsAndTheMessageIsVoi
 
 func TestEngineChainAnIdleSessionIsArchivedWhileARuntimeHoldsItsMessageAndTheRuntimeLetsTheVoidedMessageGo(t *testing.T) {
 	besideOtherTests(t)
-	v := newRelayedConversation(t, "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1s")
+	v := newRelayedConversation(t, upkeepRunsEverySecond)
 	c := v.c
 	session := c.createSession(v.key, v.agent)
 	runStart := v.controller.hold("WriteEvent", beforeTheCall, nil)

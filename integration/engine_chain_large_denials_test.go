@@ -155,8 +155,7 @@ func TestAThreadWith129LargeDenialsIsLoadedWholeByARuntimeInAnswersOfBoundedSize
 			t.Fatalf("the result of %s is %d bytes beginning %.60q; want its denial of %d bytes beginning %.60q", use, len(results[use]), results[use], len(want), want)
 		}
 	}
-	lines := timeless(transcript(events))
-	after := lines[slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "agent.tool_result ") })+count:]
+	after := transcript(events[slices.IndexFunc(events, func(event map[string]any) bool { return event["type"] == "agent.tool_result" })+count:])
 	ending := []string{"span.model_request_start", "span.model_request_end is_error=true", "session.error unknown_error: internal error", "session.status_idle end_turn"}
 	if !slices.Equal(after, ending) {
 		t.Fatalf("after the results the events are %q; want the one run of every answer ended once, as %q", after, ending)

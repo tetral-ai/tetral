@@ -232,7 +232,7 @@ func TestAnArchivedSessionIsReleasedWithTheCommandOfItsReviewerSettledAndItsPlac
 	for _, closeout := range []string{"answered before the archive", "held until the Session is released"} {
 		t.Run("with the closeout "+closeout, func(t *testing.T) {
 			besideOtherTests(t)
-			v := newRelayedConversationWithPlacesFor(t, 1, "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1s", "TETRAL_LOG_LEVEL=debug")
+			v := newRelayedConversationWithPlacesFor(t, 1, upkeepRunsEverySecond, "TETRAL_LOG_LEVEL=debug")
 			c := v.c
 			laptop := c.connectMachine(v.key, "laptop")
 			session, computers := c.createSessionOn(v.key, c.createAgentWithTools(v.key, "judged", "auto"), onTheLaptop(laptop))

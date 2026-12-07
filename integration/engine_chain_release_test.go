@@ -55,7 +55,7 @@ func (c *engineChain) releasedAndTakenByTheNextSession(provider *fakeProvider, k
 
 func TestEngineChainArchivedSessionIdleReleaseFreesCapacityForNextSession(t *testing.T) {
 	besideOtherTests(t)
-	c, provider, key, agent := newOneSlotChain(t, "TETRAL_AGENT_CONTROLLER_UPKEEP_INTERVAL=1s")
+	c, provider, key, agent := newOneSlotChain(t, upkeepRunsEverySecond)
 	archived := c.createSession(key, agent)
 	provider.answers("first", "a message that takes the one place", "a reply from the one place")
 	c.sendMessage(key, archived, "a message that takes the one place")
