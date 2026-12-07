@@ -372,9 +372,12 @@ type storedThread struct {
 type storedCall struct {
 	session, thread, role, use, request, modelCall, tool string
 	permission, evaluation, decision, denial, input      string
-	run                                                  string
 	created, asked                                       time.Time
 	resulted                                             bool
+}
+
+type requestOfARun struct {
+	session, thread, id, run string
 }
 
 type reviewerRequest struct {
@@ -433,6 +436,7 @@ type reviewFacts struct {
 	sessions          []reviewedSession
 	threads           []storedThread
 	calls             []storedCall
+	asked             []requestOfARun
 	requests          []reviewerRequest
 	relayed           []relayedReview
 	arrivals          []arrivedAtTheProvider
@@ -451,6 +455,7 @@ type reviewFacts struct {
 }
 
 func (f reviewFacts) copied() reviewFacts {
+	f.calls = slices.Clone(f.calls)
 	f.relayed = slices.Clone(f.relayed)
 	f.arrivals = slices.Clone(f.arrivals)
 	f.records = slices.Clone(f.records)
@@ -522,15 +527,22 @@ func (s *storm) reviewFacts() reviewFacts {
 			return err
 		})
 		s.scans(`SELECT call.session_thread_id, thread.role, call.tool_use_event_id, COALESCE(call.model_request_id, ''), call.model_tool_call_id, call.tool_name, call.evaluated_permission,
-			COALESCE(call.evaluation_json, ''), COALESCE(call.decision, ''), COALESCE(call.deny_message, ''), call.canonical_execution_input, COALESCE(request.run_id, ''), call.created_at, request.started_at, call.result_event_id IS NOT NULL
+			COALESCE(call.evaluation_json, ''), COALESCE(call.decision, ''), COALESCE(call.deny_message, ''), call.canonical_execution_input, call.created_at, request.started_at, call.result_event_id IS NOT NULL
 			FROM session_tool_calls call JOIN session_threads thread ON thread.session_id = call.session_id AND thread.id = call.session_thread_id
 			LEFT JOIN session_model_requests request ON request.session_id = call.session_id AND request.model_request_id = call.model_request_id
 			WHERE call.session_id = $1 ORDER BY call.created_at, call.tool_use_event_id`, session.id, func(rows *sql.Rows) error {
 			call := storedCall{session: session.id}
 			var asked sql.NullTime
-			err := rows.Scan(&call.thread, &call.role, &call.use, &call.request, &call.modelCall, &call.tool, &call.permission, &call.evaluation, &call.decision, &call.denial, &call.input, &call.run, &call.created, &asked, &call.resulted)
+			err := rows.Scan(&call.thread, &call.role, &call.use, &call.request, &call.modelCall, &call.tool, &call.permission, &call.evaluation, &call.decision, &call.denial, &call.input, &call.created, &asked, &call.resulted)
 			call.asked = asked.Time
 			f.calls = append(f.calls, call)
+			return err
+		})
+		s.scans(`SELECT session_thread_id, model_request_id, COALESCE(run_id, '') FROM session_model_requests
+			WHERE session_id = $1 AND request_kind IS DISTINCT FROM 'approval_reviewer' ORDER BY started_at, model_request_id`, session.id, func(rows *sql.Rows) error {
+			request := requestOfARun{session: session.id}
+			err := rows.Scan(&request.thread, &request.id, &request.run)
+			f.asked = append(f.asked, request)
 			return err
 		})
 		s.scans(`SELECT session_thread_id, model_request_id, state, COALESCE(error_kind, ''), started_at, ended_at FROM session_model_requests
@@ -866,10 +878,14 @@ func judgeTheReviews(f reviewFacts) reviewVerdict {
 		}
 	}
 
-	denialsBefore := func(call *storedCall, at time.Time) int {
-		denied := 0
+	runOf := map[string]string{}
+	for _, asked := range f.asked {
+		runOf[asked.session+" "+asked.thread+" "+asked.id] = asked.run
+	}
+	denialsOfTheRunBefore := func(session, thread, request string, at time.Time) int {
+		run, denied := runOf[session+" "+thread+" "+request], 0
 		for _, other := range f.calls {
-			if other.session == call.session && other.thread == call.thread && other.run == call.run && other.run != "" && other.created.Before(at) &&
+			if other.session == session && other.thread == thread && run != "" && runOf[session+" "+thread+" "+other.request] == run && other.created.Before(at) &&
 				(other.evaluation == judgedTooRisky || other.evaluation == judgedWithNoVerdict) {
 				denied++
 			}
@@ -922,7 +938,7 @@ func judgeTheReviews(f reviewFacts) reviewVerdict {
 			switch {
 			case len(r.requests) != 0:
 				wrong("the review %s of %s was refused at the limit of denials and its reviewer was asked %d times", r.id, marker, len(r.requests))
-			case r.call == nil || denialsBefore(r.call, r.record.at) < stormDenials:
+			case denialsOfTheRunBefore(r.session, r.record.parent, r.record.request, r.record.at) < stormDenials:
 				wrong("the review %s of %s was refused at the limit of denials before %d calls of its run were denied", r.id, marker, stormDenials)
 			default:
 				v.reached["turn breaker trips"]++
@@ -930,7 +946,7 @@ func judgeTheReviews(f reviewFacts) reviewVerdict {
 			continue
 		}
 		if r.call != nil && len(r.requests) != 0 {
-			if before := denialsBefore(r.call, r.from); before >= stormDenials {
+			if before := denialsOfTheRunBefore(r.call.session, r.call.thread, r.call.request, r.from); before >= stormDenials {
 				wrong("the reviewer of %s was asked for the review %s after %d calls of its run were denied; want none past %d", marker, r.id, before, stormDenials)
 			}
 		}
@@ -1176,7 +1192,7 @@ func theReviewVerifierCatches(t *testing.T, facts []reviewFacts, reached map[str
 			t.Errorf("with %s the verifier reported %q; want a problem that holds %q", what, verdict.problems, want)
 		}
 	}
-	routed, passed := false, false
+	routed, passed, limited := false, false, false
 	for _, of := range facts {
 		if problems := judgeTheReviews(of).problems; len(problems) != 0 {
 			t.Fatalf("the verifier judges the facts of seed %d anew with the problems %q", of.seed, problems)
@@ -1224,6 +1240,29 @@ func theReviewVerifierCatches(t *testing.T, facts []reviewFacts, reached map[str
 			}
 			routed = routed && swapped
 		}
+		for at := 0; at < len(of.records) && !limited; at++ {
+			record := of.records[at]
+			if record.kind != "failure" || record.message != denialLimitReached {
+				continue
+			}
+			ofTheRecord := func(call storedCall) bool {
+				return call.session == record.session && call.thread == record.parent && call.request == record.request && call.modelCall == record.modelCall
+			}
+			if !slices.ContainsFunc(of.calls, ofTheRecord) {
+				continue
+			}
+			limited = true
+			refused := "was refused at the limit of denials"
+			doctored := of.copied()
+			doctored.calls = slices.DeleteFunc(doctored.calls, ofTheRecord)
+			verdict := judgeTheReviews(doctored)
+			if slices.ContainsFunc(verdict.problems, func(problem string) bool { return strings.Contains(problem, refused) }) || verdict.reached["turn breaker trips"] != judgeTheReviews(of).reached["turn breaker trips"] {
+				t.Errorf("with the call of a review refused at the limit of denials never declared the verifier reported %q and counted %d refusals at the limit; want the refusal counted as it is with its call",
+					verdict.problems, verdict.reached["turn breaker trips"])
+			}
+			doctored.records[at].at = time.Time{}
+			catches("a review refused at the limit of denials before any call of its run was denied, its own call never declared", doctored, refused+" before")
+		}
 		if !passed {
 			doctored := of.copied()
 			for at := range doctored.arrivals {
@@ -1241,8 +1280,8 @@ func theReviewVerifierCatches(t *testing.T, facts []reviewFacts, reached map[str
 			}
 		}
 	}
-	if !routed || !passed {
-		t.Fatalf("the storms left nothing to doctor: answers and records of two threads to swap: %t, an agent's request: %t", routed, passed)
+	if !routed || !passed || !limited {
+		t.Fatalf("the storms left nothing to doctor: answers and records of two threads to swap: %t, an agent's request: %t, a review refused at the limit of denials with its call: %t", routed, passed, limited)
 	}
 	if none := stormUnreached(reached); len(none) != 0 {
 		t.Fatalf("the storms reached everything and the check names %q as not reached", none)
