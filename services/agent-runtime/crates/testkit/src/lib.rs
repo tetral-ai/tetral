@@ -2,6 +2,7 @@ pub mod fake_agent_controller;
 pub mod fake_gateway;
 pub mod fake_reviewer;
 pub mod held_server;
+pub mod mix_groups;
 pub mod role_keys;
 pub mod runtime_harness;
 pub mod sized_messages;

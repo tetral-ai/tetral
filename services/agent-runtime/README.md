@@ -295,6 +295,12 @@ state they must reach was reached by no mix:
 | `crates/testkit/tests/sub_agent_mixes.rs` | the seven sub-agent tools, closes and reopenings, mail, lost answers, approvals that wait on several threads (given in memory and read with the thread), drive reports for the parent and for children, a message and two interrupts in a row for a parent at work, and commands that end after the close of their child | `TETRAL_SUB_AGENT_MIX_GROUPS`, `TETRAL_SUB_AGENT_MIX_GROUP` | `target/tmp/sub-agent-mix-cells.json` |
 | `crates/testkit/tests/review_mixes.rs` | the reviews of a main thread and of a sub-agent thread at once: each answer of a reviewer (an allow, an allow in a code fence, a denial, what is no JSON, fields that are no decision, nothing, a failed request), a deadline, up to two read-only commands with each admission and end, one of them on a computer that is offline, a place beside the trunk, a record whose receipt is withheld, also past the deadline of its write, which is then awaited again, lost, or late past the write's deadline, a cleanup whose answer is withheld while time and the idle time pass, each such cleanup watched by itself for an attempt that is still live, an approval or a denial of an earlier call, messages of three sizes listed within 1,000 bytes, a read of the listed messages whose answer is withheld while up to five messages are stored before or after what it is given and delivered before or after its answer and while the main thread asks to run and reads the list in turn, mail between the threads, a withdrawn message, a change of the policy file, the limit of denials, a reply that ends its thread in or outside a review, the idle time and a restart; a message or a mail counts once a later request reads it | `TETRAL_REVIEW_MIX_GROUPS`, `TETRAL_REVIEW_MIX_GROUP` | `target/tmp/review-mix-cells.json` |
 
+The four seeded tests run their groups on one worker for each core
+(`crates/testkit/src/mix_groups.rs`). A group's dice come from the seed and
+the group's number alone, each worker has its own telemetry and its own
+folder, and the counts of the workers are added: a run reaches the same
+states and names the same first failing group on any number of cores.
+
 The review mix judges each group by what is stored and by what the reviewers
 are asked, and by nothing the Runtime holds in memory: every declared denial
 of an automatic review counts once in its run and a run that holds as many

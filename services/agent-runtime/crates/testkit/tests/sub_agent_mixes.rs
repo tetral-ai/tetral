@@ -2,7 +2,6 @@ mod runtime_commands;
 mod tool_turns;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -21,7 +20,8 @@ use tetral_runtime_protocol::tetral::agent_controller::v1::loaded_thread::Agent 
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_testkit::fake_agent_controller::HeldCall;
 use tetral_runtime_testkit::fake_gateway::{HeldRequest, OpenStream};
-use tetral_runtime_testkit::runtime_harness::{Recorded, recorded_telemetry};
+use tetral_runtime_testkit::mix_groups::{each_group_on_a_worker, summed};
+use tetral_runtime_testkit::runtime_harness::Recorded;
 use tetral_runtime_testkit::stored_thread::{
     CommandWaits, MachineEnd, NO_EFFECT_TEXT, StoredCall, StoredThread, thread_of,
 };
@@ -2305,18 +2305,17 @@ fn any_mix_of_calls_about_children_closes_reopenings_mail_interrupts_and_lost_an
  {
     let seed = number(SEED_VARIABLE, DEFAULT_SEED);
     let groups = number(GROUPS_VARIABLE, DEFAULT_GROUPS);
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    let mut cells = Cells(BTreeMap::new());
     let only = std::env::var(GROUP_VARIABLE)
         .ok()
         .map(|_| number(GROUP_VARIABLE, 0));
-    for group in (0..groups).filter(|group| only.is_none_or(|only| only == *group)) {
-        let steps = Arc::new(Mutex::new(Vec::new()));
-        let dice = Dice(seed ^ group.wrapping_mul(0x2545_F491_4F6C_DD1D));
-        let ran = catch_unwind(AssertUnwindSafe(|| {
+    let ran = each_group_on_a_worker(
+        groups,
+        only,
+        || Cells(BTreeMap::new()),
+        |worker, group, cells, steps| {
+            let dice = Dice(seed ^ group.wrapping_mul(0x2545_F491_4F6C_DD1D));
             run(TestClock::Paused, async {
-                let mut family = Family::start(&recorded, dice, &mut cells, Arc::clone(&steps));
+                let mut family = Family::start(worker.recorded, dice, cells, Arc::clone(steps));
                 for _ in 0..STEPS {
                     if !family.step().await {
                         break;
@@ -2326,21 +2325,19 @@ fn any_mix_of_calls_about_children_closes_reopenings_mail_interrupts_and_lost_an
                 family.rests_clean();
                 family.harness.root.close().await;
             });
-        }));
-        if let Err(panic) = ran {
-            let text = panic
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
-                .unwrap_or_default();
-            let steps = steps.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            let kept = if only.is_some() { 4_000 } else { 120 };
-            let steps = &steps[steps.len().saturating_sub(kept)..];
+        },
+    );
+    let cells = match ran {
+        Ok(of_workers) => Cells(summed(of_workers.into_iter().map(|cells| cells.0))),
+        Err(failed) => {
+            let shown = if only.is_some() { 4_000 } else { 120 };
+            let steps = &failed.steps[failed.steps.len().saturating_sub(shown)..];
             panic!(
-                "with {SEED_VARIABLE}={seed}, group {group} fails: {text}\nits steps: {steps:#?}"
+                "with {SEED_VARIABLE}={seed}, group {} fails: {}\nits steps: {steps:#?}",
+                failed.group, failed.panic
             );
         }
-    }
+    };
     let wanted = must_reach();
     let missed: Vec<&String> = wanted
         .iter()

@@ -3,7 +3,6 @@ mod runtime_commands;
 mod tool_turns;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -26,7 +25,8 @@ use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_testkit::fake_agent_controller::HeldCall;
 use tetral_runtime_testkit::fake_gateway::{HeldRequest, OpenStream};
-use tetral_runtime_testkit::runtime_harness::{Recorded, recorded_telemetry};
+use tetral_runtime_testkit::mix_groups::{each_group_on_a_worker, summed};
+use tetral_runtime_testkit::runtime_harness::Recorded;
 use tetral_runtime_testkit::stored_reviews::trunk_of;
 use tetral_runtime_testkit::stored_thread::{
     AdmissionAnswer, MachineEnd, NOT_EXECUTED_TEXT, StoredCall, StoredThread,
@@ -2850,25 +2850,28 @@ fn any_mix_of_what_can_happen_to_the_reviews_of_two_threads_keeps_every_rule_an_
  {
     let seed = number(SEED_VARIABLE, DEFAULT_SEED);
     let groups = number(GROUPS_VARIABLE, DEFAULT_GROUPS);
-    let recorded = recorded_telemetry();
-    let _installed = recorded.telemetry.install_scoped();
-    let mut cells = Cells(BTreeMap::new());
     let only = std::env::var(GROUP_VARIABLE)
         .ok()
         .map(|_| number(GROUP_VARIABLE, 0));
-    let folder = std::env::temp_dir().join(format!("tetral-review-mix-{}", std::process::id()));
-    for group in (0..groups).filter(|group| only.is_none_or(|only| only == *group)) {
-        let steps = Arc::new(Mutex::new(Vec::new()));
-        let dice = Dice(seed ^ group.wrapping_mul(0x2545_F491_4F6C_DD1D));
-        drop(std::fs::remove_dir_all(&folder));
-        std::fs::create_dir_all(&folder).expect("the mix creates its folder");
-        let ran = catch_unwind(AssertUnwindSafe(|| {
+    let ran = each_group_on_a_worker(
+        groups,
+        only,
+        || Cells(BTreeMap::new()),
+        |worker, group, cells, steps| {
+            let dice = Dice(seed ^ group.wrapping_mul(0x2545_F491_4F6C_DD1D));
+            let folder = std::env::temp_dir().join(format!(
+                "tetral-review-mix-{}-{}",
+                std::process::id(),
+                worker.number
+            ));
+            drop(std::fs::remove_dir_all(&folder));
+            std::fs::create_dir_all(&folder).expect("the mix creates its folder");
             run(TestClock::Paused, async {
                 let mut mix = Mix::start(
-                    &recorded,
+                    worker.recorded,
                     dice,
-                    &mut cells,
-                    Arc::clone(&steps),
+                    cells,
+                    Arc::clone(steps),
                     folder.clone(),
                 );
                 mix.message_arrives().await;
@@ -2885,22 +2888,20 @@ fn any_mix_of_what_can_happen_to_the_reviews_of_two_threads_keeps_every_rule_an_
                 mix.settles().await;
                 mix.rests_clean();
             });
-        }));
-        if let Err(panic) = ran {
-            let text = panic
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
-                .unwrap_or_default();
-            let steps = steps.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            drop(std::fs::remove_dir_all(&folder));
+        },
+    );
+    let cells = match ran {
+        Ok(of_workers) => Cells(summed(of_workers.into_iter().map(|cells| cells.0))),
+        Err(failed) => {
             let shown = number("TETRAL_REVIEW_MIX_STEPS", 70) as usize;
-            let steps = &steps[steps.len().saturating_sub(shown)..];
+            let steps = &failed.steps[failed.steps.len().saturating_sub(shown)..];
             panic!(
-                "with {SEED_VARIABLE}={seed}, group {group} fails: {text}\nits steps: {steps:#?}"
+                "with {SEED_VARIABLE}={seed}, group {} fails: {}\nits steps: {steps:#?}",
+                failed.group, failed.panic
             );
         }
-    }
-    drop(std::fs::remove_dir_all(&folder));
+    };
     let reachable = reachable_cells();
     let unreachable = unreachable_cells();
     let missed: Vec<&String> = reachable
