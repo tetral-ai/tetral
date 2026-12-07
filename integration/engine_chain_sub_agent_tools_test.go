@@ -327,7 +327,11 @@ func TestACallOfAChildThatWaitsForTheDeveloperIsOnBothStreamsItsAnswerRunsItForT
 	main("opens asks", "ended make main", false, calls(spawn("asks", map[string]any{"fork_turns": "none"})))
 	v.provider.expect(providerExpectation{ID: "asks calls", Thread: "asks", Answer: calls(command("make child", nil))})
 	main("opens refused", "do the part of asks", true, calls(spawn("refused", map[string]any{"agent": "judged"})))
-	v.provider.expect(providerExpectation{ID: "refused calls", Thread: "refused", Answer: calls(command("sudo make", map[string]any{"sandbox_permissions": "require_escalated", "justification": "needs root"}))})
+	escalated := map[string]any{"sandbox_permissions": "require_escalated", "justification": "needs root"}
+	v.provider.expect(providerExpectation{ID: "refused calls", Thread: "refused", Answer: calls(command("sudo make", escalated))})
+	v.provider.expect(providerExpectation{ID: "the reviewer refuses", Thread: "refused", Route: reviewerRoute, Credential: openaiPlatformKey,
+		Review: &providerReview{Action: quoted(map[string]any{"cmd": "sudo make", "computer_id": computers[0], "sandbox_permissions": "require_escalated", "justification": "needs root"})},
+		Answer: denying("Takes root on the machine.")})
 	v.provider.expect(providerExpectation{ID: "refused ends", Thread: "refused", Contains: "sudo make", Answer: textReply("Refused, so done.")})
 	main("opened both", "do the part of refused", true, textReply("Opened both."))
 	main("hears of the refusal", "Refused, so done.", false, textReply("Noted the refusal."))
