@@ -325,6 +325,7 @@ func unlistedRuntimeAPIFields(file protoreflect.FileDescriptor) []string {
 }
 
 func TestEveryRuntimeAPITextFieldIsAnIdentifierATextOrContent(t *testing.T) {
+	t.Parallel()
 	file := agentcontrollerv1.File_tetral_agent_controller_v1_agent_controller_proto
 	if unlisted := unlistedRuntimeAPIFields(file); len(unlisted) != 0 {
 		t.Fatalf("string or bytes fields outside the list: %v", unlisted)

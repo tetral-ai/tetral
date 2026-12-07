@@ -76,6 +76,7 @@ func (h *heldThread) callsEverySubAgentTool() subAgentCalls {
 }
 
 func TestASubAgentCallThatAStopFindsWithoutAResultGetsTheResultThatItsEffectGives(t *testing.T) {
+	t.Parallel()
 	const unknown = "error text:The call's outcome is unknown: the call may have run; check effects before retrying."
 	stops := []struct {
 		name     string
@@ -139,6 +140,7 @@ func TestASubAgentCallThatAStopFindsWithoutAResultGetsTheResultThatItsEffectGive
 }
 
 func TestAnAcceptedCommandIsRefusedNothingAfterItsCallWasClosedOutAndAnAcceptedCloseStillClosesItsChild(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("closed_out_first")
 	children := h.parentOf("first", "second", "third")
@@ -170,6 +172,7 @@ func TestAnAcceptedCommandIsRefusedNothingAfterItsCallWasClosedOutAndAnAcceptedC
 }
 
 func TestAnInterruptOfTheMainThreadLeavesEveryRowOfAChildAsItWas(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("main_interrupt")
 	child := h.parentOf("worker")[0]

@@ -26,6 +26,7 @@ func sendAnswer(answer *agentcontrollerv1.DeliverInterAgentMailResponse, err err
 }
 
 func TestMailReachesAnOpenChildAndIsRefusedWithItsCauseForEveryOtherOne(t *testing.T) {
+	t.Parallel()
 	states := []struct {
 		name   string
 		reach  func(parent, child *heldThread)

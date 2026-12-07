@@ -32,6 +32,7 @@ func resumeAnswer(answer *agentcontrollerv1.MarkChildThreadActiveResponse, err e
 const accepted = `ok "task_name: %s\nsession_thread_id: %s\n%s was accepted. Use list_agents to read the sub-agent's current status."`
 
 func TestAResumeStoresWhatItDidAndOnlyTheReopeningOfAClosedChildCountsAgainstTheLimit(t *testing.T) {
+	t.Parallel()
 	states := []struct {
 		name   string
 		reach  func(parent, child *heldThread)
@@ -141,6 +142,7 @@ func (h *heldThread) orderOf(kind string) int64 {
 }
 
 func TestAResumeIsNoInterruptForTheBarrierOfItsThread(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("resume_barrier")
 	child := h.parentOf("worker")[0]
@@ -166,6 +168,7 @@ func TestAResumeIsNoInterruptForTheBarrierOfItsThread(t *testing.T) {
 }
 
 func TestAnApprovalGivenBeforeTheResumeOfItsOpenChildIsLoadedBehindNoInterrupt(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("resume_after_approval")
 	child := h.parentOf("worker")[0]

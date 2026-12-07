@@ -51,6 +51,7 @@ func (h *heldThread) declarations() string {
 }
 
 func TestADeclarationIsStoredWithTheDecisionItCarriesAndOneWhoseDecisionDoesNotAgreeIsRefused(t *testing.T) {
+	t.Parallel()
 	h := newEngineBench(t).threadOf("decisions")
 	h.startRun(h.say("build it"))
 	h.openRequest()
@@ -123,6 +124,7 @@ func refused(write *agentcontrollerv1.WriteEventRequest, words string) *agentcon
 }
 
 func TestADeclarationSentAgainAnswersItsStoredCallAndOneThatDiffersUnderItsWriteIdentityIsRefused(t *testing.T) {
+	t.Parallel()
 	h := newEngineBench(t).threadOf("again")
 	h.startRun(h.say("build it"))
 	h.openRequest()

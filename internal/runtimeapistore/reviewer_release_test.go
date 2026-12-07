@@ -49,6 +49,7 @@ func (h *heldThread) bound() bool {
 }
 
 func TestASessionThatGivesUpItsRuntimeWhileIdleLeavesNothingOfAReviewerThreadUnsettledAndSettlesItOnce(t *testing.T) {
+	t.Parallel()
 	routes := []struct {
 		name     string
 		gives    func(h *heldThread)

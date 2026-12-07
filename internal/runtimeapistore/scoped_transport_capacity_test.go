@@ -31,6 +31,7 @@ func (largeContextTransportServer) WriteEvent(context.Context, *agentcontrollerv
 }
 
 func TestRuntimeDurableContextChannelCarriesMessagesAboveNarrowerFuses(t *testing.T) {
+	t.Parallel()
 	listener := bufconn.Listen(sessionrpc.MaxAgentControllerGRPCMessageBytes * 2)
 	server := grpc.NewServer(
 		grpc.MaxRecvMsgSize(sessionrpc.MaxAgentControllerGRPCMessageBytes),
@@ -73,6 +74,7 @@ func TestRuntimeDurableContextChannelCarriesMessagesAboveNarrowerFuses(t *testin
 }
 
 func TestRuntimeDurableContextChannelFailsWhenEitherEndpointUsesNarrowFuse(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		serverRecv int

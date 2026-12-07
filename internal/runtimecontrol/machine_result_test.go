@@ -75,6 +75,7 @@ func mustSettle(t *testing.T, record string, err error) string {
 }
 
 func TestEachSettlementOfAMachineCallIsRenderedAsTheResultItsKindGives(t *testing.T) {
+	t.Parallel()
 	ended := commandResult(t, `"exit_code":0,"signal":null,"timed_out":false,`, "done\n", "")
 	running := commandResult(t, `"exit_code":null,"signal":null,"timed_out":false,`, "up\n", "")
 	rows := []struct {
@@ -165,6 +166,7 @@ func TestEachSettlementOfAMachineCallIsRenderedAsTheResultItsKindGives(t *testin
 }
 
 func TestTheTextOfEachToolsResultIsItsLinesInTheirOrder(t *testing.T) {
+	t.Parallel()
 	result := func(head, stdout, stderr string) string { return commandResult(t, head, stdout, stderr) }
 	edit := `{"path":"src/a.txt","old_string":"x","new_string":"y"}`
 	rows := []struct {
@@ -249,6 +251,7 @@ func TestTheTextOfEachToolsResultIsItsLinesInTheirOrder(t *testing.T) {
 }
 
 func TestTheOutputOfACommandIsCutToItsBudgetOnCharacterBoundariesAndItsDriveSyncBlockIsNot(t *testing.T) {
+	t.Parallel()
 	render := func(t *testing.T, input, stdout, stderr, more string) string {
 		t.Helper()
 		record := reportOf("terminal", envelopeOf("exec_command", "success", "null", commandResult(t, `"exit_code":0,"signal":null,"timed_out":false,`, stdout, stderr), more))
@@ -297,6 +300,7 @@ func TestTheOutputOfACommandIsCutToItsBudgetOnCharacterBoundariesAndItsDriveSync
 }
 
 func TestADriveSyncBlockHoldsItsSectionsInOrderWithOneLineForEachEntryAndNoHeadingForAnAbsentList(t *testing.T) {
+	t.Parallel()
 	block := func(t *testing.T, sync string) string {
 		t.Helper()
 		outcome, err := protocol.DecodeDriveSyncOutcome([]byte(sync))
@@ -448,6 +452,7 @@ func TestADriveSyncBlockHoldsItsSectionsInOrderWithOneLineForEachEntryAndNoHeadi
 }
 
 func TestNoFieldOfTheEnginesOwnReachesAResultAndAnImagesBytesInItsRecordRefuseIt(t *testing.T) {
+	t.Parallel()
 	t.Run("the engine's own fields, at any depth and in any spelling, leave a result's text and its other fields stay", func(t *testing.T) {
 		detail := `{"matches":2,"task_id":"task_secret","Task-ID":"task_secret","nested":{"binding_id":"bind_secret","kept":"this stays",` +
 			`"list":[{"connection_id":"conn_secret","REQUEST_MESSAGE_ID":"msg_secret","line":7},{"report_seq":9,"payloadPath":"/tmp/secret","absolute_internal_temp_path":"/tmp/secret","Raw-Bytes":"c2VjcmV0"}]}}`

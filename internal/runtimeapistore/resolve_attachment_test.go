@@ -21,6 +21,7 @@ import (
 )
 
 func TestResolveAttachmentAnswersAPDFWithItsStoredPagesAndRefusesAPDFRowWhosePagesAreNotACount(t *testing.T) {
+	t.Parallel()
 	const session, thread = "sesn_resolve_pages", "sthr_resolve_pages"
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := dbconnect.NewClientForTesting(runtime)

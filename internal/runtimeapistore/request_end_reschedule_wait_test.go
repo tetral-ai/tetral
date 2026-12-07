@@ -9,6 +9,7 @@ import (
 )
 
 func TestARescheduledRequestEndWaitsTheSmallestOfItsBackoffItsDeadlineAndTwoMinutes(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 8, 19, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name      string

@@ -22,6 +22,7 @@ type closedPicture struct {
 }
 
 func TestTheCommitOfAClosesInterruptClosesTheChildWhateverItWasDoingAndTellsItsRuntimeSo(t *testing.T) {
+	t.Parallel()
 	stopping := threadRow{Status: "running", Run: true, Interrupted: "true by a row: true"}
 	resting := threadRow{Status: "idle", Interrupted: "false by a row: false", Stop: "end_turn"}
 	doing := []struct {
@@ -121,6 +122,7 @@ func TestAnInterruptReceiptThatIsReadInPagesSaysThatItClosedTheThread(t *testing
 }
 
 func TestACommandForAChildThatTakesNoDeliveryIsDoneWhenItIsAccepted(t *testing.T) {
+	t.Parallel()
 	states := []struct {
 		name    string
 		reach   func(parent, child *heldThread)
@@ -165,6 +167,7 @@ func TestACommandForAChildThatTakesNoDeliveryIsDoneWhenItIsAccepted(t *testing.T
 }
 
 func TestAChildThatFailsBeforeItCommitsTheInterruptOfACloseStaysFailedAndTheCloseIsDone(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	bench.listens()
 	h := bench.threadOf("fails_in_close")
@@ -193,6 +196,7 @@ func operationSource(h *heldThread, operation string) string {
 }
 
 func TestACloseStoresTheRowOfAReviewerBelowTheChildAsDoneAndWaitsForTheChildAlone(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	bench.listens()
 	h := bench.threadOf("closes_reviewer")
@@ -251,6 +255,7 @@ func completedWithin(t *testing.T, what string, waiting <-chan commandWaited) {
 }
 
 func TestAWaitForAChildCommandEndsAtTheCommitOfItsLastTargetAndHoldsNoConnectionWhileItWaits(t *testing.T) {
+	t.Parallel()
 	gate := &heldRead{statement: readOfATargetsOutcome}
 	bench := newEngineBench(t, gate)
 	h := bench.threadOf("waits_for_children")
@@ -341,6 +346,7 @@ func TestAWaitForAChildCommandEndsAtTheCommitOfItsLastTargetAndHoldsNoConnection
 }
 
 func TestAChildReopenedBeforeTheCallThatClosedItHasAResultTakesMailAndNoticesAsAnOpenChild(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("reopened_early")
 	child := h.parentOf("worker")[0]
@@ -368,6 +374,7 @@ func TestAChildReopenedBeforeTheCallThatClosedItHasAResultTakesMailAndNoticesAsA
 }
 
 func TestACloseOfAChildAtRestInASessionThatNoRuntimeHoldsIsCommittedByItsDelivery(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("close_unheld")
 	child := h.parentOf("worker")[0]

@@ -20,6 +20,7 @@ func (h *heldThread) declaredCalls() int {
 }
 
 func TestAReviewerThreadDeclaresOnlyItsAllowedReadOnlyCommandOnItsReviewerRequestAndNoDeveloperIsServedIt(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("reviewer_command")
 	h.startRun(h.say("build it"))

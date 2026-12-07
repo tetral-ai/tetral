@@ -29,6 +29,7 @@ func (h *heldThread) agentOf(thread string) map[string]any {
 }
 
 func TestACreatedChildHoldsTheAgentItsCallNamedAndACallForAnAgentThatIsNotListedCreatesNothing(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("named_agents")
 	h.lists("reviewer")
@@ -78,6 +79,7 @@ func TestACreatedChildHoldsTheAgentItsCallNamedAndACallForAnAgentThatIsNotListed
 const delivered = `ok "task_name: %s\nsession_thread_id: %s\nstatus: delivered"`
 
 func TestACreationAndASendStoreTheirResultWithTheirEffectOrNeither(t *testing.T) {
+	t.Parallel()
 	effects := []struct {
 		name   string
 		tool   string
@@ -184,7 +186,8 @@ func (h *heldThread) holdsTheSessionsLock() (release func()) {
 		h.t.Helper()
 		until(h.t, "two requests wait for the Session's lock", func() bool {
 			var waiting int
-			if err := h.admin.QueryRowContext(h.ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = $1::oid AND objid = $2::oid`,
+			if err := h.admin.QueryRowContext(h.ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND classid = $1::oid AND objid = $2::oid
+				  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
 				uint32(storage.SessionRuntimeMutationAdvisoryLockCategory), uint32(resource)).Scan(&waiting); err != nil {
 				h.t.Fatal(err)
 			}
@@ -197,6 +200,7 @@ func (h *heldThread) holdsTheSessionsLock() (release func()) {
 }
 
 func TestNoMoreChildrenAreOpenThanTheLimitWhetherTheyAreCreatedInARowOrAtOnce(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("limit")
 	children := h.parentOf("first", "second", "third")
@@ -304,6 +308,7 @@ func (h *heldThread) historyBelow(boundary int64) []storedEntry {
 }
 
 func TestAForkedChildGetsTheNamedEntriesBeforeItsCallsReplyEachWithItsOrigin(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("fork")
 	h.startRun(h.say("split the work"))
@@ -373,6 +378,7 @@ func (h *heldThread) runsItsSecondVersionWithItsFirstListedAs(name string) {
 }
 
 func TestAChildThatRunsAsAnEarlierVersionOfTheSessionsAgentIsLoadedAsThatListedAgentAndNotAsACopyOfTheMainAgent(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("earlier_version")
 	h.runsItsSecondVersionWithItsFirstListedAs("worker")
@@ -446,6 +452,7 @@ func (h *heldThread) mailTexts() []string {
 }
 
 func TestATaskNameIsHeldToItsCharactersAndAPromptOrAMailIsKeptAsItWasGivenUnlessItIsBlank(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("given_texts")
 	h.store.MaxOpenSubagents = 8

@@ -119,6 +119,7 @@ func (e *loadsAtTheLargestAnswer) loads() loadedAtTheLargestAnswer {
 }
 
 func TestAFirstAnswerOfExactlyTheLargestAnswerCarriesEveryInputAndOneByteMoreLeavesAnInputWholeToALaterPage(t *testing.T) {
+	t.Parallel()
 	for _, ofAChild := range []bool{false, true} {
 		name, kept := "the main thread whose newest accepted message is also the developer message", "exact_main"
 		if ofAChild {
@@ -153,6 +154,7 @@ func TestAFirstAnswerOfExactlyTheLargestAnswerCarriesEveryInputAndOneByteMoreLea
 }
 
 func TestALaterPageOfExactlyTheLargestAnswerEndsTheReadAndOneByteMoreLeavesAnInputWholeToAnotherPage(t *testing.T) {
+	t.Parallel()
 	const rows = 30
 	e := aThreadWithRowsOfFourMebibytes(t, "exact_page", true, rows, map[int]int{rows - 1: 8192})
 	last := e.inputs[rows-1]

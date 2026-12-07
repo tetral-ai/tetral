@@ -15,6 +15,7 @@ const (
 )
 
 func TestTheFirstAnswerOfALoadFillsNoMoreInputsBeforeItIsFittedThanTheirCostsSayFit(t *testing.T) {
+	t.Parallel()
 	e := aThreadWithRowsOfFourMebibytes(t, "filled", true, rowsBeyondOneAnswer, nil)
 	scope := e.l.scope(e.thread)
 	var response *agentcontrollerv1.LoadContextResponse
@@ -45,6 +46,7 @@ func TestTheFirstAnswerOfALoadFillsNoMoreInputsBeforeItIsFittedThanTheirCostsSay
 }
 
 func TestALaterPageTakesNoMoreInputsToReadThanTheirCostsSayFit(t *testing.T) {
+	t.Parallel()
 	e := aThreadWithRowsOfFourMebibytes(t, "taken", true, rowsBeyondOneAnswer, nil)
 	scope := e.l.scope(e.thread)
 	first, err := e.l.load(e.thread, bytesOfARow)

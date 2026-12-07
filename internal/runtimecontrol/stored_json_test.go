@@ -11,6 +11,7 @@ const storedFormText = "<b>&</b>\u2028\u2029" + "\x01" + `\u003c`
 const storedFormWant = `{"text":"<b>&</b>` + "\u2028\u2029" + `\u0001\\u003c","type":"text"}`
 
 func TestAValueIsStoredInTheFormItsBoundMeasures(t *testing.T) {
+	t.Parallel()
 	value := map[string]any{"type": "text", "text": storedFormText}
 	stored, err := StoredJSON(value)
 	if err != nil || stored != storedFormWant {
@@ -26,6 +27,7 @@ func TestAValueIsStoredInTheFormItsBoundMeasures(t *testing.T) {
 }
 
 func TestInputContentIsStoredWithoutTheEncoderEscapesOfItsItems(t *testing.T) {
+	t.Parallel()
 	item, err := json.Marshal(map[string]any{"type": "text", "text": storedFormText})
 	if err != nil {
 		t.Fatal(err)
@@ -44,6 +46,7 @@ func TestInputContentIsStoredWithoutTheEncoderEscapesOfItsItems(t *testing.T) {
 }
 
 func TestStoredContextPartsDecodeToTheBytesOfEachStoredPart(t *testing.T) {
+	t.Parallel()
 	call, err := StoredJSON(map[string]any{"type": "tool_call", "modelToolCallId": "call_1", "toolName": "Read", "canonicalInput": map[string]any{"path": storedFormText}})
 	if err != nil {
 		t.Fatal(err)

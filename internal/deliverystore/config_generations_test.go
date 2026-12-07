@@ -29,6 +29,7 @@ type configCommand struct {
 }
 
 func TestOnlyTheLatestStoredConfigGenerationIsSentAndOnlyItsAnswerCatchesTheBindingUp(t *testing.T) {
+	t.Parallel()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := dbconnect.NewClientForTesting(runtime)
 	ctx, controller := runtimefixture.RegisterController(context.Background(), t, client)

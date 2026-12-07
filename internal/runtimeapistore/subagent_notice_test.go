@@ -22,6 +22,7 @@ func (h *heldThread) noticeOf(command backgroundCommand) string {
 }
 
 func TestTheNoticesOfAClosedChildsCommandsWaitForItsResumeAndEachEntersItsHistoryOnce(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("notices")
 	child := h.parentOf("worker")[0]

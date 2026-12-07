@@ -108,6 +108,7 @@ func (f *driveFixture) run() {
 func text(s string) *string { return &s }
 
 func TestDriveCleanupDeletesWhatRetentionRemoved(t *testing.T) {
+	t.Parallel()
 	f := newDriveFixture(t)
 	ws := workspace.DefaultID
 	id := f.newDrive(ws)
@@ -187,6 +188,7 @@ func blobKey(f *driveFixture, driveID, body string) string {
 }
 
 func TestDriveCleanupKeepsRecentUnnamedContent(t *testing.T) {
+	t.Parallel()
 	f := newDriveFixture(t)
 	id := f.newDrive(workspace.DefaultID)
 	f.age(id, f.commit(workspace.DefaultID, id, "committed.txt", text("long-lived")), "40 days")
@@ -221,6 +223,7 @@ func TestDriveCleanupKeepsRecentUnnamedContent(t *testing.T) {
 }
 
 func TestDriveCleanupRemovesDeletedDrivesAndDueBlobs(t *testing.T) {
+	t.Parallel()
 	f := newDriveFixture(t)
 	other := workspace.ID("ws_drive_cleanup_other")
 	f.exec(`INSERT INTO workspaces (id, type, name, created_at) VALUES ($1, 'workspace', $1, clock_timestamp())`, string(other))
@@ -290,6 +293,7 @@ func TestDriveCleanupRemovesDeletedDrivesAndDueBlobs(t *testing.T) {
 }
 
 func TestDriveCleanupTraversesDriveKeyAndWorkspacePages(t *testing.T) {
+	t.Parallel()
 	f := newDriveFixture(t)
 	var keys []string
 	for i := 0; i < 101; i++ {
@@ -326,6 +330,7 @@ func TestDriveCleanupTraversesDriveKeyAndWorkspacePages(t *testing.T) {
 }
 
 func TestDriveCleanupReleasesRedactedContentAndHonorsRenewedUploadGuard(t *testing.T) {
+	t.Parallel()
 	f := newDriveFixture(t)
 	ws := workspace.DefaultID
 	id := f.newDrive(ws)

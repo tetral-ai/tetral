@@ -268,6 +268,7 @@ func (g *heldQuery) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.T
 func (*heldQuery) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
 
 func TestAContinuationCutByACancelledCallOrAskedAfterTheSessionWasLostGivesNoPartOfTheLoadAndTheLoadAskedAgainComesWhole(t *testing.T) {
+	t.Parallel()
 	gate := &heldQuery{}
 	bench := newEngineBench(t, gate)
 	runtime := bench.served()
@@ -326,8 +327,7 @@ func TestAContinuationCutByACancelledCallOrAskedAfterTheSessionWasLostGivesNoPar
 }
 
 func TestALoadTooLargeForOneAnswerComesWholeInAnswersOfBoundedSize(t *testing.T) {
-	bench := newEngineBench(t)
-	runtime := bench.served()
+	t.Parallel()
 	inAnswers := func(t *testing.T, load wholeLoad, uses []string, least int) {
 		t.Helper()
 		if len(load.answers) < least {
@@ -339,10 +339,11 @@ func TestALoadTooLargeForOneAnswerComesWholeInAnswersOfBoundedSize(t *testing.T)
 	}
 
 	t.Run("129 accepted denials of more than 524,000 bytes each", func(t *testing.T) {
+		t.Parallel()
+		bench := newEngineBench(t)
 		h := bench.threadOf("denials")
-		h.t = t
 		uses, words := h.denied(129)
-		load := h.loads(runtime)
+		load := h.loads(bench.served())
 		inAnswers(t, load, uses, 2)
 		holdsTheDenials(t, load, words)
 	})
@@ -356,10 +357,11 @@ func TestALoadTooLargeForOneAnswerComesWholeInAnswersOfBoundedSize(t *testing.T)
 		"18 calls with an input for the model of more than 3,800,000 bytes each that is not executed": {18, true, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bench := newEngineBench(t)
 			h := bench.threadOf(map[bool]string{false: "executed", true: "modelled"}[shape.provider])
-			h.t = t
 			uses, inputs := h.asksWithLargeInputs(shape.calls, shape.provider)
-			load := h.loads(runtime)
+			load := h.loads(bench.served())
 			inAnswers(t, load, uses, shape.answers)
 			read := load.declaredInputs(t)
 			if len(read) != len(inputs) || len(load.inputs) != 0 {

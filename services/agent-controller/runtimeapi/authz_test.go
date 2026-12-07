@@ -33,6 +33,7 @@ func (s *childInterruptTransportStore) AwaitChildInterrupt(context.Context, *age
 }
 
 func TestRuntimeAPIMethodAuthorizerGivesTheGatewayItsCallsOnly(t *testing.T) {
+	t.Parallel()
 	provider := []string{
 		agentcontrollerv1.AgentControllerService_ResolveTransientAttachment_FullMethodName,
 		agentcontrollerv1.AgentControllerService_ResolveAttachment_FullMethodName,
@@ -58,6 +59,7 @@ func TestRuntimeAPIMethodAuthorizerGivesTheGatewayItsCallsOnly(t *testing.T) {
 }
 
 func TestRuntimeAPIMethodAuthorizerPreservesRuntimePrivileges(t *testing.T) {
+	t.Parallel()
 	caller := auth.Identity{Role: roletoken.RoleRuntime}
 	for _, method := range []string{
 		agentcontrollerv1.AgentControllerService_SettleToolResult_FullMethodName,
@@ -92,6 +94,7 @@ func containsAuthMethod(methods []string, method string) bool {
 }
 
 func TestRuntimeChildInterruptRPCsCrossAuthorizedGRPCSurface(t *testing.T) {
+	t.Parallel()
 	listener := bufconn.Listen(1024 * 1024)
 	identity := auth.Identity{Role: roletoken.RoleRuntime}
 	server := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, request any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {

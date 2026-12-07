@@ -110,6 +110,7 @@ func (h *heldThread) entries() int {
 }
 
 func TestEachEventLeavesACommandInTheBackgroundAsItsStateSays(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	thread := 0
 	on := func(t *testing.T) *heldThread {

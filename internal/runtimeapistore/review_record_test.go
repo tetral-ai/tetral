@@ -12,6 +12,7 @@ import (
 )
 
 func TestAReviewsRecordIsStoredInItsReviewerThreadUnderItsReviewsWriteIDAndNoDeveloperIsServedIt(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("review_records")
 	h.startRun(h.say("build it"))
@@ -45,6 +46,7 @@ func TestAReviewsRecordIsStoredInItsReviewerThreadUnderItsReviewsWriteIDAndNoDev
 }
 
 func TestAReviewsRecordIsRefusedBeforeItIsStoredOutsideItsReviewerThreadOrUnderAnotherWriteIDOrWithoutAFieldOfItsKind(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	bench.listens()
 	h := bench.threadOf("review_refusals")
@@ -139,6 +141,7 @@ func TestAReviewsRecordIsRefusedBeforeItIsStoredOutsideItsReviewerThreadOrUnderA
 }
 
 func TestTheOpeningTextOfAReviewIsStoredInTheHistoryOfItsReviewerThreadUnderItsSourceOnceAndNoDeveloperIsServedIt(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("review_opening")
 	h.startRun(h.say("build it"))

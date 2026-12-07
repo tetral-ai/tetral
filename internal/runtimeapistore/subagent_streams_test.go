@@ -110,6 +110,7 @@ func (s servedEvents) streamed(thread string) []string {
 }
 
 func TestACallOfASubAgentThatAsksTheClientAndItsAnswerAreOnTheSessionsStreamWithTheirThreadAndEveryOtherEventOfItsTurnIsOnItsOwnStreamOnly(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("two_streams")
 	child := h.parentOf("worker")[0]

@@ -33,6 +33,8 @@ import (
 
 const benchRuntime, benchProcess = "runtime-1", "process-1"
 
+const benchProcessFreshness = time.Hour
+
 type engineBench struct {
 	t          *testing.T
 	ctx        context.Context
@@ -57,6 +59,9 @@ func newEngineBench(t *testing.T, tracers ...pgx.QueryTracer) *engineBench {
 	}
 	client := dbconnect.NewClientForTesting(pool)
 	ctx, controller := runtimefixture.RegisterController(context.Background(), t, client)
+	authority := runtimecontrol.AuthorityFrom(ctx)
+	authority.Freshness = controller.Limit(benchProcessFreshness)
+	ctx = runtimecontrol.ContextWithAuthority(ctx, authority)
 	process := runtimefixture.AcceptingProcess(ctx, t, client, runtimecontrol.ProcessIdentity{RuntimeID: benchRuntime, ID: benchProcess}, 256)
 	store := NewPostgreSQLStore(client)
 	store.RuntimeBindingTokenHMACKey = []byte("0123456789abcdef0123456789abcdef")

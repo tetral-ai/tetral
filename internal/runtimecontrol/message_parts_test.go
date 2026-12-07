@@ -25,6 +25,7 @@ func requireSQLState(t *testing.T, name string, err error, code string) {
 }
 
 func TestPostgreSQLAssistantPartsAreAppendOnlyForTheServingAccount(t *testing.T) {
+	t.Parallel()
 	for _, workload := range []string{"agent-controller"} {
 		t.Run(workload, func(t *testing.T) {
 			ctx := context.Background()

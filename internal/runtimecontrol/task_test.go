@@ -12,6 +12,7 @@ import (
 // The Runtime's runtime-service test reads these vectors as the payloads the
 // Agent Controller delivers.
 func TestCanonicalTaskNotificationPayloadVectors(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name           string
 		taskID         string

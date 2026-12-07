@@ -18,6 +18,7 @@ func (h *heldThread) suppliesItsResult(toolUse string, output *string, isError b
 }
 
 func TestAClientsDenialIsWrittenAsItsResultWholeAndTheSameWordsSuppliedByTheRuntimeAsAnErrorAreRefused(t *testing.T) {
+	t.Parallel()
 	const words = "do not fetch https://example.com/page"
 	h := newEngineBench(t).threadOf("denial")
 	h.startRun(h.say("fetch it"))

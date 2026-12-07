@@ -12,6 +12,7 @@ import (
 )
 
 func TestASessionBoundAgainToItsOnlyRuntimeKeepsTheProcessAndTakesALaterGeneration(t *testing.T) {
+	t.Parallel()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := dbconnect.NewClientForTesting(runtime)
 	ctx, _ := runtimefixture.RegisterController(context.Background(), t, client)

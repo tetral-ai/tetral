@@ -6,6 +6,7 @@ import (
 )
 
 func TestToolResultOutputBoundCountsTextAlone(t *testing.T) {
+	t.Parallel()
 	part := func(output any) map[string]any {
 		return map[string]any{"type": "tool_result", "modelToolCallId": "call", "output": output}
 	}

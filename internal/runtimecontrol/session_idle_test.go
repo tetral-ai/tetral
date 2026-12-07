@@ -13,6 +13,7 @@ import (
 )
 
 func TestRefreshSessionStatusRefusesToMakeARunningSessionIdleWithoutTheIdleTime(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	const sessionID, threadID = "sesn_idle_time_refusal", "sthr_idle_time_refusal"

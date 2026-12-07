@@ -126,6 +126,7 @@ func settledWithin(t *testing.T, what string, answered <-chan awaited) {
 }
 
 func TestAWaitForAMachineCallEndsAtItsSettlementAndAtNothingElseAndHoldsNoConnectionWhileItWaits(t *testing.T) {
+	t.Parallel()
 	gate := &heldRead{statement: readOfACallsExecution}
 	bench := newEngineBench(t, gate)
 	h := bench.threadOf("waits")

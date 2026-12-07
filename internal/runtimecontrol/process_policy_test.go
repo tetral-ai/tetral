@@ -6,6 +6,7 @@ import (
 )
 
 func TestProcessPolicyConfiguredRelationships(t *testing.T) {
+	t.Parallel()
 	configured := map[string]string{EnvProcessRegistrationTimeout: "90", EnvProcessReportTimeout: "20", EnvProcessReportInterval: "50", EnvProcessFreshness: "150"}
 	policy, err := ProcessPolicyFromEnv(func(key string) string { return configured[key] })
 	if err != nil {

@@ -130,6 +130,7 @@ func TestAMachineCallHasOneResultThatTheSettlementOfItsCallWritesOnceAndNoOtherW
 }
 
 func TestARuntimeThatLostItsSessionIsAnsweredStaleForEveryCallRequestAndChangesNothing(t *testing.T) {
+	t.Parallel()
 	h := newEngineBench(t).threadOf("lost")
 	task := h.commandThatKeepsRunning()
 	uses := h.askedWith(

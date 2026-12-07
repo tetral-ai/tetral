@@ -17,6 +17,7 @@ import (
 )
 
 func TestDriveCleanupRetainsTimedOutKeyAndContinues(t *testing.T) {
+	t.Parallel()
 	for _, missing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "successful retry", true: "already missing retry"}[missing], func(t *testing.T) {
 			f := newDriveFixture(t)

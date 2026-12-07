@@ -42,6 +42,7 @@ func widestCommandBytes(messagesJSONBytes, storedContentBytes int) int {
 }
 
 func TestTheMessagesOfACommandAreMeasuredAsAgentControllerEncodesThem(t *testing.T) {
+	t.Parallel()
 	items := []json.RawMessage{textMessage("alpha"), textMessage(`<b>&"quoted"` + " "), textMessage(strings.Repeat("é", 40))}
 	encoded, err := MessagesCommandJSON(items)
 	if err != nil {
@@ -76,6 +77,7 @@ func TestTheMessagesOfACommandAreMeasuredAsAgentControllerEncodesThem(t *testing
 }
 
 func TestACommandIsMeasuredWithTheStoredBytesOfItsRow(t *testing.T) {
+	t.Parallel()
 	shape := MessageCommandShape{
 		WorkspaceIDBytes: 7, SessionIDBytes: 7, SessionThreadIDBytes: 7, BindingIDBytes: 7, BindingGeneration: 1,
 		TargetRuntimeIDBytes: 7, RuntimeProcessIDBytes: 7, RuntimeInputIDBytes: 7, InputOrder: 1, MessagesJSONBytes: 100,
@@ -93,6 +95,7 @@ func TestACommandIsMeasuredWithTheStoredBytesOfItsRow(t *testing.T) {
 }
 
 func TestARequestsMessagesAreCutSoThatEachRowsCommandFitsOneDeliveryUnderEveryBinding(t *testing.T) {
+	t.Parallel()
 	fill := func(count int) int {
 		empty := make([]json.RawMessage, count)
 		for index := range empty {
@@ -143,6 +146,7 @@ func assertRowsFit(t *testing.T, items []json.RawMessage, ends []int) {
 }
 
 func TestEveryBoundaryOfTheCutByCountAloneIsABoundaryOfTheCutOfMessages(t *testing.T) {
+	t.Parallel()
 	const maxItems = 512
 	third := RuntimeCommandDeliveryBytes / 3
 	for _, c := range []struct {

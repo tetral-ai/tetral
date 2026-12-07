@@ -29,6 +29,7 @@ func (h *heldThread) instanceRequests() int {
 }
 
 func TestAReviewersCommandForACloudComputerThatIsOfflineIsNotExecutedAndAsksForNoInstanceWhileAnOrdinaryThreadsCommandAsksForOne(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("offline_cloud")
 	cloud := h.cloudComputerThatIsOffline()

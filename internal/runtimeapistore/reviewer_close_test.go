@@ -52,6 +52,7 @@ func (r *heldReview) closesOutItsCall(use string) *agentcontrollerv1.CloseOutApp
 }
 
 func TestAReviewerThreadIsNotClosedWhileARequestOrACallOrAnInputOfItIsNotSettledAndIsClosedOnceItIs(t *testing.T) {
+	t.Parallel()
 	const decision, failure = agentcontrollerv1.ApprovalReviewerCloseSettlementKind_APPROVAL_REVIEWER_CLOSE_SETTLEMENT_KIND_DECISION,
 		agentcontrollerv1.ApprovalReviewerCloseSettlementKind_APPROVAL_REVIEWER_CLOSE_SETTLEMENT_KIND_FAILURE
 	bench := newEngineBench(t)
@@ -116,6 +117,7 @@ func TestAReviewerThreadIsNotClosedWhileARequestOrACallOrAnInputOfItIsNotSettled
 }
 
 func TestTheReviewerThreadOfAThreadIsMadeOnceUnderOneOperation(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("reviewer_trunk")
 	h.startRun(h.say("build it"))

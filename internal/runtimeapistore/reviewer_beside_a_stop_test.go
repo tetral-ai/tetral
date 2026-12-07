@@ -7,6 +7,7 @@ import (
 )
 
 func TestTheReviewerThreadsOfAChildAreMadeWhileItsInterruptOrItsCloseIsStoredAndNotDone(t *testing.T) {
+	t.Parallel()
 	states := []struct {
 		name  string
 		reach func(parent, child *heldThread)

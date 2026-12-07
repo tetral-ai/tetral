@@ -247,6 +247,7 @@ func (h *heldThread) terminate() {
 }
 
 func TestACloseoutGivesACallTheResultOfItsStateByAnInterruptAndByATerminationAndNothingAfterItChangesTheCall(t *testing.T) {
+	t.Parallel()
 	const byInterrupt, byTurnEnd = "Tool execution outcome is unknown because the Thread was interrupted", "Tool execution outcome is unknown because the turn ended"
 	orders := []struct {
 		name    string

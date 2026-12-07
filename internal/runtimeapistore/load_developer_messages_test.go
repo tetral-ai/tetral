@@ -109,6 +109,7 @@ func developerMessagesOf(t *testing.T, bodies map[string]string, response *agent
 }
 
 func TestALoadGivesTheNewestDeveloperMessagesOfTheSessionWholeWithinTheByteBudgetItWasAsked(t *testing.T) {
+	t.Parallel()
 	const mainThread, childThread = "sthr_developer_main", "sthr_developer_child"
 	l := newDeveloperMessageLoads(t, "sesn_developer_messages", mainThread, childThread)
 	bodies := map[string]string{}
@@ -223,6 +224,7 @@ func TestALoadCarriesEveryDeveloperMessageInItsFirstAnswerAndLeavesOnlyItsOwnCon
 }
 
 func TestASubAgentThreadsLoadAtTheLargestAnswerCarriesTheMainThreadsMessagesWholeAndLeavesSomeOfItsOwnInputsToLaterPagesThatGiveEachOfThemWhole(t *testing.T) {
+	t.Parallel()
 	const mainThread, childThread = "sthr_largest_answer_main", "sthr_largest_answer_child"
 	const largestAnswer, ownInputs, ownBytes = 64 << 20, 5, 15 << 20
 	if loadAnswerLimitBytes != largestAnswer {
@@ -290,6 +292,7 @@ func TestASubAgentThreadsLoadAtTheLargestAnswerCarriesTheMainThreadsMessagesWhol
 }
 
 func TestALoadCountsTheStoredAutomaticDenialsOfTheRunItsThreadHasOpen(t *testing.T) {
+	t.Parallel()
 	const mainThread, childThread = "sthr_denials_main", "sthr_denials_child"
 	l := newDeveloperMessageLoads(t, "sesn_denials", mainThread, childThread)
 	exec := func(query string, args ...any) {

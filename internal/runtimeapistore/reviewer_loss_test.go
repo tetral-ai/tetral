@@ -115,6 +115,7 @@ func whatAReviewLeavesOnItsThread(t *testing.T) []leftOnAReviewerThread {
 }
 
 func TestTheLossOfARuntimeSettlesEverythingOfAReviewerThreadOnceAndOwesItNoRetryAndNoRecovery(t *testing.T) {
+	t.Parallel()
 	for i, state := range whatAReviewLeavesOnItsThread(t) {
 		t.Run(state.name, func(t *testing.T) {
 			h := newEngineBench(t).threadOf(fmt.Sprintf("reviewer_loss_%d", i))

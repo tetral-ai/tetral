@@ -152,6 +152,7 @@ var archivers = []archiver{
 }
 
 func TestAnArchiveClosesEachApprovalAtRestWithOneResultAndSendsNoInstructionWhateverArrivesAfterIt(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	for a, archiver := range archivers {
 		for c, placed := range approvalsAtRest {
@@ -227,6 +228,7 @@ func TestAnArchiveClosesEachApprovalAtRestWithOneResultAndSendsNoInstructionWhat
 }
 
 func TestAnArchiveOfASessionWhoseRunHasStartedIsRefusedAndChangesNothing(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	for a, archiver := range archivers {
 		t.Run(archiver.name, func(t *testing.T) {

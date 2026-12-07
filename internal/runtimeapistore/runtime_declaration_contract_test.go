@@ -20,6 +20,7 @@ import (
 )
 
 func TestModelContentDeclarationDigestPreservesSuppliedIdentity(t *testing.T) {
+	t.Parallel()
 	// These canonical bytes and hashes were written independently of the
 	// declaration encoder. Keep payload and private reasoning identities in
 	// the same digest without making reasoning a public thinking payload.
@@ -73,6 +74,7 @@ func TestModelContentDeclarationDigestPreservesSuppliedIdentity(t *testing.T) {
 }
 
 func TestWriteEventRejectsInvalidSuppliedIdentityBeforePersistence(t *testing.T) {
+	t.Parallel()
 	valid := "evt_00000000000000000000000000000001"
 	for _, eventType := range []string{"agent.message", "agent.thinking"} {
 		for _, value := range []*string{nil, runtimeAPIString(""), runtimeAPIString("evt_1"), runtimeAPIString("evt_0000000000000000000000000000000A"), runtimeAPIString(valid + " ")} {
@@ -106,6 +108,7 @@ func TestWriteEventRejectsInvalidSuppliedIdentityBeforePersistence(t *testing.T)
 }
 
 func TestRuntimeContextDeltaAcceptsOnlyNarrowProviderParts(t *testing.T) {
+	t.Parallel()
 	delta := &agentcontrollerv1.RuntimeContextDelta{Parts: []*agentcontrollerv1.RuntimeContextPart{
 		{Content: &agentcontrollerv1.RuntimeContextPart_Text{Text: &agentcontrollerv1.RuntimeContextText{Text: "done"}}},
 		{Content: &agentcontrollerv1.RuntimeContextPart_Reasoning{Reasoning: &agentcontrollerv1.RuntimeContextReasoning{Text: "why", ProviderMetadataJson: runtimeAPIString(`{"provider":"x"}`)}}},
@@ -129,6 +132,7 @@ func TestRuntimeContextDeltaAcceptsOnlyNarrowProviderParts(t *testing.T) {
 }
 
 func TestRuntimeContextDeltaRejectsUnknownAndOversizedValues(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		delta *agentcontrollerv1.RuntimeContextDelta
@@ -146,6 +150,7 @@ func TestRuntimeContextDeltaRejectsUnknownAndOversizedValues(t *testing.T) {
 }
 
 func TestRuntimeContextDeltaEnforcesExactJSONByteBounds(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name      string
 		maxBytes  int
@@ -189,6 +194,7 @@ func TestRuntimeContextDeltaEnforcesExactJSONByteBounds(t *testing.T) {
 }
 
 func TestRuntimeToolProjectionEnforcesCanonicalExecutionInputBound(t *testing.T) {
+	t.Parallel()
 	exact := `{"patch":"` + strings.Repeat("x", runtimecontrol.RuntimeToolInputJSONMaxBytes-len(`{"patch":""}`)) + `"}`
 	if len(exact) != runtimecontrol.RuntimeToolInputJSONMaxBytes {
 		t.Fatalf("exact canonical execution input bytes = %d", len(exact))
@@ -203,6 +209,7 @@ func TestRuntimeToolProjectionEnforcesCanonicalExecutionInputBound(t *testing.T)
 }
 
 func TestRuntimeContextTextAndIdentifiersMatchGatewayByteBounds(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name  string
 		delta func(string) *agentcontrollerv1.RuntimeContextDelta
@@ -250,6 +257,7 @@ func TestRuntimeContextTextAndIdentifiersMatchGatewayByteBounds(t *testing.T) {
 }
 
 func TestStoredRuntimeContextAcceptsProviderIdentifiersWithoutSensitiveTextClassification(t *testing.T) {
+	t.Parallel()
 	parts, err := runtimecontrol.DecodeStoredRuntimeContextParts(`{"parts":[{"type":"tool_call","modelToolCallId":"dummy-call-1","toolName":"Read","canonicalInput":{}},{"type":"tool_result","modelToolCallId":"dummy-call-1","output":"ok"}]}`)
 	if err != nil {
 		t.Fatalf("decode durable provider identifiers: %v", err)
@@ -260,6 +268,7 @@ func TestStoredRuntimeContextAcceptsProviderIdentifiersWithoutSensitiveTextClass
 }
 
 func TestRuntimeContextSeparatorBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		limit          int
@@ -297,6 +306,7 @@ func TestRuntimeContextSeparatorBoundaries(t *testing.T) {
 }
 
 func TestStableReasoningBudgetCountsJSONStringifyMetadata(t *testing.T) {
+	t.Parallel()
 	metadata := map[string]any{"a": `\u2028`, "b": "\u2029"}
 	const wire = "{\"a\":\"\\\\u2028\",\"b\":\"\u2029\"}"
 	if len(wire) != 25 {
@@ -314,6 +324,7 @@ func TestStableReasoningBudgetCountsJSONStringifyMetadata(t *testing.T) {
 }
 
 func TestRuntimeContextDeltaRejectsUnpairedUnicodeSurrogates(t *testing.T) {
+	t.Parallel()
 	invalid := []struct {
 		name  string
 		delta *agentcontrollerv1.RuntimeContextDelta
@@ -347,6 +358,7 @@ func TestRuntimeContextDeltaRejectsUnpairedUnicodeSurrogates(t *testing.T) {
 func runtimeAPIString(value string) *string { return &value }
 
 func TestRuntimeDeclarationStringifyPreservesSpansAndSeparatorEscapes(t *testing.T) {
+	t.Parallel()
 	span := strings.Repeat("x", 2048)
 	for _, test := range []struct {
 		name, encoded, want string
@@ -374,6 +386,7 @@ func TestRuntimeDeclarationStringifyPreservesSpansAndSeparatorEscapes(t *testing
 // Raw execution/provider tokens participate in custody identity, while provider
 // context decodes duplicate keys and keeps json.Number spellings for storage.
 func TestPreparedToolDeclarationPreservesRawIdentityAndDecodedContext(t *testing.T) {
+	t.Parallel()
 	declaration := sessionfixture.RuntimeAPIToolDeclarationForTest("call", "read", `{"n":-0,"a":2,"\u0061":1.00,"large":9007199254740993,"e":1e+00}`, "allow", "machine_tool")
 	prepared, err := normalizeRuntimeToolDeclaration(declaration)
 	if err != nil {
@@ -404,6 +417,7 @@ func TestPreparedToolDeclarationPreservesRawIdentityAndDecodedContext(t *testing
 	}
 }
 func TestPreparedToolContextOwnsDecodedReasoningAndInput(t *testing.T) {
+	t.Parallel()
 	declaration := sessionfixture.RuntimeAPIToolDeclarationForTest("call", "read", `{"x":{"y":1}}`, "allow", "machine_tool")
 	declaration.LeadingReasoning = []*agentcontrollerv1.RuntimeContextReasoning{{Text: "original", ProviderMetadataJson: runtimeAPIString(`{"x":{"y":2}}`)}}
 	prepared, err := normalizeRuntimeToolDeclaration(declaration)
@@ -476,6 +490,7 @@ func referenceWriteToolDeclarationDigest(request *agentcontrollerv1.WriteEventRe
 }
 
 func TestPreparedToolDeclarationDigestEncodingEquivalence(t *testing.T) {
+	t.Parallel()
 	request := &agentcontrollerv1.WriteEventRequest{Scope: &agentcontrollerv1.RuntimeScope{SessionThreadId: "thread"}, RuntimeWriteId: "write", ModelRequestId: "request"}
 	type vector struct {
 		name, input string

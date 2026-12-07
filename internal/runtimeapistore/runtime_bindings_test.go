@@ -65,6 +65,7 @@ func bindingCheck(workspaceID, sessionID string, binding runtimecontrol.Binding)
 }
 
 func TestCheckRuntimeBindingsAnswersEachBindingInItsWorkspaceAndWritesNothing(t *testing.T) {
+	t.Parallel()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := dbconnect.NewClientForTesting(runtime)
 	ctx, _ := runtimefixture.RegisterController(context.Background(), t, client)
@@ -152,6 +153,7 @@ func TestCheckRuntimeBindingsAnswersEachBindingInItsWorkspaceAndWritesNothing(t 
 }
 
 func TestLoadContextOfASessionChangedTwiceWhileUnboundCarriesTheLatestToolsAndDrives(t *testing.T) {
+	t.Parallel()
 	runtime, admin := storagetest.NewPostgreSQLDBWithAdmin(t)
 	client := dbconnect.NewClientForTesting(runtime)
 	ctx, _ := runtimefixture.RegisterController(context.Background(), t, client)

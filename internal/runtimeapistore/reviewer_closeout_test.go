@@ -30,6 +30,7 @@ func (h *heldThread) writes() string {
 }
 
 func TestTheCloseoutOfAReviewersCallGivesItTheResultOfItsStoredStateOnceAndAnAdmissionThatComesLateStartsNothing(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	for i, cut := range reviewerCuts {
 		t.Run(cut.name, func(t *testing.T) {
@@ -73,6 +74,7 @@ func TestTheCloseoutOfAReviewersCallGivesItTheResultOfItsStoredStateOnceAndAnAdm
 }
 
 func TestTheCloseoutOfAReviewersCallIsRefusedForACallOfAnotherThreadAndAnswersAResultThatWasReadWithoutWritingAgain(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	h := bench.threadOf("reviewer_closeout_others")
 	h.startRun(h.say("build it"))
@@ -107,6 +109,7 @@ func TestTheCloseoutOfAReviewersCallIsRefusedForACallOfAnotherThreadAndAnswersAR
 }
 
 func TestTheCloseoutOfAReviewersCallByARuntimeThatLostTheSessionIsAnsweredStaleAndWritesNothing(t *testing.T) {
+	t.Parallel()
 	bench := newEngineBench(t)
 	for i, cut := range reviewerCuts {
 		t.Run(cut.name, func(t *testing.T) {
