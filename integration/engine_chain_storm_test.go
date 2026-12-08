@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/integration/enginetest"
+	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
 )
 
 const (
@@ -1510,5 +1512,377 @@ func TestTheStormTakesATurnOutOfRetriesOnlyAfterThreeRescheduledAttemptsWithOneL
 	c.awaitTranscript(v.key, session, 30*time.Second, append(shown, answered("the next message", "the next reply")...)...)
 	if turns, workedAfter, problems := judged(c.sessionEvents(v.key, session), records); turns != 1 || !workedAfter || len(problems) != 0 {
 		t.Fatalf("once the next turn is answered the Session is judged as %d turns out of retries, worked after: %t, with the problems %q; want the one turn, a turn that worked after it and no problem", turns, workedAfter, problems)
+	}
+}
+
+var compactionStormSeeds = []uint64{20261208}
+
+const compactionStormStages = 5
+
+type compactionStorm struct {
+	t       *testing.T
+	v       *conversation
+	random  *rand.Rand
+	lines   []string
+	sidecar int
+}
+
+type compactingSession struct {
+	name   string
+	id     string
+	stages [compactionStormStages]func()
+	ends   func()
+}
+
+func (s *compactionStorm) note(format string, args ...any) {
+	s.lines = append(s.lines, fmt.Sprintf(format, args...))
+}
+
+func (s *compactionStorm) between(low, high int) int {
+	return low + s.random.IntN(high-low+1)
+}
+
+func (s *compactionStorm) summariesAre(x *compactingSession, want ...string) {
+	s.t.Helper()
+	if got := s.v.c.summariesOf(x.id); !slices.Equal(got, want) {
+		s.t.Errorf("the Session %s stored the summaries %q; want %q", x.name, got, want)
+	}
+}
+
+func (s *compactionStorm) awaitsTheSummaries(x *compactingSession, what string, want ...string) {
+	s.t.Helper()
+	s.v.c.eventually(x.name+" "+what, 30*time.Second, func() (bool, string) {
+		got := s.v.c.summariesOf(x.id)
+		return slices.Equal(got, want), fmt.Sprint(got)
+	})
+}
+
+func (s *compactionStorm) asks(name, id, contains string, held bool, answer providerAnswer) {
+	s.v.provider.expect(providerExpectation{ID: name + " " + id, Route: "anthropic-messages", Thread: name, Contains: contains, Held: held, Answer: answer})
+}
+
+func (s *compactionStorm) thirdTurn(x *compactingSession) func() {
+	return func() {
+		s.asks(x.name, "third", "third of "+x.name, false, textReply("done "+x.name))
+		s.v.c.sendMessage(s.v.key, x.id, named(x.name, "third of "+x.name))
+		s.v.provider.reached(x.name+" third", "finished", 30*time.Second)
+		s.v.c.awaitIdle(s.v.key, x.id, 3)
+	}
+}
+
+func (s *compactionStorm) summarizesInTheBackground(name string) *compactingSession {
+	v, c := s.v, s.v.c
+	window := []int{56_000, 60_000, 64_000}[s.random.IntN(3)]
+	ceiling := window - 16_000
+	reported := s.between(ceiling*85/100+200, ceiling-2_000)
+	interrupted := s.random.IntN(2) == 0
+	s.note("%s summarizes in the background: window %d, reported %d, interrupted after the store %t", name, window, reported, interrupted)
+	x := &compactingSession{name: name}
+	x.stages = [compactionStormStages]func(){
+		func() {
+			x.id = c.createSession(v.key, c.createAgentWithAWindow(v.key, name, anthropicModel, window))
+			s.asks(name, "first", "first of "+name, false, reportedReply("noted first of "+name, reported))
+			c.sendMessage(v.key, x.id, named(name, "first of "+name))
+		},
+		func() { c.awaitIdle(v.key, x.id, 1) },
+		func() {
+			s.asks(name, "summary", firstSummaryPrompt, false, textReply("## Objective\nThe work of "+name+"."))
+			s.asks(name, "second", "second of "+name, true, textReply("went on "+name))
+			c.sendMessage(v.key, x.id, named(name, "second of "+name))
+		},
+		func() {
+			s.awaitsTheSummaries(x, "stores its background summary", "background stored")
+			v.provider.reached(name+" second", "arrived", 30*time.Second)
+			if interrupted {
+				c.interrupt(v.key, x.id)
+				v.provider.reached(name+" second", "disconnected", 30*time.Second)
+			} else {
+				v.provider.release(name + " second")
+			}
+			c.awaitIdle(v.key, x.id, 2)
+		},
+		s.thirdTurn(x),
+	}
+	x.ends = func() { s.summariesAre(x, "background swapped") }
+	return x
+}
+
+func (s *compactionStorm) summarizesBeforeARequest(name string) *compactingSession {
+	v, c := s.v, s.v.c
+	window := []int{32_000, 40_000, 48_000}[s.random.IntN(3)]
+	ceiling := window - 16_000
+	reported := ceiling + s.between(200, 2_000)
+	held := s.random.IntN(2) == 0
+	s.note("%s summarizes before a request: window %d, reported %d, summary held %t", name, window, reported, held)
+	x := &compactingSession{name: name}
+	x.stages = [compactionStormStages]func(){
+		func() {
+			x.id = c.createSession(v.key, c.createAgentWithAWindow(v.key, name, anthropicModel, window))
+			s.asks(name, "first", "first of "+name, false, reportedReply("notes of "+name+" "+strings.Repeat("n", 2*ceiling), reported))
+			c.sendMessage(v.key, x.id, named(name, "first of "+name))
+		},
+		func() { c.awaitIdle(v.key, x.id, 1) },
+		func() {
+			s.asks(name, "summary", firstSummaryPrompt, held, textReply("## Objective\nThe notes of "+name+"."))
+			s.asks(name, "second", "second of "+name, false, textReply("went on "+name))
+			c.sendMessage(v.key, x.id, named(name, "second of "+name))
+		},
+		func() {
+			if held {
+				v.provider.reached(name+" summary", "arrived", 30*time.Second)
+				v.provider.release(name + " summary")
+			}
+			v.provider.reached(name+" second", "finished", 30*time.Second)
+			c.awaitIdle(v.key, x.id, 2)
+		},
+		s.thirdTurn(x),
+	}
+	x.ends = func() { s.summariesAre(x, "sync swapped") }
+	return x
+}
+
+func (s *compactionStorm) stopsItsChild(name string) *compactingSession {
+	v, c := s.v, s.v.c
+	kid := name + "kid"
+	const window = 64_000
+	ceiling := window - 16_000
+	reported := ceiling + s.between(200, 2_000)
+	duringTheSummary := s.random.IntN(2) == 0
+	s.note("%s stops its child: the child reports %d, interrupted while its summary is out %t", name, reported, duringTheSummary)
+	x := &compactingSession{name: name}
+	x.stages = [compactionStormStages]func(){
+		func() {
+			x.id = c.createSession(v.key, c.createAgentAs(v.key, map[string]any{"name": name, "model": modelOf(leadModel, window), "multiagent": subAgents("enabled", map[string]any{"type": "self"})}))
+			work := "split the work of " + name
+			s.asks(name, "spawns", work, false, calls(spawn(kid, map[string]any{"fork_turns": "none"})))
+			s.asks(name, "interrupts", work, true, calls(about("interrupt_agent", kid)))
+			s.asks(name, "closes", work, false, calls(about("close_agent", kid)))
+			for at := range 2 {
+				s.asks(name, fmt.Sprintf("rests %d", at), work, false, textReply("The work of "+name+" rests."))
+			}
+			first := calls(callOf("exec_command", map[string]any{"cmd": "ls", "computer_id": "cmp_missing"}))
+			first.Events = append([]providerReplyEvent{{Type: "text", Text: "notes of " + kid + " " + strings.Repeat("k", 2*ceiling)}}, first.Events...)
+			first.Usage = &providerUsage{InputTokens: 1_000, OutputTokens: 20}
+			second := calls(callOf("exec_command", map[string]any{"cmd": "pwd", "computer_id": "cmp_missing"}))
+			second.Usage = &providerUsage{InputTokens: reported, OutputTokens: 20}
+			s.asks(kid, "first", "do the part of "+kid, false, first)
+			s.asks(kid, "second", "do the part of "+kid, false, second)
+			v.provider.expect(providerExpectation{ID: kid + " summary", Route: "anthropic-messages", Contains: "notes of " + kid, Held: true, Answer: textReply("## Objective\n" + named(kid, "The part of "+kid+"."))})
+			c.sendMessage(v.key, x.id, named(name, work))
+		},
+		func() {
+			v.provider.reached(kid+" summary", "arrived", 30*time.Second)
+			v.provider.reached(name+" interrupts", "arrived", 30*time.Second)
+		},
+		func() {
+			if duringTheSummary {
+				v.provider.release(name + " interrupts")
+				v.provider.reached(kid+" summary", "disconnected", 30*time.Second)
+				return
+			}
+			s.asks(kid, "done", "The part of "+kid+".", false, textReply(kid+" done"))
+			v.provider.release(kid + " summary")
+			v.provider.reached(kid+" done", "finished", 30*time.Second)
+			v.provider.release(name + " interrupts")
+		},
+		func() {
+			c.awaitStoredChildren(x.id, kid+" closed_for_runtime")
+		},
+		func() { c.awaitRest(v.key, x.id) },
+	}
+	x.ends = func() {
+		if duringTheSummary {
+			s.summariesAre(x)
+			return
+		}
+		s.summariesAre(x, "sync swapped")
+	}
+	return x
+}
+
+func (s *compactionStorm) isReviewed(name string) *compactingSession {
+	v, c := s.v, s.v.c
+	x := &compactingSession{name: name}
+	var r *reviewedCommands
+	var madeOne toolInstruction
+	var beside heldReview
+	const trunk = "judged trunk summary"
+	oneOutput := "one done " + strings.Repeat("b", 200_000) + " second end"
+	x.stages = [compactionStormStages]func(){
+		func() {
+			laptop := c.connectMachine(v.key, "laptop")
+			session, computers := c.createSessionOn(v.key, c.createAgentWithTools(v.key, name, "auto"), onTheLaptop(laptop))
+			r = &reviewedCommands{v: v, laptop: laptop, session: session, computer: computers[0]}
+			x.id = session
+			one := r.reviewed("sudo make one")
+			one["max_output_tokens"] = 90_000
+			r.willBeAnswered(one, allowing())
+			r.asks(name+" first", "first end", callOf("exec_command", one))
+			c.sendMessage(v.key, session, "first words "+strings.Repeat("a", 760_000)+" first end")
+		},
+		func() {
+			madeOne = r.atTheMachine(30*time.Second, "sudo make one")
+			two, three := r.reviewed("sudo make two"), r.reviewed("sudo make three")
+			v.provider.expect(providerExpectation{ID: trunk, Route: reviewerRoute, Credential: openaiPlatformKey, Contains: firstSummaryPrompt, Held: true, Answer: textReply("## Objective\nMake the parts.")})
+			r.asks(name+" second", "second end", callOf("exec_command", two))
+			r.asks(name+" after the deadline", "did not finish before its deadline", callOf("exec_command", three))
+			beside = r.willBeAnswered(three, allowing())
+			v.provider.expect(providerExpectation{ID: name + " made three", Route: "anthropic-messages", Contains: "three done", Held: true, Answer: textReply("Made three.")})
+			r.laptop.ends(madeOne, 0, oneOutput+"\n", "")
+		},
+		func() {
+			v.provider.reached(trunk, "arrived", 30*time.Second)
+			v.provider.reached(beside.id, "finished", 30*time.Second)
+			r.laptop.ends(r.atTheMachine(30*time.Second, "sudo make three"), 0, "three done\n", "")
+			v.provider.reached(name+" made three", "arrived", 30*time.Second)
+			state, err := v.provider.state()
+			if err != nil {
+				s.t.Fatalf("read the state of the fake provider: %v", err)
+			}
+			summarizing := slices.ContainsFunc(state.Arrivals, func(arrival providerArrival) bool {
+				return arrival.Expectation == trunk && !arrival.Finished && !arrival.Disconnected
+			})
+			besideTheTrunk := 0
+			for _, request := range v.requestsOfTheSession(x.id) {
+				if request.GetRequestKind() == providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER && strings.HasPrefix(request.GetSessionThreadId(), "thrd_aprv_sidecar_") {
+					besideTheTrunk++
+				}
+			}
+			ensured := len(v.controller.callsOf("EnsureApprovalReviewerSidecar"))
+			s.note("%s: the trunk summarizes %t, %d reviews beside it, %d temporary reviewers ensured", name, summarizing, besideTheTrunk, ensured)
+			if summarizing && besideTheTrunk == 1 && ensured == 1 {
+				s.sidecar++
+			}
+		},
+		func() {
+			v.provider.release(trunk)
+			s.awaitsTheSummaries(x, "swaps the trunk's summary in", "sync swapped")
+			v.provider.release(name + " made three")
+			v.provider.reached(name+" made three", "finished", 30*time.Second)
+			c.awaitIdle(v.key, x.id, 1)
+		},
+		func() {
+			four := r.reviewed("sudo make four")
+			back := r.willBeAnswered(four, allowing())
+			r.asks(name+" third", "third words", callOf("exec_command", four))
+			c.sendMessage(v.key, x.id, "third words")
+			v.provider.reached(back.id, "finished", 30*time.Second)
+			r.runs("sudo make four", "four done", "Made four.")
+			c.awaitIdle(v.key, x.id, 2)
+		},
+	}
+	x.ends = func() {
+		s.summariesAre(x, "sync swapped")
+		r.hasTheResults("ok "+ran(oneOutput), "error "+pastTheDeadline, "ok "+ran("three done"), "ok "+ran("four done"))
+		r.nothingOfAReviewIsLeftOpen()
+	}
+	return x
+}
+
+func TestAShortStormOfSessionsThatSummarizeInTheBackgroundAndBeforeTheirRequestsWhileChildrenAreStoppedAndATemporaryReviewerTakesCallsBesideTheTrunksSummary(t *testing.T) {
+	t.Parallel()
+	seeds := slices.Clone(compactionStormSeeds)
+	for _, given := range strings.FieldsFunc(os.Getenv(stormSeedSetting), func(r rune) bool { return r == ',' || r == ' ' }) {
+		seed, err := strconv.ParseUint(given, 10, 64)
+		if err != nil {
+			t.Fatalf("%s holds %q, which is no seed: %v", stormSeedSetting, given, err)
+		}
+		if !slices.Contains(seeds, seed) {
+			seeds = append(seeds, seed)
+		}
+	}
+	if len(seeds) == len(compactionStormSeeds) {
+		seeds = append(seeds, uint64(time.Now().UnixNano()))
+	}
+	for _, seed := range seeds {
+		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
+			besideOtherTests(t)
+			aCompactionStormOf(t, seed)
+		})
+	}
+}
+
+func aCompactionStormOf(t *testing.T, seed uint64) {
+	t.Helper()
+	v := newRelayedConversationWithPlacesFor(t, 6,
+		reviewsEndAfterTwoSeconds, "TETRAL_RUNTIME_THREAD_IDLE_MS=300", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=100",
+		"TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_ENTRY_TOKENS=200000", "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_TOTAL_TOKENS=300000",
+		"TETRAL_RUNTIME_APPROVAL_REVIEW_TOOL_ENTRY_TOKENS=200000", "TETRAL_RUNTIME_APPROVAL_REVIEW_TOOL_TOTAL_TOKENS=300000")
+	c := v.c
+	began := time.Now()
+	s := &compactionStorm{t: t, v: v, random: rand.New(rand.NewPCG(seed, seed^0xc0a1))} //nolint:gosec
+	defer func() {
+		t.Logf("the compaction storm of seed %d ran %s after its processes started:\n%s", seed, time.Since(began).Round(time.Millisecond), strings.Join(s.lines, "\n"))
+	}()
+	another := func(name string) *compactingSession {
+		if s.random.IntN(2) == 0 {
+			return s.summarizesInTheBackground(name)
+		}
+		return s.summarizesBeforeARequest(name)
+	}
+	sessions := []*compactingSession{
+		s.summarizesInTheBackground("early"), s.summarizesBeforeARequest("full"), s.stopsItsChild("lead"), s.isReviewed("judged"),
+		another("fifth"), another("sixth"),
+	}
+	for stage := range compactionStormStages {
+		order := s.random.Perm(len(sessions))
+		names := make([]string, len(order))
+		for i, at := range order {
+			names[i] = sessions[at].name
+		}
+		s.note("stage %d in the order %s", stage, strings.Join(names, ", "))
+		for _, at := range order {
+			sessions[at].stages[stage]()
+		}
+	}
+
+	counts := map[string]int{"sidecar_during_compaction": s.sidecar}
+	for _, x := range sessions {
+		c.awaitRest(v.key, x.id)
+		for _, line := range transcript(c.sessionEvents(v.key, x.id)) {
+			if strings.HasPrefix(line, "session.error") {
+				counts["session.error"]++
+				t.Errorf("the Session %s shows %q", x.name, line)
+			}
+		}
+		var terminated int
+		if err := c.admin.QueryRow(`SELECT count(*) FROM session_model_requests WHERE session_id = $1 AND error_kind = 'runtime_terminated'`, x.id).Scan(&terminated); err != nil {
+			t.Fatal(err)
+		}
+		counts["runtime_terminated"] += terminated
+		rows, err := c.admin.Query(`SELECT s.path, t.role FROM session_thread_summaries s JOIN session_threads t ON t.id = s.session_thread_id
+			WHERE s.session_id = $1 AND s.state = 'swapped'`, x.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var path, role string
+			if err := rows.Scan(&path, &role); err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case role == "approval_reviewer":
+				counts["reviewer_compactions"]++
+			case path == "background":
+				counts["background_compactions"]++
+			default:
+				counts["sync_compactions"]++
+			}
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			t.Fatal(err)
+		}
+		x.ends()
+	}
+	s.note("counts %v", counts)
+	for _, what := range []string{"background_compactions", "sync_compactions", "reviewer_compactions", "sidecar_during_compaction"} {
+		if counts[what] < 1 {
+			t.Errorf("the storm of seed %d had %d %s; want at least 1", seed, counts[what], what)
+		}
+	}
+	for _, what := range []string{"session.error", "runtime_terminated"} {
+		if counts[what] != 0 {
+			t.Errorf("the storm of seed %d had %d %s; want none", seed, counts[what], what)
+		}
 	}
 }

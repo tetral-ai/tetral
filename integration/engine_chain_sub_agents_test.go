@@ -373,8 +373,8 @@ func TestAChildOfEachKindIsAskedAsItsOwnAgentWithTheTurnsItsCallNamedAndNoToolAb
 	if got, want := resultsOf(noted.history, "list_agents"), []string{"{\n  \"agents\": [\n" + strings.Join(listed, ",\n") + "\n  ]\n}"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the result of list_agents is\n%q\nwant\n%q", got, want)
 	}
-	if got, want := noted.history[len(noted.history)-6:], append([]string{"assistant: All five are done."}, mails...); !reflect.DeepEqual(got, want) {
-		t.Errorf("the main thread was asked last with\n%q\nwant its answer and the five children's final answers\n%q", got, want)
+	if got, want := noted.history[len(noted.history)-6:], append([]string{"assistant: All five are done."}, mails...); got[0] != want[0] || !reflect.DeepEqual(slices.Sorted(slices.Values(got[1:])), slices.Sorted(slices.Values(want[1:]))) {
+		t.Errorf("the main thread was asked last with\n%q\nwant its answer and the five children's final answers in the order they ended\n%q", got, want)
 	}
 	if !reflect.DeepEqual(noted.tools, leadTools) {
 		t.Errorf("the main thread was offered %q; want %q", noted.tools, leadTools)

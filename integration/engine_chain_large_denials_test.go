@@ -12,6 +12,7 @@ import (
 
 	"github.com/tetral-ai/tetral/internal/sessionrpc"
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
+	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
 )
 
 type relayedAnswer struct {
@@ -56,7 +57,7 @@ func (v *conversation) inputsOfTheRunsOf(session string) [][]string {
 	return runs
 }
 
-func TestAThreadWith129LargeDenialsIsLoadedWholeByARuntimeInAnswersOfBoundedSizeAndEndsItsTurnWithoutAskingTheModel(t *testing.T) {
+func TestAThreadWith129LargeDenialsIsLoadedWholeByARuntimeInAnswersOfBoundedSizeAndItsTurnGoesOnUnderASummaryThatKeepsOnlyTheNewestDenialWhole(t *testing.T) {
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
 	c := v.c
@@ -95,6 +96,10 @@ func TestAThreadWith129LargeDenialsIsLoadedWholeByARuntimeInAnswersOfBoundedSize
 	before, runsBefore := len(v.loadAnswersOf(session)), len(v.inputsOfTheRunsOf(session))
 	laptop.wasSentNoOtherTool()
 
+	const summary = "## Objective\nBuild everything."
+	newest := uses[count-1]
+	v.provider.expect(providerExpectation{ID: "summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply(summary)})
+	v.provider.expect(providerExpectation{ID: "after", Route: "anthropic-messages", Contains: fmt.Sprintf("Denial %03d of %s", count-1, newest), Answer: textReply("Built nothing.")})
 	v.startRuntime()
 	c.eventually("every answer is committed and the turn has ended", 120*time.Second, func() (bool, string) {
 		loads := 0
@@ -156,7 +161,7 @@ func TestAThreadWith129LargeDenialsIsLoadedWholeByARuntimeInAnswersOfBoundedSize
 		}
 	}
 	after := transcript(events[slices.IndexFunc(events, func(event map[string]any) bool { return event["type"] == "agent.tool_result" })+count:])
-	ending := []string{"span.model_request_start", "span.model_request_end is_error=true", "session.error unknown_error: internal error", "session.status_idle end_turn"}
+	ending := []string{"span.model_request_start", "span.model_request_end is_error=false", compactedEvent, "span.model_request_start", "agent.message Built nothing.", "span.model_request_end is_error=false", "session.status_idle end_turn"}
 	if !slices.Equal(after, ending) {
 		t.Fatalf("after the results the events are %q; want the one run of every answer ended once, as %q", after, ending)
 	}
@@ -169,11 +174,13 @@ func TestAThreadWith129LargeDenialsIsLoadedWholeByARuntimeInAnswersOfBoundedSize
 	if resumed := v.inputsOfTheRunsOf(session)[runsBefore:]; len(resumed) != 1 || len(denials) != count || !slices.Equal(resumed[0], denials) {
 		t.Fatalf("the Runtime that loaded the thread started %d runs, the first with %d inputs; want one run that takes the %d denials in the order they were given", len(resumed), len(slices.Concat(resumed...)), count)
 	}
-	if arrivals := v.provider.arrivals(); len(arrivals) != 1 {
-		t.Fatalf("the model was asked %d times; want once, for the reply that declared the calls", len(arrivals))
+	agents := v.kindsAskedOf(session, providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST)
+	summaries := v.kindsAskedOf(session, providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_COMPACTION_SUMMARY)
+	if len(agents) != 2 || len(summaries) != 1 || len(v.provider.arrivals()) != 3 {
+		t.Fatalf("the Runtime asked %d agent requests and %d summaries and the model was asked %d times; want the reply that declared the calls, one summary and one request after it", len(agents), len(summaries), len(v.provider.arrivals()))
 	}
-	if requests := v.gateway.callsOf("StreamProviderRequest"); len(requests) != 1 {
-		t.Fatalf("the Runtime asked the Gateway %d times; want once, for the reply that declared the calls", len(requests))
+	if checkpoint := textsOf(agents[1])[0]; !strings.Contains(checkpoint, summary) || !strings.Contains(checkpoint, words[newest]) || strings.Contains(checkpoint, fmt.Sprintf("Denial %03d of", count-2)) {
+		t.Fatalf("the request after the summary opens with %d bytes that do not hold the summary and the newest denial whole alone", len(checkpoint))
 	}
 	laptop.wasSentNoOtherTool()
 }
