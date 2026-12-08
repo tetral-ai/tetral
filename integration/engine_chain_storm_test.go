@@ -1612,6 +1612,8 @@ func TestTheStormTakesATurnOutOfRetriesOnlyAfterThreeRescheduledAttemptsWithOneL
 
 var compactionStormSeeds = []uint64{20261208}
 
+const compactionStormTurns = 32
+
 const compactionStormStages = 5
 
 type compactionStorm struct {
@@ -1900,10 +1902,14 @@ func TestAShortStormOfSessionsThatSummarizeInTheBackgroundAndBeforeTheirRequests
 func aCompactionStormOf(t *testing.T, seed uint64) {
 	t.Helper()
 	v := newRelayedConversationWithPlacesFor(t, 6,
-		reviewsEndAfterTwoSeconds, "TETRAL_RUNTIME_THREAD_IDLE_MS=300", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=100",
+		reviewsEndAfterTwoSeconds, fmt.Sprintf("TETRAL_PROVIDER_GATEWAY_MAX_CONCURRENT_TURNS=%d", compactionStormTurns),
+		"TETRAL_RUNTIME_THREAD_IDLE_MS=300", "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS=100",
 		"TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_ENTRY_TOKENS=200000", "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_TOTAL_TOKENS=300000",
 		"TETRAL_RUNTIME_APPROVAL_REVIEW_TOOL_ENTRY_TOKENS=200000", "TETRAL_RUNTIME_APPROVAL_REVIEW_TOOL_TOTAL_TOKENS=300000")
 	c := v.c
+	if limit := c.measured(13, "providergateway_turns_limit"); limit != compactionStormTurns {
+		t.Fatalf("the Gateway admits %v turns at once; want the storm's %d, more than its threads can have out together, two requests each", limit, compactionStormTurns)
+	}
 	began := time.Now()
 	s := &compactionStorm{t: t, v: v, random: rand.New(rand.NewPCG(seed, seed^0xc0a1))} //nolint:gosec
 	defer func() {
