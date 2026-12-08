@@ -156,10 +156,17 @@ impl Watch<'_> {
     }
 
     async fn waited<F: Future>(&self, wait: F) -> Result<F::Output, End> {
+        self.waited_or_late(wait).await.map_err(|(cut, _)| cut)
+    }
+
+    async fn waited_or_late<F: Future>(
+        &self,
+        wait: F,
+    ) -> Result<F::Output, (End, Option<F::Output>)> {
         let bounded = within(self.deadline, wait);
         match race(&self.signal, either(self.cancel.wait(), bounded)).await {
-            Err(Stopped) | Ok(Either::First(())) => Err(End::Cut),
-            Ok(Either::Second(Err(_))) => Err(End::Late),
+            Err(Stopped) | Ok(Either::First(())) => Err((End::Cut, None)),
+            Ok(Either::Second(Err(passed))) => Err((End::Late, passed.late())),
             Ok(Either::Second(Ok(output))) => Ok(output),
         }
     }
@@ -311,7 +318,7 @@ where
     W: Future<Output = WriteResult<T>>,
 {
     let mut write = pin!(write);
-    let cut = match watch.waited(write.as_mut()).await {
+    let (cut, late) = match watch.waited_or_late(write.as_mut()).await {
         Ok(answer) => {
             return match written(answer) {
                 Ok(stored) => Ok((stored, Ok(()))),
@@ -322,7 +329,11 @@ where
         Err(cut) => cut,
     };
     drop(stream.take());
-    match written(write.await) {
+    let answer = match late {
+        Some(answer) => answer,
+        None => write.await,
+    };
+    match written(answer) {
         Ok(stored) => Ok((stored, Err(cut))),
         Err(End::CustodyLost) => Err(End::CustodyLost),
         Err(_) => {
@@ -337,11 +348,15 @@ where
     C: Future<Output = Result<T, RuntimeFailure>>,
 {
     let mut call = pin!(call);
-    let cut = match watch.waited(call.as_mut()).await {
+    let (cut, late) = match watch.waited_or_late(call.as_mut()).await {
         Ok(answer) => return answered(answer).map(|answer| (answer, Ok(()))),
         Err(cut) => cut,
     };
-    match call.await {
+    let answer = match late {
+        Some(answer) => answer,
+        None => call.await,
+    };
+    match answer {
         Ok(answer) => Ok((answer, Err(cut))),
         Err(RuntimeFailure::CustodyLost) => Err(End::CustodyLost),
         Err(_) => Err(cut),
@@ -471,9 +486,10 @@ where
         }
         if input.place == Place::Beside {
             let mut ensured = pin!(self.calls.ensure_sidecar(owner, &input.scope, &held.review));
-            let (beside, cut) = match watch.waited(ensured.as_mut()).await {
+            let (beside, cut) = match watch.waited_or_late(ensured.as_mut()).await {
                 Ok(beside) => (beside, Ok(())),
-                Err(cut) => (ensured.await, Err(cut)),
+                Err((cut, Some(beside))) => (beside, Err(cut)),
+                Err((cut, None)) => (ensured.await, Err(cut)),
             };
             match beside {
                 Ok(Ensured::Thread(thread)) => {
@@ -783,7 +799,9 @@ where
         );
         let admitted = self
             .calls
-            .admit_before(owner, reviewer, command, watch.cut())
+            .admit_before(owner, reviewer, command, watch.cut(), || {
+                watch.stands().is_ok()
+            })
             .await;
         let cut = watch.stands();
         let admission = match admitted {

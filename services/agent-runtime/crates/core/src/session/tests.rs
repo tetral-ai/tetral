@@ -233,15 +233,17 @@ impl MachineToolPort for CannedAgentController {
         panic!("{ONLY_THE_COLD_LOAD}")
     }
 
-    async fn admit_before<C>(
+    async fn admit_before<C, A>(
         &self,
         _owner: &Spawner,
         _scope: &ThreadScope,
         _execution: Execution,
         _cut: C,
+        _still_admitted: A,
     ) -> Result<CallAdmission, RuntimeFailure>
     where
         C: Future<Output = ()> + Send,
+        A: Fn() -> bool + Send + Sync,
     {
         panic!("{ONLY_THE_COLD_LOAD}")
     }

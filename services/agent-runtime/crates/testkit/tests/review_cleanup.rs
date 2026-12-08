@@ -1787,8 +1787,10 @@ fn a_reviewer_thread_beside_the_trunk_whose_making_has_no_known_end_has_the_thre
                     records(&turns),
                     turns.loads - loads,
                     left(&turns).sent_to_a_computer,
+                    turns.stored.call("push_again").is_none(),
+                    written_beside(&turns),
                 ),
-                (1, vec![timeout_of("push")], 1, 1),
+                (1, vec![timeout_of("push")], 1, 1, true, vec![]),
                 "after the making had no known end and the review passed its deadline first: {late}"
             );
         });
@@ -1814,14 +1816,7 @@ fn a_reviewer_thread_beside_the_trunk_made_past_the_deadline_holds_the_timeout_a
         let sidecars = turns.reviews.sidecars().to_vec();
         assert_eq!(sidecars.len(), 1, "one reviewer thread beside the trunk");
         let beside = sidecar_of(&sidecars[0]);
-        let written: Vec<Value> = turns
-            .reviews
-            .thread(&beside)
-            .expect("the reviewer thread beside the trunk")
-            .review_records()
-            .iter()
-            .map(|row| json!([row.event_type, row.payload["failure_kind"]]))
-            .collect();
+        let written = written_beside(&turns);
         let closes: Vec<(
             String,
             agent_controller::ApprovalReviewerCloseSettlementKind,
@@ -1862,13 +1857,7 @@ fn a_reviewer_thread_beside_the_trunk_made_past_the_deadline_holds_the_timeout_a
     run(TestClock::Paused, async {
         let mut turns = turns_of(&recorded);
         let (_streams, _, cancel, making) = a_review_begins_beside_the_trunk(&mut turns).await;
-        let _ = making.answer(&agent_controller::EnsureApprovalReviewerSidecarResponse {
-            outcome: Some(
-                agent_controller::ensure_approval_reviewer_sidecar_response::Outcome::Stale(
-                    agent_controller::EnsureApprovalReviewerSidecarStale::default(),
-                ),
-            ),
-        });
+        answer_the_making_stale(making);
         answer_stale(cancel);
         let mut asked_after = Vec::new();
         while let Some(held) = turns.next_before_quiet().await {
@@ -1881,4 +1870,442 @@ fn a_reviewer_thread_beside_the_trunk_made_past_the_deadline_holds_the_timeout_a
             "after the making was answered that the Session is another's"
         );
     });
+}
+
+const REVIEW_DEADLINE: Duration = Duration::from_secs(90);
+const ALL_BUT_A_SECOND: Duration = Duration::from_secs(89);
+
+fn written_beside(turns: &ToolTurns<'_>) -> Vec<Value> {
+    turns
+        .reviews
+        .sidecars()
+        .iter()
+        .flat_map(|review| {
+            turns
+                .reviews
+                .thread(&sidecar_of(review))
+                .expect("the reviewer thread beside the trunk")
+                .review_records()
+                .iter()
+                .map(|row| json!([row.event_type, row.payload["failure_kind"]]))
+                .collect::<Vec<Value>>()
+        })
+        .collect()
+}
+
+fn answer_the_making_stale(making: HeldCall) {
+    let _ = making.answer(&agent_controller::EnsureApprovalReviewerSidecarResponse {
+        outcome: Some(
+            agent_controller::ensure_approval_reviewer_sidecar_response::Outcome::Stale(
+                agent_controller::EnsureApprovalReviewerSidecarStale::default(),
+            ),
+        ),
+    });
+}
+
+fn is_the_declaration_of_the_look(held: &HeldCall) -> bool {
+    is_a_declaration(held) && thread_of(held) == trunk_of(THREAD)
+}
+
+fn is_the_settlement_of_the_look(held: &HeldCall) -> bool {
+    held.method == "SettleMachineCallResult" && thread_of(held) == trunk_of(THREAD)
+}
+
+fn is_the_close_out_of_the_look(held: &HeldCall) -> bool {
+    held.method == "CloseOutApprovalReviewerCall"
+}
+
+async fn settled_counting(turns: &mut ToolTurns<'_>, is_the_call: fn(&HeldCall) -> bool) -> usize {
+    let mut asked_again = 0;
+    while let Ok(held) = tokio::time::timeout(SETTLED, turns.harness.agent_controller.next()).await
+    {
+        if is_the_call(&held) {
+            asked_again += 1;
+        }
+        turns.serve(held);
+    }
+    asked_again
+}
+
+async fn the_deadline_passes(deadline: tokio::time::Instant) {
+    tokio::time::advance(deadline - tokio::time::Instant::now()).await;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum AtTheDeadline {
+    Awaited,
+    Ready,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum StateWrite {
+    AdmissionOfTheInput,
+    OpeningOfTheReview,
+    StartOfTheRequest,
+    DeclarationOfTheLook,
+    EndOfTheRequest,
+    SettlementOfTheLook,
+    CloseOutOfTheLook,
+}
+
+async fn the_reviewer_asks_to_look(turns: &mut ToolTurns<'_>, after: Duration) -> OpenStream {
+    let (_, mut looks) = reviewer_is_asked(turns).await;
+    tokio::time::advance(after).await;
+    looks.send(tool_use(
+        "look",
+        "exec_command",
+        &json!({"cmd": "git remote -v"}),
+    ));
+    looks
+}
+
+fn a_write_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline(write: StateWrite) {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    let seen = [AtTheDeadline::Awaited, AtTheDeadline::Ready].map(|at| {
+        run(TestClock::Paused, async {
+            let mut turns = turns_of(&recorded);
+            let push = [("push", "exec_command", escalated(LAPTOP, "git push"))];
+            let mut stream = replying(&mut turns, "rin_1", &push).await;
+            let deadline = tokio::time::Instant::now() + REVIEW_DEADLINE;
+            stream.send(finished());
+            let is_the_write: fn(&HeldCall) -> bool = match write {
+                StateWrite::AdmissionOfTheInput => is_the_admission_of_the_review,
+                StateWrite::OpeningOfTheReview => is_the_opening_of_the_review,
+                StateWrite::StartOfTheRequest => is_the_start_of_the_reviewers_request,
+                StateWrite::DeclarationOfTheLook => is_the_declaration_of_the_look,
+                StateWrite::EndOfTheRequest => is_the_end_of_the_reviewers_request,
+                StateWrite::SettlementOfTheLook => is_the_settlement_of_the_look,
+                StateWrite::CloseOutOfTheLook => is_the_close_out_of_the_look,
+            };
+            let (reply, _lost_of_its_own_limit, held) = match write {
+                StateWrite::AdmissionOfTheInput
+                | StateWrite::OpeningOfTheReview
+                | StateWrite::StartOfTheRequest => {
+                    let first = until_the_call(&mut turns, is_the_admission_of_the_review).await;
+                    tokio::time::advance(ALL_BUT_A_SECOND).await;
+                    let held = until_the_call(&mut turns, is_the_write).await;
+                    (None, Some(first), held)
+                }
+                StateWrite::DeclarationOfTheLook => {
+                    let looks = the_reviewer_asks_to_look(&mut turns, ALL_BUT_A_SECOND).await;
+                    let held = until_the_call(&mut turns, is_the_write).await;
+                    (Some(looks), None, held)
+                }
+                StateWrite::EndOfTheRequest => {
+                    let (_, mut answer) = reviewer_is_asked(&mut turns).await;
+                    tokio::time::advance(ALL_BUT_A_SECOND).await;
+                    answer.send(said("evt_verdict", &decision("deny", "high", "No.")));
+                    answer.send(finished());
+                    let held = until_the_call(&mut turns, is_the_write).await;
+                    (Some(answer), None, held)
+                }
+                StateWrite::SettlementOfTheLook => {
+                    let mut looks = the_reviewer_asks_to_look(&mut turns, ALL_BUT_A_SECOND).await;
+                    looks.send(finished());
+                    let awaited = until_of_the_trunk(&mut turns, "AwaitToolCall").await;
+                    turns.serve(awaited);
+                    let look = trunk(&turns).call("look").expect("declared").event.clone();
+                    the_trunk(&mut turns).end_machine_call(&look, output("origin"));
+                    let held = until_the_call(&mut turns, is_the_write).await;
+                    (Some(looks), None, held)
+                }
+                StateWrite::CloseOutOfTheLook => {
+                    let mut looks = the_reviewer_asks_to_look(&mut turns, ALL_BUT_A_SECOND).await;
+                    looks.send(finished());
+                    let admission = until_of_the_trunk(&mut turns, "AdmitToolCall").await;
+                    the_trunk(&mut turns)
+                        .refuse_admission("look", AdmissionAnswer::ComputerNotAttached);
+                    turns.serve(admission);
+                    let held = until_the_call(&mut turns, is_the_write).await;
+                    (Some(looks), None, held)
+                }
+            };
+            match at {
+                AtTheDeadline::Ready => {
+                    turns.serve(held);
+                    the_deadline_passes(deadline).await;
+                }
+                AtTheDeadline::Awaited => {
+                    the_deadline_passes(deadline).await;
+                    turns.serve(held);
+                }
+            }
+            let asked_again = settled_counting(&mut turns, is_the_write).await;
+            closes_with_text(&mut turns, "noted").await;
+            turns.quiet().await;
+
+            let told_of_the_deadline: Vec<bool> = decisions(&turns)
+                .into_iter()
+                .map(|(_, _, _, denial)| denial.as_deref() == Some(DEADLINE_DENIAL))
+                .collect();
+            (
+                left(&turns),
+                told_of_the_deadline,
+                reply.map(|reply| reply.is_dropped()),
+                asked_again,
+            )
+        })
+    });
+    let [awaited, ready] = seen;
+    assert_eq!(
+        (&ready.0.records, &ready.0.decisions, &ready.1, ready.3),
+        (
+            &vec![timeout_of("push")],
+            &denied(&["push"]),
+            &vec![true],
+            0
+        ),
+        "after the answer of {write:?} was ready and first seen as the deadline passed"
+    );
+    assert_ne!(
+        ready.2,
+        Some(false),
+        "the reply of {write:?} is dropped once the review is past its deadline"
+    );
+    assert_eq!(
+        ready, awaited,
+        "an answer of {write:?} that was ready as the deadline passed and one still awaited then"
+    );
+}
+
+#[test]
+fn an_admission_of_a_reviews_input_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline()
+ {
+    a_write_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline(
+        StateWrite::AdmissionOfTheInput,
+    );
+}
+
+#[test]
+fn an_opening_of_a_review_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline_and_is_asked_for_no_second_time()
+ {
+    a_write_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline(
+        StateWrite::OpeningOfTheReview,
+    );
+}
+
+#[test]
+fn a_start_of_a_reviewers_request_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline()
+ {
+    a_write_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline(
+        StateWrite::StartOfTheRequest,
+    );
+}
+
+#[test]
+fn a_declaration_of_a_reviewers_command_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline_and_its_reply_dropped()
+ {
+    a_write_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline(
+        StateWrite::DeclarationOfTheLook,
+    );
+}
+
+#[test]
+fn an_end_of_a_reviewers_request_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline()
+ {
+    a_write_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline(
+        StateWrite::EndOfTheRequest,
+    );
+}
+
+#[test]
+fn a_settlement_of_a_reviewers_command_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline()
+ {
+    a_write_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline(
+        StateWrite::SettlementOfTheLook,
+    );
+}
+
+#[test]
+fn a_close_out_of_a_reviewers_command_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline()
+ {
+    a_write_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline(
+        StateWrite::CloseOutOfTheLook,
+    );
+}
+
+#[test]
+fn a_reviewers_command_is_asked_for_no_second_admission_when_the_wait_before_it_ends_past_the_deadline_and_ahead_of_the_deadlines_own_timer()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    for (answer, look) in [
+        (
+            AdmissionAnswer::Fails(GrpcCode::Unavailable),
+            (None, Some((json!(NO_EFFECT_TEXT), true))),
+        ),
+        (
+            AdmissionAnswer::RecordedThenFails(GrpcCode::Unavailable),
+            (
+                Some(LAPTOP.to_owned()),
+                Some((json!(UNKNOWN_OUTCOME_TEXT), true)),
+            ),
+        ),
+    ] {
+        run(TestClock::Paused, async {
+            let mut turns = turns_of(&recorded);
+            let push = [("push", "exec_command", escalated(LAPTOP, "git push"))];
+            let mut stream = replying(&mut turns, "rin_1", &push).await;
+            tokio::time::advance(Duration::from_micros(200)).await;
+            let deadline = tokio::time::Instant::now() + REVIEW_DEADLINE;
+            stream.send(finished());
+            let the_wait_ends_past_it_by = Duration::from_micros(400);
+            let first_answered = deadline + the_wait_ends_past_it_by - Duration::from_millis(101);
+            let until_then = first_answered - tokio::time::Instant::now();
+            let mut looks = the_reviewer_asks_to_look(&mut turns, until_then).await;
+            looks.send(finished());
+            let admission = until_of_the_trunk(&mut turns, "AdmitToolCall").await;
+            the_trunk(&mut turns).refuse_admission("look", answer);
+            turns.serve(admission);
+            settled(&mut turns).await;
+            closes_with_text(&mut turns, "noted").await;
+            turns.quiet().await;
+
+            assert_eq!(
+                left(&turns),
+                Left {
+                    look: Some(look.clone()),
+                    sent_to_a_computer: 1,
+                    cancelled: vec![],
+                    closed_out: 1,
+                    requests: vec![completed()],
+                    records: vec![timeout_of("push")],
+                    decisions: denied(&["push"]),
+                },
+                "after the first admission answered {answer:?} 100.6 ms before the deadline"
+            );
+        });
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Making {
+    MakesTheThread,
+    Fails,
+    IsStale,
+}
+
+type SeenOfAMaking = (
+    usize,
+    Vec<Value>,
+    Vec<agent_controller::ApprovalReviewerCloseSettlementKind>,
+    Vec<(String, Value)>,
+    Vec<(String, String)>,
+    u32,
+    Vec<(&'static str, String)>,
+);
+
+fn a_making_answered_as_the_deadline_passes(making: Making) -> [SeenOfAMaking; 2] {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    [AtTheDeadline::Awaited, AtTheDeadline::Ready].map(|at| {
+        run(TestClock::Paused, async {
+            let mut turns = turns_of(&recorded);
+            let (_streams, look, cancel, _lost_of_its_own_limit) =
+                a_review_begins_beside_the_trunk(&mut turns).await;
+            let deadline = tokio::time::Instant::now() + REVIEW_DEADLINE;
+            let loads = turns.loads;
+            the_trunk(&mut turns).end_machine_call(&look, MachineEnd::UnknownOutcome);
+            tokio::time::advance(ALL_BUT_A_SECOND).await;
+            let held = until_the_call(&mut turns, is_the_making_of_the_sidecar).await;
+            let answer = |turns: &mut ToolTurns<'_>, held: HeldCall| match making {
+                Making::MakesTheThread => turns.serve(held),
+                Making::Fails => {
+                    let _ = held.fail(GrpcCode::Internal);
+                }
+                Making::IsStale => answer_the_making_stale(held),
+            };
+            match at {
+                AtTheDeadline::Ready => {
+                    answer(&mut turns, held);
+                    the_deadline_passes(deadline).await;
+                }
+                AtTheDeadline::Awaited => {
+                    the_deadline_passes(deadline).await;
+                    answer(&mut turns, held);
+                }
+            }
+            let mut asked_after = Vec::new();
+            if making == Making::IsStale {
+                answer_stale(cancel);
+                while let Some(held) = turns.next_before_quiet().await {
+                    asked_after.push((held.method, thread_of(&held)));
+                    answer_stale(held);
+                }
+            } else {
+                settled(&mut turns).await;
+                turns.serve(cancel);
+                closes_with_text(&mut turns, "noted").await;
+                turns.quiet().await;
+            }
+            let closes = turns
+                .reviews
+                .closes()
+                .iter()
+                .map(|close| close.settlement)
+                .collect();
+            (
+                turns.reviews.sidecars().len(),
+                written_beside(&turns),
+                closes,
+                records(&turns),
+                decisions_of(&turns),
+                turns.loads - loads,
+                asked_after,
+            )
+        })
+    })
+}
+
+#[test]
+fn a_reviewer_thread_beside_the_trunk_made_as_the_deadline_passes_holds_the_timeout_and_is_closed()
+{
+    let [awaited, ready] = a_making_answered_as_the_deadline_passes(Making::MakesTheThread);
+    assert_eq!(
+        (ready.0, &ready.1, &ready.2, &ready.3, &ready.4),
+        (
+            1,
+            &vec![json!(["approval_review.failure", "timeout"])],
+            &vec![agent_controller::ApprovalReviewerCloseSettlementKind::Failure],
+            &vec![timeout_of("push")],
+            &denied(&["push", "push_again"]),
+        )
+    );
+    assert_eq!(ready, awaited);
+}
+
+#[test]
+fn a_reviewer_thread_beside_the_trunk_whose_making_fails_as_the_deadline_passes_has_the_thread_read_again()
+ {
+    let [awaited, ready] = a_making_answered_as_the_deadline_passes(Making::Fails);
+    assert_eq!(
+        (ready.0, &ready.1, &ready.2, &ready.3, &ready.4, ready.5),
+        (
+            0,
+            &vec![],
+            &vec![],
+            &vec![timeout_of("push")],
+            &denied(&["push"]),
+            1,
+        )
+    );
+    assert_eq!(ready, awaited);
+}
+
+#[test]
+fn a_reviewer_thread_beside_the_trunk_whose_making_is_answered_stale_as_the_deadline_passes_ends_its_review_with_no_record_and_no_thread()
+ {
+    let [awaited, ready] = a_making_answered_as_the_deadline_passes(Making::IsStale);
+    assert_eq!(
+        (ready.0, &ready.1, &ready.3, &ready.6),
+        (
+            0,
+            &vec![],
+            &vec![timeout_of("push")],
+            &vec![("SettleMachineCallResult", trunk_of(THREAD))]
+        ),
+        "the one call asked after is the settlement of the earlier review's command by the trunk's cleanup"
+    );
+    assert_eq!(ready, awaited);
 }

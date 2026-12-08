@@ -29,6 +29,7 @@ const MALFORMED: RuntimeFailure = RuntimeFailure::MalformedAgentControllerAnswer
 const DISPATCH_COMPONENT: &str = "tool-dispatch";
 const PAST_ITS_DEADLINE: RuntimeFailure =
     RuntimeFailure::AgentControllerCall(GrpcCode::DeadlineExceeded);
+const NOT_HANDED_OVER: RuntimeFailure = RuntimeFailure::AgentControllerCall(GrpcCode::Cancelled);
 
 fn task(admitted: agent_controller::ToolCallAdmitted) -> Result<TaskId, RuntimeFailure> {
     if admitted.task_id.is_empty() {
@@ -66,29 +67,36 @@ impl<B: AgentControllerCalls> AgentControllerAdapter<B> {
         owner: &Spawner,
         request: M::Request,
     ) -> Result<M::Response, RuntimeFailure> {
-        self.sent_once_begun_before::<M, _>(owner, request, pending())
+        self.sent_once_begun_before::<M, _, _>(owner, request, pending(), || true)
             .await
     }
 
-    async fn sent_once_begun_before<M: AgentControllerMethod, C: Future<Output = ()>>(
+    async fn sent_once_begun_before<M, C, A>(
         &self,
         owner: &Spawner,
         request: M::Request,
         cut: C,
-    ) -> Result<M::Response, RuntimeFailure> {
+        still_admitted: A,
+    ) -> Result<M::Response, RuntimeFailure>
+    where
+        M: AgentControllerMethod,
+        C: Future<Output = ()>,
+        A: Fn() -> bool,
+    {
         let policy = machine_call_retry_policy();
         let signal = owner.signal();
+        let still_admitted = &still_admitted;
         retry_before(&signal, &policy, cut, |_| {
             let request = request.clone();
             async move {
                 let Some(deadline) = self.calls.deadline::<M>(&request, None) else {
                     panic!("the write of a tool call has a method whose row gives no deadline");
                 };
-                let attempt = owner.spawn_durable(
-                    DISPATCH_COMPONENT,
-                    deadline,
-                    self.calls.call::<M>(request, None),
-                );
+                let call = self.calls.call::<M>(request, None);
+                if !still_admitted() {
+                    return Err(NOT_HANDED_OVER);
+                }
+                let attempt = owner.spawn_durable(DISPATCH_COMPONENT, deadline, call);
                 match attempt.end().await {
                     AttemptEnd::Answered(answer) => answer,
                     AttemptEnd::DeadlinePassed
@@ -108,18 +116,21 @@ impl<B: AgentControllerCalls> MachineToolPort for AgentControllerAdapter<B> {
         scope: &ThreadScope,
         execution: Execution,
     ) -> Result<Admission, RuntimeFailure> {
-        self.admit_before(owner, scope, execution, pending()).await
+        self.admit_before(owner, scope, execution, pending(), || true)
+            .await
     }
 
-    async fn admit_before<C>(
+    async fn admit_before<C, A>(
         &self,
         owner: &Spawner,
         scope: &ThreadScope,
         execution: Execution,
         cut: C,
+        still_admitted: A,
     ) -> Result<Admission, RuntimeFailure>
     where
         C: Future<Output = ()> + Send,
+        A: Fn() -> bool + Send + Sync,
     {
         let request = agent_controller::AdmitToolCallRequest {
             scope: Some(wire_scope(scope)),
@@ -130,7 +141,8 @@ impl<B: AgentControllerCalls> MachineToolPort for AgentControllerAdapter<B> {
             sandbox_policy_json: execution.sandbox_policy_json.to_string(),
             limits: None,
         };
-        let sent = self.sent_once_begun_before::<AdmitToolCall, _>(owner, request, cut);
+        let sent =
+            self.sent_once_begun_before::<AdmitToolCall, _, _>(owner, request, cut, still_admitted);
         let answered = match sent.await {
             Ok(answered) => answered,
             Err(failure) => return refusal(failure),

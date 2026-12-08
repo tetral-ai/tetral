@@ -5,11 +5,13 @@ use serde_json::{Value, json};
 use tetral_runtime_core::context::{ContextEntry, ContextPart, EntryKind, ToolOutput};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
+use tetral_runtime_core::ids::ComputerId;
 use tetral_runtime_core::ids::{
     BindingGeneration, BindingId, ContextSequence, EventId, ModelRequestId, ModelToolCallId,
     ReviewId, RuntimeInputId, RuntimeProcessId, SessionId, SessionThreadId, TargetRuntimeId,
     WorkspaceId, WriteId,
 };
+use tetral_runtime_core::ports::machine_tool_port::Execution;
 use tetral_runtime_core::ports::model_port::{
     Instructions, ModelLimits, ModelRequest, ReviewInstructions,
 };
@@ -20,7 +22,7 @@ use tetral_runtime_core::ports::turn_port::{
     RequestEnd, RequestErrorKind, RequestKind, RequestOutcome, RequestStart, Unfinished,
     WriteAnswer,
 };
-use tetral_runtime_core::ports::{ModelPort, ReviewPort, TurnPort};
+use tetral_runtime_core::ports::{MachineToolPort, ModelPort, ReviewPort, TurnPort};
 use tetral_runtime_core::review::answer::{
     Decision, Outcome, ReviewFailure, RiskLevel, UserAuthorization,
 };
@@ -958,5 +960,51 @@ fn a_request_of_a_review_reaches_the_gateway_as_a_review_with_its_effort_its_one
                 true,
             )
         );
+    });
+}
+
+#[test]
+fn an_admission_that_its_caller_no_longer_admits_when_it_is_handed_over_is_sent_to_no_one_and_one_still_admitted_is_sent()
+ {
+    run(TestClock::Paused, async {
+        let (adapter, mut controller) = bench();
+        let scope = Scope::root();
+        let owner = scope.spawner();
+        let look = || Execution {
+            call: EventId("evt_look".to_owned()),
+            computer: ComputerId("comp_laptop".to_owned()),
+            tool: "exec_command".into(),
+            input_json: "{}".into(),
+            sandbox_policy_json: "{}".into(),
+        };
+        let unsent = adapter
+            .admit_before(&owner, &reviewer(), look(), std::future::pending(), || {
+                false
+            })
+            .await;
+        let asked_of_no_one =
+            tokio::time::timeout(std::time::Duration::from_secs(1), controller.next())
+                .await
+                .is_err();
+        assert!(
+            asked_of_no_one
+                && matches!(
+                    unsent,
+                    Err(RuntimeFailure::AgentControllerCall(GrpcCode::Cancelled))
+                ),
+            "an admission its caller no longer admits at the handover is sent to no one"
+        );
+
+        let sent = asked(
+            &mut controller,
+            &adapter,
+            move |adapter: Adapter, owner: Spawner| async move {
+                adapter
+                    .admit_before(&owner, &reviewer(), look(), std::future::pending(), || true)
+                    .await
+            },
+        )
+        .await;
+        assert_eq!(sent.method, "AdmitToolCall");
     });
 }
