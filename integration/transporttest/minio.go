@@ -9,13 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tetral-ai/tetral/internal/testinfra"
 	"github.com/tetral-ai/tetral/internal/transportsecurity"
 )
 
 type MinIO struct {
-	Resources           *testinfra.DockerResources
-	Container           *testinfra.DockerContainer
+	Resources           *DockerResources
+	Container           *DockerContainer
 	Directory, Endpoint string
 	Authority           *Authority
 	Leaf                Leaf
@@ -27,7 +26,7 @@ func NewMinIO(t *testing.T) *MinIO {
 	defer cancel()
 	m := &MinIO{Directory: t.TempDir(), Authority: Must(NewAuthority("object-store"))}
 	m.Leaf = Must(m.Authority.StoreLeaf("minio.transport.test"))
-	m.Resources = Must(testinfra.NewDockerResources(ctx, t, "minio-tls"))
+	m.Resources = Must(NewDockerResources(ctx, t, "minio-tls"))
 	network := Must(m.Resources.Network(ctx))
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -43,7 +42,7 @@ func NewMinIO(t *testing.T) *MinIO {
 		Must(0, os.Symlink(filepath.Join("..", "leaf", file), filepath.Join(m.Directory, "certs", file)))
 	}
 	Must(0, os.WriteFile(filepath.Join(m.Directory, "ca.pem"), m.Authority.PEM, 0600))
-	m.Container = Must(m.Resources.Run(ctx, testinfra.ContainerSpec{Image: testinfra.MinIOImage(), Network: network, Mounts: []testinfra.DockerMount{{Source: m.Directory, Target: "/fixture", ReadOnly: true}}, Ports: []int{9000}, User: "0", Env: map[string]string{"MINIO_ROOT_USER": "fixture-access", "MINIO_ROOT_PASSWORD": "fixture-password"}, Command: []string{"server", "/data", "--address", ":9000", "--certs-dir", "/fixture/certs"}}))
+	m.Container = Must(m.Resources.Run(ctx, ContainerSpec{Image: MinIOImage(), Network: network, Mounts: []DockerMount{{Source: m.Directory, Target: "/fixture", ReadOnly: true}}, Ports: []int{9000}, User: "0", Env: map[string]string{"MINIO_ROOT_USER": "fixture-access", "MINIO_ROOT_PASSWORD": "fixture-password"}, Command: []string{"server", "/data", "--address", ":9000", "--certs-dir", "/fixture/certs"}}))
 	m.Endpoint = "https://" + Must(m.Container.Address(ctx, 9000))
 	owner := Must(transportsecurity.Open(ctx, transportsecurity.Config{CAPath: filepath.Join(m.Directory, "ca.pem")}))
 	defer func() { _ = owner.Close() }()
@@ -65,7 +64,7 @@ func NewMinIO(t *testing.T) *MinIO {
 		t.Fatalf("TLS object store startup: %v logs=%s", err, logs)
 	}
 	client.CloseIdleConnections()
-	t.Logf("TLS MinIO image %s actual %s", testinfra.MinIOImage(), m.Container.ImageID)
+	t.Logf("TLS MinIO image %s actual %s", MinIOImage(), m.Container.ImageID)
 	return m
 }
 func (m *MinIO) TLS(t *testing.T) *tls.Config {

@@ -768,7 +768,8 @@ it preserves the stated invariants and passes the named suites.
 
 Run from `services/gateway`. The whole workspace suite (the process package,
 both parts and the shared packages) is `bun run test` — the `test` script in
-`package.json`, the same set the `gateway-ts` CI job runs. For a single suite,
+`package.json`; `make test` runs the same set without the three files named
+`*-postgresql.test.ts`, which need `TETRAL_TEST_DATABASE_URL`. For a single suite,
 `bun test` filters by path substring per package (e.g. `bun test
 packages/provider-gateway/test/unit/service.test.ts`), matching the
 `agent-runtime` idiom. Golden fixtures are checked in; regeneration is an

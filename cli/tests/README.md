@@ -12,8 +12,8 @@ TETRAL_ACCEPTANCE_DIR=/absolute/path/to/acceptance cargo test --locked -p tetral
 ```
 
 The records stay in that directory, with one file per test executable and
-run, or per test under cargo-nextest, which CLI Verification runs the tests
-with (`scripts/verify-cli.py`, see [the workspace's README](../README.md)).
+run, or per test under cargo-nextest, which `scripts/verify-cli.py` runs the
+tests with (see [the workspace's README](../README.md)).
 A filtered run records its test arguments and covers only that selection.
 The cross-process cases also need Go for the reference server and the host
 facilities described below. `cargo test --locked -p tetral-tests --lib` runs
@@ -491,8 +491,7 @@ the isolated harness tests without starting the CLI.
 - `tests/cua_driver.rs`: Computer Use with the pinned cua-driver release.
   Every test of the file is ignored, because each needs that release, which
   `TETRAL_TEST_CUA_DRIVER` names (a test fails without it), and two of them
-  a desktop session; so no profile of `scripts/verify-cli.py` and no CI job
-  runs them. Three are compiled on each system. On a machine that has what a
+  a desktop session; so no profile of `scripts/verify-cli.py` runs them. Three are compiled on each system. On a machine that has what a
   test needs, run them one at a time from `cli/`:
   `TETRAL_TEST_CUA_DRIVER=<the release's cua-driver> cargo test -p
   tetral-tests --test cua_driver -- --ignored --test-threads=1`, with a

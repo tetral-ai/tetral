@@ -121,13 +121,11 @@ func TestPrintLoggingGuardNamesTheFileAndLineOfEachViolation(t *testing.T) {
 	records += "}\n"
 	root := t.TempDir()
 	for rel, body := range map[string]string{
-		"services/entry/api/record.go":        records,
-		"services/entry/api/handler.go":       "package api\n\nimport logging \"log/slog\"\n\nvar handler = logging.NewJSONHandler(nil, nil)\n",
-		"internal/workload/owner.go":          "package workload\n\nimport (\n\t\"fmt\"\n\t\"log/slog\"\n)\n\nfunc install() {\n\tslog.SetDefault(nil)\n\tfmt.Println(\"installed\")\n}\n",
-		"integration/harness.go":              "package integration\n\nimport (\n\t\"fmt\"\n\t\"log/slog\"\n)\n\nfunc trace() {\n\tslog.Info(\"harness\")\n\tfmt.Println(\"harness\")\n}\n",
-		"services/entry/print.go":             "package entry\n\nimport \"fmt\"\n\nfunc report() {\n\tfmt.Print(\"a\")\n\tfmt.Printf(\"%s\", \"b\")\n\tfmt.Println(\"done\")\n}\n",
-		"internal/testinfra/cmd/tool/main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"log/slog\"\n)\n\nfunc main() {\n\tfmt.Println(\"plan\")\n\tslog.Info(\"plan\")\n}\n",
-
+		"services/entry/api/record.go":         records,
+		"services/entry/api/handler.go":        "package api\n\nimport logging \"log/slog\"\n\nvar handler = logging.NewJSONHandler(nil, nil)\n",
+		"internal/workload/owner.go":           "package workload\n\nimport (\n\t\"fmt\"\n\t\"log/slog\"\n)\n\nfunc install() {\n\tslog.SetDefault(nil)\n\tfmt.Println(\"installed\")\n}\n",
+		"integration/harness.go":               "package integration\n\nimport (\n\t\"fmt\"\n\t\"log/slog\"\n)\n\nfunc trace() {\n\tslog.Info(\"harness\")\n\tfmt.Println(\"harness\")\n}\n",
+		"services/entry/print.go":              "package entry\n\nimport \"fmt\"\n\nfunc report() {\n\tfmt.Print(\"a\")\n\tfmt.Printf(\"%s\", \"b\")\n\tfmt.Println(\"done\")\n}\n",
 		"services/entry/auth/log.go":           "package auth\n\nimport std \"log\"\n\n// log.Printf(\"prose\") and fmt.Fprintln(os.Stderr) are named here only.\nfunc fail() {\n\tstd.Printf(\"a\")\n\tstd.Fatalf(\"b\")\n}\n",
 		"services/entry/auth/cmd/auth/main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n\tfmt.Fprintln(os.Stderr, \"failed\")\n\tfmt.Fprintln(os.Stdout, \"result\")\n}\n",
 		"services/entry/auth/render.go":        "package auth\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc render() {\n\tfmt.Fprintln(os.Stderr, \"outside a command\")\n}\n",
@@ -148,7 +146,6 @@ func TestPrintLoggingGuardNamesTheFileAndLineOfEachViolation(t *testing.T) {
 		"services/entry/api/handler.go:5 calls slog.NewJSONHandler; record through internal/workload",
 		"integration/harness.go:10 calls fmt.Println; record through internal/workload",
 		"internal/workload/owner.go:10 calls fmt.Println; record through internal/workload",
-		"internal/testinfra/cmd/tool/main.go:10 calls slog.Info; record through internal/workload",
 		"services/entry/print.go:6 calls fmt.Print; record through internal/workload",
 		"services/entry/print.go:7 calls fmt.Printf; record through internal/workload",
 		"services/entry/print.go:8 calls fmt.Println; record through internal/workload",
@@ -190,9 +187,9 @@ func printLoggingViolations(engineRoot string) ([]string, error) {
 		checked := map[string]bool{
 			"log/slog": !strings.HasPrefix(rel, "internal/workload/") && !strings.HasPrefix(rel, "integration/"),
 			"log":      true,
-			"fmt":      !strings.HasPrefix(rel, "internal/testinfra/"),
+			"fmt":      true,
 		}
-		tool := strings.HasPrefix(rel, "internal/testinfra/cmd/") || strings.HasPrefix(rel, "cmd/tetral-server/")
+		tool := strings.HasPrefix(rel, "cmd/tetral-server/")
 		command := !tool && (strings.Contains(rel, "/cmd/") || strings.HasPrefix(rel, "cmd/") || strings.HasPrefix(rel, "internal/workload/"))
 		fileSet := token.NewFileSet()
 		file, err := parser.ParseFile(fileSet, path, nil, 0)

@@ -1,4 +1,4 @@
-.PHONY: build engine-programs test-runner test test-affected test-full lint vulncheck integration-test run-agent-controller
+.PHONY: build engine-programs test lint vulncheck integration-test run-agent-controller
 
 GO_PROGRAMS := \
 	tetral-server:./cmd/tetral-server \
@@ -19,19 +19,14 @@ engine-programs:
 		bun build packages/gateway/src/command.ts --target bun --outfile $(abspath $(BIN))/gateway.js
 	cd integration/fakeprovider && bun install --frozen-lockfile
 
-TEST_RUNNER := .test-results/bin/tetral-test
+GO_UNIT_PACKAGES = go list -test -f '{{.ImportPath}} {{join .Deps " "}}' ./... | \
+	awk '$$1 ~ /\.test$$/ && $$1 !~ /\/integration\/transporttest\.test$$/ && !/\/internal\/storage\/storagetest( |$$)/ { sub(/\.test$$/, "", $$1); print $$1 }'
+GO_OBJECT_STORE_TESTS = ^(TestS3BlobStoreMinIODeleteRemovesOnlyTheExactKey|TestTheS3StoreBehavesAsTheFolderStore)$$
 
-test-runner:
-	go build -o $(TEST_RUNNER) ./internal/testinfra/cmd/tetral-test
-
-test: test-runner
-	$(TEST_RUNNER) --profile fast
-
-test-affected: test-runner
-	$(TEST_RUNNER) --profile affected
-
-test-full: test-runner
-	$(TEST_RUNNER) --profile full
+test:
+	go test -count=1 -skip '$(GO_OBJECT_STORE_TESTS)' $$($(GO_UNIT_PACKAGES))
+	cd services/agent-runtime && cargo nextest run --locked
+	cd services/gateway && bun install --frozen-lockfile && bun run test --path-ignore-patterns='**/*-postgresql.test.ts'
 
 lint:
 	go vet ./...

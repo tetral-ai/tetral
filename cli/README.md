@@ -319,7 +319,7 @@ Every `cargo` command runs with `cli/` as its working directory, so that
   `<test>_<os>-<arch>_<commit>_<run>.md`, is written to; a test fails at once
   without it.
 - `python3 scripts/verify-cli.py functional --evidence-dir <directory>` at
-  the repository root runs the tests as CLI Verification does, under
+  the repository root runs the tests under
   cargo-nextest (`scripts/install-cargo-nextest.sh` installs the pinned
   version): each test in a process of its own, with the time limits of
   `.config/nextest.toml`, each test's record of its own and each test's
@@ -331,47 +331,14 @@ Every `cargo` command runs with `cli/` as its working directory, so that
 - `reference/` is a Go module of its own, outside the repository's root
   module: `python3 scripts/verify-cli.py reference --evidence-dir <directory>`
   at the repository root runs `go vet`, `golangci-lint run` and
-  `go test -race` inside it, as CLI Verification does.
-- Engine's runner (`make test-affected` and the other profiles at the
-  repository root) has no part of the CLI: a change under `cli/`,
-  `cli/reference/` included, selects nothing there and is verified with
+  `go test -race` inside it.
+- Engine's `make test` at the repository root runs no test of the CLI: a
+  change under `cli/`, `cli/reference/` included, is verified with
   `scripts/verify-cli.py` alone.
 
 ## Continuous integration
 
-`.github/workflows/cli-verification.yml` (**CLI Verification**) runs on every
-pull request. Its `changed` job selects a change under `cli/` or `protocol/`
-and a change to a file only the CLI's CI uses. Three independent Linux matrix
-jobs cover ordinary functionality, release seam exclusion, and the serial
-5,000-task regression on `ubuntu-24.04`, with unprivileged user namespaces
-enabled, each running `scripts/verify-cli.py` with its profile; three jobs on
-`macos-15` run the functional, the release and the full-ledger profile. `CLI results`
-requires every selected job to pass, or accepts them skipped when
-verification was not selected.
+The repository holds no workflow at present. Nothing runs these profiles on a
+pull request or on a schedule, and nothing publishes a release from a tag: the
+profiles above and the `cargo deny` check are run by hand.
 The rules and the commands are in [testing](../docs/testing.md#the-clis-tests).
-
-Label events never start it. Manual dispatch with `measure-builds` measures
-cold and warm compilation instead of restoring the remote cache. The main-only
-cache producer and read-only pull request restore are described in
-[testing](../docs/testing.md); remote cache savings require measurement. The
-main-branch ruleset requires `CLI results` beside `Merge Gate`.
-
-`.github/workflows/cli-dependency-check.yml` (**CLI Dependency Check**) runs
-the advisory, licence and source check in its job `cargo-deny`, with the
-cargo-deny version it pins, and `govulncheck` over the module of `reference/`
-in its job `govulncheck`, on each pull request that changes `cli/Cargo.toml`,
-`cli/Cargo.lock`, `cli/deny.toml`, `cli/reference/go.mod`, `cli/reference/go.sum`
-or the workflow, and daily at 06:41 UTC.
-
-`.github/workflows/cli-release.yml` (**CLI Release**) publishes releases. A
-pushed tag `cli-v<version>` runs `tag-check`, which accepts only a tag that
-names this `Cargo.toml`'s version on a commit of `main`; then one `build`
-job per target, which installs the cargo-about version that
-`scripts/package.sh` pins and runs the script and the archive test on a
-GitHub runner of that target; then `release`, which writes `SHA256SUMS` and
-publishes the GitHub Release `cli-v<version>` with the four archives,
-`SHA256SUMS` and the notes `cli_version: <version>` and
-`cua-driver (tested): <version>`, a prerelease while the version has a
-prerelease part. Adding the label `cli-release-check` to a pull request runs
-the four `build` jobs on its merge commit and publishes nothing; removing
-the label and adding it again runs them again.

@@ -18,19 +18,17 @@ review. Polish is the contributor's cost; clarity is everyone's gain.
 
 ## Local verification
 
-Run `make test` while iterating; it needs no Docker, PostgreSQL, or MinIO. Run
-`make test-affected` before submitting a focused change. The runner prints the
-exact selection and starts only required disposable dependencies; uncertain
-ownership expands to the full profile. `make test-full` is the complete local
-pull-request gate and may take materially longer. Native `go test` and
-`bun test` commands remain available for a single owning package.
+Run `make test` while iterating; it needs no Docker, PostgreSQL, or MinIO.
+Before submitting, run `make lint` and the tests that own what you changed:
+`go test` for a package, with `TETRAL_TEST_DATABASE_URL` set when its tests
+need a database, and the whole-system tests of
+[integration](integration/README.md) for a path of the product. Native
+`go test` and `bun test` commands remain available for a single owning
+package.
 
-See [docs/testing.md](docs/testing.md) for the CI ownership model and
-structured evidence. Pull requests merge only after the repository-owned
-`Merge Gate` reconciles every required producer for the tested revision.
-Online dependency audits run for dependency-changing pull requests and every
-day on the default branch; deterministic security checks remain in the normal
-local and CI evidence.
+See [docs/testing.md](docs/testing.md) for the test layers and each command.
+The repository holds no CI workflow at present, so the evidence of a change
+is what its author ran.
 
 ## During the work, not after
 
@@ -57,8 +55,7 @@ reads differently from one grown during the work, and reviewers can tell.
    (the touched service's README section) and either point at your doc delta
    or state in one line why no doc is affected.
 4. **Tests prove claims.** Every behavioral claim in your sheet names the test
-   that pins it. Run the focused suites and `make test-affected`; record the
-   counts and any fail-closed expansion to Full.
+   that pins it. Run the focused suites and `make test`; record the counts.
 5. **Fill the answer sheet** below and paste it into the PR description.
 
 ## The answer sheet

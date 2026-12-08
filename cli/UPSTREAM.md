@@ -115,10 +115,10 @@ is `rmcp`, which the MCP proxy contract fixes, is listed by its ID in
 `deny.toml`'s `[advisories] ignore` with that reason, and the raise that
 fixes it removes the entry.
 
-**CLI Dependency Check** runs the check in continuous integration;
-[Continuous integration](README.md#continuous-integration) says when, and
-`.github/workflows/cli-dependency-check.yml` pins the cargo-deny version to
-install for a local run.
+No workflow runs the check at present
+([Continuous integration](README.md#continuous-integration));
+`scripts/install-cargo-deny.sh` at the repository root installs the pinned
+cargo-deny version for a local run.
 
 ### Third-party notices
 

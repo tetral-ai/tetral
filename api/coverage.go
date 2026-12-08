@@ -9,7 +9,7 @@ import (
 )
 
 // CoverageFileEnv names the file a test's developer client appends each
-// Checked line to. The test runner sets it.
+// Checked line to.
 const CoverageFileEnv = "TETRAL_API_COVERAGE_FILE"
 
 // Checked is one thing a developer client held to the file: an answer of

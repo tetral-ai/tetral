@@ -12,7 +12,7 @@ folding, and its own protocol types in `wire/`; `tetral` never depends on it.
 
 Run its checks inside this directory, or all three with
 `python3 scripts/verify-cli.py reference --evidence-dir <directory>` from the
-repository root, as CLI Verification does:
+repository root:
 
 ```sh
 go vet ./...

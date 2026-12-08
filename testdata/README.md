@@ -5,7 +5,6 @@ one side shows in the other side's tests without running them together.
 
 | Vectors | Written by | Read by |
 |---|---|---|
-| `run-tool-canonical-vectors.json` | by hand | no reader at present: the Go test that read it was removed |
 | `provider-requests/subagent-first-request-with-parent-prefix.json` | the Runtime's `crates/testkit/tests/provider_request_vectors.rs`: the first ProviderRequest a child thread sends, built from the Agent Controller context vector of the same name | Gateway `provider-gateway/test/unit/runtime-provider-requests.test.ts` |
 | `provider-requests/invalid-tool-repair-continued.json`, `provider-requests/multi-tool-settled-out-of-order.json` | by hand, until the Runtime's writer builds them | Gateway `provider-gateway/test/unit/runtime-provider-requests.test.ts` |
 | `task-notifications/*.json` | `internal/runtimecontrol` `task_test.go`: the canonical task-notification payloads the Agent Controller delivers | no reader yet |

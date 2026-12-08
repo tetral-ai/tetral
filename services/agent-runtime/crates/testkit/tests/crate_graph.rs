@@ -288,16 +288,10 @@ fn repository_files() -> RepositoryFiles {
             .iter()
             .map(|member| (*member, read(&root.join(member))))
             .collect(),
-        commands: [
-            ("Makefile", "../../Makefile"),
-            (
-                "internal/testinfra/runner.go",
-                "../../internal/testinfra/runner.go",
-            ),
-        ]
-        .iter()
-        .map(|(name, path)| (*name, read(&root.join(path))))
-        .collect(),
+        commands: [("Makefile", "../../Makefile")]
+            .iter()
+            .map(|(name, path)| (*name, read(&root.join(path))))
+            .collect(),
     }
 }
 
@@ -316,7 +310,7 @@ fn every_dependency_is_one_exact_workspace_version_with_no_feature_and_core_name
 }
 
 #[test]
-fn every_cargo_command_of_the_makefile_and_the_runner_is_found_and_carries_locked_but_cargo_fmt() {
+fn every_cargo_command_of_the_makefile_is_found_and_carries_locked_but_cargo_fmt() {
     let RepositoryFiles { commands, .. } = repository_files();
     for (source, text) in &commands {
         assert!(

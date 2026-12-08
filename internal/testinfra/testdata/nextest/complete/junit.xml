@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<testsuites name="nextest-run" tests="2" skipped="0" failures="0" errors="0" uuid="c95b9dc9-107f-4701-a871-0ea5d8e40f27" timestamp="2026-11-25T11:35:45.240+00:00" time="0.002">
-    <testsuite name="fixture-ignored::only_ignored" tests="1" skipped="0" errors="0" failures="0">
-        <testcase name="would_fail_if_run" classname="fixture-ignored::only_ignored" timestamp="2026-11-25T11:35:45.241+00:00" time="0.002"/>
-    </testsuite>
-    <testsuite name="fixture-passing::passing" tests="1" skipped="0" errors="0" failures="0">
-        <testcase name="passes" classname="fixture-passing::passing" timestamp="2026-11-25T11:35:45.241+00:00" time="0.002"/>
-    </testsuite>
-</testsuites>

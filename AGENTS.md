@@ -17,7 +17,7 @@ is restated here.
 | `integration/README.md` | The whole-system tests: how to start the four processes in a test, run the tests and add one. `integration/<name>/README.md` holds the other harnesses: the test clients (`integration/enginetest`). |
 | `cli/README.md` | The Tetral CLI: its Cargo workspace, crates, state owners, dependencies, and build and test commands; each crate's own `README.md` is its orientation. |
 | `protocol/README.md` | The protocol between the CLI and Engine: connections, tool execution, the MCP proxy, drive transfer and drives on a machine, with every limit, timeout and error code; its schemas and fixtures sit beside it. |
-| `docs/*.md` | Cross-service guides, for example testing and CI ownership, authentication (`docs/authentication.md`) and reading a Session's events (`docs/session-events.md`). |
+| `docs/*.md` | Cross-service guides, for example testing, authentication (`docs/authentication.md`) and reading a Session's events (`docs/session-events.md`). |
 | `CONTRIBUTING.md` | The pre-PR self-check every contribution runs. |
 
 ## Service map
@@ -40,18 +40,14 @@ is restated here.
 
 ## Build and test
 
-Two products, each verified by its own command; `docs/testing.md` holds the
-test layers, each command's expected duration, how to stop it and what CI runs.
-A change under `cli/` runs the CLI's command only; a change under `protocol/`
-or to the CLI's CI files (its workflows, its cache action and the scripts only
-its CI runs) runs both; any other change runs Engine's.
+Two products, each verified by its own commands; `docs/testing.md` holds the
+test layers and what each command runs and needs. A change under `cli/` runs
+the CLI's command only; a change under `protocol/` runs both; any other change
+runs Engine's. The repository holds no CI workflow at present: the commands
+are run by hand.
 
-- Engine: `go build ./... && go vet ./...`, `make lint`, and the whole-system
-  tests as [integration/README.md](integration/README.md) gives them. The
-  test runner behind `make test`, `make test-affected` and `make test-full`
-  (`internal/testinfra`) still describes the structure before the present
-  one: its inventory lists tests and programs that no longer exist, and its
-  own tests fail on that.
+- Engine: `make build`, `make lint`, `make test`, and the whole-system tests
+  as [integration/README.md](integration/README.md) gives them.
 - The CLI: run `python3 scripts/verify-cli.py <profile> --evidence-dir <dir>`
   from the repository root; `--help` lists the profiles and `cli/README.md`
   describes them.
@@ -59,20 +55,21 @@ its CI runs) runs both; any other change runs Engine's.
 Local test prerequisites include Python 3 (`python3` on PATH) and `jq` for the
 release command fixtures, in addition to Go (the version `go.mod` names) and
 Bun (the version each Bun workspace's `packageManager` names, 1.4.5; the
-runner uses the `bun` on PATH without checking it), and `rustup` for the CLI and the Runtime's Rust workspace. `make lint` and the runner's `go-static`
-group need golangci-lint v2.11.4, and the dependencies Affected and Full start
-run in Docker.
+commands use the `bun` on PATH without checking it), and `rustup` for the CLI
+and the Runtime's Rust workspace. `make lint` needs golangci-lint v2.11.4,
+`make test` cargo-nextest (`./scripts/install-cargo-nextest.sh`), and the
+connection tests of `integration/` start their containers in Docker.
 
 Go (the root module, run from the repository root; the CLI's reference control
 server is a module of its own, see `cli/README.md`): `make build` / `make test` /
-`make test-affected` / `make test-full` / `make lint` / `make vulncheck`;
-`make run-<workload>` boots one workload locally. `make test` is the fast,
-no-infrastructure profile. `make test-affected` selects the current change's
-owners and starts only their declared dependencies, falling back to Full when
-ownership is unknown. `make test-full` is the complete hermetic pull-request
-profile. Focused database tests still accept `TETRAL_TEST_DATABASE_URL` as an
-administrative DSN; each test receives a private cloned database and runtime
-role rather than a shared writable schema.
+`make lint` / `make vulncheck`; `make run-<workload>` boots one workload
+locally. `make test` needs no Docker, PostgreSQL or MinIO: it runs the Go
+packages whose tests need none of them, `integration/static` among them, the Runtime's
+`cargo nextest run --locked` and the gateway's `bun run test` without its
+three database tests. A package whose
+tests need a database is run with `go test` and `TETRAL_TEST_DATABASE_URL`
+set to an administrative DSN; each test receives a private cloned database
+and runtime role rather than a shared writable schema.
 
 TypeScript (Bun; run inside the `services/gateway` package dirs): `bun install --frozen-lockfile`,
 `bun run typecheck`, `bun run test`, `bun run build`.
@@ -90,14 +87,12 @@ Rust (the Runtime, a Cargo workspace with its own toolchain; run every `cargo`
 command inside `services/agent-runtime`, each with `--locked` except `cargo
 fmt`): `cargo build --locked`, `cargo fmt --check`, `cargo clippy --locked
 --all-targets -- -D warnings`, `cargo nextest run --locked` (cargo-nextest
-from `./scripts/install-cargo-nextest.sh`). `make lint` and the runner's
-`runtime` group run them;
-[the testing guide](docs/testing.md#the-runtimes-rust-workspace) describes the
-group, and `services/agent-runtime/AGENTS.md` the rules of the code.
+from `./scripts/install-cargo-nextest.sh`). `make lint` runs the format and
+clippy checks and `make test` the tests;
+[the testing guide](docs/testing.md#the-runtimes-rust-workspace) describes
+them, and `services/agent-runtime/AGENTS.md` the rules of the code.
 
-Pull requests are gated by two required checks: `Merge Gate` of
-`.github/workflows/pull-request-verification.yml` and `CLI results` of
-`.github/workflows/cli-verification.yml`. Repository-wide
+Repository-wide
 architecture guards live in `integration/static`; when a check fails, the
 failing test is the rule's authoritative text — read it.
 

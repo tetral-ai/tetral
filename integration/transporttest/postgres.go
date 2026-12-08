@@ -9,12 +9,11 @@ import (
 	"time"
 
 	"github.com/tetral-ai/tetral/internal/dbconnect"
-	"github.com/tetral-ai/tetral/internal/testinfra"
 )
 
 type PostgreSQL struct {
-	Resources                            *testinfra.DockerResources
-	Container                            *testinfra.DockerContainer
+	Resources                            *DockerResources
+	Container                            *DockerContainer
 	Directory, Network, URL, InternalURL string
 	Authority                            *Authority
 	Leaf                                 Leaf
@@ -26,7 +25,7 @@ func NewPostgreSQL(t *testing.T) *PostgreSQL {
 	defer cancel()
 	p := &PostgreSQL{Directory: t.TempDir(), Authority: Must(NewAuthority("postgres-store"))}
 	p.Leaf = Must(p.Authority.StoreLeaf("postgres.transport.test"))
-	p.Resources = Must(testinfra.NewDockerResources(ctx, t, "postgres-tls"))
+	p.Resources = Must(NewDockerResources(ctx, t, "postgres-tls"))
 	p.Network = Must(p.Resources.Network(ctx))
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -43,7 +42,7 @@ func NewPostgreSQL(t *testing.T) *PostgreSQL {
 	// #nosec G302
 	Must(0, os.Chmod(p.Directory, 0755))
 	Must(0, os.WriteFile(filepath.Join(p.Directory, "ca.pem"), p.Authority.PEM, 0600))
-	p.Container = Must(p.Resources.Run(ctx, testinfra.ContainerSpec{Image: testinfra.PostgreSQLImage(), Network: p.Network, Aliases: []string{"postgres.transport.test", "wrong.transport.test"}, Env: map[string]string{"POSTGRES_PASSWORD": "fixture-password", "POSTGRES_DB": "tetral"}, Mounts: []testinfra.DockerMount{{Source: p.Directory, Target: "/fixture"}}, Ports: []int{5432}, User: "0", Entrypoint: "sh", Command: []string{"-c", "chown root:postgres /fixture/leaf/*/tls.key && chmod 640 /fixture/leaf/*/tls.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/fixture/leaf/tls.crt -c ssl_key_file=/fixture/leaf/tls.key -c hba_file=/fixture/pg_hba.conf"}}))
+	p.Container = Must(p.Resources.Run(ctx, ContainerSpec{Image: PostgreSQLImage(), Network: p.Network, Aliases: []string{"postgres.transport.test", "wrong.transport.test"}, Env: map[string]string{"POSTGRES_PASSWORD": "fixture-password", "POSTGRES_DB": "tetral"}, Mounts: []DockerMount{{Source: p.Directory, Target: "/fixture"}}, Ports: []int{5432}, User: "0", Entrypoint: "sh", Command: []string{"-c", "chown root:postgres /fixture/leaf/*/tls.key && chmod 640 /fixture/leaf/*/tls.key && exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/fixture/leaf/tls.crt -c ssl_key_file=/fixture/leaf/tls.key -c hba_file=/fixture/pg_hba.conf"}}))
 	p.URL = "postgres://postgres:fixture-password@" + Must(p.Container.Address(ctx, 5432)) + "/tetral?sslmode=disable"
 	p.InternalURL = "postgres://postgres:fixture-password@postgres.transport.test:5432/tetral?sslmode=disable"
 	var lastErr error
@@ -61,7 +60,7 @@ func NewPostgreSQL(t *testing.T) *PostgreSQL {
 		logs, _ := p.Container.Logs(ctx)
 		t.Fatalf("TLS PostgreSQL startup: %v last=%v logs=%s", err, lastErr, logs)
 	}
-	t.Logf("TLS PostgreSQL image %s actual %s", testinfra.PostgreSQLImage(), p.Container.ImageID)
+	t.Logf("TLS PostgreSQL image %s actual %s", PostgreSQLImage(), p.Container.ImageID)
 	return p
 }
 func (p *PostgreSQL) Project(t *testing.T, name string, leaf Leaf) {

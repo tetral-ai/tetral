@@ -230,9 +230,6 @@ of Neon (`storage_controller`, `control_plane`, `test_runner`) and Temporal
 - Every record a Go process may write is declared in a table
   (`observability.json`), and a test fails on an undeclared one. This is
   heavier than either system above.
-- The test runner behind `make test` (`internal/testinfra`) and the CI
-  workflows describe the structure before this one; the whole-system tests are
-  run by the commands in [integration](../integration/README.md).
 - Computer Hub carries a replica identity and notifies its other replicas by a
   PostgreSQL notification; with one entry process it notifies itself.
 - No encryption between the processes.
