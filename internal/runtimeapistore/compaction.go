@@ -161,6 +161,7 @@ func storeSyncSummaryTx(
 	ctx context.Context,
 	tx *dbconnect.Tx,
 	scope *agentcontrollerv1.RuntimeScope,
+	reviewer bool,
 	request runtimecontrol.ModelRequestRow,
 	summary *agentcontrollerv1.StoredSyncSummary,
 	now time.Time,
@@ -169,8 +170,17 @@ func storeSyncSummaryTx(
 	if err != nil {
 		return err
 	}
-	if held {
+	if held && !reviewer {
 		return status.Error(codes.FailedPrecondition, "the thread already holds a stored summary")
+	}
+	if held {
+		if _, err := tx.Exec(ctx,
+			`UPDATE session_thread_summaries SET state = 'voided', void_reason = $4, updated_at = $5
+			  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND state = 'stored'`,
+			scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(), voidReasonSwapFailed, now,
+		); err != nil {
+			return err
+		}
 	}
 	return insertStoredSummaryTx(ctx, tx, scope, summaryInsert{
 		ModelRequestID: request.ModelRequestID, StartEventID: request.StartEventID, Path: summaryPathSync,

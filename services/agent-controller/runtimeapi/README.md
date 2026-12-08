@@ -495,7 +495,10 @@ changes provider-context eligibility while retaining the original audit events.
   `compaction_summary` request stores no Assistant message. It may carry the
   summary the reply gave (`sync_summary`), which is stored as the Thread's
   `sync` summary in the same transaction and refused while the Thread holds
-  another stored summary; or a `turn_error`, which ends the turn and commits
+  another stored summary, except on a reviewer thread: no Runtime loads a
+  reviewer's summary again, so the one its Thread still holds was never
+  swapped in and is voided as `swap_failed` first; or a `turn_error`, which
+  ends the turn and commits
   the inputs the request's start counted (`counted_input_ids` on the end must
   name the same inputs or none); or a reschedule, which spends the summary's
   own retry budget. A summary, a turn error and a reschedule exclude each

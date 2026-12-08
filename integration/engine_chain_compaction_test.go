@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
 	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
 )
 
@@ -453,6 +456,90 @@ func TestATrunkReviewThatTheProviderRejectsAsTooLongFailsAndTheNextTrunkReviewSu
 		t.Fatal("the review after the summary does not open with the trunk's checkpoint")
 	}
 	r.hasTheResults("ok "+ran("one done"), "error "+failedReview(reviewWithNoDecision), "ok "+ran("three done"))
+	r.nothingOfAReviewIsLeftOpen()
+}
+
+func (c *engineChain) summariesAndReasonsOf(session string) []string {
+	c.t.Helper()
+	rows, err := c.admin.Query(`SELECT path || ' ' || state || coalesce(' ' || void_reason, '') FROM session_thread_summaries WHERE session_id = $1 ORDER BY started_at`, session)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var summaries []string
+	for rows.Next() {
+		var summary string
+		if err := rows.Scan(&summary); err != nil {
+			c.t.Fatal(err)
+		}
+		summaries = append(summaries, summary)
+	}
+	return summaries
+}
+
+func TestASummaryOfATrunkReviewerStoredByARuntimeKilledBeforeItsSwapIsVoidedWhenTheNextRuntimeStoresTheTrunksNextSummaryAndThatOneIsSwappedIn(t *testing.T) {
+	besideOtherTests(t)
+	r := commandsUnderReview(t, "TETRAL_RUNTIME_APPROVAL_REVIEW_TIMEOUT_MS=5000",
+		"TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_ENTRY_TOKENS=200000", "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_TOTAL_TOKENS=300000")
+	v, c := r.v, r.v.c
+	const lost, next = "## Objective\nNever swapped.", "## Objective\nMake the rest."
+	swap := v.controller.holdEvery("CommitCompaction", func(request []byte) bool {
+		var commit agentcontrollerv1.CommitCompactionRequest
+		return proto.Unmarshal(request, &commit) == nil && commit.GetScope().GetSessionId() == r.session && strings.Contains(commit.GetText(), lost)
+	})
+	turn := func(id, words, cmd string, answer providerAnswer) {
+		t.Helper()
+		command := r.reviewed(cmd)
+		review := r.willBeAnswered(command, answer)
+		v.provider.expect(providerExpectation{ID: id, Route: "anthropic-messages", Contains: words, Answer: calls(callOf("exec_command", command))})
+		c.sendMessage(v.key, r.session, words)
+		v.provider.reached(review.id, "finished", 60*time.Second)
+	}
+	turn("first turn", "first words "+strings.Repeat("a", 120_000)+" first end", "sudo make one", allowing())
+	r.runs("sudo make one", "one done", "Made one.")
+	c.awaitIdle(v.key, r.session, 1)
+	r.asks("first unavailable", "sudo make two", providerReplyEvent{Type: "text", Text: "Two was not made."})
+	turn("second turn", "second words", "sudo make two", tooLong())
+	c.awaitIdle(v.key, r.session, 2)
+	v.provider.expect(providerExpectation{ID: "lost summary", Route: reviewerRoute, Credential: openaiPlatformKey, Contains: firstSummaryPrompt, Answer: textReply(lost)})
+	r.asks("after the deadline", "did not finish before its deadline", providerReplyEvent{Type: "text", Text: "Three was not made."})
+	three := r.reviewed("sudo make three")
+	v.provider.expect(providerExpectation{ID: "third turn", Route: "anthropic-messages", Contains: "third words", Answer: calls(callOf("exec_command", three))})
+	c.sendMessage(v.key, r.session, "third words")
+	swap.await(60 * time.Second)
+	v.provider.reached("after the deadline", "finished", 60*time.Second)
+	c.awaitIdle(v.key, r.session, 3)
+	if got, want := c.summariesAndReasonsOf(r.session), []string{"sync stored"}; !slices.Equal(got, want) {
+		t.Fatalf("while its swap is held the trunk's summaries are %q; want %q", got, want)
+	}
+
+	v.killRuntime()
+	swap.lose()
+	v.startRuntime()
+	turn("fourth turn", "fourth words", "sudo make four", allowing())
+	r.runs("sudo make four", "four done", "Made four.")
+	c.awaitIdle(v.key, r.session, 4)
+	r.asks("second unavailable", "sudo make five", providerReplyEvent{Type: "text", Text: "Five was not made."})
+	turn("fifth turn", "fifth words", "sudo make five", tooLong())
+	c.awaitIdle(v.key, r.session, 5)
+	v.provider.expect(providerExpectation{ID: "next summary", Route: reviewerRoute, Credential: openaiPlatformKey, Contains: firstSummaryPrompt, Answer: textReply(next)})
+	six := r.reviewed("sudo make six")
+	review := r.willBeAnswered(six, allowing())
+	v.provider.expect(providerExpectation{ID: "sixth turn", Route: "anthropic-messages", Contains: "sixth words", Answer: calls(callOf("exec_command", six))})
+	c.sendMessage(v.key, r.session, "sixth words")
+	v.provider.reached("next summary", "finished", 60*time.Second)
+	c.eventually("the next Runtime's summary of the trunk is stored and swapped in", 30*time.Second, func() (bool, string) {
+		got := c.summariesAndReasonsOf(r.session)
+		return slices.Equal(got, []string{"sync voided swap_failed", "sync swapped"}), fmt.Sprintf("summaries %q; want the one the killed Runtime stored voided as swap_failed and the next swapped in", got)
+	})
+	asked := v.provider.reached(review.id, "finished", 60*time.Second)
+	r.runs("sudo make six", "six done", "Made six.")
+	c.awaitIdle(v.key, r.session, 6)
+	if !strings.Contains(strings.Join(asked.Review.Texts, "\n"), "sixth words") {
+		t.Fatal("the review after the swap does not give the developer's newest message")
+	}
+	r.hasTheResults("ok "+ran("one done"), "error "+failedReview(reviewWithNoDecision), "error "+pastTheDeadline,
+		"ok "+ran("four done"), "error "+failedReview(reviewWithNoDecision), "ok "+ran("six done"))
 	r.nothingOfAReviewIsLeftOpen()
 }
 

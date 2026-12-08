@@ -328,7 +328,7 @@ func (s *PostgreSQLStore) WriteRequestEnd(ctx context.Context, request *agentcon
 			}
 		}
 		if summary := request.GetSyncSummary(); summary != nil {
-			if err := storeSyncSummaryTx(ctx, tx, request.GetScope(), ended.Request, summary, now); err != nil {
+			if err := storeSyncSummaryTx(ctx, tx, request.GetScope(), threadScope.Role == "approval_reviewer", ended.Request, summary, now); err != nil {
 				return err
 			}
 		}
