@@ -14,7 +14,7 @@ use crate::compaction::estimate::{
 use crate::compaction::prompt::{Checkpoint as Asking, REMINDER, is_usable, summary_prompt};
 use crate::compaction::render::{
     Checkpoint, Covers, KeptPart, after_the_checkpoint, background_kept_part, checkpoint_text,
-    covered_before, covers_before, kept_after, kept_text, kept_tokens, newest_kept,
+    covered_before, covers_before, kept_after, kept_text, newest_kept,
 };
 use crate::compaction::shrink::{Shrinking, Step, rounds, step_for, transcript};
 use crate::compaction::state::{
@@ -792,8 +792,9 @@ where
         thread.stored.history.view(),
         stored.covers.through,
     );
+    let kept = kept_text(&kept);
     if path == SummaryPath::Background
-        && background_kept_part(kept_tokens(&kept), window.ceiling) == KeptPart::TooLarge
+        && background_kept_part(&kept, window.ceiling) == KeptPart::TooLarge
     {
         let void_of = SummaryVoid {
             request: stored.request.clone(),
@@ -837,7 +838,7 @@ where
     let Some(expected) = thread.stored.prompt.as_ref().map(|prompt| prompt.version) else {
         panic!("a thread swaps in a summary only with a stored prompt");
     };
-    let text: Arc<str> = checkpoint_text(&stored.text, &kept_text(&kept)).into();
+    let text: Arc<str> = checkpoint_text(&stored.text, &kept).into();
     let commit = CompactionCommit {
         request: stored.request.clone(),
         text: Arc::clone(&text),

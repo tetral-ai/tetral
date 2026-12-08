@@ -160,8 +160,9 @@ document).
   request. A reply without the template is asked again once with a
   reminder; when the answer to the first reply's record is lost, no
   reminder is sent and the record is sent again before the next request as
-  a counted failure. A summary whose kept part renders to more than 60,000
-  tokens, or to more than a quarter of the ceiling, is voided with nothing
+  a counted failure. A summary whose kept part, rendered as the one text the
+  checkpoint holds, blank lines between entries included, counts more than
+  60,000 tokens, or more than a quarter of the ceiling, is voided with nothing
   counted; `entry_changed` and a failed rebuild count one failure each.
 - **Synchronous.** At the ceiling, or when the provider rejected the request
   as too long, the turn waits for a summary. The kept part is the newest

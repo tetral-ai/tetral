@@ -222,16 +222,20 @@ fn a_background_summary_is_voided_only_when_its_kept_part_is_over_its_limit() {
     let lead = kept_text(&[reply(0)]).len();
     let at_the_limit = [reply(240_000 - lead)];
     let one_over = [reply(240_001 - lead)];
-    let kept = |tokens, ceiling| background_kept_part(TokenCount(tokens), TokenCount(ceiling));
+    let kept =
+        |tokens: usize, ceiling| background_kept_part(&"k".repeat(tokens * 4), TokenCount(ceiling));
     assert_eq!(
         (
             lead,
-            [kept_tokens(&at_the_limit).0, kept_tokens(&one_over).0],
+            [
+                text_tokens(&kept_text(&at_the_limit)).0,
+                text_tokens(&kept_text(&one_over)).0,
+            ],
             kept_text(&at_the_limit).contains("[truncated]"),
             kept_text(&at_the_limit).len(),
             [
-                background_kept_part(kept_tokens(&at_the_limit), TokenCount(360_000)),
-                background_kept_part(kept_tokens(&one_over), TokenCount(360_000)),
+                background_kept_part(&kept_text(&at_the_limit), TokenCount(360_000)),
+                background_kept_part(&kept_text(&one_over), TokenCount(360_000)),
                 kept(25_000, 100_000),
                 kept(25_001, 100_000),
                 kept(0, 0),
@@ -254,6 +258,25 @@ fn a_background_summary_is_voided_only_when_its_kept_part_is_over_its_limit() {
             ],
             [60_000, 60_000, 4_000],
         )
+    );
+}
+
+#[test]
+fn a_background_kept_part_is_counted_on_its_whole_text_with_the_blank_lines_between_its_entries() {
+    let kept = |bytes: usize| -> [Arc<ContextEntry>; 3] {
+        [1, 2, 3].map(|sequence| user(sequence, "u".repeat(bytes - USER.len())))
+    };
+    let over = kept(80_000);
+    let at = kept(79_998);
+    assert_eq!(
+        (
+            [kept_text(&over).len(), kept_text(&at).len()],
+            [
+                background_kept_part(&kept_text(&over), TokenCount(360_000)),
+                background_kept_part(&kept_text(&at), TokenCount(360_000)),
+            ],
+        ),
+        ([240_004, 239_998], [KeptPart::TooLarge, KeptPart::Fits],)
     );
 }
 

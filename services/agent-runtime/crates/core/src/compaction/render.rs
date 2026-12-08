@@ -200,14 +200,6 @@ pub fn kept_text(kept: &[Arc<ContextEntry>]) -> String {
         .join("\n\n")
 }
 
-pub fn kept_tokens(kept: &[Arc<ContextEntry>]) -> TokenCount {
-    TokenCount(
-        kept.iter()
-            .map(|entry| text_tokens(&entry_text(entry, Detail::Whole)).0)
-            .fold(0, i64::saturating_add),
-    )
-}
-
 pub fn background_keep_limit(ceiling: TokenCount) -> TokenCount {
     TokenCount(BACKGROUND_KEEP_LIMIT.min(ceiling.0 / KEEP_SHARE_OF_CEILING))
 }
@@ -216,8 +208,8 @@ pub fn sync_keep_budget(ceiling: TokenCount) -> TokenCount {
     TokenCount(SYNC_KEEP_BUDGET.min(ceiling.0 / KEEP_SHARE_OF_CEILING))
 }
 
-pub fn background_kept_part(kept_tokens: TokenCount, ceiling: TokenCount) -> KeptPart {
-    if kept_tokens > background_keep_limit(ceiling) {
+pub fn background_kept_part(kept_text: &str, ceiling: TokenCount) -> KeptPart {
+    if text_tokens(kept_text) > background_keep_limit(ceiling) {
         KeptPart::TooLarge
     } else {
         KeptPart::Fits
