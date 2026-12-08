@@ -2,11 +2,11 @@ use std::pin::pin;
 use std::sync::Arc;
 
 use serde_json::Value;
-use tetral_runtime_kernel::{Either, Mark, Stopped, either, now, within};
+use tetral_runtime_kernel::{Either, Mark, Stopped, bounded_queue, either, now, within};
 
 use crate::context::{ContextEntry, ContextPart, EntryKind};
 use crate::ids::{ContextSequence, ModelRequestId, RunId, WriteId};
-use crate::ports::model_port::{ModelFailure, ModelRequest};
+use crate::ports::model_port::{ModelFailure, ModelRequest, SupplyLimits};
 use crate::ports::review_port::ReviewRecord;
 use crate::ports::reviewer_port::{Recorded, Review, ReviewInput, ReviewSubject, Staged};
 use crate::ports::turn_port::{
@@ -33,6 +33,7 @@ pub(super) enum ReplyEnd {
     Finished {
         reason: Arc<str>,
         usage: Usage,
+        limits: SupplyLimits,
         trailing: Vec<ReasoningBlock>,
     },
     Failed(ModelFailure),
@@ -150,10 +151,12 @@ fn reply_end(end: StreamEnd) -> ReplyEnd {
         StreamEnd::Finished {
             reason,
             usage,
+            limits,
             trailing,
         } => ReplyEnd::Finished {
             reason,
             usage,
+            limits,
             trailing,
         },
         StreamEnd::Failed(failure) => ReplyEnd::Failed(failure),
@@ -286,7 +289,8 @@ where
             }
         };
         let cleaned = thread.cleanups.begin();
-        let taken = thread.review_seat.take(&messages, &cleaned);
+        let (handing, handed) = bounded_queue(1);
+        let taken = thread.review_seat.take(&messages, &cleaned, handed);
         let place = taken.place;
         let history: Arc<[Arc<ContextEntry>]> = thread
             .stored
@@ -325,7 +329,9 @@ where
             from: taken.from,
             auto_denials: run.auto_denials,
         };
-        hearing.reviews.begin(&desk.reviewer, input, cleaned);
+        hearing
+            .reviews
+            .begin(&desk.reviewer, input, cleaned, handing);
         let decided = loop {
             let woken = {
                 let mut answered = pin!(either(

@@ -135,7 +135,7 @@ pub trait ReviewerPort: Clone + Send + Sync + 'static {
         owner: &Spawner,
         held: Self::Held,
         recorded: W,
-    ) -> impl Future<Output = ()> + Send + 'static
+    ) -> impl Future<Output = Option<Arc<Conversation>>> + Send + 'static
     where
         W: Future<Output = Recorded> + Send + 'static;
 }

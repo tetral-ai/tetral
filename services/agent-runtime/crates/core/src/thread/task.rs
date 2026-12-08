@@ -9,6 +9,8 @@ use tetral_runtime_kernel::{
     Spawner, StopSignal, bounded_queue, either, now, slots,
 };
 
+use crate::compaction::BackgroundSummaries;
+use crate::compaction::estimate::WindowLimits;
 use crate::ids::{
     ByteCount, ContextSequence, EventId, InputOrder, RecoveryId, RescheduleBudget, ReviewToken,
     RuntimeInputId,
@@ -29,6 +31,7 @@ use crate::thread::inputs::{
 use crate::thread::notices::CatchUp;
 use crate::thread::reviews::Cleanups;
 use crate::thread::snapshot::{ThreadRole, ThreadSnapshot, ThreadStatus};
+use crate::thread::summary::{self, Report, ThreadSummary};
 use crate::thread::turn::{Desk, RunEnd, run_turn};
 use crate::tools::catalog::Toolbox;
 use crate::tools::gate::ToolPressure;
@@ -328,6 +331,8 @@ pub struct ThreadSetup<B, M, R> {
     pub machine_table: Arc<[MachineRow]>,
     pub first_turn: FirstTurn,
     pub provider_retries: RescheduleBudget,
+    pub compaction_retries: RescheduleBudget,
+    pub background: BackgroundSummaries,
     pub stream_limit: Duration,
     pub calls: B,
     pub model: M,
@@ -364,6 +369,8 @@ where
         owner: setup.owner,
         signal,
         provider_retries: setup.provider_retries,
+        compaction_retries: setup.compaction_retries,
+        background: setup.background,
         stream_limit: setup.stream_limit,
     };
     let config = config_of(&setup.stored.facts.agent, &setup.config);
@@ -379,7 +386,11 @@ where
         .iter()
         .map(|call| (call.event.clone(), now()))
         .collect();
+    let loaded = summary::loaded(&setup.stored);
     let thread = Resident {
+        summary: Some(loaded),
+        reports: None,
+        limits: None,
         stored: setup.stored,
         config,
         machine_table: setup.machine_table,
@@ -421,6 +432,9 @@ enum Step {
 }
 
 pub(super) struct Resident {
+    pub(super) summary: Option<ThreadSummary>,
+    pub(super) reports: Option<QueueReceiver<Report>>,
+    pub(super) limits: Option<WindowLimits>,
     pub(super) stored: ThreadSnapshot,
     pub(super) config: Arc<SessionConfig>,
     pub(super) machine_table: Arc<[MachineRow]>,
@@ -501,6 +515,7 @@ where
             Ok(None) | Err(_) => break ThreadExit::Stopped,
         }
     };
+    summary::parted(&desk, &mut thread, exit).await;
     cleaned_up(&mut thread, &mut commands, &desk.signal).await;
     commands.depart();
     ThreadEnd {

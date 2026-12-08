@@ -164,6 +164,12 @@ impl Recorder {
             .map_or(Level::Error, |declared| Level::from(declared.level))
     }
 
+    pub(crate) fn event_level(&self, event: &str) -> Level {
+        self.tables
+            .event(event)
+            .map_or(Level::Info, |declared| Level::from(declared.level))
+    }
+
     pub(crate) fn emit(&self, draft: Draft) {
         let mut level = draft.level;
         let filtered = level < self.config.level;

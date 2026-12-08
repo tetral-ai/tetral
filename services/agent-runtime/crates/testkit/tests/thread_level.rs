@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use prost::Message;
 use serde_json::Value;
+use tetral_runtime_core::compaction::BackgroundSummaries;
 use tetral_runtime_core::context::EntryKind;
 use tetral_runtime_core::ids::{
     BindingGeneration, BindingId, RescheduleBudget, RuntimeProcessId, SessionId, SessionThreadId,
@@ -120,7 +121,7 @@ fn held(thread: &ThreadSnapshot) -> Held {
                 },
             )
         }),
-        estimate_base: match thread.requests.estimate_base {
+        estimate_base: match thread.requests.latest_completed {
             Some(_) => Estimate::FromACompletedRequest,
             None => Estimate::None,
         },
@@ -497,6 +498,8 @@ fn thread_alone(
         machine_table: Vec::new().into(),
         first_turn: FirstTurn::Unheld,
         provider_retries: RescheduleBudget(3),
+        compaction_retries: RescheduleBudget(3),
+        background: BackgroundSummaries::Enabled,
         stream_limit: Duration::from_millis(1_800_000),
         calls,
         model,

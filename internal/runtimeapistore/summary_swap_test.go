@@ -175,6 +175,18 @@ func TestASwapOfASynchronousSummaryWritesNoRequestAgainAndIsShownOnlyWhereItsThr
 	}
 }
 
+func TestAReviewerThreadSwapsInASummaryThatCountsOnlyTheEntriesItsConversationHolds(t *testing.T) {
+	t.Parallel()
+	h := newEngineBench(t).threadOf("reviewed")
+	thread := h.review("review_1").opens().heldThread
+	stored := thread.summarizes("sync", thread.through, thread.partsOfItsEntries(1, thread.through)-1)
+	request := thread.swap(stored, 0)
+	request.SystemSegmentsJson, request.ToolDefinitionsJson, request.AnnouncedStateJson, request.ExpectedPromptVersion = "", "", "", nil
+	if answer, err := thread.store.CommitCompaction(thread.caller, request); err != nil || answer.GetCommitted() == nil {
+		t.Fatalf("the swap of a reviewer's summary that counts fewer parts than its thread stores was answered %v, %v; want it committed", answer, err)
+	}
+}
+
 func TestTheFirstSwapOfAForkedChildCountsTheCopiedEntriesItCoversAndConsumesTheCopy(t *testing.T) {
 	t.Parallel()
 	bench := newEngineBench(t)

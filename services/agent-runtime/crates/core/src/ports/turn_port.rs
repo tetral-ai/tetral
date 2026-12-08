@@ -1,16 +1,19 @@
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use tetral_runtime_kernel::Spawner;
 
+use crate::compaction::render::Covers;
+use crate::compaction::state::Attempt;
 use crate::context::{ContextEntry, ContextPart};
 use crate::failures::TurnWriteError;
 use crate::ids::{
-    ContextSequence, EventId, Milliseconds, ModelRequestId, ModelToolCallId, RetryAttempt, RunId,
-    RuntimeInputId, TokenCount, WriteId,
+    ContextSequence, EventId, Milliseconds, ModelRequestId, ModelToolCallId, PromptVersion,
+    RetryAttempt, RunId, RuntimeInputId, TokenCount, WriteId,
 };
 use crate::ports::context_port::{InterruptIdentity, InterruptReceipt};
+use crate::prompt::{Announced, FrozenPrompt};
 use crate::scope::ThreadScope;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +39,7 @@ pub struct RunStarted {
 pub enum RequestKind {
     OfAnAgent,
     OfAReview,
+    OfASummary,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +48,7 @@ pub struct RequestStart {
     pub request: ModelRequestId,
     pub kind: RequestKind,
     pub through: ContextSequence,
+    pub counted: Vec<RuntimeInputId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,6 +157,7 @@ pub struct Usage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestErrorKind {
     Provider,
+    ContextOverflow,
     GatewayStream,
     GatewayProtocol,
     RuntimePersistence,
@@ -200,6 +206,33 @@ pub enum RequestOutcome {
     Unfinished {
         cause: Unfinished,
     },
+    Overflowed,
+    Summarized {
+        finish: Arc<str>,
+        usage: Usage,
+        summary: SyncSummary,
+    },
+    Unusable {
+        finish: Arc<str>,
+        usage: Usage,
+        ending: Option<TurnEnding>,
+    },
+    SummaryFailed {
+        error: RequestErrorKind,
+        ending: TurnEnding,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncSummary {
+    pub text: Arc<str>,
+    pub covers: Covers,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnEnding {
+    pub error: TurnError,
+    pub counted: Vec<RuntimeInputId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,6 +279,95 @@ pub struct Termination {
 pub struct Terminated {
     pub failure_event: EventId,
     pub closeout_event: EventId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tries {
+    ByThePolicy,
+    Once,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SummaryStore {
+    pub request: ModelRequestId,
+    pub start_event: EventId,
+    pub started_at: SystemTime,
+    pub ended_at: SystemTime,
+    pub usage: Usage,
+    pub text: Arc<str>,
+    pub covers: Covers,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SummaryStored {
+    Stored,
+    AnotherExists,
+    Stale,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptSwap {
+    pub frozen: FrozenPrompt,
+    pub announced: Announced,
+    pub expected: PromptVersion,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompactionCommit {
+    pub request: ModelRequestId,
+    pub text: Arc<str>,
+    pub prompt: Option<PromptSwap>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Compacted {
+    pub sequence: ContextSequence,
+    pub earlier_failures: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompactionCommitted {
+    Committed(Compacted),
+    EntryChanged,
+    Conflict,
+    Stale,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoidReason {
+    EntryChanged,
+    SwapFailed,
+    KeptPartTooLarge,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SummaryVoid {
+    pub request: ModelRequestId,
+    pub reason: VoidReason,
+    pub ending: Option<TurnEnding>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SummaryVoided {
+    Voided { background_failures: u32 },
+    Stale,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpansRecord {
+    pub request: ModelRequestId,
+    pub start_event: EventId,
+    pub started_at: SystemTime,
+    pub ended_at: SystemTime,
+    pub usage: Usage,
+    pub failure: Option<RequestErrorKind>,
+    pub attempt: Attempt,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpansRecorded {
+    Recorded { background_failures: u32 },
+    Stale,
 }
 
 pub type WriteResult<T> = Result<WriteAnswer<T>, TurnWriteError>;
@@ -301,4 +423,35 @@ pub trait TurnPort: Clone + Send + Sync + 'static {
         scope: &ThreadScope,
         termination: Termination,
     ) -> impl Future<Output = WriteResult<Terminated>> + Send;
+
+    fn store_summary(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        store: &SummaryStore,
+        tries: Tries,
+    ) -> impl Future<Output = Result<SummaryStored, TurnWriteError>> + Send;
+
+    fn commit_compaction(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        commit: CompactionCommit,
+    ) -> impl Future<Output = Result<CompactionCommitted, TurnWriteError>> + Send;
+
+    fn void_summary(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        void: &SummaryVoid,
+        tries: Tries,
+    ) -> impl Future<Output = Result<SummaryVoided, TurnWriteError>> + Send;
+
+    fn record_spans(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        record: &SpansRecord,
+        tries: Tries,
+    ) -> impl Future<Output = Result<SpansRecorded, TurnWriteError>> + Send;
 }

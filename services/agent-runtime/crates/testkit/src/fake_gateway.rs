@@ -1,19 +1,25 @@
 use prost::Message;
 use tetral_runtime_ports::gateway_client::{
-    EncodedProviderRequest, GatewayClientError, ProviderEvents, ProviderStreams,
+    EncodedProviderRequest, GatewayClientError, LimitsFailure, ProviderEvents, ProviderStreams,
 };
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tokio::sync::{mpsc, oneshot};
 
 type Event = Result<gateway::ProviderStreamEvent, GatewayClientError>;
 
+type Limits = Result<gateway::DescribeModelLimitsResponse, LimitsFailure>;
+
 #[derive(Clone)]
 pub struct FakeGatewayStreams {
     requests: mpsc::UnboundedSender<HeldRequest>,
+    limits: Limits,
+    reviewer_limits: Limits,
+    described: mpsc::UnboundedSender<gateway::DescribeModelLimitsRequest>,
 }
 
 pub struct FakeGateway {
     requests: mpsc::UnboundedReceiver<HeldRequest>,
+    described: mpsc::UnboundedReceiver<gateway::DescribeModelLimitsRequest>,
 }
 
 pub struct HeldRequest {
@@ -30,11 +36,44 @@ pub struct FakeProviderEvents {
     events: mpsc::UnboundedReceiver<Event>,
 }
 
+pub fn model_limits(native: i64, window: i64, output: i64) -> gateway::DescribeModelLimitsResponse {
+    gateway::DescribeModelLimitsResponse {
+        context_window_tokens: window,
+        input_limit_tokens: None,
+        output_token_limit: output,
+        native_context_window_tokens: native,
+    }
+}
+
 pub fn fake_gateway() -> (FakeGatewayStreams, FakeGateway) {
+    fake_gateway_with(Ok(catalog_limits()))
+}
+
+pub fn catalog_limits() -> gateway::DescribeModelLimitsResponse {
+    model_limits(1_050_000, 1_050_000, 128_000)
+}
+
+pub fn fake_gateway_with(limits: Limits) -> (FakeGatewayStreams, FakeGateway) {
+    fake_gateway_reviewing_under(limits, limits)
+}
+
+pub fn fake_gateway_reviewing_under(
+    limits: Limits,
+    reviewer_limits: Limits,
+) -> (FakeGatewayStreams, FakeGateway) {
     let (sender, receiver) = mpsc::unbounded_channel();
+    let (asked, described) = mpsc::unbounded_channel();
     (
-        FakeGatewayStreams { requests: sender },
-        FakeGateway { requests: receiver },
+        FakeGatewayStreams {
+            requests: sender,
+            limits,
+            reviewer_limits,
+            described: asked,
+        },
+        FakeGateway {
+            requests: receiver,
+            described,
+        },
     )
 }
 
@@ -48,6 +87,10 @@ impl FakeGateway {
 
     pub fn try_next(&mut self) -> Option<HeldRequest> {
         self.requests.try_recv().ok()
+    }
+
+    pub fn described(&mut self) -> Vec<gateway::DescribeModelLimitsRequest> {
+        std::iter::from_fn(|| self.described.try_recv().ok()).collect()
     }
 }
 
@@ -131,5 +174,15 @@ impl ProviderStreams for FakeGatewayStreams {
             return Err(unavailable);
         }
         answered.await.unwrap_or(Err(unavailable))
+    }
+
+    async fn describe_model_limits(&self, request: gateway::DescribeModelLimitsRequest) -> Limits {
+        let limits = if request.request_kind() == gateway::ProviderRequestKind::ApprovalReviewer {
+            self.reviewer_limits
+        } else {
+            self.limits
+        };
+        let _ = self.described.send(request);
+        limits
     }
 }

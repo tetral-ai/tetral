@@ -1,0 +1,527 @@
+package integration
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
+	providergatewayv1 "github.com/tetral-ai/tetral/services/gateway/gen/tetral/provider_gateway/v1"
+)
+
+const (
+	cannotBeShortened = "session.error model_request_failed_error: The conversation could not be compacted: the conversation cannot be shortened to fit the model's context window."
+	reminderText      = "The previous response did not fill in the required summary template."
+)
+
+func tooLong() providerAnswer {
+	return providerAnswer{Kind: "error", Status: 400, Message: "prompt is too long: 40000 tokens > 32000 maximum"}
+}
+
+func (c *engineChain) opensASmallWindow(v *conversation, name string, reported int) string {
+	c.t.Helper()
+	session := c.createSession(v.key, c.createAgentWithAWindow(v.key, name, anthropicModel, 32_000))
+	v.provider.expect(providerExpectation{ID: name + " opens", Route: "anthropic-messages", Contains: "first of " + name, Answer: reportedReply("opened "+name+" "+strings.Repeat("o", 20_000), reported)})
+	c.sendMessage(v.key, session, "first of "+name)
+	v.provider.reached(name+" opens", "finished", 30*time.Second)
+	c.awaitIdle(v.key, session, 1)
+	return session
+}
+
+func (c *engineChain) awaitIdleStops(key, session string, stops ...string) {
+	c.t.Helper()
+	c.eventually(fmt.Sprintf("the Session rests after %d turns", len(stops)), 30*time.Second, func() (bool, string) {
+		lines := transcript(c.sessionEvents(key, session))
+		var rests []string
+		for _, line := range lines {
+			if stop, found := strings.CutPrefix(line, "session.status_idle "); found {
+				rests = append(rests, stop)
+			}
+		}
+		return slices.Equal(rests, stops) && strings.HasPrefix(lines[len(lines)-1], "session.status_idle "), fmt.Sprint(rests)
+	})
+}
+
+func (c *engineChain) errorsAre(key, session string, want ...string) {
+	c.t.Helper()
+	if got := c.sessionErrors(key, session); !slices.Equal(got, want) {
+		c.t.Fatalf("the Session shows the errors %q; want %q", got, want)
+	}
+}
+
+type cutPoint string
+
+const (
+	notCut                   cutPoint = "kept in memory"
+	beforeTheRequest         cutPoint = "killed before the request"
+	whileTheRequestIsOpen    cutPoint = "killed while the request is open"
+	onceTheEndIsStored       cutPoint = "killed once the end is stored"
+	theAnswerToTheEndIsLost  cutPoint = "the answer to the end lost"
+	beforeTheLaterRequest    cutPoint = "killed before the later request"
+	agentRequestKind                  = "agent_provider_request"
+	modelRequestStartedEvent          = "span.model_request_start"
+)
+
+func endsOf(session string) func(request []byte) bool {
+	return func(request []byte) bool {
+		var end agentcontrollerv1.WriteRequestEndRequest
+		return proto.Unmarshal(request, &end) == nil && end.GetScope().GetSessionId() == session
+	}
+}
+
+func agentStartsOf(session string, nth int) func(request []byte) bool {
+	seen := 0
+	return func(request []byte) bool {
+		var write agentcontrollerv1.WriteEventRequest
+		if proto.Unmarshal(request, &write) != nil || write.GetScope().GetSessionId() != session || write.GetEventType() != modelRequestStartedEvent || write.GetRequestKind() != agentRequestKind {
+			return false
+		}
+		seen++
+		return seen == nth
+	}
+}
+
+func TestASummaryWithoutTheTemplateWhoseEndIsStoredBeforeTheRuntimeIsKilledIsAskedAgainFromItsFirstStepWithoutTheReminder(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	session := c.opensASmallWindow(v, "reminded", 20_000)
+	end := v.controller.hold("WriteRequestEnd", beforeItsAnswer, endsOf(session))
+	v.provider.expect(providerExpectation{ID: "untemplated", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("I summarized nothing.")})
+	c.sendMessage(v.key, session, "second of reminded")
+	v.provider.reached("untemplated", "finished", 30*time.Second)
+	end.await(30 * time.Second)
+	v.killRuntime()
+	v.provider.expect(providerExpectation{ID: "asked again", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nOpen the reminded Session.")})
+	v.provider.expect(providerExpectation{ID: "goes on", Route: "anthropic-messages", Contains: "second of reminded", Answer: textReply("went on")})
+	v.startRuntime()
+	v.provider.reached("goes on", "finished", 60*time.Second)
+	c.awaitIdle(v.key, session, 2)
+
+	summaries := v.kindsAskedOf(session, providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_COMPACTION_SUMMARY)
+	if len(summaries) != 2 || summaries[1].GetModelRequestId() == summaries[0].GetModelRequestId() ||
+		strings.Contains(strings.Join(textsOf(summaries[1]), "\n"), reminderText) ||
+		!slices.EqualFunc(summaries[1].GetContext(), summaries[0].GetContext(), func(a, b *providergatewayv1.ProviderContextEntry) bool { return proto.Equal(a, b) }) {
+		t.Fatalf("the Session asked for %d summaries; want the one without the template and the same first step again under a new request, without the reminder", len(summaries))
+	}
+	if got := c.summaryRequestsOf(session); len(got) != 2 || got[1] != "completed" {
+		t.Fatalf("the summary requests are stored as %q; want the one without the template and a completed one", got)
+	}
+	c.awaitSummaries(session, "sync swapped")
+	c.errorsAre(v.key, session)
+}
+
+func TestARequestRejectedAsTooLongInTheRunThatCompactedEndsTheTurnLikeItsTwinKeptInMemoryAndOnlyALaterRequestOrInputCompactsAgain(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	var twin []string
+	for _, cut := range []cutPoint{notCut, beforeTheRequest, onceTheEndIsStored} {
+		name := strings.ReplaceAll(string(cut), " ", "-")
+		session := c.opensASmallWindow(v, name, 20_000)
+		var hold *heldCall
+		switch cut {
+		case beforeTheRequest:
+			hold = v.controller.hold("WriteEvent", beforeTheCall, agentStartsOf(session, 1))
+		case onceTheEndIsStored:
+			hold = v.controller.hold("WriteRequestEnd", beforeItsAnswer, func(request []byte) bool {
+				var end agentcontrollerv1.WriteRequestEndRequest
+				return proto.Unmarshal(request, &end) == nil && end.GetScope().GetSessionId() == session && end.GetIsError()
+			})
+		}
+		v.provider.expect(providerExpectation{ID: name + " summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nOpen " + name + ".")})
+		v.provider.expect(providerExpectation{ID: name + " too long", Route: "anthropic-messages", Contains: "second of " + name, Answer: tooLong()})
+		c.sendMessage(v.key, session, "second of "+name)
+		if hold != nil {
+			hold.await(30 * time.Second)
+			v.killRuntime()
+			v.startRuntime()
+		}
+		v.provider.reached(name+" too long", "finished", 60*time.Second)
+		c.awaitIdleStops(v.key, session, "end_turn", "retries_exhausted")
+		c.errorsAre(v.key, session, cannotBeShortened)
+		asked := kindsOf(v.requestsOfTheSession(session))
+		if cut == notCut {
+			twin = asked
+		}
+		if want := []string{"AGENT_PROVIDER_REQUEST", "COMPACTION_SUMMARY", "AGENT_PROVIDER_REQUEST"}; !slices.Equal(asked, want) || !slices.Equal(asked, twin) {
+			t.Fatalf("the Session %s asked %q; want %q as its twin kept in memory asked %q", cut, asked, want, twin)
+		}
+
+		v.provider.expect(providerExpectation{ID: name + " summary again", Route: "anthropic-messages", Contains: laterSummaryPrompt, Answer: textReply("## Objective\nOpen " + name + " again.")})
+		v.provider.expect(providerExpectation{ID: name + " third", Route: "anthropic-messages", Contains: "third of " + name, Answer: textReply("went on " + name)})
+		c.sendMessage(v.key, session, "third of "+name)
+		v.provider.reached(name+" third", "finished", 30*time.Second)
+		c.awaitIdleStops(v.key, session, "end_turn", "retries_exhausted", "end_turn")
+		if got := kindsOf(v.requestsOfTheSession(session))[3:]; !slices.Equal(got, []string{"COMPACTION_SUMMARY", "AGENT_PROVIDER_REQUEST"}) {
+			t.Fatalf("the next input of the Session %s asked %q; want a summary before its agent request", cut, got)
+		}
+		c.awaitSummaries(session, "sync swapped", "sync swapped")
+	}
+
+	for _, cut := range []cutPoint{notCut, beforeTheLaterRequest} {
+		name := "later-" + strings.ReplaceAll(string(cut), " ", "-")
+		session := c.opensASmallWindow(v, name, 20_000)
+		var hold *heldCall
+		if cut == beforeTheLaterRequest {
+			hold = v.controller.hold("WriteEvent", beforeTheCall, agentStartsOf(session, 2))
+		}
+		v.provider.expect(providerExpectation{ID: name + " summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nOpen " + name + ".")})
+		v.provider.expect(providerExpectation{ID: name + " looks", Route: "anthropic-messages", Contains: "second of " + name, Answer: calls(callOf("exec_command", map[string]any{"cmd": "ls", "computer_id": "cmp_missing"}))})
+		v.provider.expect(providerExpectation{ID: name + " too long", Route: "anthropic-messages", Contains: "second of " + name, Answer: tooLong()})
+		v.provider.expect(providerExpectation{ID: name + " summary again", Route: "anthropic-messages", Contains: laterSummaryPrompt, Answer: textReply("## Objective\nOpen " + name + " again.")})
+		v.provider.expect(providerExpectation{ID: name + " goes on", Route: "anthropic-messages", Contains: "second of " + name, Answer: textReply("went on " + name)})
+		c.sendMessage(v.key, session, "second of "+name)
+		if hold != nil {
+			hold.await(30 * time.Second)
+			v.killRuntime()
+			v.startRuntime()
+		}
+		v.provider.reached(name+" goes on", "finished", 60*time.Second)
+		c.awaitIdleStops(v.key, session, "end_turn", "end_turn")
+		c.errorsAre(v.key, session)
+		if got, want := kindsOf(v.requestsOfTheSession(session)), []string{"AGENT_PROVIDER_REQUEST", "COMPACTION_SUMMARY", "AGENT_PROVIDER_REQUEST", "AGENT_PROVIDER_REQUEST", "COMPACTION_SUMMARY", "AGENT_PROVIDER_REQUEST"}; !slices.Equal(got, want) {
+			t.Fatalf("the Session %s asked %q; want a second summary after the later request was rejected: %q", cut, got, want)
+		}
+		c.awaitSummaries(session, "sync swapped", "sync swapped")
+	}
+}
+
+func TestAFirstInputThatAloneReachesTheCeilingIsNotCompactedLikeItsTwinKeptInMemoryAndTheNextInputCompacts(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	for _, cut := range []cutPoint{notCut, whileTheRequestIsOpen, onceTheEndIsStored, theAnswerToTheEndIsLost} {
+		name := strings.ReplaceAll(string(cut), " ", "-")
+		session := c.createSession(v.key, c.createAgentWithAWindow(v.key, name, anthropicModel, 32_000))
+		var end *heldCall
+		if cut == onceTheEndIsStored || cut == theAnswerToTheEndIsLost {
+			end = v.controller.hold("WriteRequestEnd", beforeItsAnswer, endsOf(session))
+		}
+		v.provider.expect(providerExpectation{ID: name + " too long", Route: "anthropic-messages", Contains: "first of " + name, Held: cut == whileTheRequestIsOpen, Answer: tooLong()})
+		c.sendMessage(v.key, session, "first of "+name+" "+strings.Repeat("f", 70_000))
+		want := []string{"AGENT_PROVIDER_REQUEST"}
+		switch cut {
+		case whileTheRequestIsOpen:
+			v.provider.reached(name+" too long", "arrived", 30*time.Second)
+			v.provider.expect(providerExpectation{ID: name + " too long again", Route: "anthropic-messages", Contains: "first of " + name, Answer: tooLong()})
+			v.killRuntime()
+			v.startRuntime()
+			v.provider.reached(name+" too long again", "finished", 60*time.Second)
+			want = append(want, "AGENT_PROVIDER_REQUEST")
+		case onceTheEndIsStored:
+			end.await(30 * time.Second)
+			v.killRuntime()
+			v.startRuntime()
+		case theAnswerToTheEndIsLost:
+			end.await(30 * time.Second)
+			end.lose()
+		}
+		c.awaitIdleStops(v.key, session, "retries_exhausted")
+		c.errorsAre(v.key, session, cannotBeShortened)
+		if got := kindsOf(v.requestsOfTheSession(session)); !slices.Equal(got, want) {
+			t.Fatalf("the Session %s asked %q; want %q", cut, got, want)
+		}
+		if cut == theAnswerToTheEndIsLost {
+			if sent := countCalls(v.controller.callsOf("WriteRequestEnd"), endsOf(session)); sent != 2 {
+				t.Fatalf("the end of the request whose answer was lost was sent %d times; want twice", sent)
+			}
+		}
+
+		v.provider.expect(providerExpectation{ID: name + " summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nOpen " + name + ".")})
+		v.provider.expect(providerExpectation{ID: name + " second", Route: "anthropic-messages", Contains: "second of " + name, Answer: textReply("went on " + name)})
+		c.sendMessage(v.key, session, "second of "+name)
+		v.provider.reached(name+" second", "finished", 30*time.Second)
+		c.awaitIdleStops(v.key, session, "retries_exhausted", "end_turn")
+		if got := kindsOf(v.requestsOfTheSession(session))[len(want):]; !slices.Equal(got, []string{"COMPACTION_SUMMARY", "AGENT_PROVIDER_REQUEST"}) {
+			t.Fatalf("the next input of the Session %s asked %q; want a summary before its agent request", cut, got)
+		}
+		c.awaitSummaries(session, "sync swapped")
+		c.errorsAre(v.key, session, cannotBeShortened)
+	}
+}
+
+func countCalls(calls []relayedCall, matches func(request []byte) bool) int {
+	count := 0
+	for _, call := range calls {
+		if matches(call.request) {
+			count++
+		}
+	}
+	return count
+}
+
+func limited(seconds string) providerAnswer {
+	return providerAnswer{Kind: "error", Status: 429, Message: "slow down", Headers: map[string]string{"retry-after": seconds}}
+}
+
+func (c *engineChain) attemptsOf(session string) (string, time.Time) {
+	c.t.Helper()
+	var state string
+	var retry *time.Time
+	if err := c.admin.QueryRow(`SELECT status || ' provider=' || provider_attempts || ' compaction=' || compaction_attempts, retry_at FROM session_threads WHERE session_id=$1 AND role='main'`, session).Scan(&state, &retry); err != nil {
+		c.t.Fatal(err)
+	}
+	if retry == nil {
+		return state, time.Time{}
+	}
+	return state, *retry
+}
+
+func (v *conversation) summariesSentAt(session string) []time.Time {
+	v.c.t.Helper()
+	var sent []time.Time
+	for _, call := range v.gateway.callsOf("StreamProviderRequest") {
+		request := decoded(v.c.t, call.request, &providergatewayv1.ProviderRequest{})
+		if request.GetSessionId() == session && request.GetRequestKind() == providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_COMPACTION_SUMMARY {
+			sent = append(sent, call.began)
+		}
+	}
+	return sent
+}
+
+func (v *conversation) rejectedAndToldToWait(name string, cut cutPoint) (string, time.Time) {
+	c := v.c
+	c.t.Helper()
+	session := c.createSession(v.key, c.createAgentWithAWindow(v.key, name, anthropicModel, 32_000))
+	v.provider.expect(providerExpectation{ID: name + " opens", Route: "anthropic-messages", Contains: "first words", Answer: reportedReply("opened "+strings.Repeat("o", 20_000), 2_000)})
+	c.sendMessage(v.key, session, "first words")
+	v.provider.reached(name+" opens", "finished", 30*time.Second)
+	c.awaitIdle(v.key, session, 1)
+	var end *heldCall
+	if cut == onceTheEndIsStored {
+		end = v.controller.hold("WriteRequestEnd", beforeItsAnswer, func(request []byte) bool {
+			var written agentcontrollerv1.WriteRequestEndRequest
+			return proto.Unmarshal(request, &written) == nil && written.GetScope().GetSessionId() == session && written.GetErrorKind() == "provider_error"
+		})
+	}
+	v.provider.expect(providerExpectation{ID: name + " too long", Route: "anthropic-messages", Contains: "second words", Answer: tooLong()})
+	v.provider.expect(providerExpectation{ID: name + " limited", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: limited("2")})
+	c.sendMessage(v.key, session, "second words")
+	v.provider.reached(name+" limited", "finished", 30*time.Second)
+	if end != nil {
+		end.await(30 * time.Second)
+		v.killRuntime()
+		v.startRuntime()
+		return session, time.Time{}
+	}
+	var retryAt time.Time
+	c.eventually("the thread waits to ask for its summary again", 10*time.Second, func() (bool, string) {
+		state, at := c.attemptsOf(session)
+		retryAt = at
+		return state == "rescheduling provider=0 compaction=1" && !at.IsZero(), state
+	})
+	return session, retryAt
+}
+
+func TestASummaryRequestToldToWaitIsSentAgainOnlyAfterItsDelayByTheRuntimeThatLoadsItsThreadAndAsksWhatItsTwinAsks(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	var twin *providergatewayv1.ProviderRequest
+	for _, cut := range []cutPoint{notCut, beforeTheRequest} {
+		name := strings.ReplaceAll(string(cut), " ", "-")
+		session, retryAt := v.rejectedAndToldToWait(name, cut)
+		v.provider.expect(providerExpectation{ID: name + " summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nWait.")})
+		v.provider.expect(providerExpectation{ID: name + " goes on", Route: "anthropic-messages", Contains: "second words", Answer: textReply("went on")})
+		if cut == beforeTheRequest {
+			v.killRuntime()
+			v.startRuntime()
+		}
+		v.provider.reached(name+" goes on", "finished", 60*time.Second)
+		c.awaitIdleStops(v.key, session, "end_turn", "end_turn")
+		c.errorsAre(v.key, session)
+		c.awaitSummaries(session, "sync swapped")
+		summaries := v.kindsAskedOf(session, providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_COMPACTION_SUMMARY)
+		sent := v.summariesSentAt(session)
+		if len(summaries) != 2 || len(sent) != 2 || sent[1].Before(retryAt) {
+			t.Fatalf("the Session %s sent %d summary requests, the second at %v; want two, the second not before %v", cut, len(sent), sent, retryAt)
+		}
+		if twin == nil {
+			twin = summaries[1]
+		} else if !slices.EqualFunc(summaries[1].GetContext(), twin.GetContext(), func(a, b *providergatewayv1.ProviderContextEntry) bool { return proto.Equal(a, b) }) {
+			t.Fatalf("the summary request sent by the Runtime that loaded the thread differs from its twin's:\n%v\nwant\n%v", summaries[1].GetContext(), twin.GetContext())
+		}
+	}
+}
+
+func TestASummaryRequestToldToWaitIsCountedOnlyAgainstTheCompactionBudgetAlsoByTheRuntimeThatLoadsItsThread(t *testing.T) {
+	besideOtherTests(t)
+	for _, budget := range []struct {
+		setting string
+		retried bool
+	}{
+		{"TETRAL_COMPACTION_RESCHEDULE_BUDGET=0", false},
+		{"TETRAL_PROVIDER_RESCHEDULE_BUDGET=0", true},
+	} {
+		v := newRelayedConversation(t, budget.setting)
+		c := v.c
+		if !budget.retried {
+			session, _ := v.rejectedAndToldToWait("no-compaction-budget", onceTheEndIsStored)
+			c.awaitIdleStops(v.key, session, "end_turn", "retries_exhausted")
+			if errors := c.sessionErrors(v.key, session); len(errors) != 1 {
+				t.Fatalf("with no compaction budget the Session shows the errors %q; want one", errors)
+			}
+			if got := v.summariesAskedOf(session); got != 1 {
+				t.Fatalf("with no compaction budget the Session asked for %d summaries; want 1", got)
+			}
+			continue
+		}
+		session, _ := v.rejectedAndToldToWait("no-provider-budget", notCut)
+		v.provider.expect(providerExpectation{ID: "summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nWait.")})
+		v.provider.expect(providerExpectation{ID: "goes on", Route: "anthropic-messages", Contains: "second words", Answer: textReply("went on")})
+		v.killRuntime()
+		v.startRuntime()
+		v.provider.reached("goes on", "finished", 60*time.Second)
+		c.awaitIdleStops(v.key, session, "end_turn", "end_turn")
+		c.errorsAre(v.key, session)
+		c.awaitSummaries(session, "sync swapped")
+	}
+}
+
+func (c *engineChain) inputsInTheHistory(session string) int {
+	c.t.Helper()
+	var inputs int
+	if err := c.admin.QueryRow(`SELECT count(*) FROM session_messages WHERE session_id=$1 AND input_key IS NOT NULL`, session).Scan(&inputs); err != nil {
+		c.t.Fatal(err)
+	}
+	return inputs
+}
+
+func (c *engineChain) backgroundFailuresOf(session string) int {
+	c.t.Helper()
+	var failures int
+	if err := c.admin.QueryRow(`SELECT background_summary_failures FROM session_threads WHERE session_id=$1 AND role='main'`, session).Scan(&failures); err != nil {
+		c.t.Fatal(err)
+	}
+	return failures
+}
+
+func TestAnInputAcceptedAfterACompactionFailedForGoodWasCheckedStartsTheNextRunWithASummaryAlsoOnTheRuntimeThatLoadsTheThread(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	notFollowed := "session.error model_request_failed_error: The conversation could not be compacted: the summary did not follow the template."
+	for _, cut := range []cutPoint{notCut, onceTheEndIsStored} {
+		name := strings.ReplaceAll(string(cut), " ", "-")
+		session := c.opensASmallWindow(v, name, 20_000)
+		var end *heldCall
+		if cut == onceTheEndIsStored {
+			end = v.controller.hold("WriteRequestEnd", beforeItsAnswer, func(request []byte) bool {
+				var written agentcontrollerv1.WriteRequestEndRequest
+				return proto.Unmarshal(request, &written) == nil && written.GetScope().GetSessionId() == session && written.GetTurnError() != nil
+			})
+		}
+		v.provider.expect(providerExpectation{ID: name + " untemplated", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("I summarized nothing.")})
+		v.provider.expect(providerExpectation{ID: name + " reminded", Route: "anthropic-messages", Contains: reminderText, Held: true, Answer: textReply("Still nothing.")})
+		v.provider.expect(providerExpectation{ID: name + " summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nOpen " + name + ".")})
+		v.provider.expect(providerExpectation{ID: name + " later", Route: "anthropic-messages", Contains: "later of " + name, Answer: textReply("went on " + name)})
+		c.sendMessage(v.key, session, "second of "+name)
+		v.provider.reached(name+" reminded", "arrived", 30*time.Second)
+		c.sendMessage(v.key, session, "later of "+name)
+		if runs := c.runsOfMessages(session); len(runs) != 3 || !strings.HasSuffix(runs[2], " in no run") {
+			t.Fatalf("the Session %s holds its inputs as %q; want the later one in no run", cut, runs)
+		}
+		v.provider.release(name + " reminded")
+		if end != nil {
+			end.await(30 * time.Second)
+			v.killRuntime()
+			v.startRuntime()
+		}
+		v.provider.reached(name+" later", "finished", 60*time.Second)
+		c.awaitIdleStops(v.key, session, "end_turn", "retries_exhausted", "end_turn")
+		c.errorsAre(v.key, session, notFollowed)
+		if got := kindsOf(v.requestsOfTheSession(session)); !slices.Equal(got, []string{"AGENT_PROVIDER_REQUEST", "COMPACTION_SUMMARY", "COMPACTION_SUMMARY", "COMPACTION_SUMMARY", "AGENT_PROVIDER_REQUEST"}) {
+			t.Fatalf("the Session %s asked %q; want the failed summary and its reminder, then the later input's summary before its agent request", cut, got)
+		}
+		runs := c.runsOfMessages(session)
+		if len(runs) != 3 || runs[1] == runs[2] || c.inputsInTheHistory(session) != 3 {
+			t.Fatalf("the Session %s holds its inputs as %q and %d inputs in its history; want three inputs, each once, the later one in a run of its own", cut, runs, c.inputsInTheHistory(session))
+		}
+		c.awaitSummaries(session, "sync swapped")
+	}
+}
+
+func TestASecondBackgroundFailureWhoseRecordIsHeldIsCountedOnceAndStopsBackgroundSummariesOnlyWhereTheControllerCommittedIt(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	failing := providerAnswer{Kind: "error", Status: 500, Message: "the provider broke"}
+	for _, row := range []struct {
+		cut    cutPoint
+		point  holdPoint
+		killed bool
+		more   bool
+	}{
+		{notCut, beforeTheCall, false, false},
+		{notCut, beforeItsAnswer, false, false},
+		{onceTheEndIsStored, beforeTheCall, true, true},
+		{onceTheEndIsStored, beforeItsAnswer, true, false},
+	} {
+		name := fmt.Sprintf("%s-%d", strings.ReplaceAll(string(row.cut), " ", "-"), row.point)
+		session := c.createSession(v.key, c.createAgentWithAWindow(v.key, name, anthropicModel, 64_000))
+		turn := func(text string, summary *providerAnswer) {
+			t.Helper()
+			if summary != nil {
+				v.provider.expect(providerExpectation{ID: name + " summary beside " + text, Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: *summary})
+			}
+			v.provider.expect(providerExpectation{ID: name + " " + text, Route: "anthropic-messages", Contains: text + " of " + name, Answer: reportedReply("noted "+text, 42_000)})
+			c.sendMessage(v.key, session, text+" of "+name)
+			v.provider.reached(name+" "+text, "finished", 30*time.Second)
+			if summary != nil {
+				v.provider.reached(name+" summary beside "+text, "finished", 30*time.Second)
+			}
+		}
+		turn("first", nil)
+		c.awaitIdleStops(v.key, session, "end_turn")
+		turn("second", &failing)
+		c.eventually("the first background failure is recorded", 10*time.Second, func() (bool, string) {
+			return c.backgroundFailuresOf(session) == 1, fmt.Sprint(c.backgroundFailuresOf(session))
+		})
+		c.awaitIdleStops(v.key, session, "end_turn", "end_turn")
+		record := v.controller.hold("RecordModelRequestSpans", row.point, func(request []byte) bool {
+			var spans agentcontrollerv1.RecordModelRequestSpansRequest
+			return proto.Unmarshal(request, &spans) == nil && spans.GetScope().GetSessionId() == session && spans.GetAttemptFailed()
+		})
+		turn("third", &failing)
+		record.await(30 * time.Second)
+		c.awaitIdleStops(v.key, session, "end_turn", "end_turn", "end_turn")
+		switch {
+		case row.killed:
+			v.killRuntime()
+			v.startRuntime()
+		case row.point == beforeTheCall:
+			record.release()
+		default:
+			record.lose()
+		}
+		want := 2
+		if row.more {
+			want = 1
+		}
+		c.eventually("the second background failure is counted where the controller got it", 10*time.Second, func() (bool, string) {
+			return c.backgroundFailuresOf(session) == want, fmt.Sprint(c.backgroundFailuresOf(session))
+		})
+		if row.more {
+			turn("fourth", &failing)
+		} else {
+			turn("fourth", nil)
+		}
+		c.awaitIdleStops(v.key, session, "end_turn", "end_turn", "end_turn", "end_turn")
+		c.eventually("the background failures settle at the limit", 10*time.Second, func() (bool, string) {
+			return c.backgroundFailuresOf(session) == 2, fmt.Sprint(c.backgroundFailuresOf(session))
+		})
+		summaries := 2
+		if row.more {
+			summaries = 3
+		}
+		if got := v.summariesAskedOf(session); got != summaries {
+			t.Fatalf("the Session %s asked for %d background summaries; want %d", name, got, summaries)
+		}
+		c.errorsAre(v.key, session)
+	}
+}

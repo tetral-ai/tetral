@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::sync::Arc;
 
 use tetral_runtime_kernel::{
     DEFAULT_QUEUE_BOUND, Mark, QueueReceiver, QueueSender, Spawner, StopSignal, bounded_queue, race,
@@ -7,6 +8,7 @@ use tetral_runtime_kernel::{
 use crate::ids::ReviewToken;
 use crate::ports::ReviewerPort;
 use crate::ports::reviewer_port::{Recorded, ReviewInput, Staged};
+use crate::review::conversation::Conversation;
 
 const WORDS_OF_A_REVIEW: usize = 1;
 
@@ -67,6 +69,7 @@ impl Reviews {
         reviewer: &R,
         input: ReviewInput,
         cleaned: Mark,
+        handing: QueueSender<Arc<Conversation>>,
     ) {
         let token = input.review_token;
         let cancel = Mark::default();
@@ -88,7 +91,10 @@ impl Reviews {
                 let word = said.receive(&signal).await;
                 word.ok().flatten().unwrap_or(Recorded::Nothing)
             };
-            reviewer.clean(&owner, held, said).await;
+            let compacted = reviewer.clean(&owner, held, said).await;
+            if let Some(conversation) = compacted {
+                drop(handing.send(conversation, &owner.signal(), None).await);
+            }
             cleaned.set();
         }));
         self.awaited = Some((token, cancel));

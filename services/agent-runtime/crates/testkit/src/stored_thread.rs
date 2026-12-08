@@ -19,8 +19,12 @@ use crate::fake_agent_controller::{FakeAgentController, HeldCall, held_calls};
 use crate::fake_gateway::{FakeGateway, HeldRequest};
 
 mod children;
+mod summaries;
 
 pub use children::{CHILD_METHODS, ChildRow, CommandWaits, StoredChildren};
+pub use summaries::{
+    SUMMARY_METHODS, SUMMARY_REQUEST, SpansRow, StoredSummaries, SummaryRow, SummaryState,
+};
 
 pub const BINDING_TOKEN: &str = "binding-token";
 pub const REPLY_CUT_TEXT: &str =
@@ -149,6 +153,7 @@ struct RunFacts {
     status: Option<&'static str>,
     run: Option<String>,
     attempts: i32,
+    compaction_attempts: i32,
     retry_at: Option<String>,
     turn_error: Option<agent_controller::TurnError>,
     stop: Option<agent_controller::IdleStopReason>,
@@ -198,6 +203,7 @@ pub struct StoredThread {
     opened_reviews: BTreeMap<String, Vec<i64>>,
     ended_requests: Vec<agent_controller::LoadedModelRequest>,
     pub children: StoredChildren,
+    pub summaries: StoredSummaries,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -452,6 +458,19 @@ impl StoredThread {
 
     pub fn entries(&self) -> &[agent_controller::LoadedEntry] {
         &self.entries
+    }
+
+    pub fn change_the_entry(&mut self, sequence: i64) {
+        let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.sequence == sequence)
+        else {
+            panic!("the thread holds no entry at the sequence {sequence}");
+        };
+        entry
+            .parts_json
+            .push(json!({"type": "text", "text": "changed"}).to_string());
     }
 
     pub fn open_request(&self) -> Option<&str> {
@@ -1277,7 +1296,7 @@ impl StoredThread {
                 }
             })
             .collect();
-        agent_controller::LoadContextResponse {
+        let mut load = agent_controller::LoadContextResponse {
             runtime_binding_token: BINDING_TOKEN.to_owned(),
             thread: Some(agent_controller::LoadedThread {
                 session_thread_id: thread.to_owned(),
@@ -1305,9 +1324,8 @@ impl StoredThread {
             waiting_calls,
             machine_calls,
             entries: self
-                .entries
-                .iter()
-                .cloned()
+                .loaded_entries()
+                .into_iter()
                 .map(|mut entry| {
                     entry.content_bytes =
                         entry.parts_json.iter().map(|part| part.len() as i64).sum();
@@ -1339,11 +1357,13 @@ impl StoredThread {
                 })
                 .collect(),
             ..Default::default()
-        }
+        };
+        self.summary_load(&mut load);
+        load
     }
 
     pub fn provider_context(&self) -> Vec<gateway::ProviderContextEntry> {
-        self.entries
+        self.loaded_entries()
             .iter()
             .map(|entry| gateway::ProviderContextEntry {
                 role: if entry.kind == "assistant" {
@@ -1539,6 +1559,9 @@ impl StoredThread {
             "SettleMachineCallResult" => return self.settle_machine_call(held),
             "CommitTaskNotificationResult" => return self.commit_notification(held),
             method if CHILD_METHODS.contains(&method) => return self.answer_about_children(held),
+            method if SUMMARY_METHODS.contains(&method) => {
+                return self.answer_about_summaries(held);
+            }
             _ => {}
         }
         let _ = match held.method {
@@ -1589,6 +1612,12 @@ impl StoredThread {
                         self.run_interrupted = false;
                     }
                     "span.model_request_start" => {
+                        if asked.request_kind == SUMMARY_REQUEST {
+                            self.opened_summary(
+                                &asked.model_request_id,
+                                asked.counted_input_ids.clone(),
+                            );
+                        }
                         self.facts.status = Some("running");
                         self.facts.retry_at = None;
                         self.facts.open = Some(agent_controller::LoadedModelRequest {
@@ -1724,6 +1753,14 @@ impl StoredThread {
             }
             "WriteRequestEnd" => {
                 let asked = held.request::<agent_controller::WriteRequestEndRequest>();
+                let summarizes = self
+                    .facts
+                    .open
+                    .as_ref()
+                    .is_some_and(|open| open.request_kind == SUMMARY_REQUEST);
+                if summarizes {
+                    self.ended_summary(&asked);
+                }
                 self.owes_a_turn_error = asked.turn_error.is_some();
                 self.facts.turn_error = asked.turn_error.clone();
                 self.turn_errors.extend(asked.turn_error.clone());
@@ -1742,15 +1779,19 @@ impl StoredThread {
                             usage: asked.usage.clone(),
                             ..open
                         });
-                if !asked.is_error {
+                if !asked.is_error && !summarizes {
                     self.facts.completed = ended.clone();
                 }
                 self.ended_requests.extend(ended.clone());
-                self.facts.ended = ended;
+                if !summarizes {
+                    self.facts.ended = ended;
+                }
                 let disposition = match asked.reschedule {
                     Some(reschedule) => {
                         self.facts.status = Some("rescheduling");
-                        self.facts.attempts = reschedule.attempt;
+                        if !summarizes {
+                            self.facts.attempts = reschedule.attempt;
+                        }
                         self.facts.retry_at = Some(reschedule.deadline.clone());
                         write_request_end_committed::Disposition::Rescheduled(
                             agent_controller::RequestEndRescheduled {
@@ -1828,6 +1869,7 @@ impl StoredThread {
                 self.run_interrupted = false;
                 if !waits {
                     self.facts.attempts = 0;
+                    self.facts.compaction_attempts = 0;
                     self.facts.retry_at = None;
                     self.facts.turn_error = None;
                 }

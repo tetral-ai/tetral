@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use tetral_runtime_kernel::Mark;
+use tetral_runtime_kernel::{Mark, QueueReceiver};
 
 use crate::context::ContextEntry;
 use crate::review::material::Cursors;
@@ -43,7 +43,7 @@ pub struct Taken {
     pub from: Option<Arc<Conversation>>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Default)]
 pub enum Seat {
     #[default]
     Absent,
@@ -51,23 +51,38 @@ pub enum Seat {
     Busy {
         last: Option<Arc<Conversation>>,
         cleaned: Mark,
+        handed: QueueReceiver<Arc<Conversation>>,
     },
 }
 
 impl Seat {
-    pub fn take(&mut self, listed: &MessageView, cleaned: &Mark) -> Taken {
+    pub fn take(
+        &mut self,
+        listed: &MessageView,
+        cleaned: &Mark,
+        handed: QueueReceiver<Arc<Conversation>>,
+    ) -> Taken {
         let kept = |held: Option<Arc<Conversation>>| {
             held.filter(|conversation| conversation.holds_only_what_is_listed_in(listed))
         };
         let (free, last) = match std::mem::take(self) {
             Seat::Absent => (true, None),
             Seat::Idle(conversation) => (true, kept(Some(conversation))),
-            Seat::Busy { last, cleaned } if cleaned.is_set() => (true, kept(last)),
-            Seat::Busy { last, cleaned } => {
+            Seat::Busy {
+                last,
+                cleaned,
+                mut handed,
+            } if cleaned.is_set() => (true, kept(handed.try_receive().or(last))),
+            Seat::Busy {
+                last,
+                cleaned,
+                handed,
+            } => {
                 let last = kept(last);
                 *self = Seat::Busy {
                     last: last.clone(),
                     cleaned,
+                    handed,
                 };
                 (false, last)
             }
@@ -76,6 +91,7 @@ impl Seat {
             *self = Seat::Busy {
                 last: last.clone(),
                 cleaned: cleaned.clone(),
+                handed,
             };
         }
         Taken {
@@ -85,12 +101,21 @@ impl Seat {
     }
 
     pub fn release(&mut self, completed: Option<Arc<Conversation>>, leaves: Leaves) {
-        let Seat::Busy { last, cleaned } = std::mem::take(self) else {
+        let Seat::Busy {
+            last,
+            cleaned,
+            handed,
+        } = std::mem::take(self)
+        else {
             panic!("a review of the trunk ends only while its conversation is busy");
         };
         let next = completed.or(last);
         *self = match (leaves, next) {
-            (Leaves::Work, last) => Seat::Busy { last, cleaned },
+            (Leaves::Work, last) => Seat::Busy {
+                last,
+                cleaned,
+                handed,
+            },
             (Leaves::Nothing, Some(conversation)) => Seat::Idle(conversation),
             (Leaves::Nothing, None) => Seat::Absent,
         };

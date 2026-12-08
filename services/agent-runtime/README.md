@@ -141,28 +141,47 @@ an active or replaced slot is never displaced by the wake.
 
 ### Compaction
 
-The proactive trigger runs at the request boundary, before assembly: compact
-when `usage_total + estimate(delta) >= usable`, where the held usage and
-route-effective limits come from the last successful finish (the Runtime holds no
-model catalog and no tokenizer). A model change invalidates the held numbers,
-so cold starts, wakes, and switches run unarmed and are covered by the reactive
-backstop — a provider context-overflow is intercepted once per episode (a
-one-shot flag), compaction runs, and the rebuilt request is re-issued.
+A thread's window is fixed when its Session starts: the Agent's
+`context_window_tokens`, or the model's default (258,000 for `openai/*`,
+400,000 for any other model whose catalog window reaches 1,000,000, the
+catalog window otherwise), as Gateway's `DescribeModelLimits` and the Session's
+configuration give it. The ceiling is the window less the larger of a tenth of
+it and 16,000 tokens. Before each model request the thread estimates its
+request: the input tokens that the last completed request reported, and a
+quarter of the bytes of every entry after it (1,500 for an image, 2,000 for a
+document).
 
-The cycle serializes the committed conversation to tagged text lines, oldest
-first; scans back a keep budget so the tail becomes `recent` (kept verbatim)
-and everything older is summarize material; runs a fit-check against the context
-window and refuses rather than trims; sends the prompt as one user message on
-the compacting thread's own model and credentials, tools disabled, no system
-prompt; then mints the checkpoint and applies it only after the Agent Controller ACK. The
-loop never proceeds past a failed compaction.
+- **Background.** At 85% of the ceiling, below the ceiling itself, the thread
+  starts a summary request beside its model request: the same segments, tools
+  and history, with the summary prompt appended. It does not when
+  `TETRAL_RUNTIME_COMPACTION_BACKGROUND` is false, for a reviewer, while a tool
+  call is open, or after two counted background failures. `StoreSummary`
+  stores the reply; the thread swaps it in right before its next model
+  request. A summary whose kept part renders to more than 60,000 tokens, or
+  to more than a quarter of the ceiling, is voided with nothing counted;
+  `entry_changed` and a failed rebuild count one failure each.
+- **Synchronous.** At the ceiling, or when the provider rejected the request
+  as too long, the turn waits for a summary. The kept part is the newest
+  entries whose rendered text stays within 20,000 tokens, or a quarter of the
+  ceiling when that is less; the newest entry is always kept. The request
+  holds the whole history when it fits, the history without the kept part
+  when that fits, and otherwise a transcript with no tools in which the
+  oldest rounds go first from whole to results clipped to 2,000 characters,
+  to results left out, to the user's text alone clipped to 2,000 characters,
+  and out. A rejection as too long shortens it to 85%, 70%, 50% and
+  35% of its limit. A reply without the template is asked again once with a
+  reminder. A retried summary counts against the compaction budget; a
+  request rejected as too long after its run compacted, with no request
+  completed since, ends the turn: the conversation cannot be shortened.
+- **Checkpoint.** `CommitCompaction` writes one `compaction` entry: the
+  summary, then the kept entries rendered whole inside `<recent-context>`. A
+  forked child's first compaction may cover its copied parent turns and
+  consumes the copied prefix.
 
-| Platform policy constant | Value |
-| --- | --- |
-| reserve | `min(20,000, output cap)`, or the deployment override used as-is |
-| keep budget | 8,000 tokens (chars/4) |
-| summary output ceiling | 4,096 tokens |
-| checkpoint mint cap | 60 KiB (Agent Controller validates the durable row at 64 KiB) |
+Every compaction write is keyed by its model request, so a write sent again is
+answered `duplicate`, and a thread that is loaded acts on what is stored: a
+stored summary is swapped in, an open summary request is ended by the loss
+repair, and a counted failure is read from the thread row.
 
 ## Seams
 
@@ -186,8 +205,8 @@ Gateway owns all provider lowering and credential injection.
   paths that are not on that computer). The segments are stored once per
   thread and sent unchanged in every later request; a later change of the
   drives or the computers is told as a notice in the history. Reviewer
-  requests carry base + reviewer policy only; compaction requests carry no
-  system segments.
+  requests carry base + reviewer policy only; a summary request carries the
+  segments of the request it summarizes.
 - Lifecycle: a provider request begins at the `span.model_request_start` ACK; before
   that ACK no request end is owed. After it, every terminal success, provider
   error, cancellation, or repairable failure closes with `WriteRequestEnd`.

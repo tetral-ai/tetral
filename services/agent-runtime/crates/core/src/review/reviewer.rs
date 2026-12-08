@@ -1,6 +1,7 @@
 use std::future::{Future, pending};
 use std::pin::pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{Map, Value};
 use tetral_observability::{Cause, FieldValue, write_failure};
@@ -8,6 +9,7 @@ use tetral_runtime_kernel::{
     Either, Instant, Mark, Spawner, StopSignal, Stopped, either, now, race, sleep, within,
 };
 
+use crate::compaction::render::newest_kept;
 use crate::context::{ContextEntry, ContextPart, EntryKind, UserSource};
 use crate::failures::{RuntimeFailure, WriteFailureClass, WriterErrorCode};
 use crate::ids::{
@@ -35,10 +37,12 @@ use crate::retry_policies::{
 use crate::review::answer::{Decision, ReviewFailure, decision_of};
 use crate::review::conversation::{Conversation, Leaves, Place};
 use crate::review::instructions::{answer_schema, instructions_of};
-use crate::review::material::{Reviewed, material_of};
+use crate::review::material::{Cursors, Reviewed, material_of};
 use crate::review::settings::ReviewSettings;
+use crate::review::summary::{Compacting, Compaction, Pending, Summarizer, review_estimate};
 use crate::scope::ThreadScope;
 use crate::thread::snapshot::ThreadRole;
+use crate::thread::summary::{Window, window_for};
 use crate::tools::catalog::{Tool, ToolDefinition, Toolbox};
 use crate::tools::instruction::{WaitExpiry, execution};
 use crate::tools::permission::misfit;
@@ -62,6 +66,7 @@ pub struct ApprovalReviewer<B, M, P> {
     policy: P,
     settings: Arc<ReviewSettings>,
     toolbox: Arc<Toolbox>,
+    stream_limit: Duration,
 }
 
 enum InputLeft {
@@ -77,7 +82,7 @@ enum RequestLeft {
         id: ModelRequestId,
         cause: Unfinished,
     },
-    Ending(RequestEnd),
+    Ending(Box<RequestEnd>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -117,6 +122,8 @@ pub struct Held {
     request: RequestLeft,
     calls: Vec<HeldCall>,
     last_end: Option<EventId>,
+    compaction: Option<Pending>,
+    compacted: Option<Arc<Conversation>>,
 }
 
 enum End {
@@ -198,6 +205,8 @@ impl Held {
             request: RequestLeft::None,
             calls: Vec::new(),
             last_end: None,
+            compaction: None,
+            compacted: None,
         }
     }
 
@@ -212,7 +221,8 @@ impl Held {
                 .calls
                 .iter()
                 .all(|call| call.left == CallLeft::Consumed)
-            && self.beside.is_none();
+            && self.beside.is_none()
+            && self.compaction.is_none();
         if quiet { Leaves::Nothing } else { Leaves::Work }
     }
 
@@ -237,6 +247,27 @@ impl Held {
                 call.left = left;
             }
         }
+    }
+}
+
+fn cursors_of(from: Option<&Conversation>) -> Cursors {
+    from.map(|conversation| conversation.cursors.clone())
+        .unwrap_or_default()
+}
+
+fn history_of(from: Option<&Conversation>) -> &[Arc<ContextEntry>] {
+    from.map_or(&[], |conversation| conversation.history.as_slice())
+}
+
+fn compaction_ended(held: &mut Held, compaction: Compaction) -> Result<Arc<Conversation>, End> {
+    match compaction {
+        Compaction::Done(conversation) => {
+            held.compacted = Some(Arc::clone(&conversation));
+            Ok(conversation)
+        }
+        Compaction::Failed => Err(End::Failed(ReviewFailure::Unavailable)),
+        Compaction::Stopped => Err(End::Cut),
+        Compaction::CustodyLost => Err(End::CustodyLost),
     }
 }
 
@@ -396,6 +427,7 @@ where
         policy: P,
         settings: Arc<ReviewSettings>,
         toolbox: Arc<Toolbox>,
+        stream_limit: Duration,
     ) -> ApprovalReviewer<B, M, P> {
         ApprovalReviewer {
             calls,
@@ -403,7 +435,44 @@ where
             policy,
             settings,
             toolbox,
+            stream_limit,
         }
+    }
+
+    async fn window(&self, watch: &Watch<'_>, trunk: &ThreadScope) -> Result<Window, End> {
+        let described =
+            self.model
+                .describe_limits(trunk, ThreadRole::Reviewer, &self.settings.model);
+        match watch.waited(described).await? {
+            Ok(limits) => Ok(window_for(&self.settings.model, None, &limits)),
+            Err(_) => Err(End::Failed(ReviewFailure::Unavailable)),
+        }
+    }
+
+    async fn compacted_first(
+        &self,
+        owner: &Spawner,
+        watch: &Watch<'_>,
+        held: &mut Held,
+        compacting: Compacting,
+    ) -> Result<Arc<Conversation>, End> {
+        let summarizer = Summarizer {
+            calls: self.calls.clone(),
+            model: self.model.clone(),
+            settings: Arc::clone(&self.settings),
+            stream_limit: self.stream_limit,
+            owner: owner.clone(),
+        };
+        let mut work: Pending = Box::pin(summarizer.compacted(compacting));
+        let (end, late) = match watch.waited_or_late(work.as_mut()).await {
+            Ok(compaction) => return compaction_ended(held, compaction),
+            Err(cut) => cut,
+        };
+        held.compaction = Some(match late {
+            Some(compaction) => Box::pin(std::future::ready(compaction)),
+            None => work,
+        });
+        Err(end)
     }
 
     async fn staged(
@@ -426,8 +495,8 @@ where
         held.trunk = Some(scope_of(&input.scope, trunk.clone()));
         let (verdict, completes) = match self.examined(owner, input, &watch, held).await {
             Ok((decision, completes)) => (Ok(decision), Some(completes)),
-            Err(End::Failed(failure)) => (Err(failure), None),
-            Err(End::Late) => (Err(ReviewFailure::PastItsDeadline), None),
+            Err(End::Failed(failure)) => (Err(failure), held.compacted.clone()),
+            Err(End::Late) => (Err(ReviewFailure::PastItsDeadline), held.compacted.clone()),
             Err(End::Cut) => return Staged::Cut,
             Err(End::CustodyLost) => return Staged::CustodyLost,
             Err(End::Unwritable(failure)) => return Staged::Unwritable(failure),
@@ -459,28 +528,62 @@ where
             Err(Stopped) => return Err(End::Cut),
         };
         let instructions = instructions_of(&policy);
-        let cursors = input
-            .from
-            .as_ref()
-            .map(|conversation| conversation.cursors.clone())
-            .unwrap_or_default();
+        let command = self.toolbox.reviewer_command();
         let model = Arc::clone(&self.settings.model);
         let accepts = |media: &MediaType| self.toolbox.accepts_media(&model, &media.0);
-        let material = material_of(
-            &Reviewed {
-                agent: &input.agent,
-                system: input.system.as_deref(),
-                history: &input.history,
-                open_turn: input.open_turn,
-                messages: &input.messages,
-                results: &input.results,
-                tool: &input.tool,
-                input: &input.input,
-            },
-            &cursors,
+        let reviewed = Reviewed {
+            agent: &input.agent,
+            system: input.system.as_deref(),
+            history: &input.history,
+            open_turn: input.open_turn,
+            messages: &input.messages,
+            results: &input.results,
+            tool: &input.tool,
+            input: &input.input,
+        };
+        let mut from = input.from.clone();
+        let mut material = material_of(
+            &reviewed,
+            &cursors_of(from.as_deref()),
             &self.settings,
             &accepts,
         );
+        let Some(trunk) = held.trunk.clone() else {
+            panic!("a review reads its model's limits after its trunk is ensured");
+        };
+        let window = self.window(watch, &trunk).await?;
+        let estimate = review_estimate(
+            &instructions,
+            &command.spec,
+            history_of(from.as_deref()),
+            &material,
+        );
+        if estimate >= window.ceiling {
+            from = match (input.place, from) {
+                (Place::Beside, _) => None,
+                (Place::Trunk, Some(conversation))
+                    if newest_kept(&[], &conversation.history, window.ceiling) > 0 =>
+                {
+                    let compacting = Compacting {
+                        scope: trunk.clone(),
+                        review: held.review.clone(),
+                        instructions: instructions.as_str().into(),
+                        command: command.spec.clone(),
+                        history: conversation.history.clone(),
+                        window,
+                        unknown_interrupts: input.messages.unknown_interrupts,
+                    };
+                    Some(self.compacted_first(owner, watch, held, compacting).await?)
+                }
+                (Place::Trunk, kept) => kept,
+            };
+            material = material_of(
+                &reviewed,
+                &cursors_of(from.as_deref()),
+                &self.settings,
+                &accepts,
+            );
+        }
         if !material.fits_an_opening() {
             return Err(End::Failed(ReviewFailure::Unavailable));
         }
@@ -537,11 +640,7 @@ where
         };
         held.input = InputLeft::Committed;
         cut?;
-        let mut history: Vec<Arc<ContextEntry>> = input
-            .from
-            .as_ref()
-            .map(|conversation| conversation.history.clone())
-            .unwrap_or_default();
+        let mut history: Vec<Arc<ContextEntry>> = history_of(from.as_deref()).to_vec();
         history.push(Arc::new(ContextEntry {
             sequence,
             kind: EntryKind::User,
@@ -555,7 +654,6 @@ where
                 .flat_map(|part| part.sent.iter().cloned())
                 .collect(),
         }));
-        let command = self.toolbox.reviewer_command();
         let mut requests = 0_u32;
         let answer = loop {
             requests += 1;
@@ -625,6 +723,7 @@ where
             request: id.clone(),
             kind: RequestKind::OfAReview,
             through,
+            counted: Vec::new(),
         };
         let start = self.calls.start_request(owner, reviewer, start);
         let (started, cut) = stored(watch, &mut None::<()>, held, start).await?;
@@ -670,7 +769,7 @@ where
                 None => return Err(held.fails(RequestErrorKind::GatewayStream)),
             };
             let block = match event {
-                ModelEvent::Finished { reason, usage } => break (reason, usage),
+                ModelEvent::Finished { reason, usage, .. } => break (reason, usage),
                 ModelEvent::Reasoning { block, .. } => {
                     reasoning.push(block);
                     continue;
@@ -752,7 +851,7 @@ where
                 trailing: reasoning,
             },
         };
-        held.request = RequestLeft::Ending(end.clone());
+        held.request = RequestLeft::Ending(Box::new(end.clone()));
         let end = self.calls.end_request(owner, reviewer, end);
         let (ended, cut) = stored(watch, &mut None::<()>, held, end).await?;
         held.request = RequestLeft::None;
@@ -856,6 +955,23 @@ where
     async fn cleaned<W: Future<Output = Recorded>>(
         &self,
         owner: &Spawner,
+        mut held: Held,
+        recorded: W,
+    ) -> Option<Arc<Conversation>> {
+        let compacted = match held.compaction.take() {
+            Some(work) => match work.await {
+                Compaction::Done(conversation) => Some(conversation),
+                Compaction::Failed | Compaction::Stopped | Compaction::CustodyLost => None,
+            },
+            None => None,
+        };
+        self.settled(owner, held, recorded).await;
+        compacted
+    }
+
+    async fn settled<W: Future<Output = Recorded>>(
+        &self,
+        owner: &Spawner,
         held: Held,
         recorded: W,
     ) {
@@ -867,7 +983,7 @@ where
         let mut last_end = held.last_end;
         let end = match held.request {
             RequestLeft::None => None,
-            RequestLeft::Ending(end) => Some(end),
+            RequestLeft::Ending(end) => Some(*end),
             RequestLeft::Open { id, cause } => Some(RequestEnd {
                 write: WriteId(format!("{}:end", id.0)),
                 request: id,
@@ -1107,7 +1223,7 @@ where
         owner: &Spawner,
         held: Held,
         recorded: W,
-    ) -> impl Future<Output = ()> + Send + 'static
+    ) -> impl Future<Output = Option<Arc<Conversation>>> + Send + 'static
     where
         W: Future<Output = Recorded> + Send + 'static,
     {

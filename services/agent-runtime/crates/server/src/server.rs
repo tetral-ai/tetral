@@ -173,6 +173,7 @@ where
         thread_idle: config.thread_idle,
         provider_stream_limit: config.provider_stream_timeout,
         developer_message_budget: config.approval_review.developer_message_budget(),
+        background_summaries: config.background_summaries,
     };
     let model = GatewayModel::new(ports.calls.clone(), ports.gateway);
     let agent_controller = AgentControllerAdapter::new(
@@ -186,6 +187,7 @@ where
         PolicyFile::kept_in(&root, config.approval_reviewer_policy_file.clone()),
         Arc::new(config.approval_review.clone()),
         Arc::new(Toolbox::embedded()),
+        config.provider_stream_timeout,
     );
     let registry = SessionRegistry::start(
         &root,

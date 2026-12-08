@@ -1,11 +1,15 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::compaction::SummaryPath;
+use crate::compaction::render::Covers;
 use crate::context::{Context, ContextEntry};
 use crate::ids::{
-    ContextSequence, EventId, ModelRequestId, RetryAttempt, RunId, SessionThreadId, TaskName,
-    TokenCount,
+    ContextSequence, EventId, ModelRequestId, RetryAttempt, RunId, RuntimeInputId, SessionThreadId,
+    TaskName,
 };
+use crate::ports::turn_port::{RequestErrorKind, RequestKind, Usage};
 use crate::prompt::StoredPrompt;
 use crate::review::messages::LoadedMessages;
 use crate::review::settings::DenialCount;
@@ -72,6 +76,7 @@ pub struct ThreadFacts {
     pub run: Option<OpenRun>,
     pub owed_error: Option<IdleStop>,
     pub provider_attempts: RetryAttempt,
+    pub compaction_attempts: RetryAttempt,
     pub retry_in: Option<Duration>,
     pub stop: Option<IdleStop>,
 }
@@ -79,6 +84,7 @@ pub struct ThreadFacts {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenRequest {
     pub id: ModelRequestId,
+    pub kind: RequestKind,
     pub start_event: EventId,
     pub through: ContextSequence,
 }
@@ -96,12 +102,13 @@ pub struct EndedRequest {
     pub outcome: RequestOutcomeKind,
     pub run: Option<RunId>,
     pub through: ContextSequence,
+    pub error: Option<RequestErrorKind>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EstimateBase {
-    pub input: TokenCount,
-    pub output: TokenCount,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompletedRequest {
+    pub id: ModelRequestId,
+    pub usage: Usage,
     pub through: ContextSequence,
 }
 
@@ -109,13 +116,29 @@ pub struct EstimateBase {
 pub struct RequestFacts {
     pub open: Option<OpenRequest>,
     pub latest_ended: Option<EndedRequest>,
-    pub estimate_base: Option<EstimateBase>,
+    pub latest_completed: Option<CompletedRequest>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredSummary {
+    pub request: ModelRequestId,
+    pub text: Arc<str>,
+    pub covers: Covers,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SummaryFacts {
+    pub stored: Option<(SummaryPath, StoredSummary)>,
+    pub background_failures: u32,
+    pub latest_path: Option<SummaryPath>,
+    pub run_inputs: BTreeSet<RuntimeInputId>,
 }
 
 #[derive(Debug)]
 pub struct ThreadSnapshot {
     pub facts: ThreadFacts,
     pub requests: RequestFacts,
+    pub summary: SummaryFacts,
     pub inherited: Vec<Arc<ContextEntry>>,
     pub history: Box<dyn Context>,
     pub prompt: Option<StoredPrompt>,

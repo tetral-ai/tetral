@@ -31,7 +31,7 @@ pub use metrics::{
 };
 pub use observe::{
     CodedError, Observation, Rejection, current_traceparent, observe, observe_continuing,
-    write_failure,
+    write_event, write_failure,
 };
 pub use process::{
     CodeLocation, CommandDefect, CommandFailure, ProcessPhase, write_command_defect,

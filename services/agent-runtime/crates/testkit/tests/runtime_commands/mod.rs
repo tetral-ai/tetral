@@ -32,7 +32,10 @@ use tetral_runtime_server::handlers::RuntimeCommands;
 use tetral_runtime_testkit::fake_agent_controller::{
     FakeAgentController, FakeAgentControllerCalls, fake_agent_controller,
 };
-use tetral_runtime_testkit::fake_gateway::{FakeGateway, FakeGatewayStreams, fake_gateway};
+use tetral_runtime_testkit::fake_gateway::{
+    FakeGateway, FakeGatewayStreams, catalog_limits, fake_gateway, fake_gateway_reviewing_under,
+    model_limits,
+};
 use tetral_runtime_testkit::runtime_harness::{FLUSH_BUDGET, Recorded, shaped};
 use tetral_runtime_testkit::stored_thread::{TurnWrites, apart_from_turn_writes};
 use tetral_runtime_testkit::{Reviewer, registry_settings, review_settings};
@@ -117,7 +120,7 @@ pub fn start_reviewed(
         (RUNTIME_ID, PROCESS),
         None,
         None,
-        review_settings(),
+        (review_settings(), fake_gateway()),
         |_| reviewer,
     )
 }
@@ -134,10 +137,35 @@ pub fn start_with_reviews_that_end_after(
         (RUNTIME_ID, PROCESS),
         None,
         policy,
-        ReviewSettings {
-            timeout,
-            ..review_settings()
-        },
+        (
+            ReviewSettings {
+                timeout,
+                ..review_settings()
+            },
+            fake_gateway(),
+        ),
+        |reviewer| reviewer,
+    )
+}
+
+pub fn start_with_a_reviewer_window(
+    recorded: &Recorded,
+    settings: RegistrySettings,
+    window: i64,
+) -> Harness {
+    start_under(
+        recorded,
+        settings,
+        (RUNTIME_ID, PROCESS),
+        None,
+        None,
+        (
+            review_settings(),
+            fake_gateway_reviewing_under(
+                Ok(catalog_limits()),
+                Ok(model_limits(1_050_000, window, 128_000)),
+            ),
+        ),
         |reviewer| reviewer,
     )
 }
@@ -153,7 +181,7 @@ pub fn start_reading_its_policy(
         (RUNTIME_ID, PROCESS),
         None,
         Some(policy),
-        review_settings(),
+        (review_settings(), fake_gateway()),
         |reviewer| reviewer,
     )
 }
@@ -170,7 +198,7 @@ fn start_taking(
         identity,
         turn_writes,
         None,
-        review_settings(),
+        (review_settings(), fake_gateway()),
         |reviewer| reviewer,
     )
 }
@@ -181,7 +209,7 @@ fn start_under<R: ReviewerPort>(
     (runtime, process): (&str, &str),
     turn_writes: Option<TurnWrites>,
     policy: Option<std::path::PathBuf>,
-    review: ReviewSettings,
+    (review, (streams, gateway)): (ReviewSettings, (FakeGatewayStreams, FakeGateway)),
     reviewer: impl FnOnce(Reviewer<FakeAgentControllerCalls, FakeGatewayStreams>) -> R,
 ) -> Harness {
     let root = Scope::root();
@@ -194,7 +222,6 @@ fn start_under<R: ReviewerPort>(
         }
         None => (agent_controller, None),
     };
-    let (streams, gateway) = fake_gateway();
     let metrics = recorded.telemetry.metrics();
     let policy = tetral_runtime_ports::policy_file::PolicyFile::kept_in(&root.spawner(), policy);
     let (agent_controller_port, model, real) =

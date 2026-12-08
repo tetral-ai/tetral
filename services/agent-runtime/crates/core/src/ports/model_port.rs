@@ -1,10 +1,11 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use crate::compaction::estimate::WindowLimits;
 use crate::context::ContextEntry;
 use crate::ids::{EventId, Milliseconds, ModelRequestId, ModelToolCallId, TokenCount};
 use crate::ports::turn_port::{ReasoningBlock, RequestErrorKind, Usage};
-use crate::prompt::FrozenPrompt;
+use crate::prompt::{FrozenPrompt, SystemSegment};
 use crate::scope::ThreadScope;
 use crate::thread::snapshot::ThreadRole;
 use crate::tools::catalog::ToolSpec;
@@ -24,9 +25,24 @@ pub struct ReviewInstructions<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SummaryInstructions<'a> {
+    pub segments: &'a [SystemSegment],
+    pub tools: &'a [ToolSpec],
+    pub asks: &'a [Arc<str>],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReviewSummaryInstructions<'a> {
+    pub review: ReviewInstructions<'a>,
+    pub asks: &'a [Arc<str>],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Instructions<'a> {
     OfAThread(&'a FrozenPrompt),
     OfAReview(ReviewInstructions<'a>),
+    OfASummary(SummaryInstructions<'a>),
+    OfAReviewSummary(ReviewSummaryInstructions<'a>),
 }
 
 pub struct ModelRequest<'a> {
@@ -61,7 +77,27 @@ pub enum ModelEvent {
     Finished {
         reason: Arc<str>,
         usage: Usage,
+        limits: SupplyLimits,
     },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SupplyLimits {
+    pub context_window: Option<TokenCount>,
+    pub input_limit: Option<TokenCount>,
+    pub output_limit: Option<TokenCount>,
+}
+
+impl SupplyLimits {
+    pub fn update(self, held: &mut WindowLimits) {
+        if let Some(window) = self.context_window {
+            held.supply_context_window = window;
+            held.supply_input_limit = self.input_limit;
+        }
+        if let Some(output) = self.output_limit {
+            held.output_limit = output;
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +135,7 @@ const TURN_ENDING_PROVIDER_CODES: [&str; 6] = [
     "provider_cancelled",
 ];
 const TERMINATING_CODE_PREFIX: &str = "provider_";
+const TOO_LONG_CODES: [&str; 2] = ["context_overflow", "provider_context_overflow"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProviderFailure<'a> {
@@ -119,15 +156,20 @@ impl ModelFailure {
         let code = failure.code;
         let rejects_for_good = code.starts_with(TERMINATING_CODE_PREFIX)
             && !TURN_ENDING_PROVIDER_CODES.contains(&code);
+        let too_long = TOO_LONG_CODES.contains(&code);
         let class = match failure.retryability {
             Retryability::Retryable => FailureClass::Retryable,
-            Retryability::Final if rejects_for_good => FailureClass::Terminates,
+            Retryability::Final if rejects_for_good && !too_long => FailureClass::Terminates,
             Retryability::Final => FailureClass::EndsTurn,
         };
         ModelFailure {
             origin: FailureOrigin::Provider,
             class,
-            kind: RequestErrorKind::Provider,
+            kind: if too_long {
+                RequestErrorKind::ContextOverflow
+            } else {
+                RequestErrorKind::Provider
+            },
             code: code.into(),
             message: failure.message.into(),
             retry_after: failure.retry_after,
@@ -208,4 +250,11 @@ pub trait ModelPort: Clone + Send + Sync + 'static {
         &self,
         request: ModelRequest<'_>,
     ) -> impl Future<Output = Result<Self::Stream, ModelFailure>> + Send;
+
+    fn describe_limits(
+        &self,
+        scope: &ThreadScope,
+        role: ThreadRole,
+        model: &str,
+    ) -> impl Future<Output = Result<WindowLimits, ModelFailure>> + Send;
 }

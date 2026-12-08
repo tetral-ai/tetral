@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use tetral_runtime_core::compaction::estimate::WindowLimits;
 use tetral_runtime_core::context::{
     ContextEntry, ContextPart, EntryKind, ToolOutput, ToolResultPart,
 };
@@ -9,10 +10,11 @@ use tetral_runtime_core::ids::{EventId, Milliseconds, ModelToolCallId, TokenCoun
 use tetral_runtime_core::ports::ModelPort;
 use tetral_runtime_core::ports::model_port::{
     Instructions, ModelEvent, ModelFailure, ModelRequest, ModelStream, ProviderFailure,
-    Retryability,
+    Retryability, ReviewInstructions, SupplyLimits,
 };
 use tetral_runtime_core::ports::turn_port::{ReasoningBlock, RequestErrorKind, Usage};
-use tetral_runtime_core::prompt::{CacheHint, SegmentKind};
+use tetral_runtime_core::prompt::{CacheHint, SegmentKind, SystemSegment};
+use tetral_runtime_core::scope::ThreadScope;
 use tetral_runtime_core::thread::snapshot::ThreadRole;
 use tetral_runtime_core::tools::catalog::ToolSpec;
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
@@ -25,7 +27,7 @@ use crate::agent_controller_calls::AgentControllerCalls;
 use crate::agent_controller_methods::RefreshRuntimeBindingToken;
 use crate::canonical_json::canonical_text;
 use crate::gateway_client::{
-    EncodedProviderRequest, GatewayClientError, ProviderEvents, ProviderStreams,
+    EncodedProviderRequest, GatewayClientError, LimitsFailure, ProviderEvents, ProviderStreams,
 };
 use crate::scope_wire::wire_scope;
 
@@ -225,34 +227,68 @@ fn encoded(
             output_schema_json: None,
         }),
     };
-    let (kind, variant, system, tools, answer_schema) = match request.instructions {
+    let segments = |segments: &[SystemSegment]| {
+        segments
+            .iter()
+            .map(|segment| gateway::SystemSegment {
+                kind: segment_kind(segment.kind).into(),
+                text: segment.text.to_string(),
+                cache_hint: cache_hint(segment.cache).into(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let policy = |review: &ReviewInstructions<'_>| {
+        vec![gateway::SystemSegment {
+            kind: gateway::SystemSegmentKind::ApprovalReviewerPolicy.into(),
+            text: review.text.to_owned(),
+            cache_hint: gateway::SystemCacheHint::Stable.into(),
+        }]
+    };
+    let no_asks: &[Arc<str>] = &[];
+    let (kind, variant, system, tools, answer_schema, asks) = match request.instructions {
         Instructions::OfAThread(prompt) => (
             gateway::ProviderRequestKind::AgentProviderRequest,
             String::new(),
-            prompt
-                .segments
-                .iter()
-                .map(|segment| gateway::SystemSegment {
-                    kind: segment_kind(segment.kind).into(),
-                    text: segment.text.to_string(),
-                    cache_hint: cache_hint(segment.cache).into(),
-                })
-                .collect(),
+            segments(&prompt.segments),
             prompt.tools.iter().map(tool).collect(),
             None,
+            no_asks,
         ),
         Instructions::OfAReview(review) => (
             gateway::ProviderRequestKind::ApprovalReviewer,
             review.effort.to_owned(),
-            vec![gateway::SystemSegment {
-                kind: gateway::SystemSegmentKind::ApprovalReviewerPolicy.into(),
-                text: review.text.to_owned(),
-                cache_hint: gateway::SystemCacheHint::Stable.into(),
-            }],
+            policy(&review),
             review.command.into_iter().map(tool).collect(),
             Some(review.answer_schema.to_owned()),
+            no_asks,
+        ),
+        Instructions::OfASummary(summary) => (
+            gateway::ProviderRequestKind::CompactionSummary,
+            String::new(),
+            segments(summary.segments),
+            summary.tools.iter().map(tool).collect(),
+            None,
+            summary.asks,
+        ),
+        Instructions::OfAReviewSummary(summary) => (
+            gateway::ProviderRequestKind::ApprovalReviewerCompaction,
+            summary.review.effort.to_owned(),
+            policy(&summary.review),
+            summary.review.command.into_iter().map(tool).collect(),
+            None,
+            summary.asks,
         ),
     };
+    let asked = asks.iter().map(|ask| gateway::ProviderContextEntry {
+        role: gateway::ProviderContextRole::User.into(),
+        content: vec![gateway::ProviderContextItem {
+            value: Some(provider_context_item::Value::Text(
+                gateway::ProviderContextText {
+                    text: ask.to_string(),
+                },
+            )),
+        }],
+    });
     let wire = gateway::ProviderRequest {
         request_id: request.request.0.clone(),
         model_request_id: request.request.0.clone(),
@@ -273,6 +309,7 @@ fn encoded(
             .history
             .iter()
             .map(|entry| context_entry(entry))
+            .chain(asked)
             .collect(),
         tools,
         limits: Some(gateway::ProviderRequestLimits {
@@ -367,6 +404,11 @@ fn model_event(event: gateway::ProviderStreamEvent) -> Result<ModelEvent, ModelF
         }),
         Some(provider_stream_event::Payload::Finish(finish)) => Ok(ModelEvent::Finished {
             reason: finish_reason(finish.reason).into(),
+            limits: SupplyLimits {
+                context_window: finish.context_window_tokens.map(TokenCount),
+                input_limit: finish.input_limit_tokens.map(TokenCount),
+                output_limit: finish.output_token_limit.map(TokenCount),
+            },
             usage: usage(finish.usage),
         }),
         Some(provider_stream_event::Payload::ProviderError(failed)) => {
@@ -420,15 +462,7 @@ impl<B: AgentControllerCalls, G: ProviderStreams> ModelPort for GatewayModel<B, 
         &self,
         request: ModelRequest<'_>,
     ) -> Result<GatewayModelStream<G::Events>, ModelFailure> {
-        let refresh = agent_controller::RefreshRuntimeBindingTokenRequest {
-            scope: Some(wire_scope(request.scope)),
-        };
-        let token = self
-            .calls
-            .call::<RefreshRuntimeBindingToken>(refresh, None)
-            .await
-            .map_err(|failure| token_failure(&failure))?
-            .runtime_binding_token;
+        let token = self.binding_token(request.scope).await?;
         let encoded = encoded(&request, token)?;
         let events = self
             .gateway
@@ -440,5 +474,78 @@ impl<B: AgentControllerCalls, G: ProviderStreams> ModelPort for GatewayModel<B, 
             frames: 0,
             ended: false,
         })
+    }
+
+    async fn describe_limits(
+        &self,
+        scope: &ThreadScope,
+        role: ThreadRole,
+        model: &str,
+    ) -> Result<WindowLimits, ModelFailure> {
+        let Some((provider, model)) = model.split_once(MODEL_SEPARATOR) else {
+            return Err(protocol_failure());
+        };
+        let token = self.binding_token(scope).await?;
+        let request = gateway::DescribeModelLimitsRequest {
+            workspace_id: scope.workspace.0.clone(),
+            session_id: scope.session.0.clone(),
+            session_thread_id: scope.thread.0.clone(),
+            binding_id: scope.binding.id.0.clone(),
+            binding_generation: scope.binding.generation.0,
+            runtime_binding_token: token,
+            runtime_process_id: scope.binding.process.0.clone(),
+            request_kind: match role {
+                ThreadRole::Main | ThreadRole::SubAgent => {
+                    gateway::ProviderRequestKind::AgentProviderRequest
+                }
+                ThreadRole::Reviewer => gateway::ProviderRequestKind::ApprovalReviewer,
+            }
+            .into(),
+            model: Some(gateway::ModelRef {
+                provider_id: provider.to_owned(),
+                model_id: model.to_owned(),
+                variant: String::new(),
+            }),
+        };
+        let limits = self
+            .gateway
+            .describe_model_limits(request)
+            .await
+            .map_err(|failure| match failure {
+                LimitsFailure::Refused(refusal) => ModelFailure::of_provider(ProviderFailure {
+                    code: refusal.reason(),
+                    message: refusal.reason(),
+                    retryability: Retryability::Final,
+                    retry_after: None,
+                }),
+                LimitsFailure::Failed(error) => transport_failure(error),
+            })?;
+        if limits.context_window_tokens <= 0
+            || limits.output_token_limit <= 0
+            || limits.native_context_window_tokens <= 0
+            || limits.input_limit_tokens.is_some_and(|limit| limit <= 0)
+        {
+            return Err(protocol_failure());
+        }
+        Ok(WindowLimits {
+            native_context_window: TokenCount(limits.native_context_window_tokens),
+            supply_context_window: TokenCount(limits.context_window_tokens),
+            supply_input_limit: limits.input_limit_tokens.map(TokenCount),
+            output_limit: TokenCount(limits.output_token_limit),
+        })
+    }
+}
+
+impl<B: AgentControllerCalls, G: ProviderStreams> GatewayModel<B, G> {
+    async fn binding_token(&self, scope: &ThreadScope) -> Result<String, ModelFailure> {
+        let refresh = agent_controller::RefreshRuntimeBindingTokenRequest {
+            scope: Some(wire_scope(scope)),
+        };
+        Ok(self
+            .calls
+            .call::<RefreshRuntimeBindingToken>(refresh, None)
+            .await
+            .map_err(|failure| token_failure(&failure))?
+            .runtime_binding_token)
     }
 }

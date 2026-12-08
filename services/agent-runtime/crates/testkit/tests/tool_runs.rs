@@ -5,10 +5,12 @@ use std::time::Duration;
 
 use runtime_commands::MODEL;
 use serde_json::{Value, json};
+use tetral_runtime_core::compaction::prompt::{Checkpoint, summary_prompt};
 use tetral_runtime_kernel::{Instant, now};
 use tetral_runtime_protocol::tetral::agent_runtime::v1 as agent_runtime;
+use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
 use tetral_runtime_testkit::runtime_harness::recorded_telemetry;
-use tetral_runtime_testkit::stored_thread::MachineEnd;
+use tetral_runtime_testkit::stored_thread::{MachineEnd, SummaryState};
 use tetral_runtime_testkit::{TestClock, registry_settings, run};
 use tool_turns::*;
 
@@ -549,11 +551,13 @@ fn the_longest_wait_at_a_gate_is_the_age_when_it_is_read_of_the_call_that_waits_
 }
 
 #[test]
-fn a_history_too_large_for_one_model_request_ends_the_run_at_once_with_no_request_sent() {
+fn a_history_too_large_for_one_model_request_is_summarized_from_a_shortened_transcript_and_the_run_goes_on_under_the_compaction()
+ {
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     run(TestClock::Paused, async {
         const DENIALS: usize = 70;
+        const SHORTENED: usize = 4 * 1_048_576;
         let config = tool_config(1, MODEL, &every_tool("always_ask"));
         let mut turns = ToolTurns::start(&recorded, registry_settings(), config);
         let names: Vec<String> = (0..DENIALS).map(|index| format!("call_{index}")).collect();
@@ -578,6 +582,28 @@ fn a_history_too_large_for_one_model_request_ends_the_run_at_once_with_no_reques
             .until_stored(|stored| stored.calls().iter().all(|call| call.result.is_some()))
             .await;
         turns.quiet().await;
+        let summary = turns
+            .harness
+            .gateway
+            .try_next()
+            .expect("the summary request of the compaction reaches the Gateway");
+        let summary_asked = summary.request();
+        let summary_bytes = summary.encoded_bytes();
+        let mut summarizing = summary.open();
+        summarizing.send(said("evt_summary", "## Objective\nMake the project."));
+        summarizing.send(finished());
+        turns.quiet().await;
+        let agent = turns
+            .harness
+            .gateway
+            .try_next()
+            .expect("the agent request after the compaction reaches the Gateway");
+        let agent_asked = agent.request();
+        let agent_bytes = agent.encoded_bytes();
+        let mut replying_after = agent.open();
+        replying_after.send(said("evt_after", "Done."));
+        replying_after.send(finished());
+        turns.quiet().await;
 
         let denied = turns
             .stored
@@ -589,13 +615,46 @@ fn a_history_too_large_for_one_model_request_ends_the_run_at_once_with_no_reques
                     .is_some_and(|result| result.is_error && result.output == json!(words))
             })
             .count();
-        assert_eq!(denied, DENIALS);
-        assert!(turns.harness.gateway.try_next().is_none());
+        let summary_texts = texts_of(&summary_asked);
+        let compacted: Vec<(&str, bool)> = turns
+            .stored
+            .summaries
+            .rows()
+            .iter()
+            .map(|row| (row.path, matches!(row.state, SummaryState::Swapped { .. })))
+            .collect();
+        let agent_texts = texts_of(&agent_asked);
+        assert_eq!(
+            (
+                denied,
+                summary_asked.request_kind(),
+                tools_of(&summary_asked),
+                summary_texts.last().map(String::as_str),
+                summary_bytes < SHORTENED,
+                compacted,
+                agent_asked.request_kind(),
+                agent_texts
+                    .first()
+                    .is_some_and(|text| text.contains("Make the project.")),
+                agent_bytes < SHORTENED,
+            ),
+            (
+                DENIALS,
+                gateway::ProviderRequestKind::CompactionSummary,
+                Vec::<String>::new(),
+                Some(summary_prompt(Checkpoint::Absent)),
+                true,
+                vec![("sync", true)],
+                gateway::ProviderRequestKind::AgentProviderRequest,
+                true,
+                true,
+            )
+        );
         assert_eq!(turns.loads - loads_before, 1);
         assert_eq!(
             stop(&turns),
             ("idle".to_owned(), Some("end_turn".to_owned()), vec![])
         );
-        assert_eq!(turns.stored.turn_errors().len(), 1);
+        assert_eq!(turns.stored.turn_errors().len(), 0);
     });
 }

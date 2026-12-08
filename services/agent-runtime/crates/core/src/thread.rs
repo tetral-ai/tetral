@@ -8,6 +8,7 @@ mod reply_reader;
 mod reviews;
 pub mod snapshot;
 mod sub_agent_calls;
+pub(crate) mod summary;
 pub mod task;
 mod tool_calls;
 mod turn;

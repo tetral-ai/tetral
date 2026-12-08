@@ -91,7 +91,7 @@ struct WireTool<'a> {
     input_schema: Value,
 }
 
-fn prompt_json(prompt: &FrozenPrompt) -> (String, String) {
+pub(crate) fn prompt_json(prompt: &FrozenPrompt) -> (String, String) {
     let segments: Vec<WireSegment<'_>> = prompt
         .segments
         .iter()

@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use tetral_observability::{DIAGNOSTIC_VARIABLES, DiagnosticConfig};
+use tetral_runtime_core::compaction::BackgroundSummaries;
 use tetral_runtime_core::ids::{ByteCount, TokenCount};
 use tetral_runtime_core::review::settings::{DenialCount, EntryCount, ReviewSettings};
 use tetral_runtime_ports::agent_controller_policy::{
@@ -36,6 +37,7 @@ const PROCESS_FRESHNESS: &str = "TETRAL_RUNTIME_PROCESS_FRESHNESS_MS";
 const THREAD_SWEEP_INTERVAL: &str = "TETRAL_RUNTIME_THREAD_SWEEP_INTERVAL_MS";
 const THREAD_IDLE: &str = "TETRAL_RUNTIME_THREAD_IDLE_MS";
 const PROVIDER_STREAM_TIMEOUT: &str = "TETRAL_RUNTIME_PROVIDER_STREAM_TIMEOUT_MS";
+const COMPACTION_BACKGROUND: &str = "TETRAL_RUNTIME_COMPACTION_BACKGROUND";
 const DRAIN_TIMEOUT: &str = "TETRAL_RUNTIME_DRAIN_TIMEOUT_MS";
 const REVIEWER_MODEL: &str = "TETRAL_RUNTIME_APPROVAL_REVIEWER_MODEL";
 const REVIEWER_EFFORT: &str = "TETRAL_RUNTIME_APPROVAL_REVIEWER_EFFORT";
@@ -68,6 +70,7 @@ const SETTINGS: &[(&str, Option<&str>)] = &[
     (THREAD_SWEEP_INTERVAL, Some("60000")),
     (THREAD_IDLE, Some("1800000")),
     (PROVIDER_STREAM_TIMEOUT, Some("1800000")),
+    (COMPACTION_BACKGROUND, Some("true")),
     (DRAIN_TIMEOUT, Some("45000")),
     (REVIEWER_MODEL, Some("openai/gpt-6-luna")),
     (REVIEWER_EFFORT, Some("low")),
@@ -121,6 +124,7 @@ pub struct RuntimeConfig {
     pub thread_sweep_interval: Duration,
     pub thread_idle: Duration,
     pub provider_stream_timeout: Duration,
+    pub background_summaries: BackgroundSummaries,
     pub drain_timeout: Duration,
     pub approval_review: ReviewSettings,
     pub approval_reviewer_policy_file: Option<PathBuf>,
@@ -260,6 +264,14 @@ impl Environment<'_> {
         self.address(key)?
             .parse()
             .map_err(|_| problem(key, ConfigProblem::Invalid))
+    }
+
+    fn switch(&self, key: &'static str) -> Result<BackgroundSummaries, ConfigError> {
+        match self.read(key)? {
+            "true" => Ok(BackgroundSummaries::Enabled),
+            "false" => Ok(BackgroundSummaries::Disabled),
+            _ => Err(problem(key, ConfigProblem::Invalid)),
+        }
     }
 
     fn positive(&self, key: &'static str) -> Result<u64, ConfigError> {
@@ -408,6 +420,7 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
     let thread_idle = Duration::from_millis(environment.positive(THREAD_IDLE)?);
     let provider_stream_timeout =
         Duration::from_millis(environment.positive(PROVIDER_STREAM_TIMEOUT)?);
+    let background_summaries = environment.switch(COMPACTION_BACKGROUND)?;
     let drain_timeout = Duration::from_millis(environment.positive(DRAIN_TIMEOUT)?);
     let approval_review = environment.approval_review()?;
     let approval_reviewer_policy_file = environment
@@ -449,6 +462,7 @@ pub fn parse_config(values: &BTreeMap<String, String>) -> Result<RuntimeConfig, 
         thread_sweep_interval,
         thread_idle,
         provider_stream_timeout,
+        background_summaries,
         drain_timeout,
         approval_review,
         approval_reviewer_policy_file,

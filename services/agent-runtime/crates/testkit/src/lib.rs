@@ -14,6 +14,7 @@ use std::future::Future;
 use std::sync::{Arc, Once};
 use std::time::Duration;
 
+use tetral_runtime_core::compaction::BackgroundSummaries;
 use tetral_runtime_core::ids::{ByteCount, TokenCount};
 use tetral_runtime_core::review::reviewer::ApprovalReviewer;
 use tetral_runtime_core::review::settings::{DenialCount, EntryCount, ReviewSettings};
@@ -76,8 +77,9 @@ pub fn registry_settings() -> RegistrySettings {
         bindings_per_check: BINDINGS_PER_CHECK,
         thread_sweep_interval: Duration::from_millis(60_000),
         thread_idle: Duration::from_millis(1_800_000),
-        provider_stream_limit: Duration::from_millis(1_800_000),
+        provider_stream_limit: PROVIDER_STREAM_LIMIT,
         developer_message_budget: DEVELOPER_MESSAGE_BUDGET,
+        background_summaries: BackgroundSummaries::Enabled,
     }
 }
 
@@ -89,6 +91,7 @@ pub fn agent_controller_adapter<B: AgentControllerCalls>(calls: B) -> AgentContr
     )
 }
 
+pub const PROVIDER_STREAM_LIMIT: Duration = Duration::from_millis(1_800_000);
 pub const REVIEWER_MODEL: &str = "openai/gpt-6-luna";
 pub const REVIEWER_EFFORT: &str = "low";
 
@@ -131,6 +134,7 @@ pub fn reviewer_reading<B: AgentControllerCalls, G: ProviderStreams>(
         policy,
         Arc::new(settings),
         Arc::new(Toolbox::embedded()),
+        PROVIDER_STREAM_LIMIT,
     )
 }
 

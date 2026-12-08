@@ -689,6 +689,7 @@ fn a_request_of_a_review_starts_under_its_kind_and_one_that_did_not_finish_ends_
                             request: ModelRequestId("mreq_review_1".to_owned()),
                             kind,
                             through: ContextSequence(5),
+                            counted: Vec::new(),
                         },
                     )
                     .await

@@ -3,12 +3,14 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use prost::Message;
+use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_grpc::tetral::provider_gateway::v1::provider_gateway_service_server::{
     ProviderGatewayService, ProviderGatewayServiceServer,
 };
 use tetral_runtime_kernel::{Scope, race};
 use tetral_runtime_ports::gateway_client::{
-    EncodedProviderRequest, GatewayClientError, GrpcGatewayClient, ProviderEvents, ProviderStreams,
+    CredentialRefusal, EncodedProviderRequest, GatewayClientError, GrpcGatewayClient,
+    LimitsFailure, ProviderEvents, ProviderStreams,
 };
 use tetral_runtime_ports::token::RoleTokens;
 use tetral_runtime_ports::transport::{gateway_message_bounds, internal_channel};
@@ -84,11 +86,22 @@ impl ProviderGatewayService for AnsweringGateway {
 
     async fn describe_model_limits(
         &self,
-        _request: Request<gateway::DescribeModelLimitsRequest>,
+        request: Request<gateway::DescribeModelLimitsRequest>,
     ) -> Result<Response<gateway::DescribeModelLimitsResponse>, Status> {
-        Err(Status::unimplemented(
-            "the test's Gateway describes no model limits",
-        ))
+        let model = request.into_inner().model.unwrap_or_default().model_id;
+        match model.split_once(':') {
+            Some(("refuse", reason)) => Err(Status::failed_precondition(reason)),
+            Some(("status", code)) => Err(Status::new(
+                Code::from_i32(code.parse().unwrap_or_default()),
+                "the test's Gateway status",
+            )),
+            _ => Ok(Response::new(gateway::DescribeModelLimitsResponse {
+                context_window_tokens: 272_000,
+                input_limit_tokens: Some(240_000),
+                output_token_limit: 128_000,
+                native_context_window_tokens: 1_050_000,
+            })),
+        }
     }
 }
 
@@ -241,6 +254,107 @@ fn each_gateway_status_takes_the_class_of_its_failure_and_a_request_or_an_event_
                 ],
                 vec![bounds.send],
                 14,
+            )
+        );
+    });
+}
+
+fn limits_of(model: &str) -> gateway::DescribeModelLimitsRequest {
+    gateway::DescribeModelLimitsRequest {
+        request_kind: gateway::ProviderRequestKind::CompactionSummary.into(),
+        model: Some(gateway::ModelRef {
+            provider_id: "openai".to_owned(),
+            model_id: model.to_owned(),
+            variant: String::new(),
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_refusal_of_model_limits_for_want_of_a_credential_keeps_its_reason_and_every_other_status_is_a_failure_of_its_class()
+ {
+    run(TestClock::RealOnOneThread, async {
+        let scope = Scope::root();
+        let address = serve(AnsweringGateway::default(), &scope).await;
+        let client = GrpcGatewayClient::new(
+            internal_channel(&format!("dns:///{address}")).expect("the test address is a target"),
+            shared_keys().runtime_tokens(),
+        );
+        let mut seen = Vec::new();
+        for model in [
+            "gpt-6",
+            "refuse:credential_required",
+            "refuse:credential_unavailable",
+            "refuse:provider_unavailable",
+            "refuse:platform_keys_exhausted",
+            "refuse:credential_required ",
+            &format!("status:{}", Code::PermissionDenied as i32),
+            &format!("status:{}", Code::Unavailable as i32),
+        ] {
+            let described = client.describe_model_limits(limits_of(model)).await;
+            seen.push((
+                model.to_owned(),
+                described.map(|limits| (limits.context_window_tokens, limits.input_limit_tokens)),
+            ));
+        }
+        scope.close().await;
+        let refused = |refusal| Err(LimitsFailure::Refused(refusal));
+        assert_eq!(
+            (
+                seen,
+                [
+                    CredentialRefusal::CredentialRequired,
+                    CredentialRefusal::CredentialUnavailable,
+                    CredentialRefusal::ProviderUnavailable,
+                ]
+                .map(CredentialRefusal::reason),
+            ),
+            (
+                vec![
+                    ("gpt-6".to_owned(), Ok((272_000, Some(240_000)))),
+                    (
+                        "refuse:credential_required".to_owned(),
+                        refused(CredentialRefusal::CredentialRequired)
+                    ),
+                    (
+                        "refuse:credential_unavailable".to_owned(),
+                        refused(CredentialRefusal::CredentialUnavailable)
+                    ),
+                    (
+                        "refuse:provider_unavailable".to_owned(),
+                        refused(CredentialRefusal::ProviderUnavailable)
+                    ),
+                    (
+                        "refuse:platform_keys_exhausted".to_owned(),
+                        Err(LimitsFailure::Failed(GatewayClientError::Stream(
+                            GrpcCode::FailedPrecondition
+                        )))
+                    ),
+                    (
+                        "refuse:credential_required ".to_owned(),
+                        Err(LimitsFailure::Failed(GatewayClientError::Stream(
+                            GrpcCode::FailedPrecondition
+                        )))
+                    ),
+                    (
+                        format!("status:{}", Code::PermissionDenied as i32),
+                        Err(LimitsFailure::Failed(GatewayClientError::Stream(
+                            GrpcCode::PermissionDenied
+                        )))
+                    ),
+                    (
+                        format!("status:{}", Code::Unavailable as i32),
+                        Err(LimitsFailure::Failed(GatewayClientError::Unavailable(
+                            GrpcCode::Unavailable
+                        )))
+                    ),
+                ],
+                [
+                    "credential_required",
+                    "credential_unavailable",
+                    "provider_unavailable"
+                ],
             )
         );
     });

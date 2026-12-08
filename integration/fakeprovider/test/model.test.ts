@@ -343,12 +343,21 @@ test("the usage a reply states is the usage the production client reads", async 
   try {
     const registry = createProviderClientRegistry({ fetch: transport.fetch });
     await fake.expect({ id: "stated", route: "anthropic-messages", answer: { kind: "reply", events: [{ type: "text", text: "Counted." }], usage: { input_tokens: 4321, output_tokens: 87 } } });
+    await fake.expect({ id: "cached", route: "anthropic-messages", answer: { kind: "reply", events: [{ type: "text", text: "Counted." }], usage: { input_tokens: 1000, output_tokens: 9, cached_input_tokens: 3000 } } });
+    await fake.expect({ id: "responses", route: "openai-responses", answer: { kind: "reply", events: [{ type: "text", text: "Counted." }], usage: { input_tokens: 2000, output_tokens: 11, cached_input_tokens: 5000 } } });
     const read: unknown[] = [];
-    const credential = { source: "platform", authType: "provider_api_key", providerId: "anthropic", supplyMode: "anthropic-api-key", platformKey: { keyId: "pfk_1", providerId: "anthropic", key: "test-anthropic-platform-key", weight: 1, priority: 0, cacheScope: "scope" } } as const;
-    for await (const event of registry.stream({ request: validProviderRequest({ model: { providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" } }), credential })) {
-      if (event.type === NormalizedProviderEventType.Finish) read.push([event.finish.usage?.inputTotalTokens, event.finish.usage?.outputTotalTokens]);
+    const anthropic = { source: "platform", authType: "provider_api_key", providerId: "anthropic", supplyMode: "anthropic-api-key", platformKey: { keyId: "pfk_1", providerId: "anthropic", key: "test-anthropic-platform-key", weight: 1, priority: 0, cacheScope: "scope" } } as const;
+    const openai = { source: "session", authType: "provider_api_key", vaultId: "vlt_1", accessMode: "user_api_key", providerId: "openai", supplyMode: "openai-api-key", credentialId: "cred_openai", apiKey: "test-openai-session-key" } as const;
+    for (const [model, credential] of [
+      [{ providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" }, anthropic],
+      [{ providerId: "anthropic", modelId: "claude-opus-5-5", variant: "" }, anthropic],
+      [{ providerId: "openai", modelId: "gpt-6.2-astra", variant: "" }, openai],
+    ] as const) {
+      for await (const event of registry.stream({ request: validProviderRequest({ model }), credential })) {
+        if (event.type === NormalizedProviderEventType.Finish) read.push([event.finish.usage?.inputTotalTokens, event.finish.usage?.inputUncachedTokens, event.finish.usage?.inputCacheReadTokens, event.finish.usage?.outputTotalTokens]);
+      }
     }
-    expect(read).toEqual([[4321, 87]]);
+    expect(read).toEqual([[4321, 4321, 0, 87], [4000, 1000, 3000, 9], [7000, 2000, 5000, 11]]);
     await fake.expect({ id: "chat", route: "openai-chat", answer: { kind: "reply", events: [], usage: { input_tokens: 1, output_tokens: 1 } } }).then(() => { throw new Error("the Chat route took a stated usage"); }, (refused) => expect(String(refused)).toContain("states its usage only"));
   } finally {
     await transport.close(new Date(Date.now() + 2_000));

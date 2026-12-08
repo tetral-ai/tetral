@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use tetral_runtime_kernel::{QueueReceiver, Spawner, StopSignal, sleep};
 
+use crate::compaction::BackgroundSummaries;
+use crate::compaction::state::{Background, Shortenable};
 use crate::context::ContextEntry;
 use crate::failures::{RuntimeFailure, TurnWriteError, WriteFailureClass};
 use crate::grpc_code::GrpcCode;
@@ -20,9 +22,9 @@ use crate::ports::model_port::{
     FailureClass, FailureOrigin, Instructions, ModelFailure, ModelLimits, ModelRequest,
 };
 use crate::ports::turn_port::{
-    CompletionMail, ErrorType, ReasoningBlock, RequestEnd, RequestEnded, RequestKind,
-    RequestOutcome, RequestStart, RunStart, Termination, TerminationCause, TurnError, TurnStop,
-    Usage, WriteAnswer, WriteResult,
+    CompletionMail, ErrorType, ReasoningBlock, RequestEnd, RequestEnded, RequestErrorKind,
+    RequestKind, RequestOutcome, RequestStart, RunStart, Termination, TerminationCause, TurnError,
+    TurnStop, Usage, WriteAnswer, WriteResult,
 };
 use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, SubAgentPort, TurnPort};
 use crate::prompt::{Announced, DriveSettings, StoredPrompt};
@@ -36,9 +38,10 @@ use crate::thread::notices::{Owed, Telling, owed};
 use crate::thread::prompt_build::{build_prompt, current_state, drives_added, drives_changed};
 use crate::thread::reply::{ReplyEnd, extend_reply, reasoning_part, stream_reply};
 use crate::thread::snapshot::{
-    EndedRequest, EstimateBase, IdleStop, OpenRequest, OpenRun, RequestOutcomeKind, RunStanding,
-    ThreadRole, ThreadStatus,
+    CompletedRequest, EndedRequest, IdleStop, OpenRequest, OpenRun, RequestOutcomeKind,
+    RunStanding, ThreadRole, ThreadStatus,
 };
+use crate::thread::summary::{self, Afterwards, Planned, Swap, Swapped, Synced, Waited, Window};
 use crate::thread::task::{
     Cut, DeliveredInterrupt, Pause, Resident, ThreadCommand, ThreadExit, Yielding, through,
     until_cut_or_yielded,
@@ -62,6 +65,8 @@ pub(super) struct Desk<B, M, R> {
     pub(super) owner: Spawner,
     pub(super) signal: StopSignal,
     pub(super) provider_retries: RescheduleBudget,
+    pub(super) compaction_retries: RescheduleBudget,
+    pub(super) background: BackgroundSummaries,
     pub(super) stream_limit: Duration,
 }
 
@@ -93,8 +98,20 @@ enum Reply {
 }
 
 enum Readiness {
-    Ready,
+    Ready {
+        background: Background,
+        window: Option<Window>,
+    },
     Unready(ModelFailure),
+    Again(Reply),
+}
+
+fn again(afterwards: Afterwards) -> Readiness {
+    Readiness::Again(match afterwards {
+        Afterwards::Failed => Reply::Failed,
+        Afterwards::RetryIn(wait) => Reply::RetryIn(wait),
+        Afterwards::Interrupted => Reply::Interrupted,
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -181,8 +198,17 @@ where
             return Ok(Turn::Interrupted);
         }
         if let Some(left_open) = thread.stored.requests.open.clone() {
-            let lost = ModelFailure::of_a_lost_runtime();
-            match fail_request(desk, thread, commands, &left_open.id, lost).await? {
+            let reply = if left_open.kind == RequestKind::OfASummary {
+                match summary::lost_summary(desk, thread, commands, &left_open).await? {
+                    Afterwards::Failed => Reply::Failed,
+                    Afterwards::RetryIn(wait) => Reply::RetryIn(wait),
+                    Afterwards::Interrupted => Reply::Interrupted,
+                }
+            } else {
+                let lost = ModelFailure::of_a_lost_runtime();
+                fail_request(desk, thread, commands, &left_open.id, lost).await?
+            };
+            match reply {
                 Reply::Interrupted => return Ok(Turn::Interrupted),
                 Reply::RetryIn(wait) => thread.stored.facts.retry_in = Some(wait),
                 Reply::Completed | Reply::Failed => {}
@@ -239,10 +265,10 @@ where
                     }
                 }
             }
-            None => {
-                let readiness = prepare(desk, thread, commands, run).await?;
-                request(desk, thread, commands, run, work, readiness).await?
-            }
+            None => match prepare(desk, thread, commands, run).await? {
+                Readiness::Again(reply) => reply,
+                readiness => request(desk, thread, commands, run, work, readiness).await?,
+            },
         };
         match reply {
             Reply::Completed | Reply::Failed => {}
@@ -346,6 +372,7 @@ where
     .await;
     let started = applied(started, Refusal::OfATurnWrite)?;
     thread.stored.inputs.claim(&inputs, &started.run);
+    thread.stored.summary.run_inputs.clear();
     thread.stored.facts.run = Some(OpenRun {
         auto_denials: DenialCount(0),
         id: started.run.clone(),
@@ -378,6 +405,7 @@ where
         let Some(input) = claimed else {
             return Ok(());
         };
+        thread.stored.summary.run_inputs.insert(input.id.clone());
         commit(desk, thread, commands, &input).await?;
     }
 }
@@ -395,48 +423,121 @@ where
 {
     if thread.stored.facts.role == ThreadRole::Reviewer {
         commit_inputs(desk, thread, commands, run).await?;
-        return Ok(Readiness::Ready);
+        return Ok(Readiness::Ready {
+            background: Background::Rests,
+            window: None,
+        });
     }
     if let Readiness::Unready(failure) = store_prompt(desk, thread, commands).await? {
         return Ok(Readiness::Unready(failure));
     }
+    let window = match summary::window_of(desk, thread, commands).await {
+        Ok(window) => window,
+        Err(failure) => return Ok(Readiness::Unready(failure)),
+    };
+    summary::drained(thread)?;
+    let mut changed = 0;
+    let mut detail = None;
+    let mut waited = None;
     loop {
-        while let Some(owed) = owed(thread) {
-            let telling = match owed {
-                Owed::Notice(telling) => telling,
-                Owed::Drives(change) => {
-                    let announced = announced(thread);
-                    let added = drives_added(&announced, &change.drives);
-                    let settings = match drive_settings(desk, thread, commands, added).await? {
-                        Ok(settings) => settings,
-                        Err(failure) => return Ok(Readiness::Unready(failure)),
-                    };
-                    Telling {
-                        key: change.key,
-                        text: drives_changed(
-                            &announced,
-                            &change.drives,
-                            &settings,
-                            &change.machine_table,
-                        )
-                        .into(),
-                        announced: Announced {
-                            generation: thread.config.generation,
-                            drives: change.drives,
-                            computers: announced.computers,
-                            tools: announced.tools,
-                        },
-                        input: None,
-                    }
-                }
-            };
-            tell(desk, thread, commands, telling).await?;
+        if thread.stored.facts.owed_error.is_some() {
+            return Ok(Readiness::Again(Reply::Failed));
         }
-        commit_inputs(desk, thread, commands, run).await?;
-        if owed(thread).is_none() {
-            return Ok(Readiness::Ready);
+        if let Some(owed) = summary::unconfirmed(thread) {
+            summary::sent_again(desk, thread, commands, run, owed).await?;
+            continue;
+        }
+        if let Some(failure) = told(desk, thread, commands).await? {
+            return Ok(Readiness::Unready(failure));
+        }
+        summary::drained(thread)?;
+        let estimate = summary::estimate(thread, run);
+        let readiness = summary::readiness(desk, thread, run, &window, estimate);
+        match summary::planned(thread, readiness) {
+            Planned::SendAgain(owed) => {
+                summary::sent_again(desk, thread, commands, run, owed).await?;
+            }
+            Planned::Swap(path, stored) => {
+                let swap = Swap {
+                    path,
+                    stored,
+                    window: &window,
+                    detail: detail.take(),
+                    waited: waited.take(),
+                    changed: &mut changed,
+                };
+                match summary::swapped(desk, thread, commands, run, swap).await? {
+                    Swapped::Done | Swapped::Voided => {}
+                    Swapped::NotBuilt(failure) => return Ok(Readiness::Unready(failure)),
+                }
+            }
+            Planned::Wait => match summary::waited(desk, thread, commands).await? {
+                Waited::Reported(wait) => {
+                    waited = Some(waited.unwrap_or(Duration::ZERO) + wait);
+                }
+                Waited::Interrupted => return Ok(Readiness::Again(Reply::Interrupted)),
+            },
+            Planned::Summarize => {
+                match summary::summarized(desk, thread, commands, run, &window, estimate).await? {
+                    Synced::Stored(sync) => detail = Some(sync),
+                    Synced::Ended(afterwards) => return Ok(again(afterwards)),
+                }
+            }
+            Planned::Send(background) => {
+                commit_inputs(desk, thread, commands, run).await?;
+                if owed(thread).is_none() {
+                    return Ok(Readiness::Ready {
+                        background,
+                        window: Some(window),
+                    });
+                }
+            }
         }
     }
+}
+
+async fn told<B, M, R>(
+    desk: &Desk<B, M, R>,
+    thread: &mut Resident,
+    commands: &mut Commands,
+) -> Result<Option<ModelFailure>, Halt>
+where
+    B: ContextPort + TurnPort + MachineToolPort + SubAgentPort,
+    M: ModelPort,
+    R: ReviewerPort,
+{
+    while let Some(owed) = owed(thread) {
+        let telling = match owed {
+            Owed::Notice(telling) => telling,
+            Owed::Drives(change) => {
+                let announced = announced(thread);
+                let added = drives_added(&announced, &change.drives);
+                let settings = match drive_settings(desk, thread, commands, added).await? {
+                    Ok(settings) => settings,
+                    Err(failure) => return Ok(Some(failure)),
+                };
+                Telling {
+                    key: change.key,
+                    text: drives_changed(
+                        &announced,
+                        &change.drives,
+                        &settings,
+                        &change.machine_table,
+                    )
+                    .into(),
+                    announced: Announced {
+                        generation: thread.config.generation,
+                        drives: change.drives,
+                        computers: announced.computers,
+                        tools: announced.tools,
+                    },
+                    input: None,
+                }
+            }
+        };
+        tell(desk, thread, commands, telling).await?;
+    }
+    Ok(None)
 }
 
 fn announced(thread: &Resident) -> Announced {
@@ -446,7 +547,7 @@ fn announced(thread: &Resident) -> Announced {
     }
 }
 
-async fn drive_settings<B, M, R>(
+pub(super) async fn drive_settings<B, M, R>(
     desk: &Desk<B, M, R>,
     thread: &mut Resident,
     commands: &mut Commands,
@@ -544,7 +645,10 @@ where
     R: ReviewerPort,
 {
     if thread.stored.prompt.is_some() {
-        return Ok(Readiness::Ready);
+        return Ok(Readiness::Ready {
+            background: Background::Rests,
+            window: None,
+        });
     }
     let config = Arc::clone(&thread.config);
     let machine_table = Arc::clone(&thread.machine_table);
@@ -574,7 +678,10 @@ where
                 frozen,
                 announced,
             });
-            Ok(Readiness::Ready)
+            Ok(Readiness::Ready {
+                background: Background::Rests,
+                window: None,
+            })
         }
         Ok(PromptStore::Exists | PromptStore::Conflict) => Err(Halt::Leaves(ThreadExit::Reload)),
         Ok(PromptStore::Stale) => Err(Halt::Leaves(ThreadExit::CustodyLost)),
@@ -582,7 +689,7 @@ where
     }
 }
 
-fn request_id(thread: &Resident, run: &RunId) -> ModelRequestId {
+pub(super) fn request_id(thread: &Resident, run: &RunId) -> ModelRequestId {
     let run = run.0.strip_prefix("evt_").unwrap_or(&run.0);
     ModelRequestId(format!(
         "mreq_{run}_{}_{}",
@@ -611,6 +718,7 @@ where
         write: WriteId(format!("{}:start", id.0)),
         request: id.clone(),
         through: through_sequence,
+        counted: Vec::new(),
     };
     let started = through(
         thread,
@@ -622,13 +730,18 @@ where
     let started = applied(started, Refusal::OfATurnWrite)?;
     thread.stored.requests.open = Some(OpenRequest {
         id: id.clone(),
+        kind: RequestKind::OfAnAgent,
         start_event: started.event.clone(),
         through: through_sequence,
     });
     thread.stored.facts.status = ThreadStatus::Running;
-    if let Readiness::Unready(failure) = readiness {
-        return fail_request(desk, thread, commands, &id, failure).await;
-    }
+    let (background, window) = match readiness {
+        Readiness::Ready { background, window } => (background, window),
+        Readiness::Unready(failure) => {
+            return fail_request(desk, thread, commands, &id, failure).await;
+        }
+        Readiness::Again(_) => panic!("a model request is sent only when the thread is ready"),
+    };
     let Some(prompt) = thread
         .stored
         .prompt
@@ -644,6 +757,9 @@ where
         .chain(thread.stored.history.view())
         .cloned()
         .collect();
+    if let (Background::Starts, Some(window)) = (background, window) {
+        summary::start_background(desk, thread, &id, &history, &window)?;
+    }
     let judged_under = Arc::clone(&thread.config);
     let role = thread.stored.facts.role;
     let end = stream_reply(
@@ -674,25 +790,38 @@ where
         ReplyEnd::Finished {
             reason,
             usage,
+            limits,
             trailing,
-        } => complete_request(desk, thread, commands, &id, trailing, reason, usage).await,
+        } => {
+            summary::supplied(thread, limits);
+            complete_request(desk, thread, commands, &id, trailing, reason, usage).await
+        }
         ReplyEnd::Failed(failure) => fail_request(desk, thread, commands, &id, failure).await,
         ReplyEnd::Cut => Ok(Reply::Interrupted),
     }
 }
 
-fn settle(thread: &mut Resident, outcome: RequestOutcomeKind, ended: &RequestEnded) {
+fn settle(
+    thread: &mut Resident,
+    outcome: RequestOutcomeKind,
+    error: Option<RequestErrorKind>,
+    ended: &RequestEnded,
+) {
     let Some(open) = thread.stored.requests.open.take() else {
         panic!("a request is settled while it is the open one");
     };
     if let Some(notice) = &ended.cut_notice {
         thread.stored.history.place(Arc::clone(notice));
     }
+    if open.kind == RequestKind::OfASummary {
+        return;
+    }
     thread.stored.requests.latest_ended = Some(EndedRequest {
         id: open.id,
         outcome,
         run: thread.stored.facts.run.as_ref().map(|run| run.id.clone()),
         through: open.through,
+        error,
     });
 }
 
@@ -716,9 +845,9 @@ where
         .open
         .as_ref()
         .map_or(ContextSequence(0), |open| open.through);
-    let base = EstimateBase {
-        input: usage.input,
-        output: usage.output,
+    let base = CompletedRequest {
+        id: id.clone(),
+        usage: usage.clone(),
         through: through_sequence,
     };
     let end = RequestEnd {
@@ -744,12 +873,12 @@ where
     };
     let trailing = trailing.into_iter().map(reasoning_part).collect();
     extend_reply(thread, id, ended.sealed, trailing);
-    settle(thread, RequestOutcomeKind::Completed, &ended);
-    thread.stored.requests.estimate_base = Some(base);
+    settle(thread, RequestOutcomeKind::Completed, None, &ended);
+    thread.stored.requests.latest_completed = Some(base);
     Ok(Reply::Completed)
 }
 
-fn turn_error(failure: &ModelFailure, stop: TurnStop) -> TurnError {
+pub(super) fn turn_error(failure: &ModelFailure, stop: TurnStop) -> TurnError {
     match failure.origin {
         FailureOrigin::Provider => TurnError {
             error_type: ErrorType::ModelRequestFailed,
@@ -768,7 +897,7 @@ fn turn_error(failure: &ModelFailure, stop: TurnStop) -> TurnError {
     }
 }
 
-fn retry_delay(failure: &ModelFailure, earlier: RetryAttempt) -> Milliseconds {
+pub(super) fn retry_delay(failure: &ModelFailure, earlier: RetryAttempt) -> Milliseconds {
     let delay = match failure.retry_after {
         Some(Milliseconds(after)) => after,
         None => FIRST_RETRY_DELAY_MS << earlier.0.min(RETRY_DELAY_DOUBLINGS),
@@ -791,6 +920,24 @@ where
     let earlier = thread.stored.facts.provider_attempts;
     let budget_left = i64::from(earlier.0) < desk.provider_retries.0;
     let (outcome, reply) = match failure.class {
+        _ if failure.kind == RequestErrorKind::ContextOverflow => {
+            match thread.stored.facts.run.as_ref().map(|run| run.id.clone()) {
+                Some(run)
+                    if thread.stored.facts.role != ThreadRole::Reviewer
+                        && !summary::after_a_sync_compaction(thread, &run)
+                        && summary::shortenable(thread, &run) == Shortenable::Something =>
+                {
+                    (RequestOutcome::Overflowed, None)
+                }
+                _ => (
+                    RequestOutcome::Failed {
+                        error: failure.kind,
+                        turn_error: summary::cannot_be_shortened(),
+                    },
+                    Some(IdleStop::RetriesExhausted),
+                ),
+            }
+        }
         FailureClass::Terminates => {
             return Err(Halt::Terminates(TerminationCause::Provider {
                 code: Arc::clone(&failure.code),
@@ -837,12 +984,18 @@ where
         Err(Halt::Barrier) => return Ok(Reply::Interrupted),
         Err(halt) => return Err(halt),
     };
-    settle(thread, RequestOutcomeKind::Failed, &ended);
+    settle(
+        thread,
+        RequestOutcomeKind::Failed,
+        Some(failure.kind),
+        &ended,
+    );
     match (reply, ended.retry_in) {
         (Some(stop), _) => {
             thread.stored.facts.owed_error = Some(stop);
             Ok(Reply::Failed)
         }
+        (None, _) if failure.kind == RequestErrorKind::ContextOverflow => Ok(Reply::Failed),
         (None, Some(wait)) => {
             thread.stored.facts.provider_attempts = RetryAttempt(earlier.0 + 1);
             thread.stored.facts.status = ThreadStatus::Rescheduling;
@@ -894,12 +1047,14 @@ where
     if !thread.stored.inputs.claimed_by(run).is_empty() {
         return Err(Halt::Leaves(ThreadExit::Reload));
     }
+    thread.stored.summary.run_inputs.clear();
     let facts = &mut thread.stored.facts;
     facts.run = None;
     if stopped != IdleStop::RequiresAction {
         facts.owed_error = None;
         facts.retry_in = None;
         facts.provider_attempts = RetryAttempt(0);
+        facts.compaction_attempts = RetryAttempt(0);
     }
     facts.status = ThreadStatus::Idle;
     facts.stop = Some(stopped);
@@ -1011,7 +1166,8 @@ where
             match applied(ended, Refusal::OfATurnWrite) {
                 Ok(mut ended) => {
                     let receipt = ended.interrupt.take();
-                    settle(thread, RequestOutcomeKind::Interrupted, &ended);
+                    settle(thread, RequestOutcomeKind::Interrupted, None, &ended);
+                    summary::interrupted(thread)?;
                     Ok(receipt)
                 }
                 Err(Halt::Barrier) => Ok(None),

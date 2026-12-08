@@ -106,6 +106,15 @@ pub fn write_failure(event: &str, code: &str, cause: Cause, fields: &[(&str, Fie
     );
 }
 
+#[track_caller]
+pub fn write_event(event: &str, fields: &[(&str, FieldValue)]) {
+    let Some(shared) = current_shared() else {
+        return;
+    };
+    let state = current_span_state().unwrap_or_default();
+    shared.write_event(event, raw_fields(fields), &state, site(Location::caller()));
+}
+
 pub fn current_traceparent() -> Option<Traceparent> {
     current_span_state().and_then(|state| Traceparent::of(&state.span_context()))
 }
@@ -280,6 +289,24 @@ impl Shared {
                 code: code.to_owned(),
                 cause,
             }),
+            site,
+        });
+    }
+
+    pub(crate) fn write_event(
+        &self,
+        event: &str,
+        fields: RawFields,
+        state: &SpanState,
+        site: String,
+    ) {
+        self.recorder.emit(Draft {
+            level: self.recorder.event_level(event),
+            message: Some(event.to_owned()),
+            context: state.fields.clone(),
+            fields,
+            span: Some(state.span_context()),
+            entry: None,
             site,
         });
     }

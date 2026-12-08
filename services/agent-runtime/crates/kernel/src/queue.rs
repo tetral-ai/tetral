@@ -196,6 +196,10 @@ impl<T> QueueReceiver<T> {
         race(signal, self.receiver.recv()).await
     }
 
+    pub fn try_receive(&mut self) -> Option<T> {
+        self.receiver.try_recv().ok()
+    }
+
     pub fn depart(self) {
         self.departed.cancel();
     }

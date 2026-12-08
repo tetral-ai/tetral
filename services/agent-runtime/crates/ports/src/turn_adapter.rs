@@ -1,14 +1,20 @@
 use serde_json::json;
+use std::time::SystemTime;
 use tetral_runtime_core::context::ContextPart;
 use tetral_runtime_core::failures::{RuntimeFailure, TurnWriteError};
 use tetral_runtime_core::grpc_code::GrpcCode;
-use tetral_runtime_core::ids::{ContextSequence, EventId, RunId};
+
+use tetral_runtime_core::compaction::render::{Covers, Numbering};
+use tetral_runtime_core::compaction::state::Attempt;
+use tetral_runtime_core::ids::{ContextSequence, EventId, RunId, RuntimeInputId};
 use tetral_runtime_core::ports::context_port::InterruptCommit;
 use tetral_runtime_core::ports::turn_port::{
-    BlockWrite, BlockWritten, ChildRoute, CompletedBlock, CompletionMail, ErrorType, IdleWritten,
-    OwnResult, Permission, ReasoningBlock, RequestEnd, RequestEnded, RequestErrorKind, RequestKind,
-    RequestOutcome, RequestStart, RequestStarted, Route, RunStart, RunStarted, Terminated,
-    Termination, TerminationCause, ToolDeclaration, ToolResultWrite, TurnStop, Unfinished, Usage,
+    BlockWrite, BlockWritten, ChildRoute, Compacted, CompactionCommit, CompactionCommitted,
+    CompletedBlock, CompletionMail, ErrorType, IdleWritten, OwnResult, Permission, ReasoningBlock,
+    RequestEnd, RequestEnded, RequestErrorKind, RequestKind, RequestOutcome, RequestStart,
+    RequestStarted, Route, RunStart, RunStarted, SpansRecord, SpansRecorded, SummaryStore,
+    SummaryStored, SummaryVoid, SummaryVoided, Terminated, Termination, TerminationCause,
+    ToolDeclaration, ToolResultWrite, Tries, TurnError, TurnStop, Unfinished, Usage, VoidReason,
     WriteAnswer, WriteResult,
 };
 use tetral_runtime_core::ports::{ContextPort, TurnPort};
@@ -17,9 +23,10 @@ use tetral_runtime_core::scope::ThreadScope;
 use tetral_runtime_kernel::{AttemptEnd, Spawner, retry, wall_now};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::{
-    commit_runtime_termination_response, finish_idle_response, runtime_context_part,
-    settle_tool_result_response, write_event_response, write_request_end_committed,
-    write_request_end_duplicate, write_request_end_response,
+    commit_compaction_response, commit_runtime_termination_response, finish_idle_response,
+    record_model_request_spans_response, runtime_context_part, settle_tool_result_response,
+    store_summary_response, void_summary_response, write_event_response,
+    write_request_end_committed, write_request_end_duplicate, write_request_end_response,
 };
 use time::format_description::well_known::Rfc3339;
 use time::{Duration as WallDuration, OffsetDateTime};
@@ -27,12 +34,13 @@ use time::{Duration as WallDuration, OffsetDateTime};
 use crate::agent_controller_adapter::AgentControllerAdapter;
 use crate::agent_controller_calls::AgentControllerCalls;
 use crate::agent_controller_methods::{
-    AgentControllerMethod, CommitRuntimeTermination, FinishIdle, SettleToolResult, WriteEvent,
+    AgentControllerMethod, CommitCompaction, CommitRuntimeTermination, FinishIdle,
+    RecordModelRequestSpans, SettleToolResult, StoreSummary, VoidSummary, WriteEvent,
     WriteRequestEnd,
 };
-use crate::context_adapter::is_sequence;
+use crate::context_adapter::{is_sequence, prompt_json};
 use crate::scope_wire::wire_scope;
-use crate::thread_load::{context_entry, time_until};
+use crate::thread_load::{announced_json, context_entry, time_until};
 use crate::tool_results::{closed_calls, stored_tool_result};
 
 const WRITER_COMPONENT: &str = "session-event-writer";
@@ -42,6 +50,7 @@ const THINKING: &str = "agent.thinking";
 const MESSAGE: &str = "agent.message";
 const AGENT_REQUEST: &str = "agent_provider_request";
 const REVIEW_REQUEST: &str = "approval_reviewer";
+const SUMMARY_REQUEST: &str = "compaction_summary";
 const INTERRUPTED: &str = "runtime_interrupted";
 const INTERNAL_ERROR: &str = "internal error";
 
@@ -147,6 +156,7 @@ fn wire_usage(usage: &Usage) -> agent_controller::RequestUsage {
 fn error_kind(kind: RequestErrorKind) -> &'static str {
     match kind {
         RequestErrorKind::Provider => "provider_error",
+        RequestErrorKind::ContextOverflow => "context_overflow",
         RequestErrorKind::GatewayStream => "gateway_stream_error",
         RequestErrorKind::GatewayProtocol => "gateway_protocol_error",
         RequestErrorKind::RuntimePersistence => "runtime_persistence_error",
@@ -159,6 +169,38 @@ fn error_type(error: ErrorType) -> &'static str {
         ErrorType::ModelRequestFailed => "model_request_failed_error",
         ErrorType::Unknown => "unknown_error",
     }
+}
+
+fn wire_turn_error(error: &TurnError) -> agent_controller::TurnError {
+    agent_controller::TurnError {
+        error_type: error_type(error.error_type).to_owned(),
+        message: error.message.to_string(),
+        retry_status: retry_status(&error.stop).to_owned(),
+        stop_reason: stop_name(&error.stop).to_owned(),
+    }
+}
+
+fn wire_inputs(inputs: Vec<RuntimeInputId>) -> Vec<String> {
+    inputs.into_iter().map(|input| input.0).collect()
+}
+
+fn covers_parent(covers: &Covers) -> bool {
+    covers.through.numbering == Numbering::ParentTurns
+}
+
+fn covered_parts(covers: &Covers) -> i64 {
+    i64::try_from(covers.parts).unwrap_or(i64::MAX)
+}
+
+fn wire_time(time: SystemTime) -> String {
+    match OffsetDateTime::from(time).format(&Rfc3339) {
+        Ok(text) => text,
+        Err(_) => panic!("the time of a summary request is a time that the calendar holds"),
+    }
+}
+
+fn failures(count: i32) -> Result<u32, TurnWriteError> {
+    u32::try_from(count).map_err(|_| TurnWriteError::of_malformed_answer())
 }
 
 fn stop_name(stop: &TurnStop) -> &'static str {
@@ -337,28 +379,55 @@ impl<B: AgentControllerCalls> AgentControllerAdapter<B> {
         let policy = session_event_writer_retry_policy();
         let signal = owner.signal();
         retry(&signal, &policy, |_| {
-            let request = request.clone();
-            let answer = &answer;
-            let failed = &failed;
-            async move {
-                let Some(deadline) = self.calls.deadline::<M>(&request, None) else {
-                    panic!("a session event write has a method whose row gives no deadline");
-                };
-                let attempt = owner.spawn_durable(
-                    WRITER_COMPONENT,
-                    deadline,
-                    self.calls.call::<M>(request, None),
-                );
-                match attempt.end().await {
-                    AttemptEnd::Answered(Ok(response)) => answer(response),
-                    AttemptEnd::Answered(Err(failure)) => Err(failed(&failure)),
-                    AttemptEnd::DeadlinePassed
-                    | AttemptEnd::Panicked(_)
-                    | AttemptEnd::Cancelled => Err(TurnWriteError::of_attempt_past_its_deadline()),
-                }
-            }
+            self.attempt::<M, T>(owner, request.clone(), &failed, &answer)
         })
         .await
+    }
+
+    async fn attempt<M, T>(
+        &self,
+        owner: &Spawner,
+        request: M::Request,
+        failed: &impl Fn(&RuntimeFailure) -> TurnWriteError,
+        answer: &impl Fn(M::Response) -> Result<T, TurnWriteError>,
+    ) -> Result<T, TurnWriteError>
+    where
+        M: AgentControllerMethod,
+    {
+        let Some(deadline) = self.calls.deadline::<M>(&request, None) else {
+            panic!("a session event write has a method whose row gives no deadline");
+        };
+        let attempt = owner.spawn_durable(
+            WRITER_COMPONENT,
+            deadline,
+            self.calls.call::<M>(request, None),
+        );
+        match attempt.end().await {
+            AttemptEnd::Answered(Ok(response)) => answer(response),
+            AttemptEnd::Answered(Err(failure)) => Err(failed(&failure)),
+            AttemptEnd::DeadlinePassed | AttemptEnd::Panicked(_) | AttemptEnd::Cancelled => {
+                Err(TurnWriteError::of_attempt_past_its_deadline())
+            }
+        }
+    }
+
+    async fn tried<M, T>(
+        &self,
+        owner: &Spawner,
+        request: M::Request,
+        tries: Tries,
+        answer: impl Fn(M::Response) -> Result<T, TurnWriteError>,
+    ) -> Result<T, TurnWriteError>
+    where
+        M: AgentControllerMethod,
+    {
+        match tries {
+            Tries::ByThePolicy => self.durable::<M, T>(owner, request, general, answer).await,
+            Tries::Once => {
+                self.attempt::<M, T>(owner, request, &general, &answer)
+                    .await
+            }
+        }
     }
 
     pub async fn write_event(
@@ -412,9 +481,11 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
         request.request_kind = match start.kind {
             RequestKind::OfAnAgent => AGENT_REQUEST,
             RequestKind::OfAReview => REVIEW_REQUEST,
+            RequestKind::OfASummary => SUMMARY_REQUEST,
         }
         .to_owned();
         request.context_through_message_sequence = Some(start.through.0);
+        request.counted_input_ids = start.counted.into_iter().map(|input| input.0).collect();
         mapped(self.write_event(owner, request).await?, |answer| {
             Ok(RequestStarted {
                 event: without_sequence(answer)?,
@@ -497,7 +568,11 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
             RequestOutcome::Rescheduled { .. } => (Asked::ARetry, None),
             RequestOutcome::Completed { .. }
             | RequestOutcome::Failed { .. }
-            | RequestOutcome::Unfinished { .. } => (Asked::AnEnd, None),
+            | RequestOutcome::Unfinished { .. }
+            | RequestOutcome::Overflowed
+            | RequestOutcome::Summarized { .. }
+            | RequestOutcome::Unusable { .. }
+            | RequestOutcome::SummaryFailed { .. } => (Asked::AnEnd, None),
             RequestOutcome::Interrupted { interrupt } => (Asked::AnEnd, Some(interrupt.clone())),
         };
         match end.outcome {
@@ -537,12 +612,43 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
             RequestOutcome::Failed { error, turn_error } => {
                 request.is_error = true;
                 request.error_kind = error_kind(error).to_owned();
-                request.turn_error = Some(agent_controller::TurnError {
-                    error_type: error_type(turn_error.error_type).to_owned(),
-                    message: turn_error.message.to_string(),
-                    retry_status: retry_status(&turn_error.stop).to_owned(),
-                    stop_reason: stop_name(&turn_error.stop).to_owned(),
+                request.turn_error = Some(wire_turn_error(&turn_error));
+            }
+            RequestOutcome::Overflowed => {
+                request.is_error = true;
+                request.error_kind = error_kind(RequestErrorKind::ContextOverflow).to_owned();
+            }
+            RequestOutcome::Summarized {
+                finish,
+                usage,
+                summary,
+            } => {
+                request.finish_reason = finish.to_string();
+                request.usage = Some(wire_usage(&usage));
+                request.sync_summary = Some(agent_controller::StoredSyncSummary {
+                    text: summary.text.to_string(),
+                    covers_through_sequence: summary.covers.through.sequence.0,
+                    covers_through_parent: covers_parent(&summary.covers),
+                    covered_parts: covered_parts(&summary.covers),
                 });
+            }
+            RequestOutcome::Unusable {
+                finish,
+                usage,
+                ending,
+            } => {
+                request.finish_reason = finish.to_string();
+                request.usage = Some(wire_usage(&usage));
+                if let Some(ending) = ending {
+                    request.turn_error = Some(wire_turn_error(&ending.error));
+                    request.counted_input_ids = wire_inputs(ending.counted);
+                }
+            }
+            RequestOutcome::SummaryFailed { error, ending } => {
+                request.is_error = true;
+                request.error_kind = error_kind(error).to_owned();
+                request.turn_error = Some(wire_turn_error(&ending.error));
+                request.counted_input_ids = wire_inputs(ending.counted);
             }
             RequestOutcome::Unfinished { cause } => {
                 request.is_error = true;
@@ -738,6 +844,174 @@ impl<B: AgentControllerCalls> TurnPort for AgentControllerAdapter<B> {
                 }
                 Some(commit_runtime_termination_response::Outcome::Stale(_)) => {
                     Ok(WriteAnswer::Stale)
+                }
+                None => Err(TurnWriteError::of_malformed_answer()),
+            }
+        })
+        .await
+    }
+
+    async fn store_summary(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        store: &SummaryStore,
+        tries: Tries,
+    ) -> Result<SummaryStored, TurnWriteError> {
+        let request = agent_controller::StoreSummaryRequest {
+            scope: Some(wire_scope(scope)),
+            model_request_id: store.request.0.clone(),
+            start_event_id: store.start_event.0.clone(),
+            request_kind: SUMMARY_REQUEST.to_owned(),
+            started_at: wire_time(store.started_at),
+            ended_at: wire_time(store.ended_at),
+            usage: Some(wire_usage(&store.usage)),
+            text: store.text.to_string(),
+            covers_through_sequence: store.covers.through.sequence.0,
+            covers_through_parent: covers_parent(&store.covers),
+            covered_parts: covered_parts(&store.covers),
+        };
+        self.tried::<StoreSummary, _>(owner, request, tries, |response| match response.outcome {
+            Some(
+                store_summary_response::Outcome::Stored(_)
+                | store_summary_response::Outcome::Duplicate(_),
+            ) => Ok(SummaryStored::Stored),
+            Some(store_summary_response::Outcome::SummaryExists(_)) => {
+                Ok(SummaryStored::AnotherExists)
+            }
+            Some(store_summary_response::Outcome::Stale(_)) => Ok(SummaryStored::Stale),
+            None => Err(TurnWriteError::of_malformed_answer()),
+        })
+        .await
+    }
+
+    async fn commit_compaction(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        commit: CompactionCommit,
+    ) -> Result<CompactionCommitted, TurnWriteError> {
+        let mut request = agent_controller::CommitCompactionRequest {
+            scope: Some(wire_scope(scope)),
+            model_request_id: commit.request.0,
+            text: commit.text.to_string(),
+            ..agent_controller::CommitCompactionRequest::default()
+        };
+        if let Some(prompt) = &commit.prompt {
+            let (system_segments_json, tool_definitions_json) = prompt_json(&prompt.frozen);
+            request.system_segments_json = system_segments_json;
+            request.tool_definitions_json = tool_definitions_json;
+            request.announced_state_json = announced_json(&prompt.announced);
+            request.expected_prompt_version = Some(prompt.expected.0);
+        }
+        let compacted = |sequence: i64, earlier: i32| {
+            if !is_sequence(sequence) {
+                return Err(TurnWriteError::of_malformed_answer());
+            }
+            Ok(CompactionCommitted::Committed(Compacted {
+                sequence: ContextSequence(sequence),
+                earlier_failures: failures(earlier)?,
+            }))
+        };
+        self.durable::<CommitCompaction, _>(owner, request, general, |response| {
+            match response.outcome {
+                Some(commit_compaction_response::Outcome::Committed(committed)) => compacted(
+                    committed.message_sequence,
+                    committed.previous_background_summary_failures,
+                ),
+                Some(commit_compaction_response::Outcome::Duplicate(duplicate)) => compacted(
+                    duplicate.message_sequence,
+                    duplicate.previous_background_summary_failures,
+                ),
+                Some(commit_compaction_response::Outcome::EntryChanged(_)) => {
+                    Ok(CompactionCommitted::EntryChanged)
+                }
+                Some(commit_compaction_response::Outcome::Conflict(_)) => {
+                    Ok(CompactionCommitted::Conflict)
+                }
+                Some(commit_compaction_response::Outcome::Stale(_)) => {
+                    Ok(CompactionCommitted::Stale)
+                }
+                None => Err(TurnWriteError::of_malformed_answer()),
+            }
+        })
+        .await
+    }
+
+    async fn void_summary(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        void: &SummaryVoid,
+        tries: Tries,
+    ) -> Result<SummaryVoided, TurnWriteError> {
+        let request = agent_controller::VoidSummaryRequest {
+            scope: Some(wire_scope(scope)),
+            model_request_id: void.request.0.clone(),
+            reason: match void.reason {
+                VoidReason::EntryChanged => "entry_changed",
+                VoidReason::SwapFailed => "swap_failed",
+                VoidReason::KeptPartTooLarge => "kept_part_too_large",
+            }
+            .to_owned(),
+            turn_error: void
+                .ending
+                .as_ref()
+                .map(|ending| wire_turn_error(&ending.error)),
+            counted_input_ids: void
+                .ending
+                .as_ref()
+                .map(|ending| wire_inputs(ending.counted.clone()))
+                .unwrap_or_default(),
+        };
+        self.tried::<VoidSummary, _>(owner, request, tries, |response| match response.outcome {
+            Some(void_summary_response::Outcome::Voided(voided)) => Ok(SummaryVoided::Voided {
+                background_failures: failures(voided.background_summary_failures)?,
+            }),
+            Some(void_summary_response::Outcome::Duplicate(duplicate)) => {
+                Ok(SummaryVoided::Voided {
+                    background_failures: failures(duplicate.background_summary_failures)?,
+                })
+            }
+            Some(void_summary_response::Outcome::Stale(_)) => Ok(SummaryVoided::Stale),
+            None => Err(TurnWriteError::of_malformed_answer()),
+        })
+        .await
+    }
+
+    async fn record_spans(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        record: &SpansRecord,
+        tries: Tries,
+    ) -> Result<SpansRecorded, TurnWriteError> {
+        let request = agent_controller::RecordModelRequestSpansRequest {
+            scope: Some(wire_scope(scope)),
+            model_request_id: record.request.0.clone(),
+            start_event_id: record.start_event.0.clone(),
+            request_kind: SUMMARY_REQUEST.to_owned(),
+            started_at: wire_time(record.started_at),
+            ended_at: wire_time(record.ended_at),
+            usage: Some(wire_usage(&record.usage)),
+            failed: record.failure.is_some(),
+            error_kind: record.failure.map(|kind| error_kind(kind).to_owned()),
+            attempt_failed: record.attempt == Attempt::Over,
+        };
+        self.tried::<RecordModelRequestSpans, _>(owner, request, tries, |response| {
+            match response.outcome {
+                Some(record_model_request_spans_response::Outcome::Recorded(recorded)) => {
+                    Ok(SpansRecorded::Recorded {
+                        background_failures: failures(recorded.background_summary_failures)?,
+                    })
+                }
+                Some(record_model_request_spans_response::Outcome::Duplicate(duplicate)) => {
+                    Ok(SpansRecorded::Recorded {
+                        background_failures: failures(duplicate.background_summary_failures)?,
+                    })
+                }
+                Some(record_model_request_spans_response::Outcome::Stale(_)) => {
+                    Ok(SpansRecorded::Stale)
                 }
                 None => Err(TurnWriteError::of_malformed_answer()),
             }

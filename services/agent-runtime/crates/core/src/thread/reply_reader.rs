@@ -7,7 +7,7 @@ use tetral_runtime_kernel::{
 
 use crate::ids::{EventId, ModelToolCallId};
 use crate::ports::model_port::{
-    BLOCKS_OF_A_REPLY, FailureClass, ModelEvent, ModelFailure, ModelStream,
+    BLOCKS_OF_A_REPLY, FailureClass, ModelEvent, ModelFailure, ModelStream, SupplyLimits,
 };
 use crate::ports::turn_port::{ReasoningBlock, Usage};
 
@@ -36,6 +36,7 @@ pub(super) enum StreamEnd {
     Finished {
         reason: Arc<str>,
         usage: Usage,
+        limits: SupplyLimits,
         trailing: Vec<ReasoningBlock>,
     },
     Failed(ModelFailure),
@@ -112,10 +113,15 @@ async fn read<S: ModelStream>(
             Err(_) => return,
         };
         let spoken = match event {
-            ModelEvent::Finished { reason, usage } => {
+            ModelEvent::Finished {
+                reason,
+                usage,
+                limits,
+            } => {
                 break StreamEnd::Finished {
                     reason,
                     usage,
+                    limits,
                     trailing: std::mem::take(&mut reasoning),
                 };
             }

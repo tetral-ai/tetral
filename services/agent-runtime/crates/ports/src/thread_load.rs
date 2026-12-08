@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tetral_runtime_core::compaction::SummaryPath;
+use tetral_runtime_core::compaction::render::{Covers, Numbering, Position};
 use tetral_runtime_core::context::{
     Context, ContextEntry, ContextPart, EntryKind, MemoryContext, UserSource,
 };
@@ -16,6 +18,7 @@ use tetral_runtime_core::ids::{
 };
 use tetral_runtime_core::machine_table::{MachineChange, parse_machine_message};
 use tetral_runtime_core::ports::context_port::ThreadLoad;
+use tetral_runtime_core::ports::turn_port::{RequestErrorKind, RequestKind, Usage};
 use tetral_runtime_core::prompt::{
     Announced, CacheHint, FrozenPrompt, SegmentKind, StoredPrompt, SystemSegment,
 };
@@ -27,8 +30,9 @@ use tetral_runtime_core::thread::inputs::{
     stored_messages,
 };
 use tetral_runtime_core::thread::snapshot::{
-    EndedRequest, EstimateBase, IdleStop, OpenRequest, OpenRun, RequestFacts, RequestOutcomeKind,
-    RunStanding, ThreadAgent, ThreadFacts, ThreadRole, ThreadSnapshot, ThreadStatus,
+    CompletedRequest, EndedRequest, IdleStop, OpenRequest, OpenRun, RequestFacts,
+    RequestOutcomeKind, RunStanding, StoredSummary, SummaryFacts, ThreadAgent, ThreadFacts,
+    ThreadRole, ThreadSnapshot, ThreadStatus,
 };
 use tetral_runtime_core::tools::calls::{CallTable, Decision, OpenCall, Standing};
 use tetral_runtime_core::tools::catalog::{Tool, ToolSpec};
@@ -80,6 +84,7 @@ pub fn thread_snapshot(
     let developer_messages = developer_messages(&response)?;
     let calls = call_table(&response)?;
     let requests = request_facts(&response)?;
+    let summary = summary_facts(&response, thread)?;
     let prompt = response
         .thread_prompt
         .as_ref()
@@ -113,6 +118,7 @@ pub fn thread_snapshot(
     Ok(ThreadSnapshot {
         facts,
         requests,
+        summary,
         inherited,
         history: Box::new(MemoryContext::of(own)),
         prompt,
@@ -324,6 +330,9 @@ fn thread_facts(
         provider_attempts: RetryAttempt(
             u32::try_from(thread.provider_attempts).map_err(|_| MALFORMED)?,
         ),
+        compaction_attempts: RetryAttempt(
+            u32::try_from(thread.compaction_attempts).map_err(|_| MALFORMED)?,
+        ),
         retry_in,
         stop,
     })
@@ -351,6 +360,12 @@ fn request_facts(
         [] => None,
         [request] => Some(OpenRequest {
             id: ModelRequestId(request.model_request_id.clone()),
+            kind: match request.request_kind.as_str() {
+                "agent_provider_request" => RequestKind::OfAnAgent,
+                "approval_reviewer" => RequestKind::OfAReview,
+                "compaction_summary" => RequestKind::OfASummary,
+                _ => return Err(MALFORMED),
+            },
             start_event: EventId(request.start_event_id.clone()),
             through: ContextSequence(request.context_through_message_sequence),
         }),
@@ -370,23 +385,107 @@ fn request_facts(
                 },
                 run: request.run_id.clone().map(RunId),
                 through: ContextSequence(request.context_through_message_sequence),
+                error: request
+                    .error_kind
+                    .as_deref()
+                    .map(request_error_kind)
+                    .transpose()?
+                    .flatten(),
             })
         })
         .transpose()?;
-    let estimate_base = response
+    let latest_completed = response
         .latest_completed_request
         .as_ref()
         .and_then(|request| {
-            request.usage.as_ref().map(|usage| EstimateBase {
-                input: TokenCount(usage.input_tokens),
-                output: TokenCount(usage.output_tokens),
+            request.usage.as_ref().map(|usage| CompletedRequest {
+                id: ModelRequestId(request.model_request_id.clone()),
+                usage: Usage {
+                    input: TokenCount(usage.input_tokens),
+                    input_uncached: usage.input_uncached_tokens.map(TokenCount),
+                    cache_read: usage.cache_read_input_tokens.map(TokenCount),
+                    cache_creation: usage.cache_creation_input_tokens.map(TokenCount),
+                    output: TokenCount(usage.output_tokens),
+                    reasoning_output: usage.reasoning_output_tokens.map(TokenCount),
+                    total: usage.total_tokens.map(TokenCount),
+                    provider_usage: None,
+                },
                 through: ContextSequence(request.context_through_message_sequence),
             })
         });
     Ok(RequestFacts {
         open,
         latest_ended,
-        estimate_base,
+        latest_completed,
+    })
+}
+
+fn request_error_kind(name: &str) -> Result<Option<RequestErrorKind>, RuntimeFailure> {
+    Ok(Some(match name {
+        "provider_error" => RequestErrorKind::Provider,
+        "context_overflow" => RequestErrorKind::ContextOverflow,
+        "gateway_stream_error" => RequestErrorKind::GatewayStream,
+        "gateway_protocol_error" => RequestErrorKind::GatewayProtocol,
+        "runtime_persistence_error" => RequestErrorKind::RuntimePersistence,
+        "runtime_lost" => RequestErrorKind::RuntimeLost,
+        _ => return Ok(None),
+    }))
+}
+
+fn summary_path(name: &str) -> Result<SummaryPath, RuntimeFailure> {
+    match name {
+        "background" => Ok(SummaryPath::Background),
+        "sync" => Ok(SummaryPath::Sync),
+        _ => Err(MALFORMED),
+    }
+}
+
+fn summary_facts(
+    response: &agent_controller::LoadContextResponse,
+    thread: &agent_controller::LoadedThread,
+) -> Result<SummaryFacts, RuntimeFailure> {
+    let stored = response
+        .stored_summary
+        .as_ref()
+        .map(|summary| {
+            if summary.model_request_id.is_empty() || summary.text.is_empty() {
+                return Err(MALFORMED);
+            }
+            Ok((
+                summary_path(&summary.path)?,
+                StoredSummary {
+                    request: ModelRequestId(summary.model_request_id.clone()),
+                    text: summary.text.as_str().into(),
+                    covers: Covers {
+                        through: Position {
+                            numbering: if summary.covers_through_parent {
+                                Numbering::ParentTurns
+                            } else {
+                                Numbering::OwnEntries
+                            },
+                            sequence: ContextSequence(summary.covers_through_sequence),
+                        },
+                        parts: u64::try_from(summary.covered_parts).map_err(|_| MALFORMED)?,
+                    },
+                },
+            ))
+        })
+        .transpose()?;
+    Ok(SummaryFacts {
+        stored,
+        background_failures: u32::try_from(thread.background_summary_failures)
+            .map_err(|_| MALFORMED)?,
+        latest_path: response
+            .latest_compaction_path
+            .as_deref()
+            .map(summary_path)
+            .transpose()?,
+        run_inputs: response
+            .open_run_committed_input_ids
+            .iter()
+            .cloned()
+            .map(RuntimeInputId)
+            .collect(),
     })
 }
 

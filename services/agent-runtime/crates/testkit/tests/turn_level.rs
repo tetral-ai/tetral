@@ -650,6 +650,7 @@ fn a_delivered_input_runs_one_turn_to_idle_with_its_reply_stored_as_it_arrives_a
                 vec![
                     run_start("rin_1"),
                     the_prompt(),
+                    json!("token"),
                     commit("rin_1"),
                     request_start(request, 1),
                     json!("token"),
@@ -783,6 +784,7 @@ fn a_model_request_that_fails_retryably_is_asked_again_after_its_backoff_until_t
                 vec![
                     run_start("rin_1"),
                     the_prompt(),
+                    json!("token"),
                     commit("rin_1"),
                     request_start("mreq_1_1_0", 1),
                     json!("token"),
@@ -866,12 +868,18 @@ fn a_failure_that_no_retry_mends_ends_its_request_and_the_turn_after_one_attempt
             let ended = turn.taken();
             let stream_dropped = stream.map(|stream| stream.is_dropped());
             let next = turn.deliver("rin_2").answer().await;
-            let model = turn.until_the_model_is_asked().await;
+            let asked = turn.until_the_model_is_asked().await.request();
+            let named = asked
+                .model_request_id
+                .split("_s")
+                .next()
+                .unwrap_or_default();
             seen.push((
                 ended,
                 stream_dropped,
                 next,
-                model.request().model_request_id,
+                asked.request_kind(),
+                named.to_owned(),
             ));
             turn.harness.root.close().await;
         }
@@ -894,7 +902,13 @@ fn a_failure_that_no_retry_mends_ends_its_request_and_the_turn_after_one_attempt
                 &format!("the provider said {code}"),
             )
         };
-        let next = || (accepted(), "mreq_5_2_0".to_owned());
+        let next = || {
+            (
+                accepted(),
+                gateway::ProviderRequestKind::AgentProviderRequest,
+                "mreq_5_2_0".to_owned(),
+            )
+        };
         assert_eq!(
             seen,
             vec![
@@ -902,20 +916,43 @@ fn a_failure_that_no_retry_mends_ends_its_request_and_the_turn_after_one_attempt
                     provider("credential_required"),
                     Some(true),
                     next().0,
-                    next().1
+                    next().1,
+                    next().2
                 ),
-                (provider("context_overflow"), Some(true), next().0, next().1),
+                (
+                    vec![
+                        end(
+                            "mreq_1_1_0",
+                            json!({
+                                "error": "context_overflow",
+                                "turn_error": [
+                                    "model_request_failed_error",
+                                    "The conversation could not be compacted: the conversation cannot be shortened to fit the model's context window.",
+                                    "exhausted",
+                                    "retries_exhausted"
+                                ],
+                            }),
+                        ),
+                        idle("evt_1", "retries_exhausted"),
+                    ],
+                    Some(true),
+                    accepted(),
+                    gateway::ProviderRequestKind::CompactionSummary,
+                    "mreq_5_1_0".to_owned()
+                ),
                 (
                     ended("gateway_stream_error", "unknown_error", "internal error"),
                     None,
                     next().0,
-                    next().1
+                    next().1,
+                    next().2
                 ),
                 (
                     ended("gateway_protocol_error", "unknown_error", "internal error"),
                     Some(true),
                     next().0,
-                    next().1
+                    next().1,
+                    next().2
                 ),
             ]
         );
@@ -943,6 +980,7 @@ fn a_request_above_the_gateways_bound_reaches_no_gateway_and_ends_its_turn_after
                 vec![
                     run_start("rin_1"),
                     the_prompt(),
+                    json!("token"),
                     commit("rin_1"),
                     request_start("mreq_1_1_0", 1),
                     json!("token"),
@@ -1458,7 +1496,7 @@ fn the_first_turn_stores_a_prompt_of_the_agent_the_drives_with_their_settings_an
         ));
         system.push(computers_segment(CLOUD_AND_MAC_TEXT));
         assert_eq!(
-            (&first_sent[..4], first_asked),
+            (&first_sent[..5], first_asked),
             (
                 &[
                     run_start("rin_1"),
@@ -1474,6 +1512,7 @@ fn the_first_turn_stores_a_prompt_of_the_agent_the_drives_with_their_settings_an
                         "announced": announced(1, drives, &["comp_laptop", "comp_mac"]),
                         "replaces": null,
                     }}),
+                    json!("token"),
                     commit("rin_1"),
                 ][..],
                 model_request_under("mreq_1_1_0", "evt_2", system.clone(), vec![user("hello")]),
@@ -1562,6 +1601,7 @@ fn drive_settings_that_cannot_be_read_fail_the_model_request_retryably_and_no_mo
                     "announced": announced(1, json!([scratch()]), &["comp_laptop"]),
                     "replaces": null,
                 }}),
+                json!("token"),
                 commit("rin_1"),
                 request_start("mreq_1_1_1", 1),
                 json!("token"),
@@ -1617,6 +1657,7 @@ fn an_input_that_reaches_a_run_before_its_input_is_committed_is_left_out_of_that
                 vec![
                     run_start("rin_1"),
                     the_prompt(),
+                    json!("token"),
                     commit("rin_1"),
                     request_start("mreq_1_1_0", 1),
                     json!("token"),
@@ -1738,6 +1779,7 @@ fn a_turn_that_ends_with_an_error_before_its_input_was_committed_is_read_again_f
                 accepted(),
                 &[run_start("rin_2"), json!({"drives": ["drive_scratch"]})][..],
                 &[
+                    json!("token"),
                     commit("rin_2"),
                     request_start("mreq_11_2_0", 2),
                     json!("token"),
@@ -1875,6 +1917,7 @@ fn a_thread_loaded_after_changes_it_was_not_told_tells_them_in_one_notice_of_eac
             (
                 vec![
                     run_start("rin_1"),
+                    json!("token"),
                     notice(
                         "notice:catchup:3:computers_removed",
                         removed,
@@ -2470,7 +2513,12 @@ fn an_interrupt_that_meets_a_run_before_its_input_is_committed_commits_that_inpu
             (
                 accepted(),
                 accepted(),
-                vec![run_start("rin_a"), the_prompt(), commit("rin_a")],
+                vec![
+                    run_start("rin_a"),
+                    the_prompt(),
+                    json!("token"),
+                    commit("rin_a")
+                ],
                 vec![],
                 interrupt_accepted(),
                 vec![
@@ -3019,6 +3067,7 @@ fn a_recovery_loads_its_thread_under_its_call_and_its_source_and_the_run_goes_on
                 ),
                 recovery_accepted(),
                 vec![
+                    json!("token"),
                     request_start("mreq_run_1_1", 1),
                     json!("token"),
                     asked("mreq_run_1_1", 0),

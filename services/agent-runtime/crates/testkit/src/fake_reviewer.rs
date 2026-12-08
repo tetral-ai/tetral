@@ -265,7 +265,7 @@ impl ReviewerPort for FakeReviewerPort {
         _owner: &Spawner,
         review: ReviewToken,
         recorded: W,
-    ) -> impl Future<Output = ()> + Send + 'static
+    ) -> impl Future<Output = Option<Arc<Conversation>>> + Send + 'static
     where
         W: Future<Output = Recorded> + Send + 'static,
     {
@@ -273,6 +273,7 @@ impl ReviewerPort for FakeReviewerPort {
         async move {
             let recorded = recorded.await;
             let _ = cleanups.send(Cleaned { review, recorded });
+            None
         }
     }
 }

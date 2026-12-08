@@ -14,9 +14,15 @@ export type ReplyEvent =
   | { readonly type: "tool_call"; readonly name: string; readonly arguments: Readonly<Record<string, unknown>> };
 
 export type Answer =
-  | { readonly kind: "reply"; readonly events: readonly ReplyEvent[]; readonly cut?: { readonly kind: "disconnect" | "stall"; readonly after_chunks: number }; readonly pause_after_tool_calls?: number; readonly usage?: { readonly input_tokens: number; readonly output_tokens: number } }
+  | { readonly kind: "reply"; readonly events: readonly ReplyEvent[]; readonly cut?: { readonly kind: "disconnect" | "stall"; readonly after_chunks: number }; readonly pause_after_tool_calls?: number; readonly usage?: Usage }
   | { readonly kind: "error"; readonly status: number; readonly message: string; readonly headers?: Readonly<Record<string, string>> }
   | { readonly kind: "redirect"; readonly status: number; readonly location: string };
+
+export interface Usage {
+  readonly input_tokens: number;
+  readonly output_tokens: number;
+  readonly cached_input_tokens?: number;
+}
 
 export interface Expectation {
   readonly id: string;
@@ -235,7 +241,7 @@ export async function startFakeProvider(options: { readonly port: number; readon
             const frame = frames.shift();
             if (frame !== undefined) {
               sent.read(frame);
-              controller.enqueue(usage === undefined ? frame : withUsage(frame, usage));
+              controller.enqueue(usage === undefined ? frame : withUsage(frame, usage, route));
               return;
             }
             const part = await reader.read();
@@ -290,8 +296,8 @@ export async function startFakeProvider(options: { readonly port: number; readon
     }
     if (request.method === "POST" && path.length === 1 && path[0] === "expectations") {
       const expectation = await request.json() as Expectation;
-      if (expectation.answer.kind === "reply" && expectation.answer.usage !== undefined && expectation.route !== "anthropic-messages") {
-        return Response.json({ error: "a reply states its usage only on the route anthropic-messages" }, { status: 400 });
+      if (expectation.answer.kind === "reply" && expectation.answer.usage !== undefined && expectation.route !== "anthropic-messages" && expectation.route !== "openai-responses") {
+        return Response.json({ error: "a reply states its usage only on a route whose stream reports it: anthropic-messages or openai-responses" }, { status: 400 });
       }
       if (expectation.answer.kind === "reply" && expectation.answer.pause_after_tool_calls !== undefined && expectation.route !== "anthropic-messages" && expectation.route !== "openai-responses") {
         return Response.json({ error: "a reply pauses after a tool call only on a route whose stream marks the call's end: anthropic-messages or openai-responses" }, { status: 400 });
@@ -389,17 +395,31 @@ function matches(expectation: Expectation, route: Route | "", credential: string
     (expectation.contains === undefined || body.includes(expectation.contains));
 }
 
-function withUsage(frame: Uint8Array, usage: { readonly input_tokens: number; readonly output_tokens: number }): Uint8Array {
+function withUsage(frame: Uint8Array, usage: Usage, route: Route | ""): Uint8Array {
+  const cached = usage.cached_input_tokens ?? 0;
   const lines = new TextDecoder().decode(frame).split("\n").map((line) => {
     if (!line.startsWith("data:")) return line;
-    let data: { type?: string; message?: { usage?: Record<string, unknown> }; usage?: Record<string, unknown> };
+    let data: { type?: string; message?: { usage?: Record<string, unknown> }; usage?: Record<string, unknown>; response?: { usage?: Record<string, unknown> | null } };
     try {
       data = JSON.parse(line.slice(5)) as typeof data;
     } catch {
       return line;
     }
+    if (route === "openai-responses") {
+      if (data.type !== "response.completed" || data.response === undefined) return line;
+      data.response.usage = {
+        ...(data.response.usage ?? {}),
+        input_tokens: usage.input_tokens + cached,
+        input_tokens_details: { cached_tokens: cached },
+        output_tokens: usage.output_tokens,
+        output_tokens_details: { reasoning_tokens: 0 },
+        total_tokens: usage.input_tokens + cached + usage.output_tokens,
+      };
+      return "data: " + JSON.stringify(data);
+    }
     if (data.type === "message_start" && data.message?.usage !== undefined) {
       data.message.usage["input_tokens"] = usage.input_tokens;
+      data.message.usage["cache_read_input_tokens"] = cached;
       return "data: " + JSON.stringify(data);
     }
     if (data.type === "message_delta" && data.usage !== undefined) {

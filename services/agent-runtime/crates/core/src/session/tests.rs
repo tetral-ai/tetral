@@ -7,7 +7,10 @@ use tetral_observability::{Telemetry, TelemetryOptions};
 use tetral_runtime_kernel::{Instant, now, within};
 
 use super::*;
+use crate::compaction::BackgroundSummaries;
+use crate::compaction::estimate::WindowLimits;
 use crate::context::ContextPart;
+use crate::failures::TurnWriteError;
 use crate::ids::{DriveId, HandoffId, SessionThreadId, TargetRuntimeId};
 use crate::ids::{EventId, RunId};
 use crate::ports::context_port::{
@@ -32,8 +35,14 @@ use crate::ports::turn_port::{
     RequestStarted, RunStart, RunStarted, Terminated, Termination, ToolResultWrite, TurnStop,
     WriteResult,
 };
+use crate::ports::turn_port::{
+    CompactionCommit, CompactionCommitted, SpansRecord, SpansRecorded, SummaryStore, SummaryStored,
+    SummaryVoid, SummaryVoided, Tries,
+};
 use crate::prompt::{Announced, FrozenPrompt};
+use crate::review::conversation::Conversation;
 use crate::scope::{Binding, ThreadScope};
+use crate::thread::snapshot::ThreadRole;
 use crate::thread::snapshot::ThreadSnapshot;
 
 const ANSWER_WAIT: Duration = Duration::from_secs(1);
@@ -190,6 +199,45 @@ impl TurnPort for CannedAgentController {
         _scope: &ThreadScope,
         _end: RequestEnd,
     ) -> WriteResult<RequestEnded> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn store_summary(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _store: &SummaryStore,
+        _tries: Tries,
+    ) -> Result<SummaryStored, TurnWriteError> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn commit_compaction(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _commit: CompactionCommit,
+    ) -> Result<CompactionCommitted, TurnWriteError> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn void_summary(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _void: &SummaryVoid,
+        _tries: Tries,
+    ) -> Result<SummaryVoided, TurnWriteError> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
+
+    async fn record_spans(
+        &self,
+        _owner: &Spawner,
+        _scope: &ThreadScope,
+        _record: &SpansRecord,
+        _tries: Tries,
+    ) -> Result<SpansRecorded, TurnWriteError> {
         panic!("{ONLY_THE_COLD_LOAD}")
     }
 
@@ -376,6 +424,15 @@ impl ModelPort for CannedAgentController {
     async fn request(&self, _request: ModelRequest<'_>) -> Result<NoModelStream, ModelFailure> {
         panic!("{ONLY_THE_COLD_LOAD}")
     }
+
+    async fn describe_limits(
+        &self,
+        _scope: &ThreadScope,
+        _role: ThreadRole,
+        _model: &str,
+    ) -> Result<WindowLimits, ModelFailure> {
+        panic!("{ONLY_THE_COLD_LOAD}")
+    }
 }
 
 impl ProcessPort for CannedAgentController {
@@ -503,11 +560,11 @@ impl ReviewerPort for UnaskedReviewer {
         _owner: &Spawner,
         (): (),
         _recorded: W,
-    ) -> impl Future<Output = ()> + Send + 'static
+    ) -> impl Future<Output = Option<Arc<Conversation>>> + Send + 'static
     where
         W: Future<Output = Recorded> + Send + 'static,
     {
-        std::future::ready(())
+        std::future::ready(None)
     }
 }
 
@@ -617,6 +674,7 @@ impl Harness {
             thread_idle: Duration::from_millis(1_800_000),
             provider_stream_limit: Duration::from_millis(1_800_000),
             developer_message_budget: crate::ids::ByteCount(80_000),
+            background_summaries: BackgroundSummaries::Enabled,
         };
         let registry = Registry::new(
             &root.spawner(),

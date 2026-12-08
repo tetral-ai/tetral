@@ -663,6 +663,18 @@ stopped leaves the seat's conversation as it was. The seat is free again at
 once when the review left no work on the reviewer thread, and when its task
 has settled that work otherwise.
 
+A trunk review whose conversation would reach the ceiling of the reviewer's
+model compacts it first, synchronously, with a summary request of the kind
+`APPROVAL_REVIEWER_COMPACTION` that asks for no output schema. The seat stays
+busy until that compaction is committed or ends, past the review's deadline
+too, so a review that starts meanwhile runs beside the trunk. A committed
+compaction resets the seat's `Cursors` and the rows it held, so the next trunk
+review sends again after the checkpoint what the summary may have left out.
+A review beside the trunk never compacts: when the conversation it would copy
+reaches the ceiling, it starts as a first review. A reviewer's summary request
+that is open when its Runtime is lost is ended by the loss repair, with no
+recovery queued for the reviewer.
+
 ### The reviewer
 
 `ApprovalReviewer` (`review/reviewer.rs`) is the `ReviewerPort` of the

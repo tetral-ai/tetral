@@ -9,6 +9,7 @@ use tetral_runtime_kernel::{
     SharedWork, Spawner, StopSignal, Stopped, Task, TaskFailure, bounded_queue, now, race, sleep,
 };
 
+use crate::compaction::BackgroundSummaries;
 use crate::failures::RuntimeFailure;
 use crate::grpc_code::GrpcCode;
 use crate::ids::{
@@ -150,6 +151,7 @@ pub struct RegistrySettings {
     pub thread_idle: Duration,
     pub provider_stream_limit: Duration,
     pub developer_message_budget: ByteCount,
+    pub background_summaries: BackgroundSummaries,
 }
 
 #[derive(Clone)]
@@ -2004,6 +2006,8 @@ where
             machine_table: Arc::clone(&self.held.machine_table),
             first_turn,
             provider_retries: self.held.retry_budgets.provider_reschedule,
+            compaction_retries: self.held.retry_budgets.compaction_reschedule,
+            background: self.settings.background_summaries,
             stream_limit: self.settings.provider_stream_limit,
             calls: self.calls.clone(),
             model: self.model.clone(),

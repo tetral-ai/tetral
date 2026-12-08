@@ -413,15 +413,15 @@ func (s *PostgreSQLStore) CommitCompaction(ctx context.Context, request *agentco
 		case summaryVoided:
 			return status.Error(codes.FailedPrecondition, "a void summary is not swapped in")
 		}
-		covered, err := coveredPartsTx(ctx, tx, scope, summary)
-		if err != nil {
-			return err
-		}
-		if covered != summary.CoveredParts {
-			response = &agentcontrollerv1.CommitCompactionResponse{Outcome: &agentcontrollerv1.CommitCompactionResponse_EntryChanged{EntryChanged: &agentcontrollerv1.CommitCompactionEntryChanged{}}}
-			return nil
-		}
 		if !reviewer {
+			covered, err := coveredPartsTx(ctx, tx, scope, summary)
+			if err != nil {
+				return err
+			}
+			if covered != summary.CoveredParts {
+				response = &agentcontrollerv1.CommitCompactionResponse{Outcome: &agentcontrollerv1.CommitCompactionResponse_EntryChanged{EntryChanged: &agentcontrollerv1.CommitCompactionEntryChanged{}}}
+				return nil
+			}
 			version, found, err := lockThreadPromptVersionTx(ctx, tx, scope)
 			if err != nil {
 				return err

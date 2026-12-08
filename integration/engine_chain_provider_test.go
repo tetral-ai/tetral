@@ -59,6 +59,13 @@ type providerAnswer struct {
 	Message             string               `json:"message,omitempty"`
 	Headers             map[string]string    `json:"headers,omitempty"`
 	Location            string               `json:"location,omitempty"`
+	Usage               *providerUsage       `json:"usage,omitempty"`
+}
+
+type providerUsage struct {
+	InputTokens       int `json:"input_tokens"`
+	OutputTokens      int `json:"output_tokens"`
+	CachedInputTokens int `json:"cached_input_tokens,omitempty"`
 }
 
 type providerExpectation struct {

@@ -463,6 +463,9 @@ impl<'r> ToolTurns<'r> {
             self.asked_of_reviewers.push(request.clone());
             return request;
         }
+        if request.request_kind() == gateway::ProviderRequestKind::CompactionSummary {
+            return request;
+        }
         let kept = stored.provider_context();
         let apart = request
             .context

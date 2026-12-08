@@ -12,6 +12,7 @@ use tetral_runtime_core::ids::{
 };
 use tetral_runtime_core::machine_table::parse_machine_message;
 use tetral_runtime_core::ports::context_port::{LoadCause, ThreadLoad};
+use tetral_runtime_core::ports::turn_port::{RequestErrorKind, RequestKind, Usage};
 use tetral_runtime_core::review::messages::{EarlierMessages, LoadedMessages, MessageRow};
 use tetral_runtime_core::review::settings::DenialCount;
 use tetral_runtime_core::scope::{Binding, ThreadScope};
@@ -20,7 +21,7 @@ use tetral_runtime_core::thread::inputs::{
     ThreadInputs, UserMessage, delivered_messages, stored_messages,
 };
 use tetral_runtime_core::thread::snapshot::{
-    EndedRequest, EstimateBase, OpenRequest, OpenRun, RequestFacts, RequestOutcomeKind,
+    CompletedRequest, EndedRequest, OpenRequest, OpenRun, RequestFacts, RequestOutcomeKind,
     RunStanding, ThreadAgent,
 };
 use tetral_runtime_core::tools::calls::{Decision, Standing};
@@ -1049,6 +1050,8 @@ fn a_loaded_thread_keeps_each_requests_identity_and_counts_and_not_the_providers
         start_event_id: format!("evt_{id}"),
         context_through_message_sequence: 4,
         state: state.to_owned(),
+        request_kind: "agent_provider_request".to_owned(),
+        error_kind: (state == "failed").then(|| "context_overflow".to_owned()),
         run_id: Some("evt_run".to_owned()),
         usage: Some(agent_controller::RequestUsage {
             input_tokens: 45,
@@ -1078,6 +1081,7 @@ fn a_loaded_thread_keeps_each_requests_identity_and_counts_and_not_the_providers
         RequestFacts {
             open: Some(OpenRequest {
                 id: ModelRequestId("mreq_open".to_owned()),
+                kind: RequestKind::OfAnAgent,
                 start_event: tetral_runtime_core::ids::EventId("evt_mreq_open".to_owned()),
                 through: ContextSequence(4),
             }),
@@ -1086,10 +1090,16 @@ fn a_loaded_thread_keeps_each_requests_identity_and_counts_and_not_the_providers
                 outcome: RequestOutcomeKind::Failed,
                 run: Some(RunId("evt_run".to_owned())),
                 through: ContextSequence(4),
+                error: Some(RequestErrorKind::ContextOverflow),
             }),
-            estimate_base: Some(EstimateBase {
-                input: TokenCount(45),
-                output: TokenCount(12),
+            latest_completed: Some(CompletedRequest {
+                id: ModelRequestId("mreq_completed".to_owned()),
+                usage: Usage {
+                    input: TokenCount(45),
+                    cache_read: Some(TokenCount(3)),
+                    output: TokenCount(12),
+                    ..Usage::default()
+                },
                 through: ContextSequence(4),
             }),
         }
