@@ -2,6 +2,8 @@ mod review_turns;
 mod runtime_commands;
 mod tool_turns;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -1893,6 +1895,17 @@ fn written_beside(turns: &ToolTurns<'_>) -> Vec<Value> {
         .collect()
 }
 
+fn counted_panics() -> Arc<AtomicUsize> {
+    let panics = Arc::new(AtomicUsize::new(0));
+    let counted = panics.clone();
+    let reported = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        reported(info);
+    }));
+    panics
+}
+
 fn answer_the_making_stale(making: HeldCall) {
     let _ = making.answer(&agent_controller::EnsureApprovalReviewerSidecarResponse {
         outcome: Some(
@@ -1960,6 +1973,7 @@ async fn the_reviewer_asks_to_look(turns: &mut ToolTurns<'_>, after: Duration) -
 }
 
 fn a_write_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline(write: StateWrite) {
+    let panics = counted_panics();
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
     let seen = [AtTheDeadline::Awaited, AtTheDeadline::Ready].map(|at| {
@@ -2047,6 +2061,11 @@ fn a_write_answered_as_the_deadline_passes_leaves_the_review_past_its_deadline(w
             )
         })
     });
+    assert_eq!(
+        panics.load(Ordering::SeqCst),
+        0,
+        "no task panicked with the answer of {write:?} ready or awaited"
+    );
     let [awaited, ready] = seen;
     assert_eq!(
         (&ready.0.records, &ready.0.decisions, &ready.1, ready.3),
@@ -2197,9 +2216,10 @@ type SeenOfAMaking = (
 );
 
 fn a_making_answered_as_the_deadline_passes(making: Making) -> [SeenOfAMaking; 2] {
+    let panics = counted_panics();
     let recorded = recorded_telemetry();
     let _installed = recorded.telemetry.install_scoped();
-    [AtTheDeadline::Awaited, AtTheDeadline::Ready].map(|at| {
+    let seen = [AtTheDeadline::Awaited, AtTheDeadline::Ready].map(|at| {
         run(TestClock::Paused, async {
             let mut turns = turns_of(&recorded);
             let (_streams, look, cancel, _lost_of_its_own_limit) =
@@ -2255,7 +2275,13 @@ fn a_making_answered_as_the_deadline_passes(making: Making) -> [SeenOfAMaking; 2
                 asked_after,
             )
         })
-    })
+    });
+    assert_eq!(
+        panics.load(Ordering::SeqCst),
+        0,
+        "no task panicked with the answer of the making ready or awaited"
+    );
+    seen
 }
 
 #[test]
