@@ -114,7 +114,11 @@ impl StoredThread {
                 covers_through_sequence: row.covers_through,
                 covers_through_parent: false,
                 covered_parts: row.covered_parts,
-                counted_input_ids: summaries.counted.get(&row.request).cloned().unwrap_or_default(),
+                counted_input_ids: summaries
+                    .counted
+                    .get(&row.request)
+                    .cloned()
+                    .unwrap_or_default(),
             });
         load.latest_compaction_path = summaries.latest_path.map(str::to_owned);
         load.latest_compaction_run_id = summaries.latest_run.clone();
