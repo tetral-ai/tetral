@@ -1,0 +1,29 @@
+[package]
+name = "tetral-script-host"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+codex-code-mode-protocol = { git = "https://github.com/openai/codex", rev = "6aaac694803004a63c6f393d153c96d22521a6b9" }
+hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
+tokio = { version = "=1.54.1", default-features = false, features = ["io-util", "process", "rt", "sync"] }
+tonic = { version = "=0.14.9", default-features = false, features = ["codegen", "transport"] }
+tower = { version = "=0.5.3", default-features = false, features = ["util"] }
+
+[dev-dependencies]
+libc = { version = "=0.2.186" }
+serde_json = { version = "=1.0.154" }
+tokio = { version = "=1.54.1", default-features = false, features = ["macros", "rt-multi-thread", "time"] }
+tokio-stream = { version = "=0.1.18" }
+
+[lints.rust]
+unused_must_use = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+print_stdout = "deny"
+dbg_macro = "deny"
+let_underscore_future = "deny"

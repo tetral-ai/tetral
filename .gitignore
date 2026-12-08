@@ -4,6 +4,7 @@ node_modules/
 dist/
 cli/target/
 services/agent-runtime/target/
+services/script-host/target/
 out/
 coverage/
 coverage.out

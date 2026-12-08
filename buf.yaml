@@ -3,9 +3,12 @@ modules:
   - path: services/agent-controller/proto
   - path: services/agent-runtime/proto
   - path: services/gateway/proto
+  - path: services/script-host/proto
 lint:
   use:
     - STANDARD
+  ignore:
+    - services/script-host/proto
   # These internal services intentionally share semantic command/transition
   # envelopes; keep every unrelated STANDARD rule enabled.
   ignore_only:

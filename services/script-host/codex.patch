@@ -1,0 +1,3127 @@
+diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
+index 1eb38f3286844da5e7b65311bb8fae582afb75cc..88b800befbeaafc8a488a81766da304acc774352 100644
+--- a/codex-rs/Cargo.lock
++++ b/codex-rs/Cargo.lock
+@@ -287,7 +287,7 @@ checksum = "2a4385e2e34eb35d6b3efe798b9eb88096925d87726c0798709bf56d9ed84af3"
+ 
+ [[package]]
+ name = "app_test_support"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "base64 0.22.1",
+@@ -1888,7 +1888,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-agent-extension"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-core",
+@@ -1900,7 +1900,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-agent-graph-store"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-protocol",
+  "codex-state",
+@@ -1915,7 +1915,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-agent-identity"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "base64 0.22.1",
+@@ -1935,7 +1935,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-agent-message-board-client"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "chrono",
+@@ -1958,7 +1958,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-agent-message-board-extension"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-extension-api",
+  "codex-message-board",
+@@ -1972,7 +1972,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-agent-roles"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-config",
+  "codex-file-system",
+@@ -1985,7 +1985,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-analytics"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-app-server-protocol",
+  "codex-git-utils",
+@@ -2008,7 +2008,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-ansi-escape"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "ansi-to-tui",
+  "pretty_assertions",
+@@ -2019,7 +2019,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-api"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "assert_matches",
+@@ -2057,7 +2057,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-app-server"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "app_test_support",
+@@ -2175,7 +2175,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-app-server-client"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-app-server",
+  "codex-app-server-protocol",
+@@ -2202,7 +2202,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-app-server-daemon"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "blake3",
+@@ -2232,7 +2232,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-app-server-protocol"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-app-server-protocol-noop-macros",
+@@ -2266,11 +2266,11 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-app-server-protocol-noop-macros"
+-version = "0.0.0"
++version = "0.164.0"
+ 
+ [[package]]
+ name = "codex-app-server-test-client"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "clap",
+@@ -2292,7 +2292,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-app-server-transport"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "axum",
+  "base64 0.22.1",
+@@ -2335,7 +2335,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-apply-patch"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "assert_cmd",
+@@ -2355,7 +2355,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-arg0"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-apply-patch",
+@@ -2378,7 +2378,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-async-utils"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "pretty_assertions",
+  "rand 0.9.3",
+@@ -2388,7 +2388,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-attachment-store"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "pretty_assertions",
+  "serde",
+@@ -2398,7 +2398,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-aws-auth"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "aws-config",
+  "aws-credential-types",
+@@ -2424,7 +2424,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-backend-client"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-api",
+@@ -2444,7 +2444,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-backend-openapi-models"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "serde",
+  "serde_json",
+@@ -2453,7 +2453,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-build-info"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-install-context",
+  "pretty_assertions",
+@@ -2466,7 +2466,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-bwrap"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "cc",
+  "libc",
+@@ -2475,7 +2475,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-chatgpt"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "clap",
+@@ -2497,7 +2497,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-cli"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "app_test_support",
+@@ -2601,7 +2601,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-client"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-http-client",
+  "eventsource-stream",
+@@ -2615,7 +2615,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-cloud-client"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "async-stream",
+@@ -2639,7 +2639,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-cloud-config"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "base64 0.22.1",
+  "chrono",
+@@ -2665,7 +2665,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-cloud-tasks"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "chrono",
+@@ -2698,7 +2698,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-cloud-tasks-client"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "chrono",
+@@ -2713,7 +2713,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-cloud-tasks-mock-client"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "chrono",
+  "codex-cloud-tasks-client",
+@@ -2722,7 +2722,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-code-mode"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-code-mode-protocol",
+  "codex-http-client",
+@@ -2746,7 +2746,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-code-mode-host"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "axum",
+@@ -2760,6 +2760,7 @@ dependencies = [
+  "codex-protocol",
+  "codex-utils-cargo-bin",
+  "futures",
++ "libc",
+  "pretty_assertions",
+  "prost",
+  "serde_json",
+@@ -2775,7 +2776,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-code-mode-protocol"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-protocol",
+  "glob",
+@@ -2793,7 +2794,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-code-mode-runtime"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "base64 0.22.1",
+  "codex-code-mode-protocol",
+@@ -2811,11 +2812,11 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-collaboration-mode-templates"
+-version = "0.0.0"
++version = "0.164.0"
+ 
+ [[package]]
+ name = "codex-config"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "base64 0.22.1",
+@@ -2868,7 +2869,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-config-schema"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "clap",
+@@ -2877,7 +2878,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-connectors"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "arc-swap",
+@@ -2899,7 +2900,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-connectors-extension"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-connectors",
+  "codex-core-plugins",
+@@ -2913,7 +2914,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-context-fragments"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-protocol",
+  "codex-protocol-test-support",
+@@ -2924,7 +2925,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-core"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "arc-swap",
+@@ -3070,7 +3071,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-core-api"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-analytics",
+  "codex-app-server-protocol",
+@@ -3093,7 +3094,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-core-plugin-common"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-utils-absolute-path",
+  "semver",
+@@ -3104,7 +3105,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-core-plugins"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "chrono",
+@@ -3161,7 +3162,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-diagnostics"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "libc",
+  "pretty_assertions",
+@@ -3169,7 +3170,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-direct-tool-timing"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-utils-critical-path",
+  "pretty_assertions",
+@@ -3177,7 +3178,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-exec"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "assert_cmd",
+@@ -3230,7 +3231,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-exec-server"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "arc-swap",
+@@ -3302,7 +3303,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-exec-server-protocol"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "base64 0.22.1",
+  "codex-file-system",
+@@ -3320,7 +3321,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-exec-server-test-support"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-exec-server",
+@@ -3335,7 +3336,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-execpolicy"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "clap",
+@@ -3353,7 +3354,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-experimental-api-macros"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "proc-macro2",
+  "quote",
+@@ -3362,7 +3363,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-extension-api"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-api",
+  "codex-config",
+@@ -3385,7 +3386,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-extension-items"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-utils-absolute-path",
+  "pretty_assertions",
+@@ -3397,7 +3398,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-external-agent-migration"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "chrono",
+  "codex-analytics",
+@@ -3428,7 +3429,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-features"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-network-proxy",
+  "codex-protocol",
+@@ -3442,7 +3443,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-feedback"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "bytes",
+@@ -3470,7 +3471,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-file-search"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "clap",
+@@ -3486,7 +3487,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-file-system"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "bytes",
+  "codex-protocol",
+@@ -3500,7 +3501,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-file-watcher"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "notify",
+  "pretty_assertions",
+@@ -3511,7 +3512,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-git-attribution"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-backend-client",
+  "codex-extension-api",
+@@ -3524,7 +3525,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-git-utils"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "chrono",
+@@ -3552,7 +3553,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-goal-extension"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "chrono",
+@@ -3577,7 +3578,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-guardian-context"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-context-fragments",
+  "codex-history",
+@@ -3590,7 +3591,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-guardian-reviewer"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-analytics",
+@@ -3615,7 +3616,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-guardian-v2"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-analytics",
+@@ -3654,7 +3655,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-history"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-protocol",
+@@ -3666,7 +3667,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-history-notes-extension"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-analytics",
+  "codex-client",
+@@ -3691,7 +3692,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-home"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-extension-api",
+  "codex-utils-absolute-path",
+@@ -3703,7 +3704,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-hooks"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "async-channel",
+@@ -3732,7 +3733,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-http-client"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "bytes",
+  "codex-utils-cargo-bin",
+@@ -3772,7 +3773,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-image-generation-extension"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "base64 0.22.1",
+  "codex-api",
+@@ -3804,7 +3805,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-install-context"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-utils-absolute-path",
+  "codex-utils-home-dir",
+@@ -3817,7 +3818,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-keyring-store"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "keyring",
+  "pretty_assertions",
+@@ -3828,7 +3829,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-linux-sandbox"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "clap",
+  "codex-core",
+@@ -3857,7 +3858,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-lmstudio"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-core",
+  "codex-http-client",
+@@ -3871,7 +3872,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-login"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "base64 0.22.1",
+@@ -3917,7 +3918,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-mcp"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "arc-swap",
+@@ -3960,7 +3961,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-mcp-extension"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "axum",
+@@ -3993,7 +3994,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-memories-extension"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-core",
+  "codex-extension-api",
+@@ -4015,7 +4016,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-memories-read"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-protocol",
+  "codex-shell-command",
+@@ -4025,7 +4026,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-memories-write"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "chrono",
+@@ -4062,7 +4063,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-mermaid"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "insta",
+  "pretty_assertions",
+@@ -4071,7 +4072,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-message-board"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "base64 0.22.1",
+  "caseless",
+@@ -4094,7 +4095,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-message-history"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-config",
+  "memchr",
+@@ -4108,7 +4109,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-model-provider"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "base64 0.22.1",
+  "chrono",
+@@ -4142,7 +4143,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-model-provider-info"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-client",
+  "codex-http-client",
+@@ -4160,7 +4161,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-models-manager"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "chrono",
+  "codex-http-client",
+@@ -4179,7 +4180,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-multi-env-copy-file"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-config",
+@@ -4205,7 +4206,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-mxc-sandbox"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-network-proxy",
+@@ -4226,7 +4227,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-network-proxy"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "base64 0.22.1",
+@@ -4275,7 +4276,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-ollama"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "assert_matches",
+  "async-stream",
+@@ -4295,7 +4296,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-otel"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "bytes",
+  "chrono",
+@@ -4332,7 +4333,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-otel-trace-websocket"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "axum",
+@@ -4343,7 +4344,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-plugin"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-config",
+  "codex-core-plugin-common",
+@@ -4358,7 +4359,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-process-hardening"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "libc",
+  "pretty_assertions",
+@@ -4366,7 +4367,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-prompts"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-collaboration-mode-templates",
+@@ -4384,7 +4385,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-protocol"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "chardetng",
+@@ -4430,14 +4431,14 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-protocol-test-support"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-protocol",
+ ]
+ 
+ [[package]]
+ name = "codex-queue-extension"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-core",
+@@ -4458,7 +4459,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-realtime-webrtc"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-build-info",
+@@ -4477,7 +4478,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-response-debug-context"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "base64 0.22.1",
+  "codex-api",
+@@ -4488,7 +4489,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-responses-api-proxy"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "bytes",
+@@ -4512,7 +4513,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-rmcp-client"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "axum",
+@@ -4563,7 +4564,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-rollout"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "chrono",
+@@ -4596,7 +4597,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-rollout-trace"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-code-mode",
+@@ -4612,7 +4613,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-runtime-agent-instance"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "base64 0.22.1",
+  "codex-agent-identity",
+@@ -4638,7 +4639,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-sandboxing"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-mxc-sandbox",
+@@ -4666,7 +4667,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-secrets"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "age",
+  "anyhow",
+@@ -4687,7 +4688,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-shell-command"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "base64 0.22.1",
+@@ -4710,7 +4711,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-skills"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-protocol",
+  "codex-shell-command",
+@@ -4727,7 +4728,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-skills-extension"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "assert_matches",
+  "blake3",
+@@ -4767,7 +4768,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-state"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "chrono",
+@@ -4795,7 +4796,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-stdio-to-uds"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-uds",
+@@ -4807,7 +4808,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-tcp-tunnel"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "bytes",
+@@ -4828,7 +4829,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-terminal-detection"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "pretty_assertions",
+  "tracing",
+@@ -4836,7 +4837,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-test-binary-support"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-arg0",
+  "tempfile",
+@@ -4844,7 +4845,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-thread-manager-sample"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "clap",
+@@ -4855,7 +4856,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-thread-store"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "chrono",
+  "codex-app-server-protocol",
+@@ -4886,7 +4887,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-tools"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "bitflags 2.13.1",
+  "codex-attachment-store",
+@@ -4911,7 +4912,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-tui"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "app_test_support",
+@@ -5039,7 +5040,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-uds"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "async-io",
+  "libc",
+@@ -5053,7 +5054,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-user-verification"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "base64 0.22.1",
+  "block2",
+@@ -5074,7 +5075,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-absolute-path"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "dirs",
+  "dunce",
+@@ -5088,14 +5089,14 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-approval-presets"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-protocol",
+ ]
+ 
+ [[package]]
+ name = "codex-utils-audio"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "base64 0.22.1",
+  "codex-protocol",
+@@ -5109,7 +5110,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-cache"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "lru",
+  "sha1 0.10.6",
+@@ -5118,7 +5119,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-cargo-bin"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "assert_cmd",
+  "runfiles",
+@@ -5127,7 +5128,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-cli"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "clap",
+  "codex-protocol",
+@@ -5139,22 +5140,22 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-critical-path"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "pretty_assertions",
+ ]
+ 
+ [[package]]
+ name = "codex-utils-elapsed"
+-version = "0.0.0"
++version = "0.164.0"
+ 
+ [[package]]
+ name = "codex-utils-fuzzy-match"
+-version = "0.0.0"
++version = "0.164.0"
+ 
+ [[package]]
+ name = "codex-utils-git-discovery"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-git-utils",
+  "codex-utils-absolute-path",
+@@ -5167,7 +5168,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-home-dir"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-utils-absolute-path",
+  "dirs",
+@@ -5177,7 +5178,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-image"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "base64 0.22.1",
+  "codex-utils-cache",
+@@ -5191,7 +5192,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-json-to-toml"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "pretty_assertions",
+  "serde_json",
+@@ -5200,7 +5201,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-oss"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-core",
+  "codex-lmstudio",
+@@ -5210,7 +5211,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-output-truncation"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-protocol",
+  "codex-utils-string",
+@@ -5220,7 +5221,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-path"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-utils-absolute-path",
+  "dunce",
+@@ -5231,7 +5232,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-path-uri"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "base64 0.22.1",
+  "codex-utils-absolute-path",
+@@ -5247,7 +5248,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-plugins"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-exec-server",
+  "codex-exec-server-protocol",
+@@ -5261,7 +5262,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-process"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "pretty_assertions",
+  "tokio",
+@@ -5269,7 +5270,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-pty"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-utils-cargo-bin",
+@@ -5288,7 +5289,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-readiness"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "assert_matches",
+  "thiserror 2.0.18",
+@@ -5298,7 +5299,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-redacted-string"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "schemars 0.8.22",
+  "serde",
+@@ -5306,14 +5307,14 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-rustls-provider"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "rustls",
+ ]
+ 
+ [[package]]
+ name = "codex-utils-sandbox-summary"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-protocol",
+  "codex-utils-absolute-path",
+@@ -5323,7 +5324,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-sleep-inhibitor"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "core-foundation 0.9.4",
+  "libc",
+@@ -5333,14 +5334,14 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-stream-parser"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "pretty_assertions",
+ ]
+ 
+ [[package]]
+ name = "codex-utils-string"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "pretty_assertions",
+  "regex-lite",
+@@ -5350,14 +5351,14 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-utils-template"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "pretty_assertions",
+ ]
+ 
+ [[package]]
+ name = "codex-v8-poc"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "pretty_assertions",
+  "v8",
+@@ -5365,7 +5366,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-voice-host"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-install-context",
+@@ -5392,7 +5393,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-web-search-extension"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-api",
+  "codex-core",
+@@ -5414,7 +5415,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-websocket-auth"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "base64 0.22.1",
+@@ -5433,7 +5434,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-websocket-client"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-http-client",
+  "codex-utils-rustls-provider",
+@@ -5449,7 +5450,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-windows-sandbox"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "base64 0.22.1",
+@@ -5479,7 +5480,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-windows-sandbox-service"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-cloud-config",
+@@ -5497,14 +5498,14 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-windows-sandbox-test-support"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "dirs",
+ ]
+ 
+ [[package]]
+ name = "codex-workload-identity"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "codex-http-client",
+  "pretty_assertions",
+@@ -5519,7 +5520,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "codex-worktree"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "codex-git-utils",
+@@ -5772,7 +5773,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "core_test_support"
+-version = "0.0.0"
++version = "0.164.0"
+ dependencies = [
+  "anyhow",
+  "assert_cmd",
+diff --git a/codex-rs/code-mode-host/Cargo.toml b/codex-rs/code-mode-host/Cargo.toml
+index d56661f7d0ad2ac661ae788812a23190241b2569..6c25057d1c1a64166ef01bd99b0d03ed5e3e05a4 100644
+--- a/codex-rs/code-mode-host/Cargo.toml
++++ b/codex-rs/code-mode-host/Cargo.toml
+@@ -27,6 +27,7 @@ codex-otel = { workspace = true }
+ codex-otel-trace-websocket = { workspace = true }
+ codex-protocol = { workspace = true }
+ futures = { workspace = true }
++libc = { workspace = true }
+ prost = "0.14.3"
+ serde_json = { workspace = true }
+ tokio = { workspace = true, features = ["io-std", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
+diff --git a/codex-rs/code-mode-host/src/main.rs b/codex-rs/code-mode-host/src/main.rs
+index cc797ffa47d19b6ef8d1bcbabbb9aae2cd990e4a..7f1e444a738f4909ca896b2eff1bb8fd676311e7 100644
+--- a/codex-rs/code-mode-host/src/main.rs
++++ b/codex-rs/code-mode-host/src/main.rs
+@@ -36,8 +36,32 @@ struct Cli {
+     otel_trace_exporter: Option<String>,
+ }
+ 
+-#[tokio::main(flavor = "current_thread")]
+-async fn main() -> anyhow::Result<()> {
++fn main() -> anyhow::Result<()> {
++    deny_process_memory_access()?;
++    tokio::runtime::Builder::new_current_thread()
++        .enable_all()
++        .build()
++        .context("failed to start the code-mode host runtime")?
++        .block_on(serve())
++}
++
++#[cfg(target_os = "linux")]
++fn deny_process_memory_access() -> anyhow::Result<()> {
++    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
++        return Err(std::io::Error::last_os_error()).context("failed to clear the dumpable flag");
++    }
++    if unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) } != 0 {
++        anyhow::bail!("the dumpable flag is still set");
++    }
++    Ok(())
++}
++
++#[cfg(not(target_os = "linux"))]
++fn deny_process_memory_access() -> anyhow::Result<()> {
++    Ok(())
++}
++
++async fn serve() -> anyhow::Result<()> {
+     let cli = Cli::parse();
+     let mut trace_transport = if let Some(trace_listen) = cli.otel_trace_listen.as_deref() {
+         Some(TraceWebSocket::start(trace_listen).await?)
+diff --git a/codex-rs/code-mode-runtime/src/cell_actor/callbacks.rs b/codex-rs/code-mode-runtime/src/cell_actor/callbacks.rs
+index 08f7cbac99819ae9751a26299d1aa1c6661ae5d5..aac65b81ee3c45795420c2f5649b2be23dd30374 100644
+--- a/codex-rs/code-mode-runtime/src/cell_actor/callbacks.rs
++++ b/codex-rs/code-mode-runtime/src/cell_actor/callbacks.rs
+@@ -17,30 +17,6 @@ pub(super) enum CallbackCompletion {
+     Cancel,
+ }
+ 
+-pub(super) fn spawn_notification<H: CellHost>(
+-    tasks: &mut JoinSet<()>,
+-    host: Arc<H>,
+-    call_id: String,
+-    text: String,
+-    cancellation_token: CancellationToken,
+-    task_failure_handler: Option<TaskFailureHandler>,
+-) {
+-    tasks.spawn(async move {
+-        let callback =
+-            AssertUnwindSafe(async move { host.notify(call_id, text, cancellation_token).await })
+-                .catch_unwind()
+-                .await;
+-        match callback {
+-            Ok(Ok(())) => {}
+-            Ok(Err(err)) => warn!("failed to deliver code mode notification: {err}"),
+-            Err(_) => report_task_failure(
+-                task_failure_handler.as_ref(),
+-                "code mode notification task panicked".to_string(),
+-            ),
+-        }
+-    });
+-}
+-
+ pub(super) fn spawn_tool<H: CellHost>(
+     tasks: &mut JoinSet<()>,
+     host: Arc<H>,
+diff --git a/codex-rs/code-mode-runtime/src/cell_actor/mod.rs b/codex-rs/code-mode-runtime/src/cell_actor/mod.rs
+index 1ccdb01c143fe7fbc3c80054f5a7b4c1cd18e882..f6a89fcaf490d774731595cf3acf2bc501e7bde9 100644
+--- a/codex-rs/code-mode-runtime/src/cell_actor/mod.rs
++++ b/codex-rs/code-mode-runtime/src/cell_actor/mod.rs
+@@ -15,7 +15,6 @@ use tokio_util::sync::CancellationToken;
+ use self::callbacks::CallbackCompletion;
+ use self::callbacks::finish_callbacks;
+ use self::callbacks::report_task_result;
+-use self::callbacks::spawn_notification;
+ use self::callbacks::spawn_tool;
+ use self::conversions::cell_tool_kind;
+ use self::conversions::output_item;
+@@ -31,6 +30,7 @@ pub(crate) use self::types::CompletionCommit;
+ use self::types::CompletionDelivery;
+ use self::types::ObservationDelivery;
+ use crate::TaskFailureHandler;
++use crate::runtime::CellResources;
+ use crate::runtime::PendingRuntimeMode;
+ use crate::runtime::RuntimeCommand;
+ use crate::runtime::RuntimeControlCommand;
+@@ -53,6 +53,7 @@ impl CellActor {
+         initial_observation: Observation,
+         cell_state: Arc<CellState>,
+         task_failure_handler: Option<TaskFailureHandler>,
++        resources: CellResources,
+     ) -> Result<
+         (
+             CellHandle,
+@@ -67,6 +68,7 @@ impl CellActor {
+         let (runtime_tx, runtime_control_tx, runtime_terminate_handle) = spawn_runtime(
+             stored_values,
+             runtime_request(request),
++            resources,
+             event_tx,
+             PendingRuntimeMode::PauseUntilResumed,
+             task_failure_handler.clone(),
+@@ -412,16 +414,6 @@ async fn run_cell<H: CellHost>(
+                             );
+                         }
+                     }
+-                    RuntimeEvent::Notify { call_id, text } => {
+-                        spawn_notification(
+-                            &mut notification_tasks,
+-                            Arc::clone(&host),
+-                            call_id,
+-                            text,
+-                            callback_cancellation_token.child_token(),
+-                            task_failure_handler.clone(),
+-                        );
+-                    }
+                     RuntimeEvent::ToolCall { id, name, kind, input } => {
+                         pending_tool_call_ids.push(id.clone());
+                         spawn_tool(
+diff --git a/codex-rs/code-mode-runtime/src/cell_actor/types.rs b/codex-rs/code-mode-runtime/src/cell_actor/types.rs
+index 3f6be17aac646345e2e0e3ef007e2258d004027b..0f7bf32f52e11cf4a59ecbcde72f098d0c8bef3e 100644
+--- a/codex-rs/code-mode-runtime/src/cell_actor/types.rs
++++ b/codex-rs/code-mode-runtime/src/cell_actor/types.rs
+@@ -46,13 +46,6 @@ pub(crate) trait CellHost: Send + Sync + 'static {
+         cancellation_token: CancellationToken,
+     ) -> impl Future<Output = Result<JsonValue, String>> + Send;
+ 
+-    fn notify(
+-        &self,
+-        call_id: String,
+-        text: String,
+-        cancellation_token: CancellationToken,
+-    ) -> impl Future<Output = Result<(), String>> + Send;
+-
+     fn commit_completion(
+         &self,
+         stored_value_writes: HashMap<String, Arc<JsonValue>>,
+diff --git a/codex-rs/code-mode-runtime/src/runtime/audio.rs b/codex-rs/code-mode-runtime/src/runtime/audio.rs
+deleted file mode 100644
+index c17b4bc4ba12c271da4610d3eeba74ca17f25f07..0000000000000000000000000000000000000000
+--- a/codex-rs/code-mode-runtime/src/runtime/audio.rs
++++ /dev/null
+@@ -1,63 +0,0 @@
+-//! Measures tool-generated PCM WAV clips using the audio bytes actually present.
+-//! Unknown formats retain the existing audio output behavior.
+-
+-use base64::Engine;
+-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+-use codex_protocol::models::MAX_PROMPT_AUDIO_INPUT_BYTES;
+-
+-pub(super) fn wav_duration_seconds(audio_url: &str) -> Option<f64> {
+-    let (metadata, payload) = audio_url.split_once(',')?;
+-    if !metadata
+-        .split(';')
+-        .skip(1)
+-        .any(|part| part.eq_ignore_ascii_case("base64"))
+-        || payload.len() > MAX_PROMPT_AUDIO_INPUT_BYTES.div_ceil(3) * 4
+-    {
+-        return None;
+-    }
+-    let bytes = BASE64_STANDARD.decode(payload).ok()?;
+-    if bytes.get(..4)? != b"RIFF" || bytes.get(8..12)? != b"WAVE" {
+-        return None;
+-    }
+-
+-    let mut chunks = bytes.get(12..)?;
+-    let mut format = None;
+-    while chunks.len() >= 8 {
+-        let chunk_id = &chunks[..4];
+-        let size = u32::from_le_bytes(chunks[4..8].try_into().ok()?) as usize;
+-        let remaining = &chunks[8..];
+-        // Streaming WAV headers can declare more data than the file contains.
+-        let chunk = &remaining[..size.min(remaining.len())];
+-        match chunk_id {
+-            b"fmt " => {
+-                let mut encoding = u16::from_le_bytes(chunk.get(..2)?.try_into().ok()?);
+-                if encoding == 0xfffe {
+-                    // WAVE_FORMAT_EXTENSIBLE stores the encoding in a subtype GUID.
+-                    if chunk.get(26..40)?
+-                        != [0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71]
+-                    {
+-                        return None;
+-                    }
+-                    encoding = u16::from_le_bytes(chunk.get(24..26)?.try_into().ok()?);
+-                }
+-                if !matches!(encoding, 1 | 3) {
+-                    return None;
+-                }
+-                let sample_rate = u32::from_le_bytes(chunk.get(4..8)?.try_into().ok()?);
+-                let block_align = u16::from_le_bytes(chunk.get(12..14)?.try_into().ok()?);
+-                if sample_rate == 0 || block_align == 0 {
+-                    return None;
+-                }
+-                format = Some((sample_rate, block_align));
+-            }
+-            b"data" => {
+-                let (sample_rate, block_align) = format?;
+-                let frames = chunk.len() / usize::from(block_align);
+-                return Some(frames as f64 / f64::from(sample_rate));
+-            }
+-            _ => {}
+-        }
+-        chunks = remaining.get(size.checked_add(size % 2)?..)?;
+-    }
+-    None
+-}
+diff --git a/codex-rs/code-mode-runtime/src/runtime/callbacks.rs b/codex-rs/code-mode-runtime/src/runtime/callbacks.rs
+index 36bd5f3dec7e5e97d4277602473e664c35b15a2a..a11a0779991448ee51a443f70012be4551272c6c 100644
+--- a/codex-rs/code-mode-runtime/src/runtime/callbacks.rs
++++ b/codex-rs/code-mode-runtime/src/runtime/callbacks.rs
+@@ -1,79 +1,118 @@
++use codex_code_mode_protocol::CodeModeToolKind;
+ use codex_code_mode_protocol::FunctionCallOutputContentItem;
++use codex_protocol::ToolName;
+ use std::sync::Arc;
++use tokio::sync::OwnedSemaphorePermit;
+ 
++use super::DispatchedToolCall;
++use super::PendingCall;
++use super::QueuedToolCall;
+ use super::RuntimeEvent;
+ use super::RuntimeState;
+ use super::timers;
+ use super::value::json_to_v8;
+-use super::value::normalize_output_audio;
+-use super::value::normalize_output_image;
+ use super::value::serialize_output_text;
+ use super::value::throw_type_error;
+ use super::value::v8_value_to_json;
+ 
++const IMAGE_EXPECTS: &str = "image expects one object { type: \"image\", attachment_ref: string }, such as a view_image result";
++const IMAGE_DATA_REFUSED: &str =
++    "image does not take image data; pass the attachment_ref of a view_image result";
++
+ pub(super) fn tool_callback(
+     scope: &mut v8::PinScope<'_, '_>,
+     args: v8::FunctionCallbackArguments,
+     mut retval: v8::ReturnValue<v8::Value>,
+ ) {
+-    let tool_index = match args.data().to_rust_string_lossy(scope).parse::<usize>() {
+-        Ok(tool_index) => tool_index,
+-        Err(_) => {
+-            throw_type_error(scope, "invalid tool callback data");
+-            return;
+-        }
+-    };
+-    let input = if args.length() == 0 {
+-        Ok(None)
++    let namespace = args.get(0);
++    let namespace = if namespace.is_undefined() {
++        None
+     } else {
+-        v8_value_to_json(scope, args.get(0))
+-    };
+-    let input = match input {
+-        Ok(input) => input,
+-        Err(error_text) => {
+-            throw_type_error(scope, &error_text);
+-            return;
+-        }
+-    };
+-
+-    let (tool_name, tool_kind) = {
+-        let Some(state) = scope.get_slot::<RuntimeState>() else {
+-            throw_type_error(scope, "runtime state unavailable");
+-            return;
+-        };
+-        // Input serialization can call exit() from a getter or toJSON.
+-        if state.exit_requested {
+-            return;
+-        }
+-        let Some(tool) = state.enabled_tools.get(tool_index) else {
+-            throw_type_error(scope, "tool callback data is out of range");
+-            return;
+-        };
+-        (tool.tool_name.clone(), tool.kind)
++        Some(namespace.to_rust_string_lossy(scope))
+     };
+-
++    let name = args.get(1).to_rust_string_lossy(scope);
++    let input = args.get(2).is_true().then(|| args.get(3));
++    if scope
++        .get_slot::<RuntimeState>()
++        .is_none_or(|state| state.exit_requested)
++    {
++        return;
++    }
+     let Some(resolver) = v8::PromiseResolver::new(scope) else {
+         throw_type_error(scope, "failed to create tool promise");
+         return;
+     };
+     let promise = resolver.get_promise(scope);
+-    let resolver = v8::Global::new(scope, resolver);
+-
++    let call = PendingCall {
++        resolver: v8::Global::new(scope, resolver),
++        tool_name: ToolName::new(namespace, name),
++    };
+     let Some(state) = scope.get_slot_mut::<RuntimeState>() else {
+         throw_type_error(scope, "runtime state unavailable");
+         return;
+     };
++    let permit = if state.queued_tool_calls.is_empty() {
++        Arc::clone(&state.tool_call_permits)
++            .try_acquire_owned()
++            .ok()
++    } else {
++        None
++    };
++    match permit {
++        Some(permit) => {
++            if let Err(error_text) = dispatch_tool_call(scope, call, input, permit) {
++                throw_type_error(scope, &error_text);
++                return;
++            }
++        }
++        None => {
++            let input = input.map(|input| v8::Global::new(scope, input));
++            let Some(state) = scope.get_slot_mut::<RuntimeState>() else {
++                throw_type_error(scope, "runtime state unavailable");
++                return;
++            };
++            state
++                .queued_tool_calls
++                .push_back(QueuedToolCall { call, input });
++            state.await_tool_call_permit();
++        }
++    }
++    retval.set(promise.into());
++}
++
++pub(super) fn dispatch_tool_call(
++    scope: &mut v8::PinScope<'_, '_>,
++    call: PendingCall,
++    input: Option<v8::Local<'_, v8::Value>>,
++    permit: OwnedSemaphorePermit,
++) -> Result<(), String> {
++    let input = match input {
++        Some(input) => v8_value_to_json(scope, input)?,
++        None => None,
++    };
++    let Some(state) = scope.get_slot_mut::<RuntimeState>() else {
++        return Err("runtime state unavailable".to_string());
++    };
++    if state.exit_requested {
++        return Ok(());
++    }
+     let id = format!("tool-{}", state.next_tool_call_id);
+     state.next_tool_call_id = state.next_tool_call_id.saturating_add(1);
+-    let event_tx = state.event_tx.clone();
+-    state.pending_tool_calls.insert(id.clone(), resolver);
+-    let _ = event_tx.send(RuntimeEvent::ToolCall {
++    let name = call.tool_name.clone();
++    state.pending_tool_calls.insert(
++        id.clone(),
++        DispatchedToolCall {
++            resolver: call.resolver,
++            _permit: permit,
++        },
++    );
++    let _ = state.event_tx.send(RuntimeEvent::ToolCall {
+         id,
+-        name: tool_name,
+-        kind: tool_kind,
++        name,
++        kind: CodeModeToolKind::Function,
+         input,
+     });
+-    retval.set(promise.into());
++    Ok(())
+ }
+ 
+ pub(super) fn text_callback(
+@@ -103,55 +142,19 @@ pub(super) fn text_callback(
+     retval.set(v8::undefined(scope).into());
+ }
+ 
+-pub(super) fn audio_callback(
+-    scope: &mut v8::PinScope<'_, '_>,
+-    args: v8::FunctionCallbackArguments,
+-    mut retval: v8::ReturnValue<v8::Value>,
+-) {
+-    let value = if args.length() == 0 {
+-        v8::undefined(scope).into()
+-    } else {
+-        args.get(0)
+-    };
+-    let audio_item = match normalize_output_audio(scope, value) {
+-        Ok(audio_item) => audio_item,
+-        Err(()) => return,
+-    };
+-    if let Some(state) = scope.get_slot::<RuntimeState>()
+-        && !state.exit_requested
+-    {
+-        let _ = state.event_tx.send(RuntimeEvent::ContentItem(audio_item));
+-    }
+-    retval.set(v8::undefined(scope).into());
+-}
+-
+ pub(super) fn image_callback(
+     scope: &mut v8::PinScope<'_, '_>,
+     args: v8::FunctionCallbackArguments,
+     mut retval: v8::ReturnValue<v8::Value>,
+ ) {
+-    let value = if args.length() == 0 {
+-        v8::undefined(scope).into()
+-    } else {
+-        args.get(0)
+-    };
+-    let detail_override = if args.length() < 2 {
+-        None
+-    } else {
+-        let detail = args.get(1);
+-        if detail.is_string() {
+-            Some(detail.to_rust_string_lossy(scope))
+-        } else if detail.is_null() || detail.is_undefined() {
+-            None
+-        } else {
+-            throw_type_error(scope, "image detail must be a string when provided");
++    let image_item = match attachment_image(scope, &args) {
++        Ok(Some(image_item)) => image_item,
++        Ok(None) => return,
++        Err(error_text) => {
++            throw_error_of_type(scope, &error_text);
+             return;
+         }
+     };
+-    let image_item = match normalize_output_image(scope, value, detail_override) {
+-        Ok(image_item) => image_item,
+-        Err(()) => return,
+-    };
+     if let Some(state) = scope.get_slot::<RuntimeState>()
+         && !state.exit_requested
+     {
+@@ -160,58 +163,50 @@ pub(super) fn image_callback(
+     retval.set(v8::undefined(scope).into());
+ }
+ 
+-pub(super) fn generated_image_callback(
++fn attachment_image(
+     scope: &mut v8::PinScope<'_, '_>,
+-    args: v8::FunctionCallbackArguments,
+-    mut retval: v8::ReturnValue<v8::Value>,
+-) {
+-    let value = if args.length() == 0 {
+-        v8::undefined(scope).into()
+-    } else {
+-        args.get(0)
++    args: &v8::FunctionCallbackArguments,
++) -> Result<Option<FunctionCallOutputContentItem>, String> {
++    if args.length() != 1 {
++        return Err(IMAGE_EXPECTS.to_string());
++    }
++    let Ok(object) = v8::Local::<v8::Object>::try_from(args.get(0)) else {
++        return Err(IMAGE_EXPECTS.to_string());
+     };
+-    let output_hint = match generated_image_output_hint(scope, value) {
+-        Ok(output_hint) => output_hint,
+-        Err(error_text) => {
+-            throw_type_error(scope, &error_text);
+-            return;
+-        }
++    let data = v8::String::new(scope, "data").ok_or(IMAGE_EXPECTS)?;
++    match object.has(scope, data.into()) {
++        Some(false) => {}
++        Some(true) => return Err(IMAGE_DATA_REFUSED.to_string()),
++        None => return Ok(None),
++    }
++    let type_key = v8::String::new(scope, "type").ok_or(IMAGE_EXPECTS)?;
++    let Some(kind) = object.get(scope, type_key.into()) else {
++        return Ok(None);
+     };
+-    let image_item = match normalize_output_image(scope, value, /*detail_override*/ None) {
+-        Ok(image_item) => image_item,
+-        Err(()) => return,
++    if !kind.is_string() || kind.to_rust_string_lossy(scope) != "image" {
++        return Err(IMAGE_EXPECTS.to_string());
++    }
++    let reference_key = v8::String::new(scope, "attachment_ref").ok_or(IMAGE_EXPECTS)?;
++    let Some(reference) = object.get(scope, reference_key.into()) else {
++        return Ok(None);
+     };
+-    if let Some(state) = scope.get_slot::<RuntimeState>()
+-        && !state.exit_requested
+-    {
+-        let _ = state.event_tx.send(RuntimeEvent::ContentItem(image_item));
+-        if let Some(text) = output_hint {
+-            let _ = state.event_tx.send(RuntimeEvent::ContentItem(
+-                FunctionCallOutputContentItem::InputText { text },
+-            ));
+-        }
++    if !reference.is_string() {
++        return Err(IMAGE_EXPECTS.to_string());
+     }
+-    retval.set(v8::undefined(scope).into());
++    Ok(Some(FunctionCallOutputContentItem::InputImage {
++        image_url: reference.to_rust_string_lossy(scope),
++        detail: None,
++    }))
+ }
+ 
+-fn generated_image_output_hint(
+-    scope: &mut v8::PinScope<'_, '_>,
+-    value: v8::Local<'_, v8::Value>,
+-) -> Result<Option<String>, String> {
+-    let object = v8::Local::<v8::Object>::try_from(value)
+-        .map_err(|_| "generatedImage expects an image generation result object".to_string())?;
+-    let key = v8::String::new(scope, "output_hint")
+-        .ok_or_else(|| "failed to allocate generatedImage helper keys".to_string())?;
+-    let output_hint = object
+-        .get(scope, key.into())
+-        .ok_or_else(|| "failed to read generatedImage output_hint".to_string())?;
+-    if output_hint.is_undefined() {
+-        return Ok(None);
++fn throw_error_of_type(scope: &mut v8::PinScope<'_, '_>, message: &str) {
++    if scope.is_execution_terminating() {
++        return;
+     }
+-    if !output_hint.is_string() {
+-        return Err("generatedImage output_hint must be a string when provided".to_string());
++    if let Some(message) = v8::String::new(scope, message) {
++        let exception = v8::Exception::type_error(scope, message);
++        scope.throw_exception(exception);
+     }
+-    Ok(Some(output_hint.to_rust_string_lossy(scope)))
+ }
+ 
+ pub(super) fn store_callback(
+@@ -279,38 +274,6 @@ pub(super) fn load_callback(
+     retval.set(value);
+ }
+ 
+-pub(super) fn notify_callback(
+-    scope: &mut v8::PinScope<'_, '_>,
+-    args: v8::FunctionCallbackArguments,
+-    mut retval: v8::ReturnValue<v8::Value>,
+-) {
+-    let value = if args.length() == 0 {
+-        v8::undefined(scope).into()
+-    } else {
+-        args.get(0)
+-    };
+-    let text = match serialize_output_text(scope, value) {
+-        Ok(text) => text,
+-        Err(error_text) => {
+-            throw_type_error(scope, &error_text);
+-            return;
+-        }
+-    };
+-    if text.trim().is_empty() {
+-        throw_type_error(scope, "notify expects non-empty text");
+-        return;
+-    }
+-    if let Some(state) = scope.get_slot::<RuntimeState>()
+-        && !state.exit_requested
+-    {
+-        let _ = state.event_tx.send(RuntimeEvent::Notify {
+-            call_id: state.tool_call_id.clone(),
+-            text,
+-        });
+-    }
+-    retval.set(v8::undefined(scope).into());
+-}
+-
+ pub(super) fn set_timeout_callback(
+     scope: &mut v8::PinScope<'_, '_>,
+     args: v8::FunctionCallbackArguments,
+diff --git a/codex-rs/code-mode-runtime/src/runtime/globals.rs b/codex-rs/code-mode-runtime/src/runtime/globals.rs
+index 1c39bb4317dfbe4427485fcdf3d2133fe0eebf09..8bb54b43153c248a4122ef7c5c61d5bf9c8f6de3 100644
+--- a/codex-rs/code-mode-runtime/src/runtime/globals.rs
++++ b/codex-rs/code-mode-runtime/src/runtime/globals.rs
+@@ -1,52 +1,38 @@
+-use super::callbacks::audio_callback;
+ use super::callbacks::clear_timeout_callback;
+ use super::callbacks::exit_callback;
+-use super::callbacks::generated_image_callback;
+ use super::callbacks::image_callback;
+ use super::callbacks::load_callback;
+-use super::callbacks::notify_callback;
+ use super::callbacks::set_timeout_callback;
+ use super::callbacks::store_callback;
+ use super::callbacks::text_callback;
+ use super::callbacks::tool_callback;
+ use super::callbacks::yield_control_callback;
+-use codex_code_mode_protocol::EnabledToolMetadata;
+ 
+-pub(super) fn install_globals(
+-    scope: &mut v8::PinScope<'_, '_>,
+-    enabled_tools: &[EnabledToolMetadata],
+-) -> Result<(), String> {
++pub(super) fn install_globals(scope: &mut v8::PinScope<'_, '_>) -> Result<(), String> {
+     let global = scope.get_current_context().global(scope);
+     delete_global(scope, global, "console")?;
+     delete_global(scope, global, "Atomics")?;
+     delete_global(scope, global, "SharedArrayBuffer")?;
+     delete_global(scope, global, "WebAssembly")?;
+ 
+-    let tools = build_tools_object(scope, enabled_tools)?;
+-    let all_tools = build_all_tools_value(scope, enabled_tools)?;
++    let (tools, search) = build_tool_globals(scope)?;
+     let clear_timeout = helper_function(scope, "clearTimeout", clear_timeout_callback)?;
+     let set_timeout = helper_function(scope, "setTimeout", set_timeout_callback)?;
+     let text = helper_function(scope, "text", text_callback)?;
+     let image = helper_function(scope, "image", image_callback)?;
+-    let audio = helper_function(scope, "audio", audio_callback)?;
+-    let generated_image = helper_function(scope, "generatedImage", generated_image_callback)?;
+     let store = helper_function(scope, "store", store_callback)?;
+     let load = helper_function(scope, "load", load_callback)?;
+-    let notify = helper_function(scope, "notify", notify_callback)?;
+     let yield_control = helper_function(scope, "yield_control", yield_control_callback)?;
+     let exit = helper_function(scope, "exit", exit_callback)?;
+ 
+-    set_global(scope, global, "tools", tools.into())?;
+-    set_global(scope, global, "ALL_TOOLS", all_tools)?;
++    set_global(scope, global, "tools", tools)?;
++    set_global(scope, global, "search", search)?;
+     set_global(scope, global, "clearTimeout", clear_timeout.into())?;
+     set_global(scope, global, "setTimeout", set_timeout.into())?;
+     set_global(scope, global, "text", text.into())?;
+     set_global(scope, global, "image", image.into())?;
+-    set_global(scope, global, "audio", audio.into())?;
+-    set_global(scope, global, "generatedImage", generated_image.into())?;
+     set_global(scope, global, "store", store.into())?;
+     set_global(scope, global, "load", load.into())?;
+-    set_global(scope, global, "notify", notify.into())?;
+     set_global(scope, global, "yield_control", yield_control.into())?;
+     set_global(scope, global, "exit", exit.into())?;
+ 
+@@ -58,50 +44,32 @@ pub(super) fn install_globals(
+     Ok(())
+ }
+ 
+-fn build_tools_object<'s>(
++fn build_tool_globals<'s>(
+     scope: &mut v8::PinScope<'s, '_>,
+-    enabled_tools: &[EnabledToolMetadata],
+-) -> Result<v8::Local<'s, v8::Object>, String> {
+-    let tools = v8::Object::new(scope);
+-
+-    for (tool_index, tool) in enabled_tools.iter().enumerate() {
+-        let name = v8::String::new(scope, &tool.global_name)
+-            .ok_or_else(|| "failed to allocate tool name".to_string())?;
+-        let function = tool_function(scope, tool_index)?;
+-        tools.set(scope, name.into(), function.into());
+-    }
+-    Ok(tools)
+-}
+-
+-fn build_all_tools_value<'s>(
+-    scope: &mut v8::PinScope<'s, '_>,
+-    enabled_tools: &[EnabledToolMetadata],
+-) -> Result<v8::Local<'s, v8::Value>, String> {
+-    let array = v8::Array::new(scope, enabled_tools.len() as i32);
+-    let name_key = v8::String::new(scope, "name")
+-        .ok_or_else(|| "failed to allocate ALL_TOOLS name key".to_string())?;
+-    let description_key = v8::String::new(scope, "description")
+-        .ok_or_else(|| "failed to allocate ALL_TOOLS description key".to_string())?;
+-
+-    for (index, tool) in enabled_tools.iter().enumerate() {
+-        let item = v8::Object::new(scope);
+-        let name = v8::String::new(scope, &tool.global_name)
+-            .ok_or_else(|| "failed to allocate ALL_TOOLS name".to_string())?;
+-        let description = v8::String::new(scope, &tool.description)
+-            .ok_or_else(|| "failed to allocate ALL_TOOLS description".to_string())?;
+-
+-        if item.set(scope, name_key.into(), name.into()) != Some(true) {
+-            return Err("failed to set ALL_TOOLS name".to_string());
+-        }
+-        if item.set(scope, description_key.into(), description.into()) != Some(true) {
+-            return Err("failed to set ALL_TOOLS description".to_string());
+-        }
+-        if array.set_index(scope, index as u32, item.into()) != Some(true) {
+-            return Err("failed to append ALL_TOOLS metadata".to_string());
+-        }
+-    }
+-
+-    Ok(array.into())
++) -> Result<(v8::Local<'s, v8::Value>, v8::Local<'s, v8::Value>), String> {
++    let source = v8::String::new(scope, include_str!("tools.js"))
++        .ok_or_else(|| "failed to allocate tool helpers".to_string())?;
++    let factory = v8::Script::compile(scope, source, /*origin*/ None)
++        .and_then(|script| script.run(scope))
++        .and_then(|factory| v8::Local::<v8::Function>::try_from(factory).ok())
++        .ok_or_else(|| "failed to initialize tool helpers".to_string())?;
++    let call = helper_function(scope, "call", tool_callback)?;
++    let receiver = v8::undefined(scope).into();
++    let globals = factory
++        .call(scope, receiver, &[call.into()])
++        .and_then(|globals| v8::Local::<v8::Object>::try_from(globals).ok())
++        .ok_or_else(|| "failed to build tool helpers".to_string())?;
++    let tools_key = v8::String::new(scope, "tools")
++        .ok_or_else(|| "failed to allocate tool helpers".to_string())?;
++    let search_key = v8::String::new(scope, "search")
++        .ok_or_else(|| "failed to allocate tool helpers".to_string())?;
++    let tools = globals
++        .get(scope, tools_key.into())
++        .ok_or_else(|| "failed to build tools".to_string())?;
++    let search = globals
++        .get(scope, search_key.into())
++        .ok_or_else(|| "failed to build search".to_string())?;
++    Ok((tools, search))
+ }
+ 
+ fn helper_function<'s, F>(
+@@ -122,20 +90,6 @@ where
+         .ok_or_else(|| "failed to create helper function".to_string())
+ }
+ 
+-fn tool_function<'s>(
+-    scope: &mut v8::PinScope<'s, '_>,
+-    tool_index: usize,
+-) -> Result<v8::Local<'s, v8::Function>, String> {
+-    let data = v8::String::new(scope, &tool_index.to_string())
+-        .ok_or_else(|| "failed to allocate tool callback data".to_string())?;
+-    let template = v8::FunctionTemplate::builder(tool_callback)
+-        .data(data.into())
+-        .build(scope);
+-    template
+-        .get_function(scope)
+-        .ok_or_else(|| "failed to create tool function".to_string())
+-}
+-
+ fn set_global<'s>(
+     scope: &mut v8::PinScope<'s, '_>,
+     global: v8::Local<'s, v8::Object>,
+diff --git a/codex-rs/code-mode-runtime/src/runtime/heap_limit.rs b/codex-rs/code-mode-runtime/src/runtime/heap_limit.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a8a86cc6c448ddf55b53b5c18782a3f57a330dbc
+--- /dev/null
++++ b/codex-rs/code-mode-runtime/src/runtime/heap_limit.rs
+@@ -0,0 +1,78 @@
++use std::ffi::c_void;
++use std::sync::Arc;
++use std::sync::atomic::AtomicBool;
++use std::sync::atomic::Ordering;
++
++pub(super) struct HeapLimit {
++    limit: usize,
++    exceeded: Arc<AtomicBool>,
++    isolate: Option<v8::IsolateHandle>,
++}
++
++pub(super) struct HeapLimitError {
++    limit: usize,
++    exceeded: Arc<AtomicBool>,
++}
++
++impl HeapLimitError {
++    pub(super) fn text(&self) -> Option<String> {
++        self.exceeded
++            .load(Ordering::SeqCst)
++            .then(|| format!("Script exceeded the heap limit of {} bytes.", self.limit))
++    }
++}
++
++impl HeapLimit {
++    pub(super) fn new(limit: usize) -> Box<Self> {
++        Box::new(Self {
++            limit,
++            exceeded: Arc::new(AtomicBool::new(false)),
++            isolate: None,
++        })
++    }
++
++    pub(super) fn install(self: &mut Box<Self>, isolate: &mut v8::Isolate) {
++        self.isolate = Some(isolate.thread_safe_handle());
++        let data = std::ptr::from_mut::<Self>(self.as_mut()).cast::<c_void>();
++        isolate.add_near_heap_limit_callback(near_heap_limit, data);
++        isolate.add_gc_prologue_callback(external_memory_check, data, v8::GCType::kGCTypeAll);
++        isolate.add_gc_epilogue_callback(external_memory_check, data, v8::GCType::kGCTypeAll);
++    }
++
++    pub(super) fn error(&self) -> HeapLimitError {
++        HeapLimitError {
++            limit: self.limit,
++            exceeded: Arc::clone(&self.exceeded),
++        }
++    }
++
++    fn exceed(&self) {
++        self.exceeded.store(true, Ordering::SeqCst);
++        if let Some(isolate) = &self.isolate {
++            isolate.terminate_execution();
++        }
++    }
++}
++
++unsafe extern "C" fn near_heap_limit(
++    data: *mut c_void,
++    current_heap_limit: usize,
++    _initial_heap_limit: usize,
++) -> usize {
++    let limit = unsafe { &*data.cast::<HeapLimit>() };
++    limit.exceed();
++    current_heap_limit.saturating_mul(2)
++}
++
++unsafe extern "C" fn external_memory_check(
++    mut isolate: v8::UnsafeRawIsolatePtr,
++    _type: v8::GCType,
++    _flags: v8::GCCallbackFlags,
++    data: *mut c_void,
++) {
++    let limit = unsafe { &*data.cast::<HeapLimit>() };
++    let isolate = unsafe { v8::Isolate::ref_from_raw_isolate_ptr_mut(&mut isolate) };
++    if isolate.get_heap_statistics().external_memory() > limit.limit {
++        limit.exceed();
++    }
++}
+diff --git a/codex-rs/code-mode-runtime/src/runtime/mod.rs b/codex-rs/code-mode-runtime/src/runtime/mod.rs
+index 6e00316bbda4d70daf9aa00e913218ec35888f9c..dc0fe79a0b556299e2d5f987360053d18f97dd88 100644
+--- a/codex-rs/code-mode-runtime/src/runtime/mod.rs
++++ b/codex-rs/code-mode-runtime/src/runtime/mod.rs
+@@ -1,11 +1,12 @@
+-mod audio;
+ mod callbacks;
+ mod globals;
++mod heap_limit;
+ mod module_loader;
+ mod timers;
+ mod value;
+ 
+ use std::collections::HashMap;
++use std::collections::VecDeque;
+ use std::panic::AssertUnwindSafe;
+ use std::panic::catch_unwind;
+ use std::sync::Arc;
+@@ -13,10 +14,8 @@ use std::sync::mpsc as std_mpsc;
+ use std::thread;
+ 
+ use codex_code_mode_protocol::CodeModeToolKind;
+-use codex_code_mode_protocol::EnabledToolMetadata;
+ use codex_code_mode_protocol::ExecuteRequest;
+ use codex_code_mode_protocol::FunctionCallOutputContentItem;
+-use codex_code_mode_protocol::normalize_code_mode_identifier;
+ use codex_protocol::ToolName;
+ use serde_json::Value as JsonValue;
+ use tokio::sync::mpsc;
+@@ -28,6 +27,7 @@ use crate::v8_init::ensure_v8_initialized;
+ pub(crate) enum RuntimeCommand {
+     ToolResponse { id: String, result: JsonValue },
+     ToolError { id: String, error_text: String },
++    ToolCallPermit(tokio::sync::OwnedSemaphorePermit),
+     TimeoutFired { id: u64 },
+     ObservePendingFrontier,
+     Terminate,
+@@ -59,10 +59,6 @@ pub(crate) enum RuntimeEvent {
+         kind: CodeModeToolKind,
+         input: Option<JsonValue>,
+     },
+-    Notify {
+-        call_id: String,
+-        text: String,
+-    },
+     Result {
+         stored_value_writes: HashMap<String, Arc<JsonValue>>,
+         error_text: Option<String>,
+@@ -70,9 +66,16 @@ pub(crate) enum RuntimeEvent {
+     ThreadPanicked,
+ }
+ 
++#[derive(Clone)]
++pub(crate) struct CellResources {
++    pub(crate) max_heap_size_bytes: Option<usize>,
++    pub(crate) tool_call_permits: Arc<tokio::sync::Semaphore>,
++}
++
+ pub(crate) fn spawn_runtime(
+     stored_values: HashMap<String, Arc<JsonValue>>,
+     request: ExecuteRequest,
++    resources: CellResources,
+     event_tx: mpsc::UnboundedSender<RuntimeEvent>,
+     pending_mode: PendingRuntimeMode,
+     task_failure_handler: Option<TaskFailureHandler>,
+@@ -90,21 +93,10 @@ pub(crate) fn spawn_runtime(
+     let (control_tx, control_rx) = std_mpsc::channel();
+     let runtime_command_tx = command_tx.clone();
+     let (isolate_handle_tx, isolate_handle_rx) = std_mpsc::sync_channel(1);
+-    let enabled_tools = request
+-        .enabled_tools
+-        .into_iter()
+-        .map(|definition| EnabledToolMetadata {
+-            global_name: normalize_code_mode_identifier(&definition.name),
+-            tool_name: definition.tool_name,
+-            description: definition.description,
+-            kind: definition.kind,
+-        })
+-        .collect::<Vec<_>>();
+     let config = RuntimeConfig {
+-        tool_call_id: request.tool_call_id,
+-        enabled_tools,
+         source: request.source,
+         stored_values,
++        resources,
+     };
+ 
+     let runtime_handle = tokio::runtime::Handle::current();
+@@ -144,30 +136,64 @@ fn spawn_supervised_runtime_thread(
+ 
+ #[derive(Clone)]
+ struct RuntimeConfig {
+-    tool_call_id: String,
+-    enabled_tools: Vec<EnabledToolMetadata>,
+     source: String,
+     stored_values: HashMap<String, Arc<JsonValue>>,
++    resources: CellResources,
+ }
+ 
+-// Callback indices refer to this cell's original catalog for its entire lifetime.
+-struct ToolCallbackMetadata {
++pub(super) struct PendingCall {
++    resolver: v8::Global<v8::PromiseResolver>,
+     tool_name: ToolName,
+-    kind: CodeModeToolKind,
++}
++
++pub(super) struct QueuedToolCall {
++    call: PendingCall,
++    input: Option<v8::Global<v8::Value>>,
++}
++
++pub(super) struct DispatchedToolCall {
++    resolver: v8::Global<v8::PromiseResolver>,
++    _permit: tokio::sync::OwnedSemaphorePermit,
+ }
+ 
+ pub(super) struct RuntimeState {
+     event_tx: mpsc::UnboundedSender<RuntimeEvent>,
+-    pending_tool_calls: HashMap<String, v8::Global<v8::PromiseResolver>>,
++    pending_tool_calls: HashMap<String, DispatchedToolCall>,
++    queued_tool_calls: VecDeque<QueuedToolCall>,
++    tool_call_permits: Arc<tokio::sync::Semaphore>,
++    tool_call_permit_waiter: Option<tokio::task::AbortHandle>,
+     pending_timeouts: HashMap<u64, timers::ScheduledTimeout>,
+     stored_values: HashMap<String, Arc<JsonValue>>,
+     stored_value_writes: HashMap<String, Arc<JsonValue>>,
+-    enabled_tools: Vec<ToolCallbackMetadata>,
+     next_tool_call_id: u64,
+     next_timeout_id: u64,
+-    tool_call_id: String,
+     runtime_command_tx: std_mpsc::Sender<RuntimeCommand>,
+     exit_requested: bool,
++    heap_limit_error: Option<heap_limit::HeapLimitError>,
++}
++
++impl RuntimeState {
++    fn await_tool_call_permit(&mut self) {
++        if self.tool_call_permit_waiter.is_some() || self.queued_tool_calls.is_empty() {
++            return;
++        }
++        let permits = Arc::clone(&self.tool_call_permits);
++        let runtime_command_tx = self.runtime_command_tx.clone();
++        let waiter = tokio::spawn(async move {
++            if let Ok(permit) = permits.acquire_owned().await {
++                let _ = runtime_command_tx.send(RuntimeCommand::ToolCallPermit(permit));
++            }
++        });
++        self.tool_call_permit_waiter = Some(waiter.abort_handle());
++    }
++}
++
++impl Drop for RuntimeState {
++    fn drop(&mut self) {
++        if let Some(waiter) = self.tool_call_permit_waiter.take() {
++            waiter.abort();
++        }
++    }
+ }
+ 
+ pub(super) enum CompletionState {
+@@ -184,7 +210,18 @@ fn run_runtime(
+     isolate_handle_tx: std_mpsc::SyncSender<v8::IsolateHandle>,
+     runtime_command_tx: std_mpsc::Sender<RuntimeCommand>,
+ ) {
+-    let isolate = &mut v8::Isolate::new(v8::CreateParams::default());
++    let mut heap_limit = config
++        .resources
++        .max_heap_size_bytes
++        .map(heap_limit::HeapLimit::new);
++    let params = match config.resources.max_heap_size_bytes {
++        Some(max) => v8::CreateParams::default().heap_limits(0, max),
++        None => v8::CreateParams::default(),
++    };
++    let isolate = &mut v8::Isolate::new(params);
++    if let Some(heap_limit) = heap_limit.as_mut() {
++        heap_limit.install(isolate);
++    }
+     let isolate_handle = isolate.thread_safe_handle();
+     if isolate_handle_tx.send(isolate_handle).is_err() {
+         return;
+@@ -195,7 +232,7 @@ fn run_runtime(
+     let context = v8::Context::new(scope, Default::default());
+     let scope = &mut v8::ContextScope::new(scope, context);
+ 
+-    if let Err(error_text) = globals::install_globals(scope, &config.enabled_tools) {
++    if let Err(error_text) = globals::install_globals(scope) {
+         send_result(&event_tx, HashMap::new(), Some(error_text));
+         return;
+     }
+@@ -203,22 +240,17 @@ fn run_runtime(
+     scope.set_slot(RuntimeState {
+         event_tx: event_tx.clone(),
+         pending_tool_calls: HashMap::new(),
++        queued_tool_calls: VecDeque::new(),
++        tool_call_permits: Arc::clone(&config.resources.tool_call_permits),
++        tool_call_permit_waiter: None,
+         pending_timeouts: HashMap::new(),
+         stored_values: config.stored_values,
+         stored_value_writes: HashMap::new(),
+-        enabled_tools: config
+-            .enabled_tools
+-            .into_iter()
+-            .map(|tool| ToolCallbackMetadata {
+-                tool_name: tool.tool_name,
+-                kind: tool.kind,
+-            })
+-            .collect(),
+         next_tool_call_id: 1,
+         next_timeout_id: 1,
+-        tool_call_id: config.tool_call_id,
+         runtime_command_tx,
+         exit_requested: false,
++        heap_limit_error: heap_limit.as_ref().map(|limit| limit.error()),
+     });
+ 
+     let _ = event_tx.send(RuntimeEvent::Started);
+@@ -261,6 +293,12 @@ fn run_runtime(
+                     return;
+                 }
+             }
++            RuntimeCommand::ToolCallPermit(permit) => {
++                if let Err(runtime_error) = dispatch_queued_tool_calls(scope, permit) {
++                    send_scope_result(scope, &event_tx, Some(runtime_error));
++                    return;
++                }
++            }
+             RuntimeCommand::TimeoutFired { id } => {
+                 if let Err(runtime_error) = timers::invoke_timeout_callback(scope, id) {
+                     send_scope_result(scope, &event_tx, Some(runtime_error));
+@@ -288,6 +326,57 @@ fn run_runtime(
+     }
+ }
+ 
++fn dispatch_queued_tool_calls(
++    scope: &mut v8::PinScope<'_, '_>,
++    permit: tokio::sync::OwnedSemaphorePermit,
++) -> Result<(), String> {
++    let mut permit = Some(permit);
++    loop {
++        let Some(state) = scope.get_slot_mut::<RuntimeState>() else {
++            return Err("runtime state unavailable".to_string());
++        };
++        state.tool_call_permit_waiter = None;
++        if state.exit_requested {
++            return Ok(());
++        }
++        let Some(queued) = state.queued_tool_calls.pop_front() else {
++            return Ok(());
++        };
++        let granted = match permit.take() {
++            Some(granted) => Some(granted),
++            None => Arc::clone(&state.tool_call_permits)
++                .try_acquire_owned()
++                .ok(),
++        };
++        let Some(granted) = granted else {
++            state.queued_tool_calls.push_front(queued);
++            state.await_tool_call_permit();
++            return Ok(());
++        };
++        v8::scope!(let scope, scope);
++        let tc = std::pin::pin!(v8::TryCatch::new(scope));
++        let mut tc = tc.init();
++        let resolver = v8::Local::new(&tc, &queued.call.resolver);
++        let input = queued
++            .input
++            .as_ref()
++            .map(|input| v8::Local::new(&tc, input));
++        if let Err(error_text) = callbacks::dispatch_tool_call(&mut tc, queued.call, input, granted)
++            && !tc.is_execution_terminating()
++            && let Some(message) = v8::String::new(&tc, &error_text)
++        {
++            let exception = v8::Exception::type_error(&tc, message);
++            resolver.reject(&tc, exception);
++        }
++        if tc.has_caught() {
++            return Err(tc
++                .exception()
++                .map(|exception| value::value_to_error_text(&mut tc, exception))
++                .unwrap_or_else(|| "unknown code mode exception".to_string()));
++        }
++    }
++}
++
+ fn next_runtime_command(
+     event_tx: &mpsc::UnboundedSender<RuntimeEvent>,
+     command_rx: &std_mpsc::Receiver<RuntimeCommand>,
+@@ -325,8 +414,15 @@ fn send_scope_result(
+     let stored_value_writes = state
+         .map(|state| state.stored_value_writes.clone())
+         .unwrap_or_default();
++    let heap_limit_text = state
++        .and_then(|state| state.heap_limit_error.as_ref())
++        .and_then(heap_limit::HeapLimitError::text);
+     let error_text = error_text.filter(|_| !state.is_some_and(|state| state.exit_requested));
+-    send_result(event_tx, stored_value_writes, error_text);
++    send_result(
++        event_tx,
++        stored_value_writes,
++        heap_limit_text.or(error_text),
++    );
+ }
+ 
+ fn send_result(
+diff --git a/codex-rs/code-mode-runtime/src/runtime/module_loader.rs b/codex-rs/code-mode-runtime/src/runtime/module_loader.rs
+index 67c32b1ebb919a6ac24218537479ce6e218048b2..1278413dd6061a1751d0105062e3802769fcefa7 100644
+--- a/codex-rs/code-mode-runtime/src/runtime/module_loader.rs
++++ b/codex-rs/code-mode-runtime/src/runtime/module_loader.rs
+@@ -58,7 +58,8 @@ pub(super) fn resolve_tool_response(
+             .ok_or_else(|| "runtime state unavailable".to_string())?;
+         state.pending_tool_calls.remove(id)
+     }
+-    .ok_or_else(|| format!("unknown tool call `{id}`"))?;
++    .ok_or_else(|| format!("unknown tool call `{id}`"))?
++    .resolver;
+ 
+     // Release delivery handles before the cell ends; live promises retain their results.
+     v8::scope!(let scope, scope);
+diff --git a/codex-rs/code-mode-runtime/src/runtime/tools.js b/codex-rs/code-mode-runtime/src/runtime/tools.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..9a80afe0fc06239be72c495176e47596c1d2f3ab
+--- /dev/null
++++ b/codex-rs/code-mode-runtime/src/runtime/tools.js
+@@ -0,0 +1,57 @@
++(call) => {
++  const proxies = new WeakSet();
++  const resolvingSelf = new WeakSet();
++  const invoke = (namespace, name, receiver, args) => {
++    if (
++      name === "then" &&
++      proxies.has(receiver) &&
++      args.length === 2 &&
++      typeof args[0] === "function" &&
++      typeof args[1] === "function"
++    ) {
++      resolvingSelf.add(receiver);
++      args[0](receiver);
++      return undefined;
++    }
++    return call(namespace, name, args.length > 0, args[0]);
++  };
++  const tool = (namespace, name) =>
++    new Proxy(() => {}, {
++      get: () => undefined,
++      apply: (_, receiver, args) => invoke(namespace, name, receiver, args),
++    });
++  const member = (name) => {
++    const tools = new Map();
++    const proxy = new Proxy(() => {}, {
++      get: (_, key) => {
++        if (typeof key !== "string") return undefined;
++        if (key === "then" && resolvingSelf.delete(proxy)) return undefined;
++        let found = tools.get(key);
++        if (found === undefined) {
++          found = tool(name, key);
++          tools.set(key, found);
++        }
++        return found;
++      },
++      apply: (_, receiver, args) => invoke(undefined, name, receiver, args),
++    });
++    proxies.add(proxy);
++    return proxy;
++  };
++  const members = new Map();
++  const root = new Proxy(Object.create(null), {
++    get: (_, key) => {
++      if (typeof key !== "string") return undefined;
++      if (key === "then" && resolvingSelf.delete(root)) return undefined;
++      let found = members.get(key);
++      if (found === undefined) {
++        found = member(key);
++        members.set(key, found);
++      }
++      return found;
++    },
++  });
++  proxies.add(root);
++  const search = (...args) => call("$engine", "search", args.length > 0, args[0]);
++  return { tools: root, search };
++}
+diff --git a/codex-rs/code-mode-runtime/src/runtime/value.rs b/codex-rs/code-mode-runtime/src/runtime/value.rs
+index 2616354e8b4b97c7d08f340ae7884eab64c91830..f6c5b61867cb4bacd06e5a13f6b7ce721ae78ab8 100644
+--- a/codex-rs/code-mode-runtime/src/runtime/value.rs
++++ b/codex-rs/code-mode-runtime/src/runtime/value.rs
+@@ -1,20 +1,6 @@
+ use serde_json::Value as JsonValue;
+ 
+-use codex_code_mode_protocol::DEFAULT_IMAGE_DETAIL;
+-use codex_code_mode_protocol::FunctionCallOutputContentItem;
+-use codex_code_mode_protocol::ImageDetail;
+-
+ use super::RuntimeState;
+-use super::audio::wav_duration_seconds;
+-
+-const IMAGE_HELPER_EXPECTS_MESSAGE: &str = "image expects a non-empty image URL string, an object with image_url and optional detail, or a raw MCP image block";
+-const AUDIO_HELPER_EXPECTS_MESSAGE: &str = "audio expects a non-empty audio URL string, an object with audio_url, or a raw MCP audio block";
+-const REMOTE_IMAGE_URL_ERROR: &str = "Tool call failed: remote image URLs are not supported in tool outputs. Pass a base64 data URI instead";
+-const INVALID_IMAGE_URL_ERROR: &str =
+-    "Tool call failed: invalid image output. Pass a base64 data URI instead";
+-const INVALID_AUDIO_URL_ERROR: &str =
+-    "Tool call failed: invalid audio output. Pass a base64 data URI instead";
+-const CODEX_IMAGE_DETAIL_META_KEY: &str = "codex/imageDetail";
+ 
+ pub(super) fn serialize_output_text(
+     scope: &mut v8::PinScope<'_, '_>,
+@@ -44,256 +30,6 @@ pub(super) fn serialize_output_text(
+     Ok(value.to_rust_string_lossy(&tc))
+ }
+ 
+-pub(super) fn normalize_output_image(
+-    scope: &mut v8::PinScope<'_, '_>,
+-    value: v8::Local<'_, v8::Value>,
+-    detail_override: Option<String>,
+-) -> Result<FunctionCallOutputContentItem, ()> {
+-    let result = (|| -> Result<FunctionCallOutputContentItem, String> {
+-        let (image_url, detail) = if value.is_string() {
+-            (value.to_rust_string_lossy(scope), None)
+-        } else if value.is_object() && !value.is_array() {
+-            let object = v8::Local::<v8::Object>::try_from(value)
+-                .map_err(|_| IMAGE_HELPER_EXPECTS_MESSAGE.to_string())?;
+-            if let Some(image) = parse_non_mcp_output_image(scope, object)? {
+-                image
+-            } else {
+-                parse_mcp_output_image(scope, value)?
+-            }
+-        } else {
+-            return Err(IMAGE_HELPER_EXPECTS_MESSAGE.to_string());
+-        };
+-
+-        if image_url.is_empty() {
+-            return Err(IMAGE_HELPER_EXPECTS_MESSAGE.to_string());
+-        }
+-        let Some((scheme, _)) = image_url.split_once(':') else {
+-            return Err(INVALID_IMAGE_URL_ERROR.to_string());
+-        };
+-        if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") {
+-            return Err(REMOTE_IMAGE_URL_ERROR.to_string());
+-        }
+-        if !scheme.eq_ignore_ascii_case("data") {
+-            return Err(INVALID_IMAGE_URL_ERROR.to_string());
+-        }
+-
+-        let detail = detail_override.or(detail);
+-        let detail = match detail {
+-            Some(detail) => {
+-                let normalized = detail.to_ascii_lowercase();
+-                Some(match normalized.as_str() {
+-                    "auto" => ImageDetail::Auto,
+-                    "low" => ImageDetail::Low,
+-                    "high" => ImageDetail::High,
+-                    "original" => ImageDetail::Original,
+-                    _ => {
+-                        return Err(
+-                            "image detail must be one of: auto, low, high, original".to_string()
+-                        );
+-                    }
+-                })
+-            }
+-            None => Some(DEFAULT_IMAGE_DETAIL),
+-        };
+-
+-        Ok(FunctionCallOutputContentItem::InputImage { image_url, detail })
+-    })();
+-
+-    match result {
+-        Ok(item) => Ok(item),
+-        Err(error_text) => {
+-            throw_type_error(scope, &error_text);
+-            Err(())
+-        }
+-    }
+-}
+-
+-fn parse_non_mcp_output_image(
+-    scope: &mut v8::PinScope<'_, '_>,
+-    object: v8::Local<'_, v8::Object>,
+-) -> Result<Option<(String, Option<String>)>, String> {
+-    let image_url_key = v8::String::new(scope, "image_url")
+-        .ok_or_else(|| "failed to allocate image helper keys".to_string())?;
+-    let Some(image_url) = object.get(scope, image_url_key.into()) else {
+-        return Ok(None);
+-    };
+-    if image_url.is_undefined() {
+-        return Ok(None);
+-    }
+-    if !image_url.is_string() {
+-        return Err(IMAGE_HELPER_EXPECTS_MESSAGE.to_string());
+-    }
+-    let detail_key = v8::String::new(scope, "detail")
+-        .ok_or_else(|| "failed to allocate image helper keys".to_string())?;
+-    let detail = parse_image_detail_value(scope, object.get(scope, detail_key.into()))?;
+-    Ok(Some((image_url.to_rust_string_lossy(scope), detail)))
+-}
+-
+-fn parse_mcp_output_image(
+-    scope: &mut v8::PinScope<'_, '_>,
+-    value: v8::Local<'_, v8::Value>,
+-) -> Result<(String, Option<String>), String> {
+-    let Some(result) = v8_value_to_json(scope, value)? else {
+-        return Err(IMAGE_HELPER_EXPECTS_MESSAGE.to_string());
+-    };
+-    let JsonValue::Object(result) = result else {
+-        return Err(IMAGE_HELPER_EXPECTS_MESSAGE.to_string());
+-    };
+-    let Some(item_type) = result.get("type").and_then(JsonValue::as_str) else {
+-        return Err(IMAGE_HELPER_EXPECTS_MESSAGE.to_string());
+-    };
+-    if item_type != "image" {
+-        return Err(format!(
+-            "image only accepts MCP image blocks, got \"{item_type}\""
+-        ));
+-    }
+-    let data = result
+-        .get("data")
+-        .and_then(JsonValue::as_str)
+-        .ok_or_else(|| "image expected MCP image data".to_string())?;
+-    if data.is_empty() {
+-        return Err("image expected MCP image data".to_string());
+-    }
+-
+-    let image_url = if data.to_ascii_lowercase().starts_with("data:") {
+-        data.to_string()
+-    } else {
+-        let mime_type = result
+-            .get("mimeType")
+-            .or_else(|| result.get("mime_type"))
+-            .and_then(JsonValue::as_str)
+-            .filter(|mime_type| !mime_type.is_empty())
+-            .unwrap_or("application/octet-stream");
+-        format!("data:{mime_type};base64,{data}")
+-    };
+-    let detail = result
+-        .get("_meta")
+-        .and_then(JsonValue::as_object)
+-        .and_then(|meta| meta.get(CODEX_IMAGE_DETAIL_META_KEY))
+-        .and_then(JsonValue::as_str)
+-        .filter(|detail| matches!(*detail, "auto" | "low" | "high" | "original"))
+-        .map(str::to_string);
+-    Ok((image_url, detail))
+-}
+-
+-fn parse_image_detail_value<'s>(
+-    scope: &mut v8::PinScope<'s, '_>,
+-    value: Option<v8::Local<'s, v8::Value>>,
+-) -> Result<Option<String>, String> {
+-    match value {
+-        Some(value) if value.is_string() => Ok(Some(value.to_rust_string_lossy(scope))),
+-        Some(value) if value.is_null() || value.is_undefined() => Ok(None),
+-        Some(_) => Err("image detail must be a string when provided".to_string()),
+-        None => Ok(None),
+-    }
+-}
+-
+-pub(super) fn normalize_output_audio(
+-    scope: &mut v8::PinScope<'_, '_>,
+-    value: v8::Local<'_, v8::Value>,
+-) -> Result<FunctionCallOutputContentItem, ()> {
+-    let result = (|| -> Result<FunctionCallOutputContentItem, String> {
+-        let audio_url = if value.is_string() {
+-            value.to_rust_string_lossy(scope)
+-        } else if value.is_object() && !value.is_array() {
+-            let object = v8::Local::<v8::Object>::try_from(value)
+-                .map_err(|_| AUDIO_HELPER_EXPECTS_MESSAGE.to_string())?;
+-            if let Some(audio_url) = parse_non_mcp_output_audio(scope, object)? {
+-                audio_url
+-            } else {
+-                parse_mcp_output_audio(scope, value)?
+-            }
+-        } else {
+-            return Err(AUDIO_HELPER_EXPECTS_MESSAGE.to_string());
+-        };
+-
+-        if audio_url.is_empty() {
+-            return Err(AUDIO_HELPER_EXPECTS_MESSAGE.to_string());
+-        }
+-        let Some((scheme, _)) = audio_url.split_once(':') else {
+-            return Err(INVALID_AUDIO_URL_ERROR.to_string());
+-        };
+-        if !scheme.eq_ignore_ascii_case("data") {
+-            return Err(INVALID_AUDIO_URL_ERROR.to_string());
+-        }
+-
+-        // Tiny tool-generated clips cannot be encoded reliably by audio models.
+-        if wav_duration_seconds(&audio_url).is_some_and(|duration| duration < 0.025) {
+-            return Ok(FunctionCallOutputContentItem::InputText {
+-                text: "Audio output omitted because the clip is shorter than 25 ms; use a longer clip."
+-                    .to_string(),
+-            });
+-        }
+-
+-        Ok(FunctionCallOutputContentItem::InputAudio { audio_url })
+-    })();
+-
+-    match result {
+-        Ok(item) => Ok(item),
+-        Err(error_text) => {
+-            throw_type_error(scope, &error_text);
+-            Err(())
+-        }
+-    }
+-}
+-
+-fn parse_non_mcp_output_audio(
+-    scope: &mut v8::PinScope<'_, '_>,
+-    object: v8::Local<'_, v8::Object>,
+-) -> Result<Option<String>, String> {
+-    let audio_url_key = v8::String::new(scope, "audio_url")
+-        .ok_or_else(|| "failed to allocate audio helper keys".to_string())?;
+-    let Some(audio_url) = object.get(scope, audio_url_key.into()) else {
+-        return Ok(None);
+-    };
+-    if audio_url.is_undefined() {
+-        return Ok(None);
+-    }
+-    if !audio_url.is_string() {
+-        return Err(AUDIO_HELPER_EXPECTS_MESSAGE.to_string());
+-    }
+-    Ok(Some(audio_url.to_rust_string_lossy(scope)))
+-}
+-
+-fn parse_mcp_output_audio(
+-    scope: &mut v8::PinScope<'_, '_>,
+-    value: v8::Local<'_, v8::Value>,
+-) -> Result<String, String> {
+-    let Some(result) = v8_value_to_json(scope, value)? else {
+-        return Err(AUDIO_HELPER_EXPECTS_MESSAGE.to_string());
+-    };
+-    let JsonValue::Object(result) = result else {
+-        return Err(AUDIO_HELPER_EXPECTS_MESSAGE.to_string());
+-    };
+-    let Some(item_type) = result.get("type").and_then(JsonValue::as_str) else {
+-        return Err(AUDIO_HELPER_EXPECTS_MESSAGE.to_string());
+-    };
+-    if item_type != "audio" {
+-        return Err(format!(
+-            "audio only accepts MCP audio blocks, got \"{item_type}\""
+-        ));
+-    }
+-    let data = result
+-        .get("data")
+-        .and_then(JsonValue::as_str)
+-        .ok_or_else(|| "audio expected MCP audio data".to_string())?;
+-    if data.is_empty() {
+-        return Err("audio expected MCP audio data".to_string());
+-    }
+-
+-    if data.to_ascii_lowercase().starts_with("data:") {
+-        Ok(data.to_string())
+-    } else {
+-        let mime_type = result
+-            .get("mimeType")
+-            .or_else(|| result.get("mime_type"))
+-            .and_then(JsonValue::as_str)
+-            .filter(|mime_type| !mime_type.is_empty())
+-            .unwrap_or("application/octet-stream");
+-        Ok(format!("data:{mime_type};base64,{data}"))
+-    }
+-}
+-
+ pub(super) fn v8_value_to_json(
+     scope: &mut v8::PinScope<'_, '_>,
+     value: v8::Local<'_, v8::Value>,
+diff --git a/codex-rs/code-mode-runtime/src/service.rs b/codex-rs/code-mode-runtime/src/service.rs
+index 9e7265562f7467c84579d37248e872d19049ba7e..2adb8f32eb8e8c87545e335e6de686ea61eee470 100644
+--- a/codex-rs/code-mode-runtime/src/service.rs
++++ b/codex-rs/code-mode-runtime/src/service.rs
+@@ -41,11 +41,8 @@ impl InProcessCodeModeSession {
+ 
+     pub fn with_limits(cell_execution_limits: CodeModeSessionCellExecutionLimits) -> Self {
+         Self {
+-            runtime: SessionRuntime::new(),
+-            cell_execution_limits: CodeModeSessionCellExecutionLimits {
+-                max_heap_size_bytes: None,
+-                ..cell_execution_limits
+-            },
++            runtime: SessionRuntime::new(cell_execution_limits.max_heap_size_bytes),
++            cell_execution_limits,
+         }
+     }
+ 
+@@ -54,11 +51,11 @@ impl InProcessCodeModeSession {
+         cell_execution_limits: CodeModeSessionCellExecutionLimits,
+     ) -> Self {
+         Self {
+-            runtime: SessionRuntime::new_with_task_failure_handler(Some(task_failure_handler)),
+-            cell_execution_limits: CodeModeSessionCellExecutionLimits {
+-                max_heap_size_bytes: None,
+-                ..cell_execution_limits
+-            },
++            runtime: SessionRuntime::new_with_task_failure_handler(
++                Some(task_failure_handler),
++                cell_execution_limits.max_heap_size_bytes,
++            ),
++            cell_execution_limits,
+         }
+     }
+ 
+@@ -289,23 +286,6 @@ impl runtime::SessionRuntimeDelegate for ProtocolDelegate {
+             .await
+     }
+ 
+-    async fn notify(
+-        &self,
+-        call_id: String,
+-        cell_id: runtime::CellId,
+-        text: String,
+-        cancellation_token: CancellationToken,
+-    ) -> Result<(), String> {
+-        self.delegate
+-            .notify(
+-                call_id,
+-                protocol_cell_id(&cell_id),
+-                text,
+-                cancellation_token,
+-            )
+-            .await
+-    }
+-
+     fn cell_closed(&self, cell_id: &runtime::CellId) {
+         self.delegate.cell_closed(&protocol_cell_id(cell_id));
+     }
+diff --git a/codex-rs/code-mode-runtime/src/session_runtime/mod.rs b/codex-rs/code-mode-runtime/src/session_runtime/mod.rs
+index 9b27e72f3de4b80283049a9bbd347ea1dd68639d..03b894214b15a69afb00c7b93c7d74e457b5d417 100644
+--- a/codex-rs/code-mode-runtime/src/session_runtime/mod.rs
++++ b/codex-rs/code-mode-runtime/src/session_runtime/mod.rs
+@@ -35,6 +35,9 @@ use crate::cell_actor::CellHost;
+ use crate::cell_actor::CellState;
+ use crate::cell_actor::CellToolCall;
+ use crate::cell_actor::CompletionCommit;
++use crate::runtime::CellResources;
++
++const MAX_UNANSWERED_TOOL_CALLS: usize = 64;
+ 
+ type RuntimeEventFuture = Pin<Box<dyn Future<Output = Result<CellEvent, Error>> + Send + 'static>>;
+ 
+@@ -52,15 +55,17 @@ struct Inner {
+     shutdown_token: CancellationToken,
+     task_failure_handler: Option<TaskFailureHandler>,
+     next_cell_id: AtomicU64,
++    resources: CellResources,
+ }
+ 
+ impl SessionRuntime {
+-    pub(crate) fn new() -> Self {
+-        Self::new_with_task_failure_handler(/*task_failure_handler*/ None)
++    pub(crate) fn new(max_heap_size_bytes: Option<usize>) -> Self {
++        Self::new_with_task_failure_handler(/*task_failure_handler*/ None, max_heap_size_bytes)
+     }
+ 
+     pub(crate) fn new_with_task_failure_handler(
+         task_failure_handler: Option<TaskFailureHandler>,
++        max_heap_size_bytes: Option<usize>,
+     ) -> Self {
+         Self {
+             inner: Arc::new(Inner {
+@@ -70,6 +75,12 @@ impl SessionRuntime {
+                 shutdown_token: CancellationToken::new(),
+                 task_failure_handler,
+                 next_cell_id: AtomicU64::new(1),
++                resources: CellResources {
++                    max_heap_size_bytes,
++                    tool_call_permits: Arc::new(tokio::sync::Semaphore::new(
++                        MAX_UNANSWERED_TOOL_CALLS,
++                    )),
++                },
+             }),
+         }
+     }
+@@ -189,6 +200,7 @@ impl SessionRuntime {
+             initial_observation,
+             cell_state,
+             self.inner.task_failure_handler.clone(),
++            self.inner.resources.clone(),
+         )
+         .map_err(Error::Runtime)?;
+         cells.insert(cell_id.clone(), handle);
+@@ -272,17 +284,6 @@ impl<D: SessionRuntimeDelegate> CellHost for RuntimeCellHost<D> {
+             .await
+     }
+ 
+-    async fn notify(
+-        &self,
+-        call_id: String,
+-        text: String,
+-        cancellation_token: CancellationToken,
+-    ) -> Result<(), String> {
+-        self.delegate
+-            .notify(call_id, self.cell_id.clone(), text, cancellation_token)
+-            .await
+-    }
+-
+     async fn commit_completion(
+         &self,
+         stored_value_writes: HashMap<String, Arc<JsonValue>>,
+diff --git a/codex-rs/code-mode-runtime/src/session_runtime/types.rs b/codex-rs/code-mode-runtime/src/session_runtime/types.rs
+index eb2541cb1ea9e253a619ea5408305d0e0d2551d8..d257e6f1e0fc2785dbef1e1b6583a57568c5a5d6 100644
+--- a/codex-rs/code-mode-runtime/src/session_runtime/types.rs
++++ b/codex-rs/code-mode-runtime/src/session_runtime/types.rs
+@@ -149,14 +149,6 @@ pub(crate) trait SessionRuntimeDelegate: Send + Sync + 'static {
+         cancellation_token: CancellationToken,
+     ) -> impl Future<Output = Result<JsonValue, String>> + Send;
+ 
+-    fn notify(
+-        &self,
+-        call_id: String,
+-        cell_id: CellId,
+-        text: String,
+-        cancellation_token: CancellationToken,
+-    ) -> impl Future<Output = Result<(), String>> + Send;
+-
+     fn cell_closed(&self, cell_id: &CellId);
+ }
+ 

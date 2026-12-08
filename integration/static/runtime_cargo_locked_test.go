@@ -12,7 +12,7 @@ import (
 func TestEngineCargoCommandsRunWithTheLockedLockfile(t *testing.T) {
 	root := finalArchitectureEngineRoot(t)
 	var files []string
-	for _, pattern := range []string{"Makefile", "scripts/*.sh", ".github/workflows/*.yml", ".github/actions/*/action.yml"} {
+	for _, pattern := range []string{"Makefile", "scripts/*.sh", "services/script-host/scripts/*.py", ".github/workflows/*.yml", ".github/actions/*/action.yml"} {
 		matches, err := filepath.Glob(filepath.Join(root, pattern))
 		if err != nil {
 			t.Fatal(err)
@@ -34,6 +34,8 @@ func TestEngineCargoCommandsRunWithTheLockedLockfile(t *testing.T) {
 		var found, unlocked []string
 		if strings.HasSuffix(file, ".go") {
 			found, unlocked = goCargoCommands(string(body))
+		} else if strings.HasSuffix(file, ".py") {
+			found, unlocked = pythonCargoCommands(string(body))
 		} else {
 			found, unlocked = shellCargoCommands(string(body))
 		}
@@ -52,6 +54,11 @@ func TestCargoCommandScanFindsEachCommandWithoutTheLockedLockfile(t *testing.T) 
 	found, unlocked := shellCargoCommands(shell)
 	if want := []string{"cargo clippy --all-targets", "cargo install protoc-gen-prost@0.5.0"}; len(found) != 5 || !slices.Equal(unlocked, want) {
 		t.Fatalf("shell scan found %q and unlocked %q; want 5 commands and %q", found, unlocked, want)
+	}
+	pythonSource := "subprocess.run(\n    [\"cargo\", \"build\", \"--locked\", \"--release\"],\n    check=True,\n)\nsubprocess.run([\"cargo\", \"fetch\"], cwd=tree)\n"
+	found, unlocked = pythonCargoCommands(pythonSource)
+	if len(found) != 2 || len(unlocked) != 1 || !strings.Contains(unlocked[0], `"fetch"`) {
+		t.Fatalf("Python scan found %q and unlocked %q; want 2 commands and the fetch", found, unlocked)
 	}
 	goSource := "x := []string{\"cargo\", \"fmt\", \"--check\"}\ny := []string{\"cargo\", \"deny\", \"check\"}\nz := []string{\n\t\"cargo\", \"build\", \"--locked\",\n}\n"
 	found, unlocked = goCargoCommands(goSource)
@@ -89,6 +96,18 @@ func commandPosition(before []string) bool {
 		}
 	}
 	return true
+}
+
+var pythonCargoCommand = regexp.MustCompile(`"cargo",\s*"([a-z-]+)"[^\]]*`)
+
+func pythonCargoCommands(body string) (found, unlocked []string) {
+	for _, match := range pythonCargoCommand.FindAllStringSubmatch(body, -1) {
+		found = append(found, match[0])
+		if match[1] != "fmt" && !strings.Contains(match[0], `"--locked"`) {
+			unlocked = append(unlocked, match[0])
+		}
+	}
+	return found, unlocked
 }
 
 var goCargoCommand = regexp.MustCompile(`"cargo",\s*"([a-z-]+)"[^}]*`)
