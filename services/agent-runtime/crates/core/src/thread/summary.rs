@@ -1817,6 +1817,19 @@ impl<B: TurnPort, M: ModelPort> BackgroundWork<B, M> {
                 (&recorded, spans.attempt),
                 (Ok(SpansRecorded::Recorded { .. }), Attempt::GoesOn)
             );
+            let unanswered = matches!(
+                &recorded,
+                Err(error) if error.class() == WriteFailureClass::OutcomeUnknown
+            );
+            let (spans, reason) = if unanswered && matches!(spans.attempt, Attempt::GoesOn) {
+                let over = SpansRecord {
+                    attempt: Attempt::Over,
+                    ..spans
+                };
+                (over, Some("template"))
+            } else {
+                (spans, reason)
+            };
             let report = match recorded {
                 Ok(SpansRecorded::Recorded {
                     background_failures,

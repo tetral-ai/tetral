@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -381,6 +382,100 @@ func TestASummaryRequestToldToWaitIsCountedOnlyAgainstTheCompactionBudgetAlsoByT
 		c.errorsAre(v.key, session)
 		c.awaitSummaries(session, "sync swapped")
 	}
+}
+
+func TestAFirstBackgroundReplyWithoutTheTemplateWhoseRecordGoesUnansweredIsSentAgainAsACountedFailureWithOnePairOfSpans(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t, "TETRAL_AGENT_CONTROLLER_RECORD_MODEL_REQUEST_SPANS_TIMEOUT_MS=1000")
+	c := v.c
+	const name = "untemplated"
+	session := c.createSession(v.key, c.createAgentWithAWindow(v.key, name, anthropicModel, 64_000))
+	turn := func(text string, summary *providerAnswer) {
+		t.Helper()
+		if summary != nil {
+			v.provider.expect(providerExpectation{ID: name + " summary beside " + text, Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: *summary})
+		}
+		v.provider.expect(providerExpectation{ID: name + " " + text, Route: "anthropic-messages", Contains: text + " of " + name, Answer: reportedReply("noted "+text, 42_000)})
+		c.sendMessage(v.key, session, text+" of "+name)
+		v.provider.reached(name+" "+text, "finished", 30*time.Second)
+		if summary != nil {
+			v.provider.reached(name+" summary beside "+text, "finished", 30*time.Second)
+		}
+	}
+	recordsOf := func(failed bool, of string) []string {
+		var requests []string
+		for _, call := range v.controller.callsOf("RecordModelRequestSpans") {
+			record := decoded(t, call.request, &agentcontrollerv1.RecordModelRequestSpansRequest{})
+			if record.GetScope().GetSessionId() == session && record.GetAttemptFailed() == failed && (failed || call.ended) && (of == "" || record.GetModelRequestId() == of) {
+				requests = append(requests, record.GetModelRequestId())
+			}
+		}
+		return requests
+	}
+	storedAs := func(request string) (rows int, counted bool) {
+		if err := c.admin.QueryRow(`SELECT count(*), coalesce(bool_and(failure_counted), false) FROM session_model_requests WHERE session_id = $1 AND model_request_id = $2`, session, request).Scan(&rows, &counted); err != nil {
+			t.Fatal(err)
+		}
+		return rows, counted
+	}
+
+	turn("first", nil)
+	c.awaitIdleStops(v.key, session, "end_turn")
+	turn("second", &providerAnswer{Kind: "error", Status: 500, Message: "the provider broke"})
+	c.eventually("the first background failure is counted", 10*time.Second, func() (bool, string) {
+		return c.backgroundFailuresOf(session) == 1, fmt.Sprint(c.backgroundFailuresOf(session))
+	})
+	c.awaitIdleStops(v.key, session, "end_turn", "end_turn")
+	v.controller.holdEach("RecordModelRequestSpans", beforeItsAnswer, func(request []byte) bool {
+		var spans agentcontrollerv1.RecordModelRequestSpansRequest
+		return proto.Unmarshal(request, &spans) == nil && spans.GetScope().GetSessionId() == session && !spans.GetAttemptFailed()
+	})
+	untemplated := textReply("I summarized nothing.")
+	turn("third", &untemplated)
+	c.awaitIdleStops(v.key, session, "end_turn", "end_turn", "end_turn")
+	c.eventually("each try of the first reply's record goes unanswered", 30*time.Second, func() (bool, string) {
+		return len(recordsOf(false, "")) == 3, fmt.Sprint(recordsOf(false, ""))
+	})
+	request := recordsOf(false, "")[0]
+
+	v.provider.expect(providerExpectation{ID: name + " fourth", Route: "anthropic-messages", Contains: "fourth of " + name, Answer: textReply("noted fourth")})
+	c.sendMessage(v.key, session, "fourth of "+name)
+	c.eventually("the first reply's record is sent again before the next request as a failed attempt", 15*time.Second, func() (bool, string) {
+		return len(recordsOf(true, request)) == 1, fmt.Sprintf("the records of failed attempts %q, the first reply's request %s", recordsOf(true, ""), request)
+	})
+	c.eventually("the reply without the template is counted as the second background failure", 10*time.Second, func() (bool, string) {
+		rows, counted := storedAs(request)
+		failures := c.backgroundFailuresOf(session)
+		return rows == 1 && counted && failures == 2, fmt.Sprintf("%d rows of the request, counted %t, %d background failures", rows, counted, failures)
+	})
+	v.provider.reached(name+" fourth", "finished", 30*time.Second)
+	c.awaitIdleStops(v.key, session, "end_turn", "end_turn", "end_turn", "end_turn")
+	if again := recordsOf(true, request); len(again) != 1 {
+		t.Fatalf("the first reply's request %s was recorded %d times as a failed attempt; want once", request, len(again))
+	}
+	rows, counted := storedAs(request)
+	var spans []string
+	events, err := c.admin.Query(`SELECT type FROM session_events WHERE session_id = $1 AND model_request_id = $2 ORDER BY sequence`, session, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for events.Next() {
+		var kind string
+		if err := events.Scan(&kind); err != nil {
+			t.Fatal(err)
+		}
+		spans = append(spans, kind)
+	}
+	if err := errors.Join(events.Err(), events.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 || !counted || !slices.Equal(spans, []string{"span.model_request_start", "span.model_request_end"}) {
+		t.Fatalf("the request %s is stored as %d rows, counted %t, with the spans %q; want one counted row and one pair of spans", request, rows, counted, spans)
+	}
+	if got := v.summariesAskedOf(session); got != 2 {
+		t.Fatalf("the Session asked for %d background summaries; want 2, none beside the fourth request once two failures are counted", got)
+	}
+	c.errorsAre(v.key, session)
 }
 
 func (c *engineChain) inputsInTheHistory(session string) int {

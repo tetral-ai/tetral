@@ -157,9 +157,12 @@ document).
   `TETRAL_RUNTIME_COMPACTION_BACKGROUND` is false, for a reviewer, while a tool
   call is open, or after two counted background failures. `StoreSummary`
   stores the reply; the thread swaps it in right before its next model
-  request. A summary whose kept part renders to more than 60,000 tokens, or
-  to more than a quarter of the ceiling, is voided with nothing counted;
-  `entry_changed` and a failed rebuild count one failure each.
+  request. A reply without the template is asked again once with a
+  reminder; when the answer to the first reply's record is lost, no
+  reminder is sent and the record is sent again before the next request as
+  a counted failure. A summary whose kept part renders to more than 60,000
+  tokens, or to more than a quarter of the ceiling, is voided with nothing
+  counted; `entry_changed` and a failed rebuild count one failure each.
 - **Synchronous.** At the ceiling, or when the provider rejected the request
   as too long, the turn waits for a summary. The kept part is the newest
   entries whose rendered text stays within 20,000 tokens, or a quarter of the
