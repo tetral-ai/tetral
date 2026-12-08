@@ -1125,6 +1125,41 @@ type outOfRetries struct {
 	session, thread string
 	turns           int
 	workedAfter     bool
+	interrupted     []time.Time
+	shown           []string
+}
+
+var stillOpen = time.Date(9999, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+func turnsAnInterruptEnded(events []map[string]any, status string, interrupts []time.Time) []time.Time {
+	var ended []time.Time
+	var began time.Time
+	failed, open := false, false
+	within := func(end time.Time) bool {
+		return slices.ContainsFunc(interrupts, func(at time.Time) bool { return at.After(began) && !at.After(end) })
+	}
+	for _, event := range events {
+		switch event["type"] {
+		case "session.error":
+			failed = true
+		case status + "idle":
+			stamp, _ := event["processed_at"].(string)
+			at, _ := time.Parse(time.RFC3339Nano, stamp)
+			reason, _ := event["stop_reason"].(map[string]any)
+			if !failed && reason["type"] == "end_turn" && within(at) {
+				ended = append(ended, at)
+			}
+			began, failed, open = at, false, false
+			continue
+		case "user.interrupt":
+			continue
+		}
+		open = true
+	}
+	if open && !failed && within(stillOpen) {
+		ended = append(ended, stillOpen)
+	}
+	return ended
 }
 
 const (
@@ -1185,8 +1220,12 @@ func turnsOutOfRetries(events []map[string]any, status string) (turns int, worke
 func lossesNoTurnAccountsFor(ranOut []outOfRetries, records []map[string]any) []string {
 	type thread struct{ session, thread string }
 	left := map[thread]int{}
+	interrupted := map[thread][]time.Time{}
+	shown := map[thread][]string{}
 	for _, out := range ranOut {
 		left[thread{out.session, out.thread}] += out.turns
+		interrupted[thread{out.session, out.thread}] = append(interrupted[thread{out.session, out.thread}], out.interrupted...)
+		shown[thread{out.session, out.thread}] = out.shown
 	}
 	var problems []string
 	for _, record := range records {
@@ -1195,11 +1234,18 @@ func lossesNoTurnAccountsFor(ranOut []outOfRetries, records []map[string]any) []
 		}
 		session, _ := record["session.id"].(string)
 		of, _ := record["thread.id"].(string)
-		if record["error.code"] != "runtime_lost" || left[thread{session, of}] == 0 {
-			problems = append(problems, fmt.Sprintf("Agent Controller recorded the internal error %v for the thread %s of %s, and no turn out of retries of that thread accounts for it", record["error.code"], of, session))
-			continue
+		lost := thread{session, of}
+		stamp, _ := record["time"].(string)
+		at, _ := time.Parse(time.RFC3339Nano, stamp)
+		ended := slices.IndexFunc(interrupted[lost], func(end time.Time) bool { return !end.Before(at) })
+		switch {
+		case record["error.code"] == "runtime_lost" && left[lost] > 0:
+			left[lost]--
+		case record["error.code"] == "runtime_lost" && ended >= 0:
+			interrupted[lost] = slices.Delete(interrupted[lost], ended, ended+1)
+		default:
+			problems = append(problems, fmt.Sprintf("Agent Controller recorded the internal error %v for the thread %s of %s, and no turn out of retries of that thread nor a turn an interrupt ended before it showed an error accounts for it; the thread shows:\n\t%s", record["error.code"], of, session, strings.Join(shown[lost], "\n\t")))
 		}
-		left[thread{session, of}]--
 	}
 	for of, turns := range left {
 		if turns != 0 {
@@ -1256,6 +1302,22 @@ func (s *storm) pairsEveryCallWithOneResult(whose string, events []map[string]an
 func (s *storm) judgesTheErrorsOf(whose, session, thread string, events []map[string]any, status string) outOfRetries {
 	s.t.Helper()
 	turns, workedAfter, problems := turnsOutOfRetries(events, status)
+	rows, err := s.c.admin.Query(`SELECT committed_at FROM session_runtime_inbox
+		WHERE session_id = $1 AND session_thread_id = $2 AND input_kind = 'interrupt_control' AND status = 'committed'`, session, thread)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	var interrupts []time.Time
+	for rows.Next() {
+		var at time.Time
+		if err := rows.Scan(&at); err != nil {
+			s.t.Fatal(err)
+		}
+		interrupts = append(interrupts, at)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		s.t.Fatal(err)
+	}
 	for _, problem := range problems {
 		s.t.Errorf("%s %s", whose, problem)
 	}
@@ -1265,7 +1327,10 @@ func (s *storm) judgesTheErrorsOf(whose, session, thread string, events []map[st
 	if len(problems) != 0 || turns != 0 {
 		s.t.Logf("what %s (the thread %s of %s) shows, with %d turns out of retries:\n\t%s", whose, thread, session, turns, strings.Join(timeless(transcript(events)), "\n\t"))
 	}
-	return outOfRetries{session: session, thread: thread, turns: turns, workedAfter: workedAfter}
+	return outOfRetries{
+		session: session, thread: thread, turns: turns, workedAfter: workedAfter,
+		interrupted: turnsAnInterruptEnded(events, status, interrupts), shown: timeless(transcript(events)),
+	}
 }
 
 func (s *storm) verifies() {
@@ -1422,9 +1487,10 @@ func TestTheStormTakesATurnOutOfRetriesOnlyAfterThreeRescheduledAttemptsWithOneL
 		t.Fatalf("the Session shows no %s where the test needs one: %q", kind, transcript(of))
 		return 0
 	}
-	judged := func(of []map[string]any, logged []map[string]any) (int, bool, []string) {
+	judged := func(of []map[string]any, logged []map[string]any, interrupts ...time.Time) (int, bool, []string) {
 		turns, workedAfter, problems := turnsOutOfRetries(of, statusOfASession)
-		return turns, workedAfter, append(problems, lossesNoTurnAccountsFor([]outOfRetries{{session: session, thread: thread, turns: turns}}, logged)...)
+		ended := turnsAnInterruptEnded(of, statusOfASession, interrupts)
+		return turns, workedAfter, append(problems, lossesNoTurnAccountsFor([]outOfRetries{{session: session, thread: thread, turns: turns, interrupted: ended}}, logged)...)
 	}
 	if turns, workedAfter, problems := judged(events, records); turns != 1 || workedAfter || len(problems) != 0 {
 		t.Fatalf("the turn that ran out of retries is judged as %d turns out of retries, worked after: %t, with the problems %q; want one such turn, no turn that worked after it and no problem", turns, workedAfter, problems)
@@ -1495,7 +1561,7 @@ func TestTheStormTakesATurnOutOfRetriesOnlyAfterThreeRescheduledAttemptsWithOneL
 		}, "ran out of retries and Agent Controller recorded no lost Runtime for them"},
 		{"two lost Runtimes recorded for the one turn", func(logged []map[string]any) []map[string]any {
 			return append(logged, logged[0])
-		}, "recorded the internal error runtime_lost for the thread " + thread + " of " + session + ", and no turn out of retries of that thread accounts for it"},
+		}, "recorded the internal error runtime_lost for the thread " + thread + " of " + session + ", and no turn out of retries of that thread nor a turn an interrupt ended before it showed an error accounts for it"},
 	}
 	for _, doctored := range logs {
 		_, _, problems := judged(copied(events), doctored.doctor(copied(records)))
@@ -1503,8 +1569,37 @@ func TestTheStormTakesATurnOutOfRetriesOnlyAfterThreeRescheduledAttemptsWithOneL
 			t.Errorf("with %s the storm's judge reported %q; want a problem that holds %q", doctored.what, problems, doctored.problem)
 		}
 	}
-	if problems := lossesNoTurnAccountsFor(nil, records); len(problems) != 1 || !strings.Contains(problems[0], "no turn out of retries of that thread accounts for it") {
+	if problems := lossesNoTurnAccountsFor(nil, records); len(problems) != 1 || !strings.Contains(problems[0], "no turn out of retries of that thread nor a turn an interrupt ended before it showed an error accounts for it") {
 		t.Errorf("with a lost Runtime recorded and no turn out of retries shown the storm's judge reported %q; want that no turn accounts for the record", problems)
+	}
+	stamp, _ := records[0]["time"].(string)
+	recorded, err := time.Parse(time.RFC3339Nano, stamp)
+	if err != nil {
+		t.Fatalf("the record of the lost Runtime holds no time: %v", err)
+	}
+	stopped := copied(events)
+	stopped = slices.Delete(stopped, at(stopped, "session.error", 0), at(stopped, "session.error", 0)+1)
+	rest := stopped[at(stopped, "session.status_idle", 0)]
+	rest["stop_reason"] = map[string]any{"type": "end_turn"}
+	rest["processed_at"] = recorded.Add(time.Second).Format(time.RFC3339Nano)
+	interrupts := []struct {
+		what    string
+		at      []time.Time
+		problem string
+	}{
+		{"an interrupt committed in the turn after the record", []time.Time{recorded.Add(time.Second / 2)}, ""},
+		{"no interrupt of the thread", nil, "no turn out of retries of that thread nor a turn an interrupt ended before it showed an error accounts for it"},
+		{"an interrupt committed after the turn rested", []time.Time{recorded.Add(2 * time.Second)}, "no turn out of retries of that thread nor a turn an interrupt ended before it showed an error accounts for it"},
+	}
+	for _, interrupt := range interrupts {
+		_, _, problems := judged(copied(stopped), records, interrupt.at...)
+		if interrupt.problem == "" && len(problems) != 0 || interrupt.problem != "" && !slices.ContainsFunc(problems, func(problem string) bool { return strings.Contains(problem, interrupt.problem) }) {
+			t.Errorf("with a lost Runtime recorded, a turn that rested as end_turn with no error and %s the storm's judge reported %q; want a problem that holds %q", interrupt.what, problems, interrupt.problem)
+		}
+	}
+	closed := slices.Delete(copied(stopped), at(stopped, "session.status_idle", 0), at(stopped, "session.status_idle", 0)+1)
+	if _, _, problems := judged(closed, records, recorded.Add(time.Second/2)); len(problems) != 0 {
+		t.Errorf("with a lost Runtime recorded and a turn that shows no rest and no error after an interrupt committed in it, as a closed sub-agent's, the storm's judge reported %q; want no problem", problems)
 	}
 
 	v.provider.answers("next", "the next message", "the next reply")
