@@ -607,3 +607,81 @@ func TestAForkedChildsFirstCompactionCoversItsParentsTurnsOrItsOwnEntriesAndKeep
 		c.errorsAre(v.key, session)
 	}
 }
+
+func linesOfRole(material []string, role, text string) int {
+	count := 0
+	for _, line := range material {
+		if _, said, found := strings.Cut(line, "] "); found && said == role+": "+strings.ReplaceAll(text, "\n", `\n`) {
+			count++
+		}
+	}
+	return count
+}
+
+func TestAnAgentsMessageAndAUserMessageOfTheSameTextReachTheReviewerOfAForkedChildEachInItsOwnRoleBeforeAndAfterTheChildIsLoadedFromItsCopyOnceItsParentCompacted(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	lead := withToolsAndSubAgents("lead", "auto")
+	lead["model"] = modelOf(leadModel, 64_000)
+	session, computers := c.createSessionOn(v.key, c.createAgentAs(v.key, lead), onTheLaptop(laptop))
+	r := &reviewedCommands{v: v, laptop: laptop, session: session, computer: computers[0]}
+	same := finalAnswer("fresh", "Done by fresh.")
+	r.asThread("main", "opens", "split the work", calls(spawn("fresh", map[string]any{"fork_turns": "none"})))
+	v.provider.expect(providerExpectation{ID: "fresh ends", Thread: "fresh", Contains: "do the part of fresh", Held: true, Answer: textReply("Done by fresh.")})
+	r.asThread("main", "started", "status: delivered", textReply("Started."))
+	c.sendMessage(v.key, session, "split the work")
+	v.provider.reached("started", "finished", 60*time.Second)
+	r.asThread("main", "notes", "Done by fresh.", textReply("Noted."))
+	v.provider.release("fresh ends")
+	v.provider.reached("notes", "finished", 60*time.Second)
+	c.awaitRest(v.key, session)
+
+	once, twice := r.reviewed("sudo make once"), r.reviewed("sudo make twice")
+	r.asThread("main", "forks", "Noted.", calls(spawn("copy", nil)))
+	r.asThread("copy", "copy calls", named("copy", "do the part of copy"), calls(callOf("exec_command", once)))
+	first := r.willBeAnswered(once, denying("Not now."))
+	v.provider.expect(providerExpectation{ID: "copy ends", Thread: "copy", Contains: "Not now.", Held: true, Answer: textReply(named("main", "Done by copy."))})
+	v.provider.expect(providerExpectation{ID: "copied", Thread: "main", Route: "anthropic-messages", Contains: "task_name: copy", Answer: reportedReply("Copied.", 50_000)})
+	c.sendMessage(v.key, session, same)
+	v.provider.reached("copied", "finished", 60*time.Second)
+	v.provider.expect(providerExpectation{ID: "main summary", Thread: "main", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nSplit the work.")})
+	r.asThread("main", "notes the copy", "Done by copy.", textReply("Noted the copy."))
+	v.provider.release("copy ends")
+	v.provider.reached("notes the copy", "finished", 60*time.Second)
+	c.awaitRest(v.key, session)
+	if got := c.compactionsOf(session); got != 1 {
+		t.Fatalf("the Session holds %d compaction entries; want the main thread's one", got)
+	}
+
+	v.killRuntime()
+	v.startRuntime()
+	r.asThread("main", "writes", "go on", calls(callOf("send_message", map[string]any{"task_name": "copy", "message": "continue"})))
+	r.asThread("copy", "copy calls again", "continue", calls(callOf("exec_command", twice)))
+	second := r.willBeAnswered(twice, denying("Still not."))
+	v.provider.expect(providerExpectation{ID: "copy ends again", Thread: "copy", Contains: "Still not.", Held: true, Answer: textReply(named("main", "Done again by copy."))})
+	r.asThread("main", "asked", "send_message", textReply("Asked."))
+	c.sendMessage(v.key, session, "go on")
+	v.provider.reached("asked", "finished", 60*time.Second)
+	r.asThread("main", "notes again", "Done again by copy.", textReply("Noted again."))
+	v.provider.release("copy ends again")
+	v.provider.reached("notes again", "finished", 60*time.Second)
+	c.awaitRest(v.key, session)
+
+	var materials []string
+	for _, review := range []struct {
+		name string
+		held heldReview
+	}{{"after the fork", first}, {"after the copy was loaded", second}} {
+		material := materialOf(v.provider.reached(review.held.id, "finished", 30*time.Second))
+		if linesOfRole(material, "agent_message", same) != 1 || linesOfRole(material, "user", same) != 1 {
+			t.Fatalf("the review of the forked child %s holds the material\n%s\nwant the child's final answer once as an agent's message and the developer's message of the same text once as the user's", review.name, strings.Join(material, "\n"))
+		}
+		materials = append(materials, strings.Join(material, "\n"))
+	}
+	if !strings.Contains(materials[1], materials[0]+"\n") {
+		t.Fatalf("the review after the copy was loaded holds\n%s\nwant the lines of the review after the fork unchanged\n%s", materials[1], materials[0])
+	}
+	r.nothingOfAReviewIsLeftOpen()
+}
