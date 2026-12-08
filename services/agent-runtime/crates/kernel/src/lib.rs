@@ -4,6 +4,7 @@ mod clock;
 mod defect;
 mod either;
 mod mark;
+mod number;
 mod process;
 mod queue;
 mod retry;
@@ -15,6 +16,7 @@ pub use clock::{DeadlinePassed, Instant, now, sleep, sleep_until, wall_now, with
 pub use defect::{Defect, capture_panic_location, install_panic_hook, write_task_defect};
 pub use either::{Either, either};
 pub use mark::Mark;
+pub use number::unique_number;
 pub use process::{ProcessIdentity, ProcessStart, run_process};
 pub use queue::{
     AskEnd, DEFAULT_QUEUE_BOUND, QueueReceiver, QueueSender, SendEnd, Slot, Slots, bounded_queue,

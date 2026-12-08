@@ -3,7 +3,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tetral_observability::{FieldValue, write_event};
 use tetral_runtime_kernel::{
-    Instant, QueueSender, Scope, Spawner, Stopped, bounded_queue, now, race, wall_now, within,
+    Instant, QueueSender, Scope, Spawner, Stopped, bounded_queue, now, race, unique_number,
+    wall_now, within,
 };
 
 use crate::compaction::estimate::{
@@ -965,8 +966,17 @@ fn nanoseconds(at: SystemTime) -> u128 {
         .map_or(0, |since| since.as_nanos())
 }
 
+fn numbered(base: &ModelRequestId, mark: char, at: SystemTime) -> ModelRequestId {
+    let number = unique_number();
+    ModelRequestId(format!("{}_{mark}{number}_{:x}", base.0, nanoseconds(at)))
+}
+
 pub(crate) fn summary_request_id(base: &ModelRequestId, at: SystemTime) -> ModelRequestId {
-    ModelRequestId(format!("{}_s{:x}", base.0, nanoseconds(at)))
+    numbered(base, 's', at)
+}
+
+fn background_request_id(base: &ModelRequestId, at: SystemTime) -> ModelRequestId {
+    numbered(base, 'b', at)
 }
 
 fn fnv(seed: &str) -> u64 {
@@ -1701,7 +1711,7 @@ impl<B: TurnPort, M: ModelPort> BackgroundWork<B, M> {
         let mut reminder = Reminder::Unsent;
         loop {
             let started_at = wall_now();
-            let id = ModelRequestId(format!("{}_b{:x}", self.base.0, nanoseconds(started_at)));
+            let id = background_request_id(&self.base, started_at);
             let start_event = event_id(&self.scope, &id, started_at);
             let asks = asks_of(self.asking, reminder);
             let sent = TokenCount(self.estimate.0.saturating_add(asks_tokens(&asks).0));
@@ -1900,3 +1910,6 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
