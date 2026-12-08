@@ -461,11 +461,16 @@ func (s *PostgreSQLStore) CommitCompaction(ctx context.Context, request *agentco
 		).Scan(&checkpointMessageID); err != nil {
 			return err
 		}
+		runID, err := runtimecontrol.ThreadRunIDTx(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx,
 			`UPDATE session_thread_summaries
-			    SET state = 'swapped', checkpoint_message_sequence = $4, previous_background_summary_failures = $5, updated_at = $6
+			    SET state = 'swapped', checkpoint_message_sequence = $4, previous_background_summary_failures = $5,
+			        swapped_run_id = NULLIF($6, ''), updated_at = $7
 			  WHERE workspace_id = $1 AND session_id = $2 AND model_request_id = $3`,
-			scope.GetWorkspaceId(), scope.GetSessionId(), summary.ModelRequestID, sequence, thread.BackgroundSummaryFailures, now,
+			scope.GetWorkspaceId(), scope.GetSessionId(), summary.ModelRequestID, sequence, thread.BackgroundSummaryFailures, runID, now,
 		); err != nil {
 			return err
 		}
@@ -728,22 +733,32 @@ func loadStoredSummaryTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcont
 	return summary, nil
 }
 
-func latestCompactionPathTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (*string, error) {
+type latestCompaction struct {
+	path  *string
+	runID *string
+}
+
+func latestCompactionTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (latestCompaction, error) {
 	var path string
+	var runID sql.NullString
 	err := tx.QueryRow(ctx,
-		`SELECT path FROM session_thread_summaries
+		`SELECT path, swapped_run_id FROM session_thread_summaries
 		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND state = 'swapped'
 		  ORDER BY checkpoint_message_sequence DESC
 		  LIMIT 1`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
-	).Scan(&path)
+	).Scan(&path, &runID)
 	if dbconnect.IsNoRows(err) {
-		return nil, nil
+		return latestCompaction{}, nil
 	}
 	if err != nil {
-		return nil, err
+		return latestCompaction{}, err
 	}
-	return &path, nil
+	latest := latestCompaction{path: &path}
+	if runID.Valid {
+		latest.runID = &runID.String
+	}
+	return latest, nil
 }
 
 func openRunCommittedInputIDsTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope, runID string) ([]string, error) {

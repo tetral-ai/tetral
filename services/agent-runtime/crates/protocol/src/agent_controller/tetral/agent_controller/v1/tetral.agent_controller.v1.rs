@@ -160,6 +160,8 @@ pub struct LoadContextResponse {
     pub latest_compaction_path: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(string, repeated, tag="23")]
     pub open_run_committed_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(string, optional, tag="24")]
+    pub latest_compaction_run_id: ::core::option::Option<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct LoadedSummary {

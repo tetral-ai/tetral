@@ -294,9 +294,11 @@ func (s *PostgreSQLStore) loadThreadRowsTx(ctx context.Context, tx *dbconnect.Tx
 	if response.StoredSummary, err = loadStoredSummaryTx(ctx, tx, scope); err != nil {
 		return nil, nil, err
 	}
-	if response.LatestCompactionPath, err = latestCompactionPathTx(ctx, tx, scope); err != nil {
+	latest, err := latestCompactionTx(ctx, tx, scope)
+	if err != nil {
 		return nil, nil, err
 	}
+	response.LatestCompactionPath, response.LatestCompactionRunId = latest.path, latest.runID
 	if response.OpenRunCommittedInputIds, err = openRunCommittedInputIDsTx(ctx, tx, scope, thread.GetRunId()); err != nil {
 		return nil, nil, err
 	}

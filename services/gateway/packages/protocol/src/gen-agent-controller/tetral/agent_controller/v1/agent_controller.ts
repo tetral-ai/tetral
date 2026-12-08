@@ -571,6 +571,7 @@ export interface LoadContextResponse {
   storedSummary?: LoadedSummary | undefined;
   latestCompactionPath?: string | undefined;
   openRunCommittedInputIds: string[];
+  latestCompactionRunId?: string | undefined;
 }
 
 export interface LoadedSummary {
@@ -3102,6 +3103,7 @@ function createBaseLoadContextResponse(): LoadContextResponse {
     storedSummary: undefined,
     latestCompactionPath: undefined,
     openRunCommittedInputIds: [],
+    latestCompactionRunId: undefined,
   };
 }
 
@@ -3172,6 +3174,9 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     }
     for (const v of message.openRunCommittedInputIds) {
       writer.uint32(186).string(v!);
+    }
+    if (message.latestCompactionRunId !== undefined) {
+      writer.uint32(194).string(message.latestCompactionRunId);
     }
     return writer;
   },
@@ -3359,6 +3364,14 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
           message.openRunCommittedInputIds.push(reader.string());
           continue;
         }
+        case 24: {
+          if (tag !== 194) {
+            break;
+          }
+
+          message.latestCompactionRunId = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3468,6 +3481,11 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
         : globalThis.Array.isArray(object?.open_run_committed_input_ids)
         ? object.open_run_committed_input_ids.map((e: any) => globalThis.String(e))
         : [],
+      latestCompactionRunId: isSet(object.latestCompactionRunId)
+        ? globalThis.String(object.latestCompactionRunId)
+        : isSet(object.latest_compaction_run_id)
+        ? globalThis.String(object.latest_compaction_run_id)
+        : undefined,
     };
   },
 
@@ -3539,6 +3557,9 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     if (message.openRunCommittedInputIds?.length) {
       obj.openRunCommittedInputIds = message.openRunCommittedInputIds;
     }
+    if (message.latestCompactionRunId !== undefined) {
+      obj.latestCompactionRunId = message.latestCompactionRunId;
+    }
     return obj;
   },
 
@@ -3585,6 +3606,7 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
       : undefined;
     message.latestCompactionPath = object.latestCompactionPath ?? undefined;
     message.openRunCommittedInputIds = object.openRunCommittedInputIds?.map((e) => e) || [];
+    message.latestCompactionRunId = object.latestCompactionRunId ?? undefined;
     return message;
   },
 };

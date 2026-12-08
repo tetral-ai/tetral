@@ -391,15 +391,8 @@ pub(super) fn due_by_rejection(thread: &Resident, run: &RunId) -> bool {
 
 pub(super) fn after_a_sync_compaction(thread: &Resident, run: &RunId) -> bool {
     thread.stored.summary.latest_path == Some(SummaryPath::Sync)
+        && thread.stored.summary.latest_run.as_ref() == Some(run)
         && thread.stored.requests.latest_completed.is_none()
-        && !thread
-            .stored
-            .requests
-            .latest_ended
-            .as_ref()
-            .is_some_and(|ended| {
-                built_after_the_checkpoint(thread, ended.through) && ended.run.as_ref() != Some(run)
-            })
 }
 
 pub(super) fn shortenable(thread: &Resident, run: &RunId) -> Shortenable {
@@ -876,6 +869,7 @@ where
             thread.catch_up = None;
             thread.stored.requests.latest_completed = None;
             thread.stored.summary.latest_path = Some(path);
+            thread.stored.summary.latest_run = Some(run.clone());
             thread.stored.summary.stored = None;
             happened(thread, Happened::Swapped)?;
             let (step, rounds, reminder) = match detail {

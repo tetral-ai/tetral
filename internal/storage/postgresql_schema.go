@@ -400,6 +400,7 @@ const (
 		void_reason TEXT,
 		checkpoint_message_sequence BIGINT,
 		previous_background_summary_failures INTEGER,
+		swapped_run_id TEXT,
 		created_at TIMESTAMPTZ NOT NULL,
 		updated_at TIMESTAMPTZ NOT NULL,
 		PRIMARY KEY (workspace_id, session_id, model_request_id),
@@ -421,6 +422,9 @@ const (
 		CONSTRAINT session_thread_summaries_previous_failures_shape CHECK (
 			(state = 'swapped' AND previous_background_summary_failures IS NOT NULL AND previous_background_summary_failures >= 0)
 			OR (state <> 'swapped' AND previous_background_summary_failures IS NULL)
+		),
+		CONSTRAINT session_thread_summaries_swapped_run_shape CHECK (
+			swapped_run_id IS NULL OR (state = 'swapped' AND swapped_run_id <> '')
 		)
 	)`
 

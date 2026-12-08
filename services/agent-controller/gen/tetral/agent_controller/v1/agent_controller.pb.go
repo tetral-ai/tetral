@@ -1334,6 +1334,7 @@ type LoadContextResponse struct {
 	StoredSummary               *LoadedSummary            `protobuf:"bytes,21,opt,name=stored_summary,json=storedSummary,proto3,oneof" json:"stored_summary,omitempty"`
 	LatestCompactionPath        *string                   `protobuf:"bytes,22,opt,name=latest_compaction_path,json=latestCompactionPath,proto3,oneof" json:"latest_compaction_path,omitempty"`
 	OpenRunCommittedInputIds    []string                  `protobuf:"bytes,23,rep,name=open_run_committed_input_ids,json=openRunCommittedInputIds,proto3" json:"open_run_committed_input_ids,omitempty"`
+	LatestCompactionRunId       *string                   `protobuf:"bytes,24,opt,name=latest_compaction_run_id,json=latestCompactionRunId,proto3,oneof" json:"latest_compaction_run_id,omitempty"`
 	unknownFields               protoimpl.UnknownFields
 	sizeCache                   protoimpl.SizeCache
 }
@@ -1520,6 +1521,13 @@ func (x *LoadContextResponse) GetOpenRunCommittedInputIds() []string {
 		return x.OpenRunCommittedInputIds
 	}
 	return nil
+}
+
+func (x *LoadContextResponse) GetLatestCompactionRunId() string {
+	if x != nil && x.LatestCompactionRunId != nil {
+		return *x.LatestCompactionRunId
+	}
+	return ""
 }
 
 type LoadedSummary struct {
@@ -16411,7 +16419,7 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\vRecoveryRef\x12\x1f\n" +
 	"\vrecovery_id\x18\x01 \x01(\tR\n" +
 	"recoveryId\x12\x17\n" +
-	"\acall_id\x18\x02 \x01(\tR\x06callId\"\xa3\r\n" +
+	"\acall_id\x18\x02 \x01(\tR\x06callId\"\xfe\r\n" +
 	"\x13LoadContextResponse\x122\n" +
 	"\x15runtime_binding_token\x18\x02 \x01(\tR\x13runtimeBindingToken\x12@\n" +
 	"\x06thread\x18\x03 \x01(\v2(.tetral.agent_controller.v1.LoadedThreadR\x06thread\x12S\n" +
@@ -16435,9 +16443,11 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\x18current_run_auto_denials\x18\x14 \x01(\x05R\x15currentRunAutoDenials\x12U\n" +
 	"\x0estored_summary\x18\x15 \x01(\v2).tetral.agent_controller.v1.LoadedSummaryH\x00R\rstoredSummary\x88\x01\x01\x129\n" +
 	"\x16latest_compaction_path\x18\x16 \x01(\tH\x01R\x14latestCompactionPath\x88\x01\x01\x12>\n" +
-	"\x1copen_run_committed_input_ids\x18\x17 \x03(\tR\x18openRunCommittedInputIdsB\x11\n" +
+	"\x1copen_run_committed_input_ids\x18\x17 \x03(\tR\x18openRunCommittedInputIds\x12<\n" +
+	"\x18latest_compaction_run_id\x18\x18 \x01(\tH\x02R\x15latestCompactionRunId\x88\x01\x01B\x11\n" +
 	"\x0f_stored_summaryB\x19\n" +
-	"\x17_latest_compaction_pathJ\x04\b\x01\x10\x02R\fcontext_json\"\xf2\x01\n" +
+	"\x17_latest_compaction_pathB\x1b\n" +
+	"\x19_latest_compaction_run_idJ\x04\b\x01\x10\x02R\fcontext_json\"\xf2\x01\n" +
 	"\rLoadedSummary\x12(\n" +
 	"\x10model_request_id\x18\x01 \x01(\tR\x0emodelRequestId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +

@@ -480,6 +480,7 @@ fn summary_facts(
             .as_deref()
             .map(summary_path)
             .transpose()?,
+        latest_run: response.latest_compaction_run_id.clone().map(RunId),
         run_inputs: response
             .open_run_committed_input_ids
             .iter()

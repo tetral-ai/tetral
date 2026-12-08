@@ -131,6 +131,7 @@ pub struct SummaryFacts {
     pub stored: Option<(SummaryPath, StoredSummary)>,
     pub background_failures: u32,
     pub latest_path: Option<SummaryPath>,
+    pub latest_run: Option<RunId>,
     pub run_inputs: BTreeSet<RuntimeInputId>,
 }
 

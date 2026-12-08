@@ -361,7 +361,7 @@ and usage.
 | `state` | Meaning | Next |
 | --- | --- | --- |
 | `stored` | waits to be swapped in; a Thread holds at most one (a partial unique index) | `swapped`, `voided` |
-| `swapped` | `CommitCompaction` wrote its `compaction` entry; `checkpoint_message_sequence` names the entry and `previous_background_summary_failures` the Thread's failures before the swap | none |
+| `swapped` | `CommitCompaction` wrote its `compaction` entry; `checkpoint_message_sequence` names the entry, `previous_background_summary_failures` the Thread's failures before the swap and `swapped_run_id` the Thread's run that swapped it in, which may follow the run that stored it | none |
 | `voided` | given up for its `void_reason`: `entry_changed`, `swap_failed` or `kept_part_too_large` | none |
 
 ### session_tool_calls

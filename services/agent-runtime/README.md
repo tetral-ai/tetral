@@ -174,9 +174,12 @@ document).
   to results left out, to the user's text alone clipped to 2,000 characters,
   and out. A rejection as too long shortens it to 85%, 70%, 50% and
   35% of its limit. A reply without the template is asked again once with a
-  reminder. A retried summary counts against the compaction budget; a
-  request rejected as too long after its run compacted, with no request
-  completed since, ends the turn: the conversation cannot be shortened.
+  reminder. A retried summary counts against the compaction budget. The
+  run that swapped a synchronous summary in, until a request of it
+  completes, does not check the ceiling again and ends a request rejected
+  as too long: the conversation cannot be shortened. Any other run, also
+  the one after a run interrupted between its swap and its first request,
+  checks the ceiling and compacts again.
 - **Checkpoint.** `CommitCompaction` writes one `compaction` entry: the
   summary, then the kept entries rendered whole inside `<recent-context>`. A
   forked child's first compaction may cover its copied parent turns and

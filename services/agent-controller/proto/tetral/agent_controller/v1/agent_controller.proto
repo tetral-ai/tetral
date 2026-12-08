@@ -188,6 +188,7 @@ message LoadContextResponse {
   optional LoadedSummary stored_summary = 21;
   optional string latest_compaction_path = 22;
   repeated string open_run_committed_input_ids = 23;
+  optional string latest_compaction_run_id = 24;
 }
 
 message LoadedSummary {

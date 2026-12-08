@@ -253,6 +253,7 @@ func TestAnEndOfASummaryRequestThatDoesNotFitIsRefusedAndLeavesTheRequestOpen(t 
 type loadedSummaryFacts struct {
 	Summary   string
 	Path      string
+	Run       string
 	Failures  int32
 	Committed []string
 	Ended     string
@@ -263,14 +264,14 @@ type loadedSummaryFacts struct {
 func (h *heldThread) loadedSummaryFacts() loadedSummaryFacts {
 	h.t.Helper()
 	loaded := h.loaded()
-	facts := loadedSummaryFacts{Path: loaded.GetLatestCompactionPath(), Failures: loaded.GetThread().GetBackgroundSummaryFailures(),
+	facts := loadedSummaryFacts{Path: loaded.GetLatestCompactionPath(), Run: loaded.GetLatestCompactionRunId(), Failures: loaded.GetThread().GetBackgroundSummaryFailures(),
 		Committed: append([]string{}, loaded.GetOpenRunCommittedInputIds()...),
 		Ended:     loaded.GetLatestEndedRequest().GetModelRequestId(), Completed: loaded.GetLatestCompletedRequest().GetModelRequestId(), Entries: []string{}}
 	if summary := loaded.GetStoredSummary(); summary != nil {
 		facts.Summary = fmt.Sprint(summary.GetModelRequestId(), " ", summary.GetPath(), " ", summary.GetCoversThroughSequence(), " ", summary.GetCoversThroughParent(), " ", summary.GetCoveredParts(), " ", summary.GetText())
 	}
-	if loaded.LatestCompactionPath == nil != (facts.Path == "") {
-		h.t.Fatalf("the load holds the path %q of the last swap; want none or a path that is named", loaded.GetLatestCompactionPath())
+	if loaded.LatestCompactionPath == nil != (facts.Path == "") || loaded.LatestCompactionRunId == nil != (facts.Run == "") {
+		h.t.Fatalf("the load holds the path %q and the run %q of the last swap; want none or each named", loaded.GetLatestCompactionPath(), loaded.GetLatestCompactionRunId())
 	}
 	for _, entry := range loaded.GetEntries() {
 		facts.Entries = append(facts.Entries, fmt.Sprint(entry.GetSequence(), " ", entry.GetKind()))
@@ -278,7 +279,7 @@ func (h *heldThread) loadedSummaryFacts() loadedSummaryFacts {
 	return facts
 }
 
-func TestALoadShowsTheStoredSummaryTheFailuresThePathOfTheLastSwapAndTheCommittedInputsOfTheOpenRun(t *testing.T) {
+func TestALoadShowsTheStoredSummaryTheFailuresThePathAndRunOfTheLastSwapAndTheCommittedInputsOfTheOpenRun(t *testing.T) {
 	t.Parallel()
 	h := newEngineBench(t).threadOf("summary_loaded")
 	started := h.say("build it")
@@ -287,7 +288,7 @@ func TestALoadShowsTheStoredSummaryTheFailuresThePathOfTheLastSwapAndTheCommitte
 	h.openRequest()
 	first := h.request
 	h.endRequest("stop")
-	h.say("and test it")
+	tested := h.say("and test it")
 	want := loadedSummaryFacts{Committed: []string{started}, Ended: first, Completed: first, Entries: []string{"1 user"}}
 	step := func(when string, change func()) {
 		t.Helper()
@@ -312,7 +313,7 @@ func TestALoadShowsTheStoredSummaryTheFailuresThePathOfTheLastSwapAndTheCommitte
 	})
 	step("after a background summary was swapped in", func() {
 		h.swapsIn(h.stores("swapped", 1, 1), version)
-		want.Path, want.Failures, want.Ended, want.Completed, want.Entries = "background", 0, "", "", []string{"2 compaction"}
+		want.Path, want.Run, want.Failures, want.Ended, want.Completed, want.Entries = "background", h.run, 0, "", "", []string{"2 compaction"}
 	})
 	h.through = 2
 	step("after a request of the agent failed", func() {
@@ -334,12 +335,20 @@ func TestALoadShowsTheStoredSummaryTheFailuresThePathOfTheLastSwapAndTheCommitte
 		stored = h.summarizes("sync", 2, 1)
 		want.Summary = stored + " sync 2 false 1 the summary sync"
 	})
-	step("after it was swapped in", func() {
-		h.swapsIn(stored, version+1)
-		want.Summary, want.Path, want.Ended, want.Completed, want.Entries = "", "sync", "", "", []string{"3 compaction"}
-	})
-	step("after the run ended", func() {
+	storedBy := h.run
+	step("after the run that stored it ended", func() {
 		h.rest("end_turn")
 		want.Committed = []string{}
 	})
+	step("after the next run started", func() {
+		h.startRun(tested)
+		want.Committed, want.Entries = []string{tested}, []string{"2 compaction", "3 user"}
+	})
+	step("after the next run swapped it in", func() {
+		h.swapsIn(stored, version+1)
+		want.Summary, want.Path, want.Run, want.Ended, want.Completed, want.Entries = "", "sync", h.run, "", "", []string{"4 compaction"}
+	})
+	if want.Run == storedBy {
+		t.Fatalf("the run %s that swapped the summary in is the run that stored it", h.run)
+	}
 }

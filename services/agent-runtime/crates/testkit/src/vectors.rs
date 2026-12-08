@@ -473,6 +473,7 @@ pub fn load_context_response(value: &Value) -> agent_controller::LoadContextResp
         stored_summary: fields.message("stored_summary", stored_summary),
         latest_compaction_path: fields.optional_string("latest_compaction_path"),
         open_run_committed_input_ids: fields.strings("open_run_committed_input_ids"),
+        latest_compaction_run_id: fields.optional_string("latest_compaction_run_id"),
     };
     fields.done();
     response

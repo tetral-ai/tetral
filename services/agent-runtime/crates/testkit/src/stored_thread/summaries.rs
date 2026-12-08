@@ -52,6 +52,7 @@ pub struct StoredSummaries {
     spans: Vec<SpansRow>,
     background_failures: i32,
     latest_path: Option<&'static str>,
+    latest_run: Option<String>,
     counted: BTreeMap<String, Vec<String>>,
 }
 
@@ -114,6 +115,7 @@ impl StoredThread {
                 covered_parts: row.covered_parts,
             });
         load.latest_compaction_path = summaries.latest_path.map(str::to_owned);
+        load.latest_compaction_run_id = summaries.latest_run.clone();
         load.open_run_committed_input_ids = match &self.facts.run {
             Some(_) => self
                 .committed
@@ -285,6 +287,7 @@ impl StoredThread {
                         let previous = self.summaries.background_failures;
                         self.summaries.background_failures = 0;
                         self.summaries.latest_path = Some(row.path);
+                        self.summaries.latest_run = self.facts.run.clone();
                         if let Some(stored) = self.summaries.row(&row.request) {
                             stored.state = SummaryState::Swapped {
                                 sequence: message_sequence,

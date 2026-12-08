@@ -192,6 +192,57 @@ func TestARequestRejectedAsTooLongInTheRunThatCompactedEndsTheTurnLikeItsTwinKep
 	}
 }
 
+func TestTheRunAfterOneInterruptedBetweenItsSwapAndItsFirstRequestCompactsAgainWhenItsRequestIsRejectedAsTooLong(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	requestsOf := func(session string) int {
+		t.Helper()
+		var requests int
+		if err := c.admin.QueryRow(`SELECT count(*) FROM session_model_requests WHERE session_id = $1`, session).Scan(&requests); err != nil {
+			t.Fatal(err)
+		}
+		return requests
+	}
+	interruptSent := func(session string) {
+		t.Helper()
+		c.interrupt(v.key, session)
+		c.eventually("the interrupt is sent to the Runtime", 30*time.Second, func() (bool, string) {
+			rows := statuses(c.inbox(session))
+			return slices.ContainsFunc(rows, func(row string) bool {
+				return strings.HasPrefix(row, "interrupt_control ") && row != "interrupt_control queued"
+			}), fmt.Sprint(rows)
+		})
+	}
+
+	swapped := c.opensASmallWindow(v, "swapped", 20_000)
+	commit := v.controller.holdEach("CommitInputs", beforeTheCall, func(request []byte) bool {
+		var commit agentcontrollerv1.CommitInputsRequest
+		return proto.Unmarshal(request, &commit) == nil && commit.GetScope().GetSessionId() == swapped && commit.GetInterruptRef() == nil
+	})
+	v.provider.expect(providerExpectation{ID: "swapped summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nOpen swapped.")})
+	c.sendMessage(v.key, swapped, "second of swapped")
+	commit.await(30 * time.Second)
+	interruptSent(swapped)
+	commit.release()
+	c.awaitIdleStops(v.key, swapped, "end_turn", "end_turn")
+	c.awaitSummaries(swapped, "sync swapped")
+	if got := requestsOf(swapped); got != 2 {
+		t.Fatalf("the Session interrupted after its swap holds %d model requests; want its first and its summary only", got)
+	}
+	v.provider.expect(providerExpectation{ID: "swapped too long", Route: "anthropic-messages", Contains: "third of swapped", Answer: tooLong()})
+	v.provider.expect(providerExpectation{ID: "swapped summary again", Route: "anthropic-messages", Contains: laterSummaryPrompt, Answer: textReply("## Objective\nOpen swapped again.")})
+	v.provider.expect(providerExpectation{ID: "swapped goes on", Route: "anthropic-messages", Contains: "third of swapped", Answer: textReply("went on swapped")})
+	c.sendMessage(v.key, swapped, "third of swapped")
+	v.provider.reached("swapped too long", "finished", 30*time.Second)
+	c.awaitIdleStops(v.key, swapped, "end_turn", "end_turn", "end_turn")
+	c.errorsAre(v.key, swapped)
+	if got, want := kindsOf(v.requestsOfTheSession(swapped)), []string{"AGENT_PROVIDER_REQUEST", "COMPACTION_SUMMARY", "AGENT_PROVIDER_REQUEST", "COMPACTION_SUMMARY", "AGENT_PROVIDER_REQUEST"}; !slices.Equal(got, want) {
+		t.Fatalf("the run after the one that swapped asked %q; want %q, a summary again after its request was rejected", got, want)
+	}
+	c.awaitSummaries(swapped, "sync swapped", "sync swapped")
+}
+
 func TestAFirstInputThatAloneReachesTheCeilingIsNotCompactedLikeItsTwinKeptInMemoryAndTheNextInputCompacts(t *testing.T) {
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
