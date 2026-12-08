@@ -673,9 +673,12 @@ model, or holds a rejected estimate, compacts it first, synchronously, with a
 summary request of the kind `APPROVAL_REVIEWER_COMPACTION` that asks for no
 output schema. The review is estimated as a thread's request is: from the
 kept usage and the entries after its history, or whole when nothing is kept.
-After a rejection the summary counts the rejected review as its first
-refusal, so it starts at 85% of that estimate and is tried at most four
-times. The seat stays busy until that compaction is committed or
+The summary judges the whole history it would send by the same estimate,
+without the material of the review that waits, so a history over the
+summary's fit is sent without its kept part and the output limit is what
+the window leaves. After a rejection the summary counts the rejected review
+as its first refusal, so it starts at 85% of that estimate and is tried at
+most four times; every shorter limit is a share of that first estimate. The seat stays busy until that compaction is committed or
 ends, past the review's deadline too, so a review that starts meanwhile runs
 beside the trunk. A committed
 compaction resets the seat's `Cursors` and the rows it held, so the next trunk

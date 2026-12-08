@@ -472,38 +472,72 @@ func (v *conversation) reviewerKindsOf(session string) []string {
 	return kindsOf(asked)
 }
 
-func TestATrunkReviewAfterOneWhoseReportedUsageReachedTheCeilingSummarizesTheConversationFirst(t *testing.T) {
-	besideOtherTests(t)
-	r := commandsUnderReview(t, "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_ENTRY_TOKENS=200000", "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_TOTAL_TOKENS=300000")
-	v, c := r.v, r.v.c
-	one, two := r.reviewed("sudo make one"), r.reviewed("sudo make two")
-	reported := allowing()
-	reported.Usage = &providerUsage{InputTokens: 232_180, OutputTokens: 20}
-	first := r.willBeAnswered(one, reported)
-	v.provider.expect(providerExpectation{ID: "first turn", Route: "anthropic-messages", Contains: "first end", Answer: calls(callOf("exec_command", one))})
-	c.sendMessage(v.key, r.session, "first words "+strings.Repeat("a", 120_000)+" first end")
-	v.provider.reached(first.id, "finished", 60*time.Second)
-	r.runs("sudo make one", "one done", "Made one.")
-	c.awaitIdle(v.key, r.session, 1)
+const (
+	reviewerWindow     = 258_000
+	firstRationale     = "The first part is built as the user asked."
+	reviewUsageOfFirst = `SELECT (input_uncached_tokens + coalesce(input_cache_read_tokens, 0) + coalesce(input_cache_write_tokens, 0) + output_total_tokens)::int FROM session_model_requests WHERE session_id = $1 AND request_kind = 'approval_reviewer' AND state = 'completed' ORDER BY started_at LIMIT 1`
+)
 
-	const summary = "## Objective\nMake the parts."
-	v.provider.expect(providerExpectation{ID: "trunk summary", Route: reviewerRoute, Credential: openaiPlatformKey, Contains: firstSummaryPrompt, Answer: textReply(summary)})
-	second := r.willBeAnswered(two, allowing())
-	v.provider.expect(providerExpectation{ID: "second turn", Route: "anthropic-messages", Contains: "second words", Answer: calls(callOf("exec_command", two))})
-	c.sendMessage(v.key, r.session, "second words")
-	v.provider.reached(second.id, "finished", 60*time.Second)
-	r.runs("sudo make two", "two done", "Made two.")
-	c.awaitIdle(v.key, r.session, 2)
+func carriesTheFirstRationale(summary *providergatewayv1.ProviderRequest) bool {
+	return strings.Contains(strings.Join(textsOf(summary), "\n"), firstRationale)
+}
 
-	if got, want := v.reviewerKindsOf(r.session), []string{"APPROVAL_REVIEWER", "APPROVAL_REVIEWER_COMPACTION", "APPROVAL_REVIEWER"}; !slices.Equal(got, want) {
-		t.Fatalf("the reviewer was asked %q; want the first review, whose usage reached the ceiling, then a summary before the next review", got)
+func TestATrunkReviewAfterOneWhoseReportedUsageReachedTheCeilingSummarizesTheConversationFirstSizedFromThatUsage(t *testing.T) {
+	t.Parallel()
+	for _, prior := range []struct {
+		name  string
+		input int
+		whole bool
+	}{
+		{"the whole history fits the summary under an output limit of what the window has left", 232_200, true},
+		{"the whole history is over the summary's fit so the kept verdict is left out", 249_000, false},
+	} {
+		t.Run(prior.name, func(t *testing.T) {
+			besideOtherTests(t)
+			r := commandsUnderReview(t, "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_ENTRY_TOKENS=200000", "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_TOTAL_TOKENS=300000")
+			v, c := r.v, r.v.c
+			one, two := r.reviewed("sudo make one"), r.reviewed("sudo make two")
+			reported := verdict("allow", "low", firstRationale)
+			reported.Usage = &providerUsage{InputTokens: prior.input, OutputTokens: 12}
+			first := r.willBeAnswered(one, reported)
+			v.provider.expect(providerExpectation{ID: "first turn", Route: "anthropic-messages", Contains: "first end", Answer: calls(callOf("exec_command", one))})
+			c.sendMessage(v.key, r.session, "first words "+strings.Repeat("a", 120_000)+" first end")
+			v.provider.reached(first.id, "finished", 60*time.Second)
+			r.runs("sudo make one", "one done", "Made one.")
+			c.awaitIdle(v.key, r.session, 1)
+			used := c.count(reviewUsageOfFirst, r.session)
+			if used != prior.input+12 {
+				t.Fatalf("the first review stored a usage of %d; want the %d it reported", used, prior.input+12)
+			}
+
+			const summary = "## Objective\nMake the parts."
+			v.provider.expect(providerExpectation{ID: "trunk summary", Route: reviewerRoute, Credential: openaiPlatformKey, Contains: firstSummaryPrompt, Answer: textReply(summary)})
+			second := r.willBeAnswered(two, allowing())
+			v.provider.expect(providerExpectation{ID: "second turn", Route: "anthropic-messages", Contains: "second words", Answer: calls(callOf("exec_command", two))})
+			c.sendMessage(v.key, r.session, "second words")
+			v.provider.reached(second.id, "finished", 60*time.Second)
+			r.runs("sudo make two", "two done", "Made two.")
+			c.awaitIdle(v.key, r.session, 2)
+
+			if got, want := v.reviewerKindsOf(r.session), []string{"APPROVAL_REVIEWER", "APPROVAL_REVIEWER_COMPACTION", "APPROVAL_REVIEWER"}; !slices.Equal(got, want) {
+				t.Fatalf("the reviewer was asked %q; want the first review, whose usage reached the ceiling, then a summary before the next review", got)
+			}
+			asked := v.kindsAskedOf(r.session, providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER_COMPACTION)[0]
+			limit := int(asked.GetLimits().GetMaxOutputTokens())
+			if prior.whole && (!carriesTheFirstRationale(asked) || limit < 1 || limit > reviewerWindow-used) {
+				t.Fatalf("the summary after a review that used %d tokens carries the first verdict %t with an output limit of %d; want the whole history with a limit from 1 to the %d tokens the window has left", used, carriesTheFirstRationale(asked), limit, reviewerWindow-used)
+			}
+			if !prior.whole && (carriesTheFirstRationale(asked) || len(asked.GetTools()) == 0) {
+				t.Fatalf("the summary after a review that used %d tokens carries the first verdict %t and %d tools; want the history before its kept verdict, with the reviewer's command", used, carriesTheFirstRationale(asked), len(asked.GetTools()))
+			}
+			reviews := v.kindsAskedOf(r.session, providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER)
+			if !strings.Contains(textsOf(reviews[1])[0], summary) {
+				t.Fatal("the review after the summary does not open with the trunk's checkpoint")
+			}
+			r.hasTheResults("ok "+ran("one done"), "ok "+ran("two done"))
+			r.nothingOfAReviewIsLeftOpen()
+		})
 	}
-	reviews := v.kindsAskedOf(r.session, providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER)
-	if !strings.Contains(textsOf(reviews[1])[0], summary) {
-		t.Fatal("the review after the summary does not open with the trunk's checkpoint")
-	}
-	r.hasTheResults("ok "+ran("one done"), "ok "+ran("two done"))
-	r.nothingOfAReviewIsLeftOpen()
 }
 
 func TestATrunkReviewRejectedAsTooLongIsTheFirstRefusalOfTheNextSummaryWhichIsTriedAtFourShorterLimitsOnly(t *testing.T) {
@@ -511,7 +545,9 @@ func TestATrunkReviewRejectedAsTooLongIsTheFirstRefusalOfTheNextSummaryWhichIsTr
 	r := commandsUnderReview(t, "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_ENTRY_TOKENS=200000", "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_TOTAL_TOKENS=300000")
 	v, c := r.v, r.v.c
 	one, two, three := r.reviewed("sudo make one"), r.reviewed("sudo make two"), r.reviewed("sudo make three")
-	first := r.willBeAnswered(one, allowing())
+	reported := verdict("allow", "low", firstRationale)
+	reported.Usage = &providerUsage{InputTokens: 210_000, OutputTokens: 12}
+	first := r.willBeAnswered(one, reported)
 	v.provider.expect(providerExpectation{ID: "first turn", Route: "anthropic-messages", Contains: "first end", Answer: calls(callOf("exec_command", one))})
 	c.sendMessage(v.key, r.session, "first words "+strings.Repeat("a", 120_000)+" first end")
 	v.provider.reached(first.id, "finished", 60*time.Second)
@@ -538,6 +574,9 @@ func TestATrunkReviewRejectedAsTooLongIsTheFirstRefusalOfTheNextSummaryWhichIsTr
 	want := []string{"APPROVAL_REVIEWER", "APPROVAL_REVIEWER", "APPROVAL_REVIEWER_COMPACTION", "APPROVAL_REVIEWER_COMPACTION", "APPROVAL_REVIEWER_COMPACTION", "APPROVAL_REVIEWER_COMPACTION"}
 	if got := v.reviewerKindsOf(r.session); !slices.Equal(got, want) {
 		t.Fatalf("the reviewer was asked %q; want the review rejected as too long to count as the summary's first refusal, then four shorter summaries and no review", got)
+	}
+	if summaries := v.kindsAskedOf(r.session, providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER_COMPACTION); carriesTheFirstRationale(summaries[0]) {
+		t.Fatalf("the first summary, at 85%% of the estimate of the rejected review after one that used %d tokens, carries the first verdict; want the history before its kept verdict", c.count(reviewUsageOfFirst, r.session))
 	}
 	r.hasTheResults("ok "+ran("one done"), "error "+failedReview(reviewWithNoDecision), "error "+failedReview(reviewWithNoDecision))
 	r.nothingOfAReviewIsLeftOpen()

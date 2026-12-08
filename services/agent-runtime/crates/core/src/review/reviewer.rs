@@ -601,6 +601,7 @@ where
                         history: conversation.history.clone(),
                         window,
                         unknown_interrupts: input.messages.unknown_interrupts,
+                        answered: conversation.answered.clone(),
                         rejected,
                     };
                     Some(self.compacted_first(owner, watch, held, compacting).await?)

@@ -33,7 +33,7 @@ use crate::scope::ThreadScope;
 use crate::thread::snapshot::ThreadRole;
 use crate::thread::summary::{
     CANNOT_SHORTEN, COMPLETED, Drafting, Ending, FAILED, Heard, Reminder, ToolsSent, Window,
-    drafted, ending_of, entries_tokens, fields, heard, stream_milliseconds, summary_request_id,
+    drafted, ending_of, fields, heard, stream_milliseconds, summary_request_id,
 };
 use crate::tools::catalog::ToolSpec;
 
@@ -59,6 +59,7 @@ pub(super) struct Compacting {
     pub(super) history: Vec<Arc<ContextEntry>>,
     pub(super) window: Window,
     pub(super) unknown_interrupts: UnknownInterrupts,
+    pub(super) answered: Option<Answered>,
     pub(super) rejected: Option<TokenCount>,
 }
 
@@ -312,7 +313,12 @@ impl<B: TurnPort, M: ModelPort> Summarizer<B, M> {
             inherited: &[],
             own: history,
             window,
-            whole: TokenCount(prompt.0.saturating_add(entries_tokens(history).0)),
+            whole: asked_estimate(
+                &compacting.instructions,
+                &compacting.command,
+                compacting.answered.as_ref(),
+                history,
+            ),
             prompt,
             bare: text_tokens(&compacting.instructions),
         };
