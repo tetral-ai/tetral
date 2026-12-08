@@ -2,12 +2,14 @@ package integration
 
 import (
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
@@ -290,6 +292,139 @@ func TestThreeCompactionsOfAThreadKeptInMemoryAskTheSameRequestsAsTheSameTurnsLo
 		}
 	}
 	c.awaitSummaries(session, "sync swapped", "sync swapped", "sync swapped")
+	c.showsNoError(v.key, session)
+}
+
+func computersOf(request *providergatewayv1.ProviderRequest) string {
+	for _, segment := range request.GetSystem() {
+		if segment.GetKind() == providergatewayv1.SystemSegmentKind_SYSTEM_SEGMENT_KIND_COMPUTERS {
+			return segment.GetText()
+		}
+	}
+	return ""
+}
+
+func asCompared(request *providergatewayv1.ProviderRequest, added string) string {
+	held := withoutAttachmentRefs(request)
+	var parts []string
+	for _, segment := range held.GetSystem() {
+		parts = append(parts, prototext.Format(segment))
+	}
+	for _, tool := range held.GetTools() {
+		parts = append(parts, prototext.Format(tool))
+	}
+	for _, entry := range held.GetContext() {
+		parts = append(parts, prototext.Format(entry))
+	}
+	return wallTime.ReplaceAllString(strings.ReplaceAll(strings.Join(parts, "\n"), added, "<the added computer>"), "Wall time: N seconds")
+}
+
+func TestABackgroundSummaryBesideACallOnAMachineAndACompactionAfterAComputerWasAddedAskTheSameRequestsKeptInMemoryAsLoadedAfterEachCompaction(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	laptop := c.connectMachine(v.key, "laptop")
+	created := c.call(http.MethodPost, "/v1/agents", apiKey(v.key), map[string]any{"name": "compared on a machine", "model": modelOf(anthropicModel, 64_000),
+		"tools": []any{map[string]any{"type": "tetral_agent_toolset", "default_config": map[string]any{"permission_policy": map[string]any{"type": "always_allow"}}}}})
+	if created.status != http.StatusCreated && created.status != http.StatusOK {
+		t.Fatalf("create the agent: %d %s", created.status, created.body)
+	}
+	agent, _ := created.json(t)["id"].(string)
+	session, computers := c.createSessionOn(v.key, agent, onTheLaptop(laptop))
+	v.provider.expect(providerExpectation{ID: "first", Route: "anthropic-messages", Contains: "first look", Answer: reportedReply("noted first", 42_000)})
+	c.sendMessage(v.key, session, "first look")
+	v.provider.reached("first", "finished", 30*time.Second)
+	c.awaitIdle(v.key, session, 1)
+	c.eventually("the first turn at rest", 30*time.Second, func() (bool, string) {
+		rests := c.threadRests(session)
+		return strings.HasPrefix(rests, "idle stop=end_turn run=false"), rests
+	})
+	point := v.holdsThePoint(laptop, session)
+	command := map[string]any{"cmd": "make", "computer_id": computers[0]}
+	play := func(phase string, between func()) ([]*providergatewayv1.ProviderRequest, string) {
+		t.Helper()
+		before := len(v.requestsOfTheSession(session))
+		v.provider.expect(providerExpectation{ID: phase + " background", Route: "anthropic-messages", Contains: firstSummaryPrompt, Held: true, Answer: textReply("## Objective\nMake it.")})
+		v.provider.expect(providerExpectation{ID: phase + " calls", Route: "anthropic-messages", Contains: "second look", Answer: calls(callOf("exec_command", command))})
+		v.provider.expect(providerExpectation{ID: phase + " made", Route: "anthropic-messages", Contains: "MARK-T2", Answer: reportedReply("made", 50_000)})
+		c.sendMessage(v.key, session, "second look")
+		v.provider.reached(phase+" background", "arrived", 30*time.Second)
+		call := laptop.nextTool(30 * time.Second)
+		v.provider.release(phase + " background")
+		c.awaitSummaries(session, "background stored")
+		laptop.ends(call, 0, "MARK-T2 built\n", "")
+		v.provider.reached(phase+" made", "finished", 30*time.Second)
+		c.awaitIdle(v.key, session, 2)
+		between()
+		header := apiKey(v.key)
+		header.Set("Idempotency-Key", phase+"-cloud-computer")
+		answer := c.call(http.MethodPost, "/v1/sessions/"+session+"/computers", header, map[string]any{"type": "cloud", "working_directory": "/srv"})
+		if answer.status != http.StatusCreated {
+			t.Fatalf("add a computer: %d %s", answer.status, answer.body)
+		}
+		added, _ := answer.json(t)["id"].(string)
+		c.eventually("the notice of the added computer in the inbox", 30*time.Second, func() (bool, string) {
+			inbox := c.inbox(session)
+			return slices.ContainsFunc(inbox, func(row inboxRow) bool { return row.kind == "machine_message" }), c.rowsOf(session)
+		})
+		v.provider.expect(providerExpectation{ID: phase + " sync", Route: "anthropic-messages", Contains: laterSummaryPrompt, Answer: textReply("## Objective\nMade it.")})
+		v.provider.expect(providerExpectation{ID: phase + " third", Route: "anthropic-messages", Contains: "third look", Answer: reportedReply("noted third", 2_000)})
+		c.sendMessage(v.key, session, "third look")
+		v.provider.reached(phase+" third", "finished", 30*time.Second)
+		c.awaitIdle(v.key, session, 3)
+		between()
+		v.provider.expect(providerExpectation{ID: phase + " fourth", Route: "anthropic-messages", Contains: "fourth look", Answer: textReply("noted fourth")})
+		c.sendMessage(v.key, session, "fourth look")
+		v.provider.reached(phase+" fourth", "finished", 30*time.Second)
+		c.awaitIdle(v.key, session, 4)
+		c.awaitSummaries(session, "background swapped", "sync swapped")
+		requests := v.requestsOfTheSession(session)[before:]
+		if len(requests) > 1 && requests[0].GetRequestKind() == providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_COMPACTION_SUMMARY {
+			requests[0], requests[1] = requests[1], requests[0]
+		}
+		return requests, added
+	}
+	hot, hotAdded := play("hot", func() {})
+	point.wasContinuedInMemory()
+	point.isReturnedToAndMetByANewRuntime()
+	cold, coldAdded := play("cold", func() {
+		v.killRuntime()
+		v.startRuntime()
+	})
+
+	want := []string{"AGENT_PROVIDER_REQUEST", "COMPACTION_SUMMARY", "AGENT_PROVIDER_REQUEST", "COMPACTION_SUMMARY", "AGENT_PROVIDER_REQUEST", "AGENT_PROVIDER_REQUEST"}
+	if !slices.Equal(kindsOf(hot), want) || !slices.Equal(kindsOf(cold), want) {
+		t.Fatalf("the thread kept in memory asked %q and the one loaded after each compaction %q; want %q each", kindsOf(hot), kindsOf(cold), want)
+	}
+	for at := range hot {
+		if held, loaded := asCompared(hot[at], hotAdded), asCompared(cold[at], coldAdded); held != loaded {
+			t.Fatalf("request %d of the thread loaded after each compaction differs from the one kept in memory:\n%s\nwant\n%s", at+1, loaded, held)
+		}
+	}
+	for _, requests := range [][]*providergatewayv1.ProviderRequest{hot, cold} {
+		calls, background := requests[0], requests[1]
+		if !slices.EqualFunc(background.GetSystem(), calls.GetSystem(), func(a, b *providergatewayv1.SystemSegment) bool { return proto.Equal(a, b) }) ||
+			!slices.EqualFunc(background.GetTools(), calls.GetTools(), func(a, b *providergatewayv1.RuntimeToolDefinition) bool { return proto.Equal(a, b) }) ||
+			len(background.GetContext()) <= len(calls.GetContext()) ||
+			!slices.EqualFunc(background.GetContext()[:len(calls.GetContext())], calls.GetContext(), func(a, b *providergatewayv1.ProviderContextEntry) bool { return proto.Equal(a, b) }) {
+			t.Fatal("the background summary request does not open with the request it was sent beside")
+		}
+		made := textsOf(requests[2])
+		if strings.Count(strings.Join(made, "\n"), "MARK-T2") != 1 || !strings.Contains(made[0], "MARK-T2") || !strings.Contains(made[0], "Make it.") {
+			t.Fatalf("the request after the call does not open with the background summary holding the call's result once: %q", made)
+		}
+	}
+	for at, request := range hot {
+		if computers := computersOf(request); strings.Contains(computers, hotAdded) != (at >= 4) {
+			t.Fatalf("request %d of the thread kept in memory carries the computers segment %q; want the added computer %s only after the compaction that followed its addition", at+1, computers, hotAdded)
+		}
+		if at < 4 && !proto.Equal(&providergatewayv1.ProviderRequest{System: request.GetSystem()}, &providergatewayv1.ProviderRequest{System: hot[0].GetSystem()}) {
+			t.Fatalf("request %d of the thread kept in memory changes the system segments before the compaction that followed the computer's addition", at+1)
+		}
+	}
+	if checkpoint := textsOf(hot[4])[0]; !strings.Contains(checkpoint, "Made it.") || !strings.Contains(checkpoint, "Computer added: "+hotAdded) {
+		t.Fatalf("the request after the compaction that followed the computer's addition does not open with a checkpoint that tells of it: %.2000q", textsOf(hot[4]))
+	}
 	c.showsNoError(v.key, session)
 }
 

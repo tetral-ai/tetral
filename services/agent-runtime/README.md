@@ -203,8 +203,9 @@ Gateway owns all provider lowering and credential injection.
   memory instructions, read from Agent Controller), and the Session's
   computers (a user computer with its networking, and for each bound drive the
   paths that are not on that computer). The segments are stored once per
-  thread and sent unchanged in every later request; a later change of the
-  drives or the computers is told as a notice in the history. Reviewer
+  thread and sent unchanged in every later request until a compaction of the
+  thread builds them again from the Session's current drives and computers;
+  a change in between is told as a notice in the history. Reviewer
   requests carry base + reviewer policy only; a summary request carries the
   segments of the request it summarizes.
 - Lifecycle: a provider request begins at the `span.model_request_start` ACK; before
