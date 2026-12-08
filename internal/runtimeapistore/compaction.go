@@ -718,36 +718,49 @@ func (s *PostgreSQLStore) RecordModelRequestSpans(ctx context.Context, request *
 
 func loadStoredSummaryTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (*agentcontrollerv1.LoadedSummary, error) {
 	summary := &agentcontrollerv1.LoadedSummary{}
+	var counted sql.NullString
 	err := tx.QueryRow(ctx,
-		`SELECT model_request_id, path, summary_text, covers_through_sequence, covers_through_parent, covered_parts
-		   FROM session_thread_summaries
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND state = 'stored'`,
+		`SELECT summary.model_request_id, summary.path, summary.summary_text, summary.covers_through_sequence,
+		        summary.covers_through_parent, summary.covered_parts, request.counted_input_ids_json
+		   FROM session_thread_summaries summary
+		   LEFT JOIN session_model_requests request
+		     ON request.workspace_id = summary.workspace_id AND request.session_id = summary.session_id
+		    AND request.model_request_id = summary.model_request_id
+		  WHERE summary.workspace_id = $1 AND summary.session_id = $2 AND summary.session_thread_id = $3 AND summary.state = 'stored'`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
-	).Scan(&summary.ModelRequestId, &summary.Path, &summary.Text, &summary.CoversThroughSequence, &summary.CoversThroughParent, &summary.CoveredParts)
+	).Scan(&summary.ModelRequestId, &summary.Path, &summary.Text, &summary.CoversThroughSequence, &summary.CoversThroughParent, &summary.CoveredParts, &counted)
 	if dbconnect.IsNoRows(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	if summary.CountedInputIds, err = (runtimecontrol.ModelRequestRow{CountedInputIDsJSON: counted}).CountedInputIDs(); err != nil {
+		return nil, err
+	}
 	return summary, nil
 }
 
 type latestCompaction struct {
-	path  *string
-	runID *string
+	path    *string
+	runID   *string
+	counted []string
 }
 
 func latestCompactionTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontrollerv1.RuntimeScope) (latestCompaction, error) {
 	var path string
-	var runID sql.NullString
+	var runID, counted sql.NullString
 	err := tx.QueryRow(ctx,
-		`SELECT path, swapped_run_id FROM session_thread_summaries
-		  WHERE workspace_id = $1 AND session_id = $2 AND session_thread_id = $3 AND state = 'swapped'
-		  ORDER BY checkpoint_message_sequence DESC
+		`SELECT summary.path, summary.swapped_run_id, request.counted_input_ids_json
+		   FROM session_thread_summaries summary
+		   LEFT JOIN session_model_requests request
+		     ON request.workspace_id = summary.workspace_id AND request.session_id = summary.session_id
+		    AND request.model_request_id = summary.model_request_id
+		  WHERE summary.workspace_id = $1 AND summary.session_id = $2 AND summary.session_thread_id = $3 AND summary.state = 'swapped'
+		  ORDER BY summary.checkpoint_message_sequence DESC
 		  LIMIT 1`,
 		scope.GetWorkspaceId(), scope.GetSessionId(), scope.GetSessionThreadId(),
-	).Scan(&path, &runID)
+	).Scan(&path, &runID, &counted)
 	if dbconnect.IsNoRows(err) {
 		return latestCompaction{}, nil
 	}
@@ -757,6 +770,9 @@ func latestCompactionTx(ctx context.Context, tx *dbconnect.Tx, scope *agentcontr
 	latest := latestCompaction{path: &path}
 	if runID.Valid {
 		latest.runID = &runID.String
+	}
+	if latest.counted, err = (runtimecontrol.ModelRequestRow{CountedInputIDsJSON: counted}).CountedInputIDs(); err != nil {
+		return latestCompaction{}, err
 	}
 	return latest, nil
 }

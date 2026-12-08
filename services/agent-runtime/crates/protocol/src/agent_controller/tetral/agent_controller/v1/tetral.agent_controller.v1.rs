@@ -162,6 +162,8 @@ pub struct LoadContextResponse {
     pub open_run_committed_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     #[prost(string, optional, tag="24")]
     pub latest_compaction_run_id: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, repeated, tag="25")]
+    pub latest_compaction_counted_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct LoadedSummary {
@@ -177,6 +179,8 @@ pub struct LoadedSummary {
     pub covers_through_parent: bool,
     #[prost(int64, tag="6")]
     pub covered_parts: i64,
+    #[prost(string, repeated, tag="7")]
+    pub counted_input_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct LoadedDeveloperMessage {

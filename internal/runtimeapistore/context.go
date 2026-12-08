@@ -298,7 +298,7 @@ func (s *PostgreSQLStore) loadThreadRowsTx(ctx context.Context, tx *dbconnect.Tx
 	if err != nil {
 		return nil, nil, err
 	}
-	response.LatestCompactionPath, response.LatestCompactionRunId = latest.path, latest.runID
+	response.LatestCompactionPath, response.LatestCompactionRunId, response.LatestCompactionCountedInputIds = latest.path, latest.runID, latest.counted
 	if response.OpenRunCommittedInputIds, err = openRunCommittedInputIDsTx(ctx, tx, scope, thread.GetRunId()); err != nil {
 		return nil, nil, err
 	}

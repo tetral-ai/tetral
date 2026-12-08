@@ -1311,32 +1311,33 @@ func (x *RecoveryRef) GetCallId() string {
 }
 
 type LoadContextResponse struct {
-	state                       protoimpl.MessageState    `protogen:"open.v1"`
-	RuntimeBindingToken         string                    `protobuf:"bytes,2,opt,name=runtime_binding_token,json=runtimeBindingToken,proto3" json:"runtime_binding_token,omitempty"`
-	Thread                      *LoadedThread             `protobuf:"bytes,3,opt,name=thread,proto3" json:"thread,omitempty"`
-	OpenRequests                []*LoadedModelRequest     `protobuf:"bytes,4,rep,name=open_requests,json=openRequests,proto3" json:"open_requests,omitempty"`
-	LatestEndedRequest          *LoadedModelRequest       `protobuf:"bytes,5,opt,name=latest_ended_request,json=latestEndedRequest,proto3" json:"latest_ended_request,omitempty"`
-	LatestCompletedRequest      *LoadedModelRequest       `protobuf:"bytes,6,opt,name=latest_completed_request,json=latestCompletedRequest,proto3" json:"latest_completed_request,omitempty"`
-	WaitingCalls                []*LoadedToolCall         `protobuf:"bytes,7,rep,name=waiting_calls,json=waitingCalls,proto3" json:"waiting_calls,omitempty"`
-	MachineCalls                []*LoadedMachineCall      `protobuf:"bytes,8,rep,name=machine_calls,json=machineCalls,proto3" json:"machine_calls,omitempty"`
-	Entries                     []*LoadedEntry            `protobuf:"bytes,9,rep,name=entries,proto3" json:"entries,omitempty"`
-	ForkCopy                    *LoadedForkCopy           `protobuf:"bytes,10,opt,name=fork_copy,json=forkCopy,proto3" json:"fork_copy,omitempty"`
-	Inputs                      []*LoadedInput            `protobuf:"bytes,11,rep,name=inputs,proto3" json:"inputs,omitempty"`
-	Continuation                string                    `protobuf:"bytes,12,opt,name=continuation,proto3" json:"continuation,omitempty"`
-	RuntimeConfigJson           string                    `protobuf:"bytes,13,opt,name=runtime_config_json,json=runtimeConfigJson,proto3" json:"runtime_config_json,omitempty"`
-	RetryBudgets                *RetryBudgets             `protobuf:"bytes,14,opt,name=retry_budgets,json=retryBudgets,proto3" json:"retry_budgets,omitempty"`
-	MachineTableJson            string                    `protobuf:"bytes,15,opt,name=machine_table_json,json=machineTableJson,proto3" json:"machine_table_json,omitempty"`
-	ThreadPrompt                *LoadedThreadPrompt       `protobuf:"bytes,16,opt,name=thread_prompt,json=threadPrompt,proto3" json:"thread_prompt,omitempty"`
-	BackgroundTasks             []*LoadedBackgroundTask   `protobuf:"bytes,17,rep,name=background_tasks,json=backgroundTasks,proto3" json:"background_tasks,omitempty"`
-	RecentDeveloperMessages     []*LoadedDeveloperMessage `protobuf:"bytes,18,rep,name=recent_developer_messages,json=recentDeveloperMessages,proto3" json:"recent_developer_messages,omitempty"`
-	HasEarlierDeveloperMessages bool                      `protobuf:"varint,19,opt,name=has_earlier_developer_messages,json=hasEarlierDeveloperMessages,proto3" json:"has_earlier_developer_messages,omitempty"`
-	CurrentRunAutoDenials       int32                     `protobuf:"varint,20,opt,name=current_run_auto_denials,json=currentRunAutoDenials,proto3" json:"current_run_auto_denials,omitempty"`
-	StoredSummary               *LoadedSummary            `protobuf:"bytes,21,opt,name=stored_summary,json=storedSummary,proto3,oneof" json:"stored_summary,omitempty"`
-	LatestCompactionPath        *string                   `protobuf:"bytes,22,opt,name=latest_compaction_path,json=latestCompactionPath,proto3,oneof" json:"latest_compaction_path,omitempty"`
-	OpenRunCommittedInputIds    []string                  `protobuf:"bytes,23,rep,name=open_run_committed_input_ids,json=openRunCommittedInputIds,proto3" json:"open_run_committed_input_ids,omitempty"`
-	LatestCompactionRunId       *string                   `protobuf:"bytes,24,opt,name=latest_compaction_run_id,json=latestCompactionRunId,proto3,oneof" json:"latest_compaction_run_id,omitempty"`
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	state                           protoimpl.MessageState    `protogen:"open.v1"`
+	RuntimeBindingToken             string                    `protobuf:"bytes,2,opt,name=runtime_binding_token,json=runtimeBindingToken,proto3" json:"runtime_binding_token,omitempty"`
+	Thread                          *LoadedThread             `protobuf:"bytes,3,opt,name=thread,proto3" json:"thread,omitempty"`
+	OpenRequests                    []*LoadedModelRequest     `protobuf:"bytes,4,rep,name=open_requests,json=openRequests,proto3" json:"open_requests,omitempty"`
+	LatestEndedRequest              *LoadedModelRequest       `protobuf:"bytes,5,opt,name=latest_ended_request,json=latestEndedRequest,proto3" json:"latest_ended_request,omitempty"`
+	LatestCompletedRequest          *LoadedModelRequest       `protobuf:"bytes,6,opt,name=latest_completed_request,json=latestCompletedRequest,proto3" json:"latest_completed_request,omitempty"`
+	WaitingCalls                    []*LoadedToolCall         `protobuf:"bytes,7,rep,name=waiting_calls,json=waitingCalls,proto3" json:"waiting_calls,omitempty"`
+	MachineCalls                    []*LoadedMachineCall      `protobuf:"bytes,8,rep,name=machine_calls,json=machineCalls,proto3" json:"machine_calls,omitempty"`
+	Entries                         []*LoadedEntry            `protobuf:"bytes,9,rep,name=entries,proto3" json:"entries,omitempty"`
+	ForkCopy                        *LoadedForkCopy           `protobuf:"bytes,10,opt,name=fork_copy,json=forkCopy,proto3" json:"fork_copy,omitempty"`
+	Inputs                          []*LoadedInput            `protobuf:"bytes,11,rep,name=inputs,proto3" json:"inputs,omitempty"`
+	Continuation                    string                    `protobuf:"bytes,12,opt,name=continuation,proto3" json:"continuation,omitempty"`
+	RuntimeConfigJson               string                    `protobuf:"bytes,13,opt,name=runtime_config_json,json=runtimeConfigJson,proto3" json:"runtime_config_json,omitempty"`
+	RetryBudgets                    *RetryBudgets             `protobuf:"bytes,14,opt,name=retry_budgets,json=retryBudgets,proto3" json:"retry_budgets,omitempty"`
+	MachineTableJson                string                    `protobuf:"bytes,15,opt,name=machine_table_json,json=machineTableJson,proto3" json:"machine_table_json,omitempty"`
+	ThreadPrompt                    *LoadedThreadPrompt       `protobuf:"bytes,16,opt,name=thread_prompt,json=threadPrompt,proto3" json:"thread_prompt,omitempty"`
+	BackgroundTasks                 []*LoadedBackgroundTask   `protobuf:"bytes,17,rep,name=background_tasks,json=backgroundTasks,proto3" json:"background_tasks,omitempty"`
+	RecentDeveloperMessages         []*LoadedDeveloperMessage `protobuf:"bytes,18,rep,name=recent_developer_messages,json=recentDeveloperMessages,proto3" json:"recent_developer_messages,omitempty"`
+	HasEarlierDeveloperMessages     bool                      `protobuf:"varint,19,opt,name=has_earlier_developer_messages,json=hasEarlierDeveloperMessages,proto3" json:"has_earlier_developer_messages,omitempty"`
+	CurrentRunAutoDenials           int32                     `protobuf:"varint,20,opt,name=current_run_auto_denials,json=currentRunAutoDenials,proto3" json:"current_run_auto_denials,omitempty"`
+	StoredSummary                   *LoadedSummary            `protobuf:"bytes,21,opt,name=stored_summary,json=storedSummary,proto3,oneof" json:"stored_summary,omitempty"`
+	LatestCompactionPath            *string                   `protobuf:"bytes,22,opt,name=latest_compaction_path,json=latestCompactionPath,proto3,oneof" json:"latest_compaction_path,omitempty"`
+	OpenRunCommittedInputIds        []string                  `protobuf:"bytes,23,rep,name=open_run_committed_input_ids,json=openRunCommittedInputIds,proto3" json:"open_run_committed_input_ids,omitempty"`
+	LatestCompactionRunId           *string                   `protobuf:"bytes,24,opt,name=latest_compaction_run_id,json=latestCompactionRunId,proto3,oneof" json:"latest_compaction_run_id,omitempty"`
+	LatestCompactionCountedInputIds []string                  `protobuf:"bytes,25,rep,name=latest_compaction_counted_input_ids,json=latestCompactionCountedInputIds,proto3" json:"latest_compaction_counted_input_ids,omitempty"`
+	unknownFields                   protoimpl.UnknownFields
+	sizeCache                       protoimpl.SizeCache
 }
 
 func (x *LoadContextResponse) Reset() {
@@ -1530,6 +1531,13 @@ func (x *LoadContextResponse) GetLatestCompactionRunId() string {
 	return ""
 }
 
+func (x *LoadContextResponse) GetLatestCompactionCountedInputIds() []string {
+	if x != nil {
+		return x.LatestCompactionCountedInputIds
+	}
+	return nil
+}
+
 type LoadedSummary struct {
 	state                 protoimpl.MessageState `protogen:"open.v1"`
 	ModelRequestId        string                 `protobuf:"bytes,1,opt,name=model_request_id,json=modelRequestId,proto3" json:"model_request_id,omitempty"`
@@ -1538,6 +1546,7 @@ type LoadedSummary struct {
 	CoversThroughSequence int64                  `protobuf:"varint,4,opt,name=covers_through_sequence,json=coversThroughSequence,proto3" json:"covers_through_sequence,omitempty"`
 	CoversThroughParent   bool                   `protobuf:"varint,5,opt,name=covers_through_parent,json=coversThroughParent,proto3" json:"covers_through_parent,omitempty"`
 	CoveredParts          int64                  `protobuf:"varint,6,opt,name=covered_parts,json=coveredParts,proto3" json:"covered_parts,omitempty"`
+	CountedInputIds       []string               `protobuf:"bytes,7,rep,name=counted_input_ids,json=countedInputIds,proto3" json:"counted_input_ids,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -1612,6 +1621,13 @@ func (x *LoadedSummary) GetCoveredParts() int64 {
 		return x.CoveredParts
 	}
 	return 0
+}
+
+func (x *LoadedSummary) GetCountedInputIds() []string {
+	if x != nil {
+		return x.CountedInputIds
+	}
+	return nil
 }
 
 type LoadedDeveloperMessage struct {
@@ -16419,7 +16435,7 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\vRecoveryRef\x12\x1f\n" +
 	"\vrecovery_id\x18\x01 \x01(\tR\n" +
 	"recoveryId\x12\x17\n" +
-	"\acall_id\x18\x02 \x01(\tR\x06callId\"\xfe\r\n" +
+	"\acall_id\x18\x02 \x01(\tR\x06callId\"\xcc\x0e\n" +
 	"\x13LoadContextResponse\x122\n" +
 	"\x15runtime_binding_token\x18\x02 \x01(\tR\x13runtimeBindingToken\x12@\n" +
 	"\x06thread\x18\x03 \x01(\v2(.tetral.agent_controller.v1.LoadedThreadR\x06thread\x12S\n" +
@@ -16444,17 +16460,19 @@ const file_tetral_agent_controller_v1_agent_controller_proto_rawDesc = "" +
 	"\x0estored_summary\x18\x15 \x01(\v2).tetral.agent_controller.v1.LoadedSummaryH\x00R\rstoredSummary\x88\x01\x01\x129\n" +
 	"\x16latest_compaction_path\x18\x16 \x01(\tH\x01R\x14latestCompactionPath\x88\x01\x01\x12>\n" +
 	"\x1copen_run_committed_input_ids\x18\x17 \x03(\tR\x18openRunCommittedInputIds\x12<\n" +
-	"\x18latest_compaction_run_id\x18\x18 \x01(\tH\x02R\x15latestCompactionRunId\x88\x01\x01B\x11\n" +
+	"\x18latest_compaction_run_id\x18\x18 \x01(\tH\x02R\x15latestCompactionRunId\x88\x01\x01\x12L\n" +
+	"#latest_compaction_counted_input_ids\x18\x19 \x03(\tR\x1flatestCompactionCountedInputIdsB\x11\n" +
 	"\x0f_stored_summaryB\x19\n" +
 	"\x17_latest_compaction_pathB\x1b\n" +
-	"\x19_latest_compaction_run_idJ\x04\b\x01\x10\x02R\fcontext_json\"\xf2\x01\n" +
+	"\x19_latest_compaction_run_idJ\x04\b\x01\x10\x02R\fcontext_json\"\x9e\x02\n" +
 	"\rLoadedSummary\x12(\n" +
 	"\x10model_request_id\x18\x01 \x01(\tR\x0emodelRequestId\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x126\n" +
 	"\x17covers_through_sequence\x18\x04 \x01(\x03R\x15coversThroughSequence\x122\n" +
 	"\x15covers_through_parent\x18\x05 \x01(\bR\x13coversThroughParent\x12#\n" +
-	"\rcovered_parts\x18\x06 \x01(\x03R\fcoveredParts\"\xab\x01\n" +
+	"\rcovered_parts\x18\x06 \x01(\x03R\fcoveredParts\x12*\n" +
+	"\x11counted_input_ids\x18\a \x03(\tR\x0fcountedInputIds\"\xab\x01\n" +
 	"\x16LoadedDeveloperMessage\x12(\n" +
 	"\x10runtime_input_id\x18\x01 \x01(\tR\x0eruntimeInputId\x12!\n" +
 	"\faccept_order\x18\x02 \x01(\x03R\vacceptOrder\x12!\n" +

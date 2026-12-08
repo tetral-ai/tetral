@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	agentcontrollerv1 "github.com/tetral-ai/tetral/services/agent-controller/gen/tetral/agent_controller/v1"
@@ -63,6 +65,8 @@ const (
 	onceTheEndIsStored       cutPoint = "killed once the end is stored"
 	theAnswerToTheEndIsLost  cutPoint = "the answer to the end lost"
 	beforeTheLaterRequest    cutPoint = "killed before the later request"
+	onceTheSummaryIsStored   cutPoint = "killed once the summary is stored"
+	onceTheSummaryIsSwapped  cutPoint = "killed once the summary is swapped in"
 	agentRequestKind                  = "agent_provider_request"
 	modelRequestStartedEvent          = "span.model_request_start"
 )
@@ -241,6 +245,180 @@ func TestTheRunAfterOneInterruptedBetweenItsSwapAndItsFirstRequestCompactsAgainW
 		t.Fatalf("the run after the one that swapped asked %q; want %q, a summary again after its request was rejected", got, want)
 	}
 	c.awaitSummaries(swapped, "sync swapped", "sync swapped")
+}
+
+func (c *engineChain) messagesOf(session string) (ids, runs []string) {
+	c.t.Helper()
+	for _, row := range c.inbox(session) {
+		if row.kind != "messages" {
+			continue
+		}
+		var run string
+		if err := c.admin.QueryRow(`SELECT coalesce(run_id, '') FROM session_runtime_inbox WHERE session_id = $1 AND runtime_input_id = $2`, session, row.id).Scan(&run); err != nil {
+			c.t.Fatal(err)
+		}
+		ids, runs = append(ids, row.id), append(runs, run)
+	}
+	return ids, runs
+}
+
+func (c *engineChain) countedBySummaries(session string) [][]string {
+	c.t.Helper()
+	rows, err := c.admin.Query(`SELECT coalesce(counted_input_ids_json, '[]') FROM session_model_requests
+		WHERE session_id = $1 AND request_kind = 'compaction_summary' ORDER BY start_sequence`, session)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var counted [][]string
+	for rows.Next() {
+		var encoded string
+		var ids []string
+		if err := rows.Scan(&encoded); err != nil {
+			c.t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(encoded), &ids); err != nil {
+			c.t.Fatal(err)
+		}
+		counted = append(counted, ids)
+	}
+	if err := rows.Err(); err != nil {
+		c.t.Fatal(err)
+	}
+	return counted
+}
+
+func TestAnInputCountedByASynchronousSummaryIsCommittedAfterItsSwapInTheSameRunLikeItsTwinKeptInMemoryAndALaterInputWaitsForTheNextRun(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	deliveryOf := func(session, input string) string {
+		t.Helper()
+		var delivery string
+		if err := c.admin.QueryRow(`SELECT status || ' ' || coalesce(binding_id, '') || ' ' || coalesce(binding_generation, 0) || ' ' || coalesce(delivery_call_id, '')
+			FROM session_runtime_inbox WHERE session_id = $1 AND runtime_input_id = $2`, session, input).Scan(&delivery); err != nil {
+			t.Fatal(err)
+		}
+		return delivery
+	}
+	inputCommitsOf := func(session string) func(request []byte) bool {
+		return func(request []byte) bool {
+			var commit agentcontrollerv1.CommitInputsRequest
+			return proto.Unmarshal(request, &commit) == nil && commit.GetScope().GetSessionId() == session && commit.GetInterruptRef() == nil
+		}
+	}
+	for _, cut := range []cutPoint{notCut, onceTheSummaryIsStored, onceTheSummaryIsSwapped} {
+		name := strings.ReplaceAll(string(cut), " ", "-")
+		session := c.opensASmallWindow(v, name, 20_000)
+		start := v.controller.holdEach("WriteEvent", beforeItsAnswer, writes(session, "session.status_running"))
+		v.provider.expect(providerExpectation{ID: name + " summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Held: true, Answer: textReply("## Objective\nOpen " + name + ".")})
+		v.provider.expect(providerExpectation{ID: name + " goes on", Route: "anthropic-messages", Contains: "second of " + name, Answer: textReply("went on " + name)})
+		v.provider.expect(providerExpectation{ID: name + " later", Route: "anthropic-messages", Contains: "later of " + name, Answer: textReply("went on later " + name)})
+		c.sendMessage(v.key, session, "second of "+name)
+		start.await(30 * time.Second)
+		c.sendMessage(v.key, session, "correction of "+name)
+		c.awaitDelivered(session, 3, "runtime-1")
+		start.release()
+		v.provider.reached(name+" summary", "arrived", 30*time.Second)
+		c.sendMessage(v.key, session, "later of "+name)
+		c.awaitDelivered(session, 4, "runtime-1")
+		var hold *heldCall
+		switch cut {
+		case onceTheSummaryIsStored:
+			hold = v.controller.hold("CommitCompaction", beforeTheCall, func(request []byte) bool {
+				var commit agentcontrollerv1.CommitCompactionRequest
+				return proto.Unmarshal(request, &commit) == nil && commit.GetScope().GetSessionId() == session
+			})
+		case onceTheSummaryIsSwapped:
+			hold = v.controller.hold("CommitInputs", beforeTheCall, inputCommitsOf(session))
+		}
+		v.provider.release(name + " summary")
+		if hold != nil {
+			hold.await(30 * time.Second)
+			ids, _ := c.messagesOf(session)
+			before := deliveryOf(session, ids[2])
+			first := v.controller.hold("CommitInputs", beforeTheCall, inputCommitsOf(session))
+			v.killRuntime()
+			v.startRuntime()
+			first.await(30 * time.Second)
+			c.eventually("the correction is delivered to the Runtime that loads the thread", 30*time.Second, func() (bool, string) {
+				now := deliveryOf(session, ids[2])
+				return now != before && strings.HasPrefix(now, "accepted "), now
+			})
+			first.release()
+		}
+		v.provider.reached(name+" later", "finished", 60*time.Second)
+		c.awaitIdleStops(v.key, session, "end_turn", "end_turn", "end_turn")
+		c.errorsAre(v.key, session)
+		c.awaitSummaries(session, "sync swapped")
+
+		ids, runs := c.messagesOf(session)
+		if len(ids) != 4 || runs[1] == "" || runs[2] != runs[1] || runs[3] == "" || runs[3] == runs[1] {
+			t.Fatalf("the Session %s committed its messages in the runs %q; want the counted correction in the run of the second message and the later message in the next run", cut, runs)
+		}
+		if counted := c.countedBySummaries(session); len(counted) != 1 || !slices.Equal(counted[0], ids[1:3]) {
+			t.Fatalf("the summary of the Session %s counted %q; want the second message and its correction %q", cut, counted, ids[1:3])
+		}
+		agents := v.kindsAskedOf(session, providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_AGENT_PROVIDER_REQUEST)
+		if len(agents) != 3 {
+			t.Fatalf("the Session %s asked %d agent requests; want three", cut, len(agents))
+		}
+		first := strings.Join(textsOf(agents[1]), "\n")
+		if !strings.Contains(first, "second of "+name) || !strings.Contains(first, "correction of "+name) || strings.Contains(first, "later of "+name) {
+			t.Fatalf("the first request after the swap of the Session %s holds %q; want the second message and its correction without the later message", cut, first)
+		}
+	}
+}
+
+func TestASecondChangedSynchronousSummaryEndsItsTurnWithTheInputsItsRequestCountedAndALaterInputWaitsForTheNextRun(t *testing.T) {
+	besideOtherTests(t)
+	v := newRelayedConversation(t)
+	c := v.c
+	session := c.opensASmallWindow(v, "changed", 20_000)
+	v.controller.rewrite("WriteRequestEnd", func(request []byte) []byte {
+		var end agentcontrollerv1.WriteRequestEndRequest
+		if proto.Unmarshal(request, &end) != nil || end.GetScope().GetSessionId() != session || !strings.Contains(end.GetSyncSummary().GetText(), "Rewritten") {
+			return request
+		}
+		end.SyncSummary.CoveredParts++
+		changed, err := proto.Marshal(&end)
+		if err != nil {
+			t.Errorf("the changed end of the summary: %v", err)
+			return request
+		}
+		return changed
+	})
+	v.provider.expect(providerExpectation{ID: "first summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nRewritten once.")})
+	v.provider.expect(providerExpectation{ID: "second summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Held: true, Answer: textReply("## Objective\nRewritten twice.")})
+	c.sendMessage(v.key, session, "second of changed")
+	v.provider.reached("second summary", "arrived", 30*time.Second)
+	c.sendMessage(v.key, session, "later of changed")
+	c.awaitDelivered(session, 3, "runtime-1")
+	v.provider.expect(providerExpectation{ID: "later summary", Route: "anthropic-messages", Contains: firstSummaryPrompt, Answer: textReply("## Objective\nOpen changed.")})
+	v.provider.expect(providerExpectation{ID: "later", Route: "anthropic-messages", Contains: "later of changed", Answer: textReply("went on later")})
+	v.provider.release("second summary")
+	v.provider.reached("later", "finished", 30*time.Second)
+	c.awaitIdleStops(v.key, session, "end_turn", "retries_exhausted", "end_turn")
+	c.errorsAre(v.key, session, "session.error model_request_failed_error: The conversation could not be compacted: the conversation changed while it was summarized.")
+	c.awaitSummaries(session, "sync voided", "sync voided", "sync swapped")
+
+	ids, runs := c.messagesOf(session)
+	if len(ids) != 3 || runs[1] == "" || runs[2] == "" || runs[2] == runs[1] {
+		t.Fatalf("the Session committed its messages in the runs %q; want the later message in the run after the one the summaries ended", runs)
+	}
+	if counted := c.countedBySummaries(session); len(counted) != 3 || !slices.Equal(counted[1], ids[1:2]) {
+		t.Fatalf("the summaries counted %q; want the second summary to count the second message %q alone", counted, ids[1:2])
+	}
+	var ended []string
+	for _, call := range v.controller.callsOf("VoidSummary") {
+		var void agentcontrollerv1.VoidSummaryRequest
+		if proto.Unmarshal(call.request, &void) == nil && void.GetScope().GetSessionId() == session && void.GetTurnError() != nil {
+			ended = append(ended, fmt.Sprint(void.GetCountedInputIds(), " ", call.code))
+		}
+	}
+	if want := fmt.Sprint(ids[1:2], " ", codes.OK); len(ended) != 1 || ended[0] != want {
+		t.Fatalf("the void that ended the turn was sent as %q; want one with the second summary's own counted inputs answered %s", ended, want)
+	}
 }
 
 func TestAFirstInputThatAloneReachesTheCeilingIsNotCompactedLikeItsTwinKeptInMemoryAndTheNextInputCompacts(t *testing.T) {

@@ -474,6 +474,7 @@ pub fn load_context_response(value: &Value) -> agent_controller::LoadContextResp
         latest_compaction_path: fields.optional_string("latest_compaction_path"),
         open_run_committed_input_ids: fields.strings("open_run_committed_input_ids"),
         latest_compaction_run_id: fields.optional_string("latest_compaction_run_id"),
+        latest_compaction_counted_input_ids: fields.strings("latest_compaction_counted_input_ids"),
     };
     fields.done();
     response
@@ -488,6 +489,7 @@ fn stored_summary(value: &Value) -> agent_controller::LoadedSummary {
         covers_through_sequence: fields.integer("covers_through_sequence"),
         covers_through_parent: fields.boolean("covers_through_parent"),
         covered_parts: fields.integer("covered_parts"),
+        counted_input_ids: fields.strings("counted_input_ids"),
     };
     fields.done();
     summary

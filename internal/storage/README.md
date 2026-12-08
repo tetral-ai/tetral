@@ -347,7 +347,9 @@ once, already ended, by the first of `CommitCompaction`, `VoidSummary` and
 for: the mailbox inputs the Runtime had counted into the context when the
 request started. A turn that ends with that request commits exactly these
 inputs, whether its end, a void of its summary or the loss of its Runtime
-ends it.
+ends it; when its summary is swapped in, the run commits those it had not
+claimed. `LoadContext` returns them with the stored summary and with the
+last swapped one.
 
 ### session_thread_summaries
 

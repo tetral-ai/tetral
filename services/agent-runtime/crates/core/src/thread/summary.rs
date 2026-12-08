@@ -42,7 +42,7 @@ use crate::ports::{ContextPort, MachineToolPort, ModelPort, ReviewerPort, SubAge
 use crate::prompt::{FrozenPrompt, StoredPrompt};
 use crate::scope::ThreadScope;
 use crate::session_config::SessionConfig;
-use crate::thread::inputs::{InputContent, MessagePart};
+use crate::thread::inputs::{AcceptedInput, InputContent, MessagePart};
 use crate::thread::prompt_build::{build_prompt, current_state};
 use crate::thread::snapshot::{
     IdleStop, OpenRequest, RequestOutcomeKind, StoredSummary, ThreadRole, ThreadSnapshot,
@@ -389,6 +389,24 @@ pub(super) fn due_by_rejection(thread: &Resident, run: &RunId) -> bool {
         })
 }
 
+pub(super) fn counted_at_its_swap(thread: &Resident, run: &RunId) -> Option<AcceptedInput> {
+    if !after_a_sync_compaction(thread, run) {
+        return None;
+    }
+    let delivered = thread.stored.inputs.delivered();
+    thread
+        .stored
+        .inputs
+        .accepted()
+        .iter()
+        .find(|held| {
+            held.run.is_none()
+                && delivered.contains(&held.id)
+                && thread.stored.summary.latest_counted.contains(&held.id)
+        })
+        .cloned()
+}
+
 pub(super) fn after_a_sync_compaction(thread: &Resident, run: &RunId) -> bool {
     thread.stored.summary.latest_path == Some(SummaryPath::Sync)
         && thread.stored.summary.latest_run.as_ref() == Some(run)
@@ -564,6 +582,7 @@ fn stored_of(store: &SummaryStore) -> StoredSummary {
         request: store.request.clone(),
         text: Arc::clone(&store.text),
         covers: store.covers,
+        counted: Vec::new(),
     }
 }
 
@@ -870,6 +889,7 @@ where
             thread.stored.requests.latest_completed = None;
             thread.stored.summary.latest_path = Some(path);
             thread.stored.summary.latest_run = Some(run.clone());
+            thread.stored.summary.latest_counted = stored.counted.clone();
             thread.stored.summary.stored = None;
             happened(thread, Happened::Swapped)?;
             let (step, rounds, reminder) = match detail {
@@ -934,7 +954,7 @@ where
             SummaryPath::Sync => {
                 let ending = TurnEnding {
                     error: compaction_error(CHANGED),
-                    counted: counted(thread, run),
+                    counted: stored.counted.clone(),
                 };
                 let void_of = SummaryVoid {
                     request: stored.request.clone(),
@@ -1444,6 +1464,7 @@ where
                                 request: id,
                                 text: summary.text,
                                 covers: summary.covers,
+                                counted: counted.clone(),
                             }),
                         )?;
                         return Ok(Synced::Stored(SyncDetail {

@@ -175,11 +175,22 @@ document).
   and out. A rejection as too long shortens it to 85%, 70%, 50% and
   35% of its limit. A reply without the template is asked again once with a
   reminder. A retried summary counts against the compaction budget. The
-  run that swapped a synchronous summary in, until a request of it
-  completes, does not check the ceiling again and ends a request rejected
-  as too long: the conversation cannot be shortened. Any other run, also
-  the one after a run interrupted between its swap and its first request,
-  checks the ceiling and compacts again.
+  summary request counts the inputs the Runtime held when the turn checked
+  the ceiling, those of its run and those delivered but not yet claimed;
+  once the summary is swapped in, its run commits the unclaimed ones after
+  the checkpoint, in their order, so its next request holds them. A
+  Runtime that loads the thread after the swap commits those the
+  Controller has delivered to it again until a request of the run
+  completes; the others, and an input that arrives after the check, wait
+  for the next run, and an interrupt before the commit acts on these
+  inputs as on any uncommitted one. A turn that a summary request ends,
+  also by a second `entry_changed` swap, ends with exactly the inputs that
+  request counted. The run that swapped a
+  synchronous summary in, until a request of it completes, does not check
+  the ceiling again and ends a request rejected as too long: the
+  conversation cannot be shortened. Any other run, also the one after a
+  run interrupted between its swap and its first request, checks the
+  ceiling and compacts again.
 - **Checkpoint.** `CommitCompaction` writes one `compaction` entry: the
   summary, then the kept entries rendered whole inside `<recent-context>`. A
   forked child's first compaction may cover its copied parent turns and

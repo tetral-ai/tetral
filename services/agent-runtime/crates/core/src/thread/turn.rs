@@ -401,7 +401,8 @@ where
             .accepted()
             .iter()
             .find(|held| held.run.as_ref() == Some(run))
-            .cloned();
+            .cloned()
+            .or_else(|| summary::counted_at_its_swap(thread, run));
         let Some(input) = claimed else {
             return Ok(());
         };

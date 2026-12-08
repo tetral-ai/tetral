@@ -572,6 +572,7 @@ export interface LoadContextResponse {
   latestCompactionPath?: string | undefined;
   openRunCommittedInputIds: string[];
   latestCompactionRunId?: string | undefined;
+  latestCompactionCountedInputIds: string[];
 }
 
 export interface LoadedSummary {
@@ -581,6 +582,7 @@ export interface LoadedSummary {
   coversThroughSequence: number;
   coversThroughParent: boolean;
   coveredParts: number;
+  countedInputIds: string[];
 }
 
 export interface LoadedDeveloperMessage {
@@ -3104,6 +3106,7 @@ function createBaseLoadContextResponse(): LoadContextResponse {
     latestCompactionPath: undefined,
     openRunCommittedInputIds: [],
     latestCompactionRunId: undefined,
+    latestCompactionCountedInputIds: [],
   };
 }
 
@@ -3177,6 +3180,9 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     }
     if (message.latestCompactionRunId !== undefined) {
       writer.uint32(194).string(message.latestCompactionRunId);
+    }
+    for (const v of message.latestCompactionCountedInputIds) {
+      writer.uint32(202).string(v!);
     }
     return writer;
   },
@@ -3372,6 +3378,14 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
           message.latestCompactionRunId = reader.string();
           continue;
         }
+        case 25: {
+          if (tag !== 202) {
+            break;
+          }
+
+          message.latestCompactionCountedInputIds.push(reader.string());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3486,6 +3500,11 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
         : isSet(object.latest_compaction_run_id)
         ? globalThis.String(object.latest_compaction_run_id)
         : undefined,
+      latestCompactionCountedInputIds: globalThis.Array.isArray(object?.latestCompactionCountedInputIds)
+        ? object.latestCompactionCountedInputIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.latest_compaction_counted_input_ids)
+        ? object.latest_compaction_counted_input_ids.map((e: any) => globalThis.String(e))
+        : [],
     };
   },
 
@@ -3560,6 +3579,9 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     if (message.latestCompactionRunId !== undefined) {
       obj.latestCompactionRunId = message.latestCompactionRunId;
     }
+    if (message.latestCompactionCountedInputIds?.length) {
+      obj.latestCompactionCountedInputIds = message.latestCompactionCountedInputIds;
+    }
     return obj;
   },
 
@@ -3607,6 +3629,7 @@ export const LoadContextResponse: MessageFns<LoadContextResponse> = {
     message.latestCompactionPath = object.latestCompactionPath ?? undefined;
     message.openRunCommittedInputIds = object.openRunCommittedInputIds?.map((e) => e) || [];
     message.latestCompactionRunId = object.latestCompactionRunId ?? undefined;
+    message.latestCompactionCountedInputIds = object.latestCompactionCountedInputIds?.map((e) => e) || [];
     return message;
   },
 };
@@ -3619,6 +3642,7 @@ function createBaseLoadedSummary(): LoadedSummary {
     coversThroughSequence: 0,
     coversThroughParent: false,
     coveredParts: 0,
+    countedInputIds: [],
   };
 }
 
@@ -3641,6 +3665,9 @@ export const LoadedSummary: MessageFns<LoadedSummary> = {
     }
     if (message.coveredParts !== 0) {
       writer.uint32(48).int64(message.coveredParts);
+    }
+    for (const v of message.countedInputIds) {
+      writer.uint32(58).string(v!);
     }
     return writer;
   },
@@ -3700,6 +3727,14 @@ export const LoadedSummary: MessageFns<LoadedSummary> = {
           message.coveredParts = longToNumber(reader.int64());
           continue;
         }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.countedInputIds.push(reader.string());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3733,6 +3768,11 @@ export const LoadedSummary: MessageFns<LoadedSummary> = {
         : isSet(object.covered_parts)
         ? globalThis.Number(object.covered_parts)
         : 0,
+      countedInputIds: globalThis.Array.isArray(object?.countedInputIds)
+        ? object.countedInputIds.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.counted_input_ids)
+        ? object.counted_input_ids.map((e: any) => globalThis.String(e))
+        : [],
     };
   },
 
@@ -3756,6 +3796,9 @@ export const LoadedSummary: MessageFns<LoadedSummary> = {
     if (message.coveredParts !== 0) {
       obj.coveredParts = Math.round(message.coveredParts);
     }
+    if (message.countedInputIds?.length) {
+      obj.countedInputIds = message.countedInputIds;
+    }
     return obj;
   },
 
@@ -3770,6 +3813,7 @@ export const LoadedSummary: MessageFns<LoadedSummary> = {
     message.coversThroughSequence = object.coversThroughSequence ?? 0;
     message.coversThroughParent = object.coversThroughParent ?? false;
     message.coveredParts = object.coveredParts ?? 0;
+    message.countedInputIds = object.countedInputIds?.map((e) => e) || [];
     return message;
   },
 };

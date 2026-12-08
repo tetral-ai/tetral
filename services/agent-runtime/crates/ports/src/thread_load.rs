@@ -467,6 +467,12 @@ fn summary_facts(
                         },
                         parts: u64::try_from(summary.covered_parts).map_err(|_| MALFORMED)?,
                     },
+                    counted: summary
+                        .counted_input_ids
+                        .iter()
+                        .cloned()
+                        .map(RuntimeInputId)
+                        .collect(),
                 },
             ))
         })
@@ -481,6 +487,12 @@ fn summary_facts(
             .map(summary_path)
             .transpose()?,
         latest_run: response.latest_compaction_run_id.clone().map(RunId),
+        latest_counted: response
+            .latest_compaction_counted_input_ids
+            .iter()
+            .cloned()
+            .map(RuntimeInputId)
+            .collect(),
         run_inputs: response
             .open_run_committed_input_ids
             .iter()

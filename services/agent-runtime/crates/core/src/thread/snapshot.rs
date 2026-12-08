@@ -124,6 +124,7 @@ pub struct StoredSummary {
     pub request: ModelRequestId,
     pub text: Arc<str>,
     pub covers: Covers,
+    pub counted: Vec<RuntimeInputId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -132,6 +133,7 @@ pub struct SummaryFacts {
     pub background_failures: u32,
     pub latest_path: Option<SummaryPath>,
     pub latest_run: Option<RunId>,
+    pub latest_counted: Vec<RuntimeInputId>,
     pub run_inputs: BTreeSet<RuntimeInputId>,
 }
 
