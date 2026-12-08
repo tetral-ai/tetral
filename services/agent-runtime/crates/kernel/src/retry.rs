@@ -1,7 +1,9 @@
-use std::future::Future;
+use std::future::{Future, pending};
+use std::pin::pin;
 use std::time::Duration;
 
 use crate::clock::{Instant, now, sleep_until};
+use crate::either::{Either, either};
 use crate::stop::{StopSignal, race};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,12 +47,27 @@ impl Schedule {
 pub async fn retry<T, E, F, Fut>(
     signal: &StopSignal,
     policy: &RetryPolicy<E>,
-    mut attempt: F,
+    attempt: F,
 ) -> Result<T, E>
 where
     F: FnMut(usize) -> Fut,
     Fut: Future<Output = Result<T, E>>,
 {
+    retry_before(signal, policy, pending(), attempt).await
+}
+
+pub async fn retry_before<T, E, F, Fut, C>(
+    signal: &StopSignal,
+    policy: &RetryPolicy<E>,
+    cut: C,
+    mut attempt: F,
+) -> Result<T, E>
+where
+    F: FnMut(usize) -> Fut,
+    Fut: Future<Output = Result<T, E>>,
+    C: Future<Output = ()>,
+{
+    let mut cut = pin!(cut);
     let mut number = 0;
     loop {
         let error = match attempt(number).await {
@@ -64,8 +81,9 @@ where
         if !(policy.retries)(&error) {
             return Err(error);
         }
-        if race(signal, sleep_until(start)).await.is_err() {
-            return Err(error);
+        match race(signal, either(cut.as_mut(), sleep_until(start))).await {
+            Ok(Either::Second(())) => {}
+            Ok(Either::First(())) | Err(_) => return Err(error),
         }
         if !policy.schedule.admits_a_start_now() {
             return Err(error);

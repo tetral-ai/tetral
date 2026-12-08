@@ -1457,3 +1457,428 @@ fn a_review_that_begins_while_the_trunk_is_cleaned_takes_a_place_beside_it_and_t
         });
     }
 }
+
+const SHORT_OF_THE_REVIEW_DEADLINE: Duration = Duration::from_millis(89_950);
+const SETTLED: Duration = Duration::from_secs(1);
+const ATTEMPTS_OF_ONE_CALL: usize = 3;
+const PAST_ITS_DEADLINE: &str = "approval review did not finish before its deadline";
+
+async fn settled(turns: &mut ToolTurns<'_>) {
+    while let Ok(held) = tokio::time::timeout(SETTLED, turns.harness.agent_controller.next()).await
+    {
+        turns.serve(held);
+    }
+}
+
+async fn until_the_call(turns: &mut ToolTurns<'_>, is_the_call: fn(&HeldCall) -> bool) -> HeldCall {
+    loop {
+        let held = turns.until_any().await;
+        if is_the_call(&held) {
+            return held;
+        }
+        turns.serve(held);
+    }
+}
+
+async fn losing_the_answers_of(
+    turns: &mut ToolTurns<'_>,
+    first: HeldCall,
+    is_the_call: fn(&HeldCall) -> bool,
+) {
+    turns.serve(first.losing_its_answer());
+    let mut lost = 1;
+    while let Ok(held) = tokio::time::timeout(SETTLED, turns.harness.agent_controller.next()).await
+    {
+        if lost < ATTEMPTS_OF_ONE_CALL && is_the_call(&held) {
+            lost += 1;
+            turns.serve(held.losing_its_answer());
+        } else {
+            turns.serve(held);
+        }
+    }
+}
+
+fn is_the_admission_of_the_review(held: &HeldCall) -> bool {
+    held.method == "AdmitApprovalReviewInput"
+}
+
+fn is_the_opening_of_the_review(held: &HeldCall) -> bool {
+    held.method == "CommitInputs" && thread_of(held) == trunk_of(THREAD)
+}
+
+fn is_the_start_of_the_reviewers_request(held: &HeldCall) -> bool {
+    held.method == "WriteEvent"
+        && thread_of(held) == trunk_of(THREAD)
+        && held
+            .request::<agent_controller::WriteEventRequest>()
+            .event_type
+            == "span.model_request_start"
+}
+
+fn is_the_end_of_the_reviewers_request(held: &HeldCall) -> bool {
+    held.method == "WriteRequestEnd" && thread_of(held) == trunk_of(THREAD)
+}
+
+fn is_the_making_of_the_sidecar(held: &HeldCall) -> bool {
+    held.method == "EnsureApprovalReviewerSidecar"
+}
+
+fn timeout_of(call: &str) -> (String, Value) {
+    failure_of(call, "timeout", PAST_ITS_DEADLINE)
+}
+
+#[test]
+fn a_reviewers_command_whose_first_admission_has_no_known_end_is_asked_for_no_second_time_once_its_review_is_interrupted_or_past_its_deadline()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    for (answer, look) in [
+        (
+            AdmissionAnswer::Fails(GrpcCode::Unavailable),
+            (None, Some((json!(NO_EFFECT_TEXT), true))),
+        ),
+        (
+            AdmissionAnswer::RecordedThenFails(GrpcCode::Unavailable),
+            (
+                Some(LAPTOP.to_owned()),
+                Some((json!(UNKNOWN_OUTCOME_TEXT), true)),
+            ),
+        ),
+    ] {
+        for late in [false, true] {
+            run(TestClock::Paused, async {
+                let mut turns = turns_of(&recorded);
+                let push = [("push", "exec_command", escalated(LAPTOP, "git push"))];
+                let mut stream = replying(&mut turns, "rin_1", &push).await;
+                stream.send(finished());
+                let (_, mut looks) = reviewer_is_asked(&mut turns).await;
+                if late {
+                    tokio::time::advance(SHORT_OF_THE_REVIEW_DEADLINE).await;
+                }
+                looks.send(tool_use(
+                    "look",
+                    "exec_command",
+                    &json!({"cmd": "git remote -v"}),
+                ));
+                looks.send(finished());
+                let admission = until_of_the_trunk(&mut turns, "AdmitToolCall").await;
+                the_trunk(&mut turns).refuse_admission("look", answer);
+                turns.serve(admission);
+                if !late {
+                    interrupted(&mut turns).await;
+                }
+                settled(&mut turns).await;
+                if late {
+                    closes_with_text(&mut turns, "noted").await;
+                }
+                turns.quiet().await;
+
+                let (records, decisions) = if late {
+                    (vec![timeout_of("push")], denied(&["push"]))
+                } else {
+                    (vec![], vec![])
+                };
+                assert_eq!(
+                    left(&turns),
+                    Left {
+                        look: Some(look.clone()),
+                        sent_to_a_computer: 1,
+                        cancelled: vec![],
+                        closed_out: 1,
+                        requests: vec![completed()],
+                        records,
+                        decisions,
+                    },
+                    "after the first admission answered {answer:?} and the review passed its deadline: {late}"
+                );
+            });
+        }
+    }
+}
+
+#[test]
+fn a_reviewers_command_whose_first_admission_fails_before_the_deadline_is_admitted_by_the_second_and_one_answered_stale_asks_nothing_more()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let _streams = reviewer_looks(&mut turns, &["push"]).await;
+        let first = until_of_the_trunk(&mut turns, "AdmitToolCall").await;
+        turns.methods.push(first.method);
+        let _ = first.fail(GrpcCode::Unavailable);
+        let second = until_of_the_trunk(&mut turns, "AdmitToolCall").await;
+        turns.serve(second);
+        let awaited = until_of_the_trunk(&mut turns, "AwaitToolCall").await;
+        turns.serve(awaited);
+        turns.rest().await;
+        let look = trunk(&turns).call("look").expect("declared").event.clone();
+        interrupted(&mut turns).await;
+        let cancel = until_of_the_trunk(&mut turns, "CancelToolCall").await;
+        the_trunk(&mut turns).end_machine_call(&look, MachineEnd::UnknownOutcome);
+        turns.serve(cancel);
+        turns.quiet().await;
+
+        assert_eq!(
+            left(&turns),
+            Left {
+                look: Some((
+                    Some(LAPTOP.to_owned()),
+                    Some((json!(UNKNOWN_OUTCOME_TEXT), true))
+                )),
+                sent_to_a_computer: 2,
+                cancelled: vec![look],
+                closed_out: 0,
+                requests: vec![completed()],
+                records: vec![],
+                decisions: vec![],
+            }
+        );
+    });
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let _streams = reviewer_looks(&mut turns, &["push"]).await;
+        answer_stale(until_of_the_trunk(&mut turns, "AdmitToolCall").await);
+        let mut asked_after = Vec::new();
+        while let Some(held) = turns.next_before_quiet().await {
+            asked_after.push((held.method, thread_of(&held)));
+            answer_stale(held);
+        }
+        assert_eq!(
+            (asked_after, the_look_of(&turns, &trunk_of(THREAD))),
+            (vec![], None),
+            "after the admission was answered that the Session is another's"
+        );
+    });
+}
+
+#[test]
+fn a_write_of_a_reviews_state_that_fails_before_the_deadline_is_a_failure_of_the_runtime_and_one_that_fails_after_it_leaves_the_review_past_its_deadline()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    let answered_first = "the end of its request";
+    for (write, is_the_call, requests) in [
+        (
+            "the admission of its input",
+            is_the_admission_of_the_review as fn(&HeldCall) -> bool,
+            vec![],
+        ),
+        ("its opening", is_the_opening_of_the_review, vec![]),
+        (
+            "the start of its request",
+            is_the_start_of_the_reviewers_request,
+            vec!["failed"],
+        ),
+        (
+            answered_first,
+            is_the_end_of_the_reviewers_request,
+            vec!["completed"],
+        ),
+    ] {
+        for late in [false, true] {
+            run(TestClock::Paused, async {
+                let mut turns = turns_of(&recorded);
+                let push = [("push", "exec_command", escalated(LAPTOP, "git push"))];
+                let mut stream = replying(&mut turns, "rin_1", &push).await;
+                stream.send(finished());
+                if write == answered_first {
+                    reviewer_answers(&mut turns, &decision("deny", "high", "No.")).await;
+                }
+                let first = until_the_call(&mut turns, is_the_call).await;
+                if late {
+                    tokio::time::advance(PAST_THE_REVIEW_DEADLINE).await;
+                }
+                losing_the_answers_of(&mut turns, first, is_the_call).await;
+                closes_with_text(&mut turns, "noted").await;
+                turns.quiet().await;
+
+                let (kind, message) = if late {
+                    ("timeout", PAST_ITS_DEADLINE)
+                } else {
+                    ("runtime_failure", UNAVAILABLE)
+                };
+                let told_of_the_deadline: Vec<(String, bool)> = decisions(&turns)
+                    .into_iter()
+                    .map(|(call, _, _, denial)| (call, denial.as_deref() == Some(DEADLINE_DENIAL)))
+                    .collect();
+                let ended: Vec<String> = reviewer_requests(&turns)
+                    .into_iter()
+                    .map(|(_, status, _)| status)
+                    .collect();
+                assert_eq!(
+                    (records(&turns), told_of_the_deadline, ended),
+                    (
+                        vec![failure_of("push", kind, message)],
+                        vec![("push".to_owned(), late)],
+                        requests.iter().map(|status| (*status).to_owned()).collect(),
+                    ),
+                    "after {write} had no known answer and the review passed its deadline first: {late}"
+                );
+            });
+        }
+    }
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let push = [("push", "exec_command", escalated(LAPTOP, "git push"))];
+        let mut stream = replying(&mut turns, "rin_1", &push).await;
+        stream.send(finished());
+        let first = until_the_call(&mut turns, is_the_admission_of_the_review).await;
+        tokio::time::advance(PAST_THE_REVIEW_DEADLINE).await;
+        turns.serve(first.losing_its_answer());
+        let again = until_the_call(&mut turns, is_the_admission_of_the_review).await;
+        let _ = again.answer(&agent_controller::AdmitApprovalReviewInputResponse {
+            outcome: Some(
+                agent_controller::admit_approval_review_input_response::Outcome::Stale(
+                    agent_controller::AdmitApprovalReviewInputStale::default(),
+                ),
+            ),
+        });
+        let mut asked_after = Vec::new();
+        while let Some(held) = turns.next_before_quiet().await {
+            asked_after.push((held.method, thread_of(&held)));
+            answer_stale(held);
+        }
+        assert_eq!(
+            (asked_after, records(&turns)),
+            (vec![], vec![]),
+            "after the admission of the input was answered past the deadline that the Session is another's"
+        );
+    });
+}
+
+async fn a_review_begins_beside_the_trunk(
+    turns: &mut ToolTurns<'_>,
+) -> ((OpenStream, OpenStream), String, HeldCall, HeldCall) {
+    let streams = reviewer_looks(turns, &["push", "push_again"]).await;
+    let awaited = until_of_the_trunk(turns, "AwaitToolCall").await;
+    turns.serve(awaited);
+    turns.rest().await;
+    let look = trunk(turns).call("look").expect("declared").event.clone();
+    tokio::time::advance(PAST_THE_REVIEW_DEADLINE).await;
+    let cancel = until_of_the_trunk(turns, "CancelToolCall").await;
+    let making = turns.until("EnsureApprovalReviewerSidecar").await;
+    (streams, look, cancel, making)
+}
+
+#[test]
+fn a_reviewer_thread_beside_the_trunk_whose_making_has_no_known_end_has_the_thread_read_again_and_writes_no_failure_in_the_trunk_and_makes_no_second_thread()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    for late in [false, true] {
+        run(TestClock::Paused, async {
+            let mut turns = turns_of(&recorded);
+            let (_streams, look, cancel, making) =
+                a_review_begins_beside_the_trunk(&mut turns).await;
+            let loads = turns.loads;
+            if late {
+                tokio::time::advance(PAST_THE_REVIEW_DEADLINE).await;
+            }
+            losing_the_answers_of(&mut turns, making, is_the_making_of_the_sidecar).await;
+            the_trunk(&mut turns).end_machine_call(&look, MachineEnd::UnknownOutcome);
+            turns.serve(cancel);
+            closes_with_text(&mut turns, "noted").await;
+            turns.quiet().await;
+
+            assert_eq!(
+                (
+                    turns.reviews.sidecars().len(),
+                    records(&turns),
+                    turns.loads - loads,
+                    left(&turns).sent_to_a_computer,
+                ),
+                (1, vec![timeout_of("push")], 1, 1),
+                "after the making had no known end and the review passed its deadline first: {late}"
+            );
+        });
+    }
+}
+
+#[test]
+fn a_reviewer_thread_beside_the_trunk_made_past_the_deadline_holds_the_timeout_and_is_closed_and_one_whose_review_is_interrupted_or_stale_writes_nothing()
+ {
+    let recorded = recorded_telemetry();
+    let _installed = recorded.telemetry.install_scoped();
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let (_streams, look, cancel, making) = a_review_begins_beside_the_trunk(&mut turns).await;
+        tokio::time::advance(PAST_THE_REVIEW_DEADLINE).await;
+        turns.serve(making);
+        settled(&mut turns).await;
+        the_trunk(&mut turns).end_machine_call(&look, MachineEnd::UnknownOutcome);
+        turns.serve(cancel);
+        closes_with_text(&mut turns, "noted").await;
+        turns.quiet().await;
+
+        let sidecars = turns.reviews.sidecars().to_vec();
+        assert_eq!(sidecars.len(), 1, "one reviewer thread beside the trunk");
+        let beside = sidecar_of(&sidecars[0]);
+        let written: Vec<Value> = turns
+            .reviews
+            .thread(&beside)
+            .expect("the reviewer thread beside the trunk")
+            .review_records()
+            .iter()
+            .map(|row| json!([row.event_type, row.payload["failure_kind"]]))
+            .collect();
+        let closes: Vec<(
+            String,
+            agent_controller::ApprovalReviewerCloseSettlementKind,
+        )> = turns
+            .reviews
+            .closes()
+            .iter()
+            .map(|close| (close.reviewer.clone(), close.settlement))
+            .collect();
+        assert_eq!(
+            (written, closes, records(&turns), decisions_of(&turns)),
+            (
+                vec![json!(["approval_review.failure", "timeout"])],
+                vec![(
+                    beside,
+                    agent_controller::ApprovalReviewerCloseSettlementKind::Failure
+                )],
+                vec![timeout_of("push")],
+                denied(&["push", "push_again"]),
+            )
+        );
+    });
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let (_streams, look, cancel, making) = a_review_begins_beside_the_trunk(&mut turns).await;
+        interrupted(&mut turns).await;
+        losing_the_answers_of(&mut turns, making, is_the_making_of_the_sidecar).await;
+        the_trunk(&mut turns).end_machine_call(&look, MachineEnd::UnknownOutcome);
+        turns.serve(cancel);
+        turns.quiet().await;
+
+        assert_eq!(
+            (records(&turns), decisions_of(&turns)),
+            (vec![timeout_of("push")], denied(&["push"])),
+            "after the review beside the trunk was interrupted while its thread was made"
+        );
+    });
+    run(TestClock::Paused, async {
+        let mut turns = turns_of(&recorded);
+        let (_streams, _, cancel, making) = a_review_begins_beside_the_trunk(&mut turns).await;
+        let _ = making.answer(&agent_controller::EnsureApprovalReviewerSidecarResponse {
+            outcome: Some(
+                agent_controller::ensure_approval_reviewer_sidecar_response::Outcome::Stale(
+                    agent_controller::EnsureApprovalReviewerSidecarStale::default(),
+                ),
+            ),
+        });
+        answer_stale(cancel);
+        let mut asked_after = Vec::new();
+        while let Some(held) = turns.next_before_quiet().await {
+            asked_after.push((held.method, thread_of(&held)));
+            answer_stale(held);
+        }
+        assert_eq!(
+            (asked_after, turns.reviews.sidecars().len(), records(&turns)),
+            (vec![], 0, vec![timeout_of("push")]),
+            "after the making was answered that the Session is another's"
+        );
+    });
+}

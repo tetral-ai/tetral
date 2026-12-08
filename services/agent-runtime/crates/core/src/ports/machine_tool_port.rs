@@ -79,6 +79,16 @@ pub trait MachineToolPort: Clone + Send + Sync + 'static {
         execution: Execution,
     ) -> impl Future<Output = Result<Admission, RuntimeFailure>> + Send;
 
+    fn admit_before<C>(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        execution: Execution,
+        cut: C,
+    ) -> impl Future<Output = Result<Admission, RuntimeFailure>> + Send
+    where
+        C: Future<Output = ()> + Send;
+
     fn control(
         &self,
         owner: &Spawner,

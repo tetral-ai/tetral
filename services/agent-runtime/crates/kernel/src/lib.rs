@@ -20,7 +20,7 @@ pub use queue::{
     AskEnd, DEFAULT_QUEUE_BOUND, QueueReceiver, QueueSender, SendEnd, Slot, Slots, bounded_queue,
     slots,
 };
-pub use retry::{RetryPolicy, Schedule, retry};
+pub use retry::{RetryPolicy, Schedule, retry, retry_before};
 pub use scope::{AttemptEnd, DurableAttempt, Scope, Spawner, Task, TaskFailure};
 pub use shared::SharedWork;
 pub use stop::{StopSignal, Stopped, race};

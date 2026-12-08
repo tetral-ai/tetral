@@ -1,4 +1,4 @@
-use std::future::Future;
+use std::future::{Future, pending};
 use std::pin::pin;
 use std::sync::Arc;
 
@@ -124,6 +124,7 @@ enum End {
     Late,
     CustodyLost,
     Failed(ReviewFailure),
+    Unwritable(RuntimeFailure),
 }
 
 struct Declared {
@@ -160,6 +161,12 @@ impl Watch<'_> {
             Err(Stopped) | Ok(Either::First(())) => Err(End::Cut),
             Ok(Either::Second(Err(_))) => Err(End::Late),
             Ok(Either::Second(Ok(output))) => Ok(output),
+        }
+    }
+
+    async fn cut(&self) {
+        if self.waited(pending::<()>()).await.is_ok() {
+            panic!("a wait that has no end is cut and never answered");
         }
     }
 }
@@ -325,6 +332,22 @@ where
     }
 }
 
+async fn reconciled<T, C>(watch: &Watch<'_>, call: C) -> Result<(T, Result<(), End>), End>
+where
+    C: Future<Output = Result<T, RuntimeFailure>>,
+{
+    let mut call = pin!(call);
+    let cut = match watch.waited(call.as_mut()).await {
+        Ok(answer) => return answered(answer).map(|answer| (answer, Ok(()))),
+        Err(cut) => cut,
+    };
+    match call.await {
+        Ok(answer) => Ok((answer, Err(cut))),
+        Err(RuntimeFailure::CustodyLost) => Err(End::CustodyLost),
+        Err(_) => Err(cut),
+    }
+}
+
 fn command_input(command: &ToolDefinition, tool: &str, input: &str) -> Option<Map<String, Value>> {
     if tool != command.spec.name.as_ref() {
         return None;
@@ -392,6 +415,7 @@ where
             Err(End::Late) => (Err(ReviewFailure::PastItsDeadline), None),
             Err(End::Cut) => return Staged::Cut,
             Err(End::CustodyLost) => return Staged::CustodyLost,
+            Err(End::Unwritable(failure)) => return Staged::Unwritable(failure),
         };
         Staged::Decided(StagedReview {
             reviewer: held
@@ -446,14 +470,26 @@ where
             return Err(End::Failed(ReviewFailure::Unavailable));
         }
         if input.place == Place::Beside {
-            let beside = self
-                .calls
-                .ensure_sidecar(owner, &input.scope, &held.review)
-                .await;
-            match answered(beside)? {
-                Ensured::Thread(thread) => held.beside = Some(scope_of(&input.scope, thread)),
-                Ensured::Stale => return Err(End::CustodyLost),
+            let mut ensured = pin!(self.calls.ensure_sidecar(owner, &input.scope, &held.review));
+            let (beside, cut) = match watch.waited(ensured.as_mut()).await {
+                Ok(beside) => (beside, Ok(())),
+                Err(cut) => (ensured.await, Err(cut)),
+            };
+            match beside {
+                Ok(Ensured::Thread(thread)) => {
+                    held.beside = Some(scope_of(&input.scope, thread));
+                }
+                Ok(Ensured::Stale) | Err(RuntimeFailure::CustodyLost) => {
+                    return Err(End::CustodyLost);
+                }
+                Err(failure) => {
+                    return Err(match cut {
+                        Err(End::Cut) => End::Cut,
+                        _ => End::Unwritable(failure),
+                    });
+                }
             }
+            cut?;
         }
         let Some(reviewer) = held.reviewer().cloned() else {
             panic!("a review is examined on a reviewer thread that was ensured");
@@ -467,22 +503,24 @@ where
         held.input = InputLeft::Unknown;
         let admitted = self
             .calls
-            .admit_review(owner, &input.scope, &reviewer.thread, &held.review)
-            .await;
-        let opening = match answered(admitted)? {
+            .admit_review(owner, &input.scope, &reviewer.thread, &held.review);
+        let (admitted, cut) = reconciled(watch, admitted).await?;
+        let opening = match admitted {
             ReviewAdmission::Admitted(opening) => opening,
             ReviewAdmission::Stale => return Err(End::CustodyLost),
         };
         held.input = InputLeft::Admitted(opening.clone());
+        cut?;
         let opened = self
             .calls
-            .open_review(owner, &reviewer, &opening, held.texts.clone())
-            .await;
-        let sequence = match answered(opened)? {
+            .open_review(owner, &reviewer, &opening, held.texts.clone());
+        let (opened, cut) = reconciled(watch, opened).await?;
+        let sequence = match opened {
             Opened::At(sequence) => sequence,
             Opened::Stale => return Err(End::CustodyLost),
         };
         held.input = InputLeft::Committed;
+        cut?;
         let mut history: Vec<Arc<ContextEntry>> = input
             .from
             .as_ref()
@@ -572,11 +610,13 @@ where
             kind: RequestKind::OfAReview,
             through,
         };
-        let started = written(self.calls.start_request(owner, reviewer, start).await)?;
+        let start = self.calls.start_request(owner, reviewer, start);
+        let (started, cut) = stored(watch, &mut None::<()>, held, start).await?;
         held.request = RequestLeft::Open {
             id: id.clone(),
             cause: Unfinished::Stopped,
         };
+        cut?;
         let request = ModelRequest {
             scope: reviewer,
             request: &id,
@@ -697,9 +737,11 @@ where
             },
         };
         held.request = RequestLeft::Ending(end.clone());
-        let ended = written(self.calls.end_request(owner, reviewer, end).await)?;
+        let end = self.calls.end_request(owner, reviewer, end);
+        let (ended, cut) = stored(watch, &mut None::<()>, held, end).await?;
         held.request = RequestLeft::None;
         held.last_end = Some(ended.event);
+        cut?;
         let entry = match (sequence, parts.is_empty()) {
             (_, true) => None,
             (Some(sequence), false) => Some(ContextEntry {
@@ -739,9 +781,23 @@ where
             &SandboxPolicy::ReviewerReadOnly,
             WaitExpiry::Kill,
         );
-        let part = match answered(self.calls.admit(owner, reviewer, command).await)? {
+        let admitted = self
+            .calls
+            .admit_before(owner, reviewer, command, watch.cut())
+            .await;
+        let cut = watch.stands();
+        let admission = match admitted {
+            Ok(admission) => admission,
+            Err(RuntimeFailure::CustodyLost) => return Err(End::CustodyLost),
+            Err(_) => {
+                cut?;
+                return Err(End::Failed(ReviewFailure::Unavailable));
+            }
+        };
+        match admission {
             Admission::Admitted(_) | Admission::Duplicate(_) => {
                 held.stands_at(&call, CallLeft::Admitted);
+                cut?;
                 let ended = watch
                     .waited(self.calls.await_call(owner, reviewer, &call))
                     .await?;
@@ -750,25 +806,33 @@ where
                     Awaited::Stale => return Err(End::CustodyLost),
                 }
                 held.stands_at(&call, CallLeft::Reported);
-                match answered(self.calls.settle(owner, reviewer, &call).await)? {
+                let settled = self.calls.settle(owner, reviewer, &call);
+                let (settled, cut) = reconciled(watch, settled).await?;
+                let part = match settled {
                     Settlement::Settled(result) => result.part,
                     Settlement::Stale => return Err(End::CustodyLost),
-                }
+                };
+                held.stands_at(&call, CallLeft::Consumed);
+                cut?;
+                Ok(part)
             }
             Admission::TooLarge { .. }
             | Admission::ComputerNotAttached
             | Admission::Refused
             | Admission::Conflict => {
-                let closed = self.calls.close_out_call(owner, reviewer, &call).await;
-                match answered(closed)? {
+                cut?;
+                let closed = self.calls.close_out_call(owner, reviewer, &call);
+                let (closed, cut) = reconciled(watch, closed).await?;
+                let part = match closed {
                     ClosedOut::With(part) => part,
                     ClosedOut::Stale => return Err(End::CustodyLost),
-                }
+                };
+                held.stands_at(&call, CallLeft::Consumed);
+                cut?;
+                Ok(part)
             }
-            Admission::Stale => return Err(End::CustodyLost),
-        };
-        held.stands_at(&call, CallLeft::Consumed);
-        Ok(part)
+            Admission::Stale => Err(End::CustodyLost),
+        }
     }
 
     async fn cleaned<W: Future<Output = Recorded>>(

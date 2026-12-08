@@ -1,3 +1,4 @@
+use std::future::{Future, pending};
 use tetral_runtime_core::failures::RuntimeFailure;
 use tetral_runtime_core::grpc_code::GrpcCode;
 use tetral_runtime_core::ids::{ByteCount, EventId, ModelSessionId, TaskId};
@@ -7,7 +8,8 @@ use tetral_runtime_core::ports::machine_tool_port::{
 };
 use tetral_runtime_core::retry_policies::machine_call_retry_policy;
 use tetral_runtime_core::scope::ThreadScope;
-use tetral_runtime_kernel::{AttemptEnd, Spawner, retry};
+
+use tetral_runtime_kernel::{AttemptEnd, Spawner, retry, retry_before};
 use tetral_runtime_protocol::tetral::agent_controller::v1 as agent_controller;
 use tetral_runtime_protocol::tetral::agent_controller::v1::{
     admit_tool_call_response, admit_tool_control_response, await_tool_call_response,
@@ -64,9 +66,19 @@ impl<B: AgentControllerCalls> AgentControllerAdapter<B> {
         owner: &Spawner,
         request: M::Request,
     ) -> Result<M::Response, RuntimeFailure> {
+        self.sent_once_begun_before::<M, _>(owner, request, pending())
+            .await
+    }
+
+    async fn sent_once_begun_before<M: AgentControllerMethod, C: Future<Output = ()>>(
+        &self,
+        owner: &Spawner,
+        request: M::Request,
+        cut: C,
+    ) -> Result<M::Response, RuntimeFailure> {
         let policy = machine_call_retry_policy();
         let signal = owner.signal();
-        retry(&signal, &policy, |_| {
+        retry_before(&signal, &policy, cut, |_| {
             let request = request.clone();
             async move {
                 let Some(deadline) = self.calls.deadline::<M>(&request, None) else {
@@ -96,6 +108,19 @@ impl<B: AgentControllerCalls> MachineToolPort for AgentControllerAdapter<B> {
         scope: &ThreadScope,
         execution: Execution,
     ) -> Result<Admission, RuntimeFailure> {
+        self.admit_before(owner, scope, execution, pending()).await
+    }
+
+    async fn admit_before<C>(
+        &self,
+        owner: &Spawner,
+        scope: &ThreadScope,
+        execution: Execution,
+        cut: C,
+    ) -> Result<Admission, RuntimeFailure>
+    where
+        C: Future<Output = ()> + Send,
+    {
         let request = agent_controller::AdmitToolCallRequest {
             scope: Some(wire_scope(scope)),
             tool_use_event_id: execution.call.0,
@@ -105,7 +130,8 @@ impl<B: AgentControllerCalls> MachineToolPort for AgentControllerAdapter<B> {
             sandbox_policy_json: execution.sandbox_policy_json.to_string(),
             limits: None,
         };
-        let answered = match self.sent_once_begun::<AdmitToolCall>(owner, request).await {
+        let sent = self.sent_once_begun_before::<AdmitToolCall, _>(owner, request, cut);
+        let answered = match sent.await {
             Ok(answered) => answered,
             Err(failure) => return refusal(failure),
         };
