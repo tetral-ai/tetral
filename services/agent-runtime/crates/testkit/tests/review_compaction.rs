@@ -5,6 +5,7 @@ mod tool_turns;
 use serde_json::Value;
 use tetral_runtime_core::compaction::prompt::{Checkpoint, summary_prompt};
 use tetral_runtime_protocol::tetral::provider_gateway::v1 as gateway;
+use tetral_runtime_protocol::tetral::provider_gateway::v1::provider_stream_event::Payload;
 use tetral_runtime_testkit::fake_agent_controller::HeldCall;
 use tetral_runtime_testkit::runtime_harness::{Recorded, recorded_telemetry};
 use tetral_runtime_testkit::stored_reviews::trunk_of;
@@ -34,6 +35,19 @@ fn allow() -> String {
 
 fn allow_at_length() -> String {
     decision("allow", "low", &"r".repeat(48_000))
+}
+
+fn finished_at_length() -> Payload {
+    Payload::Finish(gateway::ProviderFinishPayload {
+        reason: gateway::ProviderFinishReason::Stop.into(),
+        usage: Some(gateway::RequestUsage {
+            input_total_tokens: 4_000,
+            input_uncached_tokens: 4_000,
+            output_total_tokens: 12_100,
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
 }
 
 fn unusable() -> String {
@@ -73,7 +87,9 @@ async fn until_of_the_trunk(turns: &mut ToolTurns<'_>, method: &str) -> HeldCall
 
 async fn a_long_review_is_kept(turns: &mut ToolTurns<'_>) {
     asks_for(turns, "rin_1", "a").await;
-    reviewer_answers(turns, &allow_at_length()).await;
+    let (_, mut answer) = reviewer_is_asked(turns).await;
+    answer.send(said("evt_verdict", &allow_at_length()));
+    answer.send(finished_at_length());
     ends(turns, "a", output("page a")).await;
     closes_with_text(turns, "done").await;
     turns.quiet().await;
