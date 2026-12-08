@@ -661,14 +661,21 @@ is dropped there too. A fuller list alone drops nothing: a row that the budget
 leaves out is not a withdrawal. A review that failed, was dropped or was
 stopped leaves the seat's conversation as it was, except a trunk review whose
 model request the provider rejected as too long: it leaves the conversation
-marked as overflowed, unless that review had compacted it. The seat is free
+with the estimate of the first request rejected so, unless that review had
+compacted it. A conversation also keeps the split usage that its last
+completed request reported, with that request and the history it was sent
+with; a compaction clears both. The seat is free
 again at once when the review left no work on the reviewer thread, and when
 its task has settled that work otherwise.
 
 A trunk review whose conversation would reach the ceiling of the reviewer's
-model, or is marked as overflowed, compacts it first, synchronously, with a
+model, or holds a rejected estimate, compacts it first, synchronously, with a
 summary request of the kind `APPROVAL_REVIEWER_COMPACTION` that asks for no
-output schema. The seat stays busy until that compaction is committed or
+output schema. The review is estimated as a thread's request is: from the
+kept usage and the entries after its history, or whole when nothing is kept.
+After a rejection the summary counts the rejected review as its first
+refusal, so it starts at 85% of that estimate and is tried at most four
+times. The seat stays busy until that compaction is committed or
 ends, past the review's deadline too, so a review that starts meanwhile runs
 beside the trunk. A committed
 compaction resets the seat's `Cursors` and the rows it held, so the next trunk

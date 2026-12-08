@@ -14,7 +14,7 @@ use crate::context::{ContextEntry, ContextPart, EntryKind, UserSource};
 use crate::failures::{RuntimeFailure, WriteFailureClass, WriterErrorCode};
 use crate::ids::{
     ContextSequence, EventId, MediaType, ModelRequestId, ModelToolCallId, ReviewId, RuntimeInputId,
-    SessionThreadId, WriteId,
+    SessionThreadId, TokenCount, WriteId,
 };
 use crate::ports::machine_tool_port::{Admission, Awaited, Cancellation, Settlement};
 use crate::ports::model_port::{
@@ -35,11 +35,13 @@ use crate::retry_policies::{
     FailedSettlements, outcome_unknown, wait_before_a_review_is_settled_again,
 };
 use crate::review::answer::{Decision, ReviewFailure, decision_of};
-use crate::review::conversation::{Conversation, Leaves, Place};
+use crate::review::conversation::{Answered, Conversation, Leaves, Place};
 use crate::review::instructions::{answer_schema, instructions_of};
 use crate::review::material::{Cursors, Reviewed, material_of};
 use crate::review::settings::ReviewSettings;
-use crate::review::summary::{Compacting, Compaction, Pending, Summarizer, review_estimate};
+use crate::review::summary::{
+    Compacting, Compaction, Pending, Summarizer, asked_estimate, review_estimate,
+};
 use crate::scope::ThreadScope;
 use crate::thread::snapshot::ThreadRole;
 use crate::thread::summary::{Window, window_for};
@@ -124,7 +126,8 @@ pub struct Held {
     last_end: Option<EventId>,
     compaction: Option<Pending>,
     compacted: Option<Arc<Conversation>>,
-    overflowed: bool,
+    estimate: TokenCount,
+    rejected: Option<TokenCount>,
 }
 
 enum End {
@@ -144,6 +147,7 @@ struct Asked {
     entry: Option<ContextEntry>,
     text: String,
     declared: Vec<Declared>,
+    answered: Answered,
 }
 
 struct Watch<'a> {
@@ -208,7 +212,8 @@ impl Held {
             last_end: None,
             compaction: None,
             compacted: None,
-            overflowed: false,
+            estimate: TokenCount(0),
+            rejected: None,
         }
     }
 
@@ -232,7 +237,9 @@ impl Held {
         if let RequestLeft::Open { cause, .. } = &mut self.request {
             *cause = Unfinished::Failed(kind);
         }
-        self.overflowed = self.overflowed || kind == RequestErrorKind::ContextOverflow;
+        if kind == RequestErrorKind::ContextOverflow && self.rejected.is_none() {
+            self.rejected = Some(self.estimate);
+        }
         End::Failed(ReviewFailure::Unavailable)
     }
 
@@ -262,9 +269,9 @@ fn overflowed(input: &ReviewInput, held: &Held) -> Option<Arc<Conversation>> {
     let from = input
         .from
         .as_deref()
-        .filter(|_| held.overflowed && input.place == Place::Trunk)?;
+        .filter(|_| held.rejected.is_some() && input.place == Place::Trunk)?;
     Some(Arc::new(Conversation {
-        overflowed: true,
+        rejected: held.rejected,
         ..from.clone()
     }))
 }
@@ -572,14 +579,15 @@ where
         let estimate = review_estimate(
             &instructions,
             &command.spec,
+            from.as_deref()
+                .and_then(|conversation| conversation.answered.as_ref()),
             history_of(from.as_deref()),
             &material,
         );
-        if estimate >= window.ceiling
-            || from
-                .as_deref()
-                .is_some_and(|conversation| conversation.overflowed)
-        {
+        let rejected = from
+            .as_deref()
+            .and_then(|conversation| conversation.rejected);
+        if estimate >= window.ceiling || rejected.is_some() {
             from = match (input.place, from) {
                 (Place::Beside, _) => None,
                 (Place::Trunk, Some(conversation))
@@ -593,6 +601,7 @@ where
                         history: conversation.history.clone(),
                         window,
                         unknown_interrupts: input.messages.unknown_interrupts,
+                        rejected,
                     };
                     Some(self.compacted_first(owner, watch, held, compacting).await?)
                 }
@@ -675,10 +684,15 @@ where
                 .flat_map(|part| part.sent.iter().cloned())
                 .collect(),
         }));
+        let mut answered = from
+            .as_deref()
+            .and_then(|conversation| conversation.answered.clone());
         let mut requests = 0_u32;
         let answer = loop {
             requests += 1;
             let request = ModelRequestId(format!("mreq_{}_{requests}", held.review.0));
+            held.estimate =
+                asked_estimate(&instructions, &command.spec, answered.as_ref(), &history);
             let asked = self
                 .asked(
                     owner,
@@ -691,6 +705,7 @@ where
                     request,
                 )
                 .await?;
+            answered = Some(asked.answered);
             let Some(mut entry) = asked.entry else {
                 break asked.text;
             };
@@ -712,7 +727,8 @@ where
             history,
             cursors: material.completes,
             unknown_interrupts: input.messages.unknown_interrupts,
-            overflowed: false,
+            answered,
+            rejected: None,
         });
         Ok((decision, completes))
     }
@@ -864,6 +880,11 @@ where
             sequence = sequence.or(written.sequence);
         };
         drop(stream);
+        let answered = Answered {
+            usage: usage.clone(),
+            request: id.clone(),
+            through,
+        };
         let end = RequestEnd {
             write: WriteId(format!("{}:end", id.0)),
             request: id.clone(),
@@ -896,6 +917,7 @@ where
             entry,
             text,
             declared,
+            answered,
         })
     }
 

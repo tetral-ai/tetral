@@ -6,7 +6,9 @@ use std::time::Duration;
 use tetral_observability::{FieldValue, write_event};
 use tetral_runtime_kernel::{Spawner, StopSignal, Stopped, now, race, sleep, wall_now};
 
-use crate::compaction::estimate::{parts_tokens, prompt_tokens, summary_output_limit, text_tokens};
+use crate::compaction::estimate::{
+    parts_tokens, prompt_tokens, request_estimate, summary_output_limit, text_tokens,
+};
 use crate::compaction::render::{checkpoint_text, kept_after, kept_text};
 use crate::compaction::shrink::Shrinking;
 use crate::context::{ContextEntry, ContextPart, EntryKind};
@@ -22,7 +24,7 @@ use crate::ports::turn_port::{
 };
 use crate::ports::{ModelPort, TurnPort};
 use crate::retry_policies::{FailedSettlements, wait_before_a_review_is_settled_again};
-use crate::review::conversation::Conversation;
+use crate::review::conversation::{Answered, Conversation};
 use crate::review::instructions::answer_schema;
 use crate::review::material::{Cursors, Material};
 use crate::review::messages::UnknownInterrupts;
@@ -57,6 +59,7 @@ pub(super) struct Compacting {
     pub(super) history: Vec<Arc<ContextEntry>>,
     pub(super) window: Window,
     pub(super) unknown_interrupts: UnknownInterrupts,
+    pub(super) rejected: Option<TokenCount>,
 }
 
 pub(super) struct Summarizer<B, M> {
@@ -123,9 +126,24 @@ fn instructions_tokens(instructions: &str, command: &ToolSpec) -> TokenCount {
     )
 }
 
+pub(super) fn asked_estimate(
+    instructions: &str,
+    command: &ToolSpec,
+    answered: Option<&Answered>,
+    history: &[Arc<ContextEntry>],
+) -> TokenCount {
+    request_estimate(
+        answered.map(Answered::base),
+        instructions_tokens(instructions, command),
+        &[],
+        history,
+    )
+}
+
 pub(super) fn review_estimate(
     instructions: &str,
     command: &ToolSpec,
+    answered: Option<&Answered>,
     history: &[Arc<ContextEntry>],
     material: &Material,
 ) -> TokenCount {
@@ -135,9 +153,8 @@ pub(super) fn review_estimate(
         .map(|part| parts_tokens(&part.sent).0)
         .fold(0, i64::saturating_add);
     TokenCount(
-        instructions_tokens(instructions, command)
+        asked_estimate(instructions, command, answered, history)
             .0
-            .saturating_add(entries_tokens(history).0)
             .saturating_add(opening),
     )
 }
@@ -266,7 +283,8 @@ impl<B: TurnPort, M: ModelPort> Summarizer<B, M> {
                     history: vec![checkpoint],
                     cursors: Cursors::default(),
                     unknown_interrupts: compacting.unknown_interrupts,
-                    overflowed: false,
+                    answered: None,
+                    rejected: None,
                 }))
             }
             Known::Answered(CompactionCommitted::EntryChanged) => {
@@ -302,7 +320,10 @@ impl<B: TurnPort, M: ModelPort> Summarizer<B, M> {
             .last()
             .map_or(ContextSequence(0), |entry| entry.sequence);
         let base = ModelRequestId(format!("mreq_{}", compacting.review.0));
-        let mut shrinking = Shrinking::default();
+        let mut shrinking = compacting
+            .rejected
+            .and_then(|estimate| Shrinking::default().after_too_long(estimate))
+            .unwrap_or_default();
         let mut reminder = Reminder::Unsent;
         loop {
             let Some(draft) = drafted(&drafting, &shrinking, reminder) else {

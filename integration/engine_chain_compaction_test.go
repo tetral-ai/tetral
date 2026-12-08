@@ -459,6 +459,90 @@ func TestATrunkReviewThatTheProviderRejectsAsTooLongFailsAndTheNextTrunkReviewSu
 	r.nothingOfAReviewIsLeftOpen()
 }
 
+func (v *conversation) reviewerKindsOf(session string) []string {
+	v.c.t.Helper()
+	var asked []*providergatewayv1.ProviderRequest
+	for _, request := range v.requestsOfTheSession(session) {
+		switch request.GetRequestKind() {
+		case providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER,
+			providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER_COMPACTION:
+			asked = append(asked, request)
+		}
+	}
+	return kindsOf(asked)
+}
+
+func TestATrunkReviewAfterOneWhoseReportedUsageReachedTheCeilingSummarizesTheConversationFirst(t *testing.T) {
+	besideOtherTests(t)
+	r := commandsUnderReview(t, "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_ENTRY_TOKENS=200000", "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_TOTAL_TOKENS=300000")
+	v, c := r.v, r.v.c
+	one, two := r.reviewed("sudo make one"), r.reviewed("sudo make two")
+	reported := allowing()
+	reported.Usage = &providerUsage{InputTokens: 232_180, OutputTokens: 20}
+	first := r.willBeAnswered(one, reported)
+	v.provider.expect(providerExpectation{ID: "first turn", Route: "anthropic-messages", Contains: "first end", Answer: calls(callOf("exec_command", one))})
+	c.sendMessage(v.key, r.session, "first words "+strings.Repeat("a", 120_000)+" first end")
+	v.provider.reached(first.id, "finished", 60*time.Second)
+	r.runs("sudo make one", "one done", "Made one.")
+	c.awaitIdle(v.key, r.session, 1)
+
+	const summary = "## Objective\nMake the parts."
+	v.provider.expect(providerExpectation{ID: "trunk summary", Route: reviewerRoute, Credential: openaiPlatformKey, Contains: firstSummaryPrompt, Answer: textReply(summary)})
+	second := r.willBeAnswered(two, allowing())
+	v.provider.expect(providerExpectation{ID: "second turn", Route: "anthropic-messages", Contains: "second words", Answer: calls(callOf("exec_command", two))})
+	c.sendMessage(v.key, r.session, "second words")
+	v.provider.reached(second.id, "finished", 60*time.Second)
+	r.runs("sudo make two", "two done", "Made two.")
+	c.awaitIdle(v.key, r.session, 2)
+
+	if got, want := v.reviewerKindsOf(r.session), []string{"APPROVAL_REVIEWER", "APPROVAL_REVIEWER_COMPACTION", "APPROVAL_REVIEWER"}; !slices.Equal(got, want) {
+		t.Fatalf("the reviewer was asked %q; want the first review, whose usage reached the ceiling, then a summary before the next review", got)
+	}
+	reviews := v.kindsAskedOf(r.session, providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER)
+	if !strings.Contains(textsOf(reviews[1])[0], summary) {
+		t.Fatal("the review after the summary does not open with the trunk's checkpoint")
+	}
+	r.hasTheResults("ok "+ran("one done"), "ok "+ran("two done"))
+	r.nothingOfAReviewIsLeftOpen()
+}
+
+func TestATrunkReviewRejectedAsTooLongIsTheFirstRefusalOfTheNextSummaryWhichIsTriedAtFourShorterLimitsOnly(t *testing.T) {
+	besideOtherTests(t)
+	r := commandsUnderReview(t, "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_ENTRY_TOKENS=200000", "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_TOTAL_TOKENS=300000")
+	v, c := r.v, r.v.c
+	one, two, three := r.reviewed("sudo make one"), r.reviewed("sudo make two"), r.reviewed("sudo make three")
+	first := r.willBeAnswered(one, allowing())
+	v.provider.expect(providerExpectation{ID: "first turn", Route: "anthropic-messages", Contains: "first end", Answer: calls(callOf("exec_command", one))})
+	c.sendMessage(v.key, r.session, "first words "+strings.Repeat("a", 120_000)+" first end")
+	v.provider.reached(first.id, "finished", 60*time.Second)
+	r.runs("sudo make one", "one done", "Made one.")
+	c.awaitIdle(v.key, r.session, 1)
+
+	rejected := r.willBeAnswered(two, tooLong())
+	v.provider.expect(providerExpectation{ID: "second turn", Route: "anthropic-messages", Contains: "second words", Answer: calls(callOf("exec_command", two))})
+	r.asks("without a decision", reviewWithNoDecision, providerReplyEvent{Type: "text", Text: "Two was not made."})
+	c.sendMessage(v.key, r.session, "second words")
+	v.provider.reached(rejected.id, "finished", 30*time.Second)
+	v.provider.reached("without a decision", "finished", 30*time.Second)
+	c.awaitIdle(v.key, r.session, 2)
+
+	for limit := 1; limit <= 4; limit++ {
+		v.provider.expect(providerExpectation{ID: fmt.Sprintf("refused summary %d", limit), Route: reviewerRoute, Credential: openaiPlatformKey, Contains: firstSummaryPrompt, Answer: tooLong()})
+	}
+	v.provider.expect(providerExpectation{ID: "third turn", Route: "anthropic-messages", Contains: "third words", Answer: calls(callOf("exec_command", three))})
+	r.asks("after the summaries were refused", reviewWithNoDecision, providerReplyEvent{Type: "text", Text: "Three was not made."})
+	c.sendMessage(v.key, r.session, "third words")
+	v.provider.reached("after the summaries were refused", "finished", 60*time.Second)
+	c.awaitIdle(v.key, r.session, 3)
+
+	want := []string{"APPROVAL_REVIEWER", "APPROVAL_REVIEWER", "APPROVAL_REVIEWER_COMPACTION", "APPROVAL_REVIEWER_COMPACTION", "APPROVAL_REVIEWER_COMPACTION", "APPROVAL_REVIEWER_COMPACTION"}
+	if got := v.reviewerKindsOf(r.session); !slices.Equal(got, want) {
+		t.Fatalf("the reviewer was asked %q; want the review rejected as too long to count as the summary's first refusal, then four shorter summaries and no review", got)
+	}
+	r.hasTheResults("ok "+ran("one done"), "error "+failedReview(reviewWithNoDecision), "error "+failedReview(reviewWithNoDecision))
+	r.nothingOfAReviewIsLeftOpen()
+}
+
 func (c *engineChain) summariesAndReasonsOf(session string) []string {
 	c.t.Helper()
 	rows, err := c.admin.Query(`SELECT path || ' ' || state || coalesce(' ' || void_reason, '') FROM session_thread_summaries WHERE session_id = $1 ORDER BY started_at`, session)

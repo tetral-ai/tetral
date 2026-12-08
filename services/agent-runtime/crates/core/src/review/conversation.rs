@@ -2,7 +2,10 @@ use std::sync::Arc;
 
 use tetral_runtime_kernel::{Mark, QueueReceiver};
 
+use crate::compaction::estimate::EstimateBase;
 use crate::context::ContextEntry;
+use crate::ids::{ContextSequence, ModelRequestId, TokenCount};
+use crate::ports::turn_port::Usage;
 use crate::review::material::Cursors;
 use crate::review::messages::{MessageView, UnknownInterrupts, row_of};
 
@@ -11,7 +14,25 @@ pub struct Conversation {
     pub history: Vec<Arc<ContextEntry>>,
     pub cursors: Cursors,
     pub unknown_interrupts: UnknownInterrupts,
-    pub overflowed: bool,
+    pub answered: Option<Answered>,
+    pub rejected: Option<TokenCount>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answered {
+    pub usage: Usage,
+    pub request: ModelRequestId,
+    pub through: ContextSequence,
+}
+
+impl Answered {
+    pub fn base(&self) -> EstimateBase<'_> {
+        EstimateBase {
+            usage: &self.usage,
+            request: &self.request,
+            through: self.through,
+        }
+    }
 }
 
 impl Conversation {
