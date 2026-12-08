@@ -200,6 +200,10 @@ func (q *queuedInputs) taken(role string, command deliveredCommand, said string)
 	return command
 }
 
+func (q *queuedInputs) summarizedBefore(role string) {
+	q.v.provider.expect(providerExpectation{ID: "the summary before the turn of " + role, Contains: "Do not continue the task or call tools.", Answer: textReply("## Objective\nRead the messages.")})
+}
+
 func (q *queuedInputs) delivered(role, row, said string) deliveredCommand {
 	q.c.t.Helper()
 	return q.taken(role, q.arrived(role, row), said)
@@ -406,6 +410,9 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 		for index, row := range fiveRows {
 			role := fmt.Sprintf("five-%d", index+1)
 			q.vector.name(role, row)
+			if index > 0 {
+				q.summarizedBefore(role)
+			}
 			if command := q.delivered(role, row, run([]string{"a", "e"}[index])); proto.Size(command.request) > limit {
 				t.Fatalf("the command of %s is %d bytes; want it within one delivery", role, proto.Size(command.request))
 			}
@@ -413,6 +420,7 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 
 		_, largeRows := q.post(sizedMessage{text: strings.Repeat("l", 900_000), oneByteBlocks: 60_000})
 		q.vector.name("large", largeRows[0])
+		q.summarizedBefore("large")
 		if command := q.delivered("large", largeRows[0], run("l")); len(command.request.GetMessagesJson()) <= 2_097_152 || proto.Size(command.request) > limit {
 			t.Fatalf("the large message's command holds %d bytes of messages in %d; want over 2,097,152 within one delivery", len(command.request.GetMessagesJson()), proto.Size(command.request))
 		}
@@ -424,6 +432,7 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 		q.vector.name("A", rows[0])
 		q.vector.name("B", rows[1])
 		q.vector.name("C", rows[2])
+		q.summarizedBefore("A")
 		q.undeliveredBefore(rows[1], rows[0], rows[2])
 		q.onlyUndelivered(events[1])
 		q.pin("in-memory")
@@ -473,9 +482,11 @@ func TestAMessageWhoseCommandCannotFitOneDeliveryEndsUndeliveredAndTheMessagesAr
 		q.vector.name("B", rows[1])
 		q.vector.name("C", rows[2])
 		q.delivered("A", rows[0], "message A")
+		q.summarizedBefore("B")
 		if command := q.delivered("B", rows[1], run("B")); proto.Size(command.request) != limit {
 			t.Fatalf("B's command is %d bytes; want exactly %d", proto.Size(command.request), limit)
 		}
+		q.summarizedBefore("C")
 		q.delivered("C", rows[2], "message C")
 		q.onlyUndelivered("")
 		q.pin("held-exactly-one-delivery")
