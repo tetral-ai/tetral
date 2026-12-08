@@ -11,6 +11,7 @@ pub struct Conversation {
     pub history: Vec<Arc<ContextEntry>>,
     pub cursors: Cursors,
     pub unknown_interrupts: UnknownInterrupts,
+    pub overflowed: bool,
 }
 
 impl Conversation {

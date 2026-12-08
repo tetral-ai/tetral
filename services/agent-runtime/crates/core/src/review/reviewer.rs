@@ -124,6 +124,7 @@ pub struct Held {
     last_end: Option<EventId>,
     compaction: Option<Pending>,
     compacted: Option<Arc<Conversation>>,
+    overflowed: bool,
 }
 
 enum End {
@@ -207,6 +208,7 @@ impl Held {
             last_end: None,
             compaction: None,
             compacted: None,
+            overflowed: false,
         }
     }
 
@@ -230,6 +232,7 @@ impl Held {
         if let RequestLeft::Open { cause, .. } = &mut self.request {
             *cause = Unfinished::Failed(kind);
         }
+        self.overflowed = self.overflowed || kind == RequestErrorKind::ContextOverflow;
         End::Failed(ReviewFailure::Unavailable)
     }
 
@@ -253,6 +256,17 @@ impl Held {
 fn cursors_of(from: Option<&Conversation>) -> Cursors {
     from.map(|conversation| conversation.cursors.clone())
         .unwrap_or_default()
+}
+
+fn overflowed(input: &ReviewInput, held: &Held) -> Option<Arc<Conversation>> {
+    let from = input
+        .from
+        .as_deref()
+        .filter(|_| held.overflowed && input.place == Place::Trunk)?;
+    Some(Arc::new(Conversation {
+        overflowed: true,
+        ..from.clone()
+    }))
 }
 
 fn history_of(from: Option<&Conversation>) -> &[Arc<ContextEntry>] {
@@ -495,7 +509,10 @@ where
         held.trunk = Some(scope_of(&input.scope, trunk.clone()));
         let (verdict, completes) = match self.examined(owner, input, &watch, held).await {
             Ok((decision, completes)) => (Ok(decision), Some(completes)),
-            Err(End::Failed(failure)) => (Err(failure), held.compacted.clone()),
+            Err(End::Failed(failure)) => (
+                Err(failure),
+                held.compacted.clone().or_else(|| overflowed(input, held)),
+            ),
             Err(End::Late) => (Err(ReviewFailure::PastItsDeadline), held.compacted.clone()),
             Err(End::Cut) => return Staged::Cut,
             Err(End::CustodyLost) => return Staged::CustodyLost,
@@ -558,7 +575,11 @@ where
             history_of(from.as_deref()),
             &material,
         );
-        if estimate >= window.ceiling {
+        if estimate >= window.ceiling
+            || from
+                .as_deref()
+                .is_some_and(|conversation| conversation.overflowed)
+        {
             from = match (input.place, from) {
                 (Place::Beside, _) => None,
                 (Place::Trunk, Some(conversation))
@@ -691,6 +712,7 @@ where
             history,
             cursors: material.completes,
             unknown_interrupts: input.messages.unknown_interrupts,
+            overflowed: false,
         });
         Ok((decision, completes))
     }

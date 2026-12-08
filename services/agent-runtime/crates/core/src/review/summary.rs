@@ -266,6 +266,7 @@ impl<B: TurnPort, M: ModelPort> Summarizer<B, M> {
                     history: vec![checkpoint],
                     cursors: Cursors::default(),
                     unknown_interrupts: compacting.unknown_interrupts,
+                    overflowed: false,
                 }))
             }
             Known::Answered(CompactionCommitted::EntryChanged) => {

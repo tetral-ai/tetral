@@ -21,6 +21,7 @@ fn holding(keys: &[&str], reviewed: u64) -> Arc<Conversation> {
             held: keys.iter().map(|key| InputKey((*key).to_owned())).collect(),
         },
         unknown_interrupts: UnknownInterrupts(0),
+        overflowed: false,
     })
 }
 

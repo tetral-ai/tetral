@@ -405,6 +405,57 @@ func TestATrunkReviewerWhoseCompactionOutlastsTheReviewDeadlineFinishesItWhileAT
 	r.nothingOfAReviewIsLeftOpen()
 }
 
+func TestATrunkReviewThatTheProviderRejectsAsTooLongFailsAndTheNextTrunkReviewSummarizesTheConversationFirstThoughItIsBelowTheCeiling(t *testing.T) {
+	besideOtherTests(t)
+	r := commandsUnderReview(t, "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_ENTRY_TOKENS=200000", "TETRAL_RUNTIME_APPROVAL_REVIEW_MESSAGE_TOTAL_TOKENS=300000")
+	v, c := r.v, r.v.c
+	one, two, three := r.reviewed("sudo make one"), r.reviewed("sudo make two"), r.reviewed("sudo make three")
+	first := r.willBeAnswered(one, allowing())
+	v.provider.expect(providerExpectation{ID: "first turn", Route: "anthropic-messages", Contains: "first end", Answer: calls(callOf("exec_command", one))})
+	c.sendMessage(v.key, r.session, "first words "+strings.Repeat("a", 120_000)+" first end")
+	v.provider.reached(first.id, "finished", 60*time.Second)
+	r.runs("sudo make one", "one done", "Made one.")
+	c.awaitIdle(v.key, r.session, 1)
+
+	rejected := r.willBeAnswered(two, tooLong())
+	v.provider.expect(providerExpectation{ID: "second turn", Route: "anthropic-messages", Contains: "second words", Answer: calls(callOf("exec_command", two))})
+	r.asks("without a decision", reviewWithNoDecision, providerReplyEvent{Type: "text", Text: "Two was not made."})
+	c.sendMessage(v.key, r.session, "second words")
+	v.provider.reached(rejected.id, "finished", 30*time.Second)
+	v.provider.reached("without a decision", "finished", 30*time.Second)
+	c.awaitIdle(v.key, r.session, 2)
+
+	const summary = "## Objective\nMake the parts."
+	v.provider.expect(providerExpectation{ID: "trunk summary", Route: reviewerRoute, Credential: openaiPlatformKey, Contains: firstSummaryPrompt, Answer: textReply(summary)})
+	third := r.willBeAnswered(three, allowing())
+	v.provider.expect(providerExpectation{ID: "third turn", Route: "anthropic-messages", Contains: "third words", Answer: calls(callOf("exec_command", three))})
+	c.sendMessage(v.key, r.session, "third words")
+	v.provider.reached(third.id, "finished", 60*time.Second)
+	r.runs("sudo make three", "three done", "Made three.")
+	c.awaitIdle(v.key, r.session, 3)
+
+	var asked []string
+	var reviews []*providergatewayv1.ProviderRequest
+	for _, request := range v.requestsOfTheSession(r.session) {
+		switch request.GetRequestKind() {
+		case providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER:
+			reviews = append(reviews, request)
+		case providergatewayv1.ProviderRequestKind_PROVIDER_REQUEST_KIND_APPROVAL_REVIEWER_COMPACTION:
+		default:
+			continue
+		}
+		asked = append(asked, kindsOf([]*providergatewayv1.ProviderRequest{request})[0])
+	}
+	if want := []string{"APPROVAL_REVIEWER", "APPROVAL_REVIEWER", "APPROVAL_REVIEWER_COMPACTION", "APPROVAL_REVIEWER"}; !slices.Equal(asked, want) {
+		t.Fatalf("the reviewer was asked %q; want the first review, the one rejected as too long, a summary of the trunk's conversation and the next review", asked)
+	}
+	if !strings.Contains(textsOf(reviews[2])[0], summary) {
+		t.Fatal("the review after the summary does not open with the trunk's checkpoint")
+	}
+	r.hasTheResults("ok "+ran("one done"), "error "+failedReview(reviewWithNoDecision), "ok "+ran("three done"))
+	r.nothingOfAReviewIsLeftOpen()
+}
+
 func TestAPredefinedChildKeepsTheContextWindowItsAgentHadWhenTheSessionStartedAndASelfCopyKeepsTheParents(t *testing.T) {
 	besideOtherTests(t)
 	v := newRelayedConversation(t)
